@@ -11,7 +11,7 @@
 
 | Artifact       | Path                                                                                                               |
 |----------------|--------------------------------------------------------------------------------------------------------------------|
-| NSIS Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.12.7_x64-setup.exe`              |
+| NSIS Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.13.2_x64-setup.exe`              |
 | Executable     | `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe`                                            |
 
 ---
