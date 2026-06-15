@@ -51,9 +51,10 @@ import { ConfirmDialog } from '../ui/confirm-dialog';
 import type { KnowledgeBase, KnowledgeBaseDocument } from '@/shared/types';
 import { ollamaService } from '../../lib/ollamaService';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { ipc } from '../../lib/ipc';
 import { MeetingMinutesDialog } from '../meetings/MeetingMinutesDialog';
 import { buildMeetingMinutesHtml } from '../meetings/MeetingMinutesPrint';
-import { parseMeetingMinutes, meetingNoteTitle, meetingNoteSummary } from '../meetings/meetingMinutesTypes';
+import { recordToMeeting, meetingNoteTitle, meetingNoteSummary } from '../meetings/meetingMinutesTypes';
 import type { MeetingMinutesData } from '../meetings/meetingMinutesTypes';
 
 interface MeetingIntelligenceProps {
@@ -146,27 +147,22 @@ export function MeetingIntelligence({ projectId, projectName = '', projectNr = '
 
     const loadSavedMeetings = async () => {
         try {
-            const allNotes = await tauriAdapter.invoke<any[]>('note:list', {}) || [];
-            const meetings: SavedMeeting[] = allNotes
-                .filter((n: any) => {
-                    // Include: notes linked to this project OR standalone (no projectId)
-                    // Exclude: notes linked to a DIFFERENT project
-                    if (n.projectId && n.projectId !== projectId) return false;
-                    try { return JSON.parse(n.metadata || '{}').subtype === 'meeting_minutes'; } catch { return false; }
-                })
-                .map((n: any) => {
-                    const data = parseMeetingMinutes(n.metadata);
-                    if (!data) return null;
+            const records = await ipc.meetingMinutes.list().catch(() => []);
+            const meetings: SavedMeeting[] = records
+                // Include: records linked to this project OR standalone (no projectId)
+                // Exclude: records linked to a DIFFERENT project
+                .filter((rec) => !rec.projectId || rec.projectId === projectId)
+                .map((rec) => {
+                    const data = recordToMeeting(rec);
                     return {
-                        noteId: n.id,
+                        noteId: rec.id,
                         title: meetingNoteTitle(data),
                         date: data.date || '',
                         meetingNo: data.meetingNo || '',
-                        isLinked: !!n.projectId,
+                        isLinked: !!rec.projectId,
                         data,
                     };
-                })
-                .filter(Boolean) as SavedMeeting[];
+                });
             meetings.sort((a, b) => b.date.localeCompare(a.date));
             setSavedMeetings(meetings);
         } catch (e) { console.error('[MeetingIntelligence] loadSavedMeetings error:', e); }

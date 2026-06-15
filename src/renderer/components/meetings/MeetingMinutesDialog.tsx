@@ -25,6 +25,7 @@ import { Textarea } from '../ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../ui/dialog';
 import { useToast } from '../ui/toast';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { ipc } from '../../lib/ipc';
 import { printHtmlReport } from '../../lib/exportUtils';
 import { emitDataChanged } from '../../lib/toolExecutor';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
@@ -34,7 +35,7 @@ import { ollamaService } from '../../lib/ollamaService';
 import { detectLanguage } from '../../lib/catchup/languageDetector';
 import { buildMeetingMinutesHtml } from './MeetingMinutesPrint';
 import {
-  newEmptyMeeting, getMeetingLabels, parseMeetingMinutes, meetingNoteTitle, meetingNoteSummary, coerceMeeting,
+  newEmptyMeeting, getMeetingLabels, recordToMeeting, meetingNoteTitle, meetingNoteSummary, coerceMeeting,
   type MeetingMinutesData, type MeetingAttendee, type MeetingItem, type MeetingLanguage,
 } from './meetingMinutesTypes';
 
@@ -274,21 +275,17 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
     setLoadingPrev(true);
     setNoPrev(false);
     try {
-      const allNotes = await tauriAdapter.invoke<any[]>('note:list', {}) || [];
-      const meetingNotes = allNotes
-        .filter((n: any) => {
-          if (n.projectId !== projectId) return false;
-          try { return JSON.parse(n.metadata || '{}').subtype === 'meeting_minutes'; } catch { return false; }
-        })
-        .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
+      const records = (await ipc.meetingMinutes.list(projectId).catch(() => []))
+        .slice()
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
-      if (meetingNotes.length === 0) {
+      if (records.length === 0) {
         setNoPrev(true);
         setLoadingPrev(false);
         return;
       }
 
-      const prev = parseMeetingMinutes(meetingNotes[0].metadata);
+      const prev = recordToMeeting(records[0]);
       if (!prev) {
         toast.error(L.noPrevMeeting, 'The previous meeting record could not be read (corrupt data).');
         setNoPrev(true);
@@ -432,18 +429,17 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
     try {
       const finalData: MeetingMinutesData = { ...data, language: lang };
       const title = meetingNoteTitle(finalData);
-      const content = meetingNoteSummary(finalData);
-      const metadata = JSON.stringify(finalData);
+      const summary = meetingNoteSummary(finalData);
 
       let savedNoteId = editingNoteId || '';
       if (editingNoteId) {
-        // Include projectId so editing a standalone note links it to the project
-        await tauriAdapter.invoke('note:update', { id: editingNoteId, data: { title, content, metadata, projectId } });
+        // Include projectId so editing a standalone record links it to the project
+        await ipc.meetingMinutes.update(editingNoteId, { title, summary, data: finalData, projectId });
       } else {
-        const created = await tauriAdapter.invoke<any>('note:create', { projectId, title, content, metadata });
+        const created = await ipc.meetingMinutes.create({ projectId, title, summary, data: finalData });
         savedNoteId = created?.id || '';
       }
-      emitDataChanged({ type: 'note', action: editingNoteId ? 'update' : 'create', id: savedNoteId, projectId });
+      emitDataChanged({ type: 'meeting_minutes', action: editingNoteId ? 'update' : 'create', id: savedNoteId, projectId });
 
       toast.success(lang === 'is' ? 'Fundargerð vistuð' : 'Meeting minutes saved');
       onOpenChange(false);
@@ -460,8 +456,8 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
     if (!editingNoteId) return;
     setDeleting(true);
     try {
-      await tauriAdapter.invoke('note:delete', editingNoteId);
-      emitDataChanged({ type: 'note', action: 'delete', id: editingNoteId, projectId });
+      await ipc.meetingMinutes.delete(editingNoteId);
+      emitDataChanged({ type: 'meeting_minutes', action: 'delete', id: editingNoteId, projectId });
       toast.success(lang === 'is' ? 'Fundargerð eytt' : 'Meeting minutes deleted');
       onOpenChange(false);
       onDeleted?.();

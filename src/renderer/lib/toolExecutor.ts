@@ -21,7 +21,7 @@ import { NAVIGATE_EVENT, DATA_CHANGED_EVENT } from './constants';
 export { DATA_CHANGED_EVENT };
 
 export interface DataChangedDetail {
-  type: 'project' | 'task' | 'event' | 'note' | 'rfi' | 'change_order' | 'risk' | 'submittal' | 'transmittal' | 'email_intel' | 'all' | 'folder';
+  type: 'project' | 'task' | 'event' | 'note' | 'rfi' | 'change_order' | 'risk' | 'submittal' | 'transmittal' | 'email_intel' | 'meeting_minutes' | 'all' | 'folder';
   action: 'create' | 'update' | 'delete' | 'write';
   id?: string;
   /** Project the changed entity belongs to — used by the autonomous agent for targeted reactive cycles */

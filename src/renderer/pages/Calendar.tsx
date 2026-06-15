@@ -17,6 +17,8 @@ import {
   SelectValue,
 } from '../components/ui/select';
 import { tauriAdapter } from '../lib/tauriAdapter';
+import { ipc } from '../lib/ipc';
+import type { MeetingMinutesRecord } from '../components/meetings/meetingMinutesTypes';
 import 'react-day-picker/dist/style.css';
 
 /** Generate virtual recurring instances for display within [viewStart, viewEnd]. */
@@ -76,16 +78,12 @@ function useIsDarkMode() {
   return isDark;
 }
 
-// Meeting minutes dot modifier — days with a saved Fundargerð
-function getMeetingMinutesDates(notes: any[]): Date[] {
+// Meeting minutes dot modifier — days with a saved Fundargerð (v21 table records)
+function getMeetingMinutesDates(records: MeetingMinutesRecord[]): Date[] {
   const dates: Date[] = [];
-  for (const n of notes) {
-    try {
-      const m = typeof n.metadata === 'string' ? JSON.parse(n.metadata) : (n.metadata ?? {});
-      if (m.subtype !== 'meeting_minutes') continue;
-      const d = m.date ? new Date(m.date) : n.createdAt ? new Date(n.createdAt) : null;
-      if (d && !isNaN(d.getTime())) dates.push(d);
-    } catch { /* ok */ }
+  for (const rec of records) {
+    const d = rec.meetingDate ? new Date(rec.meetingDate) : rec.createdAt ? new Date(rec.createdAt) : null;
+    if (d && !isNaN(d.getTime())) dates.push(d);
   }
   return dates;
 }
@@ -93,7 +91,7 @@ function getMeetingMinutesDates(notes: any[]): Date[] {
 export function Calendar() {
   const [allEvents, setAllEvents] = useState<CalendarEvent[]>([]);
   const [allTasks, setAllTasks] = useState<Task[]>([]);
-  const [allNotes, setAllNotes] = useState<any[]>([]);
+  const [meetingMinutes, setMeetingMinutes] = useState<MeetingMinutesRecord[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
@@ -117,18 +115,11 @@ export function Calendar() {
     } catch { /* ok */ }
   }, []);
 
-  const loadNotes = useCallback(async () => {
+  const loadMeetingMinutes = useCallback(async () => {
     try {
-      // Only load notes that could be meeting minutes — filter client-side
-      // This avoids loading 500+ notes when we only need the subtype=meeting_minutes subset
-      const list = (await tauriAdapter.invoke<any[]>('note:list', {})) || [];
-      const meetingNotes = list.filter(n => {
-        try {
-          const m = typeof n.metadata === 'string' ? JSON.parse(n.metadata) : (n.metadata ?? {});
-          return m.subtype === 'meeting_minutes';
-        } catch { return false; }
-      });
-      setAllNotes(meetingNotes);
+      // Meeting minutes live in their own v21 table now (no longer notes).
+      const list = await ipc.meetingMinutes.list();
+      setMeetingMinutes(list || []);
     } catch { /* ok */ }
   }, []);
 
@@ -182,15 +173,15 @@ export function Calendar() {
   const handleDataChange = useCallback((event: CustomEvent<DataChangedDetail>) => {
     const { type } = event.detail;
     if (type === 'event' || type === 'all') loadEvents();
-    if (type === 'note' || type === 'all') loadNotes();
+    if (type === 'meeting_minutes' || type === 'all') loadMeetingMinutes();
     if (type === 'task' || type === 'all') loadTasks();
-  }, [loadEvents, loadNotes, loadTasks]);
+  }, [loadEvents, loadMeetingMinutes, loadTasks]);
 
   useEffect(() => {
     loadEvents();
     loadProjects();
     loadTasks();
-    loadNotes();
+    loadMeetingMinutes();
     window.addEventListener(DATA_CHANGED_EVENT, handleDataChange as EventListener);
     return () => window.removeEventListener(DATA_CHANGED_EVENT, handleDataChange as EventListener);
   }, [handleDataChange, loadProjects]);
@@ -201,7 +192,7 @@ export function Calendar() {
   // Calendar modifiers
   const isDarkMode = useIsDarkMode();
   const eventDates = filteredEvents.map(e => new Date(e.startDate));
-  const minutesDates = useMemo(() => getMeetingMinutesDates(allNotes), [allNotes]);
+  const minutesDates = useMemo(() => getMeetingMinutesDates(meetingMinutes), [meetingMinutes]);
 
   const modifiers = {
     hasEvent: eventDates,
@@ -364,7 +355,6 @@ export function Calendar() {
           selectedEvent={selectedEvent}
           events={filteredEvents}
           allTasks={allTasks}
-          allNotes={allNotes}
           projects={projects}
           onEventSelect={(e) => {
             setSelectedEvent(prev => prev?.id === e.id ? null : e);

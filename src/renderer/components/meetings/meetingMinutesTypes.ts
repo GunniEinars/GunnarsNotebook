@@ -2,9 +2,16 @@
  * Types and helpers for Meeting Minutes (Fundargerð)
  * Verkís format FS-013-05
  *
- * Stored as notes with metadata.type = 'meeting_minutes'
- * Zero schema changes required.
+ * Stored in the `meeting_minutes` table (schema v21) via `ipc.meetingMinutes.*`.
+ * The full MeetingMinutesData object lives in the record's `data` field; a few
+ * scalar fields (meetingTitle/meetingNo/meetingDate/language) are flattened out
+ * server-side for queryability. Pre-v21 records were notes with
+ * metadata.subtype = 'meeting_minutes' (backfilled by the v21 boot migration).
  */
+
+import type { MeetingMinutes as MeetingMinutesRecord } from '../../lib/bindings';
+
+export type { MeetingMinutesRecord };
 
 export type MeetingLanguage = 'is' | 'en';
 
@@ -229,6 +236,11 @@ export function parseMeetingMinutes(metadataJson: string): MeetingMinutesData | 
     const d = JSON.parse(metadataJson);
     return d.subtype === 'meeting_minutes' ? coerceMeeting(d) : null;
   } catch { return null; }
+}
+
+/** Coerce a v21 `meeting_minutes` table record's `data` field into MeetingMinutesData. */
+export function recordToMeeting(rec: MeetingMinutesRecord): MeetingMinutesData {
+  return coerceMeeting(rec.data ?? {});
 }
 
 // Coerce a stored object — fills in missing fields for forward/backward compat

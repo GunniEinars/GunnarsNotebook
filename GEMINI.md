@@ -52,7 +52,7 @@
 |-------|-----------|
 | Frontend | React 18 (TypeScript), Tailwind CSS, Framer Motion, Zustand |
 | Desktop shell | Tauri v2 (Rust) — **NEVER Electron** |
-| Database | SQLite via Tauri plugins — schema v20 |
+| Database | SQLite via Tauri plugins — schema v21 |
 | Build | Vite (frontend), Tauri CLI |
 | Charts | Recharts |
 | UI primitives | Shadcn UI + Radix |
@@ -85,7 +85,7 @@
 
 ---
 
-## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.13.1
+## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.13.2
 
 Engineering project management app for **Verkís hf.** (Icelandic engineering consultancy). Optimized for Icelandic-language content and ÍST 35:2018 construction contract workflows.
 
@@ -99,6 +99,7 @@ Engineering project management app for **Verkís hf.** (Icelandic engineering co
 | Risk Register | SQLite `project_risks` | `/risks` | `risk:list/create/update/delete` |
 | Submittal Register | SQLite `project_submittals` | `/submittals` | `submittal:list/create/update/delete`; full CRUD UI + project tab |
 | Email Intelligence | SQLite `email_intel` table (v19) | `/emails` | `emailIntel:create/list/get/update/delete`; migrated from notes on boot |
+| Meeting Minutes (Fundargerð) | SQLite `meeting_minutes` table (v21) | calendar / project intel | `meetingMinutes:create/list/get/update/delete`; full FS-013-05 data in `data` JSON, migrated from notes on boot |
 | Photo Documentation | localStorage meta + `photos/<projectId>/` disk | project "Photos" tab | mode-aware AI analysis; chains to Risk/Task/Cost |
 | Tímayfirlit (Hours) | `project_disciplines` + monthly tables | finance tab | schema v14 |
 | Contact Registry | SQLite `project_contacts` (v17) | `/contacts` | `contact:create/list/get/update/delete/extractFromRegisters`; auto-extracted from RFI/CO/Submittal sent_to fields |
@@ -115,10 +116,10 @@ Engineering project management app for **Verkís hf.** (Icelandic engineering co
 - **Multi-action:** urgency > 9 → 2 actions/cycle; steps 2+ bypass inter-step rate limit (fixed bug where second action always blocked)
 - **Intelligence injections:** 7-day health trend, portfolio overload detection, meeting action items from last 14 days
 
-### Database Schema (v20)
-**PRAGMA user_version = 20**
+### Database Schema (v21)
+**PRAGMA user_version = 21**
 
-Key tables: `projects` (+ `project_nr`), `tasks`, `notes`, `events`, `rfis`, `change_orders`, `project_risks`, `project_submittals`, `project_disciplines`, `discipline_monthly_plan`, `discipline_monthly_actuals`, `agent_action_log` (trimmed to 1000 rows), `agent_approvals`, `agent_questions`, `agent_feedback`, `workflow_rules`, `document_embeddings`, `project_health_history` (v16), `project_contacts` (v17), `transmittals` (v18), `email_intel` (v19), `atlas_memory` (v20)
+Key tables: `projects` (+ `project_nr`), `tasks`, `notes`, `events`, `rfis`, `change_orders`, `project_risks`, `project_submittals`, `project_disciplines`, `discipline_monthly_plan`, `discipline_monthly_actuals`, `agent_action_log` (trimmed to 1000 rows), `agent_approvals`, `agent_questions`, `agent_feedback`, `workflow_rules`, `document_embeddings`, `project_health_history` (v16), `project_contacts` (v17), `transmittals` (v18), `email_intel` (v19), `atlas_memory` (v20), `meeting_minutes` (v21)
 
 Recent migrations:
 - v15 = `projects.project_nr`
@@ -126,7 +127,8 @@ Recent migrations:
 - v17 = `project_contacts` (name, company, email, phone, role, notes, projects JSON, source)
 - v18 = `transmittals` proper table + SQL migration from notes on boot
 - v19 = `email_intel` proper table + idempotent SQL backfill from notes on boot (Phase 3). Migration SQL extracted to `EMAIL_INTEL_V19_MIGRATION` const + unit-tested.
-- v20 = `atlas_memory` proper table + idempotent SQL backfill from notes (`metadata.type='atlas_memory'`) on boot (Phase 3). Flattened columns (source/category/confidence/last_accessed/access_count/tags JSON) mapped back into a nested `metadata` object by the command layer; frontend `atlasMemory.ts` derives its types from the ts-rs `AtlasMemory`/`AtlasMemoryMeta` wire types. Migration SQL extracted to `ATLAS_MEMORY_V20_MIGRATION` const + unit-tested. **NOTE: `cargo test` regenerates raw `lib/bindings/` (with `bigint`) — always run `npm run gen:bindings` after, never `cargo test` alone, to re-apply the `bigint`→`number`/JsonValue post-processing.**
+- v20 = `atlas_memory` proper table + idempotent SQL backfill from notes (`metadata.type='atlas_memory'`) on boot (Phase 3). Flattened columns (source/category/confidence/last_accessed/access_count/tags JSON) mapped back into a nested `metadata` object by the command layer; frontend `atlasMemory.ts` derives its types from the ts-rs `AtlasMemory`/`AtlasMemoryMeta` wire types. Migration SQL extracted to `ATLAS_MEMORY_V20_MIGRATION` const + unit-tested.
+- v21 = `meeting_minutes` proper table + idempotent SQL backfill from notes (`metadata.subtype='meeting_minutes'` — discriminator is `subtype`, NOT `type`) on boot (Phase 3, last notes→table migration). The full Verkís FS-013-05 `MeetingMinutesData` object (nested attendees[]/items[]) is preserved verbatim in the `data` JSON column; scalar fields (meeting_title/meeting_no/meeting_date/language) are flattened out for queryability. `meetingMinutes:*` IPC + `ipc.meetingMinutes` facade; `meetingMinutesTypes.ts` `recordToMeeting()` coerces a record's `data` back into `MeetingMinutesData`. Consumers migrated: Calendar, CalendarIntelPanel, MeetingIntelligence, MeetingMinutesDialog, observationLayer (also fixed a latent bug there — it read `meta.type`/`meta.actionItems` which never matched; now reads the table + `data.items`). Migration SQL extracted to `MEETING_MINUTES_V21_MIGRATION` const + unit-tested. **NOTE: `cargo test` regenerates raw `lib/bindings/` (with `bigint`) — always run `npm run gen:bindings` after, never `cargo test` alone, to re-apply the `bigint`→`number`/JsonValue post-processing.**
 
 Migration rules:
 - All migrations use `CREATE TABLE IF NOT EXISTS`
@@ -215,10 +217,10 @@ Every export must have:
 
 ### Notes-based storage pattern
 
-When data is stored as notes with metadata JSON (email intel, atlas memory, meeting minutes, tilkynning):
+When data is stored as notes with metadata JSON (only **tilkynning** remains — it lives in `change_orders.notes` JSON with `subtype:'tilkynning'`, already a proper table, not the shared notes register):
 - The **entire metadata object** must be re-serialized (`JSON.stringify`) on every save.
 - Editing individual columns without updating the metadata blob produces stale print/export data.
-- **Transmittals are NO LONGER notes-based** — they use the proper `transmittals` table (schema v18) with `transmittal:create/list/get/update/delete` IPC. The old `noteToTransmittal()` / `transmittalToNotePayload()` helpers were deleted.
+- **Transmittals (v18), email_intel (v19), atlas_memory (v20), and meeting_minutes (v21) are NO LONGER notes-based** — each has its own proper table with `*:create/list/get/update/delete` IPC and a `ipc.*` facade entry, migrated from notes on boot. Phase 3 (notes→tables) is complete; the old `noteTo*()` / `*ToNotePayload()` helpers were deleted.
 
 ---
 

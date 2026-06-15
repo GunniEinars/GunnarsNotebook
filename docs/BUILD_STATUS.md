@@ -1,9 +1,9 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-06-15
-**Version:** 3.13.1
+**Version:** 3.13.2
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo test` 58 passed · Vite build clean
+**Status:** ✅ TypeScript 0 errors · `cargo test` 60 passed · Vite build clean
 
 ---
 
@@ -70,6 +70,21 @@ ar = "ar"
 ---
 
 ## Changelog
+
+### v3.13.2 — 2026-06-15
+
+**Architecture roadmap Phase 3 COMPLETE — notes→tables: `meeting_minutes` (schema v21)**
+
+Verified: `tsc` 0 · `cargo test` 60 passed (incl. v19 + v20 + v21 backfill tests) · Vite build clean.
+
+- **Schema v21** (`database.rs`): new `meeting_minutes` table. The full Verkís FS-013-05 `MeetingMinutesData` (nested `attendees[]`/`items[]`) is preserved verbatim in a `data` JSON column; scalar fields (`meeting_title`/`meeting_no`/`meeting_date`/`language`) are flattened for queryability. Idempotent boot backfill from notes where `json_extract(metadata,'$.subtype')='meeting_minutes'` (**discriminator is `subtype`, not `type`**). Additive — source notes retained. Migration SQL extracted to `MEETING_MINUTES_V21_MIGRATION` const + unit-tested (`v21_backfills_meeting_minutes_from_notes`).
+- **Commands** (`commands/registers.rs`): `meeting_minutes_create/list/get/update/delete`, registered in `main.rs`. ts-rs `MeetingMinutes` wire type exported (`data: unknown`). `ipc.meetingMinutes` facade + `meetingMinutes:*` channelMap.
+- **Frontend**: `meetingMinutesTypes.ts` adds `recordToMeeting()` (coerces a record's `data` → `MeetingMinutesData`). All consumers migrated off `note:*`:
+  - `MeetingMinutesDialog` — load-previous / save / delete via `ipc.meetingMinutes.*`; emits `DataChangedDetail` type `meeting_minutes`.
+  - `MeetingIntelligence`, `Calendar` (dots), `CalendarIntelPanel` (month count, recent list, pre-meeting brief, last-minutes) — read the table; `CalendarIntelPanel` loads records itself + listens for `meeting_minutes`/`all` changes (no longer takes `allNotes`).
+  - `observationLayer` — **fixed a latent bug**: it filtered `meta.type==='meeting_minutes'` (wrong — it's `subtype`) and read `meta.actionItems` (nonexistent), so meeting action items never surfaced to Atlas. Now reads the table and maps `data.items` (topic/actionBy/dateRequired) → incomplete action items.
+  - `AutonomousAgent` reactive types + `DataChangedDetail` union extended with `meeting_minutes`.
+- **Phase 3 status**: transmittals (v18) + email_intel (v19) + atlas_memory (v20) + **meeting_minutes (v21)** all migrated. Tilkynning is **already in a proper table** (`change_orders`, `subtype:'tilkynning'`) — not the shared notes register — so it needs no notes→table migration (see APP_STATUS known-limitations). Phase 3 is complete.
 
 ### v3.13.1 — 2026-06-15
 

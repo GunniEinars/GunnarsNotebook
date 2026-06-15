@@ -162,6 +162,13 @@ const channelMap: Record<string, string> = {
   'atlasMemory:update': 'atlas_memory_update',
   'atlasMemory:delete': 'atlas_memory_delete',
 
+  // Meeting Minutes (schema v21 — proper table, migrated from notes)
+  'meetingMinutes:create': 'meeting_minutes_create',
+  'meetingMinutes:list': 'meeting_minutes_list',
+  'meetingMinutes:get': 'meeting_minutes_get',
+  'meetingMinutes:update': 'meeting_minutes_update',
+  'meetingMinutes:delete': 'meeting_minutes_delete',
+
   // Risk Register
   'risk:create': 'risk_create',
   'risk:list': 'risk_list',

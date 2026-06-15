@@ -547,7 +547,7 @@ class AutonomousAgent {
       // the next scheduled interval (up to 3h). 'all' covers bulk/cross-register changes.
       const reactiveTypes = [
         'task', 'project', 'event', 'note',
-        'rfi', 'risk', 'change_order', 'submittal', 'transmittal', 'email_intel',
+        'rfi', 'risk', 'change_order', 'submittal', 'transmittal', 'email_intel', 'meeting_minutes',
         'all',
       ];
       if (!reactiveTypes.includes(detail.type)) return;

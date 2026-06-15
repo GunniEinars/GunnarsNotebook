@@ -448,6 +448,12 @@ fn main() {
             commands::atlas_memory_get,
             commands::atlas_memory_update,
             commands::atlas_memory_delete,
+            // Meeting Minutes commands (schema v21 — proper table)
+            commands::meeting_minutes_create,
+            commands::meeting_minutes_list,
+            commands::meeting_minutes_get,
+            commands::meeting_minutes_update,
+            commands::meeting_minutes_delete,
             // Change Order commands
             commands::co_list,
             commands::co_get,

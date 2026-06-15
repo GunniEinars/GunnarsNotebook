@@ -1428,6 +1428,150 @@ pub fn atlas_memory_delete(id: String) -> Result<(), String> {
 }
 
 // ============================================================================
+// MEETING MINUTES COMMANDS (schema v21 — proper table, migrated from notes)
+// ============================================================================
+// The full Verkís FS-013-05 MeetingMinutesData object (nested attendees[]/items[])
+// lives verbatim in the `data` JSON field; a few scalar fields are flattened out
+// for queryability. The frontend coerces `data` back into MeetingMinutesData.
+
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct MeetingMinutes {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: Option<String>,
+    pub title: String,
+    pub summary: String,
+    /// Full MeetingMinutesData object (stored as JSON TEXT in the DB).
+    pub data: serde_json::Value,
+    #[serde(rename = "meetingTitle")]
+    pub meeting_title: String,
+    #[serde(rename = "meetingNo")]
+    pub meeting_no: String,
+    #[serde(rename = "meetingDate")]
+    pub meeting_date: String,
+    pub language: String,
+    #[serde(rename = "createdAt")]
+    pub created_at: i64,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+fn map_meeting_minutes_row(row: &rusqlite::Row) -> rusqlite::Result<MeetingMinutes> {
+    Ok(MeetingMinutes {
+        id: row.get("id")?,
+        project_id: row.get::<_, Option<String>>("project_id").unwrap_or(None),
+        title: row.get::<_, String>("title").unwrap_or_default(),
+        summary: row.get::<_, String>("summary").unwrap_or_default(),
+        data: serde_json::from_str(
+            &row.get::<_, String>("data").unwrap_or_else(|_| "{}".to_string())
+        ).unwrap_or_else(|_| serde_json::json!({})),
+        meeting_title: row.get::<_, String>("meeting_title").unwrap_or_default(),
+        meeting_no: row.get::<_, String>("meeting_no").unwrap_or_default(),
+        meeting_date: row.get::<_, String>("meeting_date").unwrap_or_default(),
+        language: row.get::<_, String>("language").unwrap_or_else(|_| "en".to_string()),
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+/// Pull the flattened scalar columns out of the full MeetingMinutesData blob.
+fn meeting_flat_fields(mm: &serde_json::Value) -> (String, String, String, String) {
+    let g = |k: &str, d: &str| mm.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string();
+    (g("meetingTitle", ""), g("meetingNo", ""), g("date", ""), g("language", "en"))
+}
+
+#[command]
+pub fn meeting_minutes_create(data: serde_json::Value) -> Result<MeetingMinutes, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = data.get("id").and_then(|v| v.as_str()).map(|s| s.to_string())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let project_id = data.get("projectId").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let title = data.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let summary = data.get("summary").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let mm = data.get("data").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let data_str = serde_json::to_string(&mm).unwrap_or_else(|_| "{}".to_string());
+    let (meeting_title, meeting_no, meeting_date, language) = meeting_flat_fields(&mm);
+
+    database::execute(
+        "INSERT INTO meeting_minutes (id, project_id, title, summary, data, meeting_title, meeting_no, meeting_date, language, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        &[
+            &id, &project_id, &title, &summary, &data_str,
+            &meeting_title, &meeting_no, &meeting_date, &language, &now, &now,
+        ]
+    ).map_err(|e| e.to_string())?;
+
+    meeting_minutes_get(id)?.ok_or("Meeting minutes not found after create".to_string())
+}
+
+#[command]
+pub fn meeting_minutes_list(project_id: Option<String>) -> Result<Vec<MeetingMinutes>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let sql = match &project_id {
+        Some(_) => "SELECT * FROM meeting_minutes WHERE project_id = ?1 ORDER BY created_at DESC",
+        None => "SELECT * FROM meeting_minutes ORDER BY created_at DESC",
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let rows = if let Some(pid) = project_id {
+        stmt.query_map([pid], map_meeting_minutes_row)
+    } else {
+        stmt.query_map([], map_meeting_minutes_row)
+    }.map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn meeting_minutes_get(id: String) -> Result<Option<MeetingMinutes>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let mut stmt = conn.prepare("SELECT * FROM meeting_minutes WHERE id = ?1").map_err(|e| e.to_string())?;
+    match stmt.query_row([&id], map_meeting_minutes_row) {
+        Ok(m) => Ok(Some(m)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+pub fn meeting_minutes_update(id: String, data: serde_json::Value) -> Result<MeetingMinutes, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let current = meeting_minutes_get(id.clone())?.ok_or("Meeting minutes not found")?;
+
+    // project_id: explicit key (incl. null) updates; absent keeps current
+    let project_id = if data.get("projectId").is_some() {
+        data.get("projectId").and_then(|v| v.as_str()).map(|s| s.to_string())
+    } else {
+        current.project_id.clone()
+    };
+    let title = data.get("title").and_then(|v| v.as_str()).unwrap_or(&current.title).to_string();
+    let summary = data.get("summary").and_then(|v| v.as_str()).unwrap_or(&current.summary).to_string();
+    let mm = data.get("data").cloned().unwrap_or_else(|| current.data.clone());
+    let data_str = serde_json::to_string(&mm).unwrap_or_else(|_| "{}".to_string());
+    let (meeting_title, meeting_no, meeting_date, language) = meeting_flat_fields(&mm);
+
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let rows = conn.execute(
+        "UPDATE meeting_minutes SET project_id=?1, title=?2, summary=?3, data=?4, meeting_title=?5, meeting_no=?6, meeting_date=?7, language=?8, updated_at=?9 WHERE id=?10",
+        rusqlite::params![
+            project_id, title, summary, data_str, meeting_title, meeting_no, meeting_date, language, now, id
+        ]
+    ).map_err(|e| e.to_string())?;
+    if rows == 0 {
+        return Err("Meeting minutes update failed: no rows affected".to_string());
+    }
+    drop(guard); // release mutex before re-acquiring in meeting_minutes_get
+    meeting_minutes_get(id)?.ok_or("Meeting minutes not found after update".to_string())
+}
+
+#[command]
+pub fn meeting_minutes_delete(id: String) -> Result<(), String> {
+    database::execute("DELETE FROM meeting_minutes WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ============================================================================
 //// CEO + LIBRARIAN + FIELD WORKERS ARCHITECTURE
 // ============================================================================
 // CEO + LIBRARIAN + FIELD WORKERS ARCHITECTURE

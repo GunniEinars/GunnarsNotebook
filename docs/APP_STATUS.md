@@ -1,9 +1,11 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.13.1
+**Version:** 3.13.2
 **Last Updated:** 2026-06-15
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · `cargo test` 58 passed · Vite build clean
+**Build Readiness:** ✅ TypeScript 0 errors · `cargo test` 60 passed · Vite build clean
+
+> **v3.13.2 (2026-06-15) — Roadmap Phase 3 COMPLETE: `meeting_minutes` migrated to a proper table (schema v21).** Meeting minutes (Verkís FS-013-05 Fundargerð) moved off `notes.metadata.subtype='meeting_minutes'` into a dedicated `meeting_minutes` table — the full nested `MeetingMinutesData` lives in a `data` JSON column, scalar fields flattened for queryability. All consumers (Calendar, CalendarIntelPanel, MeetingIntelligence, MeetingMinutesDialog, Atlas observationLayer) migrated to `ipc.meetingMinutes.*`; the observationLayer's dead meeting-action-item code (wrong `meta.type`/`meta.actionItems`) was fixed. Tilkynning is already in a proper table (`change_orders`) so needs no migration — **Phase 3 is complete**. See `BUILD_STATUS.md` → v3.13.2.
 
 > **v3.13.1 (2026-06-15) — Roadmap Phase 3 (notes→tables): `atlas_memory` migrated to a proper table (schema v20).** Atlas memories now live in a dedicated `atlas_memory` table instead of `notes.metadata.type='atlas_memory'`. Idempotent boot backfill from pre-v20 notes (additive — source notes retained, still filtered out of the notes board). `atlas_memory_*` commands re-assemble the flattened DB columns into the original nested `metadata` shape; `atlasMemory.ts` migrated off `note:*` and now derives its types from the ts-rs `AtlasMemory`/`AtlasMemoryMeta` wire types. Migration SQL extracted to a const + unit-tested. See `BUILD_STATUS.md` → v3.13.1.
 
@@ -118,16 +120,16 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 | Contacts | SQLite `project_contacts` table (v17) | name, company, email, phone, role, projects JSON |
 | Email Intel | **SQLite `email_intel` table (v19)** | Proper indexed table, migrated from notes on boot |
 | Atlas Memory | **SQLite `atlas_memory` table (v20)** | Proper indexed table, migrated from notes on boot |
-| Meeting Minutes | `notes.metadata.type = 'meeting_minutes'` | JSON metadata (Phase 3 migration pending) |
+| Meeting Minutes | **SQLite `meeting_minutes` table (v21)** | Proper indexed table (full data in `data` JSON), migrated from notes on boot |
 | Tilkynning | `change_orders.notes` JSON, `subtype:'tilkynning'` | JSON subtype |
 | Site Photos | localStorage (metadata) + `photos/<projectId>/` on disk (files) | `listPhotos()` / `getStoredPhotos()` |
 | Project Health History | SQLite `project_health_history` (v16) | one row per project per day |
 
 ---
 
-## Database Schema (v20)
+## Database Schema (v21)
 
-**Tables:** projects (+ `project_nr`), tasks, notes (+ metadata), events, settings, knowledge_bases, knowledge_base_documents, project_knowledge_bases, ai_contexts, ai_conversations, document_embeddings, time_entries, ref_trees, user_preferences, rfis, project_risks, project_submittals, change_orders, agent_action_log, agent_approvals, agent_feedback, agent_questions, workflow_rules, scaffold_sessions, project_templates, project_briefs, project_disciplines, discipline_monthly_plan, discipline_monthly_actuals, **project_contacts (v17), transmittals (v18), email_intel (v19), atlas_memory (v20)**
+**Tables:** projects (+ `project_nr`), tasks, notes (+ metadata), events, settings, knowledge_bases, knowledge_base_documents, project_knowledge_bases, ai_contexts, ai_conversations, document_embeddings, time_entries, ref_trees, user_preferences, rfis, project_risks, project_submittals, change_orders, agent_action_log, agent_approvals, agent_feedback, agent_questions, workflow_rules, scaffold_sessions, project_templates, project_briefs, project_disciplines, discipline_monthly_plan, discipline_monthly_actuals, **project_contacts (v17), transmittals (v18), email_intel (v19), atlas_memory (v20), meeting_minutes (v21)**
 
 **Schema version history:**
 - v1–v5: Core tables + agent tables
@@ -146,6 +148,7 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 - v18: `transmittals` proper table + SQL migration from `notes WHERE metadata.type='transmittal'` on first boot
 - v19: `email_intel` proper table + idempotent SQL backfill from `notes WHERE metadata.type='email_intel'` on boot (Phase 3). Migration SQL in `EMAIL_INTEL_V19_MIGRATION` const + unit-tested.
 - v20: `atlas_memory` proper table + idempotent SQL backfill from `notes WHERE metadata.type='atlas_memory'` on boot (Phase 3). Migration SQL in `ATLAS_MEMORY_V20_MIGRATION` const + unit-tested.
+- v21: `meeting_minutes` proper table + idempotent SQL backfill from `notes WHERE metadata.subtype='meeting_minutes'` on boot (Phase 3, final). Full `MeetingMinutesData` in `data` JSON; scalar fields flattened. Migration SQL in `MEETING_MINUTES_V21_MIGRATION` const + unit-tested.
 
 ---
 
@@ -187,7 +190,7 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 | Chat-tier vision path | `executeOllamaTask` vision/OCR tier still uses Ollama in cloud mode (minor; main image flows — chat paste, CatchUp, Photos — are mode-aware) |
 | Local mode throughput | Inherent to CPU 4B inference; single-queue serialization is by design. See `docs/LOCAL_MODE_GUIDE.md` |
 | Photo storage | Site photos in localStorage (metadata) + disk (files), not SQLite — fine for current scale; revisit if photo volume grows large |
-| Meeting minutes storage | Still notes-based (`metadata.type='meeting_minutes'`). Transmittals (v18), email_intel (v19), and atlas_memory (v20) have been migrated to proper tables; meeting minutes is the last remaining Phase 3 notes→table migration. |
+| Phase 3 notes→tables | **Complete.** transmittals (v18), email_intel (v19), atlas_memory (v20), meeting_minutes (v21) all migrated to proper tables. Tilkynning is intentionally NOT migrated: it already lives in the proper `change_orders` table (`subtype:'tilkynning'` inside the `notes` JSON column), not the shared notes register — it shares the unified Change Order register UI, so splitting it into a separate table would be a regression, not an improvement. The only residual smell is the opaque JSON blob in `change_orders.notes`, which Rust never deserializes (purely frontend-managed). |
 
 ---
 

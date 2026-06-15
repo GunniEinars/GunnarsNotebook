@@ -22,6 +22,7 @@ export type { JobDiagnostics } from './JobDiagnostics';
 export type { JobSummary } from './JobSummary';
 export type { KnowledgeBase } from './KnowledgeBase';
 export type { KnowledgeBaseDocument } from './KnowledgeBaseDocument';
+export type { MeetingMinutes } from './MeetingMinutes';
 export type { ModelHealth } from './ModelHealth';
 export type { Note } from './Note';
 export type { PerformanceMetric } from './PerformanceMetric';

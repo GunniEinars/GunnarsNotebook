@@ -427,41 +427,36 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
   // ── Meeting action items from last meeting (Phase 1c) ────────────────────────
   // Pass ALL action items — Atlas has full project context and can judge which are done.
   // Fuzzy cross-referencing against task titles was too fragile and produced false negatives.
+  // Meeting minutes live in the v21 `meeting_minutes` table; the agenda items[] array
+  // (each with actionBy/dateRequired) is the action-item source.
   try {
-    const notes: any[] = await tauriAdapter
-      .invoke<any[]>('note:list', { projectId })
-      .catch(() => []) || [];
-
-    const meetingNotes = notes
-      .filter((n) => {
-        try {
-          const meta = typeof n.metadata === 'string' ? JSON.parse(n.metadata) : (n.metadata || {});
-          return meta.type === 'meeting_minutes';
-        } catch { return false; }
-      })
+    const records = (await ipc.meetingMinutes.list(projectId).catch(() => []))
+      .slice()
       .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
-    if (meetingNotes.length > 0) {
-      const lastMeeting = meetingNotes[0];
-      const meta = typeof lastMeeting.metadata === 'string'
-        ? JSON.parse(lastMeeting.metadata)
-        : (lastMeeting.metadata || {});
-      const items: any[] = meta.actionItems || [];
+    if (records.length > 0) {
+      const lastMeeting = records[0];
+      const mm = (lastMeeting.data ?? {}) as any;
+      const items: any[] = Array.isArray(mm.items) ? mm.items : [];
 
       if (items.length > 0) {
-        const meetingDate = meta.date || meta.meetingDate || lastMeeting.createdAt;
+        const meetingDate = lastMeeting.meetingDate || mm.date || lastMeeting.createdAt;
         const daysAgo = meetingDate
           ? Math.floor((Date.now() - new Date(meetingDate).getTime()) / DAY_MS)
           : null;
 
-        // Only surface meetings from the last 14 days — older ones are noise
+        // Only surface meetings from the last 14 days — older ones are noise.
+        // Prefer items that carry an owner or were carried forward (isNew === false).
         if (daysAgo === null || daysAgo <= 14) {
-          observation.incompleteActionItems = items.slice(0, 8).map((item: any) => ({
-            text: item.text || item.description || item.action || '(unnamed)',
-            assignedTo: item.actionBy || item.assignedTo || item.owner || undefined,
-            dueDate: item.dueDate || item.deadline || undefined,
-            _meetingDaysAgo: daysAgo,
-          } as any));
+          const actionable = items.filter((i) => i.actionBy || i.isNew === false);
+          observation.incompleteActionItems = (actionable.length ? actionable : items)
+            .slice(0, 8)
+            .map((item: any) => ({
+              text: item.topic || item.content || item.text || '(unnamed)',
+              assignedTo: item.actionBy || item.assignedTo || item.owner || undefined,
+              dueDate: item.dateRequired || item.dueDate || item.deadline || undefined,
+              _meetingDaysAgo: daysAgo,
+            } as any));
         }
       }
     }

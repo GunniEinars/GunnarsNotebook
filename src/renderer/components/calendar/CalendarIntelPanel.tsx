@@ -31,8 +31,10 @@ import {
 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { tauriAdapter } from '../../lib/tauriAdapter';
-import { parseMeetingMinutes, type MeetingMinutesData } from '../meetings/meetingMinutesTypes';
+import { ipc } from '../../lib/ipc';
+import { recordToMeeting, type MeetingMinutesData, type MeetingMinutesRecord } from '../meetings/meetingMinutesTypes';
 import { MeetingMinutesDialog } from '../meetings/MeetingMinutesDialog';
+import { DATA_CHANGED_EVENT, type DataChangedDetail } from '../../lib/toolExecutor';
 import type { CalendarEvent, Project, Task } from '@/shared/types';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -76,11 +78,11 @@ interface EditingMinutes {
 }
 
 function OverviewPanel({
-  events, allTasks, allNotes, projects, onEventSelect,
+  events, allTasks, meetingMinutes, projects, onEventSelect,
 }: {
   events: CalendarEvent[];
   allTasks: Task[];
-  allNotes: any[];
+  meetingMinutes: MeetingMinutesRecord[];
   projects: Project[];
   onEventSelect: (e: CalendarEvent) => void;
 }) {
@@ -109,37 +111,27 @@ function OverviewPanel({
   // Meeting minutes saved this month
   const minutesThisMonth = useMemo(() => {
     const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
-    return allNotes.filter(n => {
-      try {
-        const m = typeof n.metadata === 'string' ? JSON.parse(n.metadata) : (n.metadata ?? {});
-        return m.subtype === 'meeting_minutes' && n.createdAt && new Date(n.createdAt).getTime() >= monthStart.getTime();
-      } catch { return false; }
-    }).length;
-  }, [allNotes]);
+    return meetingMinutes.filter(rec =>
+      rec.createdAt && new Date(rec.createdAt).getTime() >= monthStart.getTime()
+    ).length;
+  }, [meetingMinutes]);
 
   const meetingsThisWeek = upcoming.length;
 
   // Last 5 saved Fundargerðir across all projects
   const recentMinutes = useMemo(() => {
-    return allNotes
-      .filter(n => {
-        try {
-          const m = typeof n.metadata === 'string' ? JSON.parse(n.metadata) : (n.metadata ?? {});
-          return m.subtype === 'meeting_minutes';
-        } catch { return false; }
-      })
-      .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0))
+    return meetingMinutes
+      .slice()
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
       .slice(0, 5)
-      .map((n: any) => {
-        const rawMeta = typeof n.metadata === 'string' ? n.metadata : JSON.stringify(n.metadata || {});
-        const data = parseMeetingMinutes(rawMeta);
-        const proj = projects.find(p => p.id === n.projectId);
-        return { note: n, data, proj };
-      })
-      .filter((item: any) => item.data !== null) as Array<{ note: any; data: MeetingMinutesData; proj: Project | undefined }>;
-  }, [allNotes, projects]);
+      .map((rec) => {
+        const data = recordToMeeting(rec);
+        const proj = projects.find(p => p.id === rec.projectId);
+        return { note: rec, data, proj };
+      }) as Array<{ note: MeetingMinutesRecord; data: MeetingMinutesData; proj: Project | undefined }>;
+  }, [meetingMinutes, projects]);
 
-  const openMinutesForEdit = (item: { note: any; data: MeetingMinutesData; proj: Project | undefined }) => {
+  const openMinutesForEdit = (item: { note: MeetingMinutesRecord; data: MeetingMinutesData; proj: Project | undefined }) => {
     setEditingMinutes({
       noteId: item.note.id,
       data: item.data,
@@ -281,12 +273,12 @@ interface RelatedRfi {
 }
 
 function DetailPanel({
-  event, projects, allTasks, allNotes, onDeselect,
+  event, projects, allTasks, meetingMinutes, onDeselect,
 }: {
   event: CalendarEvent;
   projects: Project[];
   allTasks: Task[];
-  allNotes: any[];
+  meetingMinutes: MeetingMinutesRecord[];
   onDeselect: () => void;
 }) {
   const [rfis, setRfis] = useState<RelatedRfi[]>([]);
@@ -313,20 +305,15 @@ function DetailPanel({
   // Last Fundargerð for this project
   const lastMinutes = useMemo(() => {
     if (!event.projectId) return null;
-    const candidates = allNotes
-      .filter(n => {
-        try {
-          const m = typeof n.metadata === 'string' ? JSON.parse(n.metadata) : (n.metadata ?? {});
-          return m.subtype === 'meeting_minutes' && n.projectId === event.projectId;
-        } catch { return false; }
-      })
-      .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
+    const candidates = meetingMinutes
+      .filter(rec => rec.projectId === event.projectId)
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     return candidates[0] ?? null;
-  }, [allNotes, event.projectId]);
+  }, [meetingMinutes, event.projectId]);
 
   const lastMinutesData = useMemo(() => {
     if (!lastMinutes) return null;
-    try { return parseMeetingMinutes(lastMinutes.metadata); } catch { return null; }
+    try { return recordToMeeting(lastMinutes); } catch { return null; }
   }, [lastMinutes]);
 
   // Unresolved action items from last Fundargerð
@@ -339,14 +326,11 @@ function DetailPanel({
   // Does a Fundargerð already exist for this event's date?
   const minutesExistForDate = useMemo(() => {
     const eventDateStr = fmtDateIso(new Date(event.startDate));
-    return allNotes.some(n => {
-      try {
-        const m = typeof n.metadata === 'string' ? JSON.parse(n.metadata) : (n.metadata ?? {});
-        if (m.subtype !== 'meeting_minutes') return false;
-        return m.date === eventDateStr || (n.createdAt && fmtDateIso(new Date(n.createdAt)) === eventDateStr);
-      } catch { return false; }
+    return meetingMinutes.some(rec => {
+      if (rec.meetingDate === eventDateStr) return true;
+      return rec.createdAt && fmtDateIso(new Date(rec.createdAt)) === eventDateStr;
     });
-  }, [allNotes, event.startDate]);
+  }, [meetingMinutes, event.startDate]);
 
   // Fetch RFIs for the linked project
   useEffect(() => {
@@ -558,15 +542,30 @@ interface Props {
   selectedEvent: CalendarEvent | null;
   events: CalendarEvent[];
   allTasks: Task[];
-  allNotes: any[];
   projects: Project[];
   onEventSelect: (event: CalendarEvent) => void;
   onDeselect: () => void;
 }
 
 export function CalendarIntelPanel({
-  selectedEvent, events, allTasks, allNotes, projects, onEventSelect, onDeselect,
+  selectedEvent, events, allTasks, projects, onEventSelect, onDeselect,
 }: Props) {
+  // Meeting minutes now live in their own v21 table (no longer notes).
+  const [meetingMinutes, setMeetingMinutes] = useState<MeetingMinutesRecord[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      ipc.meetingMinutes.list().then(recs => { if (!cancelled) setMeetingMinutes(recs); }).catch(() => {});
+    };
+    load();
+    const handler = (e: Event) => {
+      const d = (e as CustomEvent<DataChangedDetail>).detail;
+      if (!d || d.type === 'meeting_minutes' || d.type === 'all') load();
+    };
+    window.addEventListener(DATA_CHANGED_EVENT, handler);
+    return () => { cancelled = true; window.removeEventListener(DATA_CHANGED_EVENT, handler); };
+  }, []);
+
   return (
     <div className="h-full flex flex-col">
       <div className="flex items-center gap-2 pb-4 border-b mb-4 shrink-0">
@@ -590,7 +589,7 @@ export function CalendarIntelPanel({
                 event={selectedEvent}
                 projects={projects}
                 allTasks={allTasks}
-                allNotes={allNotes}
+                meetingMinutes={meetingMinutes}
                 onDeselect={onDeselect}
               />
             </motion.div>
@@ -605,7 +604,7 @@ export function CalendarIntelPanel({
               <OverviewPanel
                 events={events}
                 allTasks={allTasks}
-                allNotes={allNotes}
+                meetingMinutes={meetingMinutes}
                 projects={projects}
                 onEventSelect={onEventSelect}
               />

@@ -102,6 +102,45 @@ FROM notes n
 WHERE n.metadata IS NOT NULL
     AND json_extract(n.metadata, '$.type') = 'atlas_memory';";
 
+// Schema v21: meeting_minutes proper table + idempotent backfill from notes
+// (metadata.subtype='meeting_minutes' — NOTE: discriminator is `subtype`, not `type`).
+// The full MeetingMinutesData object (nested attendees[]/items[]) is preserved verbatim
+// in the `data` column = the entire note metadata JSON; a few scalar fields are flattened
+// out for queryability (meeting_title/meeting_no/meeting_date/language). Additive — source
+// notes are NOT deleted.
+pub(crate) const MEETING_MINUTES_V21_MIGRATION: &str = "CREATE TABLE IF NOT EXISTS meeting_minutes (
+  id TEXT PRIMARY KEY,
+  project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+  title TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  data TEXT NOT NULL DEFAULT '{}',
+  meeting_title TEXT NOT NULL DEFAULT '',
+  meeting_no TEXT NOT NULL DEFAULT '',
+  meeting_date TEXT NOT NULL DEFAULT '',
+  language TEXT NOT NULL DEFAULT 'en',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_meeting_minutes_project ON meeting_minutes(project_id);
+CREATE INDEX IF NOT EXISTS idx_meeting_minutes_date ON meeting_minutes(meeting_date);
+INSERT OR IGNORE INTO meeting_minutes
+  (id, project_id, title, summary, data, meeting_title, meeting_no, meeting_date, language, created_at, updated_at)
+SELECT
+  n.id,
+  n.project_id,
+  COALESCE(n.title, ''),
+  COALESCE(n.content, ''),
+  n.metadata,
+  COALESCE(json_extract(n.metadata, '$.meetingTitle'), ''),
+  COALESCE(json_extract(n.metadata, '$.meetingNo'), ''),
+  COALESCE(json_extract(n.metadata, '$.date'), ''),
+  COALESCE(json_extract(n.metadata, '$.language'), 'en'),
+  n.created_at,
+  n.updated_at
+FROM notes n
+WHERE n.metadata IS NOT NULL
+  AND json_extract(n.metadata, '$.subtype') = 'meeting_minutes';";
+
 pub fn init_database(db_path: &str) -> Result<()> {
     let conn = Connection::open(db_path)?;
 
@@ -1504,6 +1543,22 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
             }
         }
     }
+
+    // // v21: meeting_minutes proper table — migrated from notes metadata JSON
+    if schema_version < 21 {
+        let r = conn
+            .execute_batch(&format!("{}\nPRAGMA user_version = 21;", MEETING_MINUTES_V21_MIGRATION));
+        match r {
+            Ok(_) => println!("[Database] Schema v21 migration complete (meeting_minutes table + data migration from notes)"),
+            Err(e) => {
+                let s = e.to_string();
+                if !s.contains("already exists") {
+                    eprintln!("[Database] Schema v21 warning (non-fatal): {}", s);
+                }
+                let _ = conn.execute_batch("PRAGMA user_version = 21;");
+            }
+        }
+    }
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).
@@ -1875,6 +1930,66 @@ mod atlas_memory_migration_tests {
         conn.execute_batch(ATLAS_MEMORY_V20_MIGRATION).unwrap();
         let count2: i64 = conn
             .query_row("SELECT COUNT(*) FROM atlas_memory", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count2, 1, "re-running the migration must be idempotent");
+    }
+}
+
+#[cfg(test)]
+mod meeting_minutes_migration_tests {
+    use super::MEETING_MINUTES_V21_MIGRATION;
+    use rusqlite::Connection;
+
+    /// Proves the v21 backfill copies meeting_minutes notes (discriminator = `subtype`)
+    /// into the meeting_minutes table: full MeetingMinutesData preserved in `data`,
+    /// scalar fields flattened, nested items[] survive, idempotent.
+    #[test]
+    fn v21_backfills_meeting_minutes_from_notes() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        conn.execute_batch(
+            "CREATE TABLE notes (id TEXT, project_id TEXT, title TEXT, content TEXT, metadata TEXT, created_at INTEGER, updated_at INTEGER);"
+        ).unwrap();
+        // One meeting_minutes note (subtype discriminator, nested items[]) + one unrelated note.
+        conn.execute(
+            "INSERT INTO notes VALUES ('mm1','p1','COORDINATION MEETING 003 — Proj','summary text', ?1, 100, 200)",
+            [r#"{"subtype":"meeting_minutes","language":"is","meetingTitle":"COORDINATION MEETING","meetingNo":"003","date":"2026-06-10","items":[{"itemNo":"1.1","topic":"Raflagnir","content":"detail","actionBy":"GOE","dateRequired":"2026-06-20"}],"attendees":[{"name":"Alice","present":true}]}"#],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO notes VALUES ('n1','p1','Plain','body', '{\"type\":\"plain\"}', 1, 2)",
+            [],
+        ).unwrap();
+
+        conn.execute_batch(MEETING_MINUTES_V21_MIGRATION).unwrap();
+
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM meeting_minutes", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "only the meeting_minutes note should migrate");
+
+        let (title, summary, meeting_title, meeting_no, meeting_date, language, data): (
+            String, String, String, String, String, String, String,
+        ) = conn
+            .query_row(
+                "SELECT title, summary, meeting_title, meeting_no, meeting_date, language, data FROM meeting_minutes WHERE id='mm1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+            )
+            .unwrap();
+        assert_eq!(title, "COORDINATION MEETING 003 — Proj");
+        assert_eq!(summary, "summary text");
+        assert_eq!(meeting_title, "COORDINATION MEETING");
+        assert_eq!(meeting_no, "003");
+        assert_eq!(meeting_date, "2026-06-10");
+        assert_eq!(language, "is");
+        // Full payload (incl. nested items[]) preserved verbatim in `data`.
+        assert!(data.contains("\"itemNo\":\"1.1\""), "nested items must survive in data blob");
+        assert!(data.contains("\"actionBy\":\"GOE\""));
+
+        // Idempotent re-run.
+        conn.execute_batch(MEETING_MINUTES_V21_MIGRATION).unwrap();
+        let count2: i64 = conn
+            .query_row("SELECT COUNT(*) FROM meeting_minutes", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count2, 1, "re-running the migration must be idempotent");
     }
