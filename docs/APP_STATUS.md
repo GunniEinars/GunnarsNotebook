@@ -1,9 +1,13 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.12.7
-**Last Updated:** 2026-06-12
+**Version:** 3.13.1
+**Last Updated:** 2026-06-15
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
+**Build Readiness:** ✅ TypeScript 0 errors · `cargo test` 58 passed · Vite build clean
+
+> **v3.13.1 (2026-06-15) — Roadmap Phase 3 (notes→tables): `atlas_memory` migrated to a proper table (schema v20).** Atlas memories now live in a dedicated `atlas_memory` table instead of `notes.metadata.type='atlas_memory'`. Idempotent boot backfill from pre-v20 notes (additive — source notes retained, still filtered out of the notes board). `atlas_memory_*` commands re-assemble the flattened DB columns into the original nested `metadata` shape; `atlasMemory.ts` migrated off `note:*` and now derives its types from the ts-rs `AtlasMemory`/`AtlasMemoryMeta` wire types. Migration SQL extracted to a const + unit-tested. See `BUILD_STATUS.md` → v3.13.1.
+
+> **v3.13.0 (2026-06-14) — Roadmap Phase 3 (notes→tables): `email_intel` migrated to a proper table (schema v19).** Email-intel records moved off `notes.metadata.type='email_intel'` into a dedicated `email_intel` table with idempotent boot backfill; email components migrated to `ipc.emailIntel.*`. Git repo initialised as the safety baseline. See `BUILD_STATUS.md` → v3.13.0.
 
 > **v3.12.7 (2026-06-12) — Roadmap Phase 2 (typed Rust↔TS boundary via ts-rs).** Added a `npm run gen:bindings` codegen pipeline; generated **34 TS types** from the Rust structs into `src/renderer/lib/bindings/`. The **registers domain** (RFI/CO/Risk/Submittal/Transmittal/Contact) AND the **core shared entities** (`Project, Task, Note, CalendarEvent, KnowledgeBase, KnowledgeBaseDocument, TimeEntry` in `shared/types`) now derive their frontend types from those wire types — so a Rust field rename/retype now fails frontend compilation. Reconciling these also fixed a long-standing `Date`-vs-`number` timestamp type-lie (and a latent Calendar recurrence bug). Chose ts-rs (stable) over tauri-specta (RC/risky for the shipping build). See `BUILD_STATUS.md` → v3.12.7.
 
@@ -65,7 +69,7 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 | Atlas morning brief | ✅ | Calendar-aware daily digest sent via Telegram. Fetches today's events; for each meeting's linked project shows overdue RFIs (with days count), critical risks, overdue tasks. Scans portfolio for RFIs >14d unanswered + critical risks with no mitigation. Sections: 📅 Today's Schedule / ⚠️ Priority Items / 📋 Atlas Yesterday. Fires once per day, deduped via localStorage. |
 | Per-project mode toggle | ✅ | "Supervised" (asks approval) / "Autonomous" (acts freely) — shown in project header |
 | Atlas chat (tool use) | ✅ | All PM register tools wired, hallucination fix |
-| Atlas Memory Vault | ✅ | Extraction (25 decision keywords) + ranking + `/memory` UI |
+| Atlas Memory Vault | ✅ | Extraction (25 decision keywords) + ranking + `/memory` UI. **v3.13.1:** backed by the `atlas_memory` table (schema v20), no longer notes-based. |
 | Atlas Asks Questions | ✅ | Telegram push + in-app Yes/No UI |
 | Note-spam guard | ✅ | Blocks repeated create_note; lists 5 specific alternatives |
 | Budget overrun alerts | ✅ | >15% advisory Telegram; >25% mandatory Telegram with project name |
@@ -112,18 +116,18 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 |-----------|---------|---------------|
 | Transmittals | **SQLite `transmittals` table (v18)** | Proper indexed table, migrated from notes on boot |
 | Contacts | SQLite `project_contacts` table (v17) | name, company, email, phone, role, projects JSON |
-| Email Intel | `notes.metadata.type = 'email_intel'` | JSON metadata |
-| Atlas Memory | `notes.metadata.type = 'atlas_memory'` | JSON metadata |
-| Meeting Minutes | `notes.metadata.type = 'meeting_minutes'` | JSON metadata |
+| Email Intel | **SQLite `email_intel` table (v19)** | Proper indexed table, migrated from notes on boot |
+| Atlas Memory | **SQLite `atlas_memory` table (v20)** | Proper indexed table, migrated from notes on boot |
+| Meeting Minutes | `notes.metadata.type = 'meeting_minutes'` | JSON metadata (Phase 3 migration pending) |
 | Tilkynning | `change_orders.notes` JSON, `subtype:'tilkynning'` | JSON subtype |
 | Site Photos | localStorage (metadata) + `photos/<projectId>/` on disk (files) | `listPhotos()` / `getStoredPhotos()` |
 | Project Health History | SQLite `project_health_history` (v16) | one row per project per day |
 
 ---
 
-## Database Schema (v18)
+## Database Schema (v20)
 
-**Tables:** projects (+ `project_nr`), tasks, notes (+ metadata), events, settings, knowledge_bases, knowledge_base_documents, project_knowledge_bases, ai_contexts, ai_conversations, document_embeddings, time_entries, ref_trees, user_preferences, rfis, project_risks, project_submittals, change_orders, agent_action_log, agent_approvals, agent_feedback, agent_questions, workflow_rules, scaffold_sessions, project_templates, project_briefs, project_disciplines, discipline_monthly_plan, discipline_monthly_actuals, **project_contacts (v17), transmittals (v18)**
+**Tables:** projects (+ `project_nr`), tasks, notes (+ metadata), events, settings, knowledge_bases, knowledge_base_documents, project_knowledge_bases, ai_contexts, ai_conversations, document_embeddings, time_entries, ref_trees, user_preferences, rfis, project_risks, project_submittals, change_orders, agent_action_log, agent_approvals, agent_feedback, agent_questions, workflow_rules, scaffold_sessions, project_templates, project_briefs, project_disciplines, discipline_monthly_plan, discipline_monthly_actuals, **project_contacts (v17), transmittals (v18), email_intel (v19), atlas_memory (v20)**
 
 **Schema version history:**
 - v1–v5: Core tables + agent tables
@@ -140,6 +144,8 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 - v16: `project_health_history` (id, project_id, recorded_date UNIQUE, health_score, urgency_score, overdue_tasks, overdue_rfis, created_at)
 - v17: `project_contacts` (id, name, company, email, phone, role, notes, projects JSON, source, created_at, updated_at)
 - v18: `transmittals` proper table + SQL migration from `notes WHERE metadata.type='transmittal'` on first boot
+- v19: `email_intel` proper table + idempotent SQL backfill from `notes WHERE metadata.type='email_intel'` on boot (Phase 3). Migration SQL in `EMAIL_INTEL_V19_MIGRATION` const + unit-tested.
+- v20: `atlas_memory` proper table + idempotent SQL backfill from `notes WHERE metadata.type='atlas_memory'` on boot (Phase 3). Migration SQL in `ATLAS_MEMORY_V20_MIGRATION` const + unit-tested.
 
 ---
 
@@ -181,7 +187,7 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 | Chat-tier vision path | `executeOllamaTask` vision/OCR tier still uses Ollama in cloud mode (minor; main image flows — chat paste, CatchUp, Photos — are mode-aware) |
 | Local mode throughput | Inherent to CPU 4B inference; single-queue serialization is by design. See `docs/LOCAL_MODE_GUIDE.md` |
 | Photo storage | Site photos in localStorage (metadata) + disk (files), not SQLite — fine for current scale; revisit if photo volume grows large |
-| Email intel + meeting minutes storage | Still notes-based (metadata.type). Only transmittals migrated to proper table (v18). These are lower-frequency writes and the notes pattern works; proper migration deferred. |
+| Meeting minutes storage | Still notes-based (`metadata.type='meeting_minutes'`). Transmittals (v18), email_intel (v19), and atlas_memory (v20) have been migrated to proper tables; meeting minutes is the last remaining Phase 3 notes→table migration. |
 
 ---
 

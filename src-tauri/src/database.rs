@@ -63,6 +63,45 @@ FROM notes n
 WHERE n.metadata IS NOT NULL
   AND json_extract(n.metadata, '$.type') = 'email_intel';";
 
+// Schema v20: atlas_memory proper table + idempotent backfill from notes
+// (metadata.type='atlas_memory'). Same const-shared-with-the-test pattern as v19.
+pub(crate) const ATLAS_MEMORY_V20_MIGRATION: &str = "CREATE TABLE IF NOT EXISTS atlas_memory (
+  id TEXT PRIMARY KEY,
+  project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+  title TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'atlas',
+  category TEXT NOT NULL DEFAULT 'insight',
+  confidence REAL NOT NULL DEFAULT 0.7,
+  last_accessed INTEGER NOT NULL DEFAULT 0,
+  access_count INTEGER NOT NULL DEFAULT 0,
+  tags TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_atlas_memory_project ON atlas_memory(project_id);
+CREATE INDEX IF NOT EXISTS idx_atlas_memory_category ON atlas_memory(category);
+-- Migrate existing Atlas memories from notes (metadata.type='atlas_memory').
+-- Additive: source notes are NOT deleted.
+INSERT OR IGNORE INTO atlas_memory
+  (id, project_id, title, content, source, category, confidence, last_accessed, access_count, tags, created_at, updated_at)
+SELECT
+  n.id,
+  json_extract(n.metadata, '$.projectId'),
+  n.title,
+  COALESCE(n.content, ''),
+  COALESCE(json_extract(n.metadata, '$.source'), 'atlas'),
+  COALESCE(json_extract(n.metadata, '$.category'), 'insight'),
+  COALESCE(json_extract(n.metadata, '$.confidence'), 0.7),
+  COALESCE(json_extract(n.metadata, '$.lastAccessed'), n.updated_at),
+  COALESCE(json_extract(n.metadata, '$.accessCount'), 0),
+  COALESCE(json_extract(n.metadata, '$.tags'), '[]'),
+  n.created_at,
+  n.updated_at
+FROM notes n
+WHERE n.metadata IS NOT NULL
+    AND json_extract(n.metadata, '$.type') = 'atlas_memory';";
+
 pub fn init_database(db_path: &str) -> Result<()> {
     let conn = Connection::open(db_path)?;
 
@@ -1450,6 +1489,21 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
         }
     }
 
+    // // v20: atlas_memory proper table — migrated from notes metadata JSON
+    if schema_version < 20 {
+        let r = conn
+            .execute_batch(&format!("{}\nPRAGMA user_version = 20;", ATLAS_MEMORY_V20_MIGRATION));
+        match r {
+            Ok(_) => println!("[Database] Schema v20 migration complete (atlas_memory table + data migration from notes)"),
+            Err(e) => {
+                let s = e.to_string();
+                if !s.contains("already exists") {
+                    eprintln!("[Database] Schema v20 warning (non-fatal): {}", s);
+                }
+                let _ = conn.execute_batch("PRAGMA user_version = 20;");
+            }
+        }
+    }
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).
@@ -1765,6 +1819,62 @@ mod email_intel_migration_tests {
         conn.execute_batch(EMAIL_INTEL_V19_MIGRATION).unwrap();
         let count2: i64 = conn
             .query_row("SELECT COUNT(*) FROM email_intel", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count2, 1, "re-running the migration must be idempotent");
+    }
+}
+
+#[cfg(test)]
+mod atlas_memory_migration_tests {
+    use super::ATLAS_MEMORY_V20_MIGRATION;
+    use rusqlite::Connection;
+
+    /// Proves the v20 backfill copies atlas_memory notes into the atlas_memory table
+    /// (field mapping + REAL confidence + idempotency) against the real SQLite engine.
+    #[test]
+    fn v20_backfills_atlas_memory_from_notes() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        conn.execute_batch(
+            "CREATE TABLE notes (id TEXT, project_id TEXT, title TEXT, content TEXT, metadata TEXT, created_at INTEGER, updated_at INTEGER);"
+        ).unwrap();
+        // One atlas_memory note (tags stored as a JSON array in metadata) + one unrelated note.
+        conn.execute(
+            "INSERT INTO notes VALUES ('m1','p1','Decided X','reasoning…', ?1, 100, 200)",
+            [r#"{"type":"atlas_memory","source":"atlas","category":"decision","confidence":0.9,"projectId":"p1","lastAccessed":150,"accessCount":3,"tags":["ProjAlpha","create_rfi"]}"#],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO notes VALUES ('n1','p1','Plain','body', '{\"type\":\"plain\"}', 1, 2)",
+            [],
+        ).unwrap();
+
+        conn.execute_batch(ATLAS_MEMORY_V20_MIGRATION).unwrap();
+
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM atlas_memory", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "only the atlas_memory note should migrate");
+
+        let (title, source, category, confidence, access, tags): (
+            String, String, String, f64, i64, String,
+        ) = conn
+            .query_row(
+                "SELECT title, source, category, confidence, access_count, tags FROM atlas_memory WHERE id='m1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            )
+            .unwrap();
+        assert_eq!(title, "Decided X");
+        assert_eq!(source, "atlas");
+        assert_eq!(category, "decision");
+        assert_eq!(confidence, 0.9);
+        assert_eq!(access, 3);
+        assert_eq!(tags, r#"["ProjAlpha","create_rfi"]"#);
+
+        // Idempotent re-run.
+        conn.execute_batch(ATLAS_MEMORY_V20_MIGRATION).unwrap();
+        let count2: i64 = conn
+            .query_row("SELECT COUNT(*) FROM atlas_memory", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count2, 1, "re-running the migration must be idempotent");
     }

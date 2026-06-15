@@ -2,7 +2,8 @@
  * Memory Vault — Atlas's persistent knowledge base.
  *
  * Displays memories that Atlas has extracted from its own autonomous decisions,
- * plus manually added entries. All stored as notes with metadata.type = 'atlas_memory'.
+ * plus manually added entries. Stored in the `atlas_memory` table (schema v20)
+ * via the atlasMemory.ts service layer.
  *
  * Users can: view, edit, delete, and manually add memory entries.
  */

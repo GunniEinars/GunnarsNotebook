@@ -1281,6 +1281,155 @@ pub fn email_intel_delete(id: String) -> Result<(), String> {
 }
 
 // ============================================================================
+//// ATLAS MEMORY COMMANDS (schema v20 — proper table, migrated from notes)
+// ============================================================================
+
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct AtlasMemoryMeta {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub source: String,
+    pub category: String,
+    pub confidence: f64,
+    #[serde(rename = "projectId", skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(rename = "lastAccessed")]
+    pub last_accessed: i64,
+    #[serde(rename = "accessCount")]
+    pub access_count: i64,
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct AtlasMemory {
+    pub id: String,
+    pub title: String,
+    pub content: String,
+    pub metadata: AtlasMemoryMeta,
+    #[serde(rename = "createdAt")]
+    pub created_at: i64,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+fn map_atlas_memory_row(row: &rusqlite::Row) -> rusqlite::Result<AtlasMemory> {
+    Ok(AtlasMemory {
+        id: row.get("id")?,
+        title: row.get::<_, String>("title").unwrap_or_default(),
+        content: row.get::<_, String>("content").unwrap_or_default(),
+        metadata: AtlasMemoryMeta {
+            kind: "atlas_memory".to_string(),
+            source: row.get::<_, String>("source").unwrap_or_else(|_| "atlas".to_string()),
+            category: row.get::<_, String>("category").unwrap_or_else(|_| "insight".to_string()),
+            confidence: row.get::<_, f64>("confidence").unwrap_or(0.7),
+            project_id: row.get::<_, Option<String>>("project_id").unwrap_or(None),
+            last_accessed: row.get::<_, i64>("last_accessed").unwrap_or(0),
+            access_count: row.get::<_, i64>("access_count").unwrap_or(0),
+            tags: serde_json::from_str(
+                &row.get::<_, String>("tags").unwrap_or_else(|_| "[]".to_string())
+            ).unwrap_or_default(),
+        },
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+#[command]
+pub fn atlas_memory_create(data: serde_json::Value) -> Result<AtlasMemory, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = data.get("id").and_then(|v| v.as_str()).map(|s| s.to_string())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let title = data.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let content = data.get("content").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let m = data.get("metadata").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let project_id = m.get("projectId").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let source = m.get("source").and_then(|v| v.as_str()).unwrap_or("atlas").to_string();
+    let category = m.get("category").and_then(|v| v.as_str()).unwrap_or("insight").to_string();
+    let confidence = m.get("confidence").and_then(|v| v.as_f64()).unwrap_or(0.7);
+    let last_accessed = m.get("lastAccessed").and_then(|v| v.as_i64()).unwrap_or(now);
+    let access_count = m.get("accessCount").and_then(|v| v.as_i64()).unwrap_or(0);
+        let tags_str = serde_json::to_string(
+        &m.get("tags").cloned().unwrap_or_else(|| serde_json::json!([]))
+    ).unwrap_or_else(|_| "[]".to_string());
+    database::execute(
+        "INSERT INTO atlas_memory (id, project_id, title, content, source, category, confidence, last_accessed, access_count, tags, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        &[
+            &id, &project_id, &title, &content, &source, &category,
+            &confidence, &last_accessed, &access_count, &tags_str, &now, &now,
+        ],
+    ).map_err(|e| e.to_string())?;
+    atlas_memory_get(id)?.ok_or("Atlas memory not found after create".to_string())
+}
+
+#[command]
+pub fn atlas_memory_list(_project_id: Option<String>) -> Result<Vec<AtlasMemory>, String> {
+    // Atlas memories are global + project-scoped; the frontend ranks. Return all.
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let mut stmt = conn
+        .prepare("SELECT * FROM atlas_memory ORDER BY updated_at DESC")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], map_atlas_memory_row).map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn atlas_memory_get(id: String) -> Result<Option<AtlasMemory>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+        let mut stmt = conn.prepare("SELECT * FROM atlas_memory WHERE id = ?1").map_err(|e| e.to_string())?;
+    match stmt.query_row([&id], map_atlas_memory_row) {
+        Ok(m) => Ok(Some(m)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+pub fn atlas_memory_update(id: String, data: serde_json::Value) -> Result<AtlasMemory, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let current = atlas_memory_get(id.clone())?.ok_or("Atlas memory not found")?;
+    let cur = current.metadata;    let m = data.get("metadata").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let mget = |key: &str| m.get(key);
+    let title = data.get("title").and_then(|v| v.as_str()).unwrap_or(&current.title).to_string();
+    let content = data.get("content").and_then(|v| v.as_str()).unwrap_or(&current.content).to_string();
+    let source = mget("source").and_then(|v| v.as_str()).unwrap_or(&cur.source).to_string();
+    let category = mget("category").and_then(|v| v.as_str()).unwrap_or(&cur.category).to_string();
+    let confidence = mget("confidence").and_then(|v| v.as_f64()).unwrap_or(cur.confidence);
+    let project_id = if mget("projectId").is_some() {
+        mget("projectId").and_then(|v| v.as_str()).map(|s| s.to_string())
+    } else {
+        cur.project_id.clone()
+    };
+    let last_accessed = mget("lastAccessed").and_then(|v| v.as_i64()).unwrap_or(cur.last_accessed);
+    let access_count = mget("accessCount").and_then(|v| v.as_i64()).unwrap_or(cur.access_count);
+    let tags_str = serde_json::to_string(
+        &mget("tags").cloned().unwrap_or_else(|| serde_json::json!(cur.tags))
+    ).unwrap_or_else(|_| "[]".to_string());
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let rows = conn.execute(
+        "UPDATE atlas_memory SET title=?1, content=?2, source=?3, category=?4, confidence=?5, project_id=?6, last_accessed=?7, access_count=?8, tags=?9, updated_at=?10 WHERE id=?11",
+        rusqlite::params![title, content, source, category, confidence, project_id, last_accessed, access_count, tags_str, now, id]
+    ).map_err(|e| e.to_string())?;
+    if rows == 0 {
+        return Err("Atlas memory update failed: no rows affected".to_string());
+    }
+    drop(guard);
+    atlas_memory_get(id)?.ok_or("Atlas memory not found after update".to_string())
+}
+
+#[command]
+pub fn atlas_memory_delete(id: String) -> Result<(), String> {
+    database::execute("DELETE FROM atlas_memory WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ============================================================================
+//// CEO + LIBRARIAN + FIELD WORKERS ARCHITECTURE
+// ============================================================================
 // CEO + LIBRARIAN + FIELD WORKERS ARCHITECTURE
 // Upload-time preprocessing pipeline commands
 // ============================================================================

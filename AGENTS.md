@@ -52,7 +52,7 @@
 |-------|-----------|
 | Frontend | React 18 (TypeScript), Tailwind CSS, Framer Motion, Zustand |
 | Desktop shell | Tauri v2 (Rust) — **NEVER Electron** |
-| Database | SQLite via Tauri plugins — schema v19 |
+| Database | SQLite via Tauri plugins — schema v20 |
 | Build | Vite (frontend), Tauri CLI |
 | Charts | Recharts |
 | UI primitives | Shadcn UI + Radix |
@@ -85,7 +85,7 @@
 
 ---
 
-## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.13.0
+## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.13.1
 
 Engineering project management app for **Verkís hf.** (Icelandic engineering consultancy). Optimized for Icelandic-language content and ÍST 35:2018 construction contract workflows.
 
@@ -109,23 +109,24 @@ Engineering project management app for **Verkís hf.** (Icelandic engineering co
 - **Loop:** observe → plan → execute (dynamic interval 3h–35min based on urgency)
 - **Tools:** all PM register tools + `send_telegram_message` + `web_search` + `list_contacts`
 - **Approval gate:** `create_rfi`, `create_transmittal`, `create_change_order`, `create_risk`, `create_submittal` require approval. Approval alerts sent to Telegram with ✅/❌ inline keyboard.
-- **Memory:** extracts decisions to `notes.metadata.type = 'atlas_memory'`, injects top-5 into planning prompt
+- **Memory:** extracts decisions to the `atlas_memory` table (v20) via `atlasMemory:create/list/get/update/delete`, injects top-5 into planning prompt. UI at `/memory` (MemoryVault). Service layer = `atlasMemory.ts` (multi-layer spam guards).
 - **Fallback:** cloud failure → local; TTF timeout → consent dialog or auto-fallback
 - **Self-trigger suppression:** 90s cooldown after each action prevents Atlas from re-observing its own data changes
 - **Multi-action:** urgency > 9 → 2 actions/cycle; steps 2+ bypass inter-step rate limit (fixed bug where second action always blocked)
 - **Intelligence injections:** 7-day health trend, portfolio overload detection, meeting action items from last 14 days
 
-### Database Schema (v19)
-**PRAGMA user_version = 19**
+### Database Schema (v20)
+**PRAGMA user_version = 20**
 
-Key tables: `projects` (+ `project_nr`), `tasks`, `notes`, `events`, `rfis`, `change_orders`, `project_risks`, `project_submittals`, `project_disciplines`, `discipline_monthly_plan`, `discipline_monthly_actuals`, `agent_action_log` (trimmed to 1000 rows), `agent_approvals`, `agent_questions`, `agent_feedback`, `workflow_rules`, `document_embeddings`, `project_health_history` (v16), `project_contacts` (v17), `transmittals` (v18), `email_intel` (v19)
+Key tables: `projects` (+ `project_nr`), `tasks`, `notes`, `events`, `rfis`, `change_orders`, `project_risks`, `project_submittals`, `project_disciplines`, `discipline_monthly_plan`, `discipline_monthly_actuals`, `agent_action_log` (trimmed to 1000 rows), `agent_approvals`, `agent_questions`, `agent_feedback`, `workflow_rules`, `document_embeddings`, `project_health_history` (v16), `project_contacts` (v17), `transmittals` (v18), `email_intel` (v19), `atlas_memory` (v20)
 
 Recent migrations:
 - v15 = `projects.project_nr`
 - v16 = `project_health_history` (daily health snapshots, UNIQUE(project_id, recorded_date))
 - v17 = `project_contacts` (name, company, email, phone, role, notes, projects JSON, source)
 - v18 = `transmittals` proper table + SQL migration from notes on boot
-- v19 = `email_intel` proper table + idempotent SQL backfill from notes on boot (Phase 3). Migration SQL extracted to `EMAIL_INTEL_V19_MIGRATION` const + unit-tested. **NOTE: `cargo test` regenerates raw `lib/bindings/` (with `bigint`) — always run `npm run gen:bindings` after, never `cargo test` alone, to re-apply the `bigint`→`number`/JsonValue post-processing.**
+- v19 = `email_intel` proper table + idempotent SQL backfill from notes on boot (Phase 3). Migration SQL extracted to `EMAIL_INTEL_V19_MIGRATION` const + unit-tested.
+- v20 = `atlas_memory` proper table + idempotent SQL backfill from notes (`metadata.type='atlas_memory'`) on boot (Phase 3). Flattened columns (source/category/confidence/last_accessed/access_count/tags JSON) mapped back into a nested `metadata` object by the command layer; frontend `atlasMemory.ts` derives its types from the ts-rs `AtlasMemory`/`AtlasMemoryMeta` wire types. Migration SQL extracted to `ATLAS_MEMORY_V20_MIGRATION` const + unit-tested. **NOTE: `cargo test` regenerates raw `lib/bindings/` (with `bigint`) — always run `npm run gen:bindings` after, never `cargo test` alone, to re-apply the `bigint`→`number`/JsonValue post-processing.**
 
 Migration rules:
 - All migrations use `CREATE TABLE IF NOT EXISTS`

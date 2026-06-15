@@ -1,9 +1,9 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-06-12
-**Version:** 3.12.7
+**Build Date:** 2026-06-15
+**Version:** 3.13.1
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
+**Status:** ✅ TypeScript 0 errors · `cargo test` 58 passed · Vite build clean
 
 ---
 
@@ -70,6 +70,26 @@ ar = "ar"
 ---
 
 ## Changelog
+
+### v3.13.1 — 2026-06-15
+
+**Architecture roadmap Phase 3 — notes→tables migration: `atlas_memory` (schema v20)**
+
+Verified: `tsc` 0 · `cargo test` 58 passed (incl. v19 + v20 backfill tests) · Vite build clean.
+
+- **Schema v20** (`database.rs`): new `atlas_memory` table (flattened cols: `source`, `category`, `confidence`, `last_accessed`, `access_count`, `tags` JSON, `project_id`, timestamps). Idempotent boot backfill from pre-v20 notes (`INSERT OR IGNORE … SELECT … json_extract(metadata,'$.…') FROM notes WHERE json_extract(metadata,'$.type')='atlas_memory'`). **Additive** — source notes left in place (NotesBoardView / TaskIntelPanel still filter them out by `metadata.type`). Migration SQL extracted to `ATLAS_MEMORY_V20_MIGRATION` const + unit-tested (`v20_backfills_atlas_memory_from_notes`).
+- **Commands** (`commands/registers.rs`): `atlas_memory_create/list/get/update/delete`, registered in `main.rs` `generate_handler![]`. The flattened DB columns are re-assembled into a nested `metadata` object (`AtlasMemoryMeta`) on read, matching the original notes-metadata shape so the frontend contract is unchanged. ts-rs exports `AtlasMemory` + `AtlasMemoryMeta` bindings.
+- **Frontend** (`atlasMemory.ts`): all 9 `ipc.note.*` calls migrated to `ipc.atlasMemory.*`. Types now derive from the ts-rs wire types (`AtlasMemory`/`AtlasMemoryMeta`). `loadRelevantMemories`/`listAllMemories` simplified — no more notes-table scan + `metadata.type` filter (the table holds only memories). MemoryVault.tsx untouched (already routed through the service layer). `tauriAdapter` channelMap + `ipc.ts` facade entry (`atlasMemory: crud<AtlasMemory>`) added.
+
+### v3.13.0 — 2026-06-14
+
+**Architecture roadmap Phase 3 — notes→tables migration: `email_intel` (schema v19)**
+
+Verified: `tsc` 0 · `cargo test` passed · Vite build clean.
+
+- **Schema v19** (`database.rs`): `email_intel` proper table + idempotent SQL backfill from notes (`metadata.type='email_intel'`) on boot. Migration SQL extracted to `EMAIL_INTEL_V19_MIGRATION` const + unit-tested. `email_intel_create/list/get/update/delete` commands; `emailIntel:*` channelMap + `ipc.emailIntel` facade. Email components (`types.ts`, `EmailRegister`, `EmailCard`, `EmailImportDialog`) migrated off `note:*`.
+- **Git baseline**: repo initialised; snapshot commit of Phase-2-complete state (`ba454ba`), then `45c6d9b` for the email_intel migration. Phase 3 work proceeds on the `phase3-email-intel` branch.
+- **Codegen gotcha documented**: `cargo test` regenerates raw `lib/bindings/` (with `bigint`) — always run `npm run gen:bindings` after, never `cargo test` alone.
 
 ### v3.12.7 — 2026-06-12
 

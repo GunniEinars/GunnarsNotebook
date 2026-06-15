@@ -155,6 +155,13 @@ const channelMap: Record<string, string> = {
   'emailIntel:update': 'email_intel_update',
   'emailIntel:delete': 'email_intel_delete',
 
+  // Atlas Memory (schema v20 — proper table, migrated from notes)
+  'atlasMemory:create': 'atlas_memory_create',
+  'atlasMemory:list': 'atlas_memory_list',
+  'atlasMemory:get': 'atlas_memory_get',
+  'atlasMemory:update': 'atlas_memory_update',
+  'atlasMemory:delete': 'atlas_memory_delete',
+
   // Risk Register
   'risk:create': 'risk_create',
   'risk:list': 'risk_list',

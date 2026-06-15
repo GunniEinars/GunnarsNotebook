@@ -1,12 +1,15 @@
 /**
  * Atlas Memory — Persistent knowledge extraction and recall.
  *
- * Atlas extracts memories from its own autonomous decisions and stores them as
- * notes with metadata.type = 'atlas_memory'. These are then injected back into
- * future prompts so Atlas can recall patterns, decisions, and project facts
+ * Atlas extracts memories from its own autonomous decisions and stores them in
+ * the dedicated `atlas_memory` table (schema v20). These are then injected back
+ * into future prompts so Atlas can recall patterns, decisions, and project facts
  * across sessions — giving it a persistent brain.
  *
- * Storage: reuses the existing notes table + metadata JSON (schema v6, no migration needed).
+ * Storage: `atlas_memory` table via `ipc.atlasMemory.*` (Rust = source of truth).
+ *   Pre-v20 memories were notes with metadata.type = 'atlas_memory'; they are
+ *   backfilled into the table by the additive v20 boot migration (source notes
+ *   are left in place, so the notes board still filters them out by type).
  * UI: MemoryVault.tsx page at /memory.
  *
  * ── Spam prevention (multi-layer) ────────────────────────────────────────────
@@ -37,6 +40,7 @@
 
 import { ipc } from './ipc';
 import type { AgentPlan } from './autonomousAgent/types';
+import type { AtlasMemory as AtlasMemoryWire, AtlasMemoryMeta as AtlasMemoryMetaWire } from './bindings';
 
 // ============================================================================
 // Types
@@ -45,24 +49,17 @@ import type { AgentPlan } from './autonomousAgent/types';
 export type MemoryCategory = 'decision' | 'pattern' | 'insight' | 'fact';
 export type MemorySource = 'atlas' | 'manual';
 
-export interface AtlasMemoryMeta {
+// Derived from the ts-rs–generated wire types (Rust = source of truth, schema v20
+// atlas_memory table). source/category narrowed to their enums; projectId optional.
+export interface AtlasMemoryMeta extends Omit<AtlasMemoryMetaWire, 'type' | 'source' | 'category' | 'projectId'> {
   type: 'atlas_memory';
   source: MemorySource;
   category: MemoryCategory;
-  confidence: number;
   projectId?: string;
-  lastAccessed: number;
-  accessCount: number;
-  tags: string[];
 }
 
-export interface AtlasMemoryEntry {
-  id: string;
-  title: string;
-  content: string;
+export interface AtlasMemoryEntry extends Omit<AtlasMemoryWire, 'metadata'> {
   metadata: AtlasMemoryMeta;
-  createdAt: number;
-  updatedAt: number;
 }
 
 // ============================================================================
@@ -147,23 +144,17 @@ async function _ensureCacheLoaded(): Promise<void> {
   _dailyCount = 0;
 
   try {
-    const notes = await ipc.note.list<any[]>().catch(() => [] as any[]);
+    const memories = await ipc.atlasMemory.list<AtlasMemoryEntry[]>().catch(() => [] as AtlasMemoryEntry[]);
     const cutoff = Date.now() - DEDUP_WINDOW_MS;
 
-    for (const note of notes || []) {
+    for (const mem of memories || []) {
       try {
-        const meta = typeof note.metadata === 'string'
-          ? JSON.parse(note.metadata)
-          : (note.metadata ?? {});
-        if (meta?.type !== 'atlas_memory') continue;
+        if (mem.createdAt < cutoff) continue;
 
-        const createdAt = note.created_at ?? note.createdAt ?? 0;
-        if (createdAt < cutoff) continue;
+        _titleCache.add(_fingerprint(mem.title || ''));
 
-        _titleCache.add(_fingerprint(note.title || ''));
-
-        // Count notes in the last 24h for the daily cap
-        if (createdAt >= _dailyWindowStart) {
+        // Count memories in the last 24h for the daily cap
+        if (mem.createdAt >= _dailyWindowStart) {
           _dailyCount++;
         }
       } catch { /* non-critical */ }
@@ -303,14 +294,11 @@ export async function extractMemory(
       tags: [projectName, toolName, category].filter(Boolean),
     };
 
-    await ipc.note.create({
+    await ipc.atlasMemory.create({
       title,
       content,
-      plainText: content,
-      projectId: null, // Global — accessible across projects
-      tags: [],
       metadata: meta,
-    });
+    } as Partial<AtlasMemoryWire>);
 
     // Update caches
     _titleCache!.add(fp);
@@ -338,30 +326,8 @@ export async function loadRelevantMemories(
   limit = 5
 ): Promise<AtlasMemoryEntry[]> {
   try {
-    const allNotes = await ipc.note.list<any[]>() as any[];
-    if (!allNotes || allNotes.length === 0) return [];
-
-    const memories: AtlasMemoryEntry[] = [];
-    for (const note of allNotes) {
-      let meta: any;
-      try {
-        meta = typeof note.metadata === 'string' ? JSON.parse(note.metadata) : (note.metadata ?? {});
-      } catch {
-        continue;
-      }
-      if (meta?.type !== 'atlas_memory') continue;
-
-      memories.push({
-        id: note.id,
-        title: note.title,
-        content: note.content || note.plainText || '',
-        metadata: meta as AtlasMemoryMeta,
-        createdAt: note.created_at ?? note.createdAt ?? Date.now(),
-        updatedAt: note.updated_at ?? note.updatedAt ?? Date.now(),
-      });
-    }
-
-    if (memories.length === 0) return [];
+    const memories = await ipc.atlasMemory.list<AtlasMemoryEntry[]>();
+    if (!memories || memories.length === 0) return [];
 
     const now = Date.now();
     const scored = memories.map((m) => {
@@ -385,7 +351,7 @@ export async function loadRelevantMemories(
         accessCount:  (m.metadata.accessCount || 0) + 1,
         lastAccessed: now,
       };
-      ipc.note.update(m.id, { metadata: updatedMeta }).catch((e) =>
+      ipc.atlasMemory.update(m.id, { metadata: updatedMeta } as Partial<AtlasMemoryWire>).catch((e) =>
         console.warn('[AtlasMemory] Failed to update memory access count:', e)
       );
     });
@@ -420,28 +386,8 @@ export function formatMemoriesForPrompt(memories: AtlasMemoryEntry[]): string {
 
 export async function listAllMemories(): Promise<AtlasMemoryEntry[]> {
   try {
-    const allNotes = await ipc.note.list<any[]>() as any[];
-    if (!allNotes) return [];
-
-    const memories: AtlasMemoryEntry[] = [];
-    for (const note of allNotes) {
-      let meta: any;
-      try {
-        meta = typeof note.metadata === 'string' ? JSON.parse(note.metadata) : (note.metadata ?? {});
-      } catch {
-        continue;
-      }
-      if (meta?.type !== 'atlas_memory') continue;
-
-      memories.push({
-        id: note.id,
-        title: note.title,
-        content: note.content || note.plainText || '',
-        metadata: meta as AtlasMemoryMeta,
-        createdAt: note.created_at ?? note.createdAt ?? Date.now(),
-        updatedAt: note.updated_at ?? note.updatedAt ?? Date.now(),
-      });
-    }
+    const memories = await ipc.atlasMemory.list<AtlasMemoryEntry[]>();
+    if (!memories) return [];
 
     memories.sort((a, b) => b.createdAt - a.createdAt);
     return memories;
@@ -473,14 +419,11 @@ export async function saveManualMemory(
     tags: [projectName, category].filter(Boolean) as string[],
   };
 
-  await ipc.note.create({
+  await ipc.atlasMemory.create({
     title,
     content,
-    plainText: content,
-    projectId: null,
-    tags: [],
     metadata: meta,
-  });
+  } as Partial<AtlasMemoryWire>);
 
   // Keep session cache consistent with manually added memories too
   if (_titleCache) {
@@ -492,24 +435,19 @@ export async function updateMemory(
   id: string,
   updates: Partial<Pick<AtlasMemoryEntry, 'title' | 'content'>> & { category?: MemoryCategory }
 ): Promise<void> {
-  const existing = await ipc.note.get<any>(id).catch(() => null);
+  const existing = await ipc.atlasMemory.get<AtlasMemoryEntry>(id).catch(() => null);
   if (!existing) return;
 
-  let meta: any = {};
-  try {
-    meta = typeof existing.metadata === 'string' ? JSON.parse(existing.metadata) : (existing.metadata ?? {});
-  } catch { /* ok */ }
-
+  const meta: AtlasMemoryMeta = { ...existing.metadata };
   if (updates.category) meta.category = updates.category;
 
-  await ipc.note.update(id, {
-    title:     updates.title   ?? existing.title,
-    content:   updates.content ?? existing.content,
-    plainText: updates.content ?? existing.plain_text ?? '',
-    metadata:  meta,
-  });
+  await ipc.atlasMemory.update(id, {
+    title:    updates.title   ?? existing.title,
+    content:  updates.content ?? existing.content,
+    metadata: meta,
+  } as Partial<AtlasMemoryWire>);
 }
 
 export async function deleteMemory(id: string): Promise<void> {
-  await ipc.note.delete(id);
+  await ipc.atlasMemory.delete(id);
 }

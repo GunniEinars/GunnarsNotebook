@@ -442,6 +442,12 @@ fn main() {
             commands::email_intel_get,
             commands::email_intel_update,
             commands::email_intel_delete,
+            // Atlas Memory commands (schema v20 — proper table)
+            commands::atlas_memory_create,
+            commands::atlas_memory_list,
+            commands::atlas_memory_get,
+            commands::atlas_memory_update,
+            commands::atlas_memory_delete,
             // Change Order commands
             commands::co_list,
             commands::co_get,
