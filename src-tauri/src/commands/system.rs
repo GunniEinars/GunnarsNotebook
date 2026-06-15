@@ -1,0 +1,1500 @@
+#![allow(unused_imports)]
+use super::*;
+use crate::database;
+use chrono::{Datelike, Timelike};
+use rusqlite::types::Null;
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
+use tauri::{command, Manager};
+use uuid::Uuid;
+use std::collections::VecDeque;
+
+// ============================================================================
+// FILE COMMANDS
+// ============================================================================
+
+#[command]
+#[allow(dead_code)]
+pub fn file_analyze(path: String) -> Result<String, String> {
+    use std::fs;
+    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let lines = content.lines().count();
+    let chars = content.len();
+    Ok(format!(
+        "File: {}\nLines: {}\nCharacters: {}",
+        path, lines, chars
+    ))
+}
+
+#[command]
+#[allow(dead_code)]
+pub fn file_read(path: String) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
+#[command]
+#[allow(dead_code)]
+pub fn file_save(path: String, content: String) -> Result<bool, String> {
+    std::fs::write(path, content).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[command]
+pub async fn dialog_open_file(
+    app: tauri::AppHandle,
+    data: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    // Extract parameters from data object
+    let multiple = data
+        .as_ref()
+        .and_then(|d| d.get("multiSelections"))
+        .or_else(|| data.as_ref().and_then(|d| d.get("multiple")))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let filters = data
+        .as_ref()
+        .and_then(|d| d.get("filters"))
+        .and_then(|f| f.as_array());
+
+    let mut builder = app.dialog().file();
+
+    // Add filters if provided
+    if let Some(filter_list) = filters {
+        for filter in filter_list {
+            if let (Some(name), Some(exts)) = (
+                filter.get("name").and_then(|n| n.as_str()),
+                filter.get("extensions").and_then(|e| e.as_array()),
+            ) {
+                let extensions: Vec<&str> = exts.iter().filter_map(|e| e.as_str()).collect();
+                builder = builder.add_filter(name, &extensions);
+            }
+        }
+    }
+
+    if multiple {
+        let paths = builder.blocking_pick_files();
+        match paths {
+            Some(p) => Ok(serde_json::json!({
+                "canceled": false,
+                "filePaths": p.iter().map(|path| path.to_string()).collect::<Vec<String>>()
+            })),
+            None => Ok(serde_json::json!({"canceled": true, "filePaths": []})),
+        }
+    } else {
+        let path = builder.blocking_pick_file();
+        match path {
+            Some(p) => Ok(serde_json::json!({
+                "canceled": false,
+                "filePaths": [p.to_string()]
+            })),
+            None => Ok(serde_json::json!({"canceled": true, "filePaths": []})),
+        }
+    }
+}
+
+#[command]
+pub async fn dialog_parse_and_upload_file(
+    app: tauri::AppHandle,
+    data: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let kb_id = data
+        .get("knowledgeBaseId")
+        .or(data.get("knowledge_base_id"))
+        .and_then(|v| v.as_str())
+        .ok_or("Missing knowledgeBaseId")?;
+
+    // Check if filePath is already provided - if so, use it directly without opening dialog
+    let file_path = if let Some(path) = data.get("filePath").and_then(|v| v.as_str()) {
+        println!(
+            "[dialog_parse_and_upload_file] Using provided filePath: {}",
+            path
+        );
+        path.to_string()
+    } else {
+        // No filePath provided, open file dialog
+        use tauri_plugin_dialog::DialogExt;
+        println!("[dialog_parse_and_upload_file] No filePath provided, opening file dialog");
+
+        let path = app
+            .dialog()
+            .file()
+            .add_filter(
+                "Documents",
+                &[
+                    "txt", "md", "pdf", "doc", "docx", "xls", "xlsx", "png", "jpg", "jpeg",
+                ],
+            )
+            .blocking_pick_file();
+
+        match path {
+            Some(p) => p.to_string(),
+            None => return Ok(serde_json::json!({"success": false, "canceled": true})),
+        }
+    };
+
+    let upload_data = serde_json::json!({
+        "knowledgeBaseId": kb_id,
+        "filePath": file_path
+    });
+
+    println!(
+        "[dialog_parse_and_upload_file] Calling knowledgebase_upload_file with data: {:?}",
+        upload_data
+    );
+    let doc = knowledgebase_upload_file(app, upload_data).await?;
+    Ok(serde_json::json!({
+        "success": true,
+        "document": doc
+    }))
+}
+
+// ========== Environment-aware path helpers ==========
+
+/// Get the app identifier based on build mode
+/// Dev builds use a separate identifier to isolate dev data from production
+fn get_app_identifier() -> &'static str {
+    if cfg!(debug_assertions) {
+        "com.gunnar.notebook-dev"
+    } else {
+        "com.gunnar.notebook"
+    }
+}
+
+/// Get the base data directory path based on environment
+fn get_base_data_dir() -> std::path::PathBuf {
+    let app_id = get_app_identifier();
+    let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
+    std::path::PathBuf::from(app_data).join(app_id)
+}
+
+/// Resolve a relative path to an absolute path in the app data directory.
+/// Rejects absolute paths and path traversal attempts for safety.
+fn resolve_app_path(relative_path: &str) -> String {
+    let base = get_base_data_dir();
+    let p = std::path::Path::new(relative_path);
+    // Reject absolute paths — all app file ops must be relative to data dir
+    if p.is_absolute() {
+        println!(
+            "[resolve_app_path] Rejected absolute path: {}",
+            relative_path
+        );
+        return base.join("rejected_path").to_string_lossy().to_string();
+    }
+    let joined = base.join(relative_path);
+    // Normalize away any ".." components by checking the result stays inside base
+    // Use canonicalize if the path exists, otherwise verify no ".." components
+    if let Ok(canonical) = joined.canonicalize() {
+        let base_canonical = base.canonicalize().unwrap_or_else(|_| base.clone());
+        if !canonical.starts_with(&base_canonical) {
+            println!(
+                "[resolve_app_path] Path traversal rejected: {}",
+                relative_path
+            );
+            return base.join("rejected_path").to_string_lossy().to_string();
+        }
+        return canonical.to_string_lossy().to_string();
+    }
+    // Path doesn't exist yet (new file) — check for ".." in components
+    for component in p.components() {
+        if matches!(component, std::path::Component::ParentDir) {
+            println!(
+                "[resolve_app_path] Path traversal rejected: {}",
+                relative_path
+            );
+            return base.join("rejected_path").to_string_lossy().to_string();
+        }
+    }
+    joined.to_string_lossy().to_string()
+}
+
+#[command]
+pub async fn fs_read(path: String) -> Result<Vec<u8>, String> {
+    use std::fs::File;
+    use std::io::Read;
+
+    // Use environment-aware path resolution
+    let full_path = resolve_app_path(&path);
+
+    println!("[fs_read] Reading file: {}", full_path);
+
+    let mut file = File::open(&full_path).map_err(|e| {
+        println!("[fs_read] Failed to open file: {}", e);
+        format!("Failed to open file: {}", e)
+    })?;
+
+    let mut buffer = Vec::new();
+    file.read_to_end(&mut buffer).map_err(|e| {
+        println!("[fs_read] Failed to read file: {}", e);
+        format!("Failed to read file: {}", e)
+    })?;
+
+    println!(
+        "[fs_read] Successfully read {} bytes from {}",
+        buffer.len(),
+        path
+    );
+    Ok(buffer)
+}
+
+#[command]
+pub async fn fs_write(path: String, data: Vec<u8>) -> Result<(), String> {
+    use std::fs::File;
+    use std::io::Write;
+
+    // Use environment-aware path resolution
+    let full_path = resolve_app_path(&path);
+
+    println!("[fs_write] Writing file: {}", full_path);
+
+    // Create parent directories if they don't exist
+    if let Some(parent) = std::path::Path::new(&full_path).parent() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            println!("[fs_write] Failed to create directories: {}", e);
+            format!("Failed to create directories: {}", e)
+        })?;
+    }
+
+    let mut file = File::create(&full_path).map_err(|e| {
+        println!("[fs_write] Failed to create file: {}", e);
+        format!("Failed to create file: {}", e)
+    })?;
+
+    file.write_all(&data).map_err(|e| {
+        println!("[fs_write] Failed to write data: {}", e);
+        format!("Failed to write data: {}", e)
+    })?;
+
+    println!(
+        "[fs_write] Successfully wrote {} bytes to {}",
+        data.len(),
+        path
+    );
+    Ok(())
+}
+
+/// List directory contents - returns array of file metadata objects
+#[command]
+pub async fn fs_list(path: String) -> Result<Vec<serde_json::Value>, String> {
+    use std::fs;
+
+    let full_path = resolve_app_path(&path);
+
+    println!("[fs_list] Listing directory: {}", full_path);
+
+    let mut entries = Vec::new();
+
+    let dir = fs::read_dir(&full_path).map_err(|e| {
+        println!("[fs_list] Failed to read directory: {}", e);
+        format!("Failed to read directory: {}", e)
+    })?;
+
+    for entry in dir {
+        let entry = entry.map_err(|e| format!("Failed to read entry: {}", e))?;
+        let path = entry.path();
+        let metadata = entry.metadata().map_err(|e| format!("Failed to read metadata: {}", e))?;
+
+        let name = path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+
+        let entry_type = if metadata.is_dir() { "directory" } else { "file" };
+
+        entries.push(serde_json::json!({
+            "name": name,
+            "type": entry_type,
+            "size": metadata.len() as i64
+        }));
+    }
+
+    println!("[fs_list] Found {} entries in {}", entries.len(), path);
+    Ok(entries)
+}
+
+/// Delete a file or directory
+#[command]
+pub async fn fs_delete(path: String) -> Result<(), String> {
+    use std::fs;
+
+    let full_path = resolve_app_path(&path);
+
+    println!("[fs_delete] Deleting: {}", full_path);
+
+    let path_obj = std::path::Path::new(&full_path);
+
+    if path_obj.exists() {
+        if path_obj.is_dir() {
+            fs::remove_dir_all(path_obj).map_err(|e| {
+                println!("[fs_delete] Failed to delete directory: {}", e);
+                format!("Failed to delete directory: {}", e)
+            })?;
+        } else {
+            fs::remove_file(path_obj).map_err(|e| {
+                println!("[fs_delete] Failed to delete file: {}", e);
+                format!("Failed to delete file: {}", e)
+            })?;
+        }
+    }
+
+    println!("[fs_delete] Successfully deleted {}", path);
+    Ok(())
+}
+
+
+// ============================================================================
+// FOLDER PICKER DIALOG
+// ============================================================================
+
+/// Open a folder picker dialog and return the selected folder path
+/// In Tauri v2, we use the AppHandle to access the dialog API
+#[command]
+pub async fn dialog_open_folder(
+    app: tauri::AppHandle,
+    _data: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let path = app.dialog().file().blocking_pick_folder();
+
+    match path {
+        Some(p) => Ok(serde_json::json!({
+            "canceled": false,
+            "folderPath": p.to_string()
+        })),
+        None => Ok(serde_json::json!({"canceled": true, "folderPath": ""})),
+    }
+}
+
+// ============================================================================
+// SYSTEM FILE OPERATIONS (with absolute paths from user-selected folders)
+// Includes path sandboxing: operations outside the project's attached folder
+// return a warning field instead of blocking.
+// ============================================================================
+
+/// Maximum file size allowed for system_fs_read (100 MB) to prevent OOM
+const MAX_FILE_SIZE_BYTES: u64 = 100 * 1024 * 1024;
+
+/// Validate that a path is within the allowed root folder (path traversal protection).
+/// Returns Ok(()) if the path is safe, or Err with a descriptive message if not.
+/// Also rejects paths containing `..` components before canonicalization.
+fn validate_path(path: &str, root_folder: Option<&str>) -> Result<(), String> {
+    // Reject paths with `..` components (path traversal attempt)
+    let path_normalized = path.replace('\\', "/");
+    for component in path_normalized.split('/') {
+        if component == ".." {
+            return Err(format!("Path traversal rejected: \"{}\" contains '..' component", path));
+        }
+    }
+
+    if let Some(root) = root_folder {
+        if !root.is_empty() {
+            // Canonicalize both paths for reliable comparison (resolves symlinks, .., etc.)
+            let canonical_path = std::fs::canonicalize(path);
+            let canonical_root = std::fs::canonicalize(root);
+
+            match (canonical_path, canonical_root) {
+                (Ok(cp), Ok(cr)) => {
+                    if !cp.starts_with(&cr) {
+                        return Err(format!(
+                            "Path traversal rejected: \"{}\" is outside the allowed root folder \"{}\"",
+                            path, root
+                        ));
+                    }
+                }
+                // If either path can't be canonicalized (e.g., doesn't exist yet for writes),
+                // fall back to string-based prefix check with normalized separators
+                _ => {
+                    let normalized_path = path.replace('\\', "/");
+                    let normalized_root = root.replace('\\', "/");
+                    if !normalized_path.starts_with(&normalized_root) {
+                        return Err(format!(
+                            "Path traversal rejected: \"{}\" is outside the allowed root folder \"{}\"",
+                            path, root
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Read any file on the system (requires user-selected folder path)
+/// Returns JSON: { data: [...bytes], warning?: string }
+#[command]
+pub async fn system_fs_read(path: String, root_folder: Option<String>) -> Result<serde_json::Value, String> {
+    use std::fs::File;
+    use std::io::Read;
+
+    println!("[system_fs_read] Reading file: {}", path);
+
+    // Path traversal protection — hard reject if outside root_folder
+    validate_path(&path, root_folder.as_deref())?;
+
+    // File size check — reject files > 100MB to prevent OOM
+    let metadata = std::fs::metadata(&path).map_err(|e| {
+        format!("Failed to read file metadata: {}", e)
+    })?;
+    if metadata.len() > MAX_FILE_SIZE_BYTES {
+        return Err(format!(
+            "File too large ({} bytes, max {} bytes)",
+            metadata.len(), MAX_FILE_SIZE_BYTES
+        ));
+    }
+
+    let mut file = File::open(&path).map_err(|e| {
+        println!("[system_fs_read] Failed to open file: {}", e);
+        format!("Failed to open file: {}", e)
+    })?;
+
+    let mut buffer = Vec::new();
+    file.read_to_end(&mut buffer).map_err(|e| {
+        println!("[system_fs_read] Failed to read file: {}", e);
+        format!("Failed to read file: {}", e)
+    })?;
+
+    println!("[system_fs_read] Successfully read {} bytes", buffer.len());
+
+    Ok(serde_json::json!({
+        "data": buffer
+    }))
+}
+
+/// Read a text file on the system, returning content as a String.
+/// Much more efficient than system_fs_read for text files (no byte-array serialization).
+/// Returns JSON: { content: string, warning?: string }
+#[command]
+pub async fn system_fs_read_text(path: String, root_folder: Option<String>) -> Result<serde_json::Value, String> {
+    println!("[system_fs_read_text] Reading text file: {}", path);
+
+    // Path traversal protection — hard reject if outside root_folder
+    validate_path(&path, root_folder.as_deref())?;
+
+    let content = std::fs::read_to_string(&path).map_err(|e| {
+        println!("[system_fs_read_text] Failed to read file: {}", e);
+        format!("Failed to read file: {}", e)
+    })?;
+
+    println!("[system_fs_read_text] Successfully read {} chars", content.len());
+
+    Ok(serde_json::json!({
+        "content": content
+    }))
+}
+
+/// Write to any file on the system (requires user-selected folder path)
+#[command]
+pub async fn system_fs_write(path: String, data: Vec<u8>, root_folder: Option<String>) -> Result<serde_json::Value, String> {
+    use std::fs::File;
+    use std::io::Write;
+
+    println!("[system_fs_write] Writing file: {}", path);
+
+    // Path traversal protection — hard reject if outside root_folder
+    validate_path(&path, root_folder.as_deref())?;
+
+    // Create parent directories if they don't exist
+    if let Some(parent) = std::path::Path::new(&path).parent() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            println!("[system_fs_write] Failed to create directories: {}", e);
+            format!("Failed to create directories: {}", e)
+        })?;
+    }
+
+    let mut file = File::create(&path).map_err(|e| {
+        println!("[system_fs_write] Failed to create file: {}", e);
+        format!("Failed to create file: {}", e)
+    })?;
+
+    file.write_all(&data).map_err(|e| {
+        println!("[system_fs_write] Failed to write data: {}", e);
+        format!("Failed to write data: {}", e)
+    })?;
+
+    println!("[system_fs_write] Successfully wrote {} bytes", data.len());
+
+    Ok(serde_json::json!({}))
+}
+
+/// Write text content to any file on the system (convenience wrapper)
+#[command]
+pub async fn system_fs_write_text(path: String, content: String, root_folder: Option<String>) -> Result<serde_json::Value, String> {
+    println!("[system_fs_write_text] Writing text file: {}", path);
+
+    // Path traversal protection — hard reject if outside root_folder
+    validate_path(&path, root_folder.as_deref())?;
+
+    // Create parent directories if they don't exist
+    if let Some(parent) = std::path::Path::new(&path).parent() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            format!("Failed to create directories: {}", e)
+        })?;
+    }
+
+    std::fs::write(&path, &content).map_err(|e| {
+        println!("[system_fs_write_text] Failed to write file: {}", e);
+        format!("Failed to write file: {}", e)
+    })?;
+
+    println!("[system_fs_write_text] Successfully wrote {} chars", content.len());
+
+    Ok(serde_json::json!({}))
+}
+
+/// List any directory on the system (requires user-selected folder path)
+/// Returns JSON: { entries: [...], warning?: string }
+#[command]
+pub async fn system_fs_list(path: String, root_folder: Option<String>) -> Result<serde_json::Value, String> {
+    use std::fs;
+
+    println!("[system_fs_list] Listing directory: {}", path);
+
+    // Path traversal protection — hard reject if outside root_folder
+    validate_path(&path, root_folder.as_deref())?;
+
+    let mut entries = Vec::new();
+
+    let dir = fs::read_dir(&path).map_err(|e| {
+        println!("[system_fs_list] Failed to read directory: {}", e);
+        format!("Failed to read directory: {}", e)
+    })?;
+
+    for entry in dir {
+        let entry = entry.map_err(|e| format!("Failed to read entry: {}", e))?;
+        let path = entry.path();
+        let metadata = entry.metadata().map_err(|e| format!("Failed to read metadata: {}", e))?;
+
+        let name = path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+
+        let entry_type = if metadata.is_dir() { "directory" } else { "file" };
+
+        entries.push(serde_json::json!({
+            "name": name,
+            "type": entry_type,
+            "size": metadata.len() as i64
+        }));
+    }
+
+    println!("[system_fs_list] Found {} entries", entries.len());
+
+    Ok(serde_json::json!({
+        "entries": entries
+    }))
+}
+
+/// Delete any file or directory on the system (requires user-selected folder path)
+#[command]
+pub async fn system_fs_delete(path: String, root_folder: Option<String>) -> Result<serde_json::Value, String> {
+    use std::fs;
+
+    println!("[system_fs_delete] Deleting: {}", path);
+
+    // Path traversal protection — hard reject if outside root_folder
+    validate_path(&path, root_folder.as_deref())?;
+
+    let path_obj = std::path::Path::new(&path);
+
+    if path_obj.exists() {
+        if path_obj.is_dir() {
+            fs::remove_dir_all(path_obj).map_err(|e| {
+                println!("[system_fs_delete] Failed to delete directory: {}", e);
+                format!("Failed to delete directory: {}", e)
+            })?;
+        } else {
+            fs::remove_file(path_obj).map_err(|e| {
+                println!("[system_fs_delete] Failed to delete file: {}", e);
+                format!("Failed to delete file: {}", e)
+            })?;
+        }
+    }
+
+    println!("[system_fs_delete] Successfully deleted {}", path);
+
+    Ok(serde_json::json!({}))
+}
+
+/// Create a directory on the system
+#[command]
+pub async fn system_fs_mkdir(path: String, root_folder: Option<String>) -> Result<serde_json::Value, String> {
+    println!("[system_fs_mkdir] Creating directory: {}", path);
+
+    // Path traversal protection — hard reject if outside root_folder
+    validate_path(&path, root_folder.as_deref())?;
+
+    std::fs::create_dir_all(&path).map_err(|e| {
+        println!("[system_fs_mkdir] Failed to create directory: {}", e);
+        format!("Failed to create directory: {}", e)
+    })?;
+
+    println!("[system_fs_mkdir] Successfully created directory");
+
+    Ok(serde_json::json!({}))
+}
+
+/// Check if a file or directory exists. Returns { exists, isDirectory, size, warning? }.
+#[command]
+pub async fn system_fs_exists(path: String, root_folder: Option<String>) -> Result<serde_json::Value, String> {
+    println!("[system_fs_exists] Checking path: {}", path);
+
+    // Path traversal protection — hard reject if outside root_folder
+    validate_path(&path, root_folder.as_deref())?;
+
+    let path_obj = std::path::Path::new(&path);
+
+    let result = if path_obj.exists() {
+        let metadata = std::fs::metadata(&path).map_err(|e| format!("Failed to read metadata: {}", e))?;
+        serde_json::json!({
+            "exists": true,
+            "isDirectory": metadata.is_dir(),
+            "size": metadata.len() as i64
+        })
+    } else {
+        serde_json::json!({
+            "exists": false,
+            "isDirectory": false,
+            "size": 0i64
+        })
+    };
+
+    Ok(result)
+}
+
+#[command]
+#[allow(dead_code)]
+pub fn db_query(
+    sql: String,
+    params: Vec<serde_json::Value>,
+) -> Result<Vec<serde_json::Value>, String> {
+    database::query_json(&sql, params)
+}
+
+#[command]
+#[allow(dead_code)]
+pub fn db_execute(sql: String, params: Vec<serde_json::Value>) -> Result<usize, String> {
+    database::execute_json(&sql, params)
+}
+
+#[command]
+pub fn task_move(id: String, kanban_column: String, sort_order: i32) -> Result<bool, String> {
+    database::execute(
+        "UPDATE tasks SET kanban_column=?1, sort_order=?2, updated_at=?3 WHERE id=?4",
+        &[
+            &kanban_column,
+            &sort_order,
+            &chrono::Utc::now().timestamp_millis(),
+            &id,
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+
+// ============================================================================
+// BACKUP/EXPORT COMMANDS
+// ============================================================================
+
+/// Export all data to a JSON backup file
+#[command]
+pub async fn export_backup(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    use std::fs::File;
+    use std::io::Write;
+    use tauri_plugin_dialog::DialogExt;
+
+    // Get all data from database
+    let projects = project_list().unwrap_or_default();
+    let tasks = task_list(None).unwrap_or_default();
+    let notes = note_list(None).unwrap_or_default();
+    let events = event_list(None, None, None).unwrap_or_default();
+    let settings = settings_get().ok();
+    let time_entries = time_entry_list(None, None, None, None, None).unwrap_or_default();
+    let knowledge_bases = knowledgebase_list().unwrap_or_default();
+
+    // Collect KB document metadata (excluding full content to keep backup size manageable)
+    let mut kb_documents_meta: Vec<serde_json::Value> = Vec::new();
+    for kb in &knowledge_bases {
+        if let Ok(docs) = knowledgebase_list_documents(kb.id.clone()) {
+            for doc in docs {
+                kb_documents_meta.push(serde_json::json!({
+                    "id": doc.id,
+                    "knowledgeBaseId": doc.knowledge_base_id,
+                    "name": doc.name,
+                    "type": doc.doc_type,
+                    "metadata": doc.metadata,
+                    "createdAt": doc.created_at,
+                    "updatedAt": doc.updated_at,
+                    "contentLength": doc.content.len(),
+                }));
+            }
+        }
+    }
+
+    let backup_data = serde_json::json!({
+        "version": "1.1",
+        "exportedAt": chrono::Utc::now().to_rfc3339(),
+        "projects": projects,
+        "tasks": tasks,
+        "notes": notes,
+        "events": events,
+        "settings": settings,
+        "timeEntries": time_entries,
+        "knowledgeBases": knowledge_bases,
+        "knowledgeBaseDocuments": kb_documents_meta,
+    });
+
+    // Open save dialog
+    let file_path = app
+        .dialog()
+        .file()
+        .add_filter("JSON Backup", &["json"])
+        .set_file_name(&format!(
+            "gunnars-backup-{}.json",
+            chrono::Utc::now().format("%Y%m%d-%H%M%S")
+        ))
+        .blocking_save_file();
+
+    match file_path {
+        Some(path) => {
+            let path_str = path.to_string();
+
+            // Write backup to file
+            let mut file = File::create(&path_str)
+                .map_err(|e| format!("Failed to create backup file: {}", e))?;
+
+            let json_string = serde_json::to_string_pretty(&backup_data)
+                .map_err(|e| format!("Failed to serialize backup: {}", e))?;
+
+            file.write_all(json_string.as_bytes())
+                .map_err(|e| format!("Failed to write backup: {}", e))?;
+
+            println!("[Backup] Exported to: {}", path_str);
+            Ok(serde_json::json!({
+                "success": true,
+                "path": path_str
+            }))
+        }
+        None => {
+            // User cancelled
+            Ok(serde_json::json!({
+                "success": false,
+                "reason": "cancelled"
+            }))
+        }
+    }
+}
+
+
+// ============================================================================
+// IMPORT BACKUP HELPERS
+// ============================================================================
+
+fn ib_str(v: &serde_json::Value, key: &str) -> Option<String> {
+    v.get(key).and_then(|x| x.as_str()).map(|s| s.to_string())
+}
+
+fn ib_int(v: &serde_json::Value, key: &str) -> Option<i64> {
+    v.get(key).and_then(|x| x.as_i64())
+}
+
+fn ib_float(v: &serde_json::Value, key: &str) -> Option<f64> {
+    v.get(key).and_then(|x| x.as_f64())
+}
+
+fn ib_bool(v: &serde_json::Value, key: &str) -> i64 {
+    match v.get(key) {
+        Some(x) if x.is_boolean() => if x.as_bool().unwrap_or(false) { 1 } else { 0 },
+        Some(x) if x.is_i64() => x.as_i64().unwrap_or(0).min(1).max(0),
+        _ => 0,
+    }
+}
+
+fn ib_arr(v: &serde_json::Value, key: &str) -> String {
+    match v.get(key) {
+        Some(x) if x.is_array() => serde_json::to_string(x).unwrap_or_else(|_| "[]".to_string()),
+        Some(x) if x.is_string() => x.as_str().unwrap_or("[]").to_string(),
+        _ => "[]".to_string(),
+    }
+}
+
+fn ib_obj(v: &serde_json::Value, key: &str) -> String {
+    match v.get(key) {
+        Some(x) if x.is_object() => serde_json::to_string(x).unwrap_or_else(|_| "{}".to_string()),
+        Some(x) if x.is_string() => x.as_str().unwrap_or("{}").to_string(),
+        _ => "{}".to_string(),
+    }
+}
+
+/// Import data from a JSON backup file
+#[command]
+pub async fn import_backup(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    // Open file picker
+    let file_path = app
+        .dialog()
+        .file()
+        .add_filter("JSON Backup", &["json"])
+        .blocking_pick_file();
+
+    let path_str = match file_path {
+        Some(p) => p.to_string(),
+        None => {
+            return Ok(serde_json::json!({ "success": false, "reason": "cancelled" }));
+        }
+    };
+
+    // Read and parse the JSON file
+    let raw = std::fs::read_to_string(&path_str)
+        .map_err(|e| format!("Failed to read backup file: {}", e))?;
+
+    let data: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Failed to parse backup JSON: {}", e))?;
+
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let now = chrono::Utc::now().timestamp_millis();
+
+    let mut imported = std::collections::HashMap::<&str, usize>::new();
+    let mut skipped = std::collections::HashMap::<&str, usize>::new();
+
+    // ---- projects ----
+    {
+        let mut imp = 0usize;
+        let mut skp = 0usize;
+        if let Some(arr) = data.get("projects").and_then(|v| v.as_array()) {
+            for item in arr {
+                let id = match ib_str(item, "id") { Some(v) => v, None => continue };
+                let rows = conn.execute(
+                    "INSERT OR IGNORE INTO projects
+                        (id, name, description, type, status, start_date, end_date, budget, color, icon, metadata, created_at, updated_at)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                    rusqlite::params![
+                        id,
+                        ib_str(item, "name").unwrap_or_default(),
+                        ib_str(item, "description"),
+                        ib_str(item, "type").unwrap_or_else(|| "general".to_string()),
+                        ib_str(item, "status").unwrap_or_else(|| "planning".to_string()),
+                        ib_int(item, "startDate"),
+                        ib_int(item, "endDate"),
+                        ib_float(item, "budget"),
+                        ib_str(item, "color").unwrap_or_else(|| "#3b82f6".to_string()),
+                        ib_str(item, "icon"),
+                        ib_obj(item, "metadata"),
+                        ib_int(item, "createdAt").unwrap_or(now),
+                        ib_int(item, "updatedAt").unwrap_or(now),
+                    ],
+                ).unwrap_or(0);
+                if rows > 0 { imp += 1; } else { skp += 1; }
+            }
+        }
+        imported.insert("projects", imp);
+        skipped.insert("projects", skp);
+    }
+
+    // ---- tasks ----
+    {
+        let mut imp = 0usize;
+        let mut skp = 0usize;
+        if let Some(arr) = data.get("tasks").and_then(|v| v.as_array()) {
+            for item in arr {
+                let id = match ib_str(item, "id") { Some(v) => v, None => continue };
+                let rows = conn.execute(
+                    "INSERT OR IGNORE INTO tasks
+                        (id, project_id, title, description, status, priority, assignee,
+                         estimated_hours, actual_hours, dependencies, tags, due_date,
+                         start_date, kanban_column, sort_order, completed_at, created_at, updated_at, metadata)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+                    rusqlite::params![
+                        id,
+                        ib_str(item, "projectId"),
+                        ib_str(item, "title").unwrap_or_default(),
+                        ib_str(item, "description"),
+                        ib_str(item, "status").unwrap_or_else(|| "todo".to_string()),
+                        ib_str(item, "priority").unwrap_or_else(|| "medium".to_string()),
+                        ib_str(item, "assignee"),
+                        ib_float(item, "estimatedHours"),
+                        ib_float(item, "actualHours"),
+                        ib_arr(item, "dependencies"),
+                        ib_arr(item, "tags"),
+                        ib_int(item, "dueDate"),
+                        ib_int(item, "startDate"),
+                        ib_str(item, "kanbanColumn").unwrap_or_else(|| "todo".to_string()),
+                        ib_int(item, "sortOrder").unwrap_or(0),
+                        ib_int(item, "completedAt"),
+                        ib_int(item, "createdAt").unwrap_or(now),
+                        ib_int(item, "updatedAt").unwrap_or(now),
+                        ib_obj(item, "metadata"),
+                    ],
+                ).unwrap_or(0);
+                if rows > 0 { imp += 1; } else { skp += 1; }
+            }
+        }
+        imported.insert("tasks", imp);
+        skipped.insert("tasks", skp);
+    }
+
+    // ---- notes ----
+    {
+        let mut imp = 0usize;
+        let mut skp = 0usize;
+        if let Some(arr) = data.get("notes").and_then(|v| v.as_array()) {
+            for item in arr {
+                let id = match ib_str(item, "id") { Some(v) => v, None => continue };
+                let rows = conn.execute(
+                    "INSERT OR IGNORE INTO notes
+                        (id, project_id, title, content, plain_text, tags, linked_entities, is_pinned, created_at, updated_at)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                    rusqlite::params![
+                        id,
+                        ib_str(item, "projectId"),
+                        ib_str(item, "title").unwrap_or_default(),
+                        ib_str(item, "content").unwrap_or_default(),
+                        ib_str(item, "plainText"),
+                        ib_arr(item, "tags"),
+                        ib_arr(item, "linkedEntities"),
+                        ib_bool(item, "isPinned"),
+                        ib_int(item, "createdAt").unwrap_or(now),
+                        ib_int(item, "updatedAt").unwrap_or(now),
+                    ],
+                ).unwrap_or(0);
+                if rows > 0 { imp += 1; } else { skp += 1; }
+            }
+        }
+        imported.insert("notes", imp);
+        skipped.insert("notes", skp);
+    }
+
+    // ---- events ----
+    {
+        let mut imp = 0usize;
+        let mut skp = 0usize;
+        if let Some(arr) = data.get("events").and_then(|v| v.as_array()) {
+            for item in arr {
+                let id = match ib_str(item, "id") { Some(v) => v, None => continue };
+                let rows = conn.execute(
+                    "INSERT OR IGNORE INTO events
+                        (id, project_id, task_id, title, description, type, start_date, end_date,
+                         start_time, end_time, all_day, recurrence, attendees, location, color, created_at, updated_at)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+                    rusqlite::params![
+                        id,
+                        ib_str(item, "projectId"),
+                        ib_str(item, "taskId"),
+                        ib_str(item, "title").unwrap_or_default(),
+                        ib_str(item, "description"),
+                        ib_str(item, "type").unwrap_or_else(|| "meeting".to_string()),
+                        ib_int(item, "startDate"),
+                        ib_int(item, "endDate"),
+                        ib_int(item, "startTime"),
+                        ib_int(item, "endTime"),
+                        ib_bool(item, "allDay"),
+                        ib_str(item, "recurrence"),
+                        ib_arr(item, "attendees"),
+                        ib_str(item, "location"),
+                        ib_str(item, "color"),
+                        ib_int(item, "createdAt").unwrap_or(now),
+                        ib_int(item, "updatedAt").unwrap_or(now),
+                    ],
+                ).unwrap_or(0);
+                if rows > 0 { imp += 1; } else { skp += 1; }
+            }
+        }
+        imported.insert("events", imp);
+        skipped.insert("events", skp);
+    }
+
+    // ---- time_entries ----
+    {
+        let mut imp = 0usize;
+        let mut skp = 0usize;
+        if let Some(arr) = data.get("timeEntries").and_then(|v| v.as_array()) {
+            for item in arr {
+                let id = match ib_str(item, "id") { Some(v) => v, None => continue };
+                let rows = conn.execute(
+                    "INSERT OR IGNORE INTO time_entries
+                        (id, project_id, task_id, user_name, description, start_time, end_time,
+                         duration_minutes, billable, hourly_rate, cost, created_at, updated_at)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                    rusqlite::params![
+                        id,
+                        ib_str(item, "projectId"),
+                        ib_str(item, "taskId"),
+                        ib_str(item, "userName").unwrap_or_default(),
+                        ib_str(item, "description").unwrap_or_default(),
+                        ib_int(item, "startTime").unwrap_or(now),
+                        ib_int(item, "endTime"),
+                        ib_int(item, "durationMinutes").unwrap_or(0),
+                        ib_bool(item, "billable"),
+                        ib_float(item, "hourlyRate"),
+                        ib_float(item, "cost").unwrap_or(0.0),
+                        ib_int(item, "createdAt").unwrap_or(now),
+                        ib_int(item, "updatedAt").unwrap_or(now),
+                    ],
+                ).unwrap_or(0);
+                if rows > 0 { imp += 1; } else { skp += 1; }
+            }
+        }
+        imported.insert("time_entries", imp);
+        skipped.insert("time_entries", skp);
+    }
+
+    println!(
+        "[Backup] Import complete from: {} | imported: {:?} | skipped: {:?}",
+        path_str, imported, skipped
+    );
+
+    Ok(serde_json::json!({
+        "success": true,
+        "imported": {
+            "projects":    imported.get("projects").unwrap_or(&0),
+            "tasks":       imported.get("tasks").unwrap_or(&0),
+            "notes":       imported.get("notes").unwrap_or(&0),
+            "events":      imported.get("events").unwrap_or(&0),
+            "timeEntries": imported.get("time_entries").unwrap_or(&0),
+        },
+        "skipped": {
+            "projects":    skipped.get("projects").unwrap_or(&0),
+            "tasks":       skipped.get("tasks").unwrap_or(&0),
+            "notes":       skipped.get("notes").unwrap_or(&0),
+            "events":      skipped.get("events").unwrap_or(&0),
+            "timeEntries": skipped.get("time_entries").unwrap_or(&0),
+        }
+    }))
+}
+
+
+// ============================================================================
+// DIAGNOSTIC TOOLS
+// ============================================================================
+
+/// Diagnostic info about job states
+#[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct JobDiagnostics {
+    pub total_jobs: i64,
+    pub queued_count: i64,
+    pub running_count: i64,
+    pub completed_count: i64,
+    pub failed_count: i64,
+    pub paused_count: i64,
+    pub recent_jobs: Vec<IngestJobView>,
+}
+
+/// Get diagnostic information about all ingest jobs
+#[command]
+pub fn get_job_diagnostics() -> Result<JobDiagnostics, String> {
+    let guard = database::get_connection();
+    let conn = guard
+        .as_ref()
+        .ok_or_else(|| "Database not initialized or locked".to_string())?;
+
+    // Get counts by status
+    let get_count = |status: &str| -> i64 {
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM ingest_jobs WHERE status = ?1",
+                [status],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        count
+    };
+
+    let queued = get_count("queued");
+    let running = get_count("running");
+    let completed = get_count("completed");
+    let failed = get_count("failed");
+    let paused = get_count("paused");
+    let total = queued + running + completed + failed + paused;
+
+    // Get recent jobs
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, asset_id, job_type, status, progress, current_step, current_page, total_pages, retry_count, error, created_at
+             FROM ingest_jobs ORDER BY created_at DESC LIMIT 10"
+        )
+        .map_err(|e| e.to_string())?;
+
+    let jobs: Vec<IngestJobView> = stmt
+        .query_map([], |row| {
+            Ok(IngestJobView {
+                id: row.get(0)?,
+                asset_id: row.get(1)?,
+                job_type: row.get::<_, String>(2)?.to_uppercase(),
+                status: row.get::<_, String>(3)?.to_lowercase(),
+                progress: row.get(4)?,
+                current_step: row.get(5)?,
+                current_page: row.get(6)?,
+                total_pages: row.get(7)?,
+                retry_count: row.get(8)?,
+                error: row.get(9)?,
+                created_at: row.get(10)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+
+    println!("[Diagnostics] Job stats: total={}, queued={}, running={}, completed={}, failed={}, paused={}", 
+        total, queued, running, completed, failed, paused);
+
+    Ok(JobDiagnostics {
+        total_jobs: total,
+        queued_count: queued,
+        running_count: running,
+        completed_count: completed,
+        failed_count: failed,
+        paused_count: paused,
+        recent_jobs: jobs,
+    })
+}
+
+
+// ============================================================================
+// WEB SEARCH (DuckDuckGo Instant Answer API — no API key required)
+// ============================================================================
+
+/// Search the web via DuckDuckGo Instant Answer API.
+/// Returns a formatted markdown string: abstract paragraph + up to 5 related topics.
+#[command]
+pub async fn web_search(query: String) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .user_agent("GunnarsNotebook/1.0")
+        .build()
+        .map_err(|e| format!("HTTP client error: {}", e))?;
+
+    let resp: serde_json::Value = client
+        .get("https://api.duckduckgo.com/")
+        .query(&[
+            ("q", query.as_str()),
+            ("format", "json"),
+            ("no_html", "1"),
+            ("skip_disambig", "1"),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("Search request failed: {}", e))?
+        .json()
+        .await
+        .map_err(|e| format!("Search response parse error: {}", e))?;
+
+    let mut parts: Vec<String> = Vec::new();
+
+    // Primary abstract
+    if let Some(text) = resp["AbstractText"].as_str().filter(|s| !s.is_empty()) {
+        let source = resp["AbstractSource"].as_str().unwrap_or("");
+        let url = resp["AbstractURL"].as_str().unwrap_or("");
+        if source.is_empty() {
+            parts.push(text.to_string());
+        } else {
+            parts.push(format!("**{}:** {}", source, text));
+        }
+        if !url.is_empty() {
+            parts.push(format!("Source: {}", url));
+        }
+    }
+
+    // Related topics (up to 5)
+    if let Some(topics) = resp["RelatedTopics"].as_array() {
+        let related: Vec<String> = topics
+            .iter()
+            .filter_map(|t| {
+                let text = t["Text"].as_str().filter(|s| !s.is_empty())?;
+                let url = t["FirstURL"].as_str().unwrap_or("");
+                if url.is_empty() {
+                    Some(format!("• {}", text))
+                } else {
+                    Some(format!("• {} ({})", text, url))
+                }
+            })
+            .take(5)
+            .collect();
+        if !related.is_empty() {
+            if !parts.is_empty() {
+                parts.push(String::new());
+            }
+            parts.push("**Related:**".to_string());
+            parts.extend(related);
+        }
+    }
+
+    if parts.is_empty() {
+        Ok(format!("No results found for: {}", query))
+    } else {
+        Ok(parts.join("\n"))
+    }
+}
+
+
+// ============================================================================
+// PROJECT EXPORT (Markdown report saved to Downloads folder)
+// ============================================================================
+
+/// Generate a markdown project report and save it to the user's Downloads folder.
+/// Returns { "path": "/absolute/path/to/ProjectName_YYYYMMDD.md" }
+#[command]
+pub fn project_export_doc(
+    project_id: String,
+    format: Option<String>,
+    _template: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    // ── Fetch project ──────────────────────────────────────────────────────
+    let project: Project = conn
+        .query_row(
+            "SELECT * FROM projects WHERE id = ?1",
+            [&project_id],
+            |row| {
+                Ok(Project {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    project_type: row.get(3)?,
+                    status: row.get(4)?,
+                    start_date: row.get(5)?,
+                    end_date: row.get(6)?,
+                    budget: row.get(7)?,
+                    color: row.get(8)?,
+                    icon: row.get(9)?,
+                    metadata: row
+                        .get::<_, Option<String>>(10)?
+                        .and_then(|s| serde_json::from_str(&s).ok()),
+                    created_at: row.get(11)?,
+                    updated_at: row.get(12)?,
+                    project_nr: row.get::<_, String>(13).unwrap_or_default(),
+                })
+            },
+        )
+        .map_err(|_| format!("Project '{}' not found", project_id))?;
+
+    // ── Fetch tasks ────────────────────────────────────────────────────────
+    let mut task_stmt = conn
+        .prepare(
+            "SELECT title, status, priority, due_date \
+             FROM tasks WHERE project_id = ?1 ORDER BY sort_order ASC",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let tasks: Vec<(String, String, String, Option<i64>)> = task_stmt
+        .query_map([&project_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+
+    // ── Fetch notes (most recent 10) ───────────────────────────────────────
+    let mut note_stmt = conn
+        .prepare(
+            "SELECT title, plain_text, created_at \
+             FROM notes WHERE project_id = ?1 ORDER BY updated_at DESC LIMIT 10",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let notes: Vec<(String, String, i64)> = note_stmt
+        .query_map([&project_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                row.get::<_, i64>(2)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+
+    // ── Build markdown report ──────────────────────────────────────────────
+    let now = chrono::Utc::now();
+    let mut md = format!(
+        "# Project Report: {}\n\n**Generated:** {}\n\n",
+        project.name,
+        now.format("%Y-%m-%d %H:%M UTC")
+    );
+
+    md.push_str("## Overview\n\n");
+    md.push_str(&format!("- **Type:** {}\n", project.project_type));
+    md.push_str(&format!("- **Status:** {}\n", project.status));
+    if !project.description.is_empty() {
+        md.push_str(&format!("- **Description:** {}\n", project.description));
+    }
+    if let Some(budget) = project.budget {
+        md.push_str(&format!("- **Budget:** ${:.2}\n", budget));
+    }
+    md.push('\n');
+
+    // Tasks table
+    if !tasks.is_empty() {
+        md.push_str("## Tasks\n\n");
+        md.push_str("| Title | Status | Priority | Due Date |\n");
+        md.push_str("|-------|--------|----------|----------|\n");
+        for (title, status, priority, due_ts) in &tasks {
+            let due = due_ts
+                .and_then(|ts| chrono::DateTime::from_timestamp(ts / 1000, 0))
+                .map(|dt| dt.format("%Y-%m-%d").to_string())
+                .unwrap_or_else(|| "—".to_string());
+            md.push_str(&format!(
+                "| {} | {} | {} | {} |\n",
+                title, status, priority, due
+            ));
+        }
+        md.push('\n');
+    }
+
+    // Notes
+    if !notes.is_empty() {
+        md.push_str("## Notes\n\n");
+        for (title, text, _created) in &notes {
+            md.push_str(&format!("### {}\n\n", title));
+            if !text.is_empty() {
+                let preview = if text.len() > 500 {
+                    &text[..500]
+                } else {
+                    text.as_str()
+                };
+                md.push_str(preview);
+                if text.len() > 500 {
+                    md.push_str("\n\n*… (truncated)*");
+                }
+                md.push_str("\n\n");
+            }
+        }
+    }
+
+    // ── Save to Downloads folder ───────────────────────────────────────────
+    let downloads = dirs::download_dir()
+        .or_else(|| dirs::home_dir())
+        .ok_or_else(|| "Could not resolve Downloads directory".to_string())?;
+
+    let safe_name: String = project
+        .name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let date_str = now.format("%Y%m%d").to_string();
+    let _format_ext = format.as_deref().unwrap_or("md"); // always md for now
+    let filename = format!("{}_{}.md", safe_name, date_str);
+    let path = downloads.join(&filename);
+
+    std::fs::write(&path, &md).map_err(|e| format!("Failed to write report: {}", e))?;
+
+    let path_str = path.to_string_lossy().to_string();
+    println!("[Commands] Project report exported: {}", path_str);
+
+    Ok(serde_json::json!({ "path": path_str }))
+}
+
+
+// ============================================================================
+// TRACE BUFFER - Persistent trace sink that survives renderer freeze
+// ============================================================================
+
+
+// Thread-safe ring buffer for trace events
+static TRACE_BUFFER: std::sync::OnceLock<Mutex<VecDeque<TraceEvent>>> = std::sync::OnceLock::new();
+
+const MAX_TRACE_EVENTS: usize = 200;
+
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct TraceEvent {
+    pub timestamp: i64,
+    pub request_id: String,
+    pub checkpoint: String,
+    pub elapsed_ms: u64,
+    pub metadata: Option<serde_json::Value>,
+}
+
+impl TraceEvent {
+    pub fn new(
+        request_id: String,
+        checkpoint: String,
+        elapsed_ms: u64,
+        metadata: Option<serde_json::Value>,
+    ) -> Self {
+        Self {
+            timestamp: chrono::Utc::now().timestamp_millis(),
+            request_id,
+            checkpoint,
+            elapsed_ms,
+            metadata,
+        }
+    }
+}
+
+fn get_trace_buffer() -> &'static Mutex<VecDeque<TraceEvent>> {
+    TRACE_BUFFER.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_TRACE_EVENTS)))
+}
+
+/// Write a trace event to the persistent ring buffer.
+/// This survives renderer freeze because it's stored in Rust backend memory.
+#[command]
+pub fn trace_write(
+    request_id: String,
+    checkpoint: String,
+    elapsed_ms: u64,
+    metadata: Option<serde_json::Value>,
+) -> Result<(), String> {
+    let buffer = get_trace_buffer();
+    let mut guard = buffer.lock().map_err(|e| e.to_string())?;
+
+    let event = TraceEvent::new(request_id.clone(), checkpoint.clone(), elapsed_ms, metadata);
+
+    // Ring buffer behavior: remove oldest if at capacity
+    if guard.len() >= MAX_TRACE_EVENTS {
+        guard.pop_front();
+    }
+    guard.push_back(event);
+
+    // Also print to stderr for debugging
+    eprintln!(
+        "[TRACE] {}: {} (+{}ms)",
+        request_id.clone(),
+        checkpoint.clone(),
+        elapsed_ms
+    );
+
+    Ok(())
+}
+
+/// Dump the last N trace events for debugging.
+/// Use this after a renderer freeze to see what checkpoint completed last.
+#[command]
+pub fn trace_dump(last_n: Option<usize>) -> Result<Vec<TraceEvent>, String> {
+    let buffer = get_trace_buffer();
+    let guard = buffer.lock().map_err(|e| e.to_string())?;
+
+    let count = last_n.unwrap_or(MAX_TRACE_EVENTS).min(guard.len());
+
+    Ok(guard.iter().rev().take(count).cloned().collect())
+}
+
+/// Clear all trace events.
+#[command]
+pub fn trace_clear() -> Result<(), String> {
+    let buffer = get_trace_buffer();
+    let mut guard = buffer.lock().map_err(|e| e.to_string())?;
+    guard.clear();
+    Ok(())
+}

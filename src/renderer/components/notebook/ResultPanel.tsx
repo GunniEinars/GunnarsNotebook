@@ -1,0 +1,352 @@
+import React from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { Copy, FileText, Trash2, ListTodo, ChevronDown, Check, BookOpen } from 'lucide-react';
+import { Button } from '../ui/button';
+import { Badge } from '../ui/badge';
+import { useNotebookResultStore } from '../../store/useNotebookResultStore';
+import { tauriAdapter } from '../../lib/tauriAdapter';
+import { DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
+import type { Project } from '@/shared/types';
+import { useToast } from '../../components/ui/toast';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '../ui/dialog';
+import { Input } from '../ui/input';
+import { Label } from '../ui/label';
+
+interface ResultPanelProps {
+  onSaved?: (noteId: string) => void;
+  projects?: Project[];
+  linkedProjectIds?: string[];
+  onExtractTasks?: (resultContent: string, projectId: string) => void;
+  knowledgeBaseId?: string;
+}
+
+export const ResultPanel: React.FC<ResultPanelProps> = ({
+  onSaved,
+  projects = [],
+  linkedProjectIds = [],
+  onExtractTasks,
+  knowledgeBaseId,
+}) => {
+  const { result, clearResult } = useNotebookResultStore();
+  const toast = useToast();
+  const [saving, setSaving] = React.useState(false);
+  const [savingAsSource, setSavingAsSource] = React.useState(false);
+  const [copied, setCopied] = React.useState(false);
+  const [extracting, setExtracting] = React.useState(false);
+  const [showProjectPicker, setShowProjectPicker] = React.useState(false);
+  const [showNameDialog, setShowNameDialog] = React.useState(false);
+  const [sourceName, setSourceName] = React.useState('');
+  const pickerRef = React.useRef<HTMLDivElement>(null);
+
+  // Close picker on outside click
+  React.useEffect(() => {
+    if (!showProjectPicker) return;
+    const handler = (e: MouseEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+        setShowProjectPicker(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [showProjectPicker]);
+
+  if (!result) return null;
+
+  const handleCopy = async () => {
+    await navigator.clipboard.writeText(result.content);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleSaveAsNote = async () => {
+    setSaving(true);
+    try {
+      // Use linked project if available (same logic as Extract Tasks)
+      const linkedProjects = projects.filter((p) => linkedProjectIds?.includes(p.id));
+      const targetProjectId = linkedProjects.length === 1 ? linkedProjects[0].id : undefined;
+
+      const note = await tauriAdapter.invoke<any>('note:create', {
+        title: result.title,
+        content: result.content,
+        projectId: targetProjectId,
+      });
+      const noteId = (note as any)?.id ?? '';
+      if (noteId) {
+        toast.success('✓ Note Created', `"${result.title}" has been saved to your notebook`);
+        onSaved?.(noteId);
+      } else {
+        toast.error('Save failed', 'Could not create note');
+      }
+    } catch (e) {
+      console.error('[ResultPanel] Failed to save note:', e);
+      toast.error('Save failed', 'Could not create note. Check console for details.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Open name dialog before converting to source
+  const handleOpenNameDialog = () => {
+    if (!knowledgeBaseId) {
+      toast.error('No notebook selected', 'Please select a notebook first');
+      return;
+    }
+    if (!result.content || result.content.trim().length === 0) {
+      toast.error('No content', 'The result has no content to convert');
+      return;
+    }
+    // Set default name from result title
+    setSourceName(result.title || 'AI Analysis');
+    setShowNameDialog(true);
+  };
+
+  // Actually create the source with the given name
+  const handleConfirmConvertToSource = async () => {
+    if (!sourceName.trim()) {
+      toast.error('Name required', 'Please enter a name for the source');
+      return;
+    }
+    setShowNameDialog(false);
+    setSavingAsSource(true);
+    try {
+      console.log('[ResultPanel] Converting to source:', {
+        knowledgeBaseId,
+        title: sourceName,
+        contentLen: result.content.length,
+      });
+      const doc = await tauriAdapter.invoke<any>('knowledgebase:addDocument', {
+        knowledgeBaseId,
+        name: sourceName.trim(),
+        content: result.content,
+        type: 'text/plain',
+      });
+      console.log('[ResultPanel] Convert result:', doc);
+      const docId = (doc as any)?.id ?? '';
+      if (docId) {
+        toast.success(
+          'Source created',
+          `"${sourceName}" has been saved as a source in the notebook`
+        );
+        // Emit data-changed so the sources panel refreshes
+        window.dispatchEvent(
+          new CustomEvent(DATA_CHANGED_EVENT, {
+            detail: { type: 'knowledgebase', action: 'create', id: docId },
+          })
+        );
+      } else {
+        toast.error(
+          'Conversion failed',
+          'Backend returned no document ID — check browser console (F12)'
+        );
+      }
+    } catch (e: any) {
+      const msg = e?.message ?? String(e);
+      console.error('[ResultPanel] Failed to convert to source:', e);
+      toast.error('Conversion failed', msg || 'Could not create source');
+    } finally {
+      setSavingAsSource(false);
+      setSourceName('');
+    }
+  };
+
+  const handleExtractTasks = (projectId: string) => {
+    setShowProjectPicker(false);
+    setExtracting(true);
+    onExtractTasks?.(result.content, projectId);
+    toast.info(
+      'Extracting tasks',
+      'AI is creating tasks from the analysis — check the chat for progress'
+    );
+    // extracting spinner clears when parent signals done (or after timeout)
+    setTimeout(() => setExtracting(false), 15000);
+  };
+
+  // Determine which project to extract to:
+  // If there's exactly one linked project, skip the picker and extract directly.
+  const linkedProjects = projects.filter((p) => linkedProjectIds.includes(p.id));
+  const canExtract = !!onExtractTasks && projects.length > 0;
+
+  const handleExtractClick = () => {
+    if (!canExtract) return;
+    if (linkedProjects.length === 1) {
+      handleExtractTasks(linkedProjects[0].id);
+    } else {
+      setShowProjectPicker((v) => !v);
+    }
+  };
+
+  const pickerProjects = linkedProjects.length > 0 ? linkedProjects : projects;
+
+  return (
+    <div className="flex flex-col h-full min-h-0 animate-in fade-in slide-in-from-bottom-4 duration-300">
+      {/* Header — sticky */}
+      <div className="flex items-center justify-between px-5 py-3 border-b bg-muted/30 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <FileText className="h-4 w-4 text-primary shrink-0" />
+          <h3 className="font-bold text-sm truncate">{result.title}</h3>
+          {result.mode && (
+            <Badge
+              variant={result.mode === 'local' ? 'default' : 'outline'}
+              className="text-[10px] px-1.5 py-0 shrink-0"
+            >
+              {result.mode}
+            </Badge>
+          )}
+          {result.summary && (
+            <Badge
+              variant={result.summary.failed > 0 ? 'destructive' : 'secondary'}
+              className="text-[10px] px-1.5 py-0 shrink-0"
+            >
+              {result.summary.succeeded}/{result.summary.totalDocs} succeeded
+            </Badge>
+          )}
+          <Badge variant="secondary" className="text-[10px] px-1.5 py-0 shrink-0">
+            Result
+          </Badge>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-[10px] gap-1.5"
+            onClick={handleCopy}
+          >
+            <Copy className="h-3 w-3" />
+            {copied ? 'Copied' : 'Copy'}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 px-2 text-[10px] gap-1.5"
+            onClick={handleSaveAsNote}
+            disabled={saving}
+          >
+            <FileText className="h-3 w-3" />
+            {saving ? 'Saving...' : 'Save as Note'}
+          </Button>
+
+          {/* Convert to Source button */}
+          {knowledgeBaseId && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 px-2 text-[10px] gap-1.5 border-blue-500/40 text-blue-700 hover:bg-blue-50 hover:text-blue-800 dark:text-blue-400 dark:hover:bg-blue-950"
+              onClick={handleOpenNameDialog}
+              disabled={savingAsSource}
+              title="Save this AI analysis as a source in your notebook"
+            >
+              <BookOpen className="h-3 w-3" />
+              {savingAsSource ? 'Saving...' : 'Convert to Source'}
+            </Button>
+          )}
+
+          {/* Extract Tasks button with optional project picker */}
+          {canExtract && (
+            <div className="relative" ref={pickerRef}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-[10px] gap-1.5 border-emerald-500/40 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:text-emerald-400 dark:hover:bg-emerald-950"
+                onClick={handleExtractClick}
+                disabled={extracting}
+                title="Extract action items from this analysis and create tasks in your project"
+              >
+                <ListTodo className="h-3 w-3" />
+                {extracting ? 'Extracting...' : 'Extract Tasks'}
+                {linkedProjects.length !== 1 && <ChevronDown className="h-2.5 w-2.5 ml-0.5" />}
+              </Button>
+
+              {showProjectPicker && (
+                <div className="absolute right-0 top-full mt-1 z-50 bg-popover border rounded-lg shadow-lg p-2 min-w-[180px]">
+                  <p className="text-[10px] text-muted-foreground px-1 pb-1.5 font-medium">
+                    Extract tasks into:
+                  </p>
+                  {pickerProjects.map((p) => (
+                    <button
+                      key={p.id}
+                      onClick={() => handleExtractTasks(p.id)}
+                      className="w-full text-left text-xs px-2 py-1.5 rounded hover:bg-muted flex items-center gap-2"
+                    >
+                      <Check className="h-3 w-3 opacity-0" />
+                      {p.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 text-muted-foreground hover:text-destructive"
+            onClick={clearResult}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      </div>
+
+      {/* Content — scrollable area */}
+      <div className="flex-1 overflow-y-auto px-6 py-5 min-h-0">
+        <div className="result-markdown max-w-none text-sm">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{result.content}</ReactMarkdown>
+        </div>
+      </div>
+
+      {/* Convert to Source Name Dialog */}
+      <Dialog open={showNameDialog} onOpenChange={setShowNameDialog}>
+        <DialogContent className="sm:max-w-[425px]">
+          <DialogHeader>
+            <DialogTitle>Name Your Source</DialogTitle>
+            <DialogDescription>
+              Enter a name for the new source that will be created from this AI analysis.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="py-4">
+            <Label htmlFor="source-name" className="text-right">
+              Source Name
+            </Label>
+            <Input
+              id="source-name"
+              value={sourceName}
+              onChange={(e) => setSourceName(e.target.value)}
+              placeholder={result?.title || 'AI Analysis'}
+              className="col-span-3 mt-2"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  handleConfirmConvertToSource();
+                }
+              }}
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setShowNameDialog(false);
+                setSourceName('');
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleConfirmConvertToSource}
+              disabled={!sourceName.trim() || savingAsSource}
+            >
+              {savingAsSource ? 'Creating...' : 'Create Source'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+};

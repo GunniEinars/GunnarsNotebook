@@ -1,0 +1,196 @@
+# App Status — Gunnars Notebook
+
+**Version:** 3.12.7
+**Last Updated:** 2026-06-12
+**Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
+**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
+
+> **v3.12.7 (2026-06-12) — Roadmap Phase 2 (typed Rust↔TS boundary via ts-rs).** Added a `npm run gen:bindings` codegen pipeline; generated **34 TS types** from the Rust structs into `src/renderer/lib/bindings/`. The **registers domain** (RFI/CO/Risk/Submittal/Transmittal/Contact) AND the **core shared entities** (`Project, Task, Note, CalendarEvent, KnowledgeBase, KnowledgeBaseDocument, TimeEntry` in `shared/types`) now derive their frontend types from those wire types — so a Rust field rename/retype now fails frontend compilation. Reconciling these also fixed a long-standing `Date`-vs-`number` timestamp type-lie (and a latent Calendar recurrence bug). Chose ts-rs (stable) over tauri-specta (RC/risky for the shipping build). See `BUILD_STATUS.md` → v3.12.7.
+
+> **v3.12.6 (2026-06-12) — Gantt month-mode fix + architecture roadmap Phase 0 & 1.** Fixed the Gantt month-view grid/bar 7× mismatch. **Phase 0 (hygiene):** `vendor-docs` bundle chunk, root decluttered (scripts→`scripts/archive/`, logs→`logs/`, dated reports→`docs/archive/`). **Phase 1:** split the 13.9k-line `commands.rs` monolith into `commands/` with 8 cohesive domain modules (all 193 commands preserved, `cargo check` green). Roadmap next: Phase 2 typed Rust↔TS boundary (tauri-specta), Phase 3 notes→tables, Phase 4 agent-boundary cleanup. See `BUILD_STATUS.md` → v3.12.6.
+>
+> **v3.12.5 (2026-06-12) — Deep-dive audit + IPC hardening.** Fixed a class of silent IPC arg-shape failures; added the typed IPC facade (`lib/ipc.ts`); revived the dormant `task:status_changed` agents; made `agentContext` types truthful; tree-shook the dev mock out of production.
+
+---
+
+## Overview
+
+Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust backend) for project management, AI-assisted workflows, and document intelligence. It targets Verkís hf. engineering project workflows and is optimized for Icelandic-language content.
+
+**AI Mode:** Cloud-primary (Gemini 2.5 Flash Lite via OpenRouter). Local fallback via llama.cpp (qwen3:4b). Atlas autonomous agent runs continuous observe→plan→execute loop.
+
+---
+
+## Feature Matrix (Current — v3.11.22)
+
+### Project Management
+
+| Feature | Status | Notes |
+|---------|--------|-------|
+| Projects CRUD | ✅ | Name, type, status, budget, color, start/end dates, project number |
+| Project Number field | ✅ | `project_nr` in schema v15; auto-populates Tilkynning + Meeting Minutes |
+| Tasks CRUD | ✅ | Priority, status, due date, Kanban. **v3.12.4:** `assignee` field in EditTaskDialog (was missing despite Rust accepting it). `emitDataChanged` now fires on every task edit (was missing — Atlas + all listeners now notified). |
+| Task bulk operations | ✅ | Multi-select + bulk delete |
+| RFI Log | ✅ | SQLite table, 21 columns, CSV export, print. Mutex deadlock fix in `rfi_update` (`drop(guard)` before final `rfi_get`). |
+| Change Order Register | ✅ | Full CRUD, CSV export, print register |
+| Tilkynning um breytingu | ✅ | Verkís A4 form, AI extraction, IS/EN toggle, Kostnaðarlína, save+print, edit mode with project badge |
+| Transmittal Register | ✅ | **Schema v18 proper table** (migrated from notes on boot). Drawing register, CSV/print. Full CRUD via `transmittal:create/list/get/update/delete` IPC. All consumer files (handoverService, HandoverView, reportGeneratorService, PmBriefingWidget, api_server ZeroClaw endpoint) updated to use proper table. |
+| Risk Register | ✅ | Likelihood×impact matrix, CSV/print, emitDataChanged wired |
+| Submittal Register | ✅ | Full CRUD, status tracking, overdue highlight, CSV/print. Standalone `/submittals` route + Submittals tab in project detail. |
+| Email Intelligence | ✅ | Paste→analyze→action pipeline. Manual date picker. Multi-screenshot zone (cloud-native multimodal or local qwen3-vl describe). Action buttons show specific title. Past-date guard on task/event creation. Today's date injected into analysis prompt. |
+| Notes — Dismiss | ✅ | Hover any note card (board or list view) → **Done** button dismisses it from the active view. "N dismissed · Show/Hide" toggle in filter bar. Dismissed notes can be restored. Persisted as `metadata.dismissed = true`. |
+| Handover View | ✅ | Full project snapshot, PDF export |
+| Tímayfirlit (Hours Tracker) | ✅ | 3-tab: Verkhlutar (EVM), Samningsáætlun (plan grid, double-click edit), Framvinda (charts). BC import via AI paste, CSV export, print. Schema v14 |
+| Meeting Minutes (Fundargerð) | ✅ | Verkís FS-013-05 format. Always opens on 3-option choose screen. Auto-detects Icelandic/English. Prefill carries through all paths. v3.11.12: analysis routes through BackendRouter (was wrong Ollama port); `initializedRef` prevents mid-session paste wipe. v3.11.13: task creation is explicit per-item (`→ Task` button), never automatic on save. v3.11.14: per-item `content` field captures full bullet detail. v3.11.15: maxTokens 8192 + 120s timeout for large meetings. |
+| Gantt Chart | ✅ | Drag-to-reschedule, milestones, baseline |
+| Meeting Intelligence | ✅ | AI analysis, action item extraction, export minutes |
+| Project Brief (command center) | ✅ | Redesigned v3.11.11: live Attention Panel (ranked action items from registers, click→tab), Register Health Strip (6 clickable tiles), Timeline bar, collapsible AI Brief. AI Refresh synthesizes overview from live tasks+notes (v3.11.10). |
+| Project cards (status snapshot) | ✅ | v3.11.16: task progress bar (done/total), health score pill, overdue count badge, project number. |
+| Project Templates | ✅ | 5 bilingual construction templates |
+| Scaffold System | ✅ | Multi-doc extraction → review → apply. Now populates RFI, Risk, Submittal registers + tasks/events/notes. Icelandic-aware. |
+| Notes Board View | ✅ | Atlas relevance scoring, masonry layout, project/date filters, view toggle |
+| Tasks Intel Panel | ✅ | Right panel with Focus Now, related RFIs/risks/notes, status quick-actions |
+| Calendar Intelligence | ✅ | Today strip with health dots, Atlas pre-meeting brief, Fundargerð prompt, meeting minutes calendar dots |
+| Register Chain Intelligence | ✅ | RFI→CO, Risk→Task, Email→RFI, CO→Budget, Photo→Risk/Task/Cost. Banner wired in all registers + PhotoDocumentation. Atlas planning includes chain hints. **v3.11.17:** RFI→CO prefill now includes `costImpact` as real number, spec ref, date raised/answered, full question+response, raised_by, submitted_to. `create_note` dedup added to ChainSuggestionBanner. |
+| Health Trend Sparkline | ✅ | Schema v16 `project_health_history`, recorded every Atlas cycle. 30-day SVG sparkline + trend direction icon on dashboard ProjectHealthCard. |
+| Contact Registry | ✅ | Schema v17 `project_contacts`. `/contacts` route, Users icon in nav. Auto-extract from RFI/CO/Submittal `sent_to`/`raised_by` fields. Searchable via Ctrl+K. Atlas `list_contacts` tool. |
+| Cross-page Context | ✅ | RFI detail shows linked tasks; CO detail shows source RFI card with full status; Risk detail shows mitigation tasks. `RelatedItemsSection` component. |
+| Photo Documentation | ✅ | Upload/categorize site photos; mode-aware AI analysis (construction/general/document/receipt) — cloud-native vision in cloud mode, qwen3-vl local. Chain: safety→Risk, quality→Task, receipt→Cost. Grid/Timeline views + site-visit report PDF. Atlas observes critical-safety/flagged photos. |
+
+### AI & Atlas
+
+| Feature | Status | Notes |
+|---------|--------|-------|
+| Atlas autonomous agent | ✅ | Global on/off on dashboard. Intervals: 3h (quiet) → 35min (critical). Failure toasts fire on all pages. Note dedup: max 1/project/24h hard-enforced + 7-day title dedup. Task dedup: hard-blocks. Date anchoring fixed. Icelandic projects → Atlas writes in Icelandic. **v3.11.17:** Self-trigger suppression (90s cooldown prevents Atlas re-observing its own changes). Multi-action fix (steps 2+ bypass inter-step rate limit — multi-action mode now actually executes both actions). 7-day health trend injected into planning prompt (trajectory reasoning). Portfolio overload detection (cross-project assignee aggregation). Meeting follow-up loop (last 14 days of meeting action items injected into planning). Edit-before-approve (inline arg editing on approval cards). Atlas reasoning shown in dashboard action strip. |
+| Atlas morning brief | ✅ | Calendar-aware daily digest sent via Telegram. Fetches today's events; for each meeting's linked project shows overdue RFIs (with days count), critical risks, overdue tasks. Scans portfolio for RFIs >14d unanswered + critical risks with no mitigation. Sections: 📅 Today's Schedule / ⚠️ Priority Items / 📋 Atlas Yesterday. Fires once per day, deduped via localStorage. |
+| Per-project mode toggle | ✅ | "Supervised" (asks approval) / "Autonomous" (acts freely) — shown in project header |
+| Atlas chat (tool use) | ✅ | All PM register tools wired, hallucination fix |
+| Atlas Memory Vault | ✅ | Extraction (25 decision keywords) + ranking + `/memory` UI |
+| Atlas Asks Questions | ✅ | Telegram push + in-app Yes/No UI |
+| Note-spam guard | ✅ | Blocks repeated create_note; lists 5 specific alternatives |
+| Budget overrun alerts | ✅ | >15% advisory Telegram; >25% mandatory Telegram with project name |
+| Project Health Score | ✅ | 0-100 per project, dashboard widget |
+| v3.12.3 legacy agent sweep | ✅ | **v3.12.3:** Full grep sweep of all background agents for snake_case field bugs. Fixed 5 live bugs: `insightAgent` (created_at→createdAt, due_date→dueDate — was reporting NaN task age, 0 overdue, 0 notes/week); `morningBriefAgent` (assignedTo→assignee — counted every task unassigned); `MeetingIntelligence` (task create payload used assignedTo, never saved assignee). Root cause: legacy `agentContext.ts` types declare wrong field names (assignedTo/created_at) vs real Tauri serialization (assignee/createdAt). All fixed with defensive `?? ` fallback reads. Final sweep: zero undefended snake_case field accesses remain in the renderer. |
+| v3.12.1–3.12.3 audit fixes | ✅ | **v3.12.3:** Full code-review loop of the 4 new features. Fixed: WeeklyStatus markdown section regex (alternatives now in non-capturing group — English sections were rendering as blank `## Header`); `completedAt` used instead of `updatedAt` for "completed this week"; transmittal `subject`→`title`; Risk Narrative + Weekly Status + Kickoff Wizard now auto-detect IS/EN from app settings instead of hardcoding English; Kickoff Wizard deletes orphan project if AI generation fails after creation; project status `active`→`planning` for consistency; clipboard copy wrapped in try/catch; Capacity nav added to Header.tsx (desktop nav lives in Header, not Layout). |
+| Atlas Risk Narrative | ✅ | **v3.12.00:** "Risk Assessment" collapsible card in every project header. Atlas reads live tasks/RFIs/risks/transmittals/COs and writes one chain-reasoning paragraph connecting how issues compound. Colour-coded risk level badge (low/medium/high/critical). Refresh on demand. IS/EN language-aware via `language` prop. `atlasRiskNarrativeService.ts` + `ProjectRiskNarrative.tsx`. |
+| Weekly Client Status Report | ✅ | **v3.12.00:** "Status Update" button in every project header (next to Hand-Over). Reads last 7 days of activity. Atlas generates structured report: Summary → Progress this week → In Progress → Decisions Needed → Coming Next. IS/EN toggle, Copy-to-clipboard, Print (A4, iframe pattern). `weeklyStatusService.ts` + `WeeklyStatusDialog.tsx`. |
+| Team Capacity Heat Map | ✅ | **v3.12.00:** New `/capacity` page + sidebar nav entry ("Capacity"). 8-week forward-looking grid: rows = team members (from `task.assignee` across all active projects), columns = weeks. Cell color: green (1–2 tasks), amber (3–4), red (5+). Click cell → popover. **v3.12.4:** Clicking a task in the popover opens EditTaskDialog directly (was navigating to project page) — user assigns the task from the Assignee field right there. Project-link icon button still navigates to project. Assignee name (or "Unassigned") shown in popover subtitle. Grid reloads after save so re-assigned tasks move to the correct row. |
+| New Project with AI (Kickoff Wizard) | ✅ | **v3.12.00:** "New Project with AI" button on the Projects page. Two-mode dialog: (A) From Documents → redirects to CatchUp/Scaffold (existing path), (B) From Description → collects project name/type/description/deadline/team members/language → Atlas generates phased structure → creates project → opens ScaffoldReviewModal for review + apply (reuses existing review pipeline). `kickoffWizardService.ts` + `NewProjectWithAI.tsx`. `ScaffoldReviewModal` enhanced with optional `sourceLabel` prop. |
+| Atlas Memory spam fix | ✅ | **v3.11.24:** `extractMemory` completely rewritten with 4-layer spam prevention: (1) TOOL GATE — only `create_*` + `send_telegram_message` extract memories; `update_task`, list tools, `whats_next` are all excluded; (2) KEYWORD GATE — reasoning must contain past-tense completion words ("created", "submitted", "escalated" …) not situational words ("urgent", "overdue") which matched every cycle; (3) DEDUP GATE — session-level title fingerprint cache (seeded from SQLite on first extraction) + Jaccard word-overlap check (≥ 0.5 skips) against all memories from last 7 days; (4) DAILY CAP — max 5 new atlas_memory notes per 24 hours across all projects. Root cause: `update_task` on the same overdue task fired every cycle, reasoning always matched old broad keywords, zero dedup → unbounded note spam. |
+| Dashboard redesign | ✅ | **v3.11.23:** KPI stat cards moved above Atlas; Notes card → Open RFIs; RegisterSummaryRow (permanent RFI/CO/Risk/Submittal/Transmittal totals strip); AtlasBriefingCard+AtlasTodayCard merged into one reactive card (fixes yesterday-always-blank bug caused by useMemo+[]); "Needs Attention" projects sorted by health score worst-first with completion %, health label, open task count; TasksByPriority chart has semantic colors (slate/amber/orange/red); ProjectCompletion replaces line chart with horizontal stacked progress bars per project. |
+| Cloud AI (Gemini) | ✅ | `gemini-2.5-flash-lite` default via OpenRouter |
+| Local AI (llama.cpp) | ✅ | qwen3:4b on llama-server :8080. `--threads`=physical cores, `--mlock`, keep_alive=∞. Both streaming + non-streaming text route via BackendRouter. |
+| Vision / OCR | ✅ | qwen3-vl:4b + LightOnOCR via Ollama :11434. Mode-aware in chat + photos: cloud-native vision (Gemini/OpenRouter) in cloud mode, qwen3-vl fallback. |
+| Chat image input | ✅ | Paste/attach images in AI Assistant (`visionInput.ts` pre-pass). Ephemeral (never persisted). Works across all 4 cloud providers + local + hybrid. |
+| Embeddings / RAG | ✅ | nomic-embed-text (Ollama, always local — vector-dimension integrity), hybrid search (cosine+BM25+recency+freq) |
+| TokenJuice compression | ✅ | Context compression before LLM injection |
+| Language detection | ✅ | Icelandic/English auto-detect in CatchUp, Email, Tilkynning |
+| CatchUp (daily brief) | ✅ | Image paste, cloud/local routing; local extracts up to 10 prioritized items (tasks+events+notes) |
+| AOG chat interface | ✅ | Connects to GunnarsNotebook API at localhost:9001 |
+
+### Infrastructure
+
+| Feature | Status | Notes |
+|---------|--------|-------|
+| SQLite database | ✅ | Schema v16, WAL mode |
+| Tauri IPC | ✅ | All commands registered, capabilities wired |
+| Telegram bot | ✅ | Long-polling, text→NOTEBOOK, photo→analyze. **Two-way approval:** Atlas approval alerts include ✅ Approve / ❌ Reject inline keyboard buttons. App polls for callback results every 10s when approvals pending. |
+| Internal API server | ✅ | axum at localhost:9001, OpenAI-compatible |
+| Export (CSV) | ✅ | All registers: CO, RFI, Risk, Submittal, Transmittal, Tímayfirlit, Email (lean metadata only, v3.11.16). All show success toast. |
+| Export (Print/PDF) | ✅ | All registers + Tilkynning A4 + Handover + Meeting Minutes A4 + Email Intelligence report (v3.11.16) + Tasks list view (v3.11.16). CO print packs cards without page gaps (v3.11.16). |
+| Global Ctrl+K Search | ✅ | Projects, Tasks, RFIs, COs, Notes, Contacts |
+| Recurring Events | ✅ | Daily/weekly/monthly/yearly with until date |
+| Data backup/restore | ✅ | JSON export + import with INSERT OR IGNORE |
+| Lazy route loading | ✅ | All 9 lazy routes show PageLoader spinner (no blank screen) |
+| ZeroClaw API integration | ✅ | POST /v1/tasks, /v1/notes, /v1/transmittals, /v1/email-register; UI refreshes via Tauri→browser event bridge |
+
+---
+
+## Storage Patterns
+
+| Data Type | Storage | Discriminator |
+|-----------|---------|---------------|
+| Transmittals | **SQLite `transmittals` table (v18)** | Proper indexed table, migrated from notes on boot |
+| Contacts | SQLite `project_contacts` table (v17) | name, company, email, phone, role, projects JSON |
+| Email Intel | `notes.metadata.type = 'email_intel'` | JSON metadata |
+| Atlas Memory | `notes.metadata.type = 'atlas_memory'` | JSON metadata |
+| Meeting Minutes | `notes.metadata.type = 'meeting_minutes'` | JSON metadata |
+| Tilkynning | `change_orders.notes` JSON, `subtype:'tilkynning'` | JSON subtype |
+| Site Photos | localStorage (metadata) + `photos/<projectId>/` on disk (files) | `listPhotos()` / `getStoredPhotos()` |
+| Project Health History | SQLite `project_health_history` (v16) | one row per project per day |
+
+---
+
+## Database Schema (v18)
+
+**Tables:** projects (+ `project_nr`), tasks, notes (+ metadata), events, settings, knowledge_bases, knowledge_base_documents, project_knowledge_bases, ai_contexts, ai_conversations, document_embeddings, time_entries, ref_trees, user_preferences, rfis, project_risks, project_submittals, change_orders, agent_action_log, agent_approvals, agent_feedback, agent_questions, workflow_rules, scaffold_sessions, project_templates, project_briefs, project_disciplines, discipline_monthly_plan, discipline_monthly_actuals, **project_contacts (v17), transmittals (v18)**
+
+**Schema version history:**
+- v1–v5: Core tables + agent tables
+- v6: `notes.metadata TEXT DEFAULT '{}'`
+- v7: Multi-column ALTER TABLE idempotency fixes
+- v8: `agent_feedback`
+- v9: `project_risks` + `project_submittals`
+- v10: `agent_questions`
+- v11: `agent_action_log.reasoning`
+- v12: `workflow_rules`
+- v13: `document_embeddings.access_count` + `last_accessed`
+- v14: `project_disciplines` + `discipline_monthly_plan` + `discipline_monthly_actuals`
+- v15: `projects.project_nr TEXT NOT NULL DEFAULT ''`
+- v16: `project_health_history` (id, project_id, recorded_date UNIQUE, health_score, urgency_score, overdue_tasks, overdue_rfis, created_at)
+- v17: `project_contacts` (id, name, company, email, phone, role, notes, projects JSON, source, created_at, updated_at)
+- v18: `transmittals` proper table + SQL migration from `notes WHERE metadata.type='transmittal'` on first boot
+
+---
+
+## Atlas Loop Intervals (v3.7.3+)
+
+| Urgency Score | Interval | Typical Cause |
+|---|---|---|
+| 0 — all healthy | 3 hours | No overdue items, no risks |
+| < 5 — minor | 2 hours | A stalled task or two |
+| < 10 — active | 1.5 hours | Real overdue work items |
+| < 15 — elevated | 1 hour | Multiple overdue + risks |
+| ≥ 15 — critical | 35 min | Overdue RFIs + critical risks stacking |
+
+---
+
+## AI Model Configuration
+
+| Role | Model | Backend | Port |
+|------|-------|---------|------|
+| Primary text (cloud) | `google/gemini-2.5-flash-lite` | OpenRouter | — |
+| Primary text (local) | `qwen3:4b-instruct-2507-q4_K_M` | **llama.cpp / llama-server** | **8080** |
+| Vision | `qwen3-vl:4b-instruct` | Ollama | 11434 |
+| OCR | `maternion/LightOnOCR-2:1b` | Ollama | 11434 |
+| Embeddings | `nomic-embed-text:latest` | Ollama | 11434 |
+
+**Backend split:** `AI_BACKEND="llamacpp"` (constants.rs). ALL local text — streaming (`ai_stream_chat`) AND non-streaming (`ai_text_chat_blocking`) — routes through `BackendRouter` to llama-server :8080. Ollama :11434 serves ONLY vision, OCR, embeddings. The "Local — Private" provider uses this split.
+
+**Routing:** `aiProvider === 'openrouter'` → cloud; `'ollama'` → local (llama.cpp text + Ollama vision/embed); `'hybrid'` → task-dependent
+
+---
+
+## Known Limitations & Deferred Work
+
+| Area | Status |
+|------|--------|
+| App UI language | Icelandic UI language toggle not yet implemented (planned) |
+| Scaffold | Not extensively tested with real Icelandic PDF docs at scale — verify on real documents before relying on it |
+| OCR ingest → cloud | Intentionally NOT done — local LightOnOCR is right for bulk ingest; cloud-grade OCR available on-demand via Photos document/receipt modes |
+| Chat-tier vision path | `executeOllamaTask` vision/OCR tier still uses Ollama in cloud mode (minor; main image flows — chat paste, CatchUp, Photos — are mode-aware) |
+| Local mode throughput | Inherent to CPU 4B inference; single-queue serialization is by design. See `docs/LOCAL_MODE_GUIDE.md` |
+| Photo storage | Site photos in localStorage (metadata) + disk (files), not SQLite — fine for current scale; revisit if photo volume grows large |
+| Email intel + meeting minutes storage | Still notes-based (metadata.type). Only transmittals migrated to proper table (v18). These are lower-frequency writes and the notes pattern works; proper migration deferred. |
+
+---
+
+## Build Verification (v3.12.4 — 2026-06-11)
+
+| Check | Result |
+|-------|--------|
+| `npx tsc --noEmit` | ✅ 0 errors |
+| Vite build | ✅ Clean |
+| Rust release compile | ✅ Clean (1 pre-existing warning in api_server.rs:1818 — unused `meta` var, unrelated to all recent changes) |
+| NSIS installer | ✅ packaged successfully |
+| Schema migrations | ✅ v17 + v18 confirmed, v17 runs before v18, all idempotent |

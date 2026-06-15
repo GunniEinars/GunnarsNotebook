@@ -1,0 +1,285 @@
+﻿import { useEffect, lazy, Suspense } from 'react';
+import { HashRouter as Router, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { Layout } from './components/layout/Layout';
+import { Dashboard } from './pages/Dashboard';
+import { Projects } from './pages/Projects';
+import { ProjectDetail } from './pages/ProjectDetail';
+import { Tasks } from './pages/Tasks';
+import { Calendar } from './pages/Calendar';
+import { Notes } from './pages/Notes';
+import { Notebook } from './pages/Notebook';
+import { Settings } from './pages/Settings';
+// Lazy-loaded pages and heavy components
+const CatchUp = lazy(() => import('./pages/CatchUp').then((m) => ({ default: m.CatchUp })));
+const TransmittalRegister = lazy(() => import('./pages/TransmittalRegister').then((m) => ({ default: m.TransmittalRegister })));
+const RfiLog = lazy(() => import('./pages/RfiLog').then((m) => ({ default: m.RfiLog })));
+const ChangeOrderRegister = lazy(() => import('./pages/ChangeOrderRegister').then((m) => ({ default: m.ChangeOrderRegister })));
+const RiskRegister = lazy(() => import('./pages/RiskRegister').then((m) => ({ default: m.RiskRegister })));
+const SubmittalRegister = lazy(() => import('./pages/SubmittalRegister').then((m) => ({ default: m.SubmittalRegister })));
+const Playbooks = lazy(() => import('./pages/Playbooks'));
+const EmailRegister = lazy(() => import('./pages/EmailRegister').then((m) => ({ default: m.EmailRegister })));
+const AtlasActivity = lazy(() => import('./pages/AtlasActivity'));
+const MemoryVault = lazy(() => import('./pages/MemoryVault'));
+const Aog = lazy(() => import('./pages/Aog').then((m) => ({ default: m.Aog })));
+const ContactsRegister = lazy(() => import('./pages/ContactsRegister').then((m) => ({ default: m.ContactsRegister })));
+const CapacityView     = lazy(() => import('./pages/CapacityView').then((m) => ({ default: m.CapacityView })));
+import { NAVIGATE_EVENT } from './lib/constants';
+
+function PageLoader() {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', minHeight: 200 }}>
+      <div style={{ width: 28, height: 28, border: '3px solid #e5e7eb', borderTopColor: '#3b82f6', borderRadius: '50%', animation: 'spin 0.7s linear infinite' }} />
+      <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
+    </div>
+  );
+}
+import { ThemeProvider } from './components/ThemeProvider';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { ConfirmDialog } from './components/ui/confirm-dialog';
+import { useConfirmationDialog } from './hooks/useConfirmationDialog';
+import { DndProvider } from 'react-dnd';
+import { TouchBackend } from 'react-dnd-touch-backend';
+import { ReminderManager } from './components/ReminderManager';
+import { JobTracker } from './components/JobTracker';
+import { CommandPalette } from './components/CommandPalette';
+import { initializeAgents, shutdownAgents } from './lib/agents/initAgents';
+import { ollamaService } from './lib/ollamaService';
+import { aiMonitor } from './lib/aiMonitor';
+import { tauriAdapter } from './lib/tauriAdapter';
+
+/**
+ * Listens for navigate custom events and calls navigate().
+ * Must be rendered inside the Router context.
+ */
+function NavigationListener({ children }: { children: React.ReactNode }) {
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const customEvent = e as CustomEvent<{ path: string }>;
+      const path = customEvent.detail?.path;
+      if (path) {
+        console.log('[NavigationListener] Navigating to:', path);
+        navigate(path);
+      }
+    };
+    window.addEventListener(NAVIGATE_EVENT, handler);
+    return () => window.removeEventListener(NAVIGATE_EVENT, handler);
+  }, [navigate]);
+
+  return <>{children}</>;
+}
+function App() {
+  const confirmationDialog = useConfirmationDialog();
+
+  // Expose seeder to console in dev mode only
+  useEffect(() => {
+    if (import.meta.env.DEV) {
+      import('./lib/sampleDataSeeder').then(({ seedSampleData }) => {
+        (window as any).seedGunnarsNotebook = seedSampleData;
+      });
+      return () => {
+        delete (window as any).seedGunnarsNotebook;
+      };
+    }
+  }, []);
+
+  // Initialize AI agents on mount
+  useEffect(() => {
+    // Start model warmup immediately so it runs in parallel with initializeAgents' async setup
+    // (userPreferences.load, aiNotificationService.init). initAgents.ts awaits the same promise
+    // via deduplication, then fires eventBus.start() only after warmup completes — ensuring
+    // background agents (MorningBrief etc.) never compete with cold model loading.
+    ollamaService.warmupEssentialModel().catch(() => {});
+
+    // Initialize the agent context provider with a way to get the current project
+    // This will be updated by ProjectDetail when a project is viewed
+    initializeAgents()
+      .then(() => {
+        console.log('[App] AI Agents initialized');
+      })
+      .catch((err) => {
+        console.error('[App] Failed to initialize AI agents:', err);
+      });
+
+    // Phase 8B: Start background AI monitor for overdue tasks and deadline checks
+    aiMonitor.start();
+
+    // Re-warm the model after the system wakes from sleep/suspend.
+    // Without this, the first post-resume request waits for a cold TTF timeout
+    // before discovering the model needs reloading, triggering spurious cloud consent.
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        ollamaService.warmupEssentialModel().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      shutdownAgents();
+      aiMonitor.stop();
+      console.log('[App] AI Agents shut down');
+    };
+  }, []);
+
+  // Startup RFI deadline notification — one-time check 3s after mount
+  useEffect(() => {
+    if (!('Notification' in window) || Notification.permission === 'denied') return;
+    const timer = setTimeout(async () => {
+      try {
+        const permission = Notification.permission === 'granted'
+          ? 'granted'
+          : await Notification.requestPermission();
+        if (permission !== 'granted') return;
+        const now = Date.now();
+        const h48 = now + 48 * 60 * 60 * 1000;
+        const closed = new Set(['answered', 'closed', 'rejected']);
+        const rfis: any[] = (await tauriAdapter.invoke<any[]>('rfi:list', {})) || [];
+        const overdue = rfis.filter(r => r.responseDue && r.responseDue < now && !closed.has(r.status));
+        const dueSoon = rfis.filter(r => r.responseDue && r.responseDue >= now && r.responseDue <= h48 && !closed.has(r.status));
+        if (overdue.length) {
+          new Notification(`${overdue.length} overdue RFI${overdue.length > 1 ? 's' : ''}`, {
+            body: overdue.slice(0, 3).map((r: any) => r.subject || r.rfiNo).join(', '),
+            tag: 'gunnars-rfi-overdue',
+          });
+        } else if (dueSoon.length) {
+          new Notification(`${dueSoon.length} RFI${dueSoon.length > 1 ? 's' : ''} due within 48h`, {
+            body: dueSoon.slice(0, 3).map((r: any) => r.subject || r.rfiNo).join(', '),
+            tag: 'gunnars-rfi-due-soon',
+          });
+        }
+      } catch {
+        // silently ignore
+      }
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Start Autopilot — proactive alerts for overdue tasks, stalled projects, daily briefs
+  useEffect(() => {
+    const autopilotTimer = setTimeout(() => {
+      import('./lib/autopilotService').then(({ autopilotService }) => {
+        autopilotService.start();
+        console.log('[App] Autopilot service started');
+      });
+    }, 5000); // Start 5s after mount to avoid boot-time congestion
+    return () => {
+      clearTimeout(autopilotTimer);
+      import('./lib/autopilotService').then(({ autopilotService }) => {
+        autopilotService.stop();
+      });
+    };
+  }, []);
+
+  // Start AUTONOMOUS AGENT (Atlas Mode) — 10s after mount
+  useEffect(() => {
+    const agentTimer = setTimeout(() => {
+      import('./lib/autonomousAgent').then(({ initializeAutonomousAgent }) => {
+        initializeAutonomousAgent();
+        console.log('[App] Autonomous agent initialized');
+      });
+    }, 10000); // 10s delay — after autopilot's 5s
+
+    return () => {
+      clearTimeout(agentTimer);
+      import('./lib/autonomousAgent/AutonomousAgent').then(({ autonomousAgent }) => {
+        autonomousAgent.stop();
+      });
+    };
+  }, []);
+
+  // Start Playbook Engine (automation workflows) — 12s after mount
+  // Registers all built-in playbooks (rfiWorkflow, overdueChase, submittalChase,
+  // weeklyDigest, projectHealthCheck, meetingMinutes, newDocumentScaffold),
+  // starts the cron scheduler, and subscribes to eventBus triggers.
+  useEffect(() => {
+    const playbookTimer = setTimeout(() => {
+      import('./lib/playbooks').then(({ initializePlaybookEngine }) => {
+        initializePlaybookEngine().catch((err) => {
+          console.warn('[App] PlaybookEngine initialization failed:', err);
+        });
+        console.log('[App] PlaybookEngine initialized');
+      });
+    }, 12000); // 12s — after autonomous agent at 10s
+
+    return () => {
+      clearTimeout(playbookTimer);
+    };
+  }, []);
+
+  // Bridge: Tauri backend → browser CustomEvent
+  // api_server.rs emits 'gunnars:data-changed' via app.emit() when external tools
+  // (zeroclaw, relay scripts) create records. Re-dispatch as a browser CustomEvent
+  // so TransmittalRegister, EmailRegister, and other pages reload automatically.
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    import('./lib/tauriAdapter').then(({ tauriAdapter }) => {
+      tauriAdapter.listen<{ type: string; action: string }>('gunnars:data-changed', (e) => {
+        window.dispatchEvent(new CustomEvent('gunnars:data-changed', { detail: e.payload }));
+      }).then((fn) => { unlisten = fn; });
+    });
+    return () => { unlisten?.(); };
+  }, []);
+
+  return (
+    <ErrorBoundary>
+      <DndProvider backend={TouchBackend} options={{ enableMouseEvents: true }}>
+        <ThemeProvider>
+          <ReminderManager />
+          <JobTracker />
+          <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <NavigationListener>
+              <CommandPalette />
+              <Layout>
+                <Routes>
+                  <Route path="/" element={<Dashboard />} />
+                  <Route path="/projects" element={<Projects />} />
+                  <Route path="/projects/:id" element={<ProjectDetail />} />
+                  <Route path="/tasks" element={<Tasks />} />
+                  <Route path="/calendar" element={<Calendar />} />
+                  <Route path="/notes" element={<Notes />} />
+                  <Route path="/notebook" element={<Notebook />} />
+                  <Route
+                    path="/catchup"
+                    element={
+                      <Suspense fallback={<PageLoader />}>
+                        <CatchUp />
+                      </Suspense>
+                    }
+                  />
+                  <Route path="/transmittals" element={<Suspense fallback={<PageLoader />}><TransmittalRegister /></Suspense>} />
+                  <Route path="/rfis" element={<Suspense fallback={<PageLoader />}><RfiLog /></Suspense>} />
+                  <Route path="/change-orders" element={<Suspense fallback={<PageLoader />}><ChangeOrderRegister /></Suspense>} />
+                  <Route path="/risks" element={<Suspense fallback={<PageLoader />}><RiskRegister /></Suspense>} />
+                  <Route path="/submittals" element={<Suspense fallback={<PageLoader />}><SubmittalRegister /></Suspense>} />
+                  <Route path="/playbooks" element={<Suspense fallback={<PageLoader />}><Playbooks /></Suspense>} />
+                  <Route path="/activity" element={<Suspense fallback={<PageLoader />}><AtlasActivity /></Suspense>} />
+                  <Route path="/memory" element={<Suspense fallback={<PageLoader />}><MemoryVault /></Suspense>} />
+                  <Route path="/emails" element={<Suspense fallback={<PageLoader />}><EmailRegister /></Suspense>} />
+                  <Route path="/aog" element={<Suspense fallback={<PageLoader />}><Aog /></Suspense>} />
+                  <Route path="/contacts"  element={<Suspense fallback={<PageLoader />}><ContactsRegister /></Suspense>} />
+                  <Route path="/capacity" element={<Suspense fallback={<PageLoader />}><CapacityView /></Suspense>} />
+                  <Route path="/settings" element={<Settings />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </Layout>
+            </NavigationListener>
+          </Router>
+        </ThemeProvider>
+      </DndProvider>
+      <ConfirmDialog
+        open={confirmationDialog.open}
+        onOpenChange={confirmationDialog.onOpenChange}
+        title={confirmationDialog.title}
+        description={confirmationDialog.description}
+        variant={confirmationDialog.variant as 'default' | 'destructive'}
+        onConfirm={confirmationDialog.onConfirm}
+        confirmText="Delete"
+        cancelText="Cancel"
+      />
+    </ErrorBoundary>
+  );
+}
+
+export default App;

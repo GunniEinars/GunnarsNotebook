@@ -1,0 +1,668 @@
+﻿/**
+ * Autonomous Agent — "Atlas mode" Main Controller
+ *
+ * Singleton that runs a persistent observe → plan → execute → report loop.
+ *
+ * Architecture decisions:
+ *
+ *  1. RATE-LIMIT SHORT-CIRCUIT — 60s tick only calls AI when window is open.
+ *
+ *  2. DEFERRED TRIGGER QUEUE (Fix B) — Reactive triggers that arrive while
+ *     rate-limited are queued in `pendingTriggers`. The next interval tick
+ *     drains them before running the normal full scan.
+ *
+ *  3. EVENT-DRIVEN REACTIVE CYCLES — Subscribes to DATA_CHANGED_EVENT.
+ *     Data changes trigger targeted per-project cycles (debounced 5s).
+ *
+ *  4. URGENCY-ORDERED PROCESSING + MULTI-ACTION (Fix F) — Projects sorted by
+ *     urgency score. High-urgency projects (score > 9) allow 2 actions/cycle.
+ *
+ *  5. CLOUD-FIRST PLANNING WITH LOCAL FALLBACK (Fix A, in planningLayer).
+ *
+ *  6. DEDUP VIA HISTORY + NOTE SPAM GUARD (Fix E, in planningLayer).
+ *
+ *  7. SESSION OVERRIDE (Fix G) — User can direct agent focus for the session.
+ */
+
+import { observeProject, observeAllProjects, detectPortfolioPatterns, detectPortfolioOverload } from './observationLayer';
+import { generatePlan } from './planningLayer';
+import { executePlan, resetSessionCount, canExecuteNow } from './executionLayer';
+import { reportResult, generateAgentDailyDigest, digestAlreadySentToday } from './reportingLayer';
+import { getAnsweredQuestions, markQuestionExecuted, saveQuestion } from './agentQuestionService';
+import { extractMemory } from '../atlasMemory';
+import { eventBus } from '../eventBus';
+import { ollamaService } from '../ollamaService';
+import { isAnyCloudConfigured } from '../cloudProviderFactory';
+import { DATA_CHANGED_EVENT } from '../toolExecutor';
+import type { AgentGoal, AgentLoopState, AgentPlan } from './types';
+import { STORAGE_KEYS } from './types';
+import { appLog, appError } from '../../store/useLogStore';
+import { useProjectHealthStore } from '../../store/useProjectHealthStore';
+import { tauriAdapter } from '../tauriAdapter';
+import { useAiSettingsStore } from '../../store/useAiSettingsStore';
+import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
+
+const STARTUP_DELAY_MS = 15_000;
+const REACTIVE_DEBOUNCE_MS = 5_000;
+const DEFAULT_GOAL_DESCRIPTION =
+  'Monitor all projects: flag overdue tasks, surface stalled items, ensure upcoming deadlines are tracked, and create follow-up actions for anything blocked';
+
+class AutonomousAgent {
+  private static instance: AutonomousAgent | null = null;
+
+  private loopState: AgentLoopState = 'stopped';
+  private loopIntervalId: ReturnType<typeof setTimeout> | null = null;
+  private goals: AgentGoal[] = [];
+  private isPaused = false;
+  private lastUserActivityTime = Date.now();
+  private autoResumeTimerId: ReturnType<typeof setTimeout> | null = null;
+  private isLoopRunning = false;
+  private activityUnsubscribers: Array<() => void> = [];
+  private consecutiveErrors = 0;
+  private lastUrgencyScore = 0;
+
+  /** Fix G: User-provided session-level directive injected into every planning prompt */
+  private sessionOverride: string | null = null;
+
+  /** Fix B: Reactive triggers that arrived while rate-limited, drained on next tick */
+  private pendingTriggers = new Set<string>();
+
+  private reactiveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private dataChangedListener: ((e: Event) => void) | null = null;
+
+  // Self-trigger cooldown — when Atlas acts on a project, suppress reactive
+  // cycles from that project's data-change events for 90s. This prevents
+  // Atlas from re-observing changes IT just made (update_task emits DATA_CHANGED_EVENT,
+  // which would otherwise immediately trigger another planning cycle for the same project).
+  private lastAtlasActionByProject = new Map<string, number>();
+  private readonly SELF_TRIGGER_COOLDOWN_MS = 90_000;
+
+  private constructor() {
+    this.loadGoals();
+  }
+
+  static getInstance(): AutonomousAgent {
+    if (!AutonomousAgent.instance) {
+      AutonomousAgent.instance = new AutonomousAgent();
+    }
+    return AutonomousAgent.instance;
+  }
+
+  // ── Public API ────────────────────────────────────────────────────────────
+
+  getLoopState(): AgentLoopState { return this.loopState; }
+  getGoals(): AgentGoal[] { return [...this.goals]; }
+  isActive(): boolean { return this.loopState !== 'stopped' && this.loopState !== 'paused'; }
+  getSessionOverride(): string | null { return this.sessionOverride; }
+
+  /** Fix G: Set a directive that is prepended to every planning prompt this session. */
+  setSessionOverride(text: string | null): void {
+    if (text && text.length > 2000) {
+      this.sessionOverride = text.substring(0, 2000) + '... [truncated]';
+    } else {
+      this.sessionOverride = text?.trim() || null;
+    }
+    appLog('[AutonomousAgent]', `Session override ${this.sessionOverride ? 'set' : 'cleared'}`);
+  }
+
+  start(): void {
+    if (this.loopState !== 'stopped') return;
+
+    if (!useAiSettingsStore.getState().autonomousAgentEnabled) {
+      appLog('[AutonomousAgent]', 'Not starting — disabled in settings');
+      return;
+    }
+
+    appLog('[AutonomousAgent]', 'Starting autonomous agent (Atlas mode)');
+    this.loopState = 'idle';
+    resetSessionCount();
+    this.subscribeToUserActivity();
+    this.subscribeToDataChanges();
+
+    if (this.goals.filter((g) => g.status === 'active').length === 0) {
+      this.addGoal('*', DEFAULT_GOAL_DESCRIPTION);
+      appLog('[AutonomousAgent]', 'Auto-created default "Monitor all" goal');
+    }
+
+    // Startup: first cycle after 15s, then dynamic self-scheduling via tickInterval
+    setTimeout(() => void this.tickInterval(), STARTUP_DELAY_MS);
+    eventBus.emit('agent:loop_state_changed', { state: this.loopState });
+  }
+
+  stop(): void {
+    if (this.loopState === 'stopped') return;
+
+    appLog('[AutonomousAgent]', 'Stopping autonomous agent');
+
+    if (this.loopIntervalId) { clearTimeout(this.loopIntervalId); this.loopIntervalId = null; }
+    if (this.autoResumeTimerId) { clearTimeout(this.autoResumeTimerId); this.autoResumeTimerId = null; }
+
+    for (const timer of this.reactiveTimers.values()) clearTimeout(timer);
+    this.reactiveTimers.clear();
+    this.pendingTriggers.clear();
+    this.lastAtlasActionByProject.clear();
+    this.sessionOverride = null;
+
+    this.unsubscribeFromUserActivity();
+    this.unsubscribeFromDataChanges();
+
+    this.loopState = 'stopped';
+    this.isPaused = false;
+    eventBus.emit('agent:loop_state_changed', { state: this.loopState });
+  }
+
+  pause(): void {
+    if (this.loopState === 'stopped') return;
+    this.isPaused = true;
+    this.loopState = 'paused';
+    appLog('[AutonomousAgent]', 'Paused — user activity detected');
+    this.scheduleAutoResume();
+    eventBus.emit('agent:loop_state_changed', { state: this.loopState });
+  }
+
+  resume(): void {
+    if (!this.isPaused) return;
+    this.isPaused = false;
+    this.loopState = 'idle';
+    if (this.autoResumeTimerId) { clearTimeout(this.autoResumeTimerId); this.autoResumeTimerId = null; }
+    appLog('[AutonomousAgent]', 'Resumed after inactivity');
+    eventBus.emit('agent:loop_state_changed', { state: this.loopState });
+  }
+
+  addGoal(projectId: string, description: string): AgentGoal {
+    const goal: AgentGoal = {
+      id: `goal_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      projectId, description,
+      status: 'active',
+      createdAt: Date.now(), updatedAt: Date.now(),
+      steps: [],
+    };
+    this.goals.push(goal);
+    this.persistGoals();
+    eventBus.emit('agent:goal_created', { goalId: goal.id, projectId, description }, projectId);
+    appLog('[AutonomousAgent]', `Goal added: "${description.slice(0, 60)}" → project ${projectId}`);
+    return goal;
+  }
+
+  removeGoal(goalId: string): void {
+    this.goals = this.goals.filter((g) => g.id !== goalId);
+    this.persistGoals();
+  }
+
+  completeGoal(goalId: string): void {
+    const goal = this.goals.find((g) => g.id === goalId);
+    if (goal) {
+      goal.status = 'completed';
+      goal.updatedAt = Date.now();
+      this.persistGoals();
+      eventBus.emit('agent:goal_completed', { goalId }, goal.projectId);
+    }
+  }
+
+  setEnabled(enabled: boolean): void {
+    if (enabled && this.loopState === 'stopped') this.start();
+    else if (!enabled && this.loopState !== 'stopped') this.stop();
+  }
+
+  // ── Interval tick ──────────────────────────────────────────────────────────
+
+  /** Compute the next loop delay based on the observed urgency score. */
+  private computeNextInterval(urgencyScore: number): number {
+    if (urgencyScore === 0) return 10_800_000; // 3 h: all quiet
+    if (urgencyScore < 5)  return 7_200_000;  // 2 h: minor items noted
+    if (urgencyScore < 10) return 5_400_000;  // 1.5 h: real work items present
+    if (urgencyScore < 15) return 3_600_000;  // 1 h: several overdue items
+    return 2_100_000;                          // 35 min: critical stack
+  }
+
+  /**
+   * Main interval tick — drains pending triggers, then runs a full scan.
+   * Self-schedules the next tick with a dynamic delay based on last urgency.
+   */
+  private async tickInterval(): Promise<void> {
+    if (this.loopState === 'stopped') return;
+
+    if (!canExecuteNow() || this.isPaused) {
+      this.scheduleNextTick();
+      return;
+    }
+
+    if (this.pendingTriggers.size > 0) {
+      const ids = [...this.pendingTriggers];
+      this.pendingTriggers.clear();
+      appLog('[AutonomousAgent]', `Draining ${ids.length} pending trigger(s): ${ids.join(', ')}`);
+      for (const pid of ids) {
+        await this.runLoopCycle(pid === '*' ? null : pid);
+        if (!canExecuteNow()) break;
+      }
+      this.scheduleNextTick();
+      return;
+    }
+
+    // Generate daily digest on first tick of a new day
+    if (!digestAlreadySentToday()) {
+      void generateAgentDailyDigest(true);
+    }
+
+    await this.runLoopCycle(null);
+    this.scheduleNextTick();
+  }
+
+  private scheduleNextTick(): void {
+    if (this.loopState === 'stopped') return;
+    const delay = this.computeNextInterval(this.lastUrgencyScore);
+    appLog('[AutonomousAgent]', `Next cycle in ${Math.round(delay / 1000)}s (urgency=${this.lastUrgencyScore})`);
+    if (this.loopIntervalId) clearTimeout(this.loopIntervalId);
+    this.loopIntervalId = setTimeout(() => void this.tickInterval(), delay);
+    try {
+      useAutonomousAgentStore.getState().setCurrentInterval?.(delay);
+    } catch { /* store may not be ready */ }
+  }
+
+  // ── Main Loop ──────────────────────────────────────────────────────────────
+
+  private async runLoopCycle(reactiveProjectId: string | null): Promise<void> {
+    if (this.isLoopRunning || this.isPaused || this.loopState === 'stopped') return;
+
+    if (!canExecuteNow()) return;
+
+    const { aiProvider } = useAiSettingsStore.getState() as { aiProvider: string };
+    const cloudMode = (aiProvider === 'openrouter' || aiProvider === 'hybrid') && isAnyCloudConfigured();
+
+    if (!cloudMode && ollamaService.isQueueBusy) {
+      appLog('[AutonomousAgent]', 'Ollama busy — skipping cycle');
+      return;
+    }
+
+    const activeGoals = this.goals.filter((g) => g.status === 'active');
+    if (activeGoals.length === 0) return;
+
+    this.isLoopRunning = true;
+
+    try {
+      // ── 0. Process answered questions from previous cycles ─────────────────
+      try {
+        const answered = await getAnsweredQuestions();
+        for (const q of answered) {
+          if (q.answer === 'yes') {
+            appLog('[AutonomousAgent]', `Executing approved question: ${q.question.slice(0, 60)}`);
+            const proposedArgs = (() => { try { return JSON.parse(q.proposedArgs); } catch { return {}; } })();
+            const syntheticPlan: AgentPlan = {
+              goalId: `q_${q.id}`,
+              steps: [{
+                id: `step_q_${q.id}`,
+                toolName: q.proposedTool,
+                args: proposedArgs,
+                status: 'pending',
+              }],
+              reasoning: `User approved: ${q.question}`,
+              priority: 2,
+              action: 'execute',
+            };
+            const result = await executePlan(syntheticPlan, q.projectId);
+            reportResult(syntheticPlan, result, q.projectId, q.projectName);
+          } else {
+            appLog('[AutonomousAgent]', `User declined question: ${q.question.slice(0, 60)}`);
+          }
+          await markQuestionExecuted(q.id);
+        }
+      } catch (qErr) {
+        appError('[AutonomousAgent]', 'Failed to process answered questions', { error: String(qErr) });
+      }
+
+      const hasWildcard = activeGoals.some((g) => g.projectId === '*');
+
+      // Single observeAllProjects() call (shared for project-id resolution + portfolio context)
+      let crossProjectContext: string | null = null;
+      let projectIds: string[];
+
+      if (reactiveProjectId) {
+        projectIds = [reactiveProjectId];
+      } else if (hasWildcard) {
+        // One call — used for both ordering and portfolio context summary
+        const allObs = await observeAllProjects();
+
+        // Push health scores to store for Dashboard visibility
+        useProjectHealthStore.getState().updateAll(
+          allObs.map((o) => ({
+            projectId: o.projectId,
+            projectName: o.projectName,
+            healthScore: o.healthScore,
+            urgencyScore: o.urgencyScore,
+            updatedAt: Date.now(),
+          }))
+        );
+
+        // Evaluate playbook threshold triggers against fresh observation data
+        try {
+          const { getPlaybookEngine } = await import('../playbooks');
+          const engine = getPlaybookEngine();
+          if (engine) {
+            void engine.evaluateThresholds(allObs);
+          }
+        } catch (pbErr) {
+          appLog('[AutonomousAgent]', 'PlaybookEngine threshold evaluation skipped: ' + String(pbErr));
+        }
+
+        // Evaluate custom workflow rules
+        try {
+          const { evaluateRules } = await import('./ruleEngine');
+          void evaluateRules(allObs);
+        } catch (ruleErr) {
+          appLog('[AutonomousAgent]', 'Rule engine evaluation skipped: ' + String(ruleErr));
+        }
+
+        const specificIds = new Set(
+          activeGoals.filter((g) => g.projectId !== '*').map((g) => g.projectId)
+        );
+        const prioritised = allObs
+          .filter((o) => o.urgencyScore > 0 || specificIds.has(o.projectId))
+          .map((o) => o.projectId);
+        projectIds = [...new Set([...specificIds, ...prioritised])].slice(0, 8);
+
+        // Build portfolio context from the same data — no second call
+        const top3 = allObs.filter((o) => o.urgencyScore > 0).slice(0, 3);
+        const portfolioPatterns = detectPortfolioPatterns(allObs);
+        const overloadLines = detectPortfolioOverload(allObs);
+        if (top3.length > 0 || portfolioPatterns.length > 0 || overloadLines.length > 0) {
+          const lines: string[] = [];
+          if (top3.length > 0) {
+            lines.push('Top urgent projects:');
+            for (const o of top3) {
+              lines.push(
+                `  • ${o.projectName}: urgency=${o.urgencyScore} | ` +
+                `overdue=${o.taskSummary.overdue} | stalled=${o.stalledItems} | ` +
+                `overdueRFIs=${o.rfiSummary.overdueCount}` +
+                (o.financeHealth?.overrun ? ` | OVER BUDGET +${o.financeHealth.variancePercent}%` : '')
+              );
+            }
+          }
+          if (portfolioPatterns.length > 0) {
+            lines.push('Portfolio patterns detected:');
+            for (const pattern of portfolioPatterns) {
+              lines.push(`  ⚠ ${pattern}`);
+            }
+          }
+          if (overloadLines.length > 0) {
+            lines.push('Possible assignee overload (cross-project):');
+            for (const line of overloadLines) {
+              lines.push(`  ⚠ ${line}`);
+            }
+            lines.push('  → Consider re-balancing workload: use update_task to reassign, or send_telegram_message to flag to PM.');
+          }
+          crossProjectContext = lines.join('\n');
+        }
+      } else {
+        projectIds = [...new Set(activeGoals.map((g) => g.projectId))];
+      }
+
+      // Fix F: track actions taken this cycle; allow more for urgent projects
+      let actionsThisCycle = 0;
+      let maxActionsThisCycle = 1;
+      let maxUrgencyThisCycle = 0;
+
+      for (const projectId of projectIds) {
+        if (this.isPaused) break;
+
+        const projectGoals = activeGoals.filter(
+          (g) => g.projectId === projectId || g.projectId === '*'
+        );
+        if (projectGoals.length === 0) continue;
+
+        // ── 1. Observe ────────────────────────────────────────────────────
+        this.loopState = 'observing';
+        eventBus.emit('agent:loop_state_changed', { state: this.loopState });
+        const observation = await observeProject(projectId);
+
+        // Fix F: bump max if urgency is high
+        if (observation.urgencyScore > 9) maxActionsThisCycle = 2;
+        if (observation.urgencyScore > maxUrgencyThisCycle) maxUrgencyThisCycle = observation.urgencyScore;
+
+        if (observation.urgencyScore === 0 && observation.taskSummary.total > 0) {
+          appLog('[AutonomousAgent]', `"${observation.projectName}" is healthy — skipping`);
+          continue;
+        }
+
+        // ── 2. Plan ───────────────────────────────────────────────────────
+        this.loopState = 'planning';
+        eventBus.emit('agent:loop_state_changed', { state: this.loopState });
+        const plan: AgentPlan | null = await generatePlan(
+          observation,
+          projectGoals,
+          this.sessionOverride,
+          crossProjectContext,
+          observation.urgencyScore
+        );
+        if (!plan) continue;
+
+        // ── 3. Execute (or ask for confirmation) ─────────────────────────
+        this.loopState = 'executing';
+        eventBus.emit('agent:loop_state_changed', { state: this.loopState });
+
+        // Atlas Asks user for confirmation before acting
+        if (plan.action === 'ask' && plan.question) {
+          const step = plan.steps[0];
+          const questionId = `q_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          try {
+            await saveQuestion({
+              id: questionId,
+              projectId,
+              projectName: observation.projectName,
+              question: plan.question,
+              context: plan.reasoning,
+              proposedTool: step?.toolName || '',
+              proposedArgs: JSON.stringify(step?.args || {}),
+            });
+            // Push to Telegram for remote yes/no
+            const telegramMsg =
+              `🤔 Atlas needs your confirmation:\n\n` +
+              `Project: ${observation.projectName}\n` +
+              `Question: ${plan.question}\n\n` +
+              `Reply YES to approve or NO to skip.`;
+            try {
+              await tauriAdapter.invoke('telegram:sendPush', { text: telegramMsg });
+            } catch {
+              // Telegram optional — question still saved for in-app answer
+            }
+            appLog('[AutonomousAgent]', `Asked user: ${plan.question.slice(0, 80)}`);
+            // Log as approval_needed so AtlasTodayCard counts it
+            reportResult(plan, { success: false, content: 'approval_needed: question sent to user' }, projectId, observation.projectName);
+          } catch (qErr) {
+            appError('[AutonomousAgent]', 'Failed to save question', { error: String(qErr) });
+          }
+          continue;
+        }
+
+        // Check per-project autopilot flag — bypasses approval gates when ON
+        const projectMeta = await tauriAdapter.invoke<{ metadata?: unknown }>('project:get', projectId).catch(() => null);
+        const autopilotEnabled = (projectMeta?.metadata as Record<string, unknown> | null)?.autopilot === true;
+
+        // Execute each step in the plan (multi-action plans have > 1 step)
+        let rateLimitHit = false;
+        for (const planStep of plan.steps) {
+          if (actionsThisCycle >= maxActionsThisCycle) break;
+
+          const singleStepPlan = { ...plan, steps: [planStep] };
+          // Steps 2+ are within an authorized multi-action cycle — skip the
+          // inter-cycle rate limit so the second action actually executes.
+          const isWithinCycle = actionsThisCycle > 0;
+          const result = await executePlan(singleStepPlan, projectId, autopilotEnabled, isWithinCycle);
+
+          // ── 4. Report ─────────────────────────────────────────────────
+          this.loopState = 'reporting';
+          eventBus.emit('agent:loop_state_changed', { state: this.loopState });
+          reportResult(singleStepPlan, result, projectId, observation.projectName);
+
+          if (result.content.includes('Rate limited') || result.content.includes('limit reached')) {
+            appLog('[AutonomousAgent]', 'Rate limit hit — ending cycle');
+            rateLimitHit = true;
+            break;
+          }
+
+          if (result.success) {
+            actionsThisCycle++;
+            this.consecutiveErrors = 0;
+            // Record when Atlas last acted on this project — used to suppress
+            // self-triggered reactive cycles (Atlas change → DATA_CHANGED_EVENT → re-plan).
+            this.lastAtlasActionByProject.set(projectId, Date.now());
+            appLog('[AutonomousAgent]', `Action ${actionsThisCycle}/${maxActionsThisCycle} complete (step ${plan.steps.indexOf(planStep) + 1}/${plan.steps.length})`);
+            // Extract memory from this decision (fire-and-forget, never blocks)
+            extractMemory(singleStepPlan, projectId, observation.projectName).catch((err) => {
+              console.warn('[AutonomousAgent] Memory extraction failed (non-critical):', err);
+            });
+          }
+        }
+
+        if (rateLimitHit) break;
+        if (actionsThisCycle >= maxActionsThisCycle) break;
+      }
+      this.consecutiveErrors = 0;
+      this.lastUrgencyScore = maxUrgencyThisCycle;
+    } catch (err) {
+      appError('[AutonomousAgent]', 'Loop cycle error', { error: String(err) });
+      this.consecutiveErrors++;
+      if (this.consecutiveErrors >= 3) {
+        eventBus.emit('agent:error' as any, {
+          message: `${this.consecutiveErrors} consecutive errors. Last: ${String(err).slice(0, 120)}`,
+          since: Date.now(),
+        });
+      }
+    } finally {
+      this.loopState = this.isPaused ? 'paused' : 'idle';
+      this.isLoopRunning = false;
+      eventBus.emit('agent:loop_state_changed', { state: this.loopState });
+    }
+  }
+
+  // ── Event-driven reactive cycles ──────────────────────────────────────────
+
+  private subscribeToDataChanges(): void {
+    this.dataChangedListener = (e: Event) => {
+      const detail = (e as CustomEvent).detail as { type: string; id?: string; projectId?: string };
+      if (!detail) return;
+      // React to ALL project-data changes — including the construction PM registers
+      // (rfi, risk, change_order, submittal, transmittal, email_intel). These are the
+      // highest-urgency signals for an engineering PM agent: a newly logged critical
+      // risk or overdue RFI should prompt Atlas to re-observe promptly, not wait for
+      // the next scheduled interval (up to 3h). 'all' covers bulk/cross-register changes.
+      const reactiveTypes = [
+        'task', 'project', 'event', 'note',
+        'rfi', 'risk', 'change_order', 'submittal', 'transmittal', 'email_intel',
+        'all',
+      ];
+      if (!reactiveTypes.includes(detail.type)) return;
+
+      const affectedProjectId = detail.projectId || '*';
+      this.scheduleReactiveCycle(affectedProjectId);
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener(DATA_CHANGED_EVENT, this.dataChangedListener);
+      appLog('[AutonomousAgent]', 'Subscribed to DATA_CHANGED_EVENT for reactive cycles');
+    }
+  }
+
+  private unsubscribeFromDataChanges(): void {
+    if (this.dataChangedListener && typeof window !== 'undefined') {
+      window.removeEventListener(DATA_CHANGED_EVENT, this.dataChangedListener);
+      this.dataChangedListener = null;
+    }
+  }
+
+  private scheduleReactiveCycle(projectId: string): void {
+    if (this.isPaused || this.loopState === 'stopped') return;
+
+    // Self-trigger suppression: if Atlas itself just acted on this project
+    // within the cooldown window, the DATA_CHANGED_EVENT was caused by Atlas —
+    // not by an external change. Skip the reactive cycle to prevent the loop.
+    const lastAtlasAction = this.lastAtlasActionByProject.get(projectId) ?? 0;
+    if (Date.now() - lastAtlasAction < this.SELF_TRIGGER_COOLDOWN_MS) {
+      appLog('[AutonomousAgent]', `Self-trigger suppressed for ${projectId} (Atlas acted ${Math.round((Date.now() - lastAtlasAction) / 1000)}s ago — cooldown ${this.SELF_TRIGGER_COOLDOWN_MS / 1000}s)`);
+      return;
+    }
+    // Also check wildcard — if a specific-project change comes in but Atlas
+    // recently acted on '*' (portfolio-wide), suppress to avoid portfolio thrash.
+    const lastWildcard = this.lastAtlasActionByProject.get('*') ?? 0;
+    if (projectId !== '*' && Date.now() - lastWildcard < this.SELF_TRIGGER_COOLDOWN_MS) {
+      appLog('[AutonomousAgent]', `Self-trigger suppressed (wildcard atlas action ${Math.round((Date.now() - lastWildcard) / 1000)}s ago)`);
+      return;
+    }
+
+    // Fix B: when rate-limited, queue rather than drop
+    if (!canExecuteNow()) {
+      this.pendingTriggers.add(projectId);
+      appLog('[AutonomousAgent]', `Rate-limited — queued reactive trigger for: ${projectId}`);
+      return;
+    }
+
+    const existing = this.reactiveTimers.get(projectId);
+    if (existing) clearTimeout(existing);
+
+    const timer = setTimeout(() => {
+      this.reactiveTimers.delete(projectId);
+      appLog('[AutonomousAgent]', `Reactive cycle triggered for project: ${projectId}`);
+      void this.runLoopCycle(projectId === '*' ? null : projectId);
+    }, REACTIVE_DEBOUNCE_MS);
+
+    this.reactiveTimers.set(projectId, timer);
+  }
+
+  // ── User activity pause/resume ────────────────────────────────────────────
+
+  private subscribeToUserActivity(): void {
+    const unsubChat = eventBus.on('ai:action_taken' as any, () => {
+      this.lastUserActivityTime = Date.now();
+      if (!this.isPaused && this.loopState !== 'stopped') this.pause();
+    });
+    const unsubActive = eventBus.on('app:user_active', () => {
+      this.lastUserActivityTime = Date.now();
+    });
+    this.activityUnsubscribers = [unsubChat, unsubActive];
+  }
+
+  private unsubscribeFromUserActivity(): void {
+    for (const unsub of this.activityUnsubscribers) unsub();
+    this.activityUnsubscribers = [];
+  }
+
+  private scheduleAutoResume(): void {
+    if (this.autoResumeTimerId) clearTimeout(this.autoResumeTimerId);
+    const delay = this.getAutoResumeDelayMs();
+    this.autoResumeTimerId = setTimeout(() => {
+      if (Date.now() - this.lastUserActivityTime >= delay && this.isPaused) {
+        appLog('[AutonomousAgent]', 'Auto-resuming after inactivity');
+        this.resume();
+      }
+    }, delay);
+  }
+
+  private getAutoResumeDelayMs(): number {
+    try {
+      const minutes: number = useAiSettingsStore.getState().autonomousAutoResumeMinutes || 2;
+      return Math.max(30_000, minutes * 60_000);
+    } catch {
+      return 120_000;
+    }
+  }
+
+  // ── Persistence ────────────────────────────────────────────────────────────
+
+  private loadGoals(): void {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.goals);
+      this.goals = raw ? (JSON.parse(raw) as AgentGoal[]) : [];
+    } catch {
+      this.goals = [];
+    }
+  }
+
+  private persistGoals(): void {
+    try {
+      localStorage.setItem(STORAGE_KEYS.goals, JSON.stringify(this.goals));
+    } catch {
+      // Non-critical
+    }
+  }
+}
+
+export const autonomousAgent = AutonomousAgent.getInstance();

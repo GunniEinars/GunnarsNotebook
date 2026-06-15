@@ -1,0 +1,1958 @@
+#![allow(unused_imports)]
+use super::*;
+use crate::database;
+use chrono::{Datelike, Timelike};
+use rusqlite::types::Null;
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
+use tauri::{command, Manager};
+use uuid::Uuid;
+use std::collections::VecDeque;
+
+// ============================================================================
+// PROJECT COMMANDS
+// ============================================================================
+
+#[command]
+pub fn project_create(data: serde_json::Value) -> Result<Project, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = Uuid::new_v4().to_string();
+
+    let project = Project {
+        id: id.clone(),
+        name: data
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Untitled")
+            .to_string(),
+        description: data
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        project_type: data
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("general")
+            .to_string(),
+        status: data
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("planning")
+            .to_string(),
+        start_date: data.get("startDate").and_then(|v| v.as_i64()),
+        end_date: data.get("endDate").and_then(|v| v.as_i64()),
+        budget: data.get("budget").and_then(|v| v.as_f64()),
+        color: data
+            .get("color")
+            .and_then(|v| v.as_str())
+            .unwrap_or("#3b82f6")
+            .to_string(),
+        icon: data
+            .get("icon")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        metadata: data.get("metadata").cloned(),
+        created_at: now,
+        updated_at: now,
+        project_nr: data
+            .get("projectNr")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+    };
+
+    database::execute(
+        "INSERT INTO projects (id, name, description, type, status, start_date, end_date, budget, color, icon, metadata, created_at, updated_at, project_nr) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        &[&project.id, &project.name, &project.description, &project.project_type, &project.status, &project.start_date, &project.end_date, &project.budget, &project.color, &project.icon, &serde_json::to_string(&project.metadata).unwrap(), &project.created_at, &project.updated_at, &project.project_nr]
+    ).map_err(|e| e.to_string())?;
+
+    Ok(project)
+}
+
+#[command]
+pub fn project_list() -> Result<Vec<Project>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn
+        .prepare("SELECT * FROM projects ORDER BY updated_at DESC")
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(Project {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                description: row.get(2)?,
+                project_type: row.get(3)?,
+                status: row.get(4)?,
+                start_date: row.get(5)?,
+                end_date: row.get(6)?,
+                budget: row.get(7)?,
+                color: row.get(8)?,
+                icon: row.get(9)?,
+                metadata: serde_json::from_str(&row.get::<_, String>(10)?).ok(),
+                created_at: row.get(11)?,
+                updated_at: row.get(12)?,
+                project_nr: row.get::<_, String>(13).unwrap_or_default(),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+/// Get project by name (case-insensitive partial match)
+pub fn project_get_by_name(name: &str) -> Result<Option<Project>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn
+        .prepare("SELECT * FROM projects WHERE LOWER(name) LIKE LOWER(?1) LIMIT 1")
+        .map_err(|e| e.to_string())?;
+
+    let pattern = format!("%{}%", name);
+    let result = stmt.query_row([&pattern], |row| {
+        Ok(Project {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            description: row.get(2)?,
+            project_type: row.get(3)?,
+            status: row.get(4)?,
+            start_date: row.get(5)?,
+            end_date: row.get(6)?,
+            budget: row.get(7)?,
+            color: row.get(8)?,
+            icon: row.get(9)?,
+            metadata: serde_json::from_str(&row.get::<_, String>(10)?).ok(),
+            created_at: row.get(11)?,
+            updated_at: row.get(12)?,
+            project_nr: row.get::<_, String>(13).unwrap_or_default(),
+        })
+    });
+
+    match result {
+        Ok(project) => Ok(Some(project)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+pub fn project_get(id: String) -> Result<Option<Project>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn
+        .prepare("SELECT * FROM projects WHERE id = ?1")
+        .map_err(|e| e.to_string())?;
+
+    let result = stmt.query_row([&id], |row| {
+        Ok(Project {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            description: row.get(2)?,
+            project_type: row.get(3)?,
+            status: row.get(4)?,
+            start_date: row.get(5)?,
+            end_date: row.get(6)?,
+            budget: row.get(7)?,
+            color: row.get(8)?,
+            icon: row.get(9)?,
+            metadata: serde_json::from_str(&row.get::<_, String>(10)?).ok(),
+            created_at: row.get(11)?,
+            updated_at: row.get(12)?,
+            project_nr: row.get::<_, String>(13).unwrap_or_default(),
+        })
+    });
+
+    match result {
+        Ok(project) => Ok(Some(project)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+pub fn project_update(id: String, data: serde_json::Value) -> Result<Project, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+
+    let current = project_get(id.clone())?.ok_or("Project not found")?;
+
+    let updated = Project {
+        id: current.id,
+        name: data
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(current.name),
+        description: data
+            .get("description")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(current.description),
+        project_type: data
+            .get("type")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(current.project_type),
+        status: data
+            .get("status")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(current.status),
+        // Explicit null in payload clears the date; absent field keeps current value
+        start_date: if data.get("startDate").is_some() {
+            data.get("startDate").and_then(|v| v.as_i64())
+        } else {
+            current.start_date
+        },
+        end_date: if data.get("endDate").is_some() {
+            data.get("endDate").and_then(|v| v.as_i64())
+        } else {
+            current.end_date
+        },
+        budget: data
+            .get("budget")
+            .and_then(|v| v.as_f64())
+            .or(current.budget),
+        color: data
+            .get("color")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(current.color),
+        icon: data
+            .get("icon")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .or(current.icon),
+        created_at: current.created_at,
+        updated_at: now,
+        metadata: data.get("metadata").cloned().or(current.metadata),
+        project_nr: data
+            .get("projectNr")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(current.project_nr),
+    };
+
+    database::execute(
+        "UPDATE projects SET name=?1, description=?2, type=?3, status=?4, start_date=?5, end_date=?6, budget=?7, color=?8, icon=?9, metadata=?10, updated_at=?11, project_nr=?12 WHERE id=?13",
+        &[&updated.name, &updated.description, &updated.project_type, &updated.status, &updated.start_date, &updated.end_date, &updated.budget, &updated.color, &updated.icon, &serde_json::to_string(&updated.metadata).unwrap(), &updated.updated_at, &updated.project_nr, &id]
+    ).map_err(|e| e.to_string())?;
+
+    Ok(updated)
+}
+
+#[command]
+pub fn project_delete(id: String) -> Result<(), String> {
+    database::execute("DELETE FROM projects WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[command]
+pub fn project_summarize(id: String) -> Result<serde_json::Value, String> {
+    let project = project_get(id.clone())?.ok_or("Project not found")?;
+    let tasks = task_list(Some(id.clone()))?;
+    let notes = note_list(Some(id.clone()))?;
+    let events = event_list(Some(id), None, None)?;
+
+    Ok(serde_json::json!({
+        "project": project,
+        "taskCount": tasks.len(),
+        "tasks": tasks,
+        "noteCount": notes.len(),
+        "notes": notes,
+        "eventCount": events.len(),
+        "events": events
+    }))
+}
+
+#[command]
+pub fn project_link_knowledge_base(
+    project_id: String,
+    knowledge_base_id: String,
+) -> Result<bool, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = Uuid::new_v4().to_string();
+
+    database::execute(
+        "INSERT OR IGNORE INTO project_knowledge_bases (id, project_id, knowledge_base_id, created_at) VALUES (?1, ?2, ?3, ?4)",
+        &[&id, &project_id, &knowledge_base_id, &now]
+    ).map_err(|e| e.to_string())?;
+
+    Ok(true)
+}
+
+#[command]
+pub fn project_unlink_knowledge_base(
+    project_id: String,
+    knowledge_base_id: String,
+) -> Result<bool, String> {
+    database::execute(
+        "DELETE FROM project_knowledge_bases WHERE project_id = ?1 AND knowledge_base_id = ?2",
+        &[&project_id, &knowledge_base_id],
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(true)
+}
+
+#[command]
+pub fn project_get_linked_knowledge_bases(id: String) -> Result<Vec<KnowledgeBase>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn.prepare("SELECT kb.* FROM knowledge_bases kb JOIN project_knowledge_bases pkb ON kb.id = pkb.knowledge_base_id WHERE pkb.project_id = ?1")
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map([&id], |row| {
+            Ok(KnowledgeBase {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                description: row.get(2)?,
+                created_at: row.get(3)?,
+                updated_at: row.get(4)?,
+                document_count: 0, // Will be calculated if needed, or join
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+
+// ============================================================================
+// TASK COMMANDS
+// ============================================================================
+
+#[command]
+pub fn task_create(data: serde_json::Value) -> Result<Task, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = Uuid::new_v4().to_string();
+
+    // Get project_id for sort_order calculation
+    let project_id = data
+        .get("projectId")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or("projectId is required for task creation")?
+        .to_string();
+
+    // Calculate sort_order: get max + 1 for this project (or 0 if no tasks exist)
+    let sort_order = {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().ok_or("Database not initialized")?;
+        let max_order: Option<i32> = conn
+            .query_row(
+                "SELECT MAX(sort_order) FROM tasks WHERE project_id = ?1",
+                params![&project_id],
+                |row| row.get(0),
+            )
+            .ok();
+        max_order.unwrap_or(0) + 1
+    };
+
+    let task = Task {
+        id: id.clone(),
+        project_id,
+        title: data
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Untitled")
+            .to_string(),
+        description: data
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        status: data
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("todo")
+            .to_string(),
+        priority: data
+            .get("priority")
+            .and_then(|v| v.as_str())
+            .unwrap_or("medium")
+            .to_string(),
+        assignee: data
+            .get("assignee")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        estimated_hours: data.get("estimatedHours").and_then(|v| v.as_f64()),
+        actual_hours: None,
+        dependencies: vec![],
+        tags: data
+            .get("tags")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|t| t.as_str().map(|s| s.to_string())).collect())
+            .unwrap_or_default(),
+        // Handle both string (YYYY-MM-DD) and i64 (unix timestamp) for dates
+        due_date: {
+            if let Some(v) = data.get("dueDate") {
+                if let Some(s) = v.as_str() {
+                    if let Ok(date) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+                        Some(
+                            date.and_hms_opt(23, 59, 59)
+                                .unwrap()
+                                .and_utc()
+                                .timestamp_millis(),
+                        )
+                    } else {
+                        None
+                    }
+                } else {
+                    v.as_i64()
+                }
+            } else {
+                None
+            }
+        },
+        start_date: {
+            if let Some(v) = data.get("startDate") {
+                if let Some(s) = v.as_str() {
+                    if let Ok(date) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+                        Some(
+                            date.and_hms_opt(0, 0, 0)
+                                .unwrap()
+                                .and_utc()
+                                .timestamp_millis(),
+                        )
+                    } else {
+                        None
+                    }
+                } else {
+                    v.as_i64()
+                }
+            } else {
+                None
+            }
+        },
+        kanban_column: {
+            // Guarantee kanban_column always matches status so KanbanBoard grouping is consistent.
+            let raw = data
+                .get("kanbanColumn")
+                .or(data.get("kanban_column"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let status_val = data
+                .get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("todo");
+            if raw.is_empty() {
+                status_val.to_string()
+            } else {
+                raw.to_string()
+            }
+        },
+        sort_order,
+        completed_at: None,
+        created_at: now,
+        updated_at: now,
+        metadata: data.get("metadata").cloned(),
+    };
+
+    let metadata_json = task.metadata.clone().unwrap_or(serde_json::json!({}));
+
+    database::execute(
+        "INSERT INTO tasks (id, project_id, title, description, status, priority, assignee, estimated_hours, actual_hours, dependencies, tags, due_date, start_date, kanban_column, sort_order, completed_at, created_at, updated_at, metadata) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+        &[&task.id, &task.project_id, &task.title, &task.description, &task.status, &task.priority, &task.assignee, &task.estimated_hours, &task.actual_hours, &"[]", &"[]", &task.due_date, &task.start_date, &task.kanban_column, &task.sort_order, &task.completed_at, &task.created_at, &task.updated_at, &metadata_json.to_string()]
+    ).map_err(|e| e.to_string())?;
+
+    Ok(task)
+}
+
+#[command]
+pub fn task_list(project_id: Option<String>) -> Result<Vec<Task>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let (sql, params): (&str, Vec<String>) = match &project_id {
+        Some(pid) => (
+            "SELECT * FROM tasks WHERE project_id = ?1 ORDER BY sort_order ASC",
+            vec![pid.clone()],
+        ),
+        None => ("SELECT * FROM tasks ORDER BY sort_order ASC", vec![]),
+    };
+
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+
+    let rows = if project_id.is_some() {
+        stmt.query_map([&params[0]], map_task_row)
+    } else {
+        stmt.query_map([], map_task_row)
+    }
+    .map_err(|e| e.to_string())?;
+
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+fn map_task_row(row: &rusqlite::Row) -> rusqlite::Result<Task> {
+    Ok(Task {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        title: row.get(2)?,
+        description: row.get(3)?,
+        status: row.get(4)?,
+        priority: row.get(5)?,
+        assignee: row.get(6)?,
+        estimated_hours: row.get(7)?,
+        actual_hours: row.get(8)?,
+        dependencies: serde_json::from_str(&row.get::<_, String>(9)?).unwrap_or_default(),
+        tags: serde_json::from_str(&row.get::<_, String>(10)?).unwrap_or_default(),
+        due_date: row.get(11)?,
+        start_date: row.get(12)?,
+        kanban_column: row.get(13)?,
+        sort_order: row.get(14)?,
+        completed_at: row.get(15)?,
+        created_at: row.get(16)?,
+        updated_at: row.get(17)?,
+        metadata: serde_json::from_str(&row.get::<_, String>(18)?).ok(),
+    })
+}
+
+#[command]
+pub fn task_get(id: String) -> Result<Option<Task>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn
+        .prepare("SELECT * FROM tasks WHERE id = ?1")
+        .map_err(|e| e.to_string())?;
+
+    let result = stmt.query_row([&id], |row| {
+        Ok(Task {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            title: row.get(2)?,
+            description: row.get(3)?,
+            status: row.get(4)?,
+            priority: row.get(5)?,
+            assignee: row.get(6)?,
+            estimated_hours: row.get(7)?,
+            actual_hours: row.get(8)?,
+            dependencies: serde_json::from_str(&row.get::<_, String>(9)?).unwrap_or_default(),
+            tags: serde_json::from_str(&row.get::<_, String>(10)?).unwrap_or_default(),
+            due_date: row.get(11)?,
+            start_date: row.get(12)?,
+            kanban_column: row.get(13)?,
+            sort_order: row.get(14)?,
+            completed_at: row.get(15)?,
+            created_at: row.get(16)?,
+            updated_at: row.get(17)?,
+            metadata: serde_json::from_str(&row.get::<_, String>(18)?).ok(),
+        })
+    });
+
+    match result {
+        Ok(task) => Ok(Some(task)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+pub fn task_update(id: String, data: serde_json::Value) -> Result<Task, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let current = task_get(id.clone())?.ok_or("Task not found")?;
+
+    let status = data
+        .get("status")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or(current.status.clone());
+    let completed_at = if status == "done" && current.status != "done" {
+        Some(now)
+    } else if status != "done" {
+        None
+    } else {
+        current.completed_at
+    };
+
+    let updated = Task {
+        id: current.id,
+        project_id: current.project_id,
+        title: data
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(current.title),
+        description: data
+            .get("description")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(current.description),
+        status,
+        priority: data
+            .get("priority")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(current.priority),
+        assignee: data
+            .get("assignee")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .or(current.assignee),
+        estimated_hours: data
+            .get("estimatedHours")
+            .and_then(|v| v.as_f64())
+            .or(current.estimated_hours),
+        actual_hours: data
+            .get("actualHours")
+            .and_then(|v| v.as_f64())
+            .or(current.actual_hours),
+        dependencies: current.dependencies,
+        tags: data
+            .get("tags")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|t| t.as_str().map(|s| s.to_string())).collect())
+            .unwrap_or(current.tags),
+        due_date: data
+            .get("dueDate")
+            .and_then(|v| v.as_i64())
+            .or(current.due_date),
+        start_date: data
+            .get("startDate")
+            .and_then(|v| v.as_i64())
+            .or(current.start_date),
+        kanban_column: data
+            .get("kanbanColumn")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(current.kanban_column),
+        sort_order: data
+            .get("sortOrder")
+            .and_then(|v| v.as_i64())
+            .map(|n| n as i32)
+            .unwrap_or(current.sort_order),
+        completed_at,
+        created_at: current.created_at,
+        updated_at: now,
+        metadata: data.get("metadata").cloned().or(current.metadata),
+    };
+
+    let metadata_json = updated.metadata.clone().unwrap_or(serde_json::json!({}));
+    let metadata_str = metadata_json.to_string();
+
+    // Use rusqlite::params! to properly handle Option<T> types
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let rows_affected = conn.execute(
+        "UPDATE tasks SET title=?1, description=?2, status=?3, priority=?4, assignee=?5, estimated_hours=?6, actual_hours=?7, due_date=?8, start_date=?9, kanban_column=?10, sort_order=?11, completed_at=?12, updated_at=?13, metadata=?14 WHERE id=?15",
+        rusqlite::params![
+            updated.title,
+            updated.description,
+            updated.status,
+            updated.priority,
+            updated.assignee,
+            updated.estimated_hours,
+            updated.actual_hours,
+            updated.due_date,
+            updated.start_date,
+            updated.kanban_column,
+            updated.sort_order,
+            updated.completed_at,
+            updated.updated_at,
+            metadata_str,
+            id
+        ]
+    ).map_err(|e| e.to_string())?;
+
+    if rows_affected == 0 {
+        return Err("Task update failed: no rows affected".to_string());
+    }
+
+    Ok(updated)
+}
+
+#[command]
+pub fn task_delete(id: String) -> Result<(), String> {
+    database::execute("DELETE FROM tasks WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+
+// ============================================================================
+// NOTE COMMANDS
+// ============================================================================
+
+/// Strip Markdown and HTML from content to produce plain text.
+/// Used to auto-populate `plain_text` for note search and previews.
+fn strip_markdown_html(content: &str) -> String {
+    let mut text = content.to_string();
+
+    // Strip HTML tags
+    let mut result = String::with_capacity(text.len());
+    let mut in_tag = false;
+    for ch in text.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => result.push(ch),
+            _ => {}
+        }
+    }
+    text = result;
+
+    // Strip Markdown formatting
+    // Headers (# ## ### etc.)
+    let lines: Vec<String> = text.lines().map(|l| {
+        let l = l.trim();
+        // Strip heading markers
+        let stripped = l.trim_start_matches('#').trim_start();
+        stripped.to_string()
+    }).collect();
+
+    // Process each line to remove markdown syntax
+    let processed: Vec<String> = lines.iter().map(|line| {
+        let mut l = line.clone();
+        // Bold/italic markers
+        l = l.replace("**", "").replace("__", "");
+        l = l.replace("*", "").replace("_", "");
+        // Strikethrough
+        l = l.replace("~~", "");
+        // Links: [text](url) → text
+        while let Some(start) = l.find('[') {
+            if let Some(mid) = l[start..].find("](") {
+                let text_part = &l[start + 1..start + mid];
+                let after_close = l[start + mid + 2..].find(')').map(|i| start + mid + 2 + i + 1).unwrap_or(l.len());
+                l = format!("{}{}{}", &l[..start], text_part, &l[after_close..]);
+            } else {
+                break;
+            }
+        }
+        // Images: ![alt](url) → (removed)
+        while let Some(start) = l.find("![") {
+            if let Some(end) = l[start..].find(')') {
+                l = format!("{}{}", &l[..start], &l[start + end + 1..]);
+            } else {
+                break;
+            }
+        }
+        // Code blocks (```)
+        l = l.replace("```", "");
+        // Inline code
+        l = l.replace('`', "");
+        // Horizontal rules
+        if l.trim().starts_with("---") || l.trim().starts_with("***") || l.trim().starts_with("___") {
+            l = String::new();
+        }
+        l
+    }).collect();
+
+    // Join and normalize whitespace
+    let mut result = processed.join("\n");
+    // Collapse multiple blank lines
+    while result.contains("\n\n\n") {
+        result = result.replace("\n\n\n", "\n\n");
+    }
+    result.trim().to_string()
+}
+
+#[command]
+pub fn note_create(data: serde_json::Value) -> Result<Note, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+
+    // Generate unique ID with retry to avoid collisions
+    let mut id = Uuid::new_v4().to_string();
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    for _ in 0..10 {
+        let exists: Result<i32, _> =
+            conn.query_row("SELECT COUNT(*) FROM notes WHERE id = ?1", [&id], |row| {
+                row.get(0)
+            });
+        if exists.map(|c| c == 0).unwrap_or(true) {
+            break; // ID is unique
+        }
+        id = Uuid::new_v4().to_string();
+    }
+
+    // Handle projectId - convert to Option<String> properly
+    // Frontend sends "none" when no project selected, or project UUID when selected
+    let project_id: Option<String> = data
+        .get("projectId")
+        .and_then(|v| v.as_str())
+        .map(|s| {
+            let trimmed = s.trim();
+            if trimmed.is_empty() || trimmed == "null" || trimmed == "none" {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        })
+        .unwrap_or(None);
+
+    // Verify project exists if project_id is provided
+    if let Some(ref pid) = project_id {
+        let exists: Result<i32, _> = conn.query_row(
+            "SELECT COUNT(*) FROM projects WHERE id = ?1",
+            [pid],
+            |row| row.get(0),
+        );
+        match exists {
+            Ok(count) => {
+                if count == 0 {
+                    return Err(format!("Project {} does not exist", pid));
+                }
+            }
+            Err(e) => {
+                return Err(format!("Failed to verify project: {}", e));
+            }
+        }
+    }
+
+    let note = Note {
+        id: id.clone(),
+        project_id: project_id.clone(),
+        title: data
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Untitled")
+            .to_string(),
+        content: data
+            .get("content")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        plain_text: {
+            let provided = data
+                .get("plainText")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if !provided.is_empty() {
+                provided.to_string()
+            } else {
+                // Auto-extract plain text from content by stripping Markdown/HTML
+                let content = data
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                strip_markdown_html(content)
+            }
+        },
+        tags: vec![],
+        linked_entities: vec![],
+        is_pinned: data
+            .get("isPinned")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        metadata: data.get("metadata").cloned(),
+        created_at: now,
+        updated_at: now,
+    };
+
+    let metadata_json = note.metadata
+        .as_ref()
+        .map(|m| m.to_string())
+        .unwrap_or_else(|| "{}".to_string());
+
+    // Convert project_id Option to a type that can be used as &dyn ToSql
+    let project_id_param: Box<dyn rusqlite::ToSql> = match &note.project_id {
+        Some(pid) => Box::new(pid.clone()),
+        None => Box::new(Null),
+    };
+
+    // Use the SAME connection (conn) for everything to avoid deadlock
+    // FK enforcement is ON - we validated project exists above
+
+    let insert_result = conn.execute(
+        "INSERT INTO notes (id, project_id, title, content, plain_text, tags, linked_entities, is_pinned, metadata, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        rusqlite::params![&note.id, project_id_param.as_ref(), &note.title, &note.content, &note.plain_text, &"[]", &"[]", note.is_pinned as i32, &metadata_json, note.created_at, note.updated_at]
+    );
+
+    insert_result.map_err(|e| e.to_string())?;
+
+    Ok(note)
+}
+
+#[command]
+pub fn note_list(project_id: Option<String>) -> Result<Vec<Note>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    // Explicit column list ensures correct positional indices regardless of ALTER TABLE column ordering
+    let sql = match &project_id {
+        Some(_) => "SELECT id, project_id, title, content, plain_text, tags, linked_entities, is_pinned, metadata, created_at, updated_at FROM notes WHERE project_id = ?1 ORDER BY updated_at DESC",
+        None => "SELECT id, project_id, title, content, plain_text, tags, linked_entities, is_pinned, metadata, created_at, updated_at FROM notes ORDER BY updated_at DESC",
+    };
+
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+
+    let map_row = |row: &rusqlite::Row| -> rusqlite::Result<Note> {
+        Ok(Note {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            title: row.get(2)?,
+            content: row.get(3)?,
+            plain_text: row.get(4)?,
+            tags: serde_json::from_str(&row.get::<_, String>(5)?).unwrap_or_default(),
+            linked_entities: serde_json::from_str(&row.get::<_, String>(6)?).unwrap_or_default(),
+            is_pinned: row.get::<_, i32>(7)? != 0,
+            metadata: row.get::<_, Option<String>>(8)?
+                .and_then(|s| serde_json::from_str(&s).ok()),
+            created_at: row.get(9)?,
+            updated_at: row.get(10)?,
+        })
+    };
+
+    let rows = if let Some(pid) = project_id {
+        stmt.query_map([pid], map_row)
+    } else {
+        stmt.query_map([], map_row)
+    }
+    .map_err(|e| e.to_string())?;
+
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn note_get(id: String) -> Result<Option<Note>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn
+        .prepare("SELECT id, project_id, title, content, plain_text, tags, linked_entities, is_pinned, metadata, created_at, updated_at FROM notes WHERE id = ?1")
+        .map_err(|e| e.to_string())?;
+
+    let result = stmt.query_row([&id], |row| {
+        Ok(Note {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            title: row.get(2)?,
+            content: row.get(3)?,
+            plain_text: row.get(4)?,
+            tags: serde_json::from_str(&row.get::<_, String>(5)?).unwrap_or_default(),
+            linked_entities: serde_json::from_str(&row.get::<_, String>(6)?).unwrap_or_default(),
+            is_pinned: row.get::<_, i32>(7)? != 0,
+            metadata: row.get::<_, Option<String>>(8)?
+                .and_then(|s| serde_json::from_str(&s).ok()),
+            created_at: row.get(9)?,
+            updated_at: row.get(10)?,
+        })
+    });
+
+    match result {
+        Ok(note) => Ok(Some(note)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+pub fn note_update(id: String, data: serde_json::Value) -> Result<Note, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+
+    // Acquire connection first to avoid deadlock pattern
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    // Fetch current note using the same connection
+    let current = conn
+        .query_row(
+            "SELECT id, project_id, title, content, plain_text, tags, linked_entities, is_pinned, metadata, created_at, updated_at FROM notes WHERE id = ?1",
+            [&id],
+            |row| {
+                Ok(Note {
+                    id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    title: row.get(2)?,
+                    content: row.get(3)?,
+                    plain_text: row.get(4)?,
+                    tags: serde_json::from_str(&row.get::<_, String>(5)?).unwrap_or_default(),
+                    linked_entities: serde_json::from_str(&row.get::<_, String>(6)?).unwrap_or_default(),
+                    is_pinned: row.get::<_, i32>(7)? != 0,
+                    metadata: row.get::<_, Option<String>>(8)?
+                        .and_then(|s| serde_json::from_str(&s).ok()),
+                    created_at: row.get(9)?,
+                    updated_at: row.get(10)?,
+                })
+            },
+        )
+        .map_err(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => "Note not found".to_string(),
+            _ => format!("Failed to fetch note: {}", e),
+        })?;
+
+    let updated = Note {
+        id: current.id,
+        // Frontend sends "none" when no project selected, JSON null when cleared, or project UUID when selected
+        // We need to distinguish between: explicit removal (None), new value (Some(id)), or no change (keep current)
+        project_id: {
+            let has_explicit_project_id = data.get("projectId").is_some();
+
+            let new_project_id: Option<String> = {
+                match data.get("projectId") {
+                    // JSON null (null value) -> explicit removal
+                    Some(v) if v.is_null() => None,
+                    // String value
+                    Some(v) => {
+                        let s = v.as_str();
+                        // If string is "none", "null", or empty -> remove project
+                        // Otherwise -> use the id
+                        if let Some(s) = s {
+                            if s.is_empty() || s == "null" || s == "none" {
+                                None
+                            } else {
+                                Some(s.to_string())
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                    // No key at all -> None (will keep current below)
+                    None => None,
+                }
+            };
+            // If there was an explicit projectId in the data (even if null), use new value
+            // Otherwise keep current
+            if has_explicit_project_id {
+                new_project_id
+            } else {
+                current.project_id.clone()
+            }
+        },
+        title: data
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(current.title),
+        content: data
+            .get("content")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(current.content),
+        plain_text: {
+            let provided = data
+                .get("plainText")
+                .and_then(|v| v.as_str());
+            match provided {
+                Some(pt) if !pt.is_empty() => pt.to_string(),
+                _ => {
+                    // Auto-extract plain text from the (possibly updated) content
+                    let new_content = data
+                        .get("content")
+                        .and_then(|v| v.as_str());
+                    match new_content {
+                        Some(c) => strip_markdown_html(c),
+                        None => current.plain_text.clone(),
+                    }
+                }
+            }
+        },
+        tags: current.tags,
+        linked_entities: current.linked_entities,
+        is_pinned: data
+            .get("isPinned")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(current.is_pinned),
+        // If the update payload includes metadata, use it; otherwise keep current
+        metadata: if data.get("metadata").is_some() {
+            data.get("metadata").cloned()
+        } else {
+            current.metadata
+        },
+        created_at: current.created_at,
+        updated_at: now,
+    };
+
+    let metadata_json = updated.metadata
+        .as_ref()
+        .map(|m| m.to_string())
+        .unwrap_or_else(|| "{}".to_string());
+
+    // Convert project_id Option to a type that can be used as &dyn ToSql
+    let project_id_param: Box<dyn rusqlite::ToSql> = match &updated.project_id {
+        Some(pid) => Box::new(pid.clone()),
+        None => Box::new(Null),
+    };
+
+    // Validate project exists if project_id is provided (using same connection)
+    if let Some(ref pid) = updated.project_id {
+        let exists: Result<i32, _> = conn.query_row(
+            "SELECT COUNT(*) FROM projects WHERE id = ?1",
+            [pid],
+            |row| row.get(0),
+        );
+        match exists {
+            Ok(count) => {
+                if count == 0 {
+                    return Err(format!("Project {} does not exist", pid));
+                }
+            }
+            Err(e) => {
+                return Err(format!("Failed to verify project: {}", e));
+            }
+        }
+    }
+
+    let update_result = conn.execute(
+        "UPDATE notes SET project_id=?1, title=?2, content=?3, plain_text=?4, is_pinned=?5, metadata=?6, updated_at=?7 WHERE id=?8",
+        rusqlite::params![project_id_param.as_ref(), &updated.title, &updated.content, &updated.plain_text, updated.is_pinned as i32, &metadata_json, updated.updated_at, &id]
+    );
+
+    update_result.map_err(|e| e.to_string())?;
+
+    Ok(updated)
+}
+
+#[command]
+pub fn note_delete(id: String) -> Result<(), String> {
+    database::execute("DELETE FROM notes WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[command]
+#[allow(dead_code)]
+pub fn note_search(query: String) -> Result<Vec<Note>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let search = format!("%{}%", query);
+    let mut stmt = conn.prepare("SELECT id, project_id, title, content, plain_text, tags, linked_entities, is_pinned, metadata, created_at, updated_at FROM notes WHERE title LIKE ?1 OR content LIKE ?1 OR plain_text LIKE ?1 ORDER BY updated_at DESC")
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map([&search], |row| {
+            Ok(Note {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                title: row.get(2)?,
+                content: row.get(3)?,
+                plain_text: row.get(4)?,
+                tags: serde_json::from_str(&row.get::<_, String>(5)?).unwrap_or_default(),
+                linked_entities: serde_json::from_str(&row.get::<_, String>(6)?)
+                    .unwrap_or_default(),
+                is_pinned: row.get::<_, i32>(7)? != 0,
+                metadata: row.get::<_, Option<String>>(8)?
+                    .and_then(|s| serde_json::from_str(&s).ok()),
+                created_at: row.get(9)?,
+                updated_at: row.get(10)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+
+// ============================================================================
+// EVENT COMMANDS
+// ============================================================================
+
+#[command]
+pub fn event_create(data: serde_json::Value) -> Result<CalendarEvent, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = Uuid::new_v4().to_string();
+
+    let event = CalendarEvent {
+        id: id.clone(),
+        project_id: data
+            .get("projectId")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        task_id: data
+            .get("taskId")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        title: data
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Untitled Event")
+            .to_string(),
+        description: data
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        event_type: data
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("meeting")
+            .to_string(),
+        // Parse date - handle both string (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS) and i64 (unix timestamp)
+        start_date: {
+            if let Some(v) = data.get("startDate") {
+                if let Some(s) = v.as_str() {
+                    // First try to parse ISO datetime string (with or without timezone)
+                    // Try RFC3339 first (with timezone)
+                    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
+                        Some(dt.timestamp_millis())
+                    } else if let Ok(dt) =
+                        chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S")
+                    {
+                        // Parse naive datetime (no timezone) and assume UTC
+                        Some(dt.and_utc().timestamp_millis())
+                    } else if let Ok(date) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+                        // Parse "YYYY-MM-DD" string to unix timestamp at midnight
+                        Some(
+                            date.and_hms_opt(0, 0, 0)
+                                .unwrap()
+                                .and_utc()
+                                .timestamp_millis(),
+                        )
+                    } else {
+                        None
+                    }
+                } else {
+                    v.as_i64()
+                }
+            } else {
+                None
+            }
+        }
+        .unwrap_or(now),
+        end_date: {
+            if let Some(v) = data.get("endDate") {
+                if let Some(s) = v.as_str() {
+                    // First try to parse ISO datetime string (with or without timezone)
+                    // Try RFC3339 first (with timezone)
+                    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
+                        Some(dt.timestamp_millis())
+                    } else if let Ok(dt) =
+                        chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S")
+                    {
+                        // Parse naive datetime (no timezone) and assume UTC
+                        Some(dt.and_utc().timestamp_millis())
+                    } else if let Ok(date) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+                        // Parse "YYYY-MM-DD" string to unix timestamp at midnight
+                        Some(
+                            date.and_hms_opt(0, 0, 0)
+                                .unwrap()
+                                .and_utc()
+                                .timestamp_millis(),
+                        )
+                    } else {
+                        None
+                    }
+                } else {
+                    v.as_i64()
+                }
+            } else {
+                None
+            }
+        }
+        .unwrap_or(now),
+        // Handle both string ("14:00") and i64 (time in minutes) formats
+        start_time: {
+            let result = if let Some(v) = data.get("startTime") {
+                if let Some(s) = v.as_str() {
+                    // Parse "HH:MM" string to minutes since midnight
+                    let parts: Vec<&str> = s.split(':').collect();
+                    if parts.len() == 2 {
+                        let hours: i64 = parts[0].parse().unwrap_or(9);
+                        let mins: i64 = parts[1].parse().unwrap_or(0);
+                        Some(hours * 60 + mins)
+                    } else {
+                        None
+                    }
+                } else {
+                    v.as_i64()
+                }
+            } else {
+                None
+            };
+            result.unwrap_or(540)
+        },
+        end_time: {
+            if let Some(v) = data.get("endTime") {
+                if let Some(s) = v.as_str() {
+                    // Parse "HH:MM" string to minutes since midnight
+                    let parts: Vec<&str> = s.split(':').collect();
+                    if parts.len() == 2 {
+                        let hours: i64 = parts[0].parse().unwrap_or(10);
+                        let mins: i64 = parts[1].parse().unwrap_or(0);
+                        Some(hours * 60 + mins)
+                    } else {
+                        None
+                    }
+                } else {
+                    v.as_i64()
+                }
+            } else {
+                None
+            }
+        }
+        .unwrap_or(600), // Default to 10:00 (600 minutes), NOT midnight
+        all_day: data
+            .get("allDay")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        recurrence: match data.get("recurrence") {
+            Some(serde_json::Value::Null) | None => None,
+            Some(v) => Some(v.clone()),
+        },
+        attendees: vec![],
+        location: data
+            .get("location")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        color: data
+            .get("color")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        created_at: now,
+        updated_at: now,
+    };
+
+    database::execute(
+        "INSERT INTO events (id, project_id, task_id, title, description, type, start_date, end_date, start_time, end_time, all_day, recurrence, attendees, location, color, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+        &[&event.id, &event.project_id, &event.task_id, &event.title, &event.description, &event.event_type, &event.start_date, &event.end_date, &event.start_time, &event.end_time, &(event.all_day as i32), &serde_json::to_string(&event.recurrence).unwrap(), &"[]", &event.location, &event.color, &event.created_at, &event.updated_at]
+    ).map_err(|e| e.to_string())?;
+
+    Ok(event)
+}
+
+#[command]
+pub fn event_list(
+    project_id: Option<String>,
+    start_date: Option<i64>,
+    end_date: Option<i64>,
+) -> Result<Vec<CalendarEvent>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let sql = match &project_id {
+        Some(_) => "SELECT * FROM events WHERE project_id = ?1 ORDER BY start_date ASC",
+        None => "SELECT * FROM events ORDER BY start_date ASC",
+    };
+
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+
+    let map_row = |row: &rusqlite::Row| -> rusqlite::Result<CalendarEvent> {
+        Ok(CalendarEvent {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            task_id: row.get(2)?,
+            title: row.get(3)?,
+            description: row.get(4)?,
+            event_type: row.get(5)?,
+            start_date: row.get(6)?,
+            end_date: row.get(7)?,
+            start_time: row.get(8)?,
+            end_time: row.get(9)?,
+            all_day: row.get::<_, i32>(10)? != 0,
+            recurrence: serde_json::from_str(&row.get::<_, String>(11)?).ok(),
+            attendees: serde_json::from_str(&row.get::<_, String>(12)?).unwrap_or_default(),
+            location: row.get(13)?,
+            color: row.get(14)?,
+            created_at: row.get(15)?,
+            updated_at: row.get(16)?,
+        })
+    };
+
+    let rows = if let Some(pid) = project_id {
+        stmt.query_map([pid], map_row)
+    } else {
+        stmt.query_map([], map_row)
+    }
+    .map_err(|e| e.to_string())?;
+
+    let events = rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+
+    // If no date range provided, return raw events (backend view)
+    if start_date.is_none() || end_date.is_none() {
+        return Ok(events);
+    }
+
+    // Expand recurring events AND filter by range
+    let start = start_date.unwrap();
+    let end = end_date.unwrap();
+    let mut expanded_events = Vec::new();
+
+    for event in events {
+        let instances = event.expands_to(start, end);
+        expanded_events.extend(instances);
+    }
+
+    Ok(expanded_events)
+}
+
+#[command]
+pub fn event_get(id: String) -> Result<Option<CalendarEvent>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn
+        .prepare("SELECT * FROM events WHERE id = ?1")
+        .map_err(|e| e.to_string())?;
+
+    let result = stmt.query_row([&id], |row| {
+        Ok(CalendarEvent {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            task_id: row.get(2)?,
+            title: row.get(3)?,
+            description: row.get(4)?,
+            event_type: row.get(5)?,
+            start_date: row.get(6)?,
+            end_date: row.get(7)?,
+            start_time: row.get(8)?,
+            end_time: row.get(9)?,
+            all_day: row.get::<_, i32>(10)? != 0,
+            recurrence: serde_json::from_str(&row.get::<_, String>(11)?).ok(),
+            attendees: serde_json::from_str(&row.get::<_, String>(12)?).unwrap_or_default(),
+            location: row.get(13)?,
+            color: row.get(14)?,
+            created_at: row.get(15)?,
+            updated_at: row.get(16)?,
+        })
+    });
+
+    match result {
+        Ok(event) => Ok(Some(event)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+pub fn event_update(id: String, data: serde_json::Value) -> Result<CalendarEvent, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    // Virtual recurring-event IDs have format "{base_uuid}_{timestamp_ms}" — strip the suffix
+    let real_id = if let Some(pos) = id.rfind('_') {
+        let suffix = &id[pos + 1..];
+        if suffix.chars().all(|c| c.is_ascii_digit()) {
+            id[..pos].to_string()
+        } else {
+            id.clone()
+        }
+    } else {
+        id.clone()
+    };
+    let current = event_get(real_id.clone())?.ok_or("Event not found")?;
+
+    let updated = CalendarEvent {
+        id: current.id,
+        project_id: current.project_id,
+        task_id: current.task_id,
+        title: data
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(current.title),
+        description: data
+            .get("description")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(current.description),
+        event_type: data
+            .get("type")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(current.event_type),
+        start_date: data
+            .get("startDate")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(current.start_date),
+        end_date: data
+            .get("endDate")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(current.end_date),
+        start_time: data
+            .get("startTime")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(current.start_time),
+        end_time: data
+            .get("endTime")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(current.end_time),
+        all_day: data
+            .get("allDay")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(current.all_day),
+        recurrence: if data.get("recurrence").is_some() {
+            match data.get("recurrence").unwrap() {
+                serde_json::Value::Null => None,
+                v => Some(v.clone()),
+            }
+        } else {
+            current.recurrence
+        },
+        attendees: current.attendees,
+        location: data
+            .get("location")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .or(current.location),
+        color: data
+            .get("color")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .or(current.color),
+        created_at: current.created_at,
+        updated_at: now,
+    };
+
+    database::execute(
+        "UPDATE events SET title=?1, description=?2, type=?3, start_date=?4, end_date=?5, start_time=?6, end_time=?7, all_day=?8, location=?9, color=?10, updated_at=?11, project_id=?12, recurrence=?13 WHERE id=?14",
+        &[&updated.title, &updated.description, &updated.event_type, &updated.start_date, &updated.end_date, &updated.start_time, &updated.end_time, &(updated.all_day as i32), &updated.location, &updated.color, &updated.updated_at, &updated.project_id, &serde_json::to_string(&updated.recurrence).unwrap(), &real_id]
+    ).map_err(|e| e.to_string())?;
+
+    Ok(updated)
+}
+
+#[command]
+pub fn event_delete(id: String) -> Result<usize, String> {
+    // Try direct delete first (non-recurring events have plain UUIDs)
+    let rows =
+        database::execute("DELETE FROM events WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
+    if rows > 0 {
+        return Ok(rows);
+    }
+    // Virtual recurring-event IDs have format "{base_uuid}_{timestamp_ms}"
+    // Strip the suffix and delete the base recurring event (removes all instances)
+    if let Some(pos) = id.rfind('_') {
+        let suffix = &id[pos + 1..];
+        if suffix.chars().all(|c| c.is_ascii_digit()) {
+            let base_id = &id[..pos];
+            return database::execute("DELETE FROM events WHERE id = ?1", &[&base_id])
+                .map_err(|e| e.to_string());
+        }
+    }
+    Ok(0)
+}
+
+
+// ============================================================================
+// TASK ATTACHMENT COMMANDS
+// ============================================================================
+
+/// Copy source files into persistent storage under {APPDATA}/{app_id}/task_attachments/{task_id}/.
+/// Returns a JSON array of { name, storedPath, type, size } objects.
+#[command]
+pub fn task_store_attachments(
+    task_id: String,
+    file_paths: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    use std::path::PathBuf;
+
+    let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
+    let app_id = if cfg!(debug_assertions) {
+        "com.gunnar.notebook-dev"
+    } else {
+        "com.gunnar.notebook"
+    };
+    let dest_dir = PathBuf::from(&app_data)
+        .join(app_id)
+        .join("task_attachments")
+        .join(&task_id);
+
+    std::fs::create_dir_all(&dest_dir)
+        .map_err(|e| format!("Failed to create attachment directory: {}", e))?;
+
+    let mut stored = Vec::new();
+
+    for src_path_str in &file_paths {
+        let src = PathBuf::from(src_path_str);
+        let name = src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
+
+        // Deduplicate: if name already taken, suffix with short UUID fragment
+        let mut dest = dest_dir.join(&name);
+        if dest.exists() {
+            let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+            let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let suffix = Uuid::new_v4().to_string();
+            let short = suffix.split('-').next().unwrap_or("x");
+            dest = if ext.is_empty() {
+                dest_dir.join(format!("{}_{}", stem, short))
+            } else {
+                dest_dir.join(format!("{}_{}.{}", stem, short, ext))
+            };
+        }
+
+        std::fs::copy(&src, &dest).map_err(|e| format!("Failed to copy '{}': {}", name, e))?;
+
+        let size = dest.metadata().map(|m| m.len()).unwrap_or(0);
+        let dest_str = dest.to_string_lossy().replace('\\', "/").to_string();
+
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let file_type = if ["png", "jpg", "jpeg", "gif", "svg", "webp"].contains(&ext.as_str()) {
+            "image"
+        } else if ["pdf", "doc", "docx", "txt", "md"].contains(&ext.as_str()) {
+            "document"
+        } else if ["mp3", "wav", "ogg", "flac"].contains(&ext.as_str()) {
+            "audio"
+        } else if ["mp4", "webm", "mov", "avi"].contains(&ext.as_str()) {
+            "video"
+        } else {
+            "file"
+        };
+
+        stored.push(serde_json::json!({
+            "name": name,
+            "storedPath": dest_str,
+            "type": file_type,
+            "size": size,
+        }));
+    }
+
+    Ok(serde_json::json!(stored))
+}
+
+/// Delete a single stored attachment file.
+#[command]
+pub fn task_delete_attachment(stored_path: String) -> Result<(), String> {
+    let path = std::path::Path::new(&stored_path);
+    if path.exists() {
+        std::fs::remove_file(path).map_err(|e| format!("Failed to delete attachment: {}", e))?;
+    }
+    Ok(())
+}
+
+/// Open a stored attachment with the OS default application.
+#[command]
+pub fn task_open_attachment(stored_path: String) -> Result<(), String> {
+    open::that(&stored_path).map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn get_app_info() -> serde_json::Value {
+    serde_json::json!({
+        "name": "Gunnars Notebook",
+        "version": "1.0.1",
+        "platform": std::env::consts::OS
+    })
+}
+
+#[command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    open::that(url).map_err(|e| e.to_string())
+}
+
+
+// ============================================================================
+// NOTE EMBEDDING UPDATE — Phase 6B: Incremental embedding updates on entity changes
+// ============================================================================
+
+/// Update the embedding for a note in the document_embeddings table.
+/// Fetches note content, calls Ollama for embedding generation, and upserts.
+/// This is called fire-and-forget after create_note / update_note to keep
+/// semantic search results fresh without full re-indexing.
+#[command]
+pub async fn note_update_embedding(note_id: String) -> Result<bool, String> {
+    // 1. Fetch note from SQLite (synchronous — no await, so Send is fine)
+    let note_data: Option<(String, String, String, String, Option<String>)> = {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+        let mut stmt = conn
+            .prepare("SELECT id, title, content, plain_text, project_id FROM notes WHERE id = ?1")
+            .map_err(|e| e.to_string())?;
+
+        stmt.query_row(rusqlite::params![note_id], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })
+        .ok()
+    };
+
+    let (id, title, _content, plain_text, project_id) =
+        note_data.ok_or_else(|| format!("Note {} not found", note_id))?;
+
+    // Use plain_text for embedding (cleaner, no markdown/HTML noise)
+    let text_for_embedding = if plain_text.len() > 2000 {
+        &plain_text[..2000]
+    } else {
+        &plain_text
+    };
+
+    if text_for_embedding.trim().is_empty() {
+        println!("[NoteEmbedding] Note {} has empty content, skipping embedding", note_id);
+        return Ok(false);
+    }
+
+    // 2. Generate embedding via Ollama (async — this is the only await)
+    let router = crate::inference_backend::get_backend_router();
+    let backend = router.get_embeddings_backend();
+    let model = "nomic-embed-text:latest".to_string();
+    let embeddings = backend
+        .embeddings(vec![text_for_embedding.to_string()], &model)
+        .await
+        .map_err(|e| format!("Embedding generation failed: {}", e))?;
+
+    if embeddings.is_empty() {
+        return Err("No embeddings returned".to_string());
+    }
+
+    let embedding = &embeddings[0];
+
+    // 3. Upsert into document_embeddings (synchronous — no await)
+    let source = format!("note:{}", id);
+    let content_preview = if plain_text.len() > 300 {
+        &plain_text[..300]
+    } else {
+        &plain_text
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+
+    // Convert f32 embedding to bytes
+    let embedding_bytes: Vec<u8> = embedding
+        .iter()
+        .flat_map(|f| f.to_le_bytes())
+        .collect();
+
+    {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+        conn.execute(
+            "INSERT OR REPLACE INTO document_embeddings \
+             (id, source, title, chunk_index, content_preview, embedding, page, line_start, line_end, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            rusqlite::params![
+                format!("note_{}_0", id),
+                source,
+                title,
+                0,
+                content_preview,
+                embedding_bytes,
+                Option::<i64>::None,
+                Option::<i64>::None,
+                Option::<i64>::None,
+                now
+            ],
+        )
+        .map_err(|e| format!("Failed to upsert note embedding: {}", e))?;
+    }
+
+    println!(
+        "[NoteEmbedding] Updated embedding for note {} ({} chars, project: {})",
+        id,
+        plain_text.len(),
+        project_id.unwrap_or_else(|| "none".to_string())
+    );
+
+    Ok(true)
+}
+
+
+// ============================================================================
+// DOC NOTES (NOTEBOOK MEMORY)
+// ============================================================================
+
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct DocNotes {
+    pub id: String,
+    pub asset_id: String,
+    pub conversation_id: Option<String>,
+    pub notes_markdown: String,
+    pub key_facts: Vec<String>,
+    pub dates: Vec<String>,
+    pub decisions: Vec<String>,
+    pub obligations: Vec<String>,
+    pub action_items: Vec<String>,
+    pub notes_version_hash: String,
+    pub token_estimate: i32,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Get doc notes for an asset (optionally scoped to conversation)
+#[command]
+pub fn doc_notes_get(
+    asset_id: String,
+    conversation_id: Option<String>,
+) -> Result<Option<DocNotes>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let result = if let Some(ref cid) = conversation_id {
+        conn.query_row(
+            r#"SELECT id, asset_id, conversation_id, notes_markdown, key_facts, dates, decisions, 
+               obligations, action_items, notes_version_hash, token_estimate, created_at, updated_at
+               FROM doc_notes WHERE asset_id = ?1 AND conversation_id = ?2"#,
+            rusqlite::params![asset_id, cid],
+            |row| parse_doc_notes_row(row),
+        )
+    } else {
+        conn.query_row(
+            r#"SELECT id, asset_id, conversation_id, notes_markdown, key_facts, dates, decisions, 
+               obligations, action_items, notes_version_hash, token_estimate, created_at, updated_at
+               FROM doc_notes WHERE asset_id = ?1 AND conversation_id IS NULL"#,
+            rusqlite::params![asset_id],
+            |row| parse_doc_notes_row(row),
+        )
+    };
+
+    match result {
+        Ok(notes) => Ok(Some(notes)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn parse_doc_notes_row(row: &rusqlite::Row) -> rusqlite::Result<DocNotes> {
+    let key_facts_str: String = row.get(4)?;
+    let dates_str: String = row.get(5)?;
+    let decisions_str: String = row.get(6)?;
+    let obligations_str: String = row.get(7)?;
+    let action_items_str: String = row.get(8)?;
+
+    Ok(DocNotes {
+        id: row.get(0)?,
+        asset_id: row.get(1)?,
+        conversation_id: row.get(2)?,
+        notes_markdown: row.get(3)?,
+        key_facts: serde_json::from_str(&key_facts_str).unwrap_or_default(),
+        dates: serde_json::from_str(&dates_str).unwrap_or_default(),
+        decisions: serde_json::from_str(&decisions_str).unwrap_or_default(),
+        obligations: serde_json::from_str(&obligations_str).unwrap_or_default(),
+        action_items: serde_json::from_str(&action_items_str).unwrap_or_default(),
+        notes_version_hash: row.get(9)?,
+        token_estimate: row.get(10)?,
+        created_at: row.get(11)?,
+        updated_at: row.get(12)?,
+    })
+}
+
+/// Save/upsert doc notes
+#[command]
+pub fn doc_notes_save(data: serde_json::Value) -> Result<DocNotes, String> {
+    let id = data
+        .get("id")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let asset_id = data
+        .get("assetId")
+        .and_then(|v| v.as_str())
+        .ok_or("Missing assetId")?;
+    let conversation_id = data
+        .get("conversationId")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let notes_markdown = data
+        .get("notesMarkdown")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let notes_version_hash = data
+        .get("notesVersionHash")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let token_estimate = data
+        .get("tokenEstimate")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0) as i32;
+
+    let key_facts = data
+        .get("keyFacts")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let dates = data
+        .get("dates")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let decisions = data
+        .get("decisions")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let obligations = data
+        .get("obligations")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let action_items = data
+        .get("actionItems")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let now = chrono::Utc::now().timestamp_millis();
+
+    database::execute(
+        r#"INSERT OR REPLACE INTO doc_notes 
+           (id, asset_id, conversation_id, notes_markdown, key_facts, dates, decisions, 
+            obligations, action_items, notes_version_hash, token_estimate, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 
+                   COALESCE((SELECT created_at FROM doc_notes WHERE id = ?1), ?12), ?12)"#,
+        &[
+            &id,
+            &asset_id,
+            &conversation_id, // Option<String> → rusqlite stores None as SQL NULL
+            &notes_markdown,
+            &serde_json::to_string(&key_facts).unwrap_or_default(),
+            &serde_json::to_string(&dates).unwrap_or_default(),
+            &serde_json::to_string(&decisions).unwrap_or_default(),
+            &serde_json::to_string(&obligations).unwrap_or_default(),
+            &serde_json::to_string(&action_items).unwrap_or_default(),
+            &notes_version_hash,
+            &token_estimate,
+            &now,
+        ],
+    )
+    .map_err(|e| format!("Failed to save doc notes: {}", e))?;
+
+    Ok(DocNotes {
+        id,
+        asset_id: asset_id.to_string(),
+        conversation_id,
+        notes_markdown: notes_markdown.to_string(),
+        key_facts,
+        dates,
+        decisions,
+        obligations,
+        action_items,
+        notes_version_hash: notes_version_hash.to_string(),
+        token_estimate,
+        created_at: now,
+        updated_at: now,
+    })
+}
+
+/// Delete doc notes
+#[command]
+pub fn doc_notes_delete(id: String) -> Result<bool, String> {
+    database::execute("DELETE FROM doc_notes WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
+    Ok(true)
+}

@@ -1,0 +1,234 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 222.2 84% 4.9%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 222.2 84% 4.9%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222.2 84% 4.9%;
+
+    --primary: 221.2 83.2% 53.3%;
+    --primary-foreground: 210 40% 98%;
+
+    --secondary: 210 40% 96.1%;
+    --secondary-foreground: 222.2 47.4% 11.2%;
+
+    --muted: 210 40% 96.1%;
+    --muted-foreground: 215.4 16.3% 46.9%;
+
+    --accent: 210 40% 96.1%;
+    --accent-foreground: 222.2 47.4% 11.2%;
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 214.3 31.8% 91.4%;
+    --input: 214.3 31.8% 91.4%;
+    --ring: 221.2 83.2% 53.3%;
+
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    --background: 222.2 84% 4.9%;
+    --foreground: 210 40% 98%;
+
+    --card: 222.2 84% 8%;
+    --card-foreground: 210 40% 98%;
+
+    --popover: 222.2 84% 8%;
+    --popover-foreground: 210 40% 98%;
+
+    --primary: 217.2 91.2% 59.8%;
+    --primary-foreground: 222.2 47.4% 11.2%;
+
+    --secondary: 217.2 32.6% 17.5%;
+    --secondary-foreground: 210 40% 98%;
+
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+
+    --accent: 217.2 32.6% 22%;
+    --accent-foreground: 210 40% 98%;
+
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 217.2 32.6% 25%;
+    --input: 217.2 32.6% 12%;
+    --ring: 224.3 76.3% 48%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  nav,
+  nav *,
+  header > nav,
+  header > nav * {
+    @apply border-transparent outline-none !important;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+/* Custom scrollbar — light mode */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  @apply bg-slate-200;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-slate-400 rounded-full;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-slate-500;
+}
+
+/* Custom scrollbar — dark mode */
+.dark ::-webkit-scrollbar-track {
+  @apply bg-slate-800;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  @apply bg-slate-600 rounded-full;
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  @apply bg-slate-500;
+}
+
+/* Smooth transitions */
+* {
+  transition-property: color, background-color, border-color, text-decoration-color, fill, stroke;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  transition-duration: 150ms;
+}
+
+/* Electron drag region */
+.drag-region {
+  -webkit-app-region: drag;
+}
+
+.no-drag-region {
+  -webkit-app-region: no-drag;
+}
+
+/* Selection */
+::selection {
+  @apply bg-primary/20;
+}
+
+/* Hide number input spinners */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+/* Select dropdown visibility fix */
+select {
+  @apply bg-background text-foreground border-input;
+}
+
+/* ── Notebook Result Panel — markdown rendering ─────────────────────────── */
+.result-markdown h1 {
+  @apply text-2xl font-extrabold mb-4 mt-6 text-foreground;
+}
+
+.result-markdown h2 {
+  @apply text-lg font-bold mb-3 mt-5 text-foreground border-b pb-1;
+}
+
+.result-markdown h3 {
+  @apply text-base font-semibold mb-2 mt-4 text-foreground;
+}
+
+.result-markdown p {
+  @apply mb-3 leading-relaxed text-foreground/90;
+}
+
+.result-markdown ul {
+  @apply list-disc pl-5 mb-3 space-y-1;
+}
+
+.result-markdown ol {
+  @apply list-decimal pl-5 mb-3 space-y-1;
+}
+
+.result-markdown li {
+  @apply text-foreground/90;
+}
+
+.result-markdown strong {
+  @apply font-semibold text-foreground;
+}
+
+.result-markdown em {
+  @apply italic;
+}
+
+.result-markdown code {
+  @apply bg-muted text-primary text-xs px-1 py-0.5 rounded font-mono;
+}
+
+.result-markdown pre {
+  @apply bg-muted rounded-lg p-3 mb-3 overflow-x-auto;
+}
+
+.result-markdown pre code {
+  @apply bg-transparent p-0;
+}
+
+.result-markdown blockquote {
+  @apply border-l-4 border-primary/30 pl-4 text-muted-foreground italic mb-3;
+}
+
+.result-markdown hr {
+  @apply border-border my-4;
+}
+
+.result-markdown table {
+  @apply w-full border-collapse mb-4 text-sm;
+}
+
+.result-markdown thead tr {
+  @apply bg-muted/60;
+}
+
+.result-markdown th {
+  @apply text-left font-semibold px-3 py-2 border border-border text-foreground;
+}
+
+.result-markdown td {
+  @apply px-3 py-2 border border-border text-foreground/90;
+}
+
+.result-markdown tbody tr:nth-child(even) {
+  @apply bg-muted/20;
+}
+
+/* Better spacing for long content */
+.result-markdown {
+  @apply leading-relaxed;
+}

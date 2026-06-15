@@ -1,0 +1,773 @@
+# Build Status — Gunnars Notebook
+
+**Build Date:** 2026-06-12
+**Version:** 3.12.7
+**Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
+**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
+
+---
+
+## Output Artifacts
+
+| Artifact       | Path                                                                                                               |
+|----------------|--------------------------------------------------------------------------------------------------------------------|
+| NSIS Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.12.7_x64-setup.exe`              |
+| Executable     | `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe`                                            |
+
+---
+
+## Build Command
+
+From native PowerShell terminal (recommended):
+```powershell
+powershell -ExecutionPolicy Bypass -File ./build.ps1
+```
+
+From Git Bash / Claude Code (must prepend cargo to PATH first):
+```bash
+export PATH="/c/Users/goe/.cargo/bin:/c/Users/goe/msys64/mingw64/bin:/c/Users/goe/nodejs:$PATH"
+/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -ExecutionPolicy Bypass -File ./build.ps1
+```
+
+TypeScript pre-check:
+```bash
+npx tsc --noEmit
+```
+
+---
+
+## Build Environment
+
+| Tool      | Version                                | Location                          |
+|-----------|----------------------------------------|-----------------------------------|
+| GCC       | 15.2.0                                 | `C:\Users\goe\msys64\mingw64\bin` |
+| Rust      | 1.92.0 (stable-x86_64-pc-windows-gnu) | `C:\Users\goe\.cargo\bin`         |
+| Node.js   | v24.12.0                               | `C:\Users\goe\nodejs`             |
+| npm       | 11.6.2                                 | `C:\Users\goe\nodejs`             |
+| Tauri CLI | 2.9.6                                  | node_modules                      |
+
+---
+
+## Critical Build Rules
+
+- **ALWAYS** use `build.ps1` — never `npm run build:tauri` directly
+- **NEVER** run `cargo clean` before building (causes linker error 53 with MSYS2)
+- **NEVER** use `localhost:5173` — always `npm run dev:tauri` for the native window
+- **Target:** `x86_64-pc-windows-gnu` via MSYS2 MinGW64
+- When running from Claude Code / Git Bash: prepend `C:\Users\goe\.cargo\bin` to PATH manually
+
+### .cargo/config.toml
+
+```toml
+[build]
+target = "x86_64-pc-windows-gnu"
+
+[target.x86_64-pc-windows-gnu]
+linker = "gcc"
+ar = "ar"
+```
+
+---
+
+## Changelog
+
+### v3.12.7 — 2026-06-12
+
+**Architecture roadmap Phase 2 — typed Rust↔TS boundary (ts-rs), registers domain**
+
+Verified: `tsc` 0 · `cargo check` 0. Decision: chose **ts-rs 12** over tauri-specta — tauri-specta is still RC and was historically incompatible with Tauri 2.9.x (risk to the shipping build); ts-rs is stable, headless (cargo-test codegen), and serde-aware. The `ipc.ts` facade already covers the typed-client gap.
+
+- **Codegen pipeline** (`npm run gen:bindings`): `cargo test export_bindings` → `node scripts/fix-bindings.cjs`. The post-processor converts ts-rs's `bigint` → `number` (every Rust i64/u64 here is a ms-timestamp/count well under 2^53) and writes a barrel `index.ts`. ts-rs dep added to `src-tauri/Cargo.toml` (export tests are `#[cfg(test)]`; the TS trait impls are tiny). ts-rs resolves `export_to` relative to `src-tauri/src/` → `../../src/renderer/lib/bindings/`.
+- **Generated bindings** (`src/renderer/lib/bindings/`): `Rfi`, `ChangeOrder`, `Transmittal`, `ProjectRisk`, `ProjectSubmittal`, `ProjectContact` — generated directly from the Rust structs (serde renames honoured, so camelCase parity is automatic).
+- **34 bindings generated** across every domain (registers + core entities + finance/knowledge/ai/settings/system return types). `serde-json-impl` feature enabled so structs with `serde_json::Value` fields derive; the post-processor inlines ts-rs's external `JsonValue` import as `unknown` and removes the stray `src-tauri/bindings/` dir.
+- **Registers domain wired**: RfiLog, ChangeOrderRegister, RiskRegister, SubmittalRegister, TransmittalRegister, ContactsRegister redefine their interfaces as `extends Omit<XWire, …narrowed…>`.
+- **Core shared entities wired** (`src/shared/types/index.ts`): `Project, Task, Note, CalendarEvent, KnowledgeBase, KnowledgeBaseDocument, TimeEntry` now derive from their wire types. This **fixed a long-standing type-lie** — these declared timestamps as `Date` while the runtime/JSON uses `number` (ms). Reconciling Date→number surfaced only **13 real fixes** (mostly dev-only `mockElectron` mock data), incl. a genuine latent bug: virtual recurrence events in `Calendar.tsx` were storing `Date` objects where the field is `number`.
+- **Long-tail duplicates wired**: `PerformanceMonitor` (AIModelPerformance/AvailableModel/ModelHealth — imported directly, 3 hand-written interfaces retired) and `JobProgressPanel` (IngestJob→IngestJobView, Asset view via `Pick<AssetWire,…>`). `AssetStatusBadge.Asset` and `docNotesCache.DocNotes` deliberately left — same name, different semantics (UI-status / parsed-analysis), not wire duplicates.
+- **Typed inputs (frontend facade)**: `lib/ipc.ts` `crud<W>()` now types returns to the wire type W and **create/update payloads as `Partial<W>`** — so `ipc.rfi.create({ subjetc })` (typo) fails compilation. timeEntry kept as a loose `Dict` (its `hours` input field is derived to `durationMinutes` server-side, so input ≠ return shape).
+- **Net effect**: a Rust struct field rename/retype/removal now fails frontend compilation for the registers domain AND the core entities used app-wide; create/update payloads through `ipc.*` are field-checked. The field-name + arg-shape drift bug class — root cause of both audit passes — is structurally eliminated for the highest-risk types.
+- **Roadmap status**: Phase 0 ✅, Phase 1 ✅, **Phase 2 ✅** (pipeline + registers + core entities + long-tail + typed-input facade). Deferred opt-ins: route the 6 register *pages*' create/update through `ipc.*` to realize payload typing there; convert Rust `data: serde_json::Value` params to typed structs (subtle serde-default risk — focused follow-up); bindings-freshness CI check once git/CI exists. **Next: Phase 3 (notes→tables).**
+
+### v3.12.6 — 2026-06-12
+
+**Gantt month-mode fix + architecture roadmap Phase 0 (hygiene) & Phase 1 (commands.rs split)**
+
+Verified: `tsc` 0 · `cargo check` 0 · `vite build` clean.
+
+#### Gantt chart — month mode rendering
+- **`GanttChart.tsx`**: month mode advances a week per column (`stepDays = 7`) but each header/grid column was only `pixelsPerDay` (5px) wide — one day's width for a week-span, while bars are positioned per-day. The grid was compressed 7× vs the bars → month labels overlapped ("2028026"), `totalWidth` was 7× too small, bars detached and crammed left. Fix: `columnWidth = pixelsPerDay × stepDays` used for header columns, grid columns, and `totalWidth` (bar math untouched). Also suppressed meaningless weekend shading in month mode + no-clip month labels. Day/week modes unchanged.
+
+#### Phase 0 — Repo hygiene
+- **Bundle**: added a `vendor-docs` manualChunk (`jspdf`, `mammoth`, `xlsx`) to peel heavy doc-processing libs out of the main app chunk.
+- **Root declutter**: moved 45 orphaned `test_*`/`check_*`/`smoke_*`/etc. scripts → `scripts/archive/`, 14 log artifacts → `logs/`, 14 dated report `.md`s → `docs/archive/`. (Verified 0 build/CI references before moving; all `build*`/`dev*`/`run*` scripts kept in place.)
+- **`.gitignore`**: added `temp_check/`, `temp_extract/`, stray shell artifacts, `*.tsbuildinfo` (repo is not yet git-initialised — this is future-proofing).
+
+#### Phase 1 — `commands.rs` split (W2)
+- The 13.9k-line / 526 KB `src-tauri/src/commands.rs` monolith is now `src-tauri/src/commands/` — `mod.rs` (shared types + re-exports) plus **8 cohesive domain modules**: `entities` (project/task/note/event), `registers` (rfi/risk/co/submittal/transmittal/contact), `finance` (time/finance-row/deliverable/cost-estimate/analytics), `knowledge` (KB/embedding/conversation/scaffold/asset/ingest/RAG + unit tests), `ai` (chat/stream/performance/op-log), `system` (file/system-fs/backup/dialog/web-search/trace/export), `settings` (settings + user-prefs), `telegram`.
+- All 193 `#[command]`s preserved; `generate_handler![]` unchanged (flat re-export via `pub use <module>::*`). Each module carries a uniform import prelude (`#![allow(unused_imports)]`). Pure refactor — **no behavior change**, verified by `cargo check`. A `commands.rs.bak` is kept outside the tree during transition.
+- **Roadmap status**: Phase 0 ✅, Phase 1 ✅. Next: Phase 2 (tauri-specta typed boundary), Phase 3 (notes→tables), Phase 4 (agent-boundary cleanup — direction chosen: keep both, clarify boundary).
+
+### v3.12.5 — 2026-06-12
+
+**Deep-dive audit: IPC arg-shape bug class + 5 architectural improvements (frontend-only, no Rust changes)**
+
+Full systematic sweep — inventoried all 249 registered Rust commands vs every frontend `invoke()` channel, audited every create/update arg shape, read the core orchestration logic. Verified: `tsc` 0 errors + Vite build clean.
+
+#### Bugs fixed (silent runtime IPC failures — invisible to tsc)
+- **`rule_create` (Playbooks "Create rule") was 100% broken** — Rust `rule_create(rule: WorkflowRuleInput)` takes a `rule` arg, but `tauriAdapter` auto-wrapped create payloads as `{ data }`. Added a `rule_create`/`rule_update` exception in the adapter + correct `{ rule }` shape.
+- **`updateMemory` (MemoryVault edit) silently no-op** + **Atlas memory access-count never incremented** — `note:update` calls passed fields flat instead of `{ id, data: {...} }`.
+- **Atlas `update_time_entry` + `rename_notebook` tools errored** — `time_entry:update` / `knowledgebase:update` passed flat args (Rust wants `(id, data)`).
+- **Atlas never saw any project brief** — `observationLayer` called non-existent `project_brief:get`; corrected to `project_brief_load` + parse. `hasBrief` was always false → every project mis-scored −5 urgency.
+- **FolderBrowser new-file / new-folder / delete-file were dead** — used native `prompt()`/`confirm()` (return null/false in WebView2). Replaced with `ConfirmDialog` + inline `Input`.
+- **RiskAgent fed AI a wrong count** — `t.status === 'in_progress'` vs canonical `'in-progress'` (always 0). Fixed; matching `taskAgent` line too.
+- **AI-created RFI priority** — `aiTools.ts` schema offered `normal`/`urgent`; aligned to register's `low/medium/high/critical`.
+
+#### Value improvements (the 5 recommendations, implemented)
+1. **Typed IPC facade — `src/renderer/lib/ipc.ts`** (NEW): single typed entry point (`ipc.note.update(id, data)`, `ipc.rule.create(rule)`, …) that constructs the exact arg shape each Rust command expects, ending the name-matching guesswork that caused the bug class above. Previously-fragile call sites migrated onto it: `atlasMemory` (all note ops), `toolExecutor` (time-entry + knowledgebase), `observationLayer` (project brief), `Playbooks` + `ruleEngine` (all rule ops). **Prefer `ipc.*` over `tauriAdapter.invoke()` for new code.**
+2. **Stopped silently swallowing write errors** — the 3 best-effort `.catch(() => {})` on writes now log (`atlasMemory`, `NewProjectWithAI`, `useAutonomousAgentStore`). (The adapter already `console.error`s every failure.)
+3. **Revived dead connections** — `task:status_changed` is now emitted from `Tasks.tsx` (Kanban drag, status panel, generic update), so the long-dormant ScheduleAgent critical-path + TaskAgent dependency warnings actually fire (compute-only, idle-gated). `conversationMemory.ts` repointed from non-existent `storage:*` commands to `localStorage`.
+4. **Truthful agent types** — `agentContext.Task.assignedTo` → `assignee`, `Note.created_at/updated_at/project_id` → camelCase (matching the Rust serde output). The wrong declarations had forced defensive `?? snake_case` reads across the legacy agents.
+5. **Smaller production bundle** — `mockElectron` (755 kB) is now gated on `import.meta.env.DEV`, so Rollup tree-shakes it out of the Tauri build (it only runs in browser dev mode).
+
+### v3.12.4 — 2026-06-11
+
+**Task assignee field + Capacity Heat Map click-to-edit**
+
+#### EditTaskDialog — Assignee field (end-to-end)
+- **`EditTaskDialog.tsx`**: Added `assignee` state field — initialised from `task.assignee` on open, full Input field in the form (between Status/Priority row and Start/Due Date row). Always sent in the `task:update` payload as `assignee: assignee.trim()` so clearing the field (empty string) is stored correctly. Rust `task_update` already accepted `assignee` (line 954) — only the frontend was missing it.
+- **`emitDataChanged` now fires from EditTaskDialog**: `{ type: 'task', action: 'update', id }` emitted after every successful save. Previously missing — Atlas reactive cycle, TaskIntelPanel, Dashboard, and RegisterSummaryRow were not notified when a task was edited via the dialog. All callers (Tasks page, TaskList, ProjectDetail Gantt) benefit automatically.
+
+#### CapacityView — Popover redesigned
+- **Click task → opens EditTaskDialog** (was: navigate to project page). Clicking the task title/body in the cell popover now opens the full Edit Task dialog — the intended workflow when a task is unassigned is to type in the Assignee field right there. Dialog closes the popover first.
+- **Project-link icon button**: Each task row in the popover gains a small `ExternalLink` icon button on the right that still navigates to the project page for those who want it.
+- **Assignee shown in popover subtitle**: Each task shows `· AssigneeName` or `· Unassigned` below the title — visible state before clicking.
+- **Grid reload on save**: `onTaskUpdated` calls `load()` — a task re-assigned from Unassigned moves to its named row on the grid immediately.
+
+---
+
+### v3.11.17 — 2026-06-10 (latest — third audit pass)
+
+**Third deep-dive audit — transmittal migration orphans + routing gaps**
+
+#### Transmittal Migration Orphans (v18 migration left these reading from old notes pattern)
+- **`handoverService.ts`**: Handover PDF was showing 0 transmittals. Now fetches from `transmittal:list`.
+- **`HandoverView.tsx`**: Live handover view showed 0 transmittals. Fixed to use proper table.
+- **`reportGeneratorService.ts`** `getTransmittalSummary()`: All report transmittal counts were 0. Fixed.
+- **`PmBriefingWidget.tsx`**: "stale transmittals" dashboard alert had TWO bugs — checked `n.type` (field doesn't exist on notes, so always 0) AND read from notes table. Now reads from `transmittal:list` with correct `t.status` field. This alert was **silently broken for the entire life of the app** and now works.
+- **`api_server.rs`** `handle_transmittal_create`: ZeroClaw POST /v1/transmittals created notes instead of transmittal table rows. Now calls `transmittal_create` Rust command, counts existing transmittals for auto ref_no, emits `"transmittal"` data changed event.
+
+#### Routing Gaps
+- **`agentController.ts` ROUTE_REGISTRY**: Added `LIST_CONTACTS`, `LIST_TRANSMITTALS`, `DELETE_RFI`, `DELETE_RISK`, `DELETE_SUBMITTAL`, `DELETE_CHANGE_ORDER`, `SEND_TELEGRAM_MESSAGE`. These tools existed in `isValidToolName` but were missing from the pre-LLM routing registry — the chat agent couldn't dispatch them via keyword routing.
+
+#### PlaybookEngine Tool Execution
+- **`PlaybookEngine.ts` `executeToolCall()`**: Step was always returned as `status: 'completed'` even when the tool returned an error message (e.g., "Error: duplicate task blocked"). Fixed: results starting with `"Error:"` or with `metadata.skipped` set are now returned as `status: 'failed'` with the error propagated. Playbook execution chains no longer continue past failed steps.
+
+#### Verification Results
+- AOG semaphore (api_server.rs line 418): CONFIRMED CORRECT — Rust `let _permit` (with name, not bare `_`) holds the permit until scope end. Not a bug.
+- create_cost_estimate chain action: CONFIRMED WIRED — handled in `executeChainAction()` in registerChainService.ts, not in toolExecutor. Correct by design.
+- `ollamaService.ts` BackendRouter routing: CONFIRMED CORRECT — `backendAwareTextChat` routes all non-streaming text through `ai_text_chat_blocking` (BackendRouter → llama-server).
+
+---
+
+### v3.11.17 — 2026-06-10 (second audit pass)
+
+**Audit bugs + ROUTE_REGISTRY + agent log + contacts + status normalisation**
+
+*(See full entry below)*
+
+---
+
+### v3.11.17 — 2026-06-10
+
+**Major intelligence sprint + full system audit (all items fixed)**
+
+#### Atlas Intelligence (Phase 1)
+- **7-day health trend** (`observationLayer.ts`, `planningLayer.ts`): After each observation cycle, reads last 7 days from `project_health_history` and computes `healthTrend` (direction, delta, worstScore, consecutiveDecliningDays). Injected into every Atlas planning prompt so Atlas reasons about trajectory, not just today's snapshot. Includes action guidance for 3+ consecutive declining days.
+- **Portfolio overload detection** (`observationLayer.ts` `detectPortfolioOverload`): Cross-project aggregation of overdue+stalled tasks by `assignee` field. Workers with 3+ items flagged in `crossProjectContext` injected into planning prompt with suggestion to re-balance via `update_task`.
+- **Meeting follow-up loop** (`observationLayer.ts`): Reads last meeting minutes note (type='meeting_minutes'), injects all action items from meetings in the last 14 days as `incompleteActionItems`. Atlas can now ask "did these get done before the next meeting?" Planning prompt gains INCOMPLETE MEETING ACTION ITEMS section.
+- **AgentTaskItem.assignee** (`types.ts`): Added optional `assignee` field to rich task type; populated in overdue/stalled task mapping.
+
+#### Atlas UX
+- **Edit-before-approve** (`AutonomousAgentPanel.tsx`): Pencil icon on every approval card expands an inline edit form for all tool args (text inputs for strings, number inputs for likelihood/impact/cost). Approve button uses edited args; feedback records whether user edited.
+- **Atlas reasoning in dashboard** (`AtlasTodayCard.tsx`): Action strip now shows `entry.reasoning` (why Atlas did it) instead of raw args summary. ChevronRight icon removed (unused var fix).
+
+#### Telegram Two-Way
+- **Inline keyboard approval** (`telegram_bot.rs`, `commands.rs`, `executionLayer.ts`, `AutonomousAgentPanel.tsx`): When Atlas hits the approval gate, it simultaneously sends a Telegram alert with ✅ Approve / ❌ Reject inline keyboard buttons. `TELEGRAM_APPROVAL_RESULTS` static queue in Rust collects callback results. `telegram_drain_approval_results` Tauri command drains the queue. Frontend polls every 10s **only when approvals are pending** (efficiency fix). Two new Rust commands registered in `main.rs`, two new channelMap entries in `tauriAdapter.ts`.
+
+#### Contact Registry (schema v17)
+- **`project_contacts` table** (`database.rs` v17): id, name, company, email, phone, role, notes, projects (JSON), source, timestamps.
+- **Rust commands** (`commands.rs`, `main.rs`): `contact_create/list/get/update/delete` + `contact_extract_from_registers` (mines RFI/CO/Submittal `sent_to`/`raised_by` fields, deduped by name).
+- **Frontend** (`ContactsRegister.tsx`, `App.tsx`, `Header.tsx`): `/contacts` route, Users icon in nav. Grouped by company, search filter, company chip filters. Edit (pencil icon on hover) + delete (confirm dialog). Project linking in edit dialog (toggle buttons). Linked project names shown per contact row.
+- **CommandPalette** (`CommandPalette.tsx`): Added Contact type — searches name, company, email, role. Teal Users icon.
+- **Atlas integration** (`toolSchemas.ts`, `toolExecutor.ts`, `types.ts`): `list_contacts` tool in CHAT_TOOLS + AUTONOMOUS_TOOL_WHITELIST. `list_contacts` case in toolExecutor with company/role filtering.
+- **AiAuditEntityType** (`useAiAuditStore.ts`, `AiAuditPanel.tsx`): Extended with `'transmittal' | 'contact'`. DELETE_COMMANDS + EntityIcon updated.
+
+#### Transmittals Proper Table (schema v18)
+- **`transmittals` table** (`database.rs` v18): id, project_id, title, ref_no, revision, type, sent_to, sent_date, status, description, drawings (JSON), linked_rfi_id, timestamps. SQL migration from notes on first boot (idempotent).
+- **Rust commands** (`commands.rs`, `main.rs`): `transmittal_create/list/get/update/delete`. `transmittal_list` takes optional `project_id`.
+- **Frontend** (`TransmittalRegister.tsx`): Rewritten to use `transmittal:list`, `transmittal:create`, `transmittal:update`, `transmittal:delete` IPC. Dead `noteToTransmittal`/`transmittalToNotePayload` helpers removed.
+- **Observation layer** (`observationLayer.ts`): Transmittal section now uses `transmittal:list` (was `note:list` + JSON filter).
+- **toolExecutor** (`toolExecutor.ts`): `create_transmittal`, `update_transmittal`, `list_transmittals` all updated to use proper table commands.
+
+#### RFI → CO Chain Prefill
+- **`registerChainService.ts`**: RFI→CO suggestion now pre-fills `costImpact` as a real number (fills the CO cost impact box), title includes RFI reference number, description body includes spec ref / date raised / date answered / sent_to / full question + response / cost note. `raisedBy` and `submittedTo` also pre-filled.
+
+#### Calendar-Aware Morning Brief
+- **`reportingLayer.ts` `generateAgentDailyDigest`**: Completely redesigned. Fetches today's calendar events; for each event's linked project fetches overdue RFIs (with days count), critical risks, overdue tasks. Scans all active projects for RFIs >14d unanswered + critical risks with no mitigation. Format: 📅 Today's Schedule / ⚠️ Priority Items / 📋 Atlas Yesterday. Sent via Telegram each morning (once per day, deduped via localStorage).
+
+#### Bug Fixes
+- **Self-trigger suppression** (`AutonomousAgent.ts`): `lastAtlasActionByProject` map with 90s cooldown. When Atlas acts on a project, DATA_CHANGED_EVENT from that project is suppressed for 90s — prevents Atlas from re-observing its own changes and duplicating actions. Map cleared on stop.
+- **Multi-action rate limit fixed** (`executionLayer.ts`, `AutonomousAgent.ts`): `executePlan` takes new `isWithinCycle` param. Steps 2+ in a multi-action plan pass `isWithinCycle=true`, bypassing the inter-step rate limit check. Daily/session limits still apply. Multi-action mode (urgency > 9 → 2 actions) now actually executes both actions.
+- **Agent log unbounded growth** (`commands.rs`, `AgentActionLog.tsx`): `agent_log_add` now trims table to newest 1000 entries after each insert. "Clear" button added to AgentActionLog component (calls `clearActionLog()`).
+- **`on-hold` vs `on_hold` status normalization** (`EditProjectDialog.tsx`, `aiTools.ts`, `database.rs`): UI form and aiTools enum now both write `on_hold` (underscore). DB startup runs `UPDATE projects SET status='on_hold' WHERE status='on-hold'` to normalize existing records.
+- **ChainSuggestionBanner `create_note` dedup** (`ChainSuggestionBanner.tsx`): `checkAlreadyFulfilled` now handles `create_note` action — checks for existing notes with matching title prefix, hides the suggestion if one exists.
+- **DB reconnect path** (`database.rs`): `get_connection()` and `get_read_connection()` now use `DB_PATH` static (set in `init_database`) instead of `GUNNARS_DB_PATH` env var (never set) for stale-connection reconnection.
+- **Schema v16 error handling** (`database.rs`): Changed from `?` (fatal propagation) to `match` pattern consistent with v13–v15 migrations. App no longer crashes at startup if v16 migration encounters any edge case.
+- **Meeting action items cross-reference** (`observationLayer.ts`): Removed fragile task-title exact-match filter (too many false negatives). Now passes all action items from meetings in the last 14 days. Atlas judges which are done from project context.
+- **Telegram approval polling** (`AutonomousAgentPanel.tsx`): Only starts polling interval when `pendingApprovals.length > 0` — no unnecessary IPC calls when no approvals are pending.
+
+---
+
+### v3.11.17 — 2026-06-09
+
+**Code audit + ProjectBrief status-filter fix**
+
+Deep-dive audit of the renderer. Findings:
+- **No** `window.open` calls, **no** direct `localhost` fetches, **no** `SelectItem value=""`, **no** `ConfirmDialog onCancel` misuse, **no** `.enabled` (vs `isEnabled`) store-field errors. All `onCancel` matches are legitimate custom form-component props.
+- Verified skipped autonomous actions (`success:false` + `metadata.skipped`) do **not** trigger Atlas error-backoff — `consecutiveErrors` only increments on thrown exceptions, never on a `false` result.
+- Verified all ProjectBrief tab-navigation targets match ProjectDetail `TabsTrigger` values exactly.
+- Confirmed all register exports (RFI, Risk, Submittal, Transmittal, Email) now show success/error toasts — Email was the only silent one (fixed v3.11.16).
+
+**Bug fixed — ProjectBrief register-health filters used invalid status literals** (`ProjectBrief.tsx`): The new command-center (v3.11.11) computed submittal/RFI/CO health using status strings that don't exist in the schema: `'pending_review'` (submittals are `submitted`/`under_review`) and `'returned'` (terminal states are `approved`/`approved_as_noted`/`rejected`). This undercounted pending submittals and miscounted overdue ones. Rewrote all filters against the canonical enums: RFI resolved = `closed|answered|rejected`, RFI awaiting = `submitted|under_review`; submittal terminal = `approved|approved_as_noted|rejected`; CO open excludes `approved|rejected|withdrawn`. Attention panel and health tiles are now accurate.
+
+---
+
+### v3.11.16 — 2026-06-09
+
+**Register exports overhaul + project card status snapshot**
+
+1. **Email Register — silent CSV fixed, lean CSV + Print added** (`EmailRegister.tsx`): The CSV button exported silently (no toast) and dumped the full multi-paragraph AI Summary into one cell, making rows unreadable. Rewritten: CSV is now lean structured metadata only (Subject, Sender, Email, Company, Project, Urgency, Status, Action Required, Date) with a success toast. New **Print** button generates a formatted A4 HTML report — one card per email with summary, suggested actions, and linked items laid out properly, plus a 4-stat header (Total / Urgent / Action Required / Resolved). CSV for filtering in Excel, Print for reading the full intelligence.
+
+2. **Change Order Register — print layout gaps fixed** (`ChangeOrderRegister.tsx`): Detail cards left large blank gaps and jumped pages because of a forced `page-break-before:always` before the details section combined with `page-break-inside:avoid` on every card. Removed the forced page break (details now flow right after the register table) and added modern `break-inside:avoid` alongside the legacy property. Cards now pack naturally and only break when one genuinely doesn't fit.
+
+3. **Tasks page — Print button for List view** (`Tasks.tsx`): New Print button in the list-view toolbar generates an A4 PDF mirroring the on-screen list — grouped by phase (or flat), each task showing title/description, color-coded Status and Priority pills, due date (overdue flagged red with ⚠), and assignee. Per-group progress bars and a 4-stat header (Total / In Progress / Done / Overdue). Done tasks render dimmed. Respects current filters and the group-by-phase toggle.
+
+4. **Project cards — status snapshot** (`ProjectCard.tsx`, `Projects.tsx`): Cards were name + type + status + description + date only. Added four live indicators: (a) **task progress bar** with `done/total` count and percentage, (b) **health score** pill (colored dot + number, from `useProjectHealthStore`, hidden until Atlas computes a score), (c) **overdue count** red badge when any tasks are overdue, (d) **project number** (`#projectNr`) under the title. `Projects.tsx` fetches all tasks once and computes per-project stats, refreshing on task data-changed events.
+
+---
+
+### v3.11.15 — 2026-06-09
+
+**Fundargerð analyzer: fix blank form from token truncation**
+
+Root cause: v3.11.14 added the `content` field — full bullet-point detail per item. A 6-page meeting with 17 items now requires ~5,000+ output tokens. `callAiForMeeting` had `maxTokens: 4096` hard-coded, so the AI hit the limit mid-JSON, returned truncated text, `parseAiJson` returned `{}`, and the form opened silently blank.
+
+Fixes:
+- `maxTokens` raised from 4096 → 8192 (cloud path)
+- Timeout raised from 60s → 120s (large output takes longer)
+- Added empty-response guard in `handleAnalyze`: if `raw` is empty, throws a visible error toast instead of silently opening a blank form
+
+---
+
+### v3.11.14 — 2026-06-09
+
+**Fundargerð: full bullet-point detail now extracted per item (Leið 1)**
+
+Root cause: `MeetingItem` had only a `topic` field (one line). Dense technical meetings like Hönnunarfundur have 5–10 bullets per section with different responsible parties — the AI correctly saw the structure but had nowhere to put the detail, so it just wrote the heading and dropped everything else.
+
+Changes across 4 files:
+
+- **`meetingMinutesTypes.ts`**: Added `content: string` to `MeetingItem`. `coerceItem` maps it. `meetingNoteSummary` now includes content snippets in the note text.
+
+- **`MeetingMinutesDialog.tsx`**: Extraction prompt now explicitly instructs the AI: `topic` = section heading only, `content` = ALL bullet points and detail verbatim, concatenated with newlines. Atlas analysis prompt now feeds full item content into the analysis, not just headings. `addItem` initializes `content: ''`. The form adds a dashed-border `content` textarea per item (auto-height based on line count, capped at 8 rows) below the topic line. `createItemTask` appends the full content to the task description.
+
+- **`MeetingMinutesPrint.ts`**: When `content` is non-empty, it renders under the topic heading in the print table — each line as a bullet point with a left-border indent. Items without content render exactly as before.
+
+---
+
+### v3.11.13 — 2026-06-09
+
+**Fundargerð: task creation is now explicit, never automatic**
+
+Removed the auto-task-creation block from `handleSave` in `MeetingMinutesDialog.tsx`. Previously, every agenda item with `actionBy` set would silently create a task on save — no confirmation, no preview, no way to opt out. This caused duplicate tasks when editing past meetings, created tasks for informational/discussion items, and bypassed the user's judgement entirely.
+
+**New behaviour:** Saving only saves the note. No tasks are created automatically.
+
+**How to create tasks:** Each agenda item that has `actionBy` and `topic` filled now shows a `→ Task` (→ Verkefni) button in the item header row — visible on hover, same row as the New/Carried toggle and delete button. Clicking it creates exactly that one task and replaces the button with a green "✓ Task" checkmark. The button calls the duplicate-detection guard (v3.11.7) so attempting to create a task that already exists is blocked with a clear message. `createdItemTasks` state (Set<string> keyed by item.id) tracks which items have been actioned in the current session.
+
+The save toast is now simply "Meeting minutes saved" / "Fundargerð vistuð" — no more misleading "· 3 tasks created" suffix.
+
+---
+
+### v3.11.12 — 2026-06-08
+
+**Fundargerð analysis: two root-cause fixes for silent failures**
+
+1. **Wrong AI backend for local mode** (`MeetingMinutesDialog.tsx`): The `callAiForMeeting` local path was using `tauriAdapter.invoke('ai:ollama_request', ...)` which routes directly to Ollama at port 11434. The local text model (`qwen3:4b`) runs on llama-server at port 8080 via the BackendRouter. Ollama returns "model not found" → throws → toast shows briefly → user sees button reset with no explanation. Fixed by replacing with `ollamaService.executeChatRequest()` which correctly routes through BackendRouter. Also removed `tools: []` from cloud call (unnecessary, could cause API errors). Added null-guard for `getCloudService()` with transparent fallback to local if cloud is unconfigured.
+
+2. **Mid-session `pasteText` wipe** (`MeetingMinutesDialog.tsx`): The `useEffect` that initializes dialog state had `projectName` in its dependency array. In `EditEventDialog`, `projects` loads async after the dialog opens — `projectName` starts as `''` then resolves to the real name. This triggered a second `useEffect` run mid-session which called `setPasteText('')`, wiping the user's pasted text silently. User would paste text, the textarea would clear while they weren't looking, then clicking Greina hit the empty-text guard and returned immediately. Fixed by adding `initializedRef` — the reset logic only runs on `open` transitioning `false→true`, never on mid-session prop changes.
+
+3. **Error messages now always visible**: `toast.error('Analysis failed', msg)` uses two-arg form with fallback to `String(e)` so errors are never silent "undefined" toasts.
+
+---
+
+### v3.11.11 — 2026-06-08
+
+**Project Brief tab redesigned as live-data command center**
+
+Complete rewrite of `ProjectBrief.tsx`. The old design (AI-generated paragraph + stat cards + date-list sidebar) is replaced with three purpose-built sections:
+
+1. **Attention Panel** — ranked list of items needing action right now, pulled from live register data (no AI). Scores and sorts: critical risks with no mitigation → overdue RFIs >14 days → high-priority overdue tasks → high risks → remaining overdue RFIs → medium tasks → overdue submittals → stale change orders. Each item is a button that navigates directly to the relevant tab. Shows "All Clear" with a green checkmark when nothing needs action.
+
+2. **Register Health Strip** — six clickable tiles (Tasks / RFIs / Risks / Submittals / Change Orders / Budget or Timeline), each showing the key number and health status color-coded green/amber/red. All navigate to their respective tabs. Budget tile shows variance % with a trend icon; falls back to Timeline progress tile if no finance data exists.
+
+3. **AI Brief (collapsible)** — demoted to a secondary, collapsed-by-default section. Header shows version + last-updated date. Expands with Overview, Current Status, Goals. Shows a helpful prompt ("Click AI Refresh to generate") when the brief is still at the initialization placeholder. The AI Refresh button is here, not at the top.
+
+`ProjectDetail.tsx` now passes `project` object and `onTabChange={setActiveTab}` to `ProjectBrief` so register tiles navigate correctly.
+
+---
+
+### v3.11.10 — 2026-06-08
+
+**Project Brief "AI Refresh" button now works**
+
+The Refresh button on the Project Brief tab was a no-op. `forceReloadBrief` only reloaded the brief from SQLite and recalculated phase progress from task tags — no AI ran, so the overview/status content never changed from the initialization placeholder ("UPDATED OVERVIEW: Project created."). Added `refreshFromCurrentData()` to `LivingProjectBrief` and exported `refreshBriefFromData()`. The new method fetches all current tasks and notes, builds a context prompt with live numbers (total/done/in-progress/overdue tasks, high-priority items, recent note titles), calls the AI to synthesize a fresh 2–3 sentence overview and one-sentence status, then saves the result back to SQLite and increments the version. `ProjectBrief.tsx` now calls this instead, fetching both tasks and notes via IPC before running the AI pass. Button label changes to "Generating…" while the AI call is in flight, then shows "AI Refresh" at rest.
+
+---
+
+### v3.11.9 — 2026-06-08
+
+**Scrollbar dark mode root cause fixed · AI status dots/panel sync**
+
+1. **Scrollbar Chrome 121+ fix** (`KanbanColumn.tsx`, `Calendar.tsx`, `CalendarIntelPanel.tsx`, `TaskIntelPanel.tsx`): Chrome 121+ treats `scrollbar-width` CSS (including inline `style={{ scrollbarWidth: 'thin' }}`) as overriding all `::webkit-scrollbar` custom styles — the global `globals.css` rules were being silently ignored on those elements. Notes/Notebook/Email pages don't use this inline style, so they rendered correctly. Fixed by removing `scrollbarWidth: 'thin'` from all four components. The global `.dark ::-webkit-scrollbar-*` rules now apply consistently everywhere.
+
+2. **AI status dots sync with Connection Status panel** (`cloudProviderFactory.ts`, `Settings.tsx`, `AiStatusDots.tsx`): The header dots used `ping()` (lightweight API-key validity check) while the Settings "Connection Status" tile used a full `chat()` test. These can diverge: `ping()` passes if the API key is valid for listing models, but `chat()` fails if the specific model ID is wrong or quota is exceeded. Added a `setCachedCloudTestResult` / `getCachedCloudTestResult` cache in `cloudProviderFactory.ts`. Settings writes to it whenever `testCloudModel()` completes (including the auto-test on mount). `AiStatusDots` reads from the cache instead of relying solely on `ping()` — so the three header dots always reflect the same reality as the Connection Status panel.
+
+---
+
+### v3.11.8 — 2026-06-08
+
+**Scrollbar dark mode fix · Atlas skipped/failed classification overhaul**
+
+1. **Scrollbar CSS properly fixed for both themes** (`globals.css`): The v3.11.7 `@apply dark:bg-slate-800` inside `::-webkit-scrollbar-track` did not generate the correct `.dark` descendant selector — the dark-mode rule was silently dropped. Fixed by splitting into explicit separate rules: `::-webkit-scrollbar-track { @apply bg-slate-200; }` and `.dark ::-webkit-scrollbar-track { @apply bg-slate-800; }`. Same pattern for thumb and hover states. Scrollbars now show `slate-200/400` in light and `slate-800/600` in dark — matching consistently across all pages.
+
+2. **ExecutionLayer: skipped actions no longer classified as success** (`executionLayer.ts`): When `toolExecutor` returns `metadata.skipped = true` (duplicate task blocked, similar note exists, etc.), the execution layer was unconditionally setting `success: true`. This caused the reporting layer to log the result as `'success'` instead of `'skipped'`. Fixed: `success` is now set to `false` when `metadata.skipped` is true, so the reporting layer correctly reaches the `'skipped'` branch. Bonus: skipped actions no longer count against the daily action quota — only real writes and genuine failures do.
+
+3. **Atlas Briefing: failures shown as amber "issues", skipped shown with grey minus** (`AtlasBriefingCard.tsx`, `AtlasTodayCard.tsx`): Genuine errors (exception during tool execution) were displayed as red AlertCircle "X failed" — alarming and unhelpful. Changed to amber AlertTriangle "X issue(s)". Skipped/blocked actions now show as grey MinusCircle with "X skipped" label. XCircle removed entirely. The per-entry action strip in AtlasTodayCard uses the same icons consistently.
+
+---
+
+### v3.11.7 — 2026-06-08
+
+**Light mode fixes + Atlas duplicate-prevention overhaul**
+
+1. **AtlasBriefingCard visible in light mode** (`AtlasBriefingCard.tsx`): All hardcoded `text-white/*`, `border-white/*`, `bg-white/*` classes replaced with theme-aware equivalents (`text-foreground`, `text-muted-foreground`, `border-border`, `bg-card`). Content was fully invisible in light mode.
+
+2. **Scrollbar colour fixed in light mode** (`globals.css`): Changed `::-webkit-scrollbar-track` from `bg-secondary` (96% lightness in light mode ≈ white) to `bg-slate-200 dark:bg-slate-800`, and thumb from `bg-muted-foreground/30` to `bg-slate-400 dark:bg-slate-600`. Scrollbars in Tasks Kanban columns, Calendar event list, and all other scroll areas are now clearly visible in both themes.
+
+3. **Atlas: absolute ban on reminder tasks** (`planningLayer.ts`): Both cloud and local system prompts now have an explicit ABSOLUTE RULE block: tasks listed in OVERDUE/STALLED/UPCOMING already exist in the database — Atlas must use `update_task` with the shown `[id:xxx]` instead of `create_task`. The section headers in the user prompt now carry `— NEVER create_task for these` inline so the model cannot miss them. Decision rule #4 rewritten to be unambiguous.
+
+4. **Atlas: fuzzy task duplicate now hard-blocks** (`toolExecutor.ts`): The fuzzy-match guard (substring containment ≥70%) was warn-and-create. Changed to a hard block returning `metadata: { skipped: true, reason: 'similar_exists', existingId }` and a message directing Atlas to use `update_task` with the existing ID. Defense-in-depth against prompt slippage.
+
+5. **Atlas: note title dedup within 7 days** (`toolExecutor.ts`): Added title-similarity check before `note:create`. If a note with a matching title exists in the same project within 7 days, creation is blocked with a redirect to update the existing note. Closes the duplicate-note pattern that the 24h guard alone could not catch across day boundaries.
+
+---
+
+### v3.11.6 — 2026-06-08
+
+**Atlas "Skipped" status, Icelandic planning output, Tasks/Calendar/Notes layout fixes**
+
+1. **Duplicate task blocks now show "Skipped" not "Failed"** (`toolExecutor.ts`, `types.ts`, `reportingLayer.ts`, `useAgentNotifications.ts`, `AtlasActivityStream.tsx`, `AtlasActivity.tsx`): When Atlas runs a multi-action cycle and proposes the same task twice (or a task that already exists), the duplicate-detection guard correctly blocks the second create. This was being logged as a red "Failed" — misleading, since nothing actually errored. Now the duplicate return carries `metadata.skipped`, the action log classifies it as a new `'skipped'` result (grey MinusCircle), the failure toast is suppressed for skips, the Activity stream has a "Skipped" filter chip, and the Activity page has a dedicated Skipped stat card + badge. Genuine failures still show red.
+
+2. **Atlas writes Icelandic for Icelandic projects** (`planningLayer.ts`): The autonomous planning prompts had no language rule, so Atlas always generated task titles/descriptions/notes in English even for Icelandic project data. Fixed: `buildUserPrompt` now samples the project name, description, and task titles, runs `detectLanguage()`, and injects a `LANGUAGE RULE (ABSOLUTE)` directive when Icelandic is detected — the same enforcement used in email import (v3.11.1) and meeting minutes (v3.11.5).
+
+3. **Tasks page — sticky Kanban headers + independent column scroll** (`KanbanColumn.tsx`, `Tasks.tsx`): Scrolling a long column dragged the filter bar, tab switcher, and all four column headers (To Do / In Progress / Review / Done) out of view. Now each column is a bounded flex container (`calc(100vh - 260px)`) with a fixed header and its own `overflow-y-auto` card list. The filter bar (`sticky top-0`) and Kanban/List tabs (`sticky top-10`) stay pinned. Standard Jira/Trello/Linear behavior.
+
+4. **Calendar page — sticky filters, calendar widget, and legend** (`Calendar.tsx`): Scrolling the event list dragged the filters, mini-calendar, and legend out of view. Now the filter bar is `sticky top-0`, the calendar widget + legend `<aside>` is `sticky top-14 self-start`, and the event list `<section>` scrolls independently within `calc(100vh - 180px)`. The right Atlas panel was already sticky.
+
+5. **Notes page — editor uses full page height** (`RichTextEditor.tsx`, `Notes.tsx`): The note editor was capped at `min-h-[400px]` and the space below it sat empty; long pasted text created a cramped inner scroll. Now the editor column is a flex container (`calc(100vh - 220px)`), the title/project rows are `flex-shrink-0`, and the RichTextEditor grows (`flex-1`) to fill all remaining height. The Card/CardContent/textarea/preview all flex to fill. Inner scroll only kicks in for genuinely long content.
+
+6. **Fundargerð — delete button + standalone visibility** (`MeetingMinutesDialog.tsx`, `MeetingIntelligence.tsx`, `CalendarIntelPanel.tsx`): Edit-mode dialog gained an "Eyða / Delete" button with confirm. The Meetings-tab saved list now also shows standalone (unlinked) Fundargerðir with an "Unlinked" badge + one-click "Link" button; editing+saving a standalone note auto-links it to the project. (Carried from in-progress work alongside this build.)
+
+### v3.11.5 — 2026-06-05
+
+**Fundargerð (Meeting Minutes) — full workflow overhaul (5 items)**
+
+1. **Choose-step bug fixed** (`MeetingMinutesDialog.tsx`): When launched from the Calendar panel, the dialog jumped directly to the blank form, bypassing the 3-option "How do you want to start?" screen. Fixed: always opens on the choose screen. The pre-filled title and date from the calendar event are silently loaded into the form state so they are available whichever of the three paths the user picks.
+
+2. **Prefill carries through all 3 input paths** (`MeetingMinutesDialog.tsx`): Previously only the "blank form" path received the calendar event's title and date. Now the "paste → AI" path applies `prefillEvent.date` after extraction (calendar date wins over what the AI extracted), and the "load previous" path also applies the override date and title, so the correct meeting date is always pre-set regardless of how the user starts.
+
+3. **Icelandic/English language auto-detection** (`MeetingMinutesDialog.tsx`): When using "paste → AI", the AI always responded in English even for Icelandic meeting texts. Fixed: `detectLanguage()` now runs on the pasted text before calling the AI. If Icelandic is detected, the IS/EN toggle switches automatically and a `LANGUAGE RULE (ABSOLUTE)` instruction is injected into the extraction prompt — same hard enforcement as the email import. Atlas Analysis (inline meeting intelligence) also receives the language rule based on `data.language`.
+
+4. **"Fundargerð" button in Edit Event dialog** (`EditEventDialog.tsx`, `CalendarIntelPanel.tsx`): Users can now create Fundargerð for any past event by clicking the event → Edit → purple **Fundargerð** button in the footer. Opens `MeetingMinutesDialog` pre-filled from the event, showing the full 3-option choose screen. This is the "go back in time" use case — no longer limited to events from the last 24 hours.
+
+5. **Recent Fundargerðir in Calendar overview** (`CalendarIntelPanel.tsx`): The Atlas Calendar panel's overview mode now shows the last 5 saved Fundargerðir across all projects. Each row shows meeting title, date, and project. Clicking any opens it in `MeetingMinutesDialog` edit mode directly from the calendar without navigating to Project Detail. Also: `emitDataChanged` is now fired on every Fundargerð save so the calendar refreshes immediately.
+
+### v3.11.4 — 2026-06-05
+
+**Notes dismiss, Settings model name fix, Settings performance box fix**
+
+1. **Notes — Dismiss / Restore** (`NotesBoardView.tsx`, `NotesList.tsx`, `Notes.tsx`): Atlas reminder notes were accumulating with no way to signal "I've acted on this." Added a hover-reveal **Done** button (✓✓ green pill) on every note card in both board and list views. One click sets `metadata.dismissed = true` and hides the note from the active view. A "N dismissed · Show/Hide" link appears in the filter bar when dismissed notes exist. Clicking it reveals all dismissed notes with a **Restore** (↺) button on each. Persisted to SQLite via `note:update` — survives restarts. Works in both board and list views.
+
+2. **Settings — AI Models wrong model name** (`Settings.tsx`): The Main Model description text hardcoded `qwen3.5:9b` — a stale reference to the old 9B model replaced over a year ago. Changed to a template literal using `MODELS.foreground` so the displayed name always matches the actual configured model (`qwen3:4b-instruct-2507-q4_K_M`).
+
+3. **Settings — AI Performance box was always empty in cloud mode** (`Settings.tsx`): The small "AI Performance" card called `ai:telemetryStats` which reads the `ai_telemetry` table — only written by local/Ollama code paths, never by cloud requests. In cloud mode the table is always empty. Fixed by switching to `ai:performanceAnalytics` (same source as the dedicated Performance tab), which covers all providers. Now correctly shows Requests / Avg response / Errors for the last 7 days regardless of AI mode.
+
+### v3.11.3 — 2026-06-05
+
+**Atlas autonomous agent — reliability + noise fixes (4 items)**
+
+1. **Failure toasts fire on all pages** (`Layout.tsx`, `AutonomousAgentPanel.tsx`): `useAgentNotifications` was mounted only inside `AutonomousAgentPanel`, which lives exclusively on the Dashboard. If Atlas fired a failure while the user was on any other page, the hook was unmounted and the toast was silently swallowed. Moved the hook to `Layout.tsx` (always in the DOM) and removed the duplicate call from `AutonomousAgentPanel`. No retry logic — Atlas will naturally retry on the next scheduled cycle, but the user now always gets a toast regardless of which page they are on.
+
+2. **Atlas 2024 date bug fixed in planning** (`planningLayer.ts`): The autonomous planning prompt had no "today's date" anchor. When Atlas generated `dueDate` or `startDate` values from relative references (e.g. "next week", "June"), it guessed the year incorrectly — producing dates like `2024-06-17` in June 2026. Fixed by injecting `TODAY: YYYY-MM-DD` at the top of every `buildUserPrompt` call, the same fix applied to the email import prompt in v3.11.1.
+
+3. **Atlas notes now link to the correct project** (`toolExecutor.ts`): `create_note`, `create_task`, and `create_event` all had a projectId fallback of "most recently updated project". When Atlas is working on project B, the execution context carries `lastCreatedProjectId = B`, but this was ignored — items fell back to whichever project was last touched. With one project this is invisible; with multiple projects items land in the wrong project. Fixed: `context.lastCreatedProjectId` is now the first fallback (before recency sort) in all three handlers.
+
+4. **Atlas note duplication hard-blocked** (`planningLayer.ts`, `reportingLayer.ts`): Atlas was creating identical or near-identical notes every 30–60 minutes. Three compounding causes: (a) `MAX_CACHE_ENTRIES = 50` meant the dedup history evicted recent notes after 50 total actions; (b) the spam guard was advisory text only — the AI could ignore it with a slightly different title; (c) the threshold was `>= 2 notes in 3 days`, allowing the first two duplicates through before any warning. Fixes: cache raised to 200 entries; advisory tightened to `>= 1 note in 24h` (hard language) + `>= 3 in 7 days` (softer); and a **hard post-parse block** added in `generatePlan` — if the AI outputs a `create_note` plan but one was already created in the last 24h, the plan is suppressed entirely before reaching the executor. Individual `create_note` steps are also stripped from multi-step plans under the same condition.
+
+### v3.11.2 — 2026-06-05
+
+**Atlas failure notification + planning date fix**
+
+1. **Atlas failure toasts** — `useAgentNotifications` moved to `Layout.tsx` (always mounted). Previously only on Dashboard.
+2. **Atlas 2024 date bug** — today's date injected into `buildUserPrompt`.
+*(Note: these were partially in v3.11.2 and completed/extended in v3.11.3)*
+
+### v3.11.1 — 2026-06-05
+
+**Email Intelligence overhaul + RFI save deadlock fix**
+
+1. **RFI update freeze fixed** (`commands.rs`): `rfi_update` held the database mutex (`guard`) and then called `rfi_get` to return the updated record — `rfi_get` tried to acquire the same mutex, causing a permanent deadlock. Fixed by adding `drop(guard)` before the final `rfi_get` call. Same pattern as the `co_update` fix in v2.9.3.
+
+2. **Email import — manual date picker** (`EmailImportDialog.tsx`): Added `DatePicker` field to the import dialog. User can pick the email date manually when Outlook doesn't allow copying it. Manual date overrides whatever the AI extracts from the text; shown with "(manual)" tag in the analysis preview.
+
+3. **Email import — multi-screenshot zone** (`EmailImportDialog.tsx`): New image attachment area below the text paste area. Supports Ctrl+V anywhere in the dialog, drag & drop, and file picker. Screenshots are numbered in order with remove buttons. On Analyze: cloud mode (Gemini/OpenRouter) sends images natively alongside the prompt (multimodal); Ollama Cloud and OpenAI-compatible fall back to local qwen3-vl describing each screenshot in order ("Describing screenshot 1 of 3…"). Descriptions are injected as `[SCREENSHOT N]:` blocks into the analysis prompt and appended to the saved note content. Covers all 9 `aiProvider × cloudProvider` combinations.
+
+4. **Email import — today's date injected into prompt** (`EmailImportDialog.tsx`): AI now receives `TODAY'S DATE: YYYY-MM-DD` in the analysis prompt. Fixes wrong-year extraction: emails that reference weeks/months without an explicit year (e.g. Icelandic "næstu viku (8.-12. júní)") were being resolved to 2024 dates. With today's date as anchor, relative references resolve to the correct year.
+
+5. **Email action buttons show specific titles** (`EmailCard.tsx`): Suggested action buttons previously showed the generic label ("Create Task") for every action of the same type, making it impossible to tell them apart. Buttons now render a two-line layout: small muted type label + specific title (task title / RFI subject / risk title) in bold, truncated. Icon + `title` tooltip with full reason still present.
+
+6. **Past-date guard on task/event creation** (`EmailCard.tsx`): AI-suggested `dueDate` (tasks) and `startDate` (events) values that are already in the past are silently dropped — the item is created without a due date rather than immediately overdue. Applies to old emails whose suggested actions were stored with dates from the original import year.
+
+### v3.11.0 — 2026-06-04
+
+**Photo Documentation intelligence — analyze, act, observe, report (all 5 items)**
+
+1. **Mode-aware photo analysis** (`photoDocumentationService.ts`): `analyzePhoto` no longer hard-fails when Ollama is down. New `runVisionAnalysis()` uses cloud-native vision (Gemini/OpenRouter) in cloud mode — far better for safety scenes, defects, documents, receipts — and falls back to local qwen3-vl for local mode, OpenAI-compatible, Ollama Cloud, or any cloud failure. **Fixes the bug where a cloud-only user without Ollama couldn't analyze photos at all.** Same robust pattern as chat image input.
+
+2. **Photo → register chaining** (`registerChainService.ts` + `PhotoDocumentation.tsx`): `getPhotoChainSuggestions()` turns findings into action via the `ChainSuggestionBanner` in the photo detail view: high/critical **safety concern → Risk** (category safety), major/moderate **quality issue → Task** (tagged Quality/Site), **receipt → Cost Estimate** (new `create_cost_estimate` chain action + `parseAmount()` currency parser). Documentation is no longer a passive album.
+
+3. **Atlas observes site photos** (`observationLayer.ts` + `types.ts` + `planningLayer.ts`): new `photoSummary` (flaggedCount, criticalSafetyCount). Urgency now includes critical-safety photos ×5 (safety-first) + flagged ×2. Planning prompt surfaces a SITE PHOTOS section nudging create_risk/send_telegram when safety concerns are unaddressed. `listPhotos` is localStorage-backed, called via dynamic import.
+
+4. **Receipt → finance** (via #2 cost-estimate chain) and **Document-mode cloud OCR** (via #1 mode-aware analysis — document mode uses cloud vision in cloud mode for better OCR). This is the better, on-demand answer to "OCR ingest → cloud" — no bulk-pipeline API cost.
+
+5. **Timeline view + Site-visit report PDF** (`PhotoDocumentation.tsx`): Grid/Timeline toggle (timeline groups photos by date with safety flags); "Report" button generates a print-ready site-visit PDF (thumbnails + category/status + progress %, safety/quality flags, extracted text, receipt totals) via `printHtmlReport` with the `@page{margin:0}`+`body{margin:16mm}` pattern and `break-inside:avoid` cards.
+
+**Recommendation noted:** blanket OCR-ingest→cloud was deliberately NOT done — local LightOnOCR is right for free/fast/private bulk ingestion; cloud OCR quality is delivered on-demand through the Photos document/receipt modes instead.
+
+### v3.10.0 — 2026-06-04
+
+**Chat image input — paste/attach images for the assistant to analyze (all providers + modes)**
+- `visionInput.ts` (NEW) — `describeImagesForChat()` mode-aware image→text pre-pass. Converts pasted/attached images to a rich text description, then feeds that into the EXISTING text pipeline — so the agent routing, tool/action-block parsing, and project context are all untouched and work for every provider.
+  - **Vision model selection:** Cloud mode + Gemini/OpenRouter → cloud-native vision (best quality). Local mode, hybrid-without-image-capable-cloud, **OpenAI-compatible**, **Ollama Cloud** → local qwen3-vl (those two cloud adapters can't take images). Cloud-vision failure → automatic local fallback. Verified across all 4 cloud providers + local + hybrid.
+- `ChatInterface.tsx` — paste handler (`onPaste`), attach button (📎 + hidden file input), pending-image thumbnail strip with remove buttons (max 4). `handleSend` runs the pre-pass ("Analyzing image…"), augments model input with the description, proceeds normally. Enter-to-send and image-only sends supported.
+- **Ephemeral by design:** raw image bytes are NEVER persisted to SQLite — held in component state, analyzed, discarded on send. Saved user message keeps just the text + a "📎 N images attached" marker. The description enters session context (enables follow-ups) but no image storage/noise.
+- Why a pre-pass instead of native multimodal everywhere: 2 of 4 cloud providers (OpenAI-compatible, Ollama Cloud) ignore images, and native multimodal in the streaming + tool-calling path is fragile per-provider. The pre-pass is uniform, robust, and keeps the agent pipeline unchanged.
+
+### v3.9.9 — 2026-06-04
+
+**Local Mode operating guide + inline hint**
+- `docs/LOCAL_MODE_GUIDE.md` (NEW) — verified operating guide for local mode (constraints, serialization, working methods), with corrected facts (CatchUp extracts up to 10 prioritized items not "top 3 tasks"; both modes use action blocks not native function-calling; vision is partly cloud-aware).
+- `ChatInterface.tsx` — dismissible local-mode hint banner shown when `aiProvider === 'ollama'`.
+
+### v3.9.8 — 2026-06-04
+
+**Local-mode CPU optimization for the always-resident llama.cpp model**
+- `llama_server_manager.rs` — **`--threads` was hardcoded to `8`** at BOTH launch sites (initial start + auto-restart). This oversubscribed 4/6-core CPUs (context-switching overhead → slower) and underutilized 12/16-core CPUs. llama.cpp is fastest at PHYSICAL core count. Added `optimal_thread_count()` using `num_cpus::get_physical()` (clamped [4,32], overridable via `GNN_LLAMA_THREADS`). Applied to both launch blocks.
+- Added **`--mlock`** to both launch blocks — pins the always-resident text model (keep_alive=∞) in RAM so the OS cannot page it to disk when Ollama loads the vision model under memory pressure. Best-effort on Windows (non-fatal if the lock quota is denied — just logs a warning).
+- `Cargo.toml` — added `num_cpus = "1.16"`.
+- **Verified sound (no change needed):** text (chat/tools/messages/completion) and vision both serialize through one shared `RequestQueue`, so the two heavy models never compute concurrently on the CPU; only the tiny/fast nomic embeddings bypass it. `num_ctx=16384` and `keep_alive=-1` remain appropriate for the 32GB local-fallback role.
+
+### v3.9.7 — 2026-06-04
+
+**Connection Status — Cloud AI tile auto-tests on launch**
+- `Settings.tsx` — the "Cloud AI" tile in Connection Status depended on `modelTestResult`, which was only set when the user manually clicked "Test Model" down in the AI Provider section. On launch it stayed grey/neutral even though the header status dots were green and the cloud model was actually reachable. Fixed: added `autoTestCloudIfConfigured()` chained after `loadSettings()` on mount — when a cloud provider is configured (`getCloudService().isConfigured()`), it runs the same one-shot "Say OK" test automatically, so the tile shows "Responding" green on load. Only runs when cloud is configured (no spurious red in pure-local mode); uses ~10 tokens once per Settings mount.
+
+### v3.9.6 — 2026-06-04
+
+**Inference architecture correctness + Atlas reactive-cycle fix**
+
+1. **Split-brain text inference fixed (real bug).** Streaming chat correctly used llama-server :8080 (AI_BACKEND=llamacpp), but ALL non-streaming text (`executeChatRequest`, `executeChatMessages`, `executeToolRequest` — used by autonomous agent, CatchUp, doc analysis, meeting intelligence, living brief, planning layer) hit Ollama :11434 directly. This required qwen3:4b loaded in BOTH servers in local mode. Fixed: new Rust command `ai_text_chat_blocking` routes non-streaming text through the same `BackendRouter` (→ llama-server), with an Ollama fallback for resilience. New `backendAwareTextChat` helper in ollamaService unifies all three methods. Vision (`chatWithImages`) and embeddings (`generate_embeddings`) correctly remain on Ollama. Verified consistent with streaming path (both send temp + max_tokens only; `ai_stream_chat`'s top_p/top_k/stop params are underscore-ignored).
+
+2. **Misleading provider label fixed.** "Ollama — Local & Private" → "Local — Private (llama.cpp + Ollama)" with an accurate description (text=llama.cpp, vision/embeddings=Ollama). Settings health panel already correctly checked llama-server :8080 ("Local AI") and Ollama :11434 ("Embeddings") separately.
+
+3. **CLAUDE.md port architecture corrected.** Documented llama-server on port **8080** (was wrongly listed as 11434, which is Ollama's port). Added explicit backend-split note.
+
+4. **Atlas reactive cycle was blind to PM registers (real bug).** `AutonomousAgent.subscribeToDataChanges` only reacted to `task/project/event/note` changes — it ignored `rfi/risk/change_order/submittal/transmittal/email_intel`. For an engineering PM agent, these are the highest-urgency signals (a logged critical risk or overdue RFI drives urgency scoring most). Atlas would not re-observe until its next scheduled cycle (up to 3h later). Fixed: reactive listener now triggers on all PM register types + 'all'. Still debounced + rate-limited (no token storms).
+
+5. **RiskRegister emit precision.** Create/update/delete now emit `type: 'risk'` with `projectId` (was `type: 'all'` with no project), so the reactive cycle targets only the affected project instead of re-observing all projects. Bulk delete correctly stays `'all'` (can span projects).
+
+**Audit results (read actual code, not grep):** Cloud provider factory routing ✓, autonomous observe→plan→execute→report→reschedule ✓, api_server ZeroClaw endpoints (insert + emit_data_changed) ✓, native tool calling in streaming ✓, embeddings on Ollama ✓, handler registration complete ✓, scaffold apply creates risk/rfi/submittal ✓. The agent-flagged "PM create commands missing emit_data_changed" was confirmed a NON-bug (commands are only called from the frontend, which emits the browser event itself; adding Rust emits would double-fire).
+
+### v3.9.5 — 2026-06-03
+
+**Deep read audit — 5 real issues found and fixed**
+
+1. **`project_health_history_record` / `project_health_history_get` broken** — Rust commands had multiple individual typed parameters (`health_score: i64`, `urgency_score: i64` etc.). tauriAdapter only maps `projectId→project_id`, not the others. Every health observation silently failed. Fixed: rewrote both commands to accept `data: serde_json::Value` (consistent with all other commands in this app). Added channelMap entries. Frontend camelCase keys now match Rust `data.get("healthScore")` etc.
+
+2. **Creative Studio tools (8 tools) returned "not implemented" error** — `generate_mind_map`, `generate_executive_summary`, `generate_research_report`, `generate_data_chart`, `generate_slide_deck`, `generate_infographic`, `generate_data_table`, `generate_template` were in `isValidToolName()` but had no case handlers. Added handler that routes to `show_result` store when content is provided, otherwise returns informational message.
+
+3. **DATA_CHANGED_EVENT handlers had no type filtering** — `RfiLog.tsx`, `RiskRegister.tsx`, `ChangeOrderRegister.tsx` reloaded on ANY data change event (task created, note saved, etc.). Fixed: all three now filter on their own type (`'rfi'`, `'risk'`, `'change_order'`) or `'all'`. Added `DataChangedDetail` import to all three.
+
+4. **`DataChangedDetail` missing from imports** — RfiLog.tsx and RiskRegister.tsx were using the typed event detail but not importing `DataChangedDetail`. Fixed.
+
+5. **channelMap missing health history commands** — Without explicit entries, the commands would auto-transform but the `_create` heuristic could cause double-wrapping. Added explicit `project_health_history_record` and `project_health_history_get` to channelMap.
+
+### v3.9.4 — 2026-06-03
+
+**Genuine deep audit — critical issues found and fixed**
+
+1. **Submittal Register UI did not exist** — APP_STATUS.md claimed ✅ but there was NO page, NO route, NO navigation entry, NO project tab. Built from scratch: `SubmittalRegister.tsx` (full CRUD, status tracking, CSV export, print, overdue highlight), added `/submittals` route in `App.tsx`, `Submittals` nav item in `Layout.tsx`, `Submittals` tab in `ProjectDetail.tsx`.
+
+2. **`list_rfis` name mismatch** — cloud directive said `list_rfis` but toolExecutor case was `list_rfi`. Added `case 'list_rfis':` as alias so both names work. Also added status filter.
+
+3. **`list_risks` / `list_submittals` / `list_transmittals` missing from toolExecutor** — AI could not list these registers at all. Added all three case handlers with project filter support.
+
+4. **`AUTONOMOUS_TOOL_WHITELIST` incomplete** — Atlas could not use update_risk, update_submittal, update_change_order, update_transmittal, update_rfi, or any list_* PM tools. Added all missing entries.
+
+5. **ROUTE_REGISTRY missing all PM register tools** — create_risk, update_risk, list_risks, create_change_order, update_change_order, list_change_orders, create_submittal, update_submittal, list_submittals, list_transmittals. Added all entries (affects NLP routing path + local mode routing).
+
+6. **MeetingMinutesDialog `emitDataChanged` dynamic import** — converted to static import, removed empty `id: ''`.
+
+7. **cloud_extensions.md / local_extensions.md** — added `list_transmittals` tool documentation.
+
+### v3.9.3 — 2026-06-03
+
+**Full system audit — 7 bugs found and fixed + 3 rough edges resolved**
+
+**Rough edges fixed:**
+- `MeetingMinutesDialog.tsx` — on save, auto-creates tasks for all agenda items with `actionBy` set. Toast shows "Fundargerð vistuð · 3 tasks created". Fires `DATA_CHANGED_EVENT` to refresh Tasks page.
+- `RelatedItemsSection.tsx` — removed Tier 3 word-match fallback entirely. Only shows tasks with exact RFI number match or UUID prefix. Eliminates false positives.
+- `HealthTrendSparkline.tsx` — no longer returns null before first data point. Shows score + `—` icon with tooltip explaining trend is building.
+
+**System audit bugs fixed:**
+
+1. **DataChangedDetail type union** (`toolExecutor.ts`): Added `'risk' | 'submittal' | 'transmittal' | 'email_intel'` to the type — were previously emitted as `type as any`, bypassing type safety. All emit calls now fully typed.
+
+2. **Sandbox mode missing `send_` prefix** (`agentController.ts`): `send_telegram_message` and other `send_*` tools could bypass sandbox mode. Now caught by `toolNameLower.startsWith('send_')` check.
+
+3. **Missing tool handlers** (`toolExecutor.ts`): Added `update_risk`, `delete_risk`, `update_submittal`, `delete_submittal`, `delete_change_order` — all previously missing from the toolExecutor switch. Atlas and the chat agent can now fully manage these registers.
+
+4. **Scaffold review modal** (`ScaffoldReviewModal.tsx`): risk/rfi/submittal items extracted by scaffold were silently dropped (only task/event handled in phase routing). Now routed to `phase.tasks` array for display and review.
+
+5. **RFI chain action null safety** (`registerChainService.ts`): `prefill.subject` fallback added — undefined subject produced `RFI "undefined"` message and potentially empty subject in DB.
+
+6. **Email Register missing export** (`EmailRegister.tsx`): Added CSV export button with 8 columns (subject, sender, urgency, status, summary, project, date). `downloadCSV` + `Download` icon wired.
+
+7. **Cloud+local AI directives** (`cloud_extensions.md`, `local_extensions.md`): Added `delete_risk`, `delete_submittal`, `delete_change_order` to tool lists in both directive files so AI knows these operations are available.
+
+### v3.9.2 — 2026-06-03
+
+**All 5 production-readiness fixes — fully end-to-end**
+
+**Fix 1 — Chain IPC signatures verified correct:**
+All `registerChainService.ts` IPC calls confirmed against Rust signatures: `risk:create` uses `{ data: {...} }` wrapper ✅, `rfi:create` uses flat args ✅, `task:create` uses flat args ✅, `co:create` uses camelCase struct fields matching serde renames ✅, `note:create` accepts `plainText` and `content` ✅, `status: 'draft'` for RFIs is valid in Rust (used by toolExecutor too) ✅.
+
+**Fix 2 — `aiTrustLevel` now gates autonomous loop (not only chat agent):**
+`executionLayer.ts`: `aiTrustLevel=sandbox` blocks ALL write operations in the autonomous agent loop (previously it only blocked the chat agent in agentController.ts). `aiTrustLevel=autonomous` now also bypasses approval gates in the loop (equivalent to per-project autopilot=true). The three-way trust level now consistently applies across both the interactive chat path AND the autonomous agent path.
+
+**Fix 3 — Chain suggestion dedup:**
+`ChainSuggestionBanner.tsx`: added `checkAlreadyFulfilled()` async check on mount. Hides suggestions where the item already exists: CO banner disappears if a CO with `linkedRfiId` matching this RFI already exists; Risk banner disappears if a risk with matching title prefix exists; Task banner disappears if a task with matching title prefix exists.
+
+**Fix 4 — Cross-page task matching (stricter):**
+`RelatedItemsSection.tsx` RFI tasks section: 3-tier match — Tier 1: exact RFI number match (e.g. "RFI-007"); Tier 2: UUID prefix match; Tier 3: must have "rfi" keyword AND 2+ subject words (was: any 1 word match). Risk tasks section: must match exact "Mitigate: [title]" prefix OR task tagged "Risk" with 2+ title words.
+
+**Fix 5 — Tilkynning JSON leak in CO dialog:**
+`ChangeOrderRegister.tsx` `CoDetailDialog`: notes field now checks `isTilkynning(co.notes)` before rendering. Tilkynning COs show "Tilkynning um breytingu — open via Edit to view full form" instead of the raw JSON blob.
+
+### v3.9.1 — 2026-06-03
+
+**All 4 inter-register intelligence items — fully complete end-to-end**
+
+**Item 1 complete — Chain banner wired into all 4 registers:**
+- `ChangeOrderRegister.tsx` (`CoDetailDialog`) — chain banner shows "Log to Budget" when CO approved
+- `EmailCard.tsx` — chain banner shows "Raise as RFI" on urgent/action_required emails (inline, always visible)
+- `RfiLog.tsx` + `RiskRegister.tsx` — already wired (v3.9.0)
+- `planningLayer.ts` — `buildChainHintsForAtlas` now injected into every Atlas planning prompt; Atlas can now autonomously suggest create_risk for overdue RFIs, create_task for critical risks
+
+**Item 2 complete — CatchUp register awareness in both cloud and local:**
+- `cloud_extensions.md` — register routing table (v3.9.0)
+- `local_extensions.md` — same routing rules added for local 4B model
+
+**Item 3 complete — Health trend tracking (schema v16 + Rust + frontend):**
+- `database.rs` — schema v16: `project_health_history` table with `UNIQUE(project_id, recorded_date)` index
+- `commands.rs` — `project_health_history_record` (INSERT OR REPLACE by date) + `project_health_history_get` (last N days)
+- `main.rs` — both commands registered in `generate_handler![]`
+- `observationLayer.ts` — records snapshot after every observation cycle (fire-and-forget)
+- `HealthTrendSparkline.tsx` — SVG sparkline with trend direction icon (↑↓→) and color-coded score
+- `ProjectHealthCard.tsx` — sparkline rendered next to each project's health bar on dashboard
+
+**Item 4 complete — Cross-page context in all 3 dialogs:**
+- `RelatedItemsSection.tsx` — new component with 3 modes: rfi-tasks, co-source-rfi, risk-tasks
+- `RfiDetailDialog` — shows tasks that reference this RFI (by subject word match)
+- `CoDetailDialog` — shows the source RFI card (full status, response, cost impact flag) when `linkedRfiId` is set
+- `RiskDetailDialog` — shows mitigation tasks linked to this risk by title match
+
+### v3.9.0 — 2026-06-03
+
+**Register Chain Intelligence — inter-register automation**
+- `registerChainService.ts` — new service that evaluates logical chains between registers and returns actionable suggestions:
+  - RFI answered + cost impact → suggest Create Change Order (immediate urgency)
+  - RFI overdue >14 days → suggest Create Risk (suggested urgency)
+  - Risk critical (≥15) → suggest Create Mitigation Task (immediate)
+  - Risk high (≥9) without mitigation → suggest Define Mitigation (suggested)
+  - Change Order approved → suggest Log to Budget note (suggested)
+  - Email urgent/action_required → suggest Raise as RFI (suggested)
+- `ChainSuggestionBanner.tsx` — UI component (renders in detail dialogs) with urgent/suggested/optional coloring, execute button, dismiss button. Framer Motion stagger. Emits DATA_CHANGED_EVENT on success.
+- `RfiLog.tsx` — integrated `ChainSuggestionBanner` into `RfiDetailDialog`.
+- `RiskRegister.tsx` — integrated `ChainSuggestionBanner` into `RiskDetailDialog`.
+- `cloud_extensions.md` — added register awareness hints to CatchUp prompt: RFI (unclear specs, TBD), Risk (threats, constraints), Transmittal (doc packages), Submittal (shop drawings, samples), Change Order (scope changes), Task (actionable work).
+
+### v3.8.2 — 2026-06-02
+
+**Scaffold — full app register awareness**
+- `scaffoldService.ts` — rebuilt prompt: now instructs AI to populate RFI Register, Risk Register, Submittal Register, Tasks, Events, and Notes (3 structured notes). Recognises Icelandic construction triggers ("áhætta", "teikningar", "TBD" etc). Outputs JSON array instead of fenced blocks. Parser updated to handle both formats for backward compatibility. Execution loop now creates risks (`create_risk`), RFIs (`create_rfi`), submittals (`create_submittal`) in addition to tasks/events/notes.
+- `multiDocSynthesisService.ts` — same register awareness in per-doc and cross-doc synthesis prompts. `ScaffoldItemExtended` type extended with risk/rfi/submittal. `itemFromParsed()` handles all 6 item types. Cross-doc synthesis prompt updated.
+- `scaffoldSessionService.ts` — `applyScaffoldItems()` now creates risks, RFIs, submittals via `toolExecutor.execute()`.
+- `ScaffoldItemRow.tsx` — `getTypeIcon()` extended to handle risk (⚠️), rfi (❓), submittal (📋) types.
+
+**Calendar — Atlas intelligence layer**
+- `Calendar.tsx` — three-column layout (calendar widget + event list + intel panel), Today strip above calendar, meeting minutes dot modifier on calendar dates, loads tasks + filtered meeting_minutes notes. `DATA_CHANGED_EVENT` now refreshes tasks and notes as well as events.
+- `TodayStrip.tsx` — horizontal scrollable meeting cards with project health dots (green/amber/red based on overdue task count). NOW pulse on active meetings. Fixed: `today` computed fresh each render (was stale memo).
+- `CalendarIntelPanel.tsx` — Overview mode (meeting stats, upcoming 7 days with health, Atlas tip) + Detail mode (pre-meeting brief with overdue tasks + open RFIs + last Fundargerð action items, post-meeting Fundargerð prompt, "Create Fundargerð" button pre-filled from event).
+- `MeetingMinutesDialog.tsx` — added `prefillEvent` prop; when launched from Calendar, jumps directly to blank form with title and date pre-filled.
+- **Bug fixed**: `CalendarIntelPanel` `unresolvedItems` filter was inverted — now correctly shows carried-forward items and items with action owners.
+
+**Notes — Board view + Filters**
+- `NotesBoardView.tsx` — masonry card layout with Atlas relevance scoring (recency + atlas_memory boost + project-linked boost). "Suggested by Atlas" (top 12) / "All notes" modes. Staggered Framer Motion animations.
+- `Notes.tsx` — project filter + date filter + active filter summary strip. Board/List toggle (persisted to localStorage).
+
+**Tasks — Atlas Intelligence Panel**
+- `TaskIntelPanel.tsx` — right panel with Overview mode (stats, Focus Now, recent activity) and Detail mode (status cycle, related RFIs/risks/notes, Atlas commentary). Fully wired to `allTasks` state which refreshes on `DATA_CHANGED_EVENT`.
+- `Tasks.tsx` — two-column layout, single-click to panel, status changes via panel fire `emitDataChanged`.
+
+**Atlas efficiency verified**
+- Zero-urgency skip prevents AI calls when projects are healthy ✅
+- Agent history dedup (14 days) prevents repeat actions ✅  
+- Note-spam guard (5 specific alternatives) ✅
+- `note:list` in observationLayer uses `{ projectId }` filter ✅
+- `loadRelevantMemories` only called in chat mode, not autonomous loop ✅
+
+### v3.7.8 — 2026-06-02
+
+**Print fix — totals repeating on every page**
+- `ChangeNotificationPrint.ts` — moved Alls án VSK / VSK / Alls m/VSK totals out of `<tfoot>` into a standalone `no-break` div after the table. Chromium/WebView2 repeats `<tfoot>` on every printed page when a table spans multiple pages — identical behaviour to `<thead>`. Root cause: standard HTML table footer repeat semantics.
+- `FinanceTracker.tsx` (print HTML) — same fix on all 3 tables: Verkhlutar (discipline EVM totals), Samningsáætlun (monthly plan totals), Skráðir tímar (monthly actuals totals). Replaced `<tfoot>` rows with `<tbody>` rows styled with `break-before:avoid` and bold/background CSS.
+- `handoverService.ts` — same fix on the discipline summary (Samtals) row in the Tímayfirlit section of the handover document.
+- `api_server.rs` — suppressed unused `meta` variable warning (prefix `_meta`).
+
+**ZeroClaw / API integration — verified fully wired (no code changes needed)**
+- Unicode bug fix (`from_utf8_lossy`) confirmed present in `handle_notebook_chat_completions`
+- `POST /v1/tasks`, `POST /v1/notes`, `POST /v1/transmittals`, `POST /v1/email-register` — all public routes confirmed registered and correct
+- Transmittal metadata matches `noteToTransmittal()` exactly; email metadata matches `noteToEmailIntel()` exactly
+- `emit_data_changed()` Tauri event bridge added to `App.tsx` — zeroclaw-created records now trigger immediate UI refresh in TransmittalRegister and EmailRegister
+
+### v3.7.6 — 2026-06-01
+
+**Bug Fixes**
+- `ProjectDetail.tsx` — Autonomous/Supervised toggle now saves correctly. Was passing entire project object to `project:update` instead of `{ id, data: { metadata } }` — same IPC arg structure bug as the upsert fix in v3.7.4
+
+### v3.7.5 — 2026-06-01
+
+**UX — Atlas mode clarity**
+- `ProjectDetail.tsx` — Per-project toggle renamed from "Autopilot" → **"Supervised" / "Autonomous"** with clear tooltip and toast messages explaining the distinction from the global Atlas toggle
+
+### v3.7.4 — 2026-06-01
+
+**Bug Fixes — Samningsáætlun grid save**
+- `FinanceTracker.tsx` — Fixed `discipline:monthly_plan_upsert` and both `discipline:monthly_actuals_upsert` calls — were passing flat args `{ projectId, disciplineId, … }` but Rust expects `{ data: { … } }` wrapper (same pattern as `_create` commands). Result: "Save failed" toast on every cell edit
+- Fixed double-call on Enter key: Enter now blurs the input (triggering onBlur save once), rather than calling save directly and then triggering blur save again
+- Escape key cancels without saving via `cancelCellRef`
+
+**Tilkynning fixes**
+- Label corrected: "Sent á grunvelli" → "Sent á grundvelli"
+- Default value changed: "ÍST 35:2018" → "Skilmála samnings" (matches real Verkís usage)
+
+### v3.7.3 — 2026-06-01
+
+**Atlas loop intervals (user-tuned)**
+- `AutonomousAgent.ts` — Final intervals: urgency=0 → 3h, <5 → 2h, <10 → 1.5h, <15 → 1h, ≥15 → 35min
+- Reduces token consumption ~15-20× vs the original 15s–5min range
+
+### v3.7.0–3.7.2 — 2026-06-01
+
+**Audit fixes — quality & reliability sprint**
+- `observationLayer.ts` — Urgency scoring rebalanced: critical risks ×5 (was ×3), RFI overdue ×4 (was ×2), finance overrun graduated (15%→+2, 25%→+4, >40%→+6), transmittals removed from urgency scoring (informational only), overdue submittals ×2
+- `App.tsx` — Suspense `fallback={null}` → `<PageLoader />` spinner on all 9 lazy routes — no more blank screen on first navigation
+- `toolExecutor.ts` — Confirmation messages cleaned up: removed machine IDs, made finance/task/note/project messages conversational
+- `atlasMemory.ts` — DECISION_KEYWORDS expanded from 12 → 25 entries covering pragmatic agent language (scheduled, submitted, requested, notified, deadline, etc.)
+- `planningLayer.ts` — Note-spam guard now lists 5 specific alternatives instead of just blocking; budget overrun >15% triggers advisory Telegram, >25% mandatory Telegram
+- `agentController.ts` — TTF token estimate fixed: removed double-counted system prompt, replaced with clean 1.25× safety factor
+- `ChangeNotificationDialog.tsx` — Edit mode shows locked project name badge at top of form
+- `MeetingMinutesDialog.tsx` — Corrupt prev-meeting metadata shows error toast instead of silent "no previous meeting found"; `parseInt` guarded against NaN
+- `FinanceTracker.tsx` — Samningsáætlun hint bar "Tvísmelltu á reit til að breyta" + `title` tooltip on cells
+
+---
+
+### v3.6.0 — 2026-05-29
+
+**Meeting Minutes (Fundargerð) — Verkís FS-013-05**
+- `meetingMinutesTypes.ts` — types, label dictionaries IS/EN, helpers, `parseMeetingMinutes()`, `isMeetingMinutes()`, `coerceMeeting()`
+- `MeetingMinutesPrint.ts` — A4 HTML renderer matching FS-013-05 exactly
+- `MeetingMinutesDialog.tsx` — 3-step input flow (paste→AI extract / load-previous / blank). IS/EN toggle. Full form with dynamic attendees + items. Atlas Analysis inline. Edit mode. Print + Save
+- `MeetingIntelligence.tsx` — "Fundargerð" button, saved meetings list, delete confirm
+- Storage: `notes.metadata.type = 'meeting_minutes'` — zero schema changes
+
+**Tilkynning IS/EN Language Toggle**
+- `TILKYNNING_LABELS` dictionary (IS/EN, 90+ labels), Globe toggle in dialog header, print output fully language-switchable
+
+**Tilkynning Kostnaðarlína (direct cost line type)**
+- `CostLine.lineType: 'hours' | 'cost'`; two add-line buttons; `lineAmount()` helper
+
+### v3.4.0 / v3.5.0 — 2026-05-28
+
+**Tímayfirlit — Hours & Progress Tracker (replaces Finance Tracker)**
+- 3-tab UI: Verkhlutar (EVM per discipline), Samningsáætlun (monthly plan grid), Framvinda (charts)
+- BC Import via AI paste, LogActualsDialog, CSV export, A4 print
+- Schema v14: `project_disciplines`, `discipline_monthly_plan`, `discipline_monthly_actuals`
+- 10 new Rust commands, all registered in `generate_handler![]`
+
+**Project Number field**
+- `project_nr TEXT` in `projects` table (schema v15); auto-populates in Tilkynning + Meeting Minutes
+
+---
+
+### v3.0.0–v3.3.0 — 2026-05-19 to 2026-05-27
+
+- v3.3.0: Tilkynning um breytingu (Verkís A4 form), Project Start/End Dates
+- v3.2.0: Architecture audit + full system hardening
+- v3.1.0: Email Intelligence Register, Recurring Events
+- v3.0.0: Atlas superpowers (TokenJuice, Memory Vault, dynamic loop, Hermes→Atlas rename, schema v13)
+
+---
+
+### v2.x.x — 2026-05-12 to 2026-05-18
+
+- v2.9.x: Multi-select bulk delete; Rust mutex deadlock fix; click-to-view dialogs on all registers
+- v2.5.x: Tool hallucination fix; fuzzy project lookup; Atlas chat wiring; Notes + CatchUp image paste
+- v2.4.0: Export sprint (CSV + print on all registers)
+- v2.3.0: Project Health Score; Atlas Asks Questions
+- v2.2.0: Risk Register + Submittal Register (schema v9)
+- v2.1.0: Proactive Telegram push; Finance observation; Learning loop; Daily digest
+- v2.0.0 / v1.9.x: Autonomous Agent complete; UX sprint
+
+---
+
+### v1.x.x — 2026-04-09 to 2026-05-14 (historical)
+
+- v1.6.0: Create Project From Documents, RAG in Chat, Autopilot
+- v1.5.0: Multi-Document Synthesis, Project Scaffold, Templates, Living Brief
+- v1.4.0: Global Ctrl+K Search, Data Import/Restore, RFI PDF print
+- v1.3.0: Handover View rebuild, Handover PDF, Report Generator
+- v1.2.0: Change Order Register, PmBriefingWidget, GanttChart
+- v1.1.0: qwen3:4b migration, model architecture, useAiSettingsStore v12
+- v1.0.0: Phase 2 verification complete

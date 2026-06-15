@@ -1,0 +1,393 @@
+﻿/**
+ * Reporting Layer — Surfaces autonomous agent results via eventBus + SQLite
+ *
+ * Every autonomous action is:
+ *   1. Emitted as an eventBus event for real-time UI updates
+ *   2. Persisted to SQLite via Tauri IPC (agent_log_add)
+ *   3. Cached in-memory for synchronous reads (getActionLog / getRecentHistoryForProject)
+ *
+ * The in-memory cache keeps all existing callers synchronous while SQLite
+ * provides durable cross-session persistence beyond localStorage limits.
+ */
+
+import { eventBus } from '../eventBus';
+import { tauriAdapter } from '../tauriAdapter';
+import type { AgentPlan, AgentActionLogEntry, StepResultData } from './types';
+import { STORAGE_KEYS } from './types';
+import { appLog } from '../../store/useLogStore';
+
+const MAX_CACHE_ENTRIES = 200;
+
+// In-memory log — populated from SQLite on first load, updated on every write
+let _cache: AgentActionLogEntry[] = [];
+
+// Bootstrap cache from SQLite (fire-and-forget on module init)
+void _loadFromSQLite();
+
+async function _loadFromSQLite(): Promise<void> {
+  try {
+    const rows = await tauriAdapter.invoke<AgentActionLogEntry[]>(
+      'agent_log_list',
+      { limit: MAX_CACHE_ENTRIES }
+    );
+    if (Array.isArray(rows)) {
+      _cache = rows;
+    }
+  } catch {
+    // SQLite not ready yet (first launch before schema v4) — fall back to localStorage
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.actionLog);
+      if (raw) _cache = JSON.parse(raw) as AgentActionLogEntry[];
+    } catch {
+      _cache = [];
+    }
+  }
+  // Cache is now populated
+}
+
+/**
+ * Report the result of an autonomous action.
+ * Emits events and stores the action log.
+ */
+export function reportResult(
+  plan: AgentPlan,
+  result: StepResultData,
+  projectId: string,
+  projectName: string
+): void {
+  const step = plan.steps[0];
+  if (!step) return;
+
+  // Fix H: relatedTaskId — use the one extracted during planning (step.relatedTaskId)
+  // which covers update_task, create_note, create_task via [id:xxx] extraction
+  const relatedTaskId = step.relatedTaskId;
+
+  const logEntry: AgentActionLogEntry = {
+    id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    timestamp: Date.now(),
+    projectId,
+    projectName,
+    goalId: plan.goalId,
+    toolName: step.toolName,
+    argsSummary: summarizeArgs(step.args),
+    result: result.success ? 'success'
+      : result.metadata?.requiresApproval ? 'approval_needed'
+      : result.metadata?.skipped ? 'skipped'
+      : 'failed',
+    resultSummary: result.content.substring(0, 200),
+    relatedTaskId,
+    reasoning: plan.reasoning?.substring(0, 400) ?? '',
+  };
+
+  // Emit event for real-time UI
+  eventBus.emit('agent:autonomous_action', {
+    logEntry,
+    plan,
+    result,
+  }, projectId);
+
+  // For significant actions, also emit a user-visible notification
+  if (result.success && isSignificantAction(step.toolName)) {
+    eventBus.emit('agent:notification', {
+      title: 'Autonomous Agent',
+      message: `${step.toolName.replace(/_/g, ' ')}: ${result.content.substring(0, 100)}`,
+      projectId,
+    });
+  }
+
+  // Update in-memory cache
+  _cache = [logEntry, ..._cache].slice(0, MAX_CACHE_ENTRIES);
+
+  // Persist to SQLite (fire-and-forget)
+  void tauriAdapter.invoke('agent_log_add', logEntry).catch(() => {
+    // Fallback: keep localStorage as backup
+    try {
+      localStorage.setItem(STORAGE_KEYS.actionLog, JSON.stringify(_cache));
+    } catch {
+      // Non-critical
+    }
+  });
+
+  appLog('[ReportingLayer]', `Reported: ${step.toolName} → ${logEntry.result}`);
+}
+
+function isSignificantAction(toolName: string): boolean {
+  return [
+    'create_task', 'create_event', 'create_note', 'update_project',
+    'create_rfi', 'update_rfi',
+    'create_risk', 'update_risk',
+    'create_change_order', 'update_change_order',
+    'create_submittal', 'update_submittal',
+    'create_transmittal',
+    'send_telegram_message',
+  ].includes(toolName);
+}
+
+function summarizeArgs(args: Record<string, unknown>): string {
+  const keys = Object.keys(args).filter((k) => k !== 'projectId');
+  if (keys.length === 0) return '{}';
+
+  const parts = keys.slice(0, 3).map((k) => {
+    const val = args[k];
+    if (typeof val === 'string' && val.length > 30) {
+      return `${k}: ${val.substring(0, 30)}…`;
+    }
+    return `${k}: ${String(val)}`;
+  });
+
+  return parts.join(', ') + (keys.length > 3 ? '…' : '');
+}
+
+/**
+ * Get all cached action log entries (synchronous).
+ * Cache is populated from SQLite on module init.
+ */
+export function getActionLog(): AgentActionLogEntry[] {
+  return [..._cache];
+}
+
+/**
+ * Clear all agent action log entries (both cache and SQLite).
+ */
+export function clearActionLog(): void {
+  _cache = [];
+  void tauriAdapter.invoke('agent_log_clear', undefined).catch(() => {
+    try { localStorage.removeItem(STORAGE_KEYS.actionLog); } catch { /* noop */ }
+  });
+}
+
+/**
+ * Fix E: Count how many successful create_note actions exist for a project in the last N days.
+ * Used by the planning layer to suppress note spam.
+ */
+export function getRecentNoteCountForProject(projectId: string, daysBack: number): number {
+  const cutoff = Date.now() - daysBack * 24 * 60 * 60 * 1000;
+  return _cache.filter(
+    (e) =>
+      e.projectId === projectId &&
+      e.toolName === 'create_note' &&
+      e.result === 'success' &&
+      e.timestamp >= cutoff
+  ).length;
+}
+
+/**
+ * Return a human-readable history string of recent agent actions for a given project.
+ * Injected into the planning prompt so the AI avoids duplicate actions.
+ *
+ * @param projectId - Only return entries for this project (or '*' for all)
+ * @param daysBack  - How many days of history to include (default: 14)
+ * @param maxLines  - Cap at this many entries (default: 20)
+ */
+export function getRecentHistoryForProject(
+  projectId: string,
+  daysBack = 14,
+  maxLines = 20
+): string {
+  try {
+    const cutoff = Date.now() - daysBack * 24 * 60 * 60 * 1000;
+
+    const relevant = _cache.filter((entry) => {
+      if (entry.timestamp < cutoff) return false;
+      if (projectId === '*') return true;
+      return entry.projectId === projectId;
+    });
+
+    if (relevant.length === 0) {
+      return '(no recent agent actions for this project)';
+    }
+
+    return relevant
+      .slice(0, maxLines)
+      .map((entry) => {
+        const date = new Date(entry.timestamp).toISOString().split('T')[0];
+        const status = entry.result === 'success' ? '✓' : entry.result === 'approval_needed' ? '⏳' : '✗';
+        return `  ${status} ${date} — ${entry.toolName}(${entry.argsSummary}) → ${entry.resultSummary.slice(0, 80)}`;
+      })
+      .join('\n');
+  } catch {
+    return '(history unavailable)';
+  }
+}
+
+// ── Daily Digest ────────────────────────────────────────────────────────────
+
+const DIGEST_DATE_KEY = 'atlas_last_digest_date';
+
+/** True if a digest has already been generated today. */
+export function digestAlreadySentToday(): boolean {
+  const last = localStorage.getItem(DIGEST_DATE_KEY);
+  if (!last) return false;
+  const today = new Date().toISOString().split('T')[0];
+  return last === today;
+}
+
+/** Mark today as having sent a digest. */
+export function markDigestSentToday(): void {
+  const today = new Date().toISOString().split('T')[0];
+  localStorage.setItem(DIGEST_DATE_KEY, today);
+}
+
+/**
+ * Generate a morning brief that cross-references today's calendar with register state.
+ * Runs at most once per calendar day (tracked in localStorage).
+ *
+ * Format:
+ *   📅 TODAY'S SCHEDULE  — meetings + per-meeting project context
+ *   ⚠️ PRIORITY ITEMS   — overdue RFIs, critical risks, budget alerts
+ *   📋 ATLAS YESTERDAY  — actions completed in last 24h
+ *   📊 PROJECT HEALTH   — declining projects flagged
+ *
+ * Returns the brief text, or null if skipped.
+ */
+export async function generateAgentDailyDigest(
+  pushViaTelegram = false
+): Promise<string | null> {
+  if (digestAlreadySentToday()) return null;
+
+  const now = Date.now();
+  const today = new Date();
+  const dayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  const dayEnd   = dayStart + 86_400_000;
+  const dateStr  = today.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+
+  const sections: string[] = [];
+  sections.push(`🌅 *Atlas Morning Brief — ${dateStr}*`);
+
+  // ── 1. Today's schedule ───────────────────────────────────────────────────
+  try {
+    const allEvents: any[] = await tauriAdapter.invoke<any[]>('event:list', {}).catch(() => []) || [];
+    const todayEvents = allEvents
+      .filter((e) => {
+        const start = e.startDate ?? e.start_date ?? 0;
+        return start >= dayStart && start < dayEnd;
+      })
+      .sort((a, b) => (a.startDate ?? a.start_date ?? 0) - (b.startDate ?? b.start_date ?? 0));
+
+    if (todayEvents.length > 0) {
+      const eventLines: string[] = ['\n📅 *Today\'s Schedule:*'];
+      for (const ev of todayEvents.slice(0, 6)) {
+        const startMs = ev.startDate ?? ev.start_date ?? 0;
+        const timeStr = startMs
+          ? new Date(startMs).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+          : '?';
+        let line = `  ${timeStr} — ${ev.title}`;
+
+        // If event has a linked project, fetch its hot context
+        const projId = ev.projectId ?? ev.project_id;
+        if (projId) {
+          try {
+            const [rfis, risks, tasks] = await Promise.all([
+              tauriAdapter.invoke<any[]>('rfi:list', { projectId: projId }).catch(() => []),
+              tauriAdapter.invoke<any[]>('risk:list', { projectId: projId }).catch(() => []),
+              tauriAdapter.invoke<any[]>('task:list', { projectId: projId }).catch(() => []),
+            ]);
+
+            const openRfis    = (rfis  || []).filter((r: any) => !['answered','closed'].includes(r.status));
+            const overdueRfis = openRfis.filter((r: any) => r.responseDue && r.responseDue < now);
+            const critRisks   = (risks || []).filter((r: any) => r.status === 'open' && (r.riskScore ?? 0) >= 15);
+            const overdueTasks = (tasks || []).filter((t: any) => t.dueDate && t.dueDate < now && t.status !== 'done');
+
+            const alerts: string[] = [];
+            if (overdueRfis.length > 0) {
+              const top = overdueRfis[0];
+              const days = Math.floor((now - top.responseDue) / 86_400_000);
+              alerts.push(`${overdueRfis.length} overdue RFI${overdueRfis.length > 1 ? 's' : ''} (oldest: ${days}d — "${top.subject?.slice(0, 40)}")`);
+            } else if (openRfis.length > 0) {
+              alerts.push(`${openRfis.length} open RFI${openRfis.length > 1 ? 's' : ''}`);
+            }
+            if (critRisks.length > 0) alerts.push(`${critRisks.length} critical risk${critRisks.length > 1 ? 's' : ''}`);
+            if (overdueTasks.length > 0) alerts.push(`${overdueTasks.length} overdue task${overdueTasks.length > 1 ? 's' : ''}`);
+
+            if (alerts.length > 0) {
+              line += `\n    → ${alerts.join(' · ')}`;
+            }
+          } catch {
+            // non-fatal
+          }
+        }
+        eventLines.push(line);
+      }
+      sections.push(eventLines.join('\n'));
+    }
+  } catch {
+    // non-fatal
+  }
+
+  // ── 2. Priority items across portfolio ───────────────────────────────────
+  const priorityLines: string[] = [];
+  try {
+    const projects: any[] = await tauriAdapter.invoke<any[]>('project:list', undefined).catch(() => []) || [];
+    const activeProjects = projects.filter((p) => p.status === 'active').slice(0, 10);
+
+    for (const proj of activeProjects) {
+      const [rfis, risks] = await Promise.all([
+        tauriAdapter.invoke<any[]>('rfi:list', { projectId: proj.id }).catch(() => []),
+        tauriAdapter.invoke<any[]>('risk:list', { projectId: proj.id }).catch(() => []),
+      ]);
+
+      // Overdue RFIs > 14 days
+      const oldOverdue = (rfis || []).filter((r: any) =>
+        !['answered','closed'].includes(r.status) && r.responseDue && (now - r.responseDue) > 14 * 86_400_000
+      );
+      for (const r of oldOverdue.slice(0, 2)) {
+        const days = Math.floor((now - r.responseDue) / 86_400_000);
+        priorityLines.push(`  ⚠️ RFI ${r.rfiNo || r.rfiNumber || ''} "${r.subject?.slice(0, 50)}" — ${proj.name} — ${days}d unanswered`);
+      }
+
+      // Critical risks with no mitigation
+      const unmit = (risks || []).filter((r: any) =>
+        r.status === 'open' && (r.riskScore ?? 0) >= 15 && !r.mitigation?.trim()
+      );
+      for (const r of unmit.slice(0, 1)) {
+        priorityLines.push(`  🔴 Critical risk (score ${r.riskScore}) — ${proj.name}: "${r.title?.slice(0, 50)}" — no mitigation logged`);
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+
+  if (priorityLines.length > 0) {
+    sections.push('\n⚠️ *Priority Items:*\n' + priorityLines.slice(0, 6).join('\n'));
+  }
+
+  // ── 3. Atlas actions from yesterday ──────────────────────────────────────
+  const cutoff24h = now - 86_400_000;
+  const todayEntries = _cache.filter((e) => e.timestamp >= cutoff24h && e.result === 'success');
+
+  if (todayEntries.length > 0) {
+    const byProject: Record<string, string[]> = {};
+    todayEntries.forEach((e) => {
+      const proj = e.projectName || e.projectId || 'Unknown';
+      if (!byProject[proj]) byProject[proj] = [];
+      byProject[proj].push(`  • ${e.toolName.replace(/_/g, ' ')}: ${e.resultSummary.slice(0, 80)}`);
+    });
+    const atlasLines = ['\n📋 *Atlas Yesterday:*'];
+    Object.entries(byProject).forEach(([proj, actions]) => {
+      atlasLines.push(`  ${proj}:`);
+      actions.slice(0, 3).forEach((a) => atlasLines.push(a));
+    });
+    if (todayEntries.length > 3) atlasLines.push(`  ...and ${todayEntries.length - 3} more`);
+    sections.push(atlasLines.join('\n'));
+  }
+
+  // Skip sending if nothing meaningful to report
+  if (sections.length <= 1 && priorityLines.length === 0 && todayEntries.length === 0) {
+    markDigestSentToday();
+    return null;
+  }
+
+  const digest = sections.join('\n').trim();
+  markDigestSentToday();
+
+  if (pushViaTelegram) {
+    try {
+      await tauriAdapter.invoke('telegram:sendPush', { text: digest });
+    } catch {
+      // Telegram not configured — silent
+    }
+  }
+
+  appLog('[ReportingLayer]', `Morning brief generated: ${todayEntries.length} atlas actions, ${priorityLines.length} priority items`);
+  return digest;
+}

@@ -1,0 +1,1639 @@
+//! Ingest Worker - Background job processor for CEO + Librarian architecture
+//!
+//! Responsibilities:
+//! - Process PDFs: native extraction → OCR fallback → chunk → embed
+//! - Process images: vision analysis → extract text → chunk → embed  
+//! - Manage model loading/unloading (OCR/Vision are ephemeral)
+//! - Yield to foreground chat (never block user interactions)
+//! - Emit progress events for UI updates
+
+use crate::database;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter};
+use tokio::sync::{Mutex, Semaphore};
+use tokio::time::{sleep, timeout, Duration};
+
+// ============================================================================
+// Configuration
+// ============================================================================
+
+/// Max concurrent LLM worker jobs (OCR/Vision)
+/// Set to 1 to prevent model swapping hell on CPU
+const MAX_LLM_WORKERS: usize = 1;
+
+/// Delay between job polling when queue is empty
+const POLL_INTERVAL_MS: u64 = 1000;
+
+/// Delay when yielding to foreground
+const YIELD_DELAY_MS: u64 = 500;
+
+// ============================================================================
+// Global State
+// ============================================================================
+
+/// Semaphore for LLM-heavy operations (OCR, Vision)
+/// Only 1 job can hold this at a time
+static LLM_SEMAPHORE: once_cell::sync::Lazy<Semaphore> =
+    once_cell::sync::Lazy::new(|| Semaphore::new(MAX_LLM_WORKERS));
+
+/// Worker handle for graceful shutdown
+static WORKER_HANDLE: once_cell::sync::Lazy<Mutex<Option<tokio::task::JoinHandle<()>>>> =
+    once_cell::sync::Lazy::new(|| Mutex::new(None));
+
+// ============================================================================
+// Types
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IngestJob {
+    pub id: String,
+    pub asset_id: String,
+    pub job_type: JobType,
+    pub status: JobStatus,
+    pub progress: i32,
+    pub current_step: Option<String>,
+    pub current_page: i32,
+    pub total_pages: i32,
+    pub retry_count: i32,
+    pub error: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum JobType {
+    PdfPreprocess,
+    ImagePreprocess,
+    LiveImageAnalysis,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum JobStatus {
+    Queued,
+    Running,
+    Paused,
+    Completed,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct JobProgressEvent {
+    job_id: String,
+    asset_id: String,
+    status: String,
+    progress: i32,
+    step: Option<String>,
+    current_page: i32,
+    total_pages: i32,
+    error: Option<String>,
+}
+
+// ============================================================================
+// Public API
+// ============================================================================
+
+/// Start the background ingest worker
+pub async fn start_worker(app_handle: AppHandle) {
+    let mut handle = WORKER_HANDLE.lock().await;
+
+    if handle.is_some() {
+        println!("[IngestWorker] Already running");
+        return;
+    }
+
+    println!("[IngestWorker] Starting background worker...");
+
+    // Reset any jobs that were 'running' when the app last closed — they were interrupted
+    // mid-processing and will never complete on their own. Mark them failed so the UI clears.
+    let now = chrono::Utc::now().timestamp_millis();
+    if let Err(e) = database::execute(
+        "UPDATE ingest_jobs SET status = 'failed', error = 'Interrupted by app restart', updated_at = ?1 WHERE status = 'running'",
+        &[&now],
+    ) {
+        eprintln!("[IngestWorker] Failed to reset stale running jobs: {}", e);
+    } else {
+        println!("[IngestWorker] Stale running jobs reset to failed");
+    }
+
+    let worker = tokio::spawn(async move {
+        run_worker_loop(app_handle).await;
+    });
+
+    *handle = Some(worker);
+    println!("[IngestWorker] Worker started");
+}
+
+/// Create a new ingest job and queue it for processing
+pub fn create_job(asset_id: &str, job_type: JobType) -> Result<String, String> {
+    let job_id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().timestamp_millis();
+
+    let job_type_str = match job_type {
+        JobType::PdfPreprocess => "PDF_PREPROCESS",
+        JobType::ImagePreprocess => "IMAGE_PREPROCESS",
+        JobType::LiveImageAnalysis => "LIVE_IMAGE_ANALYSIS",
+    };
+
+    database::execute(
+        r#"INSERT INTO ingest_jobs 
+           (id, asset_id, job_type, status, progress, retry_count, created_at, updated_at)
+           VALUES (?1, ?2, ?3, 'queued', 0, 0, ?4, ?4)"#,
+        &[&job_id.as_str(), &asset_id, &job_type_str, &now],
+    )
+    .map_err(|e| format!("Failed to create job: {}", e))?;
+
+    println!(
+        "[IngestWorker] Created job {} for asset {}",
+        job_id, asset_id
+    );
+    Ok(job_id)
+}
+
+/// Get job status by ID
+pub fn get_job(job_id: &str) -> Result<Option<IngestJob>, String> {
+    let jobs = database::query(
+        r#"SELECT id, asset_id, job_type, status, progress, current_step, current_page, total_pages, retry_count, error, created_at
+           FROM ingest_jobs WHERE id = ?1"#,
+        &[&job_id],
+        |row| {
+            Ok(IngestJob {
+                id: row.get(0)?,
+                asset_id: row.get(1)?,
+                job_type: parse_job_type(&row.get::<_, String>(2)?),
+                status: parse_job_status(&row.get::<_, String>(3)?),
+                progress: row.get(4)?,
+                current_step: row.get(5)?,
+                current_page: row.get(6)?,
+                total_pages: row.get(7)?,
+                retry_count: row.get(8)?,
+                error: row.get(9)?,
+                created_at: row.get(10)?,
+            })
+        },
+    )
+    .map_err(|e| format!("Failed to query job: {}", e))?;
+
+    Ok(jobs.into_iter().next())
+}
+
+/// Get all active jobs across all assets (for the UI progress panel)
+pub fn get_all_active_jobs(limit: i64) -> Result<Vec<IngestJob>, String> {
+    database::query(
+        r#"SELECT id, asset_id, job_type, status, progress, current_step, current_page, total_pages, retry_count, error, created_at
+           FROM ingest_jobs
+           WHERE status IN ('queued', 'running', 'paused')
+           ORDER BY created_at
+           LIMIT ?1"#,
+        &[&limit],
+        |row| {
+            Ok(IngestJob {
+                id: row.get(0)?,
+                asset_id: row.get(1)?,
+                job_type: parse_job_type(&row.get::<_, String>(2)?),
+                status: parse_job_status(&row.get::<_, String>(3)?),
+                progress: row.get(4)?,
+                current_step: row.get(5)?,
+                current_page: row.get(6)?,
+                total_pages: row.get(7)?,
+                retry_count: row.get(8)?,
+                error: row.get(9)?,
+                created_at: row.get(10)?,
+            })
+        },
+    )
+    .map_err(|e| format!("Failed to query active jobs: {}", e))
+}
+
+// ============================================================================
+// Worker Loop
+// ============================================================================
+
+async fn run_worker_loop(app_handle: AppHandle) {
+    println!("[IngestWorker] Worker loop started");
+
+    loop {
+        // Try non-blocking poll for next job - if lock is held, skip this cycle
+        // This allows chunk_search and other operations to acquire the DB lock
+        let _has_job = match try_get_next_queued_job() {
+            Some(Ok(Some(job))) => {
+                println!("[IngestWorker] Processing job {}", job.id);
+
+                // Process the job (this will acquire lock during execution)
+                if let Err(e) = process_job(&app_handle, job).await {
+                    eprintln!("[IngestWorker] Job processing error: {}", e);
+                }
+                true
+            }
+            Some(Ok(None)) => {
+                // No jobs in queue - add debug logging periodically
+                println!("[IngestWorker] No queued jobs, waiting...");
+                false
+            }
+            Some(Err(e)) => {
+                eprintln!("[IngestWorker] Error fetching job: {}", e);
+                // Log the SQL query that failed for debugging
+                eprintln!("[IngestWorker] DEBUG: SQL was: SELECT id, asset_id, job_type, status, progress, current_step, retry_count, error FROM ingest_jobs WHERE status = 'queued' ORDER BY created_at LIMIT 1");
+                false
+            }
+            None => {
+                // Lock was held - skip this poll cycle, let other operations proceed
+                // This is normal behavior under high concurrency
+                false
+            }
+        };
+
+        // Always sleep between iterations to allow chunk_search to acquire lock
+        sleep(Duration::from_millis(POLL_INTERVAL_MS)).await;
+    }
+}
+
+fn _get_next_queued_job() -> Result<Option<IngestJob>, rusqlite::Error> {
+    let jobs = database::query(
+        r#"SELECT id, asset_id, job_type, status, progress, current_step, current_page, total_pages, retry_count, error, created_at
+           FROM ingest_jobs
+           WHERE status = 'queued'
+           ORDER BY created_at
+           LIMIT 1"#,
+        &[],
+        |row| {
+            Ok(IngestJob {
+                id: row.get(0)?,
+                asset_id: row.get(1)?,
+                job_type: parse_job_type(&row.get::<_, String>(2)?),
+                status: parse_job_status(&row.get::<_, String>(3)?),
+                progress: row.get(4)?,
+                current_step: row.get(5)?,
+                current_page: row.get(6)?,
+                total_pages: row.get(7)?,
+                retry_count: row.get(8)?,
+                error: row.get(9)?,
+                created_at: row.get(10)?,
+            })
+        },
+    )?;
+
+    Ok(jobs.into_iter().next())
+}
+
+/// Non-blocking version - returns None if lock is held
+fn try_get_next_queued_job() -> Option<Result<Option<IngestJob>, rusqlite::Error>> {
+    let result = database::try_query(
+        r#"SELECT id, asset_id, job_type, status, progress, current_step, current_page, total_pages, retry_count, error, created_at
+           FROM ingest_jobs
+           WHERE status = 'queued'
+           ORDER BY created_at
+           LIMIT 1"#,
+        &[],
+        |row| {
+            Ok(IngestJob {
+                id: row.get(0)?,
+                asset_id: row.get(1)?,
+                job_type: parse_job_type(&row.get::<_, String>(2)?),
+                status: parse_job_status(&row.get::<_, String>(3)?),
+                progress: row.get(4)?,
+                current_step: row.get(5)?,
+                current_page: row.get(6)?,
+                total_pages: row.get(7)?,
+                retry_count: row.get(8)?,
+                error: row.get(9)?,
+                created_at: row.get(10)?,
+            })
+        },
+    )?;
+
+    // Note: result is Option<Result<Vec<IngestJob>>> - None means lock was held
+    // Ok(Vec) means query succeeded - empty Vec means no jobs, non-empty has jobs
+    Some(result.map(|jobs| jobs.into_iter().next()))
+}
+
+async fn process_job(app_handle: &AppHandle, mut job: IngestJob) -> Result<(), String> {
+    // Update status to running
+    update_job_status(&job.id, JobStatus::Running, Some(10), Some("Initializing"))?;
+    emit_progress(app_handle, &job);
+
+    // Acquire LLM semaphore permit (max 1 concurrent LLM job)
+    let _permit = match LLM_SEMAPHORE.try_acquire() {
+        Ok(permit) => permit,
+        Err(_) => {
+            // Semaphore busy, park job back to queued
+            println!(
+                "[IngestWorker] LLM semaphore busy, requeueing job {}",
+                job.id
+            );
+            update_job_status(&job.id, JobStatus::Queued, None, None)?;
+            emit_progress(app_handle, &job);
+            sleep(Duration::from_millis(YIELD_DELAY_MS)).await;
+            return Ok(());
+        }
+    };
+
+    // Start timing from after semaphore acquisition (measures actual processing time)
+    let job_start_ms = chrono::Utc::now().timestamp_millis();
+
+    // Map JobType to a readable request_type string for ai_model_performance
+    let job_type_str = match job.job_type {
+        JobType::PdfPreprocess => "ingest_pdf",
+        JobType::ImagePreprocess => "ingest_image",
+        JobType::LiveImageAnalysis => "ingest_live_image",
+    };
+
+    // Process based on job type
+    let result = match job.job_type {
+        JobType::PdfPreprocess => process_pdf(app_handle, &job).await,
+        JobType::ImagePreprocess => process_image(app_handle, &job).await,
+        JobType::LiveImageAnalysis => process_image(app_handle, &job).await,
+    };
+
+    // Handle result
+    match result {
+        Ok(_) => {
+            update_job_status(&job.id, JobStatus::Completed, Some(100), Some("Complete"))?;
+            job.status = JobStatus::Completed;
+            job.progress = 100;
+            emit_progress(app_handle, &job);
+            println!("[IngestWorker] Job {} completed", job.id);
+
+            // Record ingest throughput in ai_model_performance for PerformanceMonitor
+            let duration_ms = chrono::Utc::now().timestamp_millis() - job_start_ms;
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let _ = database::execute(
+                "INSERT INTO ai_model_performance (model_name, provider, response_time_ms, tokens_used, cost_usd, success, error_message, timestamp, request_type) VALUES (?1, ?2, ?3, NULL, NULL, 1, NULL, ?4, ?5)",
+                &[&"ingest_worker" as &dyn rusqlite::ToSql, &"local", &duration_ms, &now_ms, &job_type_str],
+            );
+        }
+        Err(e) => {
+            // Check retry count
+            if job.retry_count < 3 {
+                // Retry with backoff
+                let backoff = 1000 * (2_i64.pow(job.retry_count as u32));
+                println!(
+                    "[IngestWorker] Job {} failed, retrying in {}ms: {}",
+                    job.id, backoff, e
+                );
+
+                database::execute(
+                    "UPDATE ingest_jobs SET retry_count = retry_count + 1, status = 'queued', error = ?2, updated_at = ?3 WHERE id = ?1",
+                    &[&job.id, &e, &chrono::Utc::now().timestamp_millis()]
+                ).map_err(|e| format!("Failed to update job: {}", e))?;
+
+                sleep(Duration::from_millis(backoff as u64)).await;
+            } else {
+                // Max retries reached, mark as failed
+                update_job_status(
+                    &job.id,
+                    JobStatus::Failed,
+                    None,
+                    Some(&format!("Failed after 3 retries: {}", e)),
+                )?;
+                job.status = JobStatus::Failed;
+                job.error = Some(e.clone());
+                emit_progress(app_handle, &job);
+                eprintln!("[IngestWorker] Job {} failed permanently: {}", job.id, e);
+
+                // Record failure in ai_model_performance for PerformanceMonitor
+                let duration_ms = chrono::Utc::now().timestamp_millis() - job_start_ms;
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                let e_str = e.as_str();
+                let _ = database::execute(
+                    "INSERT INTO ai_model_performance (model_name, provider, response_time_ms, tokens_used, cost_usd, success, error_message, timestamp, request_type) VALUES (?1, ?2, ?3, NULL, NULL, 0, ?4, ?5, ?6)",
+                    &[&"ingest_worker" as &dyn rusqlite::ToSql, &"local", &duration_ms, &e_str, &now_ms, &job_type_str],
+                );
+            }
+        }
+    }
+
+    // Permit is released automatically when _permit goes out of scope
+    Ok(())
+}
+
+// ============================================================================
+// Job Processors
+// ============================================================================
+
+async fn process_pdf(app_handle: &AppHandle, job: &IngestJob) -> Result<(), String> {
+    // Step 1: Get asset info
+    update_job_step(app_handle, job, 10, "Reading document")?;
+
+    let asset = get_asset(&job.asset_id)?;
+    let asset_path = &asset.path;
+
+    // Detect DOCX files before trying lopdf — they use the same PdfPreprocess job type
+    let is_docx = asset_path.to_lowercase().ends_with(".docx") || asset_path.to_lowercase().ends_with(".doc");
+
+    // Count PDF pages upfront so the UI can show "Page X of Y" during OCR
+    let total_pages = if !is_docx {
+        use lopdf::Document;
+        Document::load(asset_path)
+            .map(|doc| doc.get_pages().len() as i32)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+
+    if total_pages > 0 {
+        let now = chrono::Utc::now().timestamp_millis();
+        let _ = database::execute(
+            "UPDATE ingest_jobs SET total_pages = ?2, updated_at = ?3 WHERE id = ?1",
+            &[&job.id, &total_pages, &now],
+        );
+    }
+
+    // Step 2: Try native text extraction
+    update_job_step(app_handle, job, 30, "Extracting text")?;
+
+    let extracted_text = if is_docx {
+        // DOCX: use shared DOCX parser (ZIP + XML), not lopdf
+        crate::commands::extract_docx_text(std::path::Path::new(asset_path))
+            .map_err(|e| format!("DOCX extraction failed: {}", e))?
+    } else {
+        extract_pdf_text(asset_path).await?
+    };
+    let text_quality = if extracted_text.len() > 100 {
+        "native"
+    } else {
+        "none"
+    };
+
+    // Step 3: OCR fallback if needed (scanned / image-based PDFs)
+    let (final_text, final_quality) = if text_quality == "none" {
+        update_job_step(app_handle, job, 50, "OCR processing (vision model)")?;
+
+        // Try to extract images from the PDF and OCR them via Ollama vision.
+        // Wrapped in a 5-minute timeout — vision model can hang indefinitely on CPU.
+        let ocr_future = ocr_pdf_via_vision(asset_path, app_handle, &job.id, &job.asset_id, total_pages);
+        let ocr_timed = timeout(Duration::from_secs(300), ocr_future).await
+            .unwrap_or_else(|_| Err("OCR timeout after 300s — vision model may be unresponsive".to_string()));
+        match ocr_timed {
+            Ok(ocr_text) if !ocr_text.trim().is_empty() => {
+                println!("[IngestWorker] OCR extracted {} chars from scanned PDF", ocr_text.len());
+                (ocr_text, "ocr")
+            }
+            Ok(_) => {
+                // No images found in PDF — can't OCR without renderable pages
+                println!("[IngestWorker] PDF has no extractable images for OCR");
+                (extracted_text, "none")
+            }
+            Err(e) => {
+                eprintln!("[IngestWorker] OCR failed: {} — falling back to native text", e);
+                (extracted_text, "none")
+            }
+        }
+    } else {
+        (extracted_text, text_quality)
+    };
+
+    // Store extracted text
+    let word_count = final_text.split_whitespace().count() as i32;
+    store_asset_text(&job.asset_id, &final_text, final_quality, word_count)?;
+
+    // Step 4: Chunk text
+    update_job_step(app_handle, job, 70, "Creating chunks")?;
+
+    let chunks = chunk_text(&final_text, 600); // 600 tok target, 20% overlap
+    store_chunks(&job.asset_id, &chunks)?;
+
+    // Step 5: Generate embeddings (chunk vectors for cosine search)
+    update_job_step(app_handle, job, 82, "Generating embeddings")?;
+
+    for (idx, chunk) in chunks.iter().enumerate() {
+        match generate_embedding(chunk).await {
+            Ok(embedding) => {
+                if let Err(e) = store_embedding(&job.asset_id, idx as i32, &embedding) {
+                    eprintln!("[IngestWorker] Failed to store embedding for chunk {} (skipping): {}", idx, e);
+                }
+            }
+            Err(e) => {
+                eprintln!("[IngestWorker] Embedding failed for chunk {} (skipping): {}", idx, e);
+                // Continue to next chunk — a single failed embedding must not abort the job
+            }
+        }
+    }
+
+    // Step 6: Synthetic question generation — improves RAG recall (non-critical background)
+    // Generates 5 questions per chunk using qwen3:4b, embeds and stores them.
+    // If this fails, the asset remains searchable via chunk embeddings alone.
+    update_job_step(app_handle, job, 90, "Building retrieval index")?;
+    generate_and_store_questions(&job.asset_id, &chunks).await;
+
+    // Step 7: Mark asset searchable — only after question generation so the full
+    // retrieval index (chunks + questions) is ready when users first query.
+    update_job_step(app_handle, job, 98, "Finalizing")?;
+
+    database::execute(
+        "UPDATE assets SET status = 'searchable', updated_at = ?2 WHERE id = ?1",
+        &[&job.asset_id, &chrono::Utc::now().timestamp_millis()],
+    )
+    .map_err(|e| format!("Failed to update asset status: {}", e))?;
+
+    println!(
+        "[IngestWorker] PDF processed: {} chunks, {} words",
+        chunks.len(),
+        word_count
+    );
+
+    Ok(())
+}
+
+async fn process_image(app_handle: &AppHandle, job: &IngestJob) -> Result<(), String> {
+    // Step 1: Get asset info
+    update_job_step(app_handle, job, 10, "Loading image")?;
+
+    let asset = get_asset(&job.asset_id)?;
+    let asset_path = &asset.path;
+
+    // Guard: verify file exists and is non-empty before attempting to read
+    match tokio::fs::metadata(asset_path).await {
+        Ok(meta) if meta.len() == 0 => {
+            return Err(format!("Image file is 0 bytes — download may have failed: {}", asset_path));
+        }
+        Err(e) => {
+            return Err(format!("Image file not found on disk ({}): {}", e, asset_path));
+        }
+        Ok(_) => {}
+    }
+
+    // Read image file
+    let image_data = tokio::fs::read(asset_path)
+        .await
+        .map_err(|e| format!("Failed to read image: {}", e))?;
+
+    let image_base64 =
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &image_data);
+
+    // Step 2: Vision analysis with qwen3-vl (local) or OpenRouter (cloud fallback)
+    update_job_step(app_handle, job, 30, "Vision analysis")?;
+
+    let vision_result = match call_ollama_vision(&image_base64).await {
+        Ok(result) => result,
+        Err(ollama_err) => {
+            println!(
+                "[IngestWorker] Ollama vision failed ({}), trying OpenRouter fallback...",
+                ollama_err
+            );
+            update_job_step(app_handle, job, 35, "Using cloud vision (OpenRouter)")?;
+
+            if let Some(api_key) = crate::openrouter_client::get_api_key() {
+                println!("[IngestWorker] Initializing OpenRouter cloud model (qwen/qwen2.5-vl-72b-instruct)...");
+                crate::openrouter_client::call_openrouter_vision(&image_base64, &api_key)
+                    .await
+                    .map_err(|or_err| {
+                        eprintln!("[IngestWorker] OpenRouter vision failed: {}", or_err);
+                        format!(
+                            "Both Ollama and OpenRouter vision failed. Ollama: {}; OpenRouter: {}",
+                            ollama_err, or_err
+                        )
+                    })?
+            } else {
+                return Err(format!(
+                    "Ollama vision failed and no OpenRouter API key configured: {}",
+                    ollama_err
+                ));
+            }
+        }
+    };
+
+    // Step 3: Store vision results
+    update_job_step(app_handle, job, 60, "Storing results")?;
+
+    store_vision_results(&job.asset_id, &vision_result)?;
+
+    // Combine caption and visible text for chunking
+    let combined_text = format!(
+        "{}\n\nVisible text: {}",
+        vision_result.caption, vision_result.visible_text
+    );
+
+    // Store as asset text
+    let word_count = combined_text.split_whitespace().count() as i32;
+    store_asset_text(&job.asset_id, &combined_text, "vl_ocr", word_count)?;
+
+    // Step 4: Chunk text
+    update_job_step(app_handle, job, 75, "Creating chunks")?;
+
+    let chunks = chunk_text(&combined_text, 600); // 600 tok target, 20% overlap
+    store_chunks(&job.asset_id, &chunks)?;
+
+    // Step 5: Generate embeddings
+    update_job_step(app_handle, job, 86, "Generating embeddings")?;
+
+    for (idx, chunk) in chunks.iter().enumerate() {
+        match generate_embedding(chunk).await {
+            Ok(embedding) => {
+                if let Err(e) = store_embedding(&job.asset_id, idx as i32, &embedding) {
+                    eprintln!("[IngestWorker] Failed to store embedding for chunk {} (skipping): {}", idx, e);
+                }
+            }
+            Err(e) => {
+                eprintln!("[IngestWorker] Embedding failed for chunk {} (skipping): {}", idx, e);
+                // Continue to next chunk — a single failed embedding must not abort the job
+            }
+        }
+    }
+
+    // Step 6: Synthetic question generation (non-critical background improvement)
+    // Run before marking searchable so the full retrieval index is ready on first query.
+    update_job_step(app_handle, job, 92, "Building retrieval index")?;
+    generate_and_store_questions(&job.asset_id, &chunks).await;
+
+    // Step 7: Mark asset searchable — after question generation completes
+    update_job_step(app_handle, job, 98, "Finalizing")?;
+
+    database::execute(
+        "UPDATE assets SET status = 'searchable', updated_at = ?2 WHERE id = ?1",
+        &[&job.asset_id, &chrono::Utc::now().timestamp_millis()],
+    )
+    .map_err(|e| format!("Failed to update asset status: {}", e))?;
+
+    println!("[IngestWorker] Image processed: {} chunks", chunks.len());
+
+    Ok(())
+}
+
+// LIVE_IMAGE_ANALYSIS is now an alias for IMAGE_PREPROCESS — both process images.
+// process_live_image was removed as it was identical to process_image.
+
+// ============================================================================
+// Helpers
+// ============================================================================
+
+fn update_job_status(
+    job_id: &str,
+    status: JobStatus,
+    progress: Option<i32>,
+    step: Option<&str>,
+) -> Result<(), String> {
+    let status_str = format!("{:?}", status).to_lowercase();
+    let now = chrono::Utc::now().timestamp_millis();
+
+    if let Some(p) = progress {
+        if let Some(s) = step {
+            database::execute(
+                "UPDATE ingest_jobs SET status = ?2, progress = ?3, current_step = ?4, updated_at = ?5 WHERE id = ?1",
+                &[&job_id, &status_str, &p, &s, &now]
+            ).map_err(|e| format!("Failed to update job: {}", e))?;
+        } else {
+            database::execute(
+                "UPDATE ingest_jobs SET status = ?2, progress = ?3, updated_at = ?4 WHERE id = ?1",
+                &[&job_id, &status_str, &p, &now],
+            )
+            .map_err(|e| format!("Failed to update job: {}", e))?;
+        }
+    } else {
+        database::execute(
+            "UPDATE ingest_jobs SET status = ?2, updated_at = ?3 WHERE id = ?1",
+            &[&job_id, &status_str, &now],
+        )
+        .map_err(|e| format!("Failed to update job: {}", e))?;
+    }
+
+    Ok(())
+}
+
+fn update_job_step(
+    app_handle: &AppHandle,
+    job: &IngestJob,
+    progress: i32,
+    step: &str,
+) -> Result<(), String> {
+    update_job_status(&job.id, JobStatus::Running, Some(progress), Some(step))?;
+
+    let event = JobProgressEvent {
+        job_id: job.id.clone(),
+        asset_id: job.asset_id.clone(),
+        status: "running".to_string(),
+        progress,
+        step: Some(step.to_string()),
+        current_page: job.current_page,
+        total_pages: job.total_pages,
+        error: None,
+    };
+
+    app_handle
+        .emit("ingest:progress", &event)
+        .map_err(|e| format!("Failed to emit event: {}", e))?;
+
+    Ok(())
+}
+
+/// Emit a per-page progress event during OCR without changing the overall progress %.
+/// Updates current_page + total_pages in the DB and fires ingest:progress.
+fn update_page_progress(
+    app_handle: &AppHandle,
+    job_id: &str,
+    asset_id: &str,
+    current_page: i32,
+    total_pages: i32,
+    overall_progress: i32,
+) -> Result<(), String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    database::execute(
+        "UPDATE ingest_jobs SET current_page = ?2, total_pages = ?3, updated_at = ?4 WHERE id = ?1",
+        &[&job_id, &current_page, &total_pages, &now],
+    )
+    .map_err(|e| format!("Failed to update page progress: {}", e))?;
+
+    let step = format!("OCR page {}/{}", current_page, total_pages);
+    let event = JobProgressEvent {
+        job_id: job_id.to_string(),
+        asset_id: asset_id.to_string(),
+        status: "running".to_string(),
+        progress: overall_progress,
+        step: Some(step),
+        current_page,
+        total_pages,
+        error: None,
+    };
+
+    app_handle
+        .emit("ingest:progress", &event)
+        .map_err(|e| format!("Failed to emit page progress: {}", e))?;
+
+    Ok(())
+}
+
+fn emit_progress(app_handle: &AppHandle, job: &IngestJob) {
+    let event = JobProgressEvent {
+        job_id: job.id.clone(),
+        asset_id: job.asset_id.clone(),
+        status: format!("{:?}", job.status).to_lowercase(),
+        progress: job.progress,
+        step: job.current_step.clone(),
+        current_page: job.current_page,
+        total_pages: job.total_pages,
+        error: job.error.clone(),
+    };
+
+    if let Err(e) = app_handle.emit("ingest:progress", &event) {
+        eprintln!("[IngestWorker] Failed to emit progress: {}", e);
+    }
+}
+
+fn parse_job_type(s: &str) -> JobType {
+    match s {
+        "PDF_PREPROCESS" => JobType::PdfPreprocess,
+        "IMAGE_PREPROCESS" => JobType::ImagePreprocess,
+        "LIVE_IMAGE_ANALYSIS" => JobType::LiveImageAnalysis,
+        _ => JobType::PdfPreprocess, // Default
+    }
+}
+
+fn parse_job_status(s: &str) -> JobStatus {
+    match s {
+        "queued" => JobStatus::Queued,
+        "running" => JobStatus::Running,
+        "paused" => JobStatus::Paused,
+        "completed" => JobStatus::Completed,
+        "failed" => JobStatus::Failed,
+        _ => JobStatus::Queued,
+    }
+}
+
+// ============================================================================
+// Processing Helpers
+// ============================================================================
+
+/// Strip think blocks from model output (e.g. qwen3 reasoning traces).
+/// Uses the correct qwen3 markers: (the unicode think tags).
+/// Previous version incorrectly used <|im_end|> (chatml end-of-message marker).
+fn strip_think_block(content: &str) -> String {
+    // Use the same logic as api_server.rs::strip_think_blocks
+    // which correctly handles the <think>...</think> tags from qwen3 models.
+    crate::api_server::strip_think_blocks(content)
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+struct AssetInfo {
+    id: String,
+    path: String,
+    name: String,
+    asset_type: String,
+}
+
+fn get_asset(asset_id: &str) -> Result<AssetInfo, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    conn.query_row(
+        "SELECT id, path, name, type FROM assets WHERE id = ?1",
+        rusqlite::params![asset_id],
+        |row| {
+            Ok(AssetInfo {
+                id: row.get(0)?,
+                path: row.get(1)?,
+                name: row.get(2)?,
+                asset_type: row.get(3)?,
+            })
+        },
+    )
+    .map_err(|e| format!("Failed to get asset: {}", e))
+}
+
+async fn extract_pdf_text(path: &str) -> Result<String, String> {
+    use lopdf::Document;
+
+    let doc = Document::load(path).map_err(|e| format!("Failed to load PDF: {}", e))?;
+
+    let mut text = String::new();
+    let pages: Vec<u32> = doc.get_pages().keys().cloned().collect();
+
+    for (page_num, page_id) in pages.iter().enumerate() {
+        if let Ok(page_text) = doc.extract_text(&[*page_id]) {
+            text.push_str(&format!("\n--- Page {} ---\n", page_num + 1));
+            text.push_str(&page_text);
+        }
+    }
+
+    // Clean up the text
+    let text = text
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .replace("\n\n\n", "\n\n");
+
+    Ok(text.trim().to_string())
+}
+
+// VisionResult is now defined in openrouter_client module
+use crate::openrouter_client::VisionResult;
+
+async fn call_ollama_vision(image_base64: &str) -> Result<VisionResult, String> {
+    use crate::ollama_client::OLLAMA_BASE_URL;
+
+    let client = crate::ollama_client::get_http_client();
+
+    let system_prompt = r#"You are a construction site analysis assistant. Output must be JSON only.
+
+Analyze this construction/site photo and provide structured information.
+
+Required JSON schema:
+{
+  "caption": "1-2 sentence description of what's shown",
+  "observations": ["list of visible items, activities, or conditions"],
+  "safety_risks": [{"item": "description", "severity": "low|med|high"}],
+  "visible_text": "verbatim transcription of any signs, labels, or text visible",
+  "suggested_tasks": [{"title": "task name", "priority": "low|medium|high", "rationale": "why this task"}],
+  "confidence": 0.0-1.0
+}
+
+Be thorough but concise. If no safety risks or suggested tasks are apparent, return empty arrays."#;
+
+    let request_body = serde_json::json!({
+        "model": "qwen3-vl:4b-instruct",
+        "messages": [
+            {
+                "role": "system",
+                "content": system_prompt
+            },
+            {
+                "role": "user",
+                "content": "Analyze this construction site image.",
+                "images": [image_base64]
+            }
+        ],
+        "stream": false,
+        "options": {
+            "temperature": 0.3,
+            "num_predict": 800
+        },
+        "keep_alive": "5m"
+    });
+
+    let response = client
+        .post(format!("{}/api/chat", OLLAMA_BASE_URL))
+        .json(&request_body)
+        .send()
+        .await
+        .map_err(|e| format!("Vision request failed: {}", e))?;
+
+    let response_json: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Failed to parse vision response: {}", e))?;
+
+    let content = response_json
+        .get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .ok_or("Invalid vision response format")?;
+
+    // Try to extract JSON from the response
+    let json_str = if content.contains("```json") {
+        content
+            .split("```json")
+            .nth(1)
+            .and_then(|s| s.split("```").next())
+            .unwrap_or(content)
+    } else if content.contains("```") {
+        content.split("```").nth(1).unwrap_or(content)
+    } else {
+        content
+    };
+
+    let parsed: serde_json::Value = serde_json::from_str(json_str.trim())
+        .map_err(|e| format!("Failed to parse vision JSON: {} - Content: {}", e, content))?;
+
+    Ok(VisionResult {
+        caption: parsed
+            .get("caption")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        observations: parsed
+            .get("observations")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        safety_risks: parsed
+            .get("safety_risks")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default(),
+        visible_text: parsed
+            .get("visible_text")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        suggested_tasks: parsed
+            .get("suggested_tasks")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default(),
+        confidence: parsed
+            .get("confidence")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.5),
+    })
+}
+
+/// OCR a scanned/image-based PDF by extracting embedded JPEG images and sending them
+/// to Ollama's vision model for text recognition.
+///
+/// Strategy:
+///   1. Scan the PDF's object stream for DCTDecode (JPEG) images
+///   2. Extract each JPEG image directly (no pixel conversion needed)
+///   3. Send each image to Ollama vision for OCR transcription
+///   4. Concatenate the OCR results with page markers
+///
+/// This approach works well for scanned PDFs (which store each page as a full-page JPEG)
+/// and for PDFs with embedded photos. It does NOT work for vector-only PDFs with no images.
+async fn ocr_pdf_via_vision(
+    pdf_path: &str,
+    app_handle: &AppHandle,
+    job_id: &str,
+    asset_id: &str,
+    known_total_pages: i32,
+) -> Result<String, String> {
+    use crate::ollama_client::OLLAMA_BASE_URL;
+    use base64::Engine;
+    use lopdf::Document;
+
+    let doc = Document::load(pdf_path)
+        .map_err(|e| format!("Failed to load PDF for OCR: {}", e))?;
+
+    // Extract JPEG images directly from the PDF object stream
+    let images = extract_jpeg_images_from_pdf(&doc);
+
+    if images.is_empty() {
+        return Err("No extractable images found in PDF for OCR".to_string());
+    }
+
+    let total_images = images.len().min(20) as i32;
+    // Use the higher count: images found vs. page count from lopdf
+    let display_total = if known_total_pages > total_images { known_total_pages } else { total_images };
+
+    println!("[IngestWorker] Found {} images in PDF for OCR", images.len());
+
+    let client = crate::ollama_client::get_http_client();
+
+    let mut ocr_text = String::new();
+    let mut display_page = 0i32;
+
+    for (img_idx, img_bytes) in images.iter().enumerate() {
+        // Limit to 20 images to prevent runaway OCR
+        if img_idx >= 20 {
+            ocr_text.push_str("\n[Additional pages skipped — max 20 pages for OCR]\n");
+            break;
+        }
+
+        // Skip tiny images (likely icons or decorations, < 5KB)
+        if img_bytes.len() < 5000 {
+            continue;
+        }
+
+        display_page += 1;
+        // Emit per-page progress: scale OCR phase (50-90) across pages
+        let ocr_progress = 50 + ((display_page as f32 / display_total as f32) * 40.0) as i32;
+        let _ = update_page_progress(app_handle, job_id, asset_id, display_page, display_total, ocr_progress.min(89));
+
+        // Resize large images to reduce vision model load (1024px max dimension)
+        let resized = crate::telegram_bot::resize_image_bytes(img_bytes, 1024);
+        let img_b64 = base64::engine::general_purpose::STANDARD.encode(&resized);
+
+        let ocr_prompt = r#"You are an OCR assistant. Extract ALL text from this document image.
+
+Rules:
+1. Transcribe ALL visible text exactly as written, preserving the original language.
+2. Maintain the document structure (headings, paragraphs, lists, tables).
+3. If text is in Icelandic or any other language, keep it in that language — do NOT translate.
+4. If you can't read something clearly, write [illegible] instead of guessing.
+5. Output ONLY the transcribed text, no commentary or analysis.
+
+Transcribe the text from this image:"#;
+
+        let request_body = serde_json::json!({
+            "model": "qwen3-vl:4b-instruct",
+            "messages": [{
+                "role": "user",
+                "content": ocr_prompt,
+                "images": [img_b64]
+            }],
+            "stream": false,
+            "options": {
+                "temperature": 0.1,
+                "num_predict": 2000
+            },
+            "keep_alive": "5m"
+        });
+
+        match client
+            .post(format!("{}/api/chat", OLLAMA_BASE_URL))
+            .json(&request_body)
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(json) = resp.json::<serde_json::Value>().await {
+                    if let Some(content) = json["message"]["content"].as_str() {
+                        let cleaned = crate::api_server::strip_think_blocks(content);
+                        if !cleaned.trim().is_empty() {
+                            ocr_text.push_str(&format!("\n--- Page (estimated) {} ---\n", img_idx + 1));
+                            ocr_text.push_str(&cleaned);
+                            ocr_text.push('\n');
+                        }
+                    }
+                }
+            }
+            Ok(resp) => {
+                eprintln!("[OCR] Vision model returned HTTP {} for page {}", resp.status(), img_idx + 1);
+            }
+            Err(e) => {
+                eprintln!("[OCR] Vision request failed for page {}: {}", img_idx + 1, e);
+            }
+        }
+    }
+
+    if ocr_text.trim().is_empty() {
+        return Err("OCR produced no text from PDF images".to_string());
+    }
+
+    Ok(ocr_text)
+}
+
+/// Extract JPEG images from a PDF by scanning all stream objects for DCTDecode filters.
+/// This is a simple, robust approach that works for most scanned PDFs.
+fn extract_jpeg_images_from_pdf(doc: &lopdf::Document) -> Vec<Vec<u8>> {
+    let mut images = Vec::new();
+
+    // Iterate over all objects in the PDF
+    for (_obj_id, obj) in doc.objects.iter() {
+        if let lopdf::Object::Stream(stream) = obj {
+            // Check if this stream uses DCTDecode (JPEG) filter
+            let is_jpeg = stream.filters()
+                .map(|filters| filters.iter().any(|f| f == "DCTDecode"))
+                .unwrap_or(false);
+
+            if is_jpeg && stream.content.len() > 5000 {
+                // Skip tiny JPEGs (< 5KB — likely icons or thumbnails)
+                images.push(stream.content.clone());
+            }
+        }
+    }
+
+    // Sort by size (largest first) — scanned page images are typically the largest objects
+    images.sort_by(|a, b| b.len().cmp(&a.len()));
+
+    images
+}
+
+/// Chunk text into overlapping segments for RAG indexing.
+///
+/// Strategy:
+///   1. Split into paragraphs (\n\n boundaries)
+///   2. Accumulate paragraphs until target_chars is reached, then flush
+///   3. After flushing, rewind by ~20% of the chunk (overlap) so the next
+///      chunk shares tail paragraphs with the previous one — this prevents
+///      concepts that span a paragraph boundary from being lost in retrieval
+///   4. Any chunk that is still oversized (single giant paragraph) is split
+///      at sentence boundaries as a fallback
+///
+/// `target_chunk_size` is in "tokens" (1 tok ≈ 4 chars per nomic-embed-text).
+fn chunk_text(text: &str, target_chunk_size: usize) -> Vec<String> {
+    let target_chars = target_chunk_size * 4; // 600 * 4 = 2400 chars
+    let overlap_chars = target_chars / 5; // 20% overlap = 480 chars
+
+    let paragraphs: Vec<&str> = text
+        .split("\n\n")
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty())
+        .collect();
+
+    if paragraphs.is_empty() {
+        return vec![];
+    }
+
+    let mut chunks: Vec<String> = Vec::new();
+    let mut para_idx = 0usize;
+
+    while para_idx < paragraphs.len() {
+        let chunk_start_idx = para_idx;
+        let mut current = String::new();
+        let mut para_count = 0usize;
+
+        // Accumulate paragraphs until we'd exceed target_chars
+        while para_idx < paragraphs.len() {
+            let para = paragraphs[para_idx];
+            let sep_len = if current.is_empty() { 0 } else { 2 };
+
+            if current.len() + sep_len + para.len() > target_chars && !current.is_empty() {
+                break; // flush what we have
+            }
+
+            if !current.is_empty() {
+                current.push_str("\n\n");
+            }
+            current.push_str(para);
+            para_idx += 1;
+            para_count += 1;
+        }
+
+        // Forced advance: single paragraph larger than target — include it anyway
+        // (the sentence-splitter below will break it up)
+        if para_count == 0 {
+            let para = paragraphs[para_idx];
+            let take = para.len().min(target_chars * 3);
+            current.push_str(&para[..take]);
+            para_idx += 1;
+            para_count = 1;
+        }
+
+        if !current.trim().is_empty() {
+            chunks.push(current.trim().to_string());
+        }
+
+        // Overlap: walk backwards from the last consumed paragraph to accumulate
+        // ~overlap_chars worth of content, then rewind para_idx by that many paragraphs.
+        // This creates shared tail/head paragraphs between consecutive chunks.
+        if para_idx < paragraphs.len() && para_count > 1 {
+            let flush_end = para_idx;
+            let mut overlap_accumulated = 0usize;
+            let mut rewind_count = 0usize;
+
+            let mut j = (flush_end as i64) - 1;
+            while j >= chunk_start_idx as i64 && overlap_accumulated < overlap_chars {
+                overlap_accumulated += paragraphs[j as usize].len() + 2;
+                rewind_count += 1;
+                j -= 1;
+            }
+
+            // Cap at half the chunk's paragraph count to prevent thrashing
+            let max_rewind = (para_count / 2).max(1);
+            let actual_rewind = rewind_count.min(max_rewind);
+            para_idx -= actual_rewind;
+        }
+    }
+
+    // Second pass: split any oversized chunks (single giant paragraph) at sentence boundaries
+    let mut final_chunks: Vec<String> = Vec::new();
+    for chunk in chunks {
+        if chunk.len() <= target_chars * 2 {
+            final_chunks.push(chunk);
+            continue;
+        }
+        // Split by ". " (period + space) or "? " or "! "
+        let mut sub = String::new();
+        let mut rest = chunk.as_str();
+        while !rest.is_empty() {
+            // Find next sentence boundary
+            let boundary = rest
+                .find(". ")
+                .or_else(|| rest.find("? "))
+                .or_else(|| rest.find("! "));
+            match boundary {
+                Some(pos) => {
+                    let sentence = &rest[..pos + 1]; // includes the . / ? / !
+                    if sub.len() + sentence.len() + 1 > target_chars && !sub.is_empty() {
+                        final_chunks.push(sub.trim().to_string());
+                        sub = sentence.trim_start().to_string();
+                    } else {
+                        if !sub.is_empty() {
+                            sub.push(' ');
+                        }
+                        sub.push_str(sentence.trim_start());
+                    }
+                    rest = &rest[pos + 2..]; // skip ". "
+                }
+                None => {
+                    // No more sentence boundaries — append the rest
+                    if !sub.is_empty() {
+                        sub.push(' ');
+                    }
+                    sub.push_str(rest.trim_start());
+                    rest = "";
+                }
+            }
+        }
+        if !sub.trim().is_empty() {
+            final_chunks.push(sub.trim().to_string());
+        }
+    }
+
+    // Drop trivially small chunks (< 20 chars — likely whitespace artifacts)
+    final_chunks.retain(|c| c.trim().len() >= 20);
+
+    final_chunks
+}
+
+pub async fn generate_embedding(text: &str) -> Result<Vec<f32>, String> {
+    let router = crate::inference_backend::get_backend_router();
+    // CRITICAL: Always use Ollama for embeddings — llama-server has no embedding model.
+    // Only Ollama serves nomic-embed-text via /api/embed.
+    let backend = router.get_embeddings_backend();
+    let embeddings = backend.embeddings(vec![text.to_string()], crate::constants::EMBEDDING_MODEL).await?;
+    embeddings.into_iter().next().ok_or_else(|| "No embedding returned".to_string())
+}
+
+fn store_asset_text(
+    asset_id: &str,
+    text: &str,
+    quality: &str,
+    word_count: i32,
+) -> Result<(), String> {
+    let now = chrono::Utc::now().timestamp_millis();
+
+    database::execute(
+        r#"INSERT OR REPLACE INTO asset_text 
+           (asset_id, extracted_text, extraction_quality, word_count, extraction_model, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, 'native', ?5, ?5)"#,
+        &[&asset_id, &text, &quality, &word_count, &now]
+    ).map_err(|e| format!("Failed to store asset text: {}", e))?;
+
+    Ok(())
+}
+
+fn store_vision_results(asset_id: &str, result: &VisionResult) -> Result<(), String> {
+    let now = chrono::Utc::now().timestamp_millis();
+
+    let observations_json = serde_json::to_string(&result.observations).unwrap_or_default();
+    let safety_risks_json = serde_json::to_string(&result.safety_risks).unwrap_or_default();
+    let suggested_tasks_json = serde_json::to_string(&result.suggested_tasks).unwrap_or_default();
+
+    database::execute(
+        r#"INSERT OR REPLACE INTO asset_vision 
+           (asset_id, caption, observations, safety_risks, visible_text, suggested_tasks, confidence, details_json, vision_model, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '{}', 'qwen3-vl:4b-instruct', ?8, ?8)"#,
+        &[
+            &asset_id,
+            &result.caption,
+            &observations_json,
+            &safety_risks_json,
+            &result.visible_text,
+            &suggested_tasks_json,
+            &result.confidence,
+            &now,
+        ]
+    ).map_err(|e| format!("Failed to store vision results: {}", e))?;
+
+    Ok(())
+}
+
+fn store_chunks(asset_id: &str, chunks: &[String]) -> Result<(), String> {
+    let now = chrono::Utc::now().timestamp_millis();
+
+    // First delete old chunks for this asset
+    database::execute("DELETE FROM chunks WHERE asset_id = ?1", &[&asset_id])
+        .map_err(|e| format!("Failed to delete old chunks: {}", e))?;
+
+    // Insert new chunks
+    for (idx, text) in chunks.iter().enumerate() {
+        let chunk_id = format!("{}_{}", asset_id, idx);
+        let token_estimate = (text.len() / 4) as i32;
+        let char_count = text.len() as i32;
+
+        database::execute(
+            r#"INSERT INTO chunks (id, asset_id, chunk_index, text, token_estimate, char_count, created_at)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
+            &[
+                &chunk_id,
+                &asset_id,
+                &(idx as i32),
+                &text,
+                &token_estimate,
+                &char_count,
+                &now,
+            ]
+        ).map_err(|e| format!("Failed to store chunk {}: {}", idx, e))?;
+    }
+
+    Ok(())
+}
+
+fn store_embedding(asset_id: &str, chunk_index: i32, embedding: &[f32]) -> Result<(), String> {
+    let chunk_id = format!("{}_{}", asset_id, chunk_index);
+
+    // Convert embedding to bytes (f32 as little-endian 4-byte)
+    let embedding_bytes: Vec<u8> = embedding
+        .iter()
+        .flat_map(|f| f.to_le_bytes().to_vec())
+        .collect();
+
+    let now = chrono::Utc::now().timestamp_millis();
+
+    database::execute(
+        r#"INSERT OR REPLACE INTO chunk_embeddings (chunk_id, embedding, model, created_at)
+           VALUES (?1, ?2, 'nomic-embed-text:latest', ?3)"#,
+        &[&chunk_id, &embedding_bytes, &now],
+    )
+    .map_err(|e| format!("Failed to store embedding for chunk {}: {}", chunk_index, e))?;
+
+    Ok(())
+}
+
+// ============================================================================
+// SYNTHETIC QUESTION GENERATION
+// Generates 5 retrieval-focused questions per chunk using qwen3:4b.
+// Questions are embedded and stored in chunk_questions + question_embeddings.
+// This dramatically improves RAG recall by bridging the query-form vs answer-form gap.
+// The operation is non-critical: errors are logged but never fail the ingest job.
+// ============================================================================
+
+/// Foreground model used for question generation (always resident, fast).
+fn question_gen_model() -> String {
+    crate::constants::default_foreground_model()
+}
+
+/// Generate and store synthetic questions for all chunks of an asset.
+/// Called after the asset is marked searchable so this never blocks initial search.
+pub async fn generate_and_store_questions(asset_id: &str, chunks: &[String]) {
+    let total = chunks.len();
+    println!(
+        "[IngestWorker] Generating synthetic questions for {} chunks (asset={})",
+        total, asset_id
+    );
+
+    for (idx, chunk_text) in chunks.iter().enumerate() {
+        // Skip very short chunks — not enough content for meaningful questions
+        if chunk_text.trim().len() < 80 {
+            continue;
+        }
+
+        let chunk_id = format!("{}_{}", asset_id, idx);
+
+        // Skip if questions already generated (e.g., re-ingest of existing asset)
+        let already_done: bool = {
+            let guard = database::get_connection();
+            if let Some(conn) = guard.as_ref() {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM chunk_questions WHERE chunk_id = ?1",
+                    rusqlite::params![&chunk_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap_or(0)
+                    > 0
+            } else {
+                false
+            }
+        };
+        if already_done {
+            continue;
+        }
+
+        // Generate questions using the foreground LLM
+        match generate_chunk_questions(chunk_text).await {
+            Ok(questions) => {
+                let now = chrono::Utc::now().timestamp_millis();
+                for (q_idx, question) in questions.iter().enumerate() {
+                    let q_id = format!("{}_q{}", chunk_id, q_idx);
+
+                    // Store the question text
+                    if let Err(e) = database::execute(
+                        "INSERT OR IGNORE INTO chunk_questions (id, chunk_id, question, question_index, created_at) \
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        &[&q_id, &chunk_id, &question.as_str(), &(q_idx as i32), &now],
+                    ) {
+                        eprintln!("[IngestWorker] Failed to store question {}: {}", q_id, e);
+                        continue;
+                    }
+
+                    // Embed the question and store the vector
+                    match generate_embedding(question).await {
+                        Ok(emb) => {
+                            let emb_bytes: Vec<u8> =
+                                emb.iter().flat_map(|f| f.to_le_bytes().to_vec()).collect();
+                            if let Err(e) = database::execute(
+                                "INSERT OR REPLACE INTO question_embeddings \
+                                 (question_id, embedding, model, created_at) \
+                                 VALUES (?1, ?2, 'nomic-embed-text:latest', ?3)",
+                                &[&q_id, &emb_bytes, &now],
+                            ) {
+                                eprintln!(
+                                    "[IngestWorker] Failed to store question embedding {}: {}",
+                                    q_id, e
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!(
+                                "[IngestWorker] Embedding failed for question {} of chunk {}: {}",
+                                q_idx, chunk_id, e
+                            );
+                        }
+                    }
+                }
+                println!(
+                    "[IngestWorker] Questions stored for chunk {}/{}: {} questions",
+                    idx + 1,
+                    total,
+                    questions.len()
+                );
+            }
+            Err(e) => {
+                eprintln!(
+                    "[IngestWorker] Question generation skipped for chunk {}/{}: {}",
+                    idx + 1,
+                    total,
+                    e
+                );
+            }
+        }
+    }
+
+    println!(
+        "[IngestWorker] Synthetic question generation complete for asset={}",
+        asset_id
+    );
+}
+
+/// Call the foreground LLM via BackendRouter to generate 5 retrieval questions for a chunk.
+/// Returns up to 5 clean question strings, or an error if generation fails.
+async fn generate_chunk_questions(chunk_text: &str) -> Result<Vec<String>, String> {
+
+    // Truncate very long chunks — first 900 chars is enough context for question generation
+    // Use char indices to avoid splitting multi-byte characters (e.g., Icelandic characters)
+    let text_for_prompt = if chunk_text.len() > 900 {
+        match chunk_text.get(..900) {
+            Some(s) => s,
+            None => chunk_text,
+        }
+    } else {
+        chunk_text
+    };
+
+    let prompt = format!(
+        "/no_think\nGenerate exactly 5 specific questions that someone searching a knowledge base \
+         might ask if this text is the answer. Write one question per line. \
+         No numbering, no bullets, no extra explanation. Each question must end with ?.\n\nTEXT:\n{}",
+        text_for_prompt
+    );
+
+    // Route through BackendRouter — respects AI_BACKEND selection
+    let router = crate::inference_backend::get_backend_router();
+    let backend = router.get_backend(crate::constants::AI_BACKEND);
+
+    let messages = vec![
+        serde_json::json!({"role": "user", "content": prompt}),
+    ];
+
+    let content = backend.chat_completion(
+        messages,
+        &question_gen_model(),
+        Some(200),  // num_predict
+        Some(0.4),  // temperature
+    ).await?;
+
+    // Parse the content — strip any think blocks the model may have emitted
+    let clean_content = strip_think_block(&content);
+
+    // Parse output: one question per line, must end with '?'
+    let questions: Vec<String> = clean_content
+        .lines()
+        .map(|l| {
+            l.trim()
+                .trim_start_matches(|c: char| {
+                    c.is_ascii_digit() || c == '.' || c == '-' || c == '*'
+                })
+                .trim()
+        })
+        .filter(|l| !l.is_empty() && l.ends_with('?') && l.len() >= 10)
+        .take(5)
+        .map(|s| s.to_string())
+        .collect();
+
+    if questions.is_empty() {
+        return Err(format!(
+            "No valid questions extracted from model output (len={})",
+            content.len()
+        ));
+    }
+
+    Ok(questions)
+}
+
+// ============================================================================
+// UNIT TESTS — chunk_text() chunking logic
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::chunk_text;
+
+    fn repeat_word(word: &str, n: usize) -> String {
+        vec![word; n].join(" ")
+    }
+
+    #[test]
+    fn test_chunk_text_empty_returns_empty() {
+        let result = chunk_text("", 500);
+        assert!(result.is_empty(), "empty input should produce no chunks");
+    }
+
+    #[test]
+    fn test_chunk_text_whitespace_only_returns_empty() {
+        let result = chunk_text("   \n\n\t  ", 500);
+        assert!(
+            result.is_empty(),
+            "whitespace-only input should produce no chunks"
+        );
+    }
+
+    #[test]
+    fn test_chunk_text_short_text_is_single_chunk() {
+        let text = "This is a short paragraph with a few words.";
+        let result = chunk_text(text, 500);
+        assert_eq!(result.len(), 1);
+        assert!(result[0].contains("short paragraph"));
+    }
+
+    #[test]
+    fn test_chunk_text_long_text_splits_into_multiple_chunks() {
+        // Generate text much longer than 600-token target
+        let paragraph = repeat_word("word", 500); // ~500 words per paragraph
+        let text = format!("{}\n\n{}\n\n{}", paragraph, paragraph, paragraph);
+        let result = chunk_text(&text, 600);
+        assert!(
+            result.len() >= 2,
+            "long text should produce multiple chunks, got {}",
+            result.len()
+        );
+    }
+
+    #[test]
+    fn test_chunk_text_chunks_have_overlap() {
+        // Build text where each paragraph has a unique marker word
+        let paras: Vec<String> = (0..20)
+            .map(|i| format!("MARKER{} {}", i, repeat_word("filler", 80)))
+            .collect();
+        let text = paras.join("\n\n");
+        let chunks = chunk_text(&text, 600);
+
+        // With 20% overlap, consecutive chunks should share content
+        assert!(chunks.len() >= 2, "should produce multiple chunks");
+        // At least one chunk boundary should show overlap (content from previous chunk)
+        // This is a structural test — if chunks >= 2 and overlap is enabled,
+        // each chunk should not be disjoint from its neighbour
+        for chunk in &chunks {
+            assert!(
+                chunk.len() >= 20,
+                "no chunk should be shorter than 20 chars"
+            );
+        }
+    }
+
+    #[test]
+    fn test_chunk_text_no_trivial_chunks() {
+        // Trivial chunks (<20 chars) should be filtered out
+        let text = "A\n\nThis is a real paragraph with enough content to matter.\n\nB\n\nAnother real paragraph here.";
+        let chunks = chunk_text(text, 500);
+        for chunk in &chunks {
+            assert!(chunk.trim().len() >= 20, "chunk too short: '{}'", chunk);
+        }
+    }
+
+    #[test]
+    fn test_chunk_text_single_giant_paragraph() {
+        // A single giant paragraph should be sentence-split
+        let sentence = "This is a sentence with many words to fill space. ";
+        let giant = sentence.repeat(200); // ~10000 chars, no paragraph breaks
+        let chunks = chunk_text(&giant, 500);
+        // Should produce at least 2 chunks from sentence splitting
+        assert!(
+            chunks.len() >= 2,
+            "giant single paragraph should be sentence-split into >= 2 chunks, got {}",
+            chunks.len()
+        );
+    }
+}

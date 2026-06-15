@@ -1,0 +1,10 @@
+[build]
+target = "x86_64-pc-windows-gnu"
+
+[target.x86_64-pc-windows-gnu]
+linker = "C:\\Users\\goe\\msys64\\mingw64\\bin\\clang.exe"
+ar = "C:\\Users\\goe\\msys64\\mingw64\\bin\\ar.exe"
+
+# NOTE: windres is found via PATH. When running cargo directly (not through dev.ps1),
+# ensure C:\Users\goe\msys64\mingw64\bin is in PATH. The build.rs script injects it
+# at build time as a fallback.

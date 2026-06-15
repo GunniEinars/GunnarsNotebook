@@ -1,0 +1,3734 @@
+import { ToolCall, Task, Project, CalendarEvent, Note } from '@/shared/types';
+
+import { toast } from '../components/ui/toast';
+import { ollamaService } from './ollamaService';
+import { ragService } from './ragService';
+import { refTreeService } from './refTreeService';
+import { tauriAdapter } from './tauriAdapter';
+import { ipc } from './ipc';
+import { processMeetingNoteWithAI } from './aiIntegration';
+import { updateBriefWithMeeting, getProjectBrief } from './livingProjectBrief';
+import { eventBus } from './eventBus';
+import { useNotebookResultStore } from '../store/useNotebookResultStore';
+import { searchService } from './searchService';
+import { entityResolver } from './entityResolver';
+import { recordAiCreation } from '../store/useAiAuditStore';
+
+// Custom event to signal data changes for UI refresh
+import { NAVIGATE_EVENT, DATA_CHANGED_EVENT } from './constants';
+
+// Re-export for backward compatibility with existing imports
+export { DATA_CHANGED_EVENT };
+
+export interface DataChangedDetail {
+  type: 'project' | 'task' | 'event' | 'note' | 'rfi' | 'change_order' | 'risk' | 'submittal' | 'transmittal' | 'email_intel' | 'all' | 'folder';
+  action: 'create' | 'update' | 'delete' | 'write';
+  id?: string;
+  /** Project the changed entity belongs to — used by the autonomous agent for targeted reactive cycles */
+  projectId?: string;
+}
+
+export function emitDataChanged(detail: DataChangedDetail) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(DATA_CHANGED_EVENT, { detail }));
+    console.log('[ToolExecutor] Emitted data change event:', detail);
+  }
+}
+
+/** Normalize any LLM-generated status string to a valid TaskStatus enum value. */
+function normalizeTaskStatus(
+  raw: string | undefined
+): 'todo' | 'in-progress' | 'review' | 'blocked' | 'done' {
+  if (!raw) return 'todo';
+  const s = raw.toLowerCase().replace(/_/g, '-').trim();
+  if (
+    s === 'in-progress' ||
+    s === 'in progress' ||
+    s === 'inprogress' ||
+    s === 'active' ||
+    s === 'doing'
+  )
+    return 'in-progress';
+  if (s === 'done' || s === 'completed' || s === 'complete' || s === 'finished' || s === 'closed')
+    return 'done';
+  if (s === 'review' || s === 'in-review' || s === 'in review' || s === 'reviewing')
+    return 'review';
+  if (s === 'blocked' || s === 'block' || s === 'on-hold' || s === 'on hold') return 'blocked';
+  return 'todo';
+}
+
+// Helper to normalize dates for tool execution
+// Returns a Unix timestamp in milliseconds (i64) for the Rust backend
+function normalizeDate(dateStr: string | undefined, endOfDay = true): number | undefined {
+  if (!dateStr) return undefined;
+
+  const now = new Date();
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+
+  let targetDate: Date;
+
+  if (dateStr.toLowerCase() === 'tomorrow') {
+    targetDate = tomorrow;
+  } else if (dateStr.toLowerCase() === 'today') {
+    targetDate = now;
+  } else {
+    // Try to parse it to see if it's a valid date string
+    try {
+      const d = new Date(dateStr);
+      if (!isNaN(d.getTime())) {
+        targetDate = d;
+      } else {
+        console.warn('Failed to parse date:', dateStr);
+        return undefined;
+      }
+    } catch (e) {
+      console.warn('Failed to parse date:', dateStr);
+      return undefined;
+    }
+  }
+
+  // Return Unix timestamp in milliseconds (matches Rust i64)
+  // Only set to midnight/end-of-day if the input was just a date, not a full datetime
+  // Check if input contains a time component (has 'T' followed by time)
+  const hasTimeComponent = dateStr.includes('T') && /\d{2}:\d{2}/.test(dateStr);
+  if (hasTimeComponent) {
+    // Preserve the time component from the input
+    return targetDate.getTime();
+  } else if (endOfDay) {
+    targetDate.setHours(23, 59, 59, 999);
+  } else {
+    targetDate.setHours(0, 0, 0, 0);
+  }
+  return targetDate.getTime();
+}
+
+/**
+ * AI-powered natural language date parser
+ * Handles complex phrases like "next Tuesday", "in 3 weeks", "end of month"
+ */
+async function parseNaturalLanguageDate(
+  dateStr: string | undefined,
+  endOfDay = true
+): Promise<number | undefined> {
+  if (!dateStr) return undefined;
+
+  // If input is already an ISO 8601 datetime with time component, preserve it
+  // This is crucial for events where AI provides full datetime like "2026-03-19T11:00:00"
+  const hasTimeComponent = dateStr.includes('T') && /\d{2}:\d{2}/.test(dateStr);
+  if (hasTimeComponent) {
+    const d = new Date(dateStr);
+    if (!isNaN(d.getTime())) {
+      return d.getTime();
+    }
+  }
+
+  // First try the simple normalizer to save AI calls
+  const simpleDate = normalizeDate(dateStr, endOfDay);
+  if (simpleDate) return simpleDate;
+
+  try {
+    const today = new Date().toISOString().split('T')[0];
+    const systemPrompt = `You are a date parser. Today is ${today}.
+    Convert the user's date expression into a rigid ISO 8601 date string (YYYY-MM-DD).
+    Return ONLY the date string. No text. If invalid, return "INVALID".`;
+
+    const result = await ollamaService.executeChatRequest(dateStr, systemPrompt);
+    const parsed = result.content.trim();
+
+    if (parsed && parsed !== 'INVALID' && /^\d{4}-\d{2}-\d{2}$/.test(parsed)) {
+      const d = new Date(parsed);
+      if (endOfDay) {
+        d.setHours(23, 59, 59, 999);
+      } else {
+        d.setHours(0, 0, 0, 0);
+      }
+      return d.getTime();
+    }
+  } catch (e) {
+    console.warn('AI Date parsing failed:', e);
+  }
+
+  return undefined;
+}
+
+export interface ToolResult {
+  content: string;
+  metadata?: Record<string, any>;
+  /**
+   * Previous entity state captured BEFORE the mutation.
+   * Used by the AI operations log for undo support.
+   * Set by the toolExecutor for update/delete operations.
+   */
+  previousState?: Record<string, any>;
+}
+
+/**
+ * Context for chaining tool executions
+ * Tracks created IDs so subsequent tools can reference them
+ */
+export interface ExecutionContext {
+  lastCreatedProjectId?: string;
+  lastCreatedTaskId?: string;
+  lastCreatedEventId?: string;
+  lastCreatedNoteId?: string;
+  knowledgeBaseId?: string;
+  rawUserMessage?: string;
+  sessionId?: string;
+  /** Which AI feature triggered this execution — recorded in the AI audit log. */
+  aiSource?: string;
+  /** Current project context — used by folder tools to resolve attachedFolder. */
+  projectId?: string;
+}
+
+/**
+ * If the model concatenated words (e.g. "Testingtheapp" instead of "Testing the app"),
+ * recover the correctly-spaced title from the user's raw message.
+ * Compares ignoring spaces/case — if they match, the user's version wins.
+ */
+function recoverTitle(modelTitle: string, rawMessage?: string): string {
+  if (!rawMessage || !modelTitle) return modelTitle;
+  const m = rawMessage.match(
+    /(?:called|named|titled)\s+["']?(.{1,150}?)["']?(?:[.,]\s|\s+(?:set|for|with|at|to|and|from|due|deadline|starting|ending)|$)/i
+  );
+  if (!m) return modelTitle;
+  const userTitle = m[1].trim();
+  if (
+    modelTitle.replace(/\s+/g, '').toLowerCase() === userTitle.replace(/\s+/g, '').toLowerCase()
+  ) {
+    return userTitle;
+  }
+  return modelTitle;
+}
+
+export class ToolExecutor {
+  /**
+   * Helper: Resolve project name to project ID
+   */
+  private async resolveProjectId(projectIdOrName: string | undefined): Promise<string | undefined> {
+    if (!projectIdOrName) return undefined;
+
+    // If it looks like a UUID/project ID, return as-is
+    if (/^[a-f0-9-]{36}$/i.test(projectIdOrName)) {
+      return projectIdOrName;
+    }
+
+    // Treat as project name and look it up
+    const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
+    if (!projects || projects.length === 0) return undefined;
+
+    const normalizedSearch = projectIdOrName.toLowerCase().trim();
+
+    // 1. Exact match (case-insensitive)
+    const exactMatch = projects.find((p: any) => p.name.toLowerCase() === normalizedSearch);
+    if (exactMatch) {
+      console.log(`[ToolExecutor] Exact project match "${projectIdOrName}" → ${exactMatch.id}`);
+      return exactMatch.id;
+    }
+
+    // 2. Substring match: search term must be at least 3 chars to avoid false positives
+    if (normalizedSearch.length >= 3) {
+      const substringMatch = projects.find((p: any) =>
+        p.name.toLowerCase().includes(normalizedSearch)
+      );
+      if (substringMatch) {
+        console.log(
+          `[ToolExecutor] Substring project match "${projectIdOrName}" → ${substringMatch.name}`
+        );
+        return substringMatch.id;
+      }
+    }
+
+    // 3. No match — return undefined instead of silently falling back to wrong project
+    console.warn(`[ToolExecutor] Project "${projectIdOrName}" not found. No fallback.`);
+    return undefined;
+  }
+
+  /**
+   * Fetch the current state of an entity BEFORE a mutation.
+   * Used to capture previousState for undo support.
+   * Returns a plain object of key fields, or undefined if not found.
+   */
+  private async fetchPreviousState(
+    entityType: string,
+    entityId: string
+  ): Promise<Record<string, any> | undefined> {
+    try {
+      const commandMap: Record<string, { cmd: string; idParam?: string }> = {
+        project: { cmd: 'project:get' },
+        task: { cmd: 'task:get' },
+        note: { cmd: 'note:get' },
+        event: { cmd: 'event:get' },
+        rfi: { cmd: 'note:get' }, // RFI is stored as a note with metadata
+        time_entry: { cmd: 'time_entry:list' }, // No single get
+        notebook: { cmd: 'knowledgebase:list' }, // No single get
+      };
+
+      const mapping = commandMap[entityType];
+      if (!mapping) return undefined;
+
+      if (entityType === 'time_entry' || entityType === 'notebook') {
+        // These don't have a single-get endpoint — fetch all and filter
+        const all = await tauriAdapter.invoke<any[]>(mapping.cmd, {});
+        const entity = all?.find((e: any) => e.id === entityId);
+        return entity || undefined;
+      }
+
+      const entity = await tauriAdapter.invoke<any>(mapping.cmd, entityId);
+      return entity || undefined;
+    } catch (e) {
+      console.warn(
+        `[ToolExecutor] Failed to fetch previous state for ${entityType} ${entityId}:`,
+        e
+      );
+      return undefined;
+    }
+  }
+
+  /**
+   * Execute a single tool call with optional chaining context
+   */
+  async execute(toolCall: ToolCall, context?: ExecutionContext): Promise<ToolResult> {
+    try {
+      // Resolve USE_CREATED_PROJECT placeholder
+      if (toolCall.args?.projectId === 'USE_CREATED_PROJECT') {
+        if (context?.lastCreatedProjectId) {
+          toolCall.args.projectId = context.lastCreatedProjectId;
+          console.log(
+            `[ToolExecutor] Resolved USE_CREATED_PROJECT to ${context.lastCreatedProjectId}`
+          );
+        } else {
+          // Fallback: get most recently created project
+          const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
+          if (projects && projects.length > 0) {
+            const sorted = [...projects].sort(
+              (a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+            );
+            toolCall.args.projectId = sorted[0].id;
+            console.log(
+              `[ToolExecutor] USE_CREATED_PROJECT fallback to most recent: ${sorted[0].name}`
+            );
+          }
+        }
+      }
+
+      // Resolve projectId if it looks like a project name (not a UUID)
+      if (toolCall.args?.projectId && !/^[a-f0-9-]{36}$/i.test(toolCall.args.projectId)) {
+        const resolvedId = await this.resolveProjectId(toolCall.args.projectId);
+        if (resolvedId) {
+          toolCall.args.projectId = resolvedId;
+        }
+      }
+
+      let result: any;
+      switch (toolCall.name) {
+        // Normalize alias: get_project_tasks -> list_tasks
+        case 'get_project_tasks':
+        case 'list_tasks': {
+          // Normalize project query args: projectId, project, project_name, projectName -> projectId
+          let projectRef =
+            toolCall.args?.projectId ??
+            toolCall.args?.project ??
+            toolCall.args?.project_name ??
+            toolCall.args?.projectName;
+
+          // If projectRef exists but isn't a UUID, resolve it to an ID
+          if (projectRef && !/^[a-f0-9-]{36}$/i.test(projectRef)) {
+            console.log(`[ToolExecutor] Resolving project name "${projectRef}" to ID`);
+            const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
+            if (projects && projects.length > 0) {
+              const norm = projectRef.toLowerCase().trim();
+              const matched = projects.find(
+                (p: any) =>
+                  p.name.toLowerCase().includes(norm) || norm.includes(p.name.toLowerCase())
+              );
+              if (matched) {
+                projectRef = matched.id;
+                console.log(`[ToolExecutor] Resolved to project ID: ${projectRef}`);
+              }
+            }
+          }
+
+          // Build normalized args
+          const normalizedArgs = { ...toolCall.args };
+          if (projectRef) {
+            normalizedArgs.projectId = projectRef;
+          }
+          // Remove aliased keys
+          delete normalizedArgs.project;
+          delete normalizedArgs.project_name;
+          delete normalizedArgs.projectName;
+
+          result = await tauriAdapter.invoke<any>('task:list', normalizedArgs);
+          if (!result || result.length === 0) return { content: 'No tasks found.' };
+          return {
+            content:
+              `Found ${result.length} tasks:\n` +
+              result.map((t: any) => `- [${t.status}] ${t.title} (ID: ${t.id})`).join('\n'),
+          };
+        }
+        case 'create_project': {
+          const { createNotebook: shouldCreateNotebook, ...projectData } = toolCall.args;
+          result = await tauriAdapter.invoke<any>('project:create', projectData);
+          if (!result) return { content: 'Error: Failed to create project.' };
+          emitDataChanged({ type: 'project', action: 'create', id: result.id });
+          eventBus.emit('project:created', { project: result }, result.id);
+          if (context?.aiSource) recordAiCreation('project', result.id, result.name, context.aiSource);
+
+          let notebookNote = '';
+          if (shouldCreateNotebook) {
+            const notebook = await tauriAdapter.invoke<any>('knowledgebase:create', {
+              name: `${result.name} Notebook`,
+              description: `Knowledge base for project: ${result.name}`,
+            });
+            if (notebook) {
+              await tauriAdapter.invoke<any>('project:linkKnowledgeBase', {
+                projectId: result.id,
+                knowledgeBaseId: (notebook as any).id,
+              });
+              notebookNote = ' with linked notebook';
+            }
+          }
+
+          return {
+            content: `Project "${result.name}" created${notebookNote}. You can add tasks, RFIs, and risks to it now.`,
+          };
+        }
+
+        case 'get_project': {
+          const projectId = toolCall.args.id;
+          if (!projectId) return { content: 'Error: Project ID is required.' };
+          const project = await tauriAdapter.invoke<any>('project:get', projectId);
+          if (!project) return { content: `Error: Project with ID ${projectId} not found.` };
+          return {
+            content: `Project: ${project.name}\nStatus: ${project.status}\nType: ${project.type || 'N/A'}\nDescription: ${project.description || 'None'}\nBudget: ${project.budget || 'Not set'}\nID: ${project.id}`,
+          };
+        }
+
+        case 'link_notebook_to_project': {
+          // Accept _projectName (DirectCRUD fast-path) OR projectName/name (LLM-provided)
+          const { _projectName, projectName, name: argName, projectId } = toolCall.args;
+          const resolvedName = _projectName || projectName || argName;
+          const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
+          if (!projects || projects.length === 0) return { content: 'Error: No projects found.' };
+
+          let project: any = null;
+          if (projectId) {
+            project = projects.find((p: any) => p.id === projectId);
+          } else if (resolvedName) {
+            const norm = resolvedName.toLowerCase().trim();
+            project = projects.find(
+              (p: any) => p.name.toLowerCase().includes(norm) || norm.includes(p.name.toLowerCase())
+            );
+          }
+
+          if (!project) {
+            return {
+              content: `Error: Could not find a project matching "${resolvedName || projectId}". Check the project name and try again.`,
+            };
+          }
+
+          const notebook = await tauriAdapter.invoke<any>('knowledgebase:create', {
+            name: `${project.name} Notebook`,
+            description: `Knowledge base for project: ${project.name}`,
+          });
+
+          if (!notebook) return { content: 'Error: Failed to create the knowledge base.' };
+
+          await tauriAdapter.invoke<any>('project:linkKnowledgeBase', {
+            projectId: project.id,
+            knowledgeBaseId: (notebook as any).id,
+          });
+
+          emitDataChanged({ type: 'project', action: 'update', id: project.id });
+          return {
+            content: `Successfully created and linked a notebook to "${project.name}". You can now upload documents to it.`,
+          };
+        }
+
+        case 'create_task': {
+          const { _projectName, task_name, deadline, ...taskData } = toolCall.args;
+
+          // Map model output field names to expected field names
+          if (task_name) taskData.title = task_name;
+          if (deadline) taskData.dueDate = deadline;
+
+          if (taskData.title)
+            taskData.title = recoverTitle(taskData.title, context?.rawUserMessage);
+
+          {
+            const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
+            if (!projects || projects.length === 0)
+              return { content: 'Error: No projects found. Please create a project first.' };
+
+            // Validate existing projectId — model may hallucinate an ID if live context was empty
+            const projectIdValid =
+              taskData.projectId && projects.some((p: any) => p.id === taskData.projectId);
+
+            if (!projectIdValid) {
+              // Clear invalid/hallucinated projectId so name-lookup runs
+              if (taskData.projectId) {
+                console.warn(
+                  `[ToolExecutor] projectId "${taskData.projectId}" not in project list — falling back to name lookup`
+                );
+                taskData.projectId = undefined;
+              }
+
+              // Also check for projectName field (some model outputs use this)
+              const resolvedName = _projectName || (toolCall.args as any).projectName;
+
+              if (resolvedName) {
+                const normalizedSearch = resolvedName.toLowerCase().trim();
+                const matchedProject = projects.find(
+                  (p: any) =>
+                    p.name.toLowerCase().includes(normalizedSearch) ||
+                    normalizedSearch.includes(p.name.toLowerCase())
+                );
+
+                if (matchedProject) {
+                  taskData.projectId = matchedProject.id;
+                  console.log(
+                    `[ToolExecutor] Found project by name: ${matchedProject.name} (${matchedProject.id})`
+                  );
+                } else {
+                  const sortedProjects = [...projects].sort(
+                    (a: any, b: any) =>
+                      new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+                  );
+                  taskData.projectId = sortedProjects[0].id;
+                  console.log(
+                    `[ToolExecutor] Project "${resolvedName}" not found, using most recent: ${sortedProjects[0].name}`
+                  );
+                }
+              } else if (context?.lastCreatedProjectId) {
+                taskData.projectId = context.lastCreatedProjectId;
+              } else if (projects.length === 1) {
+                taskData.projectId = projects[0].id;
+              } else {
+                const sortedProjects = [...projects].sort(
+                  (a: any, b: any) =>
+                    new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+                );
+                taskData.projectId = sortedProjects[0].id;
+                console.log(
+                  `[ToolExecutor] Auto-selected most recent project: ${sortedProjects[0].name}`
+                );
+              }
+            }
+          }
+
+          // Normalize dates (using AI if needed)
+          if (taskData.dueDate) taskData.dueDate = await parseNaturalLanguageDate(taskData.dueDate);
+          if (taskData.startDate)
+            taskData.startDate = await parseNaturalLanguageDate(taskData.startDate);
+
+          // Normalize status to a valid TaskStatus enum value — LLMs often output
+          // 'in progress', 'completed', 'doing' etc. which silently drop from KanbanBoard.
+          taskData.status = normalizeTaskStatus(taskData.status);
+          // Keep kanbanColumn in sync with status so both columns in Rust DB agree.
+          taskData.kanbanColumn = taskData.status;
+
+          // ── Duplicate detection ──────────────────────────────────────────
+          // Block creation when an identical or very similar non-done task already exists.
+          // Both exact and fuzzy matches redirect to update_task instead of creating noise.
+          try {
+            const existingTasks = await tauriAdapter.invoke<any[]>('task:list', {
+              projectId: taskData.projectId,
+            });
+            if (existingTasks && existingTasks.length > 0 && taskData.title) {
+              const normalizeTitle = (s: string) =>
+                s.toLowerCase().replace(/[^a-z0-9\u00C0-\u024F]/g, '').trim();
+              const newNorm = normalizeTitle(String(taskData.title));
+
+              const exactMatch = existingTasks.find(
+                (t: any) => normalizeTitle(t.title) === newNorm && t.status !== 'done'
+              );
+              if (exactMatch) {
+                console.warn(
+                  `[ToolExecutor] Duplicate task blocked: "${taskData.title}" matches existing "${exactMatch.title}" (ID: ${exactMatch.id})`
+                );
+                return {
+                  content: `Blocked: task "${exactMatch.title}" already exists (id: ${exactMatch.id}, status: ${exactMatch.status}). Use update_task with id="${exactMatch.id}" to change priority, update description, or escalate — do not create a duplicate.`,
+                  metadata: { skipped: true, reason: 'duplicate', existingId: exactMatch.id },
+                };
+              }
+
+              // Fuzzy check: substring containment (catches "Review the contract" vs "Review contract")
+              const fuzzyMatch = existingTasks.find((t: any) => {
+                if (t.status === 'done') return false;
+                const existingNorm = normalizeTitle(t.title);
+                if (existingNorm.length < 4 || newNorm.length < 4) return false;
+                const shorter = existingNorm.length < newNorm.length ? existingNorm : newNorm;
+                const longer = existingNorm.length < newNorm.length ? newNorm : existingNorm;
+                return longer.includes(shorter) && shorter.length >= longer.length * 0.7;
+              });
+
+              if (fuzzyMatch) {
+                console.warn(
+                  `[ToolExecutor] Similar task blocked: "${taskData.title}" ≈ "${fuzzyMatch.title}" (ID: ${fuzzyMatch.id})`
+                );
+                return {
+                  content: `Blocked: a very similar task "${fuzzyMatch.title}" already exists (id: ${fuzzyMatch.id}, status: ${fuzzyMatch.status}). Use update_task with id="${fuzzyMatch.id}" to modify the existing task — do not create a duplicate.`,
+                  metadata: { skipped: true, reason: 'similar_exists', existingId: fuzzyMatch.id },
+                };
+              }
+            }
+          } catch (dupCheckErr) {
+            console.warn('[ToolExecutor] Duplicate check failed (non-blocking):', dupCheckErr);
+            // Continue with creation — don't block on check failure
+          }
+
+          result = await tauriAdapter.invoke<any>('task:create', taskData);
+          if (!result) return { content: 'Error: Failed to create task.' };
+
+          // Emit change event for UI refresh
+          emitDataChanged({ type: 'task', action: 'create', id: result.id, projectId: taskData.projectId });
+          if (context?.aiSource) recordAiCreation('task', result.id, result.title, context.aiSource);
+
+          // Emit to event bus for AI agents
+          eventBus.emit('task:created', { task: result }, taskData.projectId);
+
+          const dueDateStr = taskData.dueDate
+            ? ` due ${new Date(taskData.dueDate).toLocaleDateString()}`
+            : '';
+          return {
+            content: `Task "${result.title}" created${dueDateStr}${taskData.priority && taskData.priority !== 'medium' ? ` [${taskData.priority}]` : ''}.`,
+          };
+        }
+
+        case 'list_projects':
+          result = await tauriAdapter.invoke<any>('project:list', undefined);
+          if (!result || result.length === 0)
+            return { content: 'No projects found in the system.' };
+          return {
+            content:
+              `Found ${result.length} projects:\n` +
+              result.map((p: any) => `- ${p.name}`).join('\n'),
+          };
+
+        case 'list_notes': {
+          const { projectId, limit } = toolCall.args;
+          const params: any = {};
+          if (projectId) params.projectId = projectId;
+          if (limit) params.limit = limit;
+          const notes = (await tauriAdapter.invoke<any>('note:list', params)) || [];
+          if (notes.length === 0) return { content: 'No notes found.' };
+          const noteLines = notes
+            .slice(0, 20)
+            .map(
+              (n: any) =>
+                `- [${n.id}] ${n.title}${n.projectId ? ` (project: ${n.projectId})` : ''}${n.updatedAt ? ` — ${new Date(n.updatedAt).toLocaleDateString()}` : ''}`
+            )
+            .join('\n');
+          return { content: `Found ${notes.length} note(s):\n${noteLines}` };
+        }
+
+        case 'update_note': {
+          const { _noteTitle, ...rawUpdateArgs } = toolCall.args;
+          let { id, ...updateData } = rawUpdateArgs;
+          // Title-based lookup: model may not know the real UUID after just creating a note.
+          // Fetch note list and find by title if id is missing or looks like a title (no hyphens).
+          if ((!id || !id.includes('-')) && _noteTitle) {
+            const allNotes = (await tauriAdapter.invoke<any>('note:list', {})) as any[];
+            const match =
+              allNotes?.find((n: any) => n.title?.toLowerCase() === _noteTitle.toLowerCase()) ||
+              allNotes?.find((n: any) => n.title?.toLowerCase().includes(_noteTitle.toLowerCase()));
+            if (match) id = match.id;
+          }
+          if (!id) return { content: 'Error: Note ID is required to update a note.' };
+          // Capture previous state for undo support
+          const prevNoteState = await this.fetchPreviousState('note', id);
+          result = await tauriAdapter.invoke<any>('note:update', { id, data: updateData });
+          if (!result) return { content: `Failed to update note: Note not found` };
+          emitDataChanged({ type: 'note', action: 'update', id: result.id });
+
+          // Phase 6B: Fire-and-forget embedding update for the updated note
+          tauriAdapter.invoke('note:updateEmbedding', result.id).catch((e) => {
+            console.warn('[ToolExecutor] Note embedding update failed (non-blocking):', e);
+          });
+          return {
+            content: `Successfully updated note: ${result.title} (ID: ${result.id})`,
+            previousState: prevNoteState,
+          };
+        }
+
+        case 'create_note': {
+          const { _projectName, ...noteData } = toolCall.args;
+          if (noteData.title)
+            noteData.title = recoverTitle(noteData.title, context?.rawUserMessage);
+
+          // Ensure we have a project ID — check _projectName, then projectName alias
+          const resolvedNoteName = _projectName || (toolCall.args as any).projectName;
+          if (!noteData.projectId && resolvedNoteName) {
+            const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
+            const project = projects?.find((p: any) =>
+              p.name.toLowerCase().includes(resolvedNoteName.toLowerCase())
+            );
+            if (project) {
+              noteData.projectId = project.id;
+            }
+          }
+
+          // Use the project Atlas is currently working on before falling back to recency sort
+          if (!noteData.projectId && context?.lastCreatedProjectId) {
+            noteData.projectId = context.lastCreatedProjectId;
+          }
+
+          if (!noteData.projectId) {
+            const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
+            if (projects && projects.length > 0) {
+              const sortedProjects = [...projects].sort(
+                (a: any, b: any) =>
+                  new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+              );
+              noteData.projectId = sortedProjects[0].id;
+            } else {
+              return { content: 'Error: No project found to create the note in.' };
+            }
+          }
+
+          // Infer content from raw user message when model omits it
+          if (!noteData.content && context?.rawUserMessage) {
+            const titleStr = noteData.title as string;
+            const rawMsg = context.rawUserMessage;
+            const titleIdx = rawMsg.toLowerCase().indexOf(titleStr.toLowerCase());
+            if (titleIdx !== -1) {
+              const afterTitle = rawMsg
+                .slice(titleIdx + titleStr.length)
+                .replace(/^[.!?,\s]+/, '')
+                .trim();
+              if (afterTitle.length > 5) {
+                noteData.content = afterTitle;
+              }
+            }
+          }
+
+          // ── Note title dedup ─────────────────────────────────────────────
+          // Prevent creating a note when one with a similar title already exists
+          // in the same project within the last 7 days.
+          try {
+            const existingNotes = await tauriAdapter.invoke<any[]>('note:list', {
+              projectId: noteData.projectId,
+            });
+            if (existingNotes && existingNotes.length > 0 && noteData.title) {
+              const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+              const normalizeNoteTitle = (s: string) =>
+                s.toLowerCase().replace(/[^a-z0-9À-ɏ]/g, '').trim();
+              const newNorm = normalizeNoteTitle(String(noteData.title));
+
+              const recentDuplicate = existingNotes.find((n: any) => {
+                const nDate = new Date(n.updatedAt ?? n.createdAt ?? 0).getTime();
+                if (nDate < sevenDaysAgo) return false;
+                const existingNorm = normalizeNoteTitle(n.title || '');
+                if (existingNorm.length < 4 || newNorm.length < 4) return false;
+                if (existingNorm === newNorm) return true;
+                const shorter = existingNorm.length < newNorm.length ? existingNorm : newNorm;
+                const longer  = existingNorm.length < newNorm.length ? newNorm : existingNorm;
+                return longer.includes(shorter) && shorter.length >= longer.length * 0.7;
+              });
+
+              if (recentDuplicate) {
+                console.warn(
+                  `[ToolExecutor] Duplicate note blocked: "${noteData.title}" ≈ "${recentDuplicate.title}" (ID: ${recentDuplicate.id})`
+                );
+                return {
+                  content: `Blocked: a similar note "${recentDuplicate.title}" was already created recently (id: ${recentDuplicate.id}). Update the existing note instead of creating a duplicate.`,
+                  metadata: { skipped: true, reason: 'duplicate_note', existingId: recentDuplicate.id },
+                };
+              }
+            }
+          } catch (noteDupErr) {
+            console.warn('[ToolExecutor] Note duplicate check failed (non-blocking):', noteDupErr);
+          }
+
+          result = await tauriAdapter.invoke<any>('note:create', noteData);
+          if (!result) return { content: 'Error: Failed to create note.' };
+
+          emitDataChanged({ type: 'note', action: 'create', id: result.id, projectId: noteData.projectId as string });
+          if (context?.aiSource) recordAiCreation('note', result.id, result.title, context.aiSource);
+
+          // Phase 6B: Fire-and-forget embedding update for the new note
+          tauriAdapter.invoke('note:updateEmbedding', result.id).catch((e) => {
+            console.warn('[ToolExecutor] Note embedding update failed (non-blocking):', e);
+          });
+
+          // Emit to event bus for AI agents
+          eventBus.emit('note:created', { note: result }, noteData.projectId as string);
+
+          // Process meeting note with AI if it looks like meeting content
+          // Fire-and-forget: do not block note creation or CatchUp loop
+          if (noteData.projectId && noteData.content) {
+            const meetingKeywords = [
+              'fundur',
+              'meeting',
+              'mötun',
+              'viðtök',
+              'atkvaði',
+              'decision',
+              'action',
+              'aðgerð',
+              'agenda',
+            ];
+            const contentLower = (noteData.content as string).toLowerCase();
+            const isMeetingNote = meetingKeywords.some((kw) => contentLower.includes(kw));
+
+            if (isMeetingNote) {
+              // Defer meeting note processing by 45-60 seconds
+              // This ensures CatchUp completes and user can chat immediately
+              // Sequential extraction prevents queue blocking
+              const delayMs = 45000 + Math.random() * 15000; // 45-60 seconds with jitter
+              console.log(
+                `[ToolExecutor] Scheduling meeting note processing in ${Math.round(delayMs / 1000)}s (sequential, non-blocking)...`
+              );
+
+              setTimeout(() => {
+                console.log(
+                  '[ToolExecutor] Starting deferred meeting note processing with AI (background, sequential)...'
+                );
+                processMeetingNoteWithAI(
+                  noteData.content as string,
+                  noteData.projectId as string,
+                  new Date().toISOString().split('T')[0],
+                  result.id
+                )
+                  .then((analysis) => {
+                    // Update the living brief with the meeting analysis
+                    return updateBriefWithMeeting(noteData.projectId as string, analysis).then(
+                      () => {
+                        console.log('[ToolExecutor] Meeting note processed (background):', {
+                          decisions: analysis.decisions.length,
+                          actions: analysis.actions.length,
+                          risks: analysis.risks.length,
+                        });
+                      }
+                    );
+                  })
+                  .catch((error) => {
+                    console.warn(
+                      '[ToolExecutor] Failed to process meeting note with AI (background):',
+                      error
+                    );
+                    // Don't fail the note creation if AI processing fails
+                  });
+              }, delayMs);
+            }
+          }
+
+          // Show success notification
+          toast.success('Note created', `${result.title} has been saved`);
+
+          return { content: `Note "${result.title}" saved.` };
+        }
+
+        case 'create_event': {
+          const { _projectName, ...eventData } = toolCall.args;
+          if (eventData.title)
+            eventData.title = recoverTitle(eventData.title, context?.rawUserMessage);
+
+          // If startDate contains a time component (like "2026-03-30T16:00:00"), extract it to startTime
+          if (
+            eventData.startDate &&
+            typeof eventData.startDate === 'string' &&
+            eventData.startDate.includes('T')
+          ) {
+            const dt = new Date(eventData.startDate);
+            if (!isNaN(dt.getTime())) {
+              const hours = dt.getHours().toString().padStart(2, '0');
+              const mins = dt.getMinutes().toString().padStart(2, '0');
+              eventData.startTime = `${hours}:${mins}`;
+              // Keep only the date part
+              eventData.startDate = eventData.startDate.split('T')[0];
+            }
+          }
+          // Same for endDate
+          if (
+            eventData.endDate &&
+            typeof eventData.endDate === 'string' &&
+            eventData.endDate.includes('T')
+          ) {
+            const dt = new Date(eventData.endDate);
+            if (!isNaN(dt.getTime())) {
+              const hours = dt.getHours().toString().padStart(2, '0');
+              const mins = dt.getMinutes().toString().padStart(2, '0');
+              eventData.endTime = `${hours}:${mins}`;
+              eventData.endDate = eventData.endDate.split('T')[0];
+            }
+          }
+
+          // Ensure we have a project ID
+          if (!eventData.projectId && _projectName) {
+            const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
+            const project = projects?.find((p: any) =>
+              p.name.toLowerCase().includes(_projectName.toLowerCase())
+            );
+            if (project) {
+              eventData.projectId = project.id;
+            }
+          }
+
+          // Use the project Atlas is currently working on before falling back to recency sort
+          if (!eventData.projectId && context?.lastCreatedProjectId) {
+            eventData.projectId = context.lastCreatedProjectId;
+          }
+
+          if (!eventData.projectId) {
+            const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
+            if (projects && projects.length > 0) {
+              const sortedProjects = [...projects].sort(
+                (a: any, b: any) =>
+                  new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+              );
+              eventData.projectId = sortedProjects[0].id;
+            } else {
+              return { content: 'Error: No project found to create the event in.' };
+            }
+          }
+
+          // If model provided a full ISO8601 datetime in startTime (old format), extract startDate+startTime
+          if (eventData.startTime && !eventData.startDate) {
+            const dt = new Date(String(eventData.startTime));
+            if (!isNaN(dt.getTime())) {
+              eventData.startDate = dt.toISOString().split('T')[0];
+              eventData.startTime = `${dt.getHours().toString().padStart(2, '0')}:${dt.getMinutes().toString().padStart(2, '0')}`;
+            }
+          }
+          if (eventData.endTime && !eventData.endDate) {
+            const dt = new Date(String(eventData.endTime));
+            if (!isNaN(dt.getTime())) {
+              eventData.endDate = dt.toISOString().split('T')[0];
+              eventData.endTime = `${dt.getHours().toString().padStart(2, '0')}:${dt.getMinutes().toString().padStart(2, '0')}`;
+            }
+          }
+
+          // Track if endDate was originally provided (before any processing)
+          const endDateWasProvided = !!eventData.endDate;
+
+          // Default startTime to 09:00 if not provided (per EVENT TIME RULES)
+          if (!eventData.startTime) {
+            eventData.startTime = '09:00';
+          }
+          if (!eventData.endTime && eventData.endDate) {
+            // Default endTime to startTime + 1hr
+            const [sh, sm] = String(eventData.startTime || '09:00')
+              .split(':')
+              .map(Number);
+            const endH = (sh + 1) % 24;
+            eventData.endTime = `${String(endH).padStart(2, '0')}:${String(sm || 0).padStart(2, '0')}`;
+          }
+
+          // Normalize dates (using AI if needed) - use midnight (not end-of-day) so time override works cleanly
+          console.log(
+            '[ToolExecutor] Before parseNaturalLanguageDate - startDate:',
+            eventData.startDate,
+            'startTime:',
+            eventData.startTime
+          );
+          if (eventData.startDate)
+            eventData.startDate = await parseNaturalLanguageDate(
+              String(eventData.startDate),
+              false
+            );
+          if (eventData.endDate)
+            eventData.endDate = await parseNaturalLanguageDate(String(eventData.endDate), false);
+          else if (!eventData.endDate) eventData.endDate = eventData.startDate;
+          console.log(
+            '[ToolExecutor] After parseNaturalLanguageDate - startDate:',
+            eventData.startDate,
+            'startTime:',
+            eventData.startTime
+          );
+
+          // Combine dates with times → produce i64 timestamps for Rust
+          // startDate = full timestamp, startTime = HH:MM string for Rust
+          console.log(
+            '[ToolExecutor] Before combine - startDate:',
+            eventData.startDate,
+            'startTime:',
+            eventData.startTime
+          );
+          if (eventData.startDate && eventData.startTime) {
+            try {
+              const startDateObj = new Date(eventData.startDate);
+              const timeStr = String(eventData.startTime);
+              if (timeStr.includes(':')) {
+                const [h, m] = timeStr.split(':').map(Number);
+                if (!isNaN(h) && !isNaN(m) && h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+                  startDateObj.setHours(h, m, 0, 0);
+                  if (!isNaN(startDateObj.getTime())) {
+                    eventData.startDate = startDateObj.getTime();
+                    // Keep startTime as HH:MM string for Rust to parse correctly
+                    console.log(
+                      '[ToolExecutor] Combined start:',
+                      new Date(eventData.startDate).toISOString(),
+                      'startTime:',
+                      eventData.startTime
+                    );
+                  }
+                }
+              }
+            } catch (e) {
+              console.error('Failed to parse start date/time:', e);
+            }
+          }
+
+          if (eventData.endDate && eventData.endTime) {
+            try {
+              const endDateObj = new Date(eventData.endDate);
+              const timeStr = String(eventData.endTime);
+              if (timeStr.includes(':')) {
+                const [h, m] = timeStr.split(':').map(Number);
+                if (!isNaN(h) && !isNaN(m) && h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+                  endDateObj.setHours(h, m, 0, 0);
+                  if (!isNaN(endDateObj.getTime())) {
+                    eventData.endDate = endDateObj.getTime();
+                    // Keep endTime as HH:MM string for Rust to parse correctly
+                  }
+                }
+              }
+            } catch (e) {
+              console.error('Failed to parse end date/time:', e);
+            }
+          }
+
+          // If endTime was not provided but startTime was AND endDate was not provided, set endDate to 1 hour after startDate
+          // Note: Only apply this default if endDate wasn't explicitly provided (either as timestamp or string)
+          if (
+            typeof eventData.startDate === 'number' &&
+            !eventData.endTime &&
+            !endDateWasProvided
+          ) {
+            const endDate = new Date(eventData.startDate);
+            endDate.setHours(endDate.getHours() + 1);
+            eventData.endDate = endDate.getTime();
+            // Derive endTime from the +1hr end date so Rust stores correct minutes
+            eventData.endTime = `${String(endDate.getHours()).padStart(2, '0')}:${String(endDate.getMinutes()).padStart(2, '0')}`;
+          }
+
+          console.log('[ToolExecutor] create_event final eventData:', JSON.stringify(eventData));
+          result = await tauriAdapter.invoke<CalendarEvent>('event_create', eventData);
+          if (!result) return { content: 'Error: Failed to schedule event.' };
+          emitDataChanged({ type: 'event', action: 'create', id: result.id, projectId: eventData.projectId as string });
+          if (context?.aiSource) recordAiCreation('event', result.id, result.title, context.aiSource);
+          const startMins = result.startTime;
+          const startTimeStr = `${String(Math.floor(startMins / 60)).padStart(2, '0')}:${String(startMins % 60).padStart(2, '0')}`;
+          const endMins = result.endTime;
+          const endTimeStr = `${String(Math.floor(endMins / 60)).padStart(2, '0')}:${String(endMins % 60).padStart(2, '0')}`;
+          return {
+            content: `Event "${result.title}" scheduled for ${new Date(result.startDate).toLocaleDateString()} at ${startTimeStr}–${endTimeStr} (ID: ${result.id}).`,
+          };
+        }
+
+        case 'analyze_file': {
+          const { filePaths, query } = toolCall.args;
+          const userQuery = query || 'Summarize these documents';
+
+          // 1. Retrieve context
+          let ragResult;
+
+          if (filePaths && Array.isArray(filePaths) && filePaths.length > 0) {
+            // Specific files requested
+            ragResult = await ragService.query({
+              query: userQuery,
+              sources: filePaths,
+              maxResults: 20,
+            });
+          } else {
+            // General search across all documents
+            ragResult = await ragService.query({
+              query: userQuery,
+              maxResults: 15,
+            });
+          }
+
+          if (!ragResult.success || !ragResult.context || !ragResult.context.contextText) {
+            return { content: `Could not find relevant content to analyze. Query: "${userQuery}"` };
+          }
+
+          // 2. Analyze with LLM
+          const systemPrompt = `You are a document analyst. 
+          Analyze the provided context from the user's files and answer their query.
+          
+          ${filePaths ? `Files: ${filePaths.join(', ')}` : 'Source: Knowledge Base'}
+          
+          ## Rules
+          1. Answer ONLY based on the context provided.
+          2. If the context is insufficient, state what is missing.
+          3. Be comprehensive and detailed.
+          4. Use markdown for formatting (bullet points, headers).
+          `;
+
+          const userPrompt = `Context:\n${ragResult.context.contextText}\n\nQuery: ${userQuery}`;
+
+          try {
+            // Use the heavy model for analysis if available, otherwise default
+            const result = await ollamaService.executeChatRequest(userPrompt, systemPrompt);
+            return { content: result.content };
+          } catch (e) {
+            return {
+              content: `Error analyzing files: ${e instanceof Error ? e.message : String(e)}`,
+            };
+          }
+        }
+
+        case 'update_task': {
+          // eslint-disable-next-line prefer-const
+          let { id: taskId, targetName, _needsTaskLookup, ...taskData } = toolCall.args;
+
+          // Check if taskId is actually a name (not a UUID)
+          if (taskId && !/^[a-f0-9-]{36}$/i.test(taskId)) {
+            console.log(
+              `[ToolExecutor] taskId "${taskId}" looks like a name, treating as targetName`
+            );
+            targetName = taskId;
+            taskId = undefined;
+          }
+
+          // If we need to look up the task (from direct tool match without ID)
+          if (_needsTaskLookup || !taskId) {
+            const tasks = await tauriAdapter.invoke<Task[]>('task:list', {});
+            if (!tasks || tasks.length === 0) {
+              return { content: 'Error: No tasks found. Please create a task first.' };
+            }
+
+            // Try to find by targetName if provided
+            if (targetName) {
+              const normalizedSearch = targetName.toLowerCase().trim();
+              const matchedTask = tasks.find(
+                (t: any) =>
+                  t.title.toLowerCase().includes(normalizedSearch) ||
+                  normalizedSearch.includes(t.title.toLowerCase())
+              );
+
+              if (matchedTask) {
+                taskId = matchedTask.id;
+                console.log(`[ToolExecutor] Found task by name: ${matchedTask.title} (${taskId})`);
+              } else {
+                console.log(
+                  `[ToolExecutor] Task "${targetName}" not found, falling back to recent.`
+                );
+              }
+            }
+
+            // If still no taskId, fall back to default logic
+            if (!taskId) {
+              // If there's only one task, use it
+              if (tasks.length === 1) {
+                taskId = tasks[0].id;
+                console.log(
+                  `[ToolExecutor] Auto-selected only task: ${tasks[0].title} (${taskId})`
+                );
+              } else {
+                // Use the most recently updated task as a reasonable default
+                const sortedTasks = [...tasks].sort(
+                  (a: any, b: any) =>
+                    new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+                );
+                taskId = sortedTasks[0].id;
+                console.log(
+                  `[ToolExecutor] Auto-selected most recent task: ${sortedTasks[0].title} (${taskId})`
+                );
+              }
+            }
+          }
+
+          // Normalize dates (using AI if needed)
+          if (taskData.dueDate) taskData.dueDate = await parseNaturalLanguageDate(taskData.dueDate);
+          if (taskData.startDate)
+            taskData.startDate = await parseNaturalLanguageDate(taskData.startDate);
+
+          // Keep kanbanColumn in sync when status is explicitly updated.
+          // Without this, dragging a card in KanbanBoard (status only) diverges from kanbanColumn,
+          // causing the task to appear in the wrong column on next load.
+          if (taskData.status) {
+            taskData.status = normalizeTaskStatus(taskData.status);
+            taskData.kanbanColumn = taskData.status;
+          }
+
+          // Capture previous state for undo support
+          const prevTaskState = await this.fetchPreviousState('task', taskId);
+
+          result = await tauriAdapter.invoke<any>('task:update', { id: taskId, data: taskData });
+          if (!result) return { content: `Error: Task with ID ${taskId} not found.` };
+
+          emitDataChanged({ type: 'task', action: 'update', id: taskId, projectId: toolCall.args.projectId as string | undefined });
+
+          // Build a descriptive response
+          const taskUpdates: string[] = [];
+          if (taskData.status) taskUpdates.push(`Status: ${taskData.status}`);
+          if (taskData.priority) taskUpdates.push(`Priority: ${taskData.priority}`);
+          if (taskData.title) taskUpdates.push(`Title: ${taskData.title}`);
+          if (taskData.description) taskUpdates.push(`Description updated`);
+          if (taskData.dueDate) taskUpdates.push(`Due Date: ${taskData.dueDate}`);
+          if (taskData.estimatedHours) taskUpdates.push(`Estimated: ${taskData.estimatedHours}h`);
+
+          return {
+            content: `Successfully updated task "${result.title}"${taskUpdates.length > 0 ? ` (${taskUpdates.join(', ')})` : ''} (ID: ${result.id})`,
+            previousState: prevTaskState,
+          };
+        }
+
+        case 'update_project': {
+          // eslint-disable-next-line prefer-const
+          let { id: projectId, _needsProjectLookup, ...projectData } = toolCall.args;
+
+          // If we need to look up the project (from direct tool match without ID)
+          if (_needsProjectLookup || !projectId) {
+            const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
+            if (!projects || projects.length === 0) {
+              return { content: 'Error: No projects found. Please create a project first.' };
+            }
+            // If there's only one project, use it
+            if (projects.length === 1) {
+              projectId = projects[0].id;
+              console.log(
+                `[ToolExecutor] Auto-selected only project: ${projects[0].name} (${projectId})`
+              );
+            } else {
+              // Use the most recently updated project as a reasonable default
+              const sortedProjects = [...projects].sort(
+                (a: any, b: any) =>
+                  new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+              );
+              projectId = sortedProjects[0].id;
+              console.log(
+                `[ToolExecutor] Auto-selected most recent project: ${sortedProjects[0].name} (${projectId})`
+              );
+            }
+          }
+
+          // Capture previous state for undo support
+          const prevProjectState = await this.fetchPreviousState('project', projectId);
+
+          result = await tauriAdapter.invoke<any>('project:update', {
+            id: projectId,
+            data: projectData,
+          });
+          if (!result) return { content: `Error: Project with ID ${projectId} not found.` };
+
+          emitDataChanged({ type: 'project', action: 'update', id: projectId });
+
+          // Build a descriptive response
+          const updates: string[] = [];
+          if (projectData.type) updates.push(`Type: ${projectData.type}`);
+          if (projectData.status) updates.push(`Status: ${projectData.status}`);
+          if (projectData.name) updates.push(`Name: ${projectData.name}`);
+
+          return {
+            content: `Successfully updated project "${result.name}"${updates.length > 0 ? ` (${updates.join(', ')})` : ''}`,
+            previousState: prevProjectState,
+          };
+        }
+
+        case 'search_notes':
+          result = await tauriAdapter.invoke<Note[]>('note:search', toolCall.args.query);
+          if (!result || result.length === 0)
+            return { content: `No notes found for "${toolCall.args.query}".` };
+          return {
+            content:
+              `Found ${result.length} notes:\n` +
+              result.map((n: any) => `- ${n.title} (ID: ${n.id})`).join('\n'),
+          };
+
+        case 'list_events':
+          result = await tauriAdapter.invoke<CalendarEvent[]>('event:list', toolCall.args);
+          if (!result || result.length === 0) return { content: 'No upcoming events found.' };
+          return {
+            content:
+              `Found ${result.length} events:\n` +
+              result
+                .map((e: any) => `- ${e.title} (${new Date(e.startDate).toLocaleDateString()})`)
+                .join('\n'),
+          };
+
+        case 'delete_project': {
+          // Confirmation is handled upstream by agentController pendingProposal — execute directly.
+          let projId = toolCall.args.id as string | undefined;
+          const projName = toolCall.args.name as string | undefined;
+          if (projId) {
+            const found = (await tauriAdapter.invoke<any>('project:get', projId)) as any;
+            if (!found) projId = undefined;
+          }
+          if (!projId && projName) {
+            const all = (await tauriAdapter.invoke<any>('project:list', {})) as any[];
+            const match = all?.find(
+              (p: any) => p.name?.toLowerCase().trim() === projName.toLowerCase().trim()
+            );
+            if (!match) return { content: `Could not find project "${projName}" to delete.` };
+            projId = match.id;
+          }
+          if (!projId) return { content: 'Could not identify which project to delete.' };
+          // Capture previous state for undo (recreate) support
+          const prevProjState = await this.fetchPreviousState('project', projId);
+          await tauriAdapter.invoke<any>('project:delete', projId);
+          emitDataChanged({ type: 'project', action: 'delete', id: projId });
+          return {
+            content: `Successfully deleted project: ${projName || projId}`,
+            previousState: prevProjState,
+          };
+        }
+
+        case 'delete_task': {
+          // Confirmation is handled upstream by agentController pendingProposal — execute directly.
+          // Resolve actual ID: model often lacks valid UUIDs — verify then fall back to title lookup.
+          let taskId = toolCall.args.id as string | undefined;
+          const taskTitle = toolCall.args.title as string | undefined;
+          if (taskId) {
+            const found = (await tauriAdapter.invoke<any>('task:get', taskId)) as any;
+            if (!found) taskId = undefined; // ID invalid — try title lookup
+          }
+          if (!taskId && taskTitle) {
+            const all = (await tauriAdapter.invoke<any>('task:list', {})) as any[];
+            const match = all?.find(
+              (t: any) => t.title?.toLowerCase().trim() === taskTitle.toLowerCase().trim()
+            );
+            if (match) {
+              taskId = match.id;
+            } else {
+              // Cross-type fallback: model may have called delete_task for an event/meeting.
+              // Check by original ID arg first, then by title (space-normalized).
+              const argId = toolCall.args.id as string | undefined;
+              const events = (await tauriAdapter.invoke<any>('event:list', {})) as any[];
+              const evMatch = events?.find(
+                (e: any) =>
+                  (argId && e.id === argId) ||
+                  e.title?.toLowerCase().replace(/\s+/g, '') ===
+                    taskTitle.toLowerCase().replace(/\s+/g, '')
+              );
+              if (evMatch) {
+                // Capture previous state for the event before deleting
+                const prevEvState = await this.fetchPreviousState('event', evMatch.id);
+                await tauriAdapter.invoke<any>('event_delete', evMatch.id);
+                emitDataChanged({ type: 'event', action: 'delete', id: evMatch.id });
+                return {
+                  content: `Successfully deleted event: ${evMatch.title}`,
+                  previousState: prevEvState,
+                };
+              }
+              return { content: `Could not find task or event "${taskTitle}" to delete.` };
+            }
+          }
+          if (!taskId) return { content: 'Could not identify which task to delete.' };
+          // Capture previous state for undo (recreate) support
+          const prevDelTaskState = await this.fetchPreviousState('task', taskId);
+          await tauriAdapter.invoke<any>('task:delete', taskId);
+          emitDataChanged({ type: 'task', action: 'delete', id: taskId });
+          return {
+            content: `Successfully deleted task: ${taskTitle || taskId}`,
+            previousState: prevDelTaskState,
+          };
+        }
+
+        case 'delete_note': {
+          // Confirmation is handled upstream by agentController pendingProposal — execute directly.
+          let noteId = toolCall.args.id as string | undefined;
+          const noteTitle = toolCall.args.title as string | undefined;
+          if (noteId) {
+            const found = (await tauriAdapter.invoke<any>('note:get', noteId)) as any;
+            if (!found) noteId = undefined;
+          }
+          if (!noteId && noteTitle) {
+            const all = (await tauriAdapter.invoke<any>('note:list', {})) as any[];
+            const match = all?.find(
+              (n: any) => n.title?.toLowerCase().trim() === noteTitle.toLowerCase().trim()
+            );
+            if (!match) return { content: `Could not find note "${noteTitle}" to delete.` };
+            noteId = match.id;
+          }
+          if (!noteId) return { content: 'Could not identify which note to delete.' };
+          // Capture previous state for undo (recreate) support
+          const prevNoteState = await this.fetchPreviousState('note', noteId);
+          await tauriAdapter.invoke<any>('note:delete', noteId);
+          emitDataChanged({ type: 'note', action: 'delete', id: noteId });
+          return {
+            content: `Successfully deleted note: ${noteTitle || noteId}`,
+            previousState: prevNoteState,
+          };
+        }
+
+        // ── Cost Estimate Tools ───────────────────────────────────────────────
+        case 'save_cost_estimate': {
+          const {
+            projectId,
+            title,
+            grandTotal,
+            sheetCount,
+            rowCount,
+            itemCount,
+            dataJson,
+            notes: estNotes,
+            version,
+          } = toolCall.args;
+          result = await tauriAdapter.invoke<any>('costEstimate:create', {
+            projectId,
+            title: title || 'Untitled Estimate',
+            grandTotal: grandTotal || 0,
+            sheetCount: sheetCount || 0,
+            rowCount: rowCount || 0,
+            itemCount: itemCount || 0,
+            dataJson: dataJson || '{}',
+            notes: estNotes || '',
+            version: version || 1,
+          });
+          if (!result) return { content: 'Error: Failed to save cost estimate.' };
+          emitDataChanged({ type: 'all', action: 'create', id: result.id });
+          return {
+            content: `Saved cost estimate "${result.title}" (${new Intl.NumberFormat('is-IS', { style: 'currency', currency: 'ISK', maximumFractionDigits: 0 }).format(result.grandTotal)})`,
+          };
+        }
+
+        case 'list_cost_estimates': {
+          const ceProjectId = toolCall.args.projectId;
+          const estimates =
+            (await tauriAdapter.invoke<any>(
+              'costEstimate:list',
+              ceProjectId ? { projectId: ceProjectId } : {}
+            )) || [];
+          if (estimates.length === 0) return { content: 'No cost estimates found.' };
+          const ceLines = estimates
+            .map(
+              (e: any) =>
+                `- [v${e.version}] ${e.title} — ${new Intl.NumberFormat('is-IS', { style: 'currency', currency: 'ISK', maximumFractionDigits: 0 }).format(e.grandTotal)} (${e.sheetCount} sheets, ${e.itemCount} items)`
+            )
+            .join('\n');
+          return { content: `Found ${estimates.length} cost estimate(s):\n${ceLines}` };
+        }
+
+        case 'delete_cost_estimate': {
+          const ceId = toolCall.args.id as string;
+          if (!ceId) return { content: 'Error: Cost estimate ID is required.' };
+          await tauriAdapter.invoke<any>('costEstimate:delete', ceId);
+          emitDataChanged({ type: 'all', action: 'delete', id: ceId });
+          return { content: `Deleted cost estimate: ${ceId}` };
+        }
+
+        case 'summarize_cost_estimate': {
+          const seId = toolCall.args.id as string;
+          if (!seId) return { content: 'Error: Cost estimate ID is required.' };
+          const est = (await tauriAdapter.invoke<any>('costEstimate:get', seId)) as any;
+          if (!est) return { content: `Cost estimate ${seId} not found.` };
+          let summary = `Cost Estimate: "${est.title}" (v${est.version})\n`;
+          summary += `Status: ${est.status}\n`;
+          summary += `Grand Total: ${new Intl.NumberFormat('is-IS', { style: 'currency', currency: 'ISK', maximumFractionDigits: 0 }).format(est.grandTotal)}\n`;
+          summary += `Sheets: ${est.sheetCount} | Rows: ${est.rowCount} | Items: ${est.itemCount}\n`;
+          if (est.notes) summary += `Notes: ${est.notes}\n`;
+          // Parse dataJson for section breakdown if available
+          try {
+            const data = JSON.parse(est.dataJson);
+            if (data.summaryTotals && data.summaryTotals.length > 0) {
+              summary += '\nSection Breakdown:\n';
+              for (const section of data.summaryTotals) {
+                summary += `  ${section.code} ${section.label}: ${new Intl.NumberFormat('is-IS', { style: 'currency', currency: 'ISK', maximumFractionDigits: 0 }).format(section.total)}\n`;
+              }
+            }
+          } catch {
+            /* dataJson may not be parseable */
+          }
+          return { content: summary };
+        }
+
+        case 'save_cost_estimate_to_notebook': {
+          const ceId = toolCall.args.id as string;
+          if (!ceId) return { content: 'Error: Cost estimate ID is required.' };
+          try {
+            const result = await tauriAdapter.invoke<any>('costEstimate:saveToNotebook', ceId);
+            emitDataChanged({ type: 'all', action: 'update', id: ceId });
+            return { content: result || `Cost estimate ${ceId} saved to notebook.` };
+          } catch (error) {
+            return { content: `Failed to save cost estimate to notebook: ${error}` };
+          }
+        }
+
+        case 'summarize_project':
+          result = await tauriAdapter.invoke<any>('project:summarize', toolCall.args.projectId);
+          if (!result || !result.project) return { content: 'Error: Failed to summarize project.' };
+          return {
+            content:
+              `Project Summary for "${result.project.name}":\n` +
+              `- Status: ${result.project.status}\n` +
+              `- Tasks: ${result.taskCount} (${result.tasks.filter((t: any) => t.status === 'done').length} completed)\n` +
+              `- Notes: ${result.noteCount}\n` +
+              `- Events: ${result.eventCount}\n\n` +
+              `Recent Tasks:\n` +
+              result.tasks
+                .slice(0, 5)
+                .map((t: any) => `- [${t.status}] ${t.title}`)
+                .join('\n'),
+          };
+
+        case 'export_project_document':
+          result = await tauriAdapter.invoke<any>('project:export-doc', {
+            projectId: toolCall.args.projectId,
+            format: toolCall.args.format || 'pdf',
+            template: toolCall.args.template,
+          });
+          if (!result) return { content: 'Error: Failed to export project document.' };
+          if (result.cancelled) return { content: 'Export cancelled by user.' };
+          return { content: `Successfully exported project report to: ${result.path}` };
+
+        case 'generate_stakeholder_report': {
+          const {
+            projectId,
+            format = 'pdf',
+            includePhotos = true,
+            includeFinancials = true,
+          } = toolCall.args;
+          const project = await tauriAdapter.invoke<any>('project:get', projectId);
+          if (!project) return { content: `Error: Project with ID ${projectId} not found.` };
+
+          const tasks = await tauriAdapter.invoke<Task[]>('task:list', { projectId });
+
+          // Import dynamic to avoid circular dependencies
+          const { generateReport } = await import('./reportGeneratorService');
+
+          const report = await generateReport(project, tasks, {
+            type: 'executive',
+            format: format === 'pdf' ? 'html' : (format as any), // We generate HTML then convert if PDF
+            includePhotos,
+            includeFinancials,
+            narrativeStyle: 'formal',
+          });
+
+          const exportResult = await tauriAdapter.invoke<any>('knowledgebase:generateDocument', {
+            title: report.title,
+            content: report.content,
+            format: format === 'pdf' ? 'pdf' : 'html',
+          });
+
+          if (exportResult?.success) {
+            return {
+              content: `Stakeholder report generated successfully at: ${exportResult.path}`,
+            };
+          } else if (exportResult?.cancelled) {
+            return { content: 'Report generation cancelled by user.' };
+          } else {
+            return { content: `Failed to generate stakeholder report.` };
+          }
+        }
+
+        case 'generate_document':
+          result = await tauriAdapter.invoke<any>('knowledgebase:generateDocument', {
+            title: toolCall.args.title,
+            content: toolCall.args.content,
+            format: toolCall.args.format || 'pdf',
+          });
+          if (!result) return { content: 'Error: Failed to generate document.' };
+          if (result.success) {
+            return { content: `Document generated successfully at: ${result.path}` };
+          } else if (result.cancelled) {
+            return { content: 'Document generation cancelled by user.' };
+          } else {
+            return { content: 'Failed to generate document.' };
+          }
+
+        case 'web_search': {
+          let searchResult;
+          try {
+            searchResult = await searchService.search(toolCall.args.query);
+          } catch (e: any) {
+            return { content: `Web search failed: ${e.message || 'Unknown error'}` };
+          }
+
+          const hasContent =
+            searchResult.answer || searchResult.abstract || searchResult.results.length > 0;
+
+          if (!hasContent) {
+            return {
+              content: `No results found for: "${toolCall.args.query}". DuckDuckGo Instant Answer returned nothing — try a more specific query.`,
+            };
+          }
+
+          const lines: string[] = [];
+          if (searchResult.heading) lines.push(`**${searchResult.heading}**`);
+          if (searchResult.answer) lines.push(searchResult.answer);
+          if (searchResult.definition) lines.push(`Definition: ${searchResult.definition}`);
+          if (searchResult.abstract) lines.push(searchResult.abstract);
+          if (searchResult.abstractUrl) lines.push(`Source: ${searchResult.abstractUrl}`);
+
+          const related = searchResult.results
+            .filter((r) => r.type !== 'instant_answer' && r.title)
+            .slice(0, 5);
+          if (related.length) {
+            lines.push('\nRelated:');
+            related.forEach((r) => lines.push(`• ${r.title}${r.url ? ` — ${r.url}` : ''}`));
+          }
+
+          return { content: lines.join('\n') };
+        }
+
+        case 'search_knowledge_base':
+        case 'search_knowledge': {
+          const kbIds: string[] = [];
+
+          // 1. If specific KB ID provided, use it
+          if (toolCall.args.knowledgeBaseId || toolCall.args.id) {
+            kbIds.push(toolCall.args.knowledgeBaseId || toolCall.args.id);
+          }
+          // 2. If context has KB ID, use it
+          else if (context?.knowledgeBaseId) {
+            kbIds.push(context.knowledgeBaseId);
+          }
+
+          // 3. If projectId provided, get all linked KBs
+          if (toolCall.args.projectId) {
+            try {
+              // Resolve project ID if it's a name
+              const projectId = await this.resolveProjectId(toolCall.args.projectId);
+              if (projectId) {
+                const linkedKbs = await tauriAdapter.invoke<any>(
+                  'project:getLinkedKnowledgeBases',
+                  projectId
+                );
+                if (linkedKbs && linkedKbs.length > 0) {
+                  const linkedIds = linkedKbs.map((kb: any) => kb.id);
+                  // Add unique IDs
+                  linkedIds.forEach((id: string) => {
+                    if (!kbIds.includes(id)) kbIds.push(id);
+                  });
+                  console.log(
+                    `[ToolExecutor] Found ${linkedIds.length} linked knowledge bases for project ${projectId}`
+                  );
+                }
+              }
+            } catch (e) {
+              console.warn('[ToolExecutor] Failed to fetch linked knowledge bases:', e);
+            }
+          }
+
+          if (kbIds.length === 0) {
+            return {
+              content:
+                'Error: No knowledge base specified. Please provide a knowledgeBaseId or projectId.',
+            };
+          }
+
+          // Query all identified KBs in parallel
+          const searchPromises = kbIds.map((id) =>
+            tauriAdapter
+              .invoke('knowledgebase:query', {
+                id: id,
+                query: toolCall.args.query,
+              })
+              .then((res) => ({ id, res, error: null }))
+              .catch((err) => ({ id, res: null, error: err }))
+          );
+
+          const results = await Promise.all(searchPromises);
+
+          // Aggregate results
+          let allMatches: any[] = [];
+          let totalFound = 0;
+          const failedKbs: string[] = [];
+
+          for (const result of results) {
+            if ((result as any).error) {
+              failedKbs.push((result as any).id);
+              console.warn(
+                `[ToolExecutor] KB query failed for ${(result as any).id}:`,
+                (result as any).error
+              );
+              continue;
+            }
+            if ((result as any).res && (result as any).res.results) {
+              const matches = (result as any).res.results;
+              if (matches.length > 0) {
+                allMatches = [...allMatches, ...matches];
+                totalFound += matches.length;
+              }
+            }
+          }
+
+          // Warn user if some KBs failed
+          if (failedKbs.length > 0 && allMatches.length === 0) {
+            return {
+              content: `Error: Could not query knowledge bases: ${failedKbs.join(', ')}. Please check your connection and try again.`,
+            };
+          }
+          if (failedKbs.length > 0) {
+            console.warn(
+              `[ToolExecutor] Partial failure: ${failedKbs.length}/${kbIds.length} KBs failed, but got results from others`
+            );
+          }
+
+          // Sort by score (descending)
+          allMatches.sort((a, b) => b.score - a.score);
+
+          // Take top 10 unique results
+          const uniqueMatches = [];
+          const seenDocs = new Set();
+
+          for (const match of allMatches) {
+            if (!seenDocs.has(match.id || match.name)) {
+              // Use name as fallback key if id missing
+              seenDocs.add(match.id || match.name);
+              uniqueMatches.push(match);
+              if (uniqueMatches.length >= 10) break;
+            }
+          }
+
+          if (uniqueMatches.length > 0) {
+            const matchesText = uniqueMatches
+              .map((r: any) => {
+                // Build metadata line for chunk results
+                const metadata: string[] = [];
+                if (r.score !== undefined) metadata.push(`relevance: ${r.score.toFixed(2)}`);
+                if (r.pageNumber !== undefined && r.pageNumber !== null)
+                  metadata.push(`page ${r.pageNumber}`);
+                if (r.source === 'semantic_chunk') metadata.push('semantic search');
+                if (r.source === 'legacy_document') metadata.push('keyword search');
+
+                const metaLine = metadata.length > 0 ? ` (${metadata.join(', ')})` : '';
+                return `**${r.name}**${metaLine}\n${r.preview}`;
+              })
+              .join('\n\n');
+
+            const searchMethod = uniqueMatches.some((r: any) => r.source === 'semantic_chunk')
+              ? 'semantic chunk search'
+              : 'keyword search';
+
+            return {
+              content: `Found ${uniqueMatches.length} matching document(s) across ${kbIds.length} notebook(s) using ${searchMethod}:\n\n${matchesText}`,
+            };
+          }
+
+          return { content: 'No matching documents found in the selected notebooks.' };
+        }
+
+        case 'send_telegram_message': {
+          const msg = toolCall.args.message || toolCall.args.text;
+          if (!msg) return { content: 'Error: message is required.' };
+          const sent = await tauriAdapter.invoke<boolean>('telegram:sendPush', { text: msg });
+          if (sent) {
+            return { content: `Telegram notification sent: "${msg}"` };
+          }
+          return {
+            content:
+              'Telegram push failed — bot not configured or no chat history yet. Ask the user to send the bot a message first.',
+          };
+        }
+
+        case 'list_knowledge_bases':
+          result = await tauriAdapter.invoke<any>('knowledgebase:list', undefined);
+          if (!result || result.length === 0) return { content: 'No knowledge bases found.' };
+          return {
+            content:
+              `Found ${result.length} knowledge bases:\n` +
+              result.map((kb: any) => `- ${kb.name} (ID: ${kb.id})`).join('\n'),
+          };
+
+        case 'get_knowledge_base': {
+          const allKbs = (await tauriAdapter.invoke<any>('knowledgebase:list', undefined)) || [];
+          const kb = allKbs.find((k: any) => k.id === toolCall.args.id);
+          if (!kb)
+            return { content: `Error: Knowledge base with ID ${toolCall.args.id} not found.` };
+          const docs = (await tauriAdapter.invoke<any>('knowledgebase:listDocuments', kb.id)) || [];
+          return {
+            content: `Knowledge Base: ${kb.name}\nDocuments: ${docs.length}\nDescription: ${kb.description || 'None'}`,
+          };
+        }
+
+        case 'update_event': {
+          // eslint-disable-next-line prefer-const
+          let { id: eventId, _needsEventLookup, _eventTitle, ...eventData } = toolCall.args;
+
+          // Name-based lookup: model may output _eventTitle when it doesn't know the UUID
+          if ((!eventId || !eventId.includes('-')) && _eventTitle) {
+            const events = await tauriAdapter.invoke<any>('event:list', {});
+            const match =
+              events?.find((e: any) => e.title?.toLowerCase() === _eventTitle.toLowerCase()) ||
+              events?.find((e: any) => e.title?.toLowerCase().includes(_eventTitle.toLowerCase()));
+            if (match) eventId = match.id;
+          }
+
+          // If we need to look up the event (from direct tool match without ID)
+          if (_needsEventLookup || !eventId) {
+            const events = await tauriAdapter.invoke<any>('event:list', {});
+            if (!events || events.length === 0) {
+              return { content: 'Error: No events found. Please create an event first.' };
+            }
+            // If there's only one event, use it
+            if (events.length === 1) {
+              eventId = events[0].id;
+              console.log(
+                `[ToolExecutor] Auto-selected only event: ${events[0].title} (${eventId})`
+              );
+            } else {
+              // Use the most recently updated event as a reasonable default
+              const sortedEvents = [...events].sort(
+                (a: any, b: any) =>
+                  new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+              );
+              eventId = sortedEvents[0].id;
+              console.log(
+                `[ToolExecutor] Auto-selected most recent event: ${sortedEvents[0].title} (${eventId})`
+              );
+            }
+          }
+
+          // Capture previous state for undo support
+          const prevEventState = await this.fetchPreviousState('event', eventId);
+
+          result = await tauriAdapter.invoke<any>('event_update', {
+            id: eventId,
+            data: eventData,
+          });
+          if (!result) return { content: `Error: Event with ID ${eventId} not found.` };
+
+          emitDataChanged({ type: 'event', action: 'update', id: eventId });
+
+          // Build a descriptive response
+          const eventUpdates: string[] = [];
+          if (eventData.type) eventUpdates.push(`Type: ${eventData.type}`);
+          if (eventData.title) eventUpdates.push(`Title: ${eventData.title}`);
+
+          return {
+            content: `Successfully updated event "${result.title}"${eventUpdates.length > 0 ? ` (${eventUpdates.join(', ')})` : ''} (ID: ${result.id})`,
+            previousState: prevEventState,
+          };
+        }
+
+        case 'delete_event': {
+          // Confirmation is handled upstream by agentController pendingProposal — execute directly.
+          let eventId = toolCall.args.id as string | undefined;
+          const eventTitle = toolCall.args.title as string | undefined;
+          if (eventId) {
+            const found = (await tauriAdapter.invoke<any>('event_get', eventId)) as any;
+            if (!found) eventId = undefined;
+          }
+          if (!eventId && eventTitle) {
+            const now = new Date();
+            const from = new Date(now.getFullYear() - 2, 0, 1).toISOString();
+            const to = new Date(now.getFullYear() + 2, 11, 31).toISOString();
+            const all = (await tauriAdapter.invoke<any>('event:list', { from, to })) as any[];
+            // Space-normalized title match to handle model concatenation (e.g. "Testingtheapp")
+            const match = all?.find(
+              (e: any) =>
+                e.title?.toLowerCase().trim() === eventTitle.toLowerCase().trim() ||
+                e.title?.toLowerCase().replace(/\s+/g, '') ===
+                  eventTitle.toLowerCase().replace(/\s+/g, '')
+            );
+            if (match) {
+              eventId = match.id;
+            } else {
+              // Cross-type fallback: model may have called delete_event for a task.
+              const argId = toolCall.args.id as string | undefined;
+              const tasks = (await tauriAdapter.invoke<Task[]>('task:list', {})) as any[];
+              const taskMatch = tasks?.find(
+                (t: any) =>
+                  (argId && t.id === argId) ||
+                  t.title?.toLowerCase().replace(/\s+/g, '') ===
+                    eventTitle.toLowerCase().replace(/\s+/g, '')
+              );
+              if (taskMatch) {
+                await tauriAdapter.invoke<any>('task:delete', taskMatch.id);
+                emitDataChanged({ type: 'task', action: 'delete', id: taskMatch.id });
+                return { content: `Successfully deleted task: ${taskMatch.title}` };
+              }
+              return { content: `Could not find event or task "${eventTitle}" to delete.` };
+            }
+          }
+          if (!eventId) return { content: 'Could not identify which event to delete.' };
+          // Capture previous state for undo (recreate) support
+          const prevDelEventState = await this.fetchPreviousState('event', eventId);
+          await tauriAdapter.invoke<any>('event_delete', eventId);
+          emitDataChanged({ type: 'event', action: 'delete', id: eventId });
+          return {
+            content: `Successfully deleted event: ${eventTitle || eventId}`,
+            previousState: prevDelEventState,
+          };
+        }
+
+        case 'global_search':
+          result = await tauriAdapter.invoke<any>('search:global', toolCall.args.query);
+          if (!result || result.length === 0)
+            return { content: `No results found for "${toolCall.args.query}".` };
+          return {
+            content:
+              `Found ${result.length} results for "${toolCall.args.query}":\n` +
+              result
+                .slice(0, 10)
+                .map((r: any) => `- [${r.type}] ${r.title}${r.projectId ? ' (in project)' : ''}`)
+                .join('\n') +
+              (result.length > 10 ? `\n... and ${result.length - 10} more results` : ''),
+          };
+
+        case 'get_project_context':
+          result = await tauriAdapter.invoke<any>('ai:getProjectContext', toolCall.args.projectId);
+          if (!result || !result.project)
+            return { content: `Error: Project with ID ${toolCall.args.projectId} not found.` };
+          return {
+            content:
+              `Project Context for "${result.project.name}":\n` +
+              `Status: ${result.project.status} | Type: ${result.project.type}\n` +
+              `Tasks: ${result.taskSummary.total} total (${result.taskSummary.done} done, ${result.taskSummary.inProgress} in progress)\n` +
+              `Notes: ${result.notes.length} | Events: ${result.events.length}\n` +
+              `Knowledge Bases: ${result.knowledgeBases.length}\n` +
+              `Finance: ${result.financeSummary?.totalBudgetHours || 0}h budget, ${result.financeSummary?.totalActualHours || 0}h actual\n` +
+              `Deliverables: ${result.deliverablesSummary?.total || 0} total (${result.deliverablesSummary?.inProgress || 0} in progress, ${result.deliverablesSummary?.overdue || 0} overdue)\n\n` +
+              `Recent Tasks:\n${
+                result.tasks
+                  .slice(0, 5)
+                  .map((t: any) => `- [${t.status}] ${t.title}`)
+                  .join('\n') || 'None'
+              }`,
+          };
+
+        // Finance tools
+        case 'list_finance_rows': {
+          result = await tauriAdapter.invoke<any>('finance_row_list', {
+            projectId: toolCall.args.projectId,
+          });
+          const financeRows = result || [];
+          return {
+            content: `Finance Rows: ${financeRows.map((r: any) => `- ${r.name}: BAC=${r.budgetHours}h, AC=${r.actualHours}h, ${r.progressPercent}%`).join('\n') || 'None'}`,
+          };
+        }
+
+        case 'get_finance_summary':
+          result = await tauriAdapter.invoke<any>('finance_row_get_summary', {
+            projectId: toolCall.args.projectId,
+          });
+          return {
+            content: result
+              ? `Finance: BAC=${result.totalBudgetHours}h, AC=${result.totalActualHours}h, CPI=${result.weightedCpi?.toFixed(2)}`
+              : 'No finance data',
+          };
+
+        case 'create_finance_row':
+          result = await tauriAdapter.invoke<any>('finance_row_create', {
+            projectId: toolCall.args.projectId,
+            name: toolCall.args.name,
+            budgetHours: toolCall.args.budgetHours || 0,
+            actualHours: toolCall.args.actualHours || 0,
+            progressPercent: toolCall.args.progressPercent || 0,
+          });
+          return { content: `Finance row "${result?.name || 'new row'}" added${toolCall.args.budgetHours ? ` (budget: ${toolCall.args.budgetHours}h)` : ''}.` };
+
+        case 'update_finance_row':
+          result = await tauriAdapter.invoke<any>('finance_row_update', {
+            id: toolCall.args.id,
+            data: {
+              name: toolCall.args.name,
+              budgetHours: toolCall.args.budgetHours,
+              actualHours: toolCall.args.actualHours,
+              progressPercent: toolCall.args.progressPercent,
+            },
+          });
+          return { content: `Finance row "${result?.name || toolCall.args.id}" updated.` };
+
+        case 'delete_finance_row':
+          await tauriAdapter.invoke<any>('finance_row_delete', { id: toolCall.args.id });
+          return { content: `Finance row deleted.` };
+
+        // Deliverable tools
+        case 'list_deliverables': {
+          result = await tauriAdapter.invoke<any>('deliverable_list', {
+            projectId: toolCall.args.projectId,
+          });
+          const deliverables = result || [];
+          return {
+            content: `Deliverables: ${deliverables.map((d: any) => `- ${d.title} [${d.status}]`).join('\n') || 'None'}`,
+          };
+        }
+
+        case 'get_deliverable_summary':
+          result = await tauriAdapter.invoke<any>('deliverable_get_summary', {
+            projectId: toolCall.args.projectId,
+          });
+          return {
+            content: result
+              ? `Deliverables: ${result.total} total, ${result.inProgress} in progress, ${result.overdue} overdue`
+              : 'No deliverables',
+          };
+
+        case 'create_deliverable':
+          result = await tauriAdapter.invoke<any>('deliverable_create', {
+            projectId: toolCall.args.projectId,
+            title: toolCall.args.title,
+            type: toolCall.args.type || 'other',
+            status: toolCall.args.status || 'planned',
+            priority: toolCall.args.priority || 'medium',
+          });
+          return { content: `Created deliverable: ${result?.title}` };
+
+        case 'update_deliverable':
+          result = await tauriAdapter.invoke<any>('deliverable_update', {
+            id: toolCall.args.id,
+            data: {
+              title: toolCall.args.title,
+              status: toolCall.args.status,
+              priority: toolCall.args.priority,
+            },
+          });
+          return { content: `Updated deliverable: ${result?.title}` };
+
+        case 'delete_deliverable':
+          await tauriAdapter.invoke<any>('deliverable_delete', { id: toolCall.args.id });
+          return { content: `Deleted deliverable` };
+
+        case 'link_knowledge_base_to_project':
+          await tauriAdapter.invoke<any>('project:linkKnowledgeBase', {
+            projectId: toolCall.args.projectId,
+            knowledgeBaseId: toolCall.args.knowledgeBaseId,
+          });
+          emitDataChanged({ type: 'project', action: 'update', id: toolCall.args.projectId });
+          return { content: `Successfully linked knowledge base to project.` };
+
+        case 'unlink_knowledge_base_from_project':
+          await tauriAdapter.invoke<any>('project:unlinkKnowledgeBase', {
+            projectId: toolCall.args.projectId,
+            knowledgeBaseId: toolCall.args.knowledgeBaseId,
+          });
+          emitDataChanged({ type: 'project', action: 'update', id: toolCall.args.projectId });
+          return { content: `Successfully unlinked knowledge base from project.` };
+
+        case 'get_dashboard_insights': {
+          /* eslint-disable prefer-const */
+          let {
+            focus = 'overview',
+            projectContext = '',
+            dateContext = '',
+            projectId,
+            taskStatus,
+            dateFrom,
+            dateTo,
+          } = toolCall.args;
+          /* eslint-enable prefer-const */
+
+          // Resolve project ID if provided
+          if (projectId) {
+            const resolvedId = await this.resolveProjectId(projectId);
+            if (resolvedId) projectId = resolvedId;
+          }
+
+          // Aggregation phase - filter by project if specified
+          const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+
+          // Optimization: Fetch all tasks in one go if possible
+          let allTasks: any[] = [];
+          if (projectId) {
+            allTasks = (await tauriAdapter.invoke<any>('task:list', { projectId })) || [];
+          } else {
+            allTasks = (await tauriAdapter.invoke<any>('task:list', {})) || [];
+          }
+
+          // Filter tasks by status if specified
+          let filteredTasks = allTasks;
+          if (taskStatus) {
+            const now = new Date();
+            switch (taskStatus) {
+              case 'pending':
+                filteredTasks = allTasks.filter((t) => t.status === 'todo');
+                break;
+              case 'in-progress':
+                filteredTasks = allTasks.filter((t) => t.status === 'in-progress');
+                break;
+              case 'completed':
+                filteredTasks = allTasks.filter((t) => t.status === 'done');
+                break;
+              case 'overdue':
+                filteredTasks = allTasks.filter(
+                  (t) => t.status !== 'done' && t.dueDate && new Date(t.dueDate) < now
+                );
+                break;
+            }
+          }
+
+          // Filter tasks by date range if specified
+          if (dateFrom || dateTo) {
+            const fromDate = dateFrom ? new Date(dateFrom) : new Date(0);
+            const toDate = dateTo ? new Date(dateTo) : new Date();
+            filteredTasks = filteredTasks.filter((t) => {
+              const taskDate = t.dueDate
+                ? new Date(t.dueDate)
+                : t.createdAt
+                  ? new Date(t.createdAt)
+                  : null;
+              return taskDate && taskDate >= fromDate && taskDate <= toDate;
+            });
+          }
+
+          // Get events for the next 14 days
+          const start = new Date();
+          const end = new Date();
+          end.setDate(end.getDate() + 14);
+
+          const events =
+            (await tauriAdapter.invoke<any>('event:list', {
+              startDate: start.getTime(),
+              endDate: end.getTime(),
+            })) || [];
+
+          const notes = (await tauriAdapter.invoke<any>('note:list', {})) || [];
+          const recentNotes = [...notes]
+            .sort(
+              (a: any, b: any) =>
+                new Date(b.updatedAt || b.createdAt).getTime() -
+                new Date(a.updatedAt || a.createdAt).getTime()
+            )
+            .slice(0, 5);
+
+          // RAG Context — always run to ground insights in uploaded documents
+          let ragContext = '';
+          const ragQuery =
+            focus && focus !== 'overview'
+              ? focus
+              : 'project status tasks deadlines risks decisions';
+          const searchResult = await ragService.query({
+            query: ragQuery,
+            maxResults: 5,
+          });
+          if (searchResult.success && searchResult.context) {
+            ragContext = `\nRelevant Documents:\n${searchResult.context.contextText}\n`;
+          }
+
+          // Living Brief Context
+          let briefContext = '';
+          if (projectId) {
+            const brief = getProjectBrief(projectId);
+            if (brief) {
+              briefContext = `\nProject Brief (${brief.currentStatus}):\n${brief.overview}\nGoals: ${brief.goals.join(', ')}\n`;
+            }
+          }
+
+          // Build context for AI with filter information
+          const filterInfo = [];
+          if (projectContext) filterInfo.push(`Project: ${projectContext}`);
+          if (dateContext) filterInfo.push(`Time period: ${dateContext}`);
+          if (taskStatus) filterInfo.push(`Task status filter: ${taskStatus}`);
+
+          const systemPrompt = `You are a Workspace Intelligence Engine for Gunnars Notebook. Analyze the provided workspace data and document context to produce a sharp, actionable intelligence report.
+Focus: ${focus}.
+${filterInfo.length > 0 ? `Active filters: ${filterInfo.join(', ')}` : ''}
+
+IMPORTANT: A live status strip already shows raw counts of overdue, blocked, and due-today tasks. Do NOT restate those counts. Go deeper instead.
+
+CRITICAL — NO FABRICATION:
+- You MUST ONLY reference projects, tasks, people, deadlines, and events that are EXPLICITLY NAMED in the data provided below.
+- NEVER invent project names, task titles, person names, teams, or specific scenarios that are not in the data.
+- NEVER fabricate details like "Q2 roadmap", "Engineering Lead", "cross-functional sign-off", or "User Journey Redesign" unless those exact terms appear in the data.
+- If the workspace has few or no tasks, events, or documents, acknowledge that honestly — don't invent content to fill the report.
+- If you cannot form meaningful insights from sparse data, say so briefly rather than fabricating.
+
+Your report must cover ONLY what the data supports:
+1. **Root causes & patterns** — WHY are tasks overdue or stalled? Only if there ARE overdue/stalled tasks in the data. Identify the underlying pattern from REAL data, not invented scenarios.
+2. **Deadline pressure ahead** — upcoming deadline clusters from ACTUAL deadlines in the data. Do not invent calendar crunch periods if there are no deadlines.
+3. **Document & knowledge signals** — key themes from ACTUAL uploaded documents in the RAG context. If no documents are provided, skip this section entirely.
+4. **Recommended next actions** — 2-3 specific actions based on REAL tasks/projects in the data. Name only tasks/projects that exist in the data.
+
+Use Markdown with bold headers. Be direct, specific, and analytical. Aim for 200-400 words — strategic depth grounded in real data, not a status recount or fictional narrative.`;
+
+          const overdueTasks = filteredTasks.filter(
+            (t) => t.status !== 'done' && t.dueDate && new Date(t.dueDate) < new Date()
+          );
+          const upcomingDeadlines = filteredTasks
+            .filter((t) => t.status !== 'done' && t.dueDate && new Date(t.dueDate) >= new Date())
+            .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
+
+          const userPrompt = `Workspace Data Overview:
+- Projects: ${projects.length} (${projects.map((p: any) => p.name).join(', ')})
+- Tasks: ${filteredTasks.length} total, ${overdueTasks.length} overdue
+- Deadlines soon: ${
+            upcomingDeadlines
+              .slice(0, 5)
+              .map((t) => `${t.title} (${t.dueDate})`)
+              .join(', ') || 'None'
+          }
+- Events (14 days): ${events.length} upcoming
+- Recent Notes: ${recentNotes.map((n: any) => `${n.title} (${new Date(n.updatedAt).toLocaleDateString()})`).join(', ') || 'None'}
+
+${briefContext}
+${ragContext}
+
+Current focus: ${focus}
+${filterInfo.length > 0 ? `Filters applied: ${filterInfo.join(', ')}` : ''}
+Generate the intelligence report.`;
+
+          try {
+            const result = await ollamaService.executeChatRequest(userPrompt, systemPrompt);
+            return { content: result.content };
+          } catch (e) {
+            return {
+              content: `Error generating insights: ${e instanceof Error ? e.message : String(e)}`,
+            };
+          }
+        }
+
+        case 'analyze_and_create_tasks': {
+          const { projectId, criteria, maxTasks = 5 } = toolCall.args;
+
+          // 1. Fetch Project Context
+          const context = await tauriAdapter.invoke<any>('ai:getProjectContext', projectId);
+          if (!context || !context.project)
+            return { content: `Error: Project with ID ${projectId} not found.` };
+
+          const project = context.project;
+          const tasks = context.tasks || [];
+          const notes = context.notes || [];
+          const events = context.events || [];
+
+          // 2. Fetch Relevant RAG Context & Living Brief
+          let ragContext = '';
+
+          // Always try to get a broad context if no criteria
+          const query = criteria || 'project plan requirements risks';
+          const searchResult = await ragService.query({
+            query,
+            maxResults: 5, // Increased from 3
+          });
+          if (searchResult.success && searchResult.context) {
+            ragContext = `\nRelevant Documents:\n${searchResult.context.contextText}\n`;
+          }
+
+          // Fetch Living Brief
+          let briefContext = '';
+          const brief = getProjectBrief(projectId);
+          if (brief) {
+            briefContext = `\nLIVING PROJECT BRIEF:\nOverview: ${brief.overview}\nStatus: ${brief.currentStatus}\nGoals: ${brief.goals.join(', ')}\nMilestones: ${brief.milestones.map((m) => `${m.title} (${m.status})`).join(', ')}\n`;
+          }
+
+          // 3. Build Prompt
+          const systemPrompt = `You are an expert Project Manager. Your goal is to analyze the current project state and suggest concrete, actionable tasks to move it forward.
+          
+          Return ONLY a JSON array of task objects. Format:
+          [
+            { 
+              "title": "Task Title", 
+              "description": "Clear description of what needs to be done", 
+              "priority": "high|medium|low", 
+              "estimatedHours": number,
+              "status": "todo",
+              "dueDate": "YYYY-MM-DD" (optional, if deadline is clear)
+            }
+          ]
+          Do not include any other text or markdown formatting.`;
+
+          const userPrompt = `Project: ${project.name}
+          Description: ${project.description || 'No description'}
+          Status: ${project.status}
+          
+          ${briefContext}
+          
+          Current Tasks (${tasks.length}):
+          ${tasks.map((t: any) => `- [${t.status}] ${t.title}`).join('\n')}
+          
+          Upcoming Events:
+          ${events
+            .slice(0, 5)
+            .map((e: any) => `- ${e.title} (${new Date(e.startDate).toLocaleDateString()})`)
+            .join('\n')}
+          
+          Recent Notes:
+          ${notes
+            .slice(0, 5)
+            .map((n: any) => `- ${n.title}: ${n.content?.substring(0, 500) || 'No content'}`)
+            .join('\n')}
+          
+          ${ragContext ? `Context from Documents:\n${ragContext}` : ''}
+          
+          ${criteria ? `Focus on: ${criteria}` : 'Analyze gaps and suggest next steps based on the brief and documents.'}
+          
+          Generate up to ${maxTasks} new tasks that are not duplicates of existing ones.`;
+
+          // 4. Call LLM
+          let response: string;
+          try {
+            const result = await ollamaService.executeChatRequest(userPrompt, systemPrompt);
+            response = result.content;
+          } catch (e) {
+            return {
+              content: `Error generating tasks: ${e instanceof Error ? e.message : String(e)}`,
+            };
+          }
+
+          // 4. Parse Response (using a robust method)
+          let newTasks: any[] = [];
+          try {
+            // Clean markdown code blocks if present
+            const cleanJson = response.replace(/```json\n?|\n?```/g, '').trim();
+            newTasks = JSON.parse(cleanJson);
+          } catch (e) {
+            console.warn('[ToolExecutor] JSON parse failed, attempting repair...', response);
+            // Simple fallback: try to find array brackets
+            const arrayMatch = response.match(/\[.*\]/s);
+            if (!arrayMatch) {
+              return { content: 'Error: AI response was not valid JSON. ' + response };
+            }
+            // At this point, arrayMatch is definitely not null due to the early return
+            try {
+              newTasks = JSON.parse((arrayMatch as RegExpMatchArray)[0]);
+            } catch (e2) {
+              return { content: 'Error: Failed to parse AI response. ' + response };
+            }
+          }
+
+          if (!Array.isArray(newTasks)) {
+            return { content: 'Error: AI did not return a list of tasks.' };
+          }
+
+          // 5. Create Tasks
+          const createdTasks: string[] = [];
+          const errors: string[] = [];
+
+          for (const task of newTasks.slice(0, maxTasks)) {
+            try {
+              let dueDateTimestamp: number | undefined;
+              if (task.dueDate) {
+                // Try to parse the date returned by AI
+                dueDateTimestamp = await parseNaturalLanguageDate(task.dueDate);
+              }
+
+              const result = await tauriAdapter.invoke<Task>('task:create', {
+                projectId,
+                title: task.title,
+                description: task.description,
+                priority: task.priority || 'medium',
+                status: task.status || 'todo',
+                estimatedHours: task.estimatedHours,
+                startDate: new Date().toISOString().split('T')[0], // Start today
+                dueDate: dueDateTimestamp,
+              });
+
+              if (result) {
+                emitDataChanged({ type: 'task', action: 'create', id: result.id });
+                // Emit to event bus for AI agents
+                eventBus.emit('task:created', { task: result }, projectId);
+                createdTasks.push(result.title);
+              }
+            } catch (e) {
+              errors.push(`Failed to create "${task.title}": ${e}`);
+            }
+          }
+
+          return {
+            content:
+              `Analysis Complete.\nConfirmed ${createdTasks.length} new tasks:\n${createdTasks.map((t) => `- ${t}`).join('\n')}\n` +
+              (errors.length > 0 ? `\nErrors:\n${errors.join('\n')}` : ''),
+          };
+        }
+
+        // ── READ_SECTION ────────────────────────────────────────────────────────
+        // Fetches specific @ref sections from a parsed document ref tree.
+        // The model uses this after seeing a compact tree overview to get full
+        // content of the sections it needs.
+        //
+        // Phase 6C: Works from ANY page, not just Notebook. If the tree isn't in
+        // the in-memory cache, loads it from SQLite (ref_tree_save/load persistence).
+        case 'read_section': {
+          const { docId, refs } = toolCall.args as { docId?: string; refs?: string | string[] };
+
+          if (!docId) {
+            return { content: 'read_section requires a docId argument.' };
+          }
+          if (!refs || (Array.isArray(refs) && refs.length === 0)) {
+            return { content: 'read_section requires at least one ref (e.g. "@H3").' };
+          }
+
+          const refList = Array.isArray(refs) ? refs : [refs];
+
+          // Try in-memory cache first
+          let tree = refTreeService.getTree(docId);
+
+          // Phase 6C: If not in memory, load from SQLite — works from any page
+          if (!tree) {
+            try {
+              await refTreeService.preload(docId);
+              tree = refTreeService.getTree(docId);
+              if (tree) {
+                console.log(`[ToolExecutor] read_section: loaded tree for ${docId} from SQLite`);
+              }
+            } catch (e) {
+              console.warn(`[ToolExecutor] read_section: failed to load tree from SQLite:`, e);
+            }
+          }
+
+          if (!tree) {
+            return {
+              content: `Document tree for "${docId}" is not available. The document may not have been parsed yet, or the ID may be incorrect.`,
+            };
+          }
+
+          const sectionContent = refTreeService.getSections(tree, refList);
+          const totalTokens = Math.ceil(sectionContent.length / 4);
+          console.log(
+            `[ToolExecutor] read_section: fetched ${refList.join(',')} from ${docId} (${totalTokens}t)`
+          );
+
+          return {
+            content: `[SECTIONS from ${tree.title}: ${refList.join(', ')}]\n\n${sectionContent}`,
+            metadata: { tool: 'read_section', docId, refs: refList, tokens: totalTokens },
+          };
+        }
+
+        case 'show_result': {
+          const { title, content: resultContent } = toolCall.args as {
+            title?: string;
+            content?: string;
+          };
+          if (!resultContent) return { content: 'show_result requires content.' };
+          const resultTitle = title || 'Result';
+          useNotebookResultStore.getState().setResult(resultTitle, resultContent);
+          console.log(
+            `[ToolExecutor] show_result: stored "${resultTitle}" (${Math.ceil(resultContent.length / 4)}t)`
+          );
+          // Return empty - the UI will show the result panel update notification separately
+          // This prevents duplicate/generic messages when model already provided context
+          return { content: '' };
+        }
+
+        // ── NOTEBOOK CRUD TOOLS ─────────────────────────────────────────────────
+        case 'create_notebook': {
+          const { name, description, projectId } = toolCall.args;
+          if (!name) return { content: 'Error: Notebook name is required.' };
+          const notebook = await tauriAdapter.invoke<any>('knowledgebase:create', {
+            name,
+            description: description || '',
+          });
+          if (!notebook) return { content: 'Error: Failed to create notebook.' };
+          // Auto-link to project if projectId provided
+          if (projectId) {
+            try {
+              await tauriAdapter.invoke<any>('project:linkKnowledgeBase', {
+                projectId,
+                knowledgeBaseId: notebook.id,
+              });
+              emitDataChanged({ type: 'project', action: 'update', id: projectId });
+            } catch (e) {
+              console.warn('[ToolExecutor] Failed to link notebook to project:', e);
+            }
+          }
+          emitDataChanged({ type: 'all', action: 'create', id: notebook.id });
+          return {
+            content: `Successfully created notebook: "${notebook.name}" (ID: ${notebook.id})${projectId ? ' and linked to project' : ''}`,
+          };
+        }
+
+        case 'rename_notebook': {
+          const { id: kbId, name: newName, description: newDesc } = toolCall.args;
+          if (!kbId) return { content: 'Error: Notebook ID is required.' };
+          if (!newName) return { content: 'Error: New name is required.' };
+          const kbData: any = { name: newName };
+          if (newDesc !== undefined) kbData.description = newDesc;
+          const updated = await ipc.knowledgebase.update(kbId, kbData);
+          if (!updated) return { content: `Error: Failed to rename notebook (ID: ${kbId}).` };
+          emitDataChanged({ type: 'all', action: 'update', id: kbId });
+          return {
+            content: `Successfully renamed notebook to "${updated.name}" (ID: ${updated.id})`,
+          };
+        }
+
+        case 'delete_notebook': {
+          // Confirmation handled upstream by agentController pendingProposal
+          const { id: delKbId } = toolCall.args;
+          if (!delKbId) return { content: 'Error: Notebook ID is required.' };
+          await tauriAdapter.invoke<any>('knowledgebase:delete', delKbId);
+          emitDataChanged({ type: 'all', action: 'delete', id: delKbId });
+          return { content: `Successfully deleted notebook (ID: ${delKbId})` };
+        }
+
+        case 'list_notebook_documents': {
+          const { knowledgeBaseId } = toolCall.args;
+          if (!knowledgeBaseId) return { content: 'Error: Knowledge base ID is required.' };
+          const docs =
+            (await tauriAdapter.invoke<any>('knowledgebase:listDocuments', knowledgeBaseId)) || [];
+          if (docs.length === 0) return { content: 'No documents found in this notebook.' };
+          return {
+            content:
+              `Found ${docs.length} document(s):\n` +
+              docs.map((d: any) => `- ${d.name || d.fileName || d.id} (ID: ${d.id})`).join('\n'),
+          };
+        }
+
+        // ── RFI TOOLS ────────────────────────────────────────────────────────────
+        case 'list_contacts': {
+          const { company: contactCompany, role: contactRole } = toolCall.args;
+          let contacts = (await tauriAdapter.invoke<any[]>('contact:list', {})) || [];
+          if (contactCompany) {
+            const lc = (contactCompany as string).toLowerCase();
+            contacts = contacts.filter((c: any) => c.company?.toLowerCase().includes(lc) || c.name?.toLowerCase().includes(lc));
+          }
+          if (contactRole) {
+            const lr = (contactRole as string).toLowerCase();
+            contacts = contacts.filter((c: any) => c.role?.toLowerCase().includes(lr));
+          }
+          if (contacts.length === 0) return { content: 'No contacts found. You can extract contacts from existing RFI/CO/Submittal records using the contact:extractFromRegisters command.' };
+          return {
+            content:
+              `Found ${contacts.length} contact(s):\n` +
+              contacts.map((c: any) =>
+                `- ${c.name}${c.company ? ` @ ${c.company}` : ''}${c.role ? ` (${c.role})` : ''}${c.email ? ` <${c.email}>` : ''}${c.phone ? ` ☎ ${c.phone}` : ''} (ID: ${c.id})`
+              ).join('\n'),
+          };
+        }
+
+        case 'list_rfi':
+        case 'list_rfis': {
+          const { projectId, status: rfiStatus } = toolCall.args;
+          let rfis = (await tauriAdapter.invoke<any[]>('rfi:list', projectId ? { projectId } : {})) || [];
+          if (rfiStatus) rfis = rfis.filter((r: any) => r.status === rfiStatus);
+          if (rfis.length === 0) return { content: 'No RFIs found.' };
+          return {
+            content:
+              `Found ${rfis.length} RFI(s):\n` +
+              rfis.map((r: any) => `- [${r.status || 'draft'}] ${r.rfiNo ? r.rfiNo + ' — ' : ''}${r.subject}${r.costImpact ? ' 💰' : ''} (ID: ${r.id})`).join('\n'),
+          };
+        }
+
+        case 'list_risks': {
+          const { projectId: riskProjId, status: riskStatusF } = toolCall.args;
+          let risks = (await tauriAdapter.invoke<any[]>('risk:list', riskProjId ? { projectId: riskProjId } : {})) || [];
+          if (riskStatusF) risks = risks.filter((r: any) => r.status === riskStatusF);
+          if (risks.length === 0) return { content: 'No risks found.' };
+          return {
+            content:
+              `Found ${risks.length} risk(s):\n` +
+              risks.map((r: any) => `- [${r.status}] Score ${r.riskScore}/25 — ${r.title}${r.owner ? ` (Owner: ${r.owner})` : ''} (ID: ${r.id})`).join('\n'),
+          };
+        }
+
+        case 'list_submittals': {
+          const { projectId: subListProjId, status: subListSt } = toolCall.args;
+          let subs = (await tauriAdapter.invoke<any[]>('submittal:list', subListProjId ? { projectId: subListProjId } : {})) || [];
+          if (subListSt) subs = subs.filter((s: any) => s.status === subListSt);
+          if (subs.length === 0) return { content: 'No submittals found.' };
+          return {
+            content:
+              `Found ${subs.length} submittal(s):\n` +
+              subs.map((s: any) => `- [${s.status}] ${s.submittalNumber ? s.submittalNumber + ' — ' : ''}${s.title}${s.dueDate ? ` due ${new Date(s.dueDate).toLocaleDateString('en-GB')}` : ''} (ID: ${s.id})`).join('\n'),
+          };
+        }
+
+        case 'list_transmittals': {
+          const { projectId: txListProjId, status: txListStatus } = toolCall.args;
+          let transmittals = (await tauriAdapter.invoke<any[]>('transmittal:list', txListProjId ? { projectId: txListProjId } : {})) || [];
+          if (txListStatus) transmittals = transmittals.filter((t: any) => t.status === txListStatus);
+          if (transmittals.length === 0) return { content: 'No transmittals found.' };
+          return {
+            content:
+              `Found ${transmittals.length} transmittal(s):\n` +
+              transmittals.map((t: any) =>
+                `- [${t.status || 'sent'}] ${t.refNo ? t.refNo + ' — ' : ''}${t.title}${t.sentTo ? ` → ${t.sentTo}` : ''} (ID: ${t.id})`
+              ).join('\n'),
+          };
+        }
+
+        case 'create_rfi': {
+          const {
+            rfiNo, subject, question, specRef,
+            raisedBy, sentTo: rfiSentTo, responseDue,
+            priority: rfiPriority, costImpact,
+            projectId: rfiProjId, _projectName: rfiProjName,
+          } = toolCall.args;
+          if (!subject) return { content: 'Error: subject is required.' };
+          let resolvedRfiProjectId = rfiProjId;
+          if (!resolvedRfiProjectId && rfiProjName) {
+            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+            const needle = rfiProjName.trim().toLowerCase();
+            resolvedRfiProjectId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
+              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
+          }
+          if (!resolvedRfiProjectId) return { content: 'Error: could not find project. Provide projectId directly.' };
+          const rfi = await tauriAdapter.invoke<any>('rfi:create', {
+            rfiNo: rfiNo || '', subject, question: question || '',
+            specRef: specRef || '', raisedBy: raisedBy || '', sentTo: rfiSentTo || '',
+            dateRaised: Date.now(),
+            responseDue: responseDue ? new Date(responseDue).getTime() : null,
+            status: 'draft', priority: rfiPriority || 'medium',
+            costImpact: costImpact || false, costNote: '', projectId: resolvedRfiProjectId,
+          });
+          if (rfi) {
+            emitDataChanged({ type: 'rfi', action: 'create', id: rfi.id });
+            eventBus.emit('rfi:created', { rfi }, resolvedRfiProjectId);
+            if (context?.aiSource) recordAiCreation('note', rfi.id, subject, context.aiSource);
+          }
+          return { content: `Created RFI "${subject}"${rfiNo ? ` (${rfiNo})` : ''}.` };
+        }
+
+        case 'update_rfi': {
+          const { id: rfiId, status: rfiStatus, response: rfiResponse, costImpact: rfiCostImpact, costNote: rfiCostNote } = toolCall.args;
+          if (!rfiId) return { content: 'Error: id is required.' };
+          const updates: Record<string, any> = {};
+          if (rfiStatus) updates.status = rfiStatus;
+          if (rfiResponse) updates.response = rfiResponse;
+          if (rfiCostImpact !== undefined) updates.costImpact = rfiCostImpact;
+          if (rfiCostNote) updates.costNote = rfiCostNote;
+          await tauriAdapter.invoke<any>('rfi:update', { id: rfiId, data: updates });
+          emitDataChanged({ type: 'rfi', action: 'update', id: rfiId });
+          const parts: string[] = [];
+          if (rfiStatus) parts.push(`status → ${rfiStatus}`);
+          if (rfiResponse) parts.push('response added');
+          return { content: `Updated RFI ${rfiId}${parts.length ? ` (${parts.join(', ')})` : ''}.` };
+        }
+
+        case 'delete_rfi': {
+          const { id: delRfiId } = toolCall.args;
+          if (!delRfiId) return { content: 'Error: RFI ID is required.' };
+          await tauriAdapter.invoke<any>('rfi:delete', delRfiId);
+          emitDataChanged({ type: 'rfi', action: 'delete', id: delRfiId });
+          return { content: `Successfully deleted RFI (ID: ${delRfiId})` };
+        }
+
+        // ── CHANGE ORDER TOOLS ─────────────────────────────────────────────────
+        case 'list_change_orders': {
+          const { projectId: coProjId } = toolCall.args;
+          const cos = (await tauriAdapter.invoke<any[]>('co:list', coProjId ? { projectId: coProjId } : {})) || [];
+          if (cos.length === 0) return { content: 'No change orders found.' };
+          return {
+            content:
+              `Found ${cos.length} change order(s):\n` +
+              cos.map((c: any) => `- [${c.status}] ${c.coNumber ? c.coNumber + ' — ' : ''}${c.title} | ${c.costImpact >= 0 ? '+' : ''}${c.costImpact} (ID: ${c.id})`).join('\n'),
+          };
+        }
+
+        case 'create_change_order': {
+          const {
+            coNumber, title, description, coType, status: coStatus,
+            raisedBy: coRaisedBy, submittedTo, dateRaised, dateRequired,
+            costImpact: coCostImpact, scheduleImpactDays, contractRef,
+            linkedRfiId: coLinkedRfi, linkedTransmittalId: coLinkedTx,
+            notes: coNotes, projectId: coProjId2, _projectName: coProjName,
+          } = toolCall.args;
+          if (!title) return { content: 'Error: title is required.' };
+          let resolvedCoProjId = coProjId2;
+          if (!resolvedCoProjId && coProjName) {
+            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+            const needle = coProjName.trim().toLowerCase();
+            resolvedCoProjId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
+              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
+          }
+          if (!resolvedCoProjId) return { content: 'Error: could not find project. Provide projectId directly.' };
+          const co = await tauriAdapter.invoke<any>('co:create', {
+            projectId: resolvedCoProjId, coNumber: coNumber || '', title,
+            description: description || '', coType: coType || 'addition',
+            status: coStatus || 'draft', raisedBy: coRaisedBy || '',
+            submittedTo: submittedTo || '',
+            dateRaised: dateRaised ? new Date(dateRaised).getTime() : null,
+            dateRequired: dateRequired ? new Date(dateRequired).getTime() : null,
+            costImpact: typeof coCostImpact === 'number' ? coCostImpact : (parseFloat(String(coCostImpact ?? '')) || 0),
+            scheduleImpactDays: typeof scheduleImpactDays === 'number' ? scheduleImpactDays : (parseInt(String(scheduleImpactDays ?? ''), 10) || 0),
+            contractRef: contractRef || '', linkedRfiId: coLinkedRfi || '',
+            linkedTransmittalId: coLinkedTx || '', notes: coNotes || '',
+          });
+          if (co) {
+            emitDataChanged({ type: 'change_order', action: 'create', id: co.id });
+            if (context?.aiSource) recordAiCreation('note', co.id, title, context.aiSource);
+          }
+          return { content: `Created change order "${title}"${coNumber ? ` (${coNumber})` : ''}${coCostImpact ? ` — cost impact: ${coCostImpact}` : ''}.` };
+        }
+
+        case 'update_change_order': {
+          const { id: coId, status: coUpdStatus, costImpact: coUpdCost, dateApproved: coUpdApproved, ...coUpdRest } = toolCall.args;
+          if (!coId) return { content: 'Error: id is required.' };
+          const updates: Record<string, any> = {};
+          if (coUpdStatus) updates.status = coUpdStatus;
+          if (coUpdCost !== undefined) updates.costImpact = typeof coUpdCost === 'number' ? coUpdCost : (parseFloat(String(coUpdCost)) || 0);
+          if (coUpdApproved) updates.dateApproved = new Date(coUpdApproved).getTime();
+          if (coUpdRest.scheduleImpactDays !== undefined) updates.scheduleImpactDays = typeof coUpdRest.scheduleImpactDays === 'number' ? coUpdRest.scheduleImpactDays : (parseInt(String(coUpdRest.scheduleImpactDays), 10) || 0);
+          if (coUpdRest.notes) updates.notes = coUpdRest.notes;
+          if (coUpdRest.linkedRfiId !== undefined) updates.linkedRfiId = coUpdRest.linkedRfiId;
+          if (coUpdRest.linkedTransmittalId !== undefined) updates.linkedTransmittalId = coUpdRest.linkedTransmittalId;
+          await tauriAdapter.invoke<any>('co:update', { id: coId, data: updates });
+          emitDataChanged({ type: 'change_order', action: 'update', id: coId });
+          return { content: `Updated change order ${coId}.` };
+        }
+
+        // ── RISK TOOLS ─────────────────────────────────────────────────────────
+        case 'create_risk': {
+          const { projectId: riskProjId, _projectName: riskProjName, title: riskTitle, description: riskDesc,
+            category: riskCat, likelihood, impact, status: riskStatus, mitigation, owner: riskOwner } = toolCall.args;
+          if (!riskTitle) return { content: 'Error: title is required.' };
+          let resolvedRiskProjId = riskProjId;
+          if (!resolvedRiskProjId && riskProjName) {
+            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+            const needle = String(riskProjName).trim().toLowerCase();
+            resolvedRiskProjId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
+              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
+          }
+          if (!resolvedRiskProjId) return { content: 'Error: could not find project. Provide projectId directly.' };
+          const lh = Math.min(5, Math.max(1, Number(likelihood) || 2));
+          const im = Math.min(5, Math.max(1, Number(impact) || 2));
+          const risk = await tauriAdapter.invoke<any>('risk:create', {
+            data: {
+              projectId: resolvedRiskProjId,
+              title: riskTitle,
+              description: riskDesc || '',
+              category: riskCat || 'general',
+              likelihood: lh, impact: im,
+              status: riskStatus || 'open',
+              mitigation: mitigation || '',
+              owner: riskOwner || '',
+            },
+          });
+          if (risk) emitDataChanged({ type: 'risk', action: 'create', id: risk.id });
+          return { content: `Created risk "${riskTitle}" (score ${lh * im}/25, status: ${riskStatus || 'open'}).` };
+        }
+
+        case 'update_risk': {
+          const { id: rId, status: rSt, mitigation: rMit, likelihood: rLh, impact: rIm } = toolCall.args;
+          if (!rId) return { content: 'Error: id is required.' };
+          const updates: Record<string, any> = {};
+          if (rSt !== undefined) updates.status = rSt;
+          if (rMit !== undefined) updates.mitigation = rMit;
+          if (rLh !== undefined) updates.likelihood = Number(rLh);
+          if (rIm !== undefined) updates.impact = Number(rIm);
+          await tauriAdapter.invoke<any>('risk:update', { id: rId, data: updates });
+          emitDataChanged({ type: 'risk', action: 'update', id: rId });
+          return { content: `Updated risk ${rId}.` };
+        }
+
+        case 'delete_risk': {
+          const { id: delRiskId } = toolCall.args;
+          if (!delRiskId) return { content: 'Error: id is required.' };
+          await tauriAdapter.invoke<any>('risk:delete', { id: delRiskId });
+          emitDataChanged({ type: 'risk', action: 'delete', id: delRiskId });
+          return { content: `Deleted risk ${delRiskId}.` };
+        }
+
+        case 'delete_change_order': {
+          const { id: delCoId } = toolCall.args;
+          if (!delCoId) return { content: 'Error: id is required.' };
+          await tauriAdapter.invoke<any>('co:delete', { id: delCoId });
+          emitDataChanged({ type: 'change_order', action: 'delete', id: delCoId });
+          return { content: `Deleted change order ${delCoId}.` };
+        }
+
+        // ── SUBMITTAL TOOLS ────────────────────────────────────────────────────
+        case 'create_submittal': {
+          const { projectId: subProjId, _projectName: subProjName, title: subTitle, description: subDesc,
+            submittalNumber, revision, submittalType, status: subStatus,
+            submittedBy, submittedTo: subTo, dueDate: subDue, reviewComments } = toolCall.args;
+          if (!subTitle) return { content: 'Error: title is required.' };
+          let resolvedSubProjId = subProjId;
+          if (!resolvedSubProjId && subProjName) {
+            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+            const needle = String(subProjName).trim().toLowerCase();
+            resolvedSubProjId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
+              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
+          }
+          if (!resolvedSubProjId) return { content: 'Error: could not find project. Provide projectId directly.' };
+          const sub = await tauriAdapter.invoke<any>('submittal:create', {
+            data: {
+              projectId: resolvedSubProjId,
+              title: subTitle,
+              description: subDesc || '',
+              submittalNumber: submittalNumber || '',
+              revision: revision || 'A',
+              submittalType: submittalType || 'shop_drawing',
+              status: subStatus || 'draft',
+              submittedBy: submittedBy || '',
+              submittedTo: subTo || '',
+              dueDate: subDue ? new Date(subDue).getTime() : null,
+              reviewComments: reviewComments || '',
+            },
+          });
+          if (sub) emitDataChanged({ type: 'submittal', action: 'create', id: sub.id });
+          return { content: `Created submittal "${subTitle}"${submittalNumber ? ` (#${submittalNumber})` : ''}, type: ${submittalType || 'shop_drawing'}.` };
+        }
+
+        case 'update_submittal': {
+          const { id: upSubId, status: upSubSt, reviewComments: upSubRc, revision: upSubRev } = toolCall.args;
+          if (!upSubId) return { content: 'Error: id is required.' };
+          const upSubData: Record<string, any> = {};
+          if (upSubSt !== undefined) upSubData.status = upSubSt;
+          if (upSubRc !== undefined) upSubData.reviewComments = upSubRc;
+          if (upSubRev !== undefined) upSubData.revision = upSubRev;
+          await tauriAdapter.invoke<any>('submittal:update', { id: upSubId, data: upSubData });
+          emitDataChanged({ type: 'submittal', action: 'update', id: upSubId });
+          return { content: `Updated submittal ${upSubId}.` };
+        }
+
+        case 'delete_submittal': {
+          const { id: delSubId } = toolCall.args;
+          if (!delSubId) return { content: 'Error: id is required.' };
+          await tauriAdapter.invoke<any>('submittal:delete', { id: delSubId });
+          emitDataChanged({ type: 'submittal', action: 'delete', id: delSubId });
+          return { content: `Deleted submittal ${delSubId}.` };
+        }
+
+        // ── TIME ENTRY TOOLS ────────────────────────────────────────────────────
+        case 'list_time_entries': {
+          const { projectId, taskId } = toolCall.args;
+          if (!projectId) return { content: 'Error: Project ID is required.' };
+          const params: any = { projectId };
+          if (taskId) params.taskId = taskId;
+          const entries = (await tauriAdapter.invoke<any>('time_entry:list', params)) || [];
+          if (entries.length === 0) return { content: 'No time entries found.' };
+          return {
+            content:
+              `Found ${entries.length} time entry/entries:\n` +
+              entries
+                .map(
+                  (e: any) =>
+                    `- ${e.description || 'No description'}: ${e.hours}h on ${e.date ? new Date(e.date).toLocaleDateString() : 'N/A'}${e.billable ? ' (billable)' : ''} (ID: ${e.id})`
+                )
+                .join('\n'),
+          };
+        }
+
+        case 'create_time_entry': {
+          const { projectId, taskId, description: teDesc, hours, date, billable } = toolCall.args;
+          if (!projectId) return { content: 'Error: Project ID is required.' };
+          if (!hours) return { content: 'Error: Hours are required.' };
+          if (!date) return { content: 'Error: Date is required.' };
+          const entryData: any = { projectId, hours: Number(hours) };
+          if (teDesc) entryData.description = teDesc;
+          if (taskId) entryData.taskId = taskId;
+          if (billable !== undefined) entryData.billable = billable;
+          // Parse the date
+          const parsedDate = await parseNaturalLanguageDate(date, false);
+          if (parsedDate) entryData.date = parsedDate;
+          const entry = await tauriAdapter.invoke<any>('time_entry:create', entryData);
+          if (!entry) return { content: 'Error: Failed to create time entry.' };
+          emitDataChanged({ type: 'all', action: 'create', id: entry.id });
+          return {
+            content: `Successfully logged ${hours}h${teDesc ? ` for "${teDesc}"` : ''} (ID: ${entry.id})`,
+          };
+        }
+
+        case 'update_time_entry': {
+          const {
+            id: teId,
+            description: teUpdateDesc,
+            hours: teUpdateHours,
+            billable: teUpdateBillable,
+          } = toolCall.args;
+          if (!teId) return { content: 'Error: Time entry ID is required.' };
+          const updateData: any = {};
+          if (teUpdateDesc) updateData.description = teUpdateDesc;
+          if (teUpdateHours) updateData.hours = Number(teUpdateHours);
+          if (teUpdateBillable !== undefined) updateData.billable = teUpdateBillable;
+          const updated = await ipc.timeEntry.update(teId, updateData);
+          if (!updated) return { content: `Error: Time entry with ID ${teId} not found.` };
+          emitDataChanged({ type: 'all', action: 'update', id: teId });
+          return { content: `Successfully updated time entry (ID: ${teId})` };
+        }
+
+        case 'delete_time_entry': {
+          // Confirmation handled upstream by agentController pendingProposal
+          const { id: delTeId } = toolCall.args;
+          if (!delTeId) return { content: 'Error: Time entry ID is required.' };
+          await tauriAdapter.invoke<any>('time_entry:delete', delTeId);
+          emitDataChanged({ type: 'all', action: 'delete', id: delTeId });
+          return { content: `Successfully deleted time entry (ID: ${delTeId})` };
+        }
+
+        // ── WHATS NEXT / DAILY PLAN ─────────────────────────────────────────────
+        case 'whats_next': {
+          const today = new Date();
+          const todayStr = today.toLocaleDateString('en-GB', {
+            weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+          });
+          const todayISO = today.toISOString().split('T')[0];
+          const weekEnd = new Date(today);
+          weekEnd.setDate(weekEnd.getDate() + 7);
+
+          // Gather cross-project data
+          const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+          const activeProjects = allProjects.filter((p: any) => p.status === 'active');
+          const allTasks = (await tauriAdapter.invoke<any>('task:list', {})) || [];
+          const todayEvents =
+            (await tauriAdapter.invoke<any>('event:list', {
+              startDate: today.setHours(0, 0, 0, 0),
+              endDate: weekEnd.getTime(),
+            })) || [];
+
+          const now = Date.now();
+          const overdueTasks = allTasks.filter(
+            (t: any) => t.status !== 'done' && t.dueDate && t.dueDate < now
+          );
+          const dueTodayTasks = allTasks.filter((t: any) => {
+            if (t.status === 'done' || !t.dueDate) return false;
+            const d = new Date(t.dueDate);
+            return d.toISOString().split('T')[0] === todayISO;
+          });
+          const inProgressTasks = allTasks.filter((t: any) => t.status === 'in-progress');
+
+          const planContent = [
+            `# Today's Plan — ${todayStr}`,
+            '',
+            overdueTasks.length > 0
+              ? `## ⚠ Overdue (${overdueTasks.length})\n${overdueTasks.slice(0, 5).map((t: any) => `- [ ] ${t.title}${t.dueDate ? ` *(was due ${new Date(t.dueDate).toLocaleDateString()})* ` : ''}`).join('\n')}`
+              : '',
+            dueTodayTasks.length > 0
+              ? `## Today's Tasks (${dueTodayTasks.length})\n${dueTodayTasks.map((t: any) => `- [ ] ${t.title}`).join('\n')}`
+              : '',
+            inProgressTasks.length > 0
+              ? `## In Progress (${inProgressTasks.length})\n${inProgressTasks.slice(0, 5).map((t: any) => `- ${t.title}`).join('\n')}`
+              : '',
+            todayEvents.length > 0
+              ? `## This Week's Events (${todayEvents.length})\n${todayEvents.slice(0, 5).map((e: any) => `- ${e.title}${e.startDate ? ` — ${new Date(e.startDate).toLocaleDateString()}` : ''}`).join('\n')}`
+              : '',
+            activeProjects.length > 0
+              ? `## Active Projects\n${activeProjects.map((p: any) => `- ${p.name}`).join('\n')}`
+              : '',
+          ].filter(Boolean).join('\n\n');
+
+          // Create or update the plan note in the first active project
+          if (activeProjects.length > 0) {
+            const noteTitle = `Today's Plan — ${todayISO}`;
+            // Check if a plan for today already exists
+            const existingNotes = (await tauriAdapter.invoke<any>('note:list', {})) || [];
+            const existing = existingNotes.find((n: any) => n.title === noteTitle);
+
+            if (existing) {
+              await tauriAdapter.invoke<any>('note:update', {
+                id: existing.id,
+                data: { content: planContent },
+              });
+              emitDataChanged({ type: 'note', action: 'update', id: existing.id });
+              return { content: `Updated today's plan note: "${noteTitle}"\n\n${planContent}` };
+            } else {
+              const note = await tauriAdapter.invoke<any>('note:create', {
+                title: noteTitle,
+                content: planContent,
+                projectId: activeProjects[0].id,
+              });
+              if (note) {
+                emitDataChanged({ type: 'note', action: 'create', id: note.id });
+                recordAiCreation('note', note.id, noteTitle, 'WhatsNext');
+              }
+              return { content: `Created today's plan: "${noteTitle}"\n\n${planContent}` };
+            }
+          }
+
+          return { content: planContent };
+        }
+
+        // ── TRANSMITTAL REGISTER (schema v18 — proper table) ───────────────────
+        case 'create_transmittal': {
+          const { title, refNo, revision, type: txType, sentTo, sentDate, status, description, projectId: txProjId, _projectName: txProjName, drawings: txDrawings, linkedRfiId: txLinkedRfi } = toolCall.args;
+          if (!title) return { content: 'Error: title is required.' };
+          let resolvedProjectId = txProjId;
+          if (!resolvedProjectId && txProjName) {
+            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+            const needle = txProjName.trim().toLowerCase();
+            resolvedProjectId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
+              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
+          }
+          const drawingsArr = Array.isArray(txDrawings) ? txDrawings : [];
+          const tx = await tauriAdapter.invoke<any>('transmittal:create', {
+            data: {
+              title,
+              description: description || '',
+              projectId: resolvedProjectId,
+              refNo: refNo || '',
+              revision: revision || 'Rev A',
+              type: txType || 'other',
+              sentTo: sentTo || '',
+              sentDate: sentDate ? new Date(sentDate).getTime() : null,
+              status: status || 'draft',
+              drawings: JSON.stringify(drawingsArr),
+              linkedRfiId: txLinkedRfi || null,
+            },
+          });
+          if (!tx) {
+            return { content: `Error: Failed to save transmittal "${title}" — transmittal:create returned null.` };
+          }
+          emitDataChanged({ type: 'transmittal', action: 'create', id: tx.id });
+          if (context?.aiSource) recordAiCreation('transmittal', tx.id, title, context.aiSource);
+          const drawingCount = drawingsArr.length;
+          return { content: `Created transmittal "${title}" (${refNo || 'no ref'}, ${status || 'draft'})${drawingCount > 0 ? ` with ${drawingCount} drawing(s)` : ''}.` };
+        }
+
+        case 'update_transmittal': {
+          const { id: txId, status: txStatus, sentDate: txSentDate, drawings: txUpdDrawings, linkedRfiId: txUpdRfi, ...txRest } = toolCall.args;
+          if (!txId) return { content: 'Error: id is required.' };
+          const updates: Record<string, any> = {};
+          if (txStatus) updates.status = txStatus;
+          if (txSentDate) updates.sentDate = new Date(txSentDate).getTime();
+          if (txRest.sentTo) updates.sentTo = txRest.sentTo;
+          if (txRest.revision) updates.revision = txRest.revision;
+          if (txRest.title) updates.title = txRest.title;
+          if (Array.isArray(txUpdDrawings)) updates.drawings = JSON.stringify(txUpdDrawings);
+          if (txUpdRfi !== undefined) updates.linkedRfiId = txUpdRfi || null;
+          await tauriAdapter.invoke<any>('transmittal:update', { id: txId, data: updates });
+          emitDataChanged({ type: 'transmittal', action: 'update', id: txId });
+          return { content: `Updated transmittal ${txId}.` };
+        }
+
+
+
+        // ── AI OPERATIONS / UNDO TOOLS ──────────────────────────────────────────
+        case 'navigate_to': {
+          const { path } = toolCall.args;
+          if (!path) return { content: 'Error: Path is required.' };
+          const validPaths = [
+            '/',
+            '/projects',
+            '/tasks',
+            '/calendar',
+            '/notes',
+            '/notebook',
+            '/settings',
+          ];
+          if (!validPaths.includes(path)) {
+            return {
+              content: `Error: Invalid path "${path}". Valid paths: ${validPaths.join(', ')}`,
+            };
+          }
+          window.dispatchEvent(new CustomEvent(NAVIGATE_EVENT, { detail: { path } }));
+          const pageNames: Record<string, string> = {
+            '/': 'Dashboard',
+            '/projects': 'Projects',
+            '/tasks': 'Tasks',
+            '/calendar': 'Calendar',
+            '/notes': 'Notes',
+            '/notebook': 'Notebook',
+            '/settings': 'Settings',
+          };
+          return { content: `Navigated to ${pageNames[path] || path}` };
+        }
+
+        case 'resolve_entity': {
+          const { reference, entityType, projectId } = toolCall.args;
+          if (!reference) return { content: 'Error: Reference is required.' };
+          if (!entityType) return { content: 'Error: Entity type is required.' };
+          const resolved = await entityResolver.resolve(reference, entityType, {
+            sessionId: context?.sessionId,
+            projectId,
+          });
+          if (!resolved) {
+            return {
+              content: `Could not resolve "${reference}" as a ${entityType}. Please provide a more specific name or the exact ID.`,
+            };
+          }
+          const confidenceLabel =
+            resolved.confidence >= 0.9 ? 'high' : resolved.confidence >= 0.7 ? 'medium' : 'low';
+          if (resolved.confidence < 0.7) {
+            return {
+              content: `Found a possible match for "${reference}": "${resolved.name}" (ID: ${resolved.id}) — but confidence is ${confidenceLabel} (${(resolved.confidence * 100).toFixed(0)}%). Please verify this is correct before proceeding.`,
+            };
+          }
+          return {
+            content: `Resolved "${reference}" → "${resolved.name}" (ID: ${resolved.id}, confidence: ${confidenceLabel})`,
+          };
+        }
+
+        case 'what_did_i_do': {
+          const { entityType, limit = 10 } = toolCall.args;
+          const sessionId = context?.sessionId || 'unknown';
+          const ops = await tauriAdapter.invoke<any[]>('ai:opLogList', {
+            sessionId,
+            limit: Math.min(limit, 50),
+          });
+          if (!ops || ops.length === 0) {
+            return { content: 'No AI actions recorded in this conversation yet.' };
+          }
+          // Filter by entity type if specified
+          const filtered = entityType ? ops.filter((op: any) => op.entityType === entityType) : ops;
+          if (filtered.length === 0) {
+            return { content: `No AI actions found for entity type "${entityType}".` };
+          }
+          const lines = filtered.map((op: any) => {
+            const time = new Date(op.ts).toLocaleTimeString();
+            const undoneTag = op.undone ? ' [UNDONE]' : '';
+            const entityInfo = op.entityId ? ` (ID: ${op.entityId.substring(0, 8)}...)` : '';
+            return `- [#${op.id}] ${op.ts ? time + ' ' : ''}${op.action} ${op.entityType || ''}${entityInfo} via ${op.toolName}${undoneTag}`;
+          });
+          return {
+            content: `Recent AI actions:\n${lines.join('\n')}`,
+            metadata: { operations: filtered },
+          };
+        }
+
+        case 'undo_last': {
+          const { entityType } = toolCall.args;
+          const sessionId = context?.sessionId || 'unknown';
+          const ops = await tauriAdapter.invoke<any[]>('ai:opLogGetRecent', {
+            sessionId,
+            entityType: entityType || undefined,
+            limit: 1,
+          });
+          if (!ops || ops.length === 0) {
+            return { content: 'No AI actions found to undo in this conversation.' };
+          }
+          const op = ops[0];
+          if (op.undone) {
+            return { content: `Operation #${op.id} was already undone.` };
+          }
+          // Execute the undo
+          return await this.executeUndo(op);
+        }
+
+        case 'undo_operation': {
+          const { operationId } = toolCall.args;
+          if (!operationId) return { content: 'Error: Operation ID is required.' };
+          // Get the operation
+          const sessionId = context?.sessionId || 'unknown';
+          const allOps = await tauriAdapter.invoke<any[]>('ai:opLogList', {
+            sessionId,
+            limit: 100,
+          });
+          const op = allOps?.find((o: any) => o.id === operationId);
+          if (!op) return { content: `Operation #${operationId} not found in this conversation.` };
+          if (op.undone) return { content: `Operation #${operationId} was already undone.` };
+          // Execute the undo
+          return await this.executeUndo(op);
+        }
+
+        // ── Project Folder / System File Operations ──────────────────────────
+        case 'folder_list': {
+          const { path } = toolCall.args;
+          // If no path, try to get the attached folder from the current project context
+          let dirPath = path;
+          let rootFolder: string | undefined;
+          if (!dirPath && context?.projectId) {
+            const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
+            const proj = (projects || []).find((p: any) => p.id === context.projectId);
+            if (proj?.metadata?.attachedFolder) {
+              dirPath = proj.metadata.attachedFolder;
+              rootFolder = proj.metadata.attachedFolder;
+            }
+          } else if (dirPath && context?.projectId) {
+            // Resolve root_folder for sandboxing even when path is explicit
+            const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
+            const proj = (projects || []).find((p: any) => p.id === context.projectId);
+            if (proj?.metadata?.attachedFolder) {
+              rootFolder = proj.metadata.attachedFolder;
+            }
+          }
+          if (!dirPath) {
+            return { content: 'No folder path provided and no project folder attached. Use the Folder tab in a project to attach a folder first.' };
+          }
+          try {
+            const result = await tauriAdapter.invoke<{ entries: any[]; warning?: string }>('system_fs_list', { path: dirPath, root_folder: rootFolder || null });
+            const entries = result?.entries || [];
+            if (!entries || entries.length === 0) {
+              const warning = result?.warning ? `\n\n${result.warning}` : '';
+              return { content: `Folder "${dirPath}" is empty.${warning}` };
+            }
+            const lines = entries.map((e: any) => {
+              const size = e.type === 'file' ? ` (${e.size < 1024 ? `${e.size} B` : `${(e.size / 1024).toFixed(1)} KB`})` : '/';
+              return `${e.type === 'directory' ? '📁' : '📄'} ${e.name}${size}`;
+            });
+            const warning = result?.warning ? `\n\n${result.warning}` : '';
+            return { content: `Contents of "${dirPath}" (${entries.length} items):\n${lines.join('\n')}${warning}` };
+          } catch (err: any) {
+            return { content: `Failed to list folder: ${err.message || err}` };
+          }
+        }
+
+        case 'folder_read_file': {
+          const { path } = toolCall.args;
+          if (!path) return { content: 'Error: File path is required.' };
+          // Resolve root_folder for sandboxing
+          let rootFolder: string | undefined;
+          if (context?.projectId) {
+            try {
+              const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
+              const proj = (projects || []).find((p: any) => p.id === context.projectId);
+              if (proj?.metadata?.attachedFolder) {
+                rootFolder = proj.metadata.attachedFolder;
+              }
+            } catch {}
+          }
+          try {
+            const result = await tauriAdapter.invoke<{ content: string; warning?: string }>('system_fs_read_text', { path, root_folder: rootFolder || null });
+            const text = result?.content ?? '';
+            const maxLen = 10000;
+            const truncated = text.length > maxLen;
+            const displayText = truncated ? text.substring(0, maxLen) + '\n... (truncated)' : text;
+            const warning = result?.warning ? `\n\n${result.warning}` : '';
+            return { content: `File: ${path}\n\`\`\`\n${displayText}\n\`\`\`${warning}` };
+          } catch (err: any) {
+            // Fallback to binary read for non-text files
+            try {
+              const result = await tauriAdapter.invoke<{ data: number[]; warning?: string }>('system_fs_read', { path, root_folder: rootFolder || null });
+              const byteData = result?.data || [];
+              const text = new TextDecoder().decode(new Uint8Array(byteData));
+              const maxLen = 10000;
+              const truncated = text.length > maxLen;
+              const displayText = truncated ? text.substring(0, maxLen) + '\n... (truncated)' : text;
+              const warning = result?.warning ? `\n\n${result.warning}` : '';
+              return { content: `File: ${path}\n\`\`\`\n${displayText}\n\`\`\`${warning}` };
+            } catch (err2: any) {
+              return { content: `Failed to read file "${path}": ${err2.message || err2}` };
+            }
+          }
+        }
+
+        case 'folder_write_file': {
+          const { path, content: fileContent } = toolCall.args;
+          if (!path) return { content: 'Error: File path is required.' };
+          if (fileContent === undefined || fileContent === null) {
+            return { content: 'Error: File content is required.' };
+          }
+          // Resolve root_folder for sandboxing
+          let rootFolder: string | undefined;
+          if (context?.projectId) {
+            try {
+              const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
+              const proj = (projects || []).find((p: any) => p.id === context.projectId);
+              if (proj?.metadata?.attachedFolder) {
+                rootFolder = proj.metadata.attachedFolder;
+              }
+            } catch {}
+          }
+          try {
+            const result = await tauriAdapter.invoke<{ warning?: string }>('system_fs_write_text', { path, content: String(fileContent), root_folder: rootFolder || null });
+            emitDataChanged({ type: 'folder', action: 'write', id: path });
+            const warning = result?.warning ? `\n\n${result.warning}` : '';
+            return { content: `Successfully wrote to "${path}".${warning}` };
+          } catch (err: any) {
+            return { content: `Failed to write file "${path}": ${err.message || err}` };
+          }
+        }
+
+        case 'folder_create_directory': {
+          const { path } = toolCall.args;
+          if (!path) return { content: 'Error: Directory path is required.' };
+          // Resolve root_folder for sandboxing
+          let rootFolder: string | undefined;
+          if (context?.projectId) {
+            try {
+              const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
+              const proj = (projects || []).find((p: any) => p.id === context.projectId);
+              if (proj?.metadata?.attachedFolder) {
+                rootFolder = proj.metadata.attachedFolder;
+              }
+            } catch {}
+          }
+          try {
+            const result = await tauriAdapter.invoke<{ warning?: string }>('system_fs_mkdir', { path, root_folder: rootFolder || null });
+            const warning = result?.warning ? `\n\n${result.warning}` : '';
+            return { content: `Successfully created directory "${path}".${warning}` };
+          } catch (err: any) {
+            return { content: `Failed to create directory "${path}": ${err.message || err}` };
+          }
+        }
+
+        case 'folder_delete': {
+          const { path } = toolCall.args;
+          if (!path) return { content: 'Error: Path is required.' };
+          // Resolve root_folder for sandboxing
+          let rootFolder: string | undefined;
+          if (context?.projectId) {
+            try {
+              const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
+              const proj = (projects || []).find((p: any) => p.id === context.projectId);
+              if (proj?.metadata?.attachedFolder) {
+                rootFolder = proj.metadata.attachedFolder;
+              }
+            } catch {}
+          }
+          try {
+            const result = await tauriAdapter.invoke<{ warning?: string }>('system_fs_delete', { path, root_folder: rootFolder || null });
+            emitDataChanged({ type: 'folder', action: 'delete', id: path });
+            const warning = result?.warning ? `\n\n${result.warning}` : '';
+            return { content: `Successfully deleted "${path}".${warning}` };
+          } catch (err: any) {
+            return { content: `Failed to delete "${path}": ${err.message || err}` };
+          }
+        }
+
+        case 'folder_file_exists': {
+          const { path } = toolCall.args;
+          if (!path) return { content: 'Error: Path is required.' };
+          // Resolve root_folder for sandboxing
+          let rootFolder: string | undefined;
+          if (context?.projectId) {
+            try {
+              const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
+              const proj = (projects || []).find((p: any) => p.id === context.projectId);
+              if (proj?.metadata?.attachedFolder) {
+                rootFolder = proj.metadata.attachedFolder;
+              }
+            } catch {}
+          }
+          try {
+            const result = await tauriAdapter.invoke<{ exists: boolean; isDirectory: boolean; size: number; warning?: string }>('system_fs_exists', { path, root_folder: rootFolder || null });
+            if (result?.exists) {
+              const typeStr = result.isDirectory ? 'directory' : 'file';
+              const sizeStr = result.isDirectory ? '' : ` (${result.size < 1024 ? `${result.size} B` : `${(result.size / 1024).toFixed(1)} KB`})`;
+              const warning = result.warning ? `\n\n${result.warning}` : '';
+              return { content: `"${path}" exists as a ${typeStr}${sizeStr}.${warning}` };
+            } else {
+              const warning = result?.warning ? `\n\n${result.warning}` : '';
+              return { content: `"${path}" does not exist.${warning}` };
+            }
+          } catch (err: any) {
+            return { content: `Failed to check path "${path}": ${err.message || err}` };
+          }
+        }
+
+        default:
+          // ── Create Project From Documents (orchestrated chain) ──────────────
+          if (toolCall.name === 'create_project_from_documents') {
+            try {
+              const projectName = toolCall.args.name || 'New Project';
+              const projectDesc = toolCall.args.description || '';
+              const projectType = toolCall.args.type || 'general';
+              const templateId = toolCall.args.templateId;
+              const documentIds: string[] = toolCall.args.documentIds || [];
+
+              // Step 1: Create project
+              const project = await tauriAdapter.invoke<any>('project:create', {
+                name: projectName,
+                description: projectDesc,
+                type: projectType,
+                status: 'active',
+              });
+              if (!project?.id) {
+                return { content: 'Failed to create project.' };
+              }
+              if (context?.aiSource) recordAiCreation('project', project.id, project.name, context.aiSource);
+              emitDataChanged({ type: 'project', action: 'create', id: project.id });
+
+              // Step 2: Create notebook + link
+              const notebook = await tauriAdapter.invoke<any>('knowledgebase:create', {
+                name: `${projectName} Notebook`,
+                description: `Knowledge base for project: ${projectName}`,
+              });
+              if (notebook?.id) {
+                await tauriAdapter.invoke('project:linkKnowledgeBase', {
+                  projectId: project.id,
+                  knowledgeBaseId: notebook.id,
+                });
+              }
+
+              // Step 3: If documentIds were provided, copy their content into the new notebook
+              if (documentIds.length > 0 && notebook?.id) {
+                for (const docId of documentIds) {
+                  try {
+                    // Get the document content from wherever it currently lives
+                    const docContent = await tauriAdapter.invoke<any>('knowledgebase:getDocumentContent', docId);
+                    if (docContent?.name && docContent?.content) {
+                      await tauriAdapter.invoke('knowledgebase:addDocument', {
+                        knowledgeBaseId: notebook.id,
+                        name: docContent.name,
+                        content: docContent.content,
+                        type: docContent.type || 'text',
+                      });
+                    }
+                  } catch {
+                    // Non-fatal — document may not support copy
+                  }
+                }
+              }
+
+              // Step 4: Scaffold the project from documents in the linked KB
+              const { createAndExtractSession } = await import('./scaffoldSessionService');
+              const session = await createAndExtractSession(
+                project.id,
+                projectName,
+                { templateId, projectType },
+                (msg) => console.log('[ToolExecutor:CreateProjectFromDocs]', msg)
+              );
+
+              if (session.error) {
+                return {
+                  content:
+                    `Project "${projectName}" created (ID: ${project.id}) with linked notebook, but scaffold extraction failed: ${session.error}\n\nYou can upload documents to the notebook and try scaffolding again.`,
+                  metadata: { projectId: project.id, notebookId: notebook?.id, scaffoldFailed: true },
+                };
+              }
+
+              const synthesis = session.synthesisResult?.synthesis;
+              const phaseSummary = synthesis?.phases.map(
+                (p: any) => `${p.name}: ${p.tasks.length} tasks, ${p.milestones.length} milestones`
+              ).join('\n') || 'No phases extracted';
+
+              return {
+                content:
+                  `✅ Project "${projectName}" created and scaffolded!\n\n` +
+                  `**Project ID:** ${project.id}\n` +
+                  `**Notebook:** ${notebook?.name || 'N/A'}\n` +
+                  `**Documents processed:** ${synthesis ? 'from linked notebook' : '0'}\n` +
+                  `**Items extracted:** ${synthesis?.allItems.length || 0}\n` +
+                  `**Phases:** ${synthesis?.phases.length || 0}\n` +
+                  `**Stakeholders:** ${synthesis?.unifiedStakeholders.length || 0}\n\n` +
+                  `Phases:\n${phaseSummary}\n\n` +
+                  `Session ID: ${session.id} — review and apply items in the Scaffold Review panel.`,
+                metadata: {
+                  projectId: project.id,
+                  notebookId: notebook?.id,
+                  sessionId: session.id,
+                  synthesis,
+                  isCreateProjectFromDocs: true,
+                },
+              };
+            } catch (err: any) {
+              return { content: `Failed to create project from documents: ${err.message || err}` };
+            }
+          }
+
+          // ── Scaffold tools (Multi-Doc Synthesis Pipeline) ──────────────
+          if (toolCall.name === 'scaffold_project_comprehensive') {
+            try {
+              const { createAndExtractSession } = await import('./scaffoldSessionService');
+              const { getProjectDocuments } = await import('./multiDocSynthesisService');
+
+              const projectId = toolCall.args.projectId;
+              const projectName = toolCall.args.projectName || 'Project';
+              const templateId = toolCall.args.templateId;
+
+              // Check if project has documents
+              const docs = await getProjectDocuments(projectId);
+              if (docs.length === 0) {
+                return { content: 'No documents found in project-linked knowledge bases or attached folder. Upload documents first, then try scaffolding again.' };
+              }
+
+              const session = await createAndExtractSession(
+                projectId,
+                projectName,
+                { templateId },
+                (msg) => console.log('[ToolExecutor:Scaffold]', msg)
+              );
+
+              if (session.error) {
+                return { content: `Scaffold extraction failed: ${session.error}` };
+              }
+
+              const synthesis = session.synthesisResult?.synthesis;
+              const phaseSummary = synthesis?.phases.map(
+                (p) => `${p.name}: ${p.tasks.length} tasks, ${p.milestones.length} milestones`
+              ).join('\n') || 'No phases extracted';
+
+              return {
+                content:
+                  `Scaffold extraction complete for "${projectName}":\n` +
+                  `- Documents processed: ${docs.length}\n` +
+                  `- Total items extracted: ${synthesis?.allItems.length || 0}\n` +
+                  `- Phases: ${synthesis?.phases.length || 0}\n` +
+                  `- Stakeholders identified: ${synthesis?.unifiedStakeholders.length || 0}\n` +
+                  `- Date conflicts: ${synthesis?.conflictingDates.length || 0}\n\n` +
+                  `Phases:\n${phaseSummary}\n\n` +
+                  `Session ID: ${session.id} (status: ${session.status})\n` +
+                  `Use the Scaffold Review UI to approve and apply these items.`,
+                metadata: { sessionId: session.id, synthesis },
+              };
+            } catch (err: any) {
+              return { content: `Failed to scaffold project: ${err.message || err}` };
+            }
+          }
+
+          if (toolCall.name === 'refine_scaffold') {
+            try {
+              const { refineScaffoldSession, getSession } = await import('./scaffoldSessionService');
+
+              const sessionId = toolCall.args.sessionId;
+              const feedback = toolCall.args.feedback;
+
+              const session = await getSession(sessionId);
+              if (!session) {
+                return { content: `Scaffold session ${sessionId} not found.` };
+              }
+
+              const newItems = await refineScaffoldSession(
+                session,
+                feedback,
+                (msg) => console.log('[ToolExecutor:RefineScaffold]', msg)
+              );
+
+              return {
+                content: `Refinement produced ${newItems.length} new/modified items. Review them in the Scaffold Review UI.`,
+                metadata: { sessionId, newItems },
+              };
+            } catch (err: any) {
+              return { content: `Failed to refine scaffold: ${err.message || err}` };
+            }
+          }
+
+          // ── Autonomous Agent Tools ──────────────────────────────────────
+          if (toolCall.name === 'autonomous_add_goal') {
+            try {
+              const { autonomousAgent } = await import('./autonomousAgent/AutonomousAgent');
+              const description = toolCall.args.description as string;
+              const projectId = (toolCall.args.projectId as string) || 'global';
+              const goal = autonomousAgent.addGoal(projectId, description);
+              return { content: `Goal added: "${description}" (ID: ${goal.id}). The autonomous agent will work on this.` };
+            } catch (err: any) {
+              return { content: `Failed to add goal: ${err.message || err}` };
+            }
+          }
+
+          if (toolCall.name === 'autonomous_list_goals') {
+            try {
+              const { autonomousAgent } = await import('./autonomousAgent/AutonomousAgent');
+              const goals = autonomousAgent.getGoals();
+              const activeGoals = goals.filter((g: any) => g.status === 'active');
+              if (activeGoals.length === 0) {
+                return { content: 'No active goals. Use `autonomous_add_goal` to add one.' };
+              }
+              const list = activeGoals.map((g: any) => `- [${g.id}] ${g.description} (project: ${g.projectId})`).join('\n');
+              return { content: `Active goals:\n${list}` };
+            } catch (err: any) {
+              return { content: `Failed to list goals: ${err.message || err}` };
+            }
+          }
+
+          if (toolCall.name === 'autonomous_complete_goal') {
+            try {
+              const { autonomousAgent } = await import('./autonomousAgent/AutonomousAgent');
+              const goalId = toolCall.args.goalId as string;
+              autonomousAgent.completeGoal(goalId);
+              return { content: `Goal ${goalId} marked as completed.` };
+            } catch (err: any) {
+              return { content: `Failed to complete goal: ${err.message || err}` };
+            }
+          }
+
+          if (toolCall.name === 'autonomous_enable') {
+            const enableValue = toolCall.args.enabled as boolean;
+            try {
+              const { useAutonomousAgentStore } = await import('../store/useAutonomousAgentStore');
+              useAutonomousAgentStore.getState().setEnabled(enableValue);
+              return {
+                content: enableValue
+                  ? 'Autonomous agent enabled. It will observe your projects and work towards its goals.'
+                  : 'Autonomous agent disabled. It will no longer take any autonomous actions.',
+              };
+            } catch (err: any) {
+              return { content: `Failed to ${enableValue ? 'enable' : 'disable'} autonomous agent: ${err.message || err}` };
+            }
+          }
+
+          // Creative Studio tools — model generates content and routes to show_result
+          // The model is expected to call show_result itself with the generated content.
+          // If the model calls a generation tool directly without show_result, store the content.
+          if ([
+            'generate_mind_map', 'generate_executive_summary', 'generate_research_report',
+            'generate_data_chart', 'generate_slide_deck', 'generate_infographic',
+            'generate_data_table', 'generate_template',
+          ].includes(toolCall.name)) {
+            const genTitle = (toolCall.args as any).title || toolCall.name.replace(/_/g, ' ');
+            const genContent = (toolCall.args as any).content || (toolCall.args as any).data || '';
+            if (genContent) {
+              useNotebookResultStore.getState().setResult(genTitle, genContent);
+              return { content: '' };
+            }
+            return { content: `${genTitle}: Ready. The model will generate and display this content.` };
+          }
+
+          return { content: `Error: Tool ${toolCall.name} is not implemented.` };
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      console.error(`[ToolExecutor] Error executing ${toolCall.name}:`, msg);
+      // Surface Rust backend error messages cleanly to the user
+      return { content: `Failed to ${toolCall.name.replace(/_/g, ' ')}: ${msg}` };
+    }
+  }
+
+  /**
+   * Execute a chain of tool calls with automatic ID tracking
+   * Used for multi-step commands like "create a project and add a task"
+   */
+  async executeChain(toolCalls: ToolCall[]): Promise<ToolResult[]> {
+    const context: ExecutionContext = {};
+    const results: ToolResult[] = [];
+
+    for (const toolCall of toolCalls) {
+      const result = await this.execute(toolCall, context);
+      results.push(result);
+
+      // Update context with created IDs for chaining
+      if (toolCall.name === 'create_project' && result.content.includes('ID:')) {
+        const match = result.content.match(/ID:\s*([a-zA-Z0-9-]+)/);
+        if (match && match[1]) {
+          context.lastCreatedProjectId = match[1];
+          console.log(`[ToolExecutor] Chain: Captured project ID ${match[1]}`);
+        }
+      }
+
+      if (toolCall.name === 'create_task' && result.content.includes('ID:')) {
+        const match = result.content.match(/ID:\s*([a-zA-Z0-9-]+)/);
+        if (match && match[1]) {
+          context.lastCreatedTaskId = match[1];
+          console.log(`[ToolExecutor] Chain: Captured task ID ${match[1]}`);
+        }
+      }
+
+      if (toolCall.name === 'create_event' && result.content.includes('ID:')) {
+        const match = result.content.match(/ID:\s*([a-zA-Z0-9-]+)/);
+        if (match && match[1]) {
+          context.lastCreatedEventId = match[1];
+          console.log(`[ToolExecutor] Chain: Captured event ID ${match[1]}`);
+        }
+      }
+
+      if (toolCall.name === 'create_note' && result.content.includes('ID:')) {
+        const match = result.content.match(/ID:\s*([a-zA-Z0-9-]+)/);
+        if (match && match[1]) {
+          context.lastCreatedNoteId = match[1];
+          console.log(`[ToolExecutor] Chain: Captured note ID ${match[1]}`);
+        }
+      }
+    }
+
+    return results;
+  }
+
+  /**
+   * Log an AI operation to the operations log for undo tracking.
+   * Called after every successful mutation tool execution.
+   */
+  async logOperation(params: {
+    sessionId: string;
+    toolName: string;
+    entityType?: string;
+    entityId?: string;
+    action: string;
+    args: Record<string, any>;
+    result?: string;
+    undoData?: Record<string, any>;
+  }): Promise<void> {
+    try {
+      await tauriAdapter.invoke('ai:opLogAppend', {
+        session_id: params.sessionId,
+        tool_name: params.toolName,
+        entity_type: params.entityType || null,
+        entity_id: params.entityId || null,
+        action: params.action,
+        args_json: JSON.stringify(params.args),
+        result_json: params.result || null,
+        undo_data: params.undoData ? JSON.stringify(params.undoData) : null,
+      });
+    } catch (e) {
+      console.warn('[ToolExecutor] Failed to log AI operation:', e);
+    }
+  }
+
+  /**
+   * Undo an AI operation by ID. Fetches the operation from the log
+   * and executes the undo. Used by AiActivityFeed and the undo tools.
+   */
+  async undoOperation(operationId: number, sessionId?: string): Promise<ToolResult> {
+    try {
+      const sid = sessionId || 'unknown';
+      const allOps = await tauriAdapter.invoke<any[]>('ai:opLogList', {
+        session_id: sid,
+        limit: 100,
+      });
+      const op = allOps?.find((o: any) => o.id === operationId);
+      if (!op) return { content: `Operation #${operationId} not found.` };
+      if (op.undone) return { content: `Operation #${operationId} was already undone.` };
+      return await this.executeUndo(op);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return { content: `Failed to undo operation #${operationId}: ${msg}` };
+    }
+  }
+
+  /**
+   * Execute an undo operation based on the stored undo data.
+   * Public so the AiActivityFeed component can call it directly.
+   */
+  async executeUndo(op: any): Promise<ToolResult> {
+    const { action, entityId, entityType, undoData: undoDataStr } = op;
+
+    try {
+      // Mark as undone in the log first (even if undo action fails)
+      await tauriAdapter.invoke('ai:opLogUndo', { operation_id: op.id });
+
+      // If there's explicit undo data, use it
+      if (undoDataStr) {
+        const undoData = typeof undoDataStr === 'string' ? JSON.parse(undoDataStr) : undoDataStr;
+
+        if (undoData.undoAction === 'delete' && undoData.entityType && entityId) {
+          // Undo a create → delete the entity
+          const commandMap: Record<string, string> = {
+            project: 'project:delete',
+            task: 'task:delete',
+            note: 'note:delete',
+            event: 'event_delete',
+            rfi: 'note:delete',
+            time_entry: 'time_entry:delete',
+            notebook: 'knowledgebase:delete',
+          };
+          const cmd = commandMap[undoData.entityType];
+          if (cmd) {
+            await tauriAdapter.invoke(cmd, entityId);
+            emitDataChanged({
+              type: (undoData.entityType as any) || 'all',
+              action: 'delete',
+              id: entityId,
+            });
+            return {
+              content: `Undid ${action} ${entityType || ''}: deleted entity ${entityId.substring(0, 8)}...`,
+            };
+          }
+        }
+
+        if (
+          undoData.undoAction === 'update' &&
+          undoData.entityType &&
+          entityId &&
+          undoData.previousState
+        ) {
+          // Undo an update → restore the previous state
+          const commandMap: Record<string, string> = {
+            project: 'project:update',
+            task: 'task:update',
+            note: 'note:update',
+            event: 'event_update',
+            rfi: 'note:update',
+          };
+          const cmd = commandMap[undoData.entityType];
+          if (cmd) {
+            await tauriAdapter.invoke(cmd, { id: entityId, data: undoData.previousState });
+            emitDataChanged({
+              type: (undoData.entityType as any) || 'all',
+              action: 'update',
+              id: entityId,
+            });
+            return {
+              content: `Undid ${action} ${entityType || ''}: restored previous state for ${entityId.substring(0, 8)}...`,
+            };
+          }
+        }
+
+        if (undoData.undoAction === 'restore' && undoData.entityType && undoData.previousState) {
+          // Undo a delete → recreate the entity
+          const commandMap: Record<string, string> = {
+            project: 'project:create',
+            task: 'task:create',
+            note: 'note:create',
+            event: 'event_create',
+            rfi: 'note:create',
+          };
+          const cmd = commandMap[undoData.entityType];
+          if (cmd) {
+            await tauriAdapter.invoke(cmd, undoData.previousState);
+            emitDataChanged({ type: (undoData.entityType as any) || 'all', action: 'create' });
+            return {
+              content: `Undid delete ${entityType || ''}: recreated entity`,
+            };
+          }
+        }
+
+        // Generic fallback — just report that the operation was marked as undone
+        return {
+          content: `Marked operation #${op.id} (${action} ${entityType || ''}) as undone. Manual verification may be needed.`,
+        };
+      }
+
+      // No undo data — use simple heuristics
+      if (action === 'create' && entityId && entityType) {
+        const commandMap: Record<string, string> = {
+          project: 'project:delete',
+          task: 'task:delete',
+          note: 'note:delete',
+          event: 'event_delete',
+          rfi: 'note:delete',
+          time_entry: 'time_entry:delete',
+          notebook: 'knowledgebase:delete',
+        };
+        const cmd = commandMap[entityType];
+        if (cmd) {
+          await tauriAdapter.invoke(cmd, entityId);
+          emitDataChanged({ type: (entityType as any) || 'all', action: 'delete', id: entityId });
+          return { content: `Undid create: deleted ${entityType} ${entityId.substring(0, 8)}...` };
+        }
+      }
+
+      return {
+        content: `Operation #${op.id} (${action} ${entityType || ''}) was marked as undone. The change may need manual reversal.`,
+      };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return { content: `Failed to undo operation #${op.id}: ${msg}` };
+    }
+  }
+}
+
+export const toolExecutor = new ToolExecutor();

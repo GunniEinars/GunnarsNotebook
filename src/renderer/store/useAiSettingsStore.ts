@@ -1,0 +1,281 @@
+﻿/**
+ * AI Settings Store — runtime configuration for the AI engine.
+ *
+ * Persisted to localStorage via Zustand persist middleware.
+ * Readable outside React via `useAiSettingsStore.getState()`.
+ *
+ * SINGLE-BRAIN ARCHITECTURE (v5):
+ *   main    qwen3:4b-instruct  — one always-live model for all non-vision/embedding work
+ *   vision  qwen3-vl:4b-instruct            — image Q&A, diagrams (specialist only)
+ *   ocr     maternion/LightOnOCR-2:1b       — document OCR (ingest pipeline, specialist only)
+ */
+
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import { MODELS } from '../lib/models';
+
+export interface AiSettings {
+  // ── Provider ─────────────────────────────────────────────────────────────────
+  /**
+   * Active AI provider.
+   * 'ollama'     = fully local (Ollama only)
+   * 'openrouter' = fully cloud (all requests via OpenRouter API)
+   * 'hybrid'     = local for chat/CRUD + OpenRouter cloud for doc analysis
+   */
+  aiProvider: 'ollama' | 'openrouter' | 'hybrid';
+
+  /**
+   * Cloud provider selection (used when aiProvider is 'hybrid' or 'openrouter').
+   * 'openrouter'       = route through OpenRouter (default, backward compatible)
+   * 'gemini'           = route directly to Google Gemini API
+   * 'ollama'           = use Ollama Cloud models (e.g., minimax-m2.7:cloud) via native Ollama API
+   * 'openai-compatible' = custom OpenAI-compatible endpoint (LM Studio, Groq, vLLM, etc.)
+   */
+  cloudProvider: 'openrouter' | 'gemini' | 'ollama' | 'openai-compatible';
+
+  /**
+   * Selected Ollama Cloud model (used when cloudProvider is 'ollama').
+   */
+  ollamaCloudModel: string;
+
+  /** Base URL for custom OpenAI-compatible endpoint (e.g. http://localhost:1234/v1 or https://api.openai.com/v1) */
+  customEndpointUrl: string;
+  /** API key for custom OpenAI-compatible endpoint (can be empty string for local servers) */
+  customEndpointApiKey: string;
+  /** Model name to send to the custom endpoint (e.g. gpt-4o, llama-3-8b, phi-4) */
+  customEndpointModel: string;
+
+  // ── Model Configuration ──────────────────────────────────────────────────────
+  /**
+   * Main model — the single always-live assistant brain.
+   * Default: qwen3.5:9b
+   */
+  foregroundModel: string;
+
+  /** @deprecated v5: single-model arch — reads resolve to foregroundModel. */
+  heavyModel?: string;
+  /** @deprecated Use foregroundModel directly. */
+  unifiedModel?: string;
+
+  /** Context window size (tokens). FIXED at 8192 — never change this! */
+  numCtx: number;
+
+  /** Max output tokens for standard chat. */
+  chatNumPredict: number;
+
+  /** Max output tokens for tool operations. */
+  toolNumPredict: number;
+
+  /** Max output tokens for deep analysis / synthesis. */
+  deepNumPredict: number;
+
+  // ── Conversation Memory ──────────────────────────────────────────────────────
+  /** Number of messages that triggers history compression. */
+  compressionThreshold: number;
+  /** Number of recent messages kept verbatim after compression. */
+  keepRecentMessages: number;
+
+  // ── Background Agents ───────────────────────────────────────────────────────
+  /** Whether background agents are allowed to run at all. */
+  backgroundAgentsEnabled: boolean;
+  /** Minutes of user inactivity required before background agents may submit jobs. */
+  idleThresholdMinutes: number;
+
+  // ── Context Configuration ────────────────────────────────────────────────────
+  /** Local mode context budget in characters (for qwen3.5:9b model). Default: 8000 */
+  localContextChars: number;
+
+  // ── Trust Level ──────────────────────────────────────────────────────────────
+  /**
+   * AI trust level controls what actions the AI can take without confirmation.
+   * 'sandbox'     = AI can only READ data. No creates, updates, or deletes.
+   * 'supervised'  = AI can create and update freely. Deletes require confirmation. (default)
+   * 'autonomous'  = AI can do anything including deletes, without confirmation.
+   */
+  aiTrustLevel: 'sandbox' | 'supervised' | 'autonomous';
+
+  // ── Proactive Monitoring (Phase 8) ──────────────────────────────────────────
+  /** Whether the morning brief is shown on Dashboard on app startup. */
+  morningBriefEnabled: boolean;
+
+  /** Whether the morning brief includes an AI-synthesized paragraph with prioritized insights.
+   *  Default: false (adds ~5-8s latency on Dashboard load, but provides intelligent recommendations). */
+  morningBriefAiSynthesis: boolean;
+
+  // ── Autonomous Agent (v1.7.0 Atlas mode) ──────────────────────────────────
+  /** Whether the autonomous agent is enabled (disabled by default — opt-in). */
+  autonomousAgentEnabled: boolean;
+  /** Max autonomous actions per hour (default: 2, max: 10). */
+  autonomousActionsPerHour: number;
+  /** Max autonomous actions per day (default: 50). */
+  autonomousActionsPerDay: number;
+  /** Minutes of user inactivity before the autonomous agent resumes from auto-pause (default: 2). */
+  autonomousAutoResumeMinutes: number;
+}
+
+export const AI_SETTINGS_DEFAULTS: AiSettings = {
+  aiProvider: 'ollama',
+  cloudProvider: 'openrouter', // Default to OpenRouter for backward compatibility
+  ollamaCloudModel: 'minimax-m2.7:cloud', // Default Ollama Cloud model
+  customEndpointUrl: '',
+  customEndpointApiKey: '',
+  customEndpointModel: 'gpt-4o',
+  foregroundModel: MODELS.foreground, // qwen3.5:9b
+  numCtx: MODELS.DEFAULT_NUM_CTX, // 16384 - FIXED
+  chatNumPredict: MODELS.LIMITS.chat.num_predict, // 2000
+  toolNumPredict: MODELS.LIMITS.tool.num_predict, // 350
+  deepNumPredict: MODELS.LIMITS.deep.num_predict, // 3000
+  compressionThreshold: 8,
+  keepRecentMessages: 4,
+  backgroundAgentsEnabled: true,
+  idleThresholdMinutes: 2,
+  localContextChars: 8000, // qwen3.5:9b: optimized for 8K chars to leverage larger context window
+  aiTrustLevel: 'supervised' as const, // Default: AI can create/update, deletes need confirmation
+  morningBriefEnabled: true, // Phase 8C: Show morning brief on Dashboard by default
+  morningBriefAiSynthesis: false, // Risk 2: AI synthesis off by default (adds latency)
+  autonomousAgentEnabled: false, // v1.7.0: Disabled by default — opt-in
+  autonomousActionsPerHour: 2, // Conservative default
+  autonomousActionsPerDay: 50, // Matches RATE_LIMITS.maxPerDay
+  autonomousAutoResumeMinutes: 2, // 2 minutes of inactivity → resume
+};
+
+interface AiSettingsStore extends AiSettings {
+  updateSettings: (patch: Partial<AiSettings>) => void;
+  reset: () => void;
+}
+
+export const useAiSettingsStore = create<AiSettingsStore>()(
+  persist(
+    (set) => ({
+      ...AI_SETTINGS_DEFAULTS,
+      updateSettings: (patch) => set(patch),
+      reset: () => set(AI_SETTINGS_DEFAULTS),
+    }),
+    {
+      name: 'gunnars-ai-settings',
+      version: 18, // v18: Add custom OpenAI-compatible endpoint fields
+      migrate: (persistedState: any, version: number) => {
+        const state = { ...AI_SETTINGS_DEFAULTS, ...persistedState };
+
+        // v5: Single-brain — reset to one model, remove deprecated heavy model field.
+        if (version < 5) {
+          state.foregroundModel = MODELS.foreground;
+          state.numCtx = MODELS.DEFAULT_NUM_CTX;
+          state.chatNumPredict = MODELS.LIMITS.chat.num_predict;
+          state.toolNumPredict = MODELS.LIMITS.tool.num_predict;
+          state.deepNumPredict = MODELS.LIMITS.deep.num_predict;
+          delete state.heavyModel;
+          delete state.unifiedModel;
+          delete state.workerModel;
+          delete state.workerNumPredict;
+          delete state.heavyNumPredict;
+          delete state.fastNumPredict;
+          console.log('[AiSettings] Migrated to single-brain v5 (main=qwen3.5:9b)');
+        }
+
+        // v6: Add cloudProvider for Gemini Direct support
+        if (version < 6) {
+          state.cloudProvider = 'openrouter'; // Default to OpenRouter for backward compat
+          console.log('[AiSettings] Migrated to v6 with cloudProvider');
+        }
+
+        // v7: Add ollamaCloudModel for Ollama Cloud support
+        if (version < 7) {
+          state.ollamaCloudModel = '';
+          console.log('[AiSettings] Migrated to v7 with ollamaCloudModel');
+        }
+
+        // v8: Add localContextChars for configurable context budget
+        if (version < 8) {
+          state.localContextChars = 4500;
+          console.log('[AiSettings] Migrated to v8 with localContextChars');
+        }
+
+        // v9: Switch foreground model from qwen3:4b to qwen3.5:9b (later migrated to qwen3.5:9b)
+        if (version < 9) {
+          if (state.foregroundModel === 'qwen3:4b-instruct-2507-q4_K_M') {
+            state.foregroundModel = 'qwen3.5:9b';
+            console.log(
+              '[AiSettings] Migrated to v9: foreground model → qwen3.5:9b (will be migrated to qwen3.5:9b in v11)'
+            );
+          }
+        }
+
+        // v10: Increase context budget for qwen3.5:9b (context settings later optimized for qwen3.5:9b)
+        if (version < 10) {
+          if (!state.localContextChars || state.localContextChars <= 4500) {
+            state.localContextChars = 8000;
+            console.log(
+              '[AiSettings] Migrated to v10: localContextChars → 8000 (optimized for qwen3.5:9b)'
+            );
+          }
+        }
+
+        // v11: (was broken — no-op; replaced by v12)
+
+        // v12: Force foreground model to correct value (was broken in v11).
+        // v13: Switch back to qwen3:4b-instruct-2507-q4_K_M — qwen3.5:9b was too slow on
+        // CPU-only hardware (prefill 25-35 tok/s, notebook timeouts, 50-80s chat TTF).
+        // qwen3:4b benchmarked 8.93/10 with 0.7-6s TTF on same hardware.
+        // The foreground model is fixed — any stored value that differs is overwritten.
+        if (version < 13) {
+          if (state.foregroundModel !== MODELS.foreground) {
+            const prev = state.foregroundModel;
+            state.foregroundModel = MODELS.foreground;
+            console.log(
+              `[AiSettings] Migrated to v13: foreground model ${prev} → ${MODELS.foreground}`
+            );
+          }
+        }
+
+        // v14: Ollama Cloud restored — uses native Ollama streaming via ollama_cloud_stream_chat
+        // (routes directly to Ollama at localhost:11434, not through llama-server).
+        // Ensure ollamaCloudModel is set if cloudProvider is 'ollama'.
+        if (version < 14) {
+          if (state.cloudProvider === 'ollama' && !state.ollamaCloudModel) {
+            state.ollamaCloudModel = 'minimax-m2.7:cloud';
+            console.log('[AiSettings] Migrated to v14: set default ollamaCloudModel');
+          }
+        }
+
+        // v15: Add morningBriefEnabled for proactive monitoring (Phase 8)
+        if (version < 15) {
+          if (state.morningBriefEnabled === undefined) {
+            state.morningBriefEnabled = true;
+            console.log('[AiSettings] Migrated to v15: enabled morningBriefEnabled');
+          }
+        }
+
+        // v16: Add morningBriefAiSynthesis for Risk 2 (AI-synthesized morning brief)
+        if (version < 16) {
+          if (state.morningBriefAiSynthesis === undefined) {
+            state.morningBriefAiSynthesis = false;
+            console.log('[AiSettings] Migrated to v16: morningBriefAiSynthesis defaults to false');
+          }
+        }
+
+        // v17: Add autonomous agent settings (v1.7.0 Atlas mode)
+        if (version < 17) {
+          if (state.autonomousAgentEnabled === undefined) {
+            state.autonomousAgentEnabled = false;
+            state.autonomousActionsPerHour = 2;
+            state.autonomousActionsPerDay = 50;
+            state.autonomousAutoResumeMinutes = 2;
+            console.log('[AiSettings] Migrated to v17: autonomous agent settings (disabled by default)');
+          }
+        }
+
+        if (version < 18) {
+          if (state.customEndpointUrl === undefined) {
+            state.customEndpointUrl = '';
+            state.customEndpointApiKey = '';
+            state.customEndpointModel = 'gpt-4o';
+            console.log('[AiSettings] Migrated to v18: custom OpenAI-compatible endpoint fields');
+          }
+        }
+
+        return state;
+      },
+    }
+  )
+);

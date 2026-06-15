@@ -1,0 +1,560 @@
+import { useEffect, useState, useCallback, lazy, Suspense } from 'react';
+// Lazy-load chart components so recharts stays out of the initial bundle
+const TasksByStatusChart = lazy(() =>
+  import('../components/charts/TasksByStatusChart').then((m) => ({ default: m.TasksByStatusChart }))
+);
+const TasksByPriorityChart = lazy(() =>
+  import('../components/charts/TasksByPriorityChart').then((m) => ({
+    default: m.TasksByPriorityChart,
+  }))
+);
+const ProjectProgressChart = lazy(() =>
+  import('../components/charts/ProjectProgressChart').then((m) => ({
+    default: m.ProjectProgressChart,
+  }))
+);
+import { CreateEventDialog } from '../components/calendar/CreateEventDialog';
+import { CreateProjectDialog } from '../components/project/CreateProjectDialog';
+import { DashboardInsights } from '../components/DashboardInsights';
+import { DashboardFilterBar } from '../components/dashboard/DashboardFilterBar';
+import { PmBriefingWidget } from '../components/dashboard/PmBriefingWidget';
+import { AutonomousAgentPanel } from '../components/dashboard/AutonomousAgentPanel';
+import { AtlasBriefingCard } from '../components/dashboard/AtlasBriefingCard';
+import { ProjectHealthCard } from '../components/dashboard/ProjectHealthCard';
+import { RegisterSummaryRow } from '../components/dashboard/RegisterSummaryRow';
+import { FinanceOverviewWidget } from '../components/dashboard/FinanceOverviewWidget';
+import { DeliverablesOverviewWidget } from '../components/dashboard/DeliverablesOverviewWidget';
+import { Button } from '../components/ui/button';
+import {
+  PlusCircle,
+  Calendar as CalendarIcon,
+  CheckSquare,
+  FileOutput,
+  FolderOpen,
+  CalendarCheck,
+  HelpCircle,
+  CheckCircle2,
+} from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import type { Project, Task } from '@/shared/types';
+import type { DashboardFilters } from '@/shared/types/dashboard';
+import { DEFAULT_FILTERS } from '@/shared/types/dashboard';
+import { DATA_CHANGED_EVENT, DataChangedDetail } from '../lib/toolExecutor';
+import { tauriAdapter } from '../lib/tauriAdapter';
+import { useToast } from '../components/ui/toast';
+import { HandoverDialog } from '../components/project/HandoverDialog';
+import { MorningBriefBanner } from '../components/ai/MorningBriefBanner';
+import { useProjectHealthStore } from '../store/useProjectHealthStore';
+import { cn } from '@/shared/utils/cn';
+
+// ── health score helpers (mirrors ProjectHealthCard) ─────────────────────────
+
+function healthDotColor(score: number): string {
+  if (score >= 80) return 'bg-emerald-500';
+  if (score >= 60) return 'bg-amber-500';
+  if (score >= 40) return 'bg-orange-500';
+  return 'bg-red-500';
+}
+
+function healthLabel(score: number): { text: string; class: string } {
+  if (score >= 80) return { text: 'Healthy', class: 'text-emerald-400' };
+  if (score >= 60) return { text: 'Watch',   class: 'text-amber-400' };
+  if (score >= 40) return { text: 'At Risk',  class: 'text-orange-400' };
+  return               { text: 'Critical', class: 'text-red-400' };
+}
+
+export function Dashboard() {
+  const navigate = useNavigate();
+  const toasts = useToast();
+  const { scores: healthScores } = useProjectHealthStore();
+
+  const [stats, setStats] = useState({
+    totalProjects: 0,
+    activeTasks: 0,
+    completedTasks: 0,
+    openRfis: 0,
+  });
+  const [recentProjects, setRecentProjects] = useState<Project[]>([]);
+  const [allProjects, setAllProjects] = useState<Project[]>([]);
+  const [upcomingTasks, setUpcomingTasks] = useState<Task[]>([]);
+  const [allTasks, setAllTasks] = useState<Task[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [filters, setFilters] = useState<DashboardFilters>(DEFAULT_FILTERS);
+  const [handoverOpen, setHandoverOpen] = useState(false);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [selectedProjectName, setSelectedProjectName] = useState<string>('');
+
+  const loadDashboardData = async () => {
+    try {
+      setLoading(true);
+
+      const [projects, tasksList, rfis] = await Promise.all([
+        tauriAdapter.invoke<Project[]>('project:list', undefined),
+        tauriAdapter.invoke<Task[]>('task:list', {}),
+        tauriAdapter.invoke<any[]>('rfi:list', {}).catch(() => [] as any[]),
+      ]);
+
+      setAllProjects(projects || []);
+      setAllTasks(tasksList || []);
+
+      const activeTasks    = (tasksList || []).filter((t: Task) => t.status === 'todo' || t.status === 'in-progress');
+      const completedTasks = (tasksList || []).filter((t: Task) => t.status === 'done');
+
+      const OPEN_RFI_STATUSES = new Set(['draft', 'submitted', 'under_review']);
+      const openRfis = (rfis || []).filter((r: any) => OPEN_RFI_STATUSES.has(r.status)).length;
+
+      // Upcoming tasks sorted by due date
+      const tasksWithDates = (tasksList || []).filter((t: Task) => t.dueDate && t.status !== 'done');
+      const sortedTasks = tasksWithDates.sort(
+        (a: Task, b: Task) => new Date(a.dueDate!).getTime() - new Date(b.dueDate!).getTime()
+      );
+      setUpcomingTasks(sortedTasks.slice(0, 5) as Task[]);
+
+      // "Needs Attention" projects: sort by health score ascending (worst first).
+      // Fall back to natural order when Atlas hasn't scored yet.
+      const scored = (projects || []).map((p) => ({
+        project: p,
+        score: healthScores[p.id]?.healthScore ?? 999,
+      }));
+      scored.sort((a, b) => a.score - b.score);
+      setRecentProjects(scored.slice(0, 5).map((s) => s.project));
+
+      setStats({
+        totalProjects:  (projects || []).length,
+        activeTasks:    activeTasks.length,
+        completedTasks: completedTasks.length,
+        openRfis,
+      });
+    } catch (error) {
+      console.error('Failed to load dashboard data:', error);
+      toasts.error('Failed to load dashboard data');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDataChange = useCallback((_event: CustomEvent<DataChangedDetail>) => {
+    loadDashboardData();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    loadDashboardData();
+    window.addEventListener(DATA_CHANGED_EVENT, handleDataChange as EventListener);
+    return () => window.removeEventListener(DATA_CHANGED_EVENT, handleDataChange as EventListener);
+  }, [handleDataChange]);
+
+  if (loading) {
+    return (
+      <div role="status" aria-live="polite" className="flex items-center justify-center p-12">
+        <div className="text-center">
+          <div
+            className="w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full animate-spin mx-auto mb-4"
+            aria-hidden="true"
+          />
+          <p className="text-muted-foreground text-sm">Loading dashboard…</p>
+        </div>
+      </div>
+    );
+  }
+
+  // ── project completion data (with projectId for navigation) ───────────────
+  const progressData = allProjects.map((project) => {
+    const projectTasks = allTasks.filter((t) => t.projectId === project.id);
+    const completedCount = projectTasks.filter((t) => t.status === 'done').length;
+    return {
+      name: project.name.length > 20 ? project.name.slice(0, 20) + '…' : project.name,
+      completed: completedCount,
+      total: projectTasks.length,
+      projectId: project.id,
+    };
+  }).filter((d) => d.total > 0);
+
+  return (
+    <main aria-label="Dashboard page" className="space-y-8">
+      {/* Morning brief auto-generated on app startup */}
+      <MorningBriefBanner />
+
+      {/* ── Header ── */}
+      <div className="flex justify-between items-start">
+        <div>
+          <h1 className="text-4xl font-bold bg-gradient-to-r from-primary to-primary/80 bg-clip-text text-transparent tracking-tight">
+            Dashboard
+          </h1>
+          <p className="text-muted-foreground mt-1">Welcome to Gunnars Notebook</p>
+        </div>
+
+        <div className="flex gap-3">
+          <CreateEventDialog
+            onEventCreated={loadDashboardData}
+            trigger={
+              <Button
+                variant="outline"
+                size="sm"
+                className="bg-gradient-to-r from-background to-background/95 backdrop-blur-sm border-primary/20 hover:border-primary/40 transition-all duration-200 hover:scale-105"
+                aria-label="Create quick event"
+              >
+                <CalendarIcon className="h-4 w-4 mr-2" aria-hidden="true" />
+                Quick Event
+              </Button>
+            }
+          />
+          <Button
+            size="sm"
+            onClick={() => {
+              if (filters.projectId && filters.projectId !== 'all') {
+                const project = allProjects.find((p) => p.id === filters.projectId);
+                setSelectedProjectId(filters.projectId);
+                setSelectedProjectName(project?.name || 'Project');
+                setHandoverOpen(true);
+              } else {
+                toasts.warning('Please select a project from the filter to generate a hand-over');
+              }
+            }}
+            className="bg-gradient-to-r from-primary to-primary/90 shadow-lg shadow-primary/20 hover:shadow-xl hover:shadow-primary/30 transition-all duration-200 hover:scale-105"
+          >
+            <FileOutput className="h-4 w-4 mr-2" />
+            Hand-Over
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => navigate('/projects')}
+            className="bg-gradient-to-r from-primary to-primary/90 shadow-lg shadow-primary/20 hover:shadow-xl hover:shadow-primary/30 transition-all duration-200 hover:scale-105"
+            aria-label="Create new project"
+          >
+            <PlusCircle className="h-4 w-4 mr-2" aria-hidden="true" />
+            New Project
+          </Button>
+        </div>
+      </div>
+
+      {/* ── PM Briefing Alert Strip ── */}
+      <PmBriefingWidget />
+
+      {/* ── Portfolio Health ── */}
+      <ProjectHealthCard />
+
+      {/* ── KPI Stat Cards ── */}
+      <div
+        className="grid gap-5 md:grid-cols-2 lg:grid-cols-4"
+        role="list"
+        aria-label="Dashboard statistics"
+      >
+        <div
+          role="listitem"
+          className="rounded-xl border-l-4 border-l-blue-500 border bg-card p-5 hover:shadow-md transition-all duration-200 cursor-pointer group"
+          onClick={() => navigate('/projects')}
+        >
+          <div className="flex items-start justify-between">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/70 mb-1">Projects</p>
+              <div className="text-4xl font-bold tabular-nums tracking-tight" aria-label={`${stats.totalProjects} total projects`}>
+                {stats.totalProjects}
+              </div>
+            </div>
+            <div className="p-2 rounded-lg bg-blue-500/10 group-hover:bg-blue-500/20 transition-colors">
+              <FolderOpen className="h-5 w-5 text-blue-500" aria-hidden="true" />
+            </div>
+          </div>
+        </div>
+
+        <div
+          role="listitem"
+          className="rounded-xl border-l-4 border-l-amber-500 border bg-card p-5 hover:shadow-md transition-all duration-200 cursor-pointer group"
+          onClick={() => navigate('/tasks')}
+        >
+          <div className="flex items-start justify-between">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/70 mb-1">Active Tasks</p>
+              <div className="text-4xl font-bold tabular-nums tracking-tight" aria-label={`${stats.activeTasks} active tasks`}>
+                {stats.activeTasks}
+              </div>
+            </div>
+            <div className="p-2 rounded-lg bg-amber-500/10 group-hover:bg-amber-500/20 transition-colors">
+              <CheckSquare className="h-5 w-5 text-amber-500" aria-hidden="true" />
+            </div>
+          </div>
+        </div>
+
+        <div
+          role="listitem"
+          className="rounded-xl border-l-4 border-l-green-500 border bg-card p-5 hover:shadow-md transition-all duration-200 cursor-pointer group"
+          onClick={() => navigate('/tasks?status=done')}
+        >
+          <div className="flex items-start justify-between">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/70 mb-1">Completed</p>
+              <div className="text-4xl font-bold tabular-nums tracking-tight text-green-500" aria-label={`${stats.completedTasks} completed tasks`}>
+                {stats.completedTasks}
+              </div>
+            </div>
+            <div className="p-2 rounded-lg bg-green-500/10 group-hover:bg-green-500/20 transition-colors">
+              <CheckCircle2 className="h-5 w-5 text-green-500" aria-hidden="true" />
+            </div>
+          </div>
+        </div>
+
+        <div
+          role="listitem"
+          className="rounded-xl border-l-4 border-l-purple-500 border bg-card p-5 hover:shadow-md transition-all duration-200 cursor-pointer group"
+          onClick={() => navigate('/rfis')}
+        >
+          <div className="flex items-start justify-between">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/70 mb-1">Open RFIs</p>
+              <div className="text-4xl font-bold tabular-nums tracking-tight" aria-label={`${stats.openRfis} open RFIs`}>
+                {stats.openRfis}
+              </div>
+            </div>
+            <div className="p-2 rounded-lg bg-purple-500/10 group-hover:bg-purple-500/20 transition-colors">
+              <HelpCircle className="h-5 w-5 text-purple-500" aria-hidden="true" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Register Summary ── */}
+      <RegisterSummaryRow />
+
+      {/* ── Atlas (merged briefing + today card, yesterday bug fixed) ── */}
+      <AtlasBriefingCard />
+
+      {/* ── Autonomous Agent Panel ── */}
+      <AutonomousAgentPanel />
+
+      <div className="h-px bg-border/40" />
+
+      {/* ── Filter + AI Insights ── */}
+      <DashboardFilterBar filters={filters} onFiltersChange={setFilters} projects={allProjects} />
+
+      <DashboardInsights
+        filters={filters}
+        projectName={
+          filters.projectId !== 'all'
+            ? allProjects.find((p) => p.id === filters.projectId)?.name
+            : undefined
+        }
+      />
+
+      <div className="h-px bg-border/40" />
+
+      {/* ── Needs Attention + Upcoming Tasks ── */}
+      <div className="grid gap-6 lg:grid-cols-2">
+
+        {/* Needs Attention — projects sorted by health score (worst first) */}
+        <section aria-labelledby="needs-attention-heading" className="rounded-xl border bg-card p-6">
+          <div className="flex items-center justify-between mb-5">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60 mb-0.5">Projects</p>
+              <h2 id="needs-attention-heading" className="text-lg font-semibold">Needs Attention</h2>
+            </div>
+            <Button variant="ghost" size="sm" className="text-xs h-7 text-muted-foreground" onClick={() => navigate('/projects')}>
+              View all →
+            </Button>
+          </div>
+
+          {recentProjects.length === 0 ? (
+            <div role="status" aria-live="polite" className="text-center py-8">
+              <FolderOpen className="mx-auto h-12 w-12 text-gray-400" />
+              <h3 className="mt-2 text-sm font-semibold text-gray-900">No projects yet</h3>
+              <p className="mt-1 text-sm text-gray-500">Get started by creating your first project.</p>
+              <div className="mt-6">
+                <CreateProjectDialog
+                  onProjectCreated={loadDashboardData}
+                  trigger={
+                    <Button size="sm" className="gap-2">
+                      <PlusCircle className="h-4 w-4" />
+                      Create Project
+                    </Button>
+                  }
+                />
+              </div>
+            </div>
+          ) : (
+            <ul role="list" className="space-y-2">
+              {recentProjects.map((project) => {
+                const projectTasks = allTasks.filter((t) => t.projectId === project.id);
+                const doneTasks    = projectTasks.filter((t) => t.status === 'done').length;
+                const openTasks    = projectTasks.filter((t) => t.status === 'todo' || t.status === 'in-progress').length;
+                const pct          = projectTasks.length > 0 ? Math.round((doneTasks / projectTasks.length) * 100) : 0;
+                const hs           = healthScores[project.id];
+                const dotColor     = hs ? healthDotColor(hs.healthScore) : 'bg-muted-foreground/30';
+                const lbl          = hs ? healthLabel(hs.healthScore) : null;
+
+                return (
+                  <li
+                    key={project.id}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-lg bg-muted/40 hover:bg-muted/70 transition-colors cursor-pointer"
+                    onClick={() => navigate(`/projects/${project.id}`)}
+                  >
+                    {/* Health dot */}
+                    <div className={cn('h-2.5 w-2.5 rounded-full shrink-0', dotColor)} aria-hidden="true" />
+
+                    {/* Name + health label */}
+                    <div className="flex-1 min-w-0">
+                      <p className="font-medium text-sm truncate">{project.name}</p>
+                      <p className={cn('text-xs', lbl ? lbl.class : 'text-muted-foreground capitalize')}>
+                        {lbl ? lbl.text : project.status.replace('_', ' ')}
+                      </p>
+                    </div>
+
+                    {/* Completion % */}
+                    {projectTasks.length > 0 && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="w-16 h-1.5 bg-muted rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-primary/60 rounded-full"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <span className="text-xs text-muted-foreground tabular-nums w-8 text-right">{pct}%</span>
+                      </div>
+                    )}
+
+                    {/* Open task count */}
+                    {openTasks > 0 && (
+                      <span className="text-xs bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded font-medium shrink-0">
+                        {openTasks} open
+                      </span>
+                    )}
+
+                    <span className="text-xs text-muted-foreground/50 shrink-0 ml-1">→</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {/* Upcoming Tasks */}
+        <section aria-labelledby="upcoming-tasks-heading" className="rounded-xl border bg-card p-6">
+          <div className="flex items-center justify-between mb-5">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60 mb-0.5">Upcoming</p>
+              <h2 id="upcoming-tasks-heading" className="text-lg font-semibold">Tasks</h2>
+            </div>
+            <Button variant="ghost" size="sm" className="text-xs h-7 text-muted-foreground" onClick={() => navigate('/tasks')}>
+              View all →
+            </Button>
+          </div>
+
+          {upcomingTasks.length === 0 ? (
+            <div role="status" aria-live="polite" className="text-center py-8">
+              <CalendarCheck className="mx-auto h-12 w-12 text-gray-400" />
+              <h3 className="mt-2 text-sm font-semibold text-gray-900">No upcoming tasks</h3>
+              <p className="mt-1 text-sm text-gray-500">Add tasks to your projects to see them here.</p>
+              <div className="mt-6">
+                <Button size="sm" onClick={() => navigate('/tasks')}>View Tasks</Button>
+              </div>
+            </div>
+          ) : (
+            <ul role="list" className="space-y-2">
+              {upcomingTasks.map((task) => {
+                const isOverdue = new Date(task.dueDate!) < new Date();
+                return (
+                  <li
+                    key={task.id}
+                    className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-muted/40 hover:bg-muted/70 transition-colors cursor-pointer"
+                    onClick={() => navigate(
+                      task.projectId
+                        ? `/tasks?projectId=${task.projectId}`
+                        : isOverdue ? '/tasks?dateFilter=overdue' : '/tasks?dateFilter=due_soon'
+                    )}
+                  >
+                    <div className="flex-1 min-w-0">
+                      <p className="font-medium text-sm truncate">{task.title}</p>
+                      <p className={`text-xs ${isOverdue ? 'text-red-500 font-medium' : 'text-muted-foreground'}`}>
+                        {isOverdue ? 'Overdue · ' : 'Due '}{new Date(task.dueDate!).toLocaleDateString()}
+                      </p>
+                    </div>
+                    <div className={cn(
+                      'text-xs px-2 py-0.5 rounded-full font-medium ml-2 shrink-0',
+                      task.priority === 'critical' || task.priority === 'urgent'
+                        ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
+                        : task.priority === 'high'
+                          ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300'
+                          : 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300'
+                    )}>
+                      {task.priority}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      <div className="h-px bg-border/40" />
+
+      {/* ── Finance & Deliverables ── */}
+      <div>
+        <div className="mb-5">
+          <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60 mb-0.5">Overview</p>
+          <h2 className="text-xl font-semibold">Finance &amp; Deliverables</h2>
+        </div>
+        <div className="grid gap-6 lg:grid-cols-2">
+          <FinanceOverviewWidget />
+          <DeliverablesOverviewWidget />
+        </div>
+      </div>
+
+      <div className="h-px bg-border/40" />
+
+      {/* ── Analytics ── */}
+      <div>
+        <div className="mb-5">
+          <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60 mb-0.5">Insights</p>
+          <h2 className="text-xl font-semibold">Analytics</h2>
+        </div>
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Suspense fallback={null}>
+            <TasksByStatusChart
+              data={[
+                { name: 'To Do',       value: allTasks.filter((t) => t.status === 'todo').length },
+                { name: 'In Progress', value: allTasks.filter((t) => t.status === 'in-progress').length },
+                { name: 'Review',      value: allTasks.filter((t) => t.status === 'review').length },
+                { name: 'Done',        value: allTasks.filter((t) => t.status === 'done').length },
+              ].filter((d) => d.value > 0)}
+            />
+          </Suspense>
+          <Suspense fallback={null}>
+            <TasksByPriorityChart
+              data={[
+                { name: 'Low',      count: allTasks.filter((t) => t.priority === 'low').length },
+                { name: 'Medium',   count: allTasks.filter((t) => t.priority === 'medium').length },
+                { name: 'High',     count: allTasks.filter((t) => t.priority === 'high').length },
+                { name: 'Critical', count: allTasks.filter((t) => t.priority === 'critical').length },
+              ]}
+            />
+          </Suspense>
+        </div>
+      </div>
+
+      {/* ── Project Completion ── */}
+      {progressData.length > 0 && (
+        <>
+          <div className="h-px bg-border/40" />
+          <div>
+            <div className="mb-5">
+              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60 mb-0.5">Progress</p>
+              <h2 className="text-xl font-semibold">Project Completion</h2>
+            </div>
+            <Suspense fallback={null}>
+              <ProjectProgressChart data={progressData} />
+            </Suspense>
+          </div>
+        </>
+      )}
+
+      {/* ── Hand-Over Dialog ── */}
+      {handoverOpen && selectedProjectId && (
+        <HandoverDialog
+          projectId={selectedProjectId}
+          projectName={selectedProjectName}
+          isOpen={handoverOpen}
+          onClose={() => setHandoverOpen(false)}
+        />
+      )}
+    </main>
+  );
+}

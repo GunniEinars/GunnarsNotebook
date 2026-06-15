@@ -1,0 +1,2198 @@
+﻿import { useState, useEffect } from 'react';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/card';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { Label } from '../components/ui/label';
+import { Textarea } from '../components/ui/textarea';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui/select';
+import { Switch } from '../components/ui/switch';
+import { Badge } from '../components/ui/badge';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import {
+  Save,
+  Download,
+  Palette,
+  Bot,
+  Server,
+  RefreshCw,
+  AlertCircle,
+  Cpu,
+  Zap,
+  MessageSquare,
+  Brain,
+  ChevronRight,
+  Link2,
+  SendHorizonal,
+  Eye,
+  EyeOff,
+  Layers,
+  Cloud,
+  FileText,
+  Database,
+  Upload,
+  BarChart3,
+} from 'lucide-react';
+import { PerformanceMonitor } from '../components/performance/PerformanceMonitor';
+import type { OllamaHealthStatus } from '@/shared/types';
+import { agentController } from '../lib/agentController';
+import { ollamaService } from '../lib/ollamaService';
+import { tauriAdapter } from '../lib/tauriAdapter';
+import { useTheme } from '../components/ThemeProvider';
+import { useToast } from '../components/ui/toast';
+import {
+  useAiSettingsStore,
+  AI_SETTINGS_DEFAULTS,
+  type AiSettings,
+} from '../store/useAiSettingsStore';
+import { useSettingsStore } from '../store/useSettingsStore';
+import { MODELS, getModelDisplayName } from '../lib/models';
+import { useLogStore, type LogLevel } from '../store/useLogStore';
+
+export type SimpleAIProvider = 'ollama' | 'openrouter' | 'hybrid';
+
+export type CloudProvider = 'openrouter' | 'gemini' | 'ollama' | 'openai-compatible';
+
+// ─── Model tier descriptions shown in the UI ──────────────────────────────────
+const TIER_INFO = [
+  {
+    key: 'foreground' as const,
+    label: 'Main Model',
+    model: MODELS.foreground,
+    purpose:
+      `One always-live brain — chat, tools, document Q&A, synthesis, catch-up. keep_alive=∞. Optimised for ${MODELS.foreground} — not interchangeable.`,
+    locked: true,
+  },
+  {
+    key: 'vision' as const,
+    label: 'Vision / OCR',
+    model: MODELS.vision,
+    purpose: 'Photos, OCR, diagrams (Ollama). Not configurable.',
+    locked: true,
+  },
+  {
+    key: 'embed' as const,
+    label: 'Embeddings',
+    model: MODELS.embedding,
+    purpose: 'Semantic search / RAG. Not configurable.',
+    locked: true,
+  },
+];
+
+export function Settings() {
+  const { theme, setTheme: updateAppTheme } = useTheme();
+  const toast = useToast();
+  const aiSettingsStore = useAiSettingsStore();
+
+  // ── General / app settings (Tauri DB) ─────────────────────────────────────
+  const [aiProvider, setAiProvider] = useState<SimpleAIProvider>('ollama');
+  const [cloudProvider, setCloudProvider] = useState<CloudProvider>('openrouter');
+  const [openRouterApiKey, setOpenRouterApiKey] = useState('');
+  const [openRouterModel, setOpenRouterModel] = useState<string>('google/gemini-2.5-flash-lite');
+  // Separate Gemini Direct credentials
+  const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [geminiModel, setGeminiModel] = useState<string>('gemini-2.5-flash-lite');
+  // Ollama Cloud model (no API key needed)
+  const [ollamaCloudModel, setOllamaCloudModel] = useState<string>('');
+  // Custom OpenAI-compatible endpoint
+  const [customEndpointUrl, setCustomEndpointUrl] = useState<string>('');
+  const [customEndpointApiKey, setCustomEndpointApiKey] = useState<string>('');
+  const [customEndpointModel, setCustomEndpointModel] = useState<string>('gpt-4o');
+  const [availableOllamaModels, setAvailableOllamaModels] = useState<string[]>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  // OpenRouter model browser
+  const [availableOpenRouterModels, setAvailableOpenRouterModels] = useState<{id: string; name: string}[]>([]);
+  const [fetchingOpenRouterModels, setFetchingOpenRouterModels] = useState(false);
+  // Cloud model test
+  const [testingModel, setTestingModel] = useState(false);
+  const [modelTestResult, setModelTestResult] = useState<'ok' | 'fail' | null>(null);
+  const [themeState, setThemeState] = useState<'light' | 'dark' | 'system'>(theme);
+  const [defaultProjectType, setDefaultProjectType] = useState('construction');
+  const [dateFormat, setDateFormat] = useState('MMM dd, yyyy');
+  const [timeFormat, setTimeFormat] = useState('24h');
+  const [language, setLanguage] = useState('auto');
+  const [saving, setSaving] = useState(false);
+  const [isLoaded, setIsLoaded] = useState(false);
+
+  // ── AI Settings (localStorage via Zustand) ────────────────────────────────
+  const [aiDraft, setAiDraft] = useState<AiSettings>({ ...AI_SETTINGS_DEFAULTS });
+
+  // ── Integrations ──────────────────────────────────────────────────────────
+  const [telegramAllowlist, setTelegramAllowlist] = useState('');
+  const [savingAllowlist, setSavingAllowlist] = useState(false);
+  const [apiServerOnline, setApiServerOnline] = useState<boolean | null>(null); // null = checking
+
+  // Fetch available Ollama models for cloud selection.
+  // MUST use Tauri IPC (not direct fetch) — WebView CORS blocks http://localhost:11434 in production builds.
+  // Accept `savedModel` to avoid stale-closure issues: when called from loadSettings() the React
+  // state for ollamaCloudModel hasn't re-rendered yet, so the closure still sees ''.
+  const fetchOllamaModels = async (savedModel?: string) => {
+    setFetchingModels(true);
+    try {
+      const data = await tauriAdapter.invoke<any>('ollama_health_check');
+      if (!data) throw new Error('Ollama not reachable on port 11434');
+      // Show ALL locally installed models — user may want any of them for the cloud slot
+      const models = (data.models || [])
+        .map((m: any) => m.name || m.model)
+        .filter((m: any): m is string => typeof m === 'string' && m.length > 0);
+      setAvailableOllamaModels(models);
+      if (models.length === 0) {
+        toast.info('No models found', 'Run: ollama pull <model> to add models');
+      }
+      // Auto-select only when no model is saved yet
+      const currentModel = savedModel ?? ollamaCloudModel;
+      if (!currentModel && models.length > 0) {
+        setOllamaCloudModel(models[0]);
+      }
+    } catch (e: any) {
+      console.warn('[Settings] Failed to fetch Ollama models:', e);
+      toast.error('Ollama unreachable', e?.message || 'Could not connect to Ollama on port 11434');
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
+  const fetchOpenRouterModels = async () => {
+    if (!openRouterApiKey) {
+      toast.error('API key required', 'Enter your OpenRouter API key first, then fetch models.');
+      return;
+    }
+    setFetchingOpenRouterModels(true);
+    try {
+      const res = await fetch('https://openrouter.ai/api/v1/models', {
+        headers: { Authorization: `Bearer ${openRouterApiKey}` },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      // Only free models — pricing.prompt == "0" means free input tokens
+      const models = (json.data || [])
+        .filter((m: any) => {
+          const p = m.pricing;
+          return p && (parseFloat(p.prompt ?? '1') === 0 || parseFloat(p.completion ?? '1') === 0);
+        })
+        .map((m: any) => ({ id: m.id as string, name: (m.name || m.id) as string }))
+        .sort((a: {id: string}, b: {id: string}) => a.id.localeCompare(b.id));
+      setAvailableOpenRouterModels(models);
+      if (models.length === 0) toast.info('No free models found', 'All models on your account may be paid.');
+      else toast.success('Free models loaded', `${models.length} free models available`);
+    } catch (e: any) {
+      toast.error('Fetch failed', e?.message || 'Could not reach openrouter.ai');
+    } finally {
+      setFetchingOpenRouterModels(false);
+    }
+  };
+
+  const testCloudModel = async () => {
+    setTestingModel(true);
+    setModelTestResult(null);
+    try {
+      const { getCloudService, setCachedCloudTestResult } = await import('../lib/cloudProviderFactory');
+      const svc = getCloudService();
+      if (!svc) throw new Error('No cloud service configured');
+      const reply = await svc.chat('Say OK', undefined, { maxTokens: 10 });
+      const result = reply?.response?.trim() ? 'ok' : 'fail';
+      setModelTestResult(result);
+      setCachedCloudTestResult(result);
+    } catch {
+      setModelTestResult('fail');
+      const { setCachedCloudTestResult } = await import('../lib/cloudProviderFactory');
+      setCachedCloudTestResult('fail');
+    } finally {
+      setTestingModel(false);
+    }
+  };
+
+  /**
+   * Auto-test the cloud model once on mount so the Connection Status "Cloud AI"
+   * tile reflects reality on launch — matching how Local AI and Embeddings
+   * auto-populate. Previously the tile stayed grey until the user manually
+   * clicked "Test Model", even though the header status dots showed green.
+   * Only runs when a cloud provider is actually configured (has API key).
+   */
+  const autoTestCloudIfConfigured = async () => {
+    try {
+      const { getCloudService } = await import('../lib/cloudProviderFactory');
+      const svc = getCloudService();
+      if (svc?.isConfigured?.()) {
+        await testCloudModel();
+      }
+    } catch {
+      /* not configured / unavailable — leave tile neutral */
+    }
+  };
+
+  // Telegram Bot
+  const [telegramToken, setTelegramToken] = useState('');
+  const [telegramTokenVisible, setTelegramTokenVisible] = useState(false);
+  const [telegramBotStatus, setTelegramBotStatus] = useState<{
+    running: boolean;
+    username: string | null;
+  }>({ running: false, username: null });
+  const [telegramTesting, setTelegramTesting] = useState(false);
+  const [telegramConnecting, setTelegramConnecting] = useState(false);
+
+  // ── AI performance stats (last 7 days — from ai_performance table, all modes) ─
+  const [telemetryStats, setTelemetryStats] = useState<{
+    totalRequests: number;
+    avgTtfMs: number | null;
+    avgTotalMs: number | null;
+    timeoutCount: number;
+    fallbackCount: number;
+  } | null>(null);
+
+  // ── Infrastructure state ──────────────────────────────────────────────────
+  const [llamaStatus, setLlamaStatus] = useState<{
+    healthy: boolean;
+    modelName: string;
+    modelPath: string;
+    port: number;
+    processRunning: boolean;
+  } | null>(null);
+  const [ollamaStatus, setOllamaStatus] = useState<OllamaHealthStatus | null>(null);
+  const [systemValidation, setSystemValidation] = useState<{
+    warnings: string[];
+    recommendations: string[];
+  } | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // ── Log viewer state ───────────────────────────────────────────────────
+  const [showLogs, setShowLogs] = useState(false);
+  const [logContent, setLogContent] = useState<string>('');
+  const [loadingLogs, setLoadingLogs] = useState(false);
+  const [logLevelFilter, setLogLevelFilter] = useState<LogLevel | 'all'>('all');
+
+  // In-app log store — always available, no async required
+  const { entries: inAppLogs, clear: clearInAppLogs } = useLogStore();
+
+  const loadLogs = async () => {
+    setLoadingLogs(true);
+    try {
+      const logs =
+        (await (window as any).__TAURI__?.core?.invoke('get_log_content')) ||
+        (await tauriAdapter.invoke<string>('log:getContent'));
+      setLogContent(logs || 'No system logs available');
+    } catch (e) {
+      setLogContent(`System logs unavailable: ${e}`);
+    }
+    setLoadingLogs(false);
+  };
+
+  const handleShowLogs = () => {
+    loadLogs();
+    setShowLogs(true);
+  };
+
+  const filteredInAppLogs =
+    logLevelFilter === 'all' ? inAppLogs : inAppLogs.filter((e) => e.level === logLevelFilter);
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Check if the local API server (:9001) is actually running
+  const checkApiServer = async () => {
+    try {
+      await tauriAdapter.invoke<any>('api:healthCheck', undefined);
+      setApiServerOnline(true);
+    } catch {
+      setApiServerOnline(false);
+    }
+  };
+
+  useEffect(() => {
+    // Load settings first (hydrates cloud provider + key), THEN auto-test cloud
+    // so the Connection Status tile is accurate on launch without a manual click.
+    loadSettings().then(() => { void autoTestCloudIfConfigured(); });
+    refreshInfrastructure();
+    checkApiServer();
+    // Seed draft from persisted store
+    setAiDraft({ ...aiSettingsStore });
+    const interval = setInterval(() => refreshInfrastructure(), 30000);
+
+    // Poll Telegram bot status every 30 seconds (status changes rarely; 3s caused Ollama contention)
+    const telegramInterval = setInterval(async () => {
+      try {
+        const status = await tauriAdapter.invoke<any>('telegram:getStatus', undefined);
+        if (status) setTelegramBotStatus(status);
+      } catch {
+        /* ignore */
+      }
+    }, 30000);
+    // Initial status check
+    tauriAdapter
+      .invoke<any>('telegram:getStatus', undefined)
+      .then((s: any) => s && setTelegramBotStatus(s))
+      .catch(() => {
+        /* ignore */
+      });
+
+    return () => {
+      clearInterval(interval);
+      clearInterval(telegramInterval);
+    };
+  }, []);
+
+  const refreshInfrastructure = async () => {
+    setIsRefreshing(true);
+    try {
+      ollamaService.clearCache();
+      const [status, validation] = await Promise.all([
+        agentController.getServerStatus('Ollama-Unified', true),
+        agentController.validateSystem(true),
+      ]);
+      setOllamaStatus(status.ollamaHealth || status);
+      setSystemValidation(validation);
+    } catch (error) {
+      console.error('Failed to refresh infrastructure:', error);
+    } finally {
+      setIsRefreshing(false);
+    }
+    // llama-server health check (non-blocking, best-effort)
+    tauriAdapter.invoke<any>('ai:llamacppHealth').then((r: any) => {
+      if (r) setLlamaStatus(r);
+    }).catch(() => {
+      setLlamaStatus((prev) => prev ? { ...prev, healthy: false } : {
+        healthy: false, modelName: 'unknown', modelPath: '', port: 8080, processRunning: false,
+      });
+    });
+  };
+
+  const loadSettings = async () => {
+    try {
+      const [settings, prefs] = await Promise.all([
+        tauriAdapter.invoke<any>('settings:get', undefined),
+        tauriAdapter.invoke<any>('user_preferences_get', undefined).catch(() => null),
+      ]);
+      if (settings) {
+        const provider = settings.aiProvider;
+        const validProviders: SimpleAIProvider[] = ['ollama', 'openrouter', 'hybrid'];
+        setAiProvider(validProviders.includes(provider) ? provider : 'ollama');
+
+        // Load cloudProvider from Rust DB first, then Zustand fallback
+        const storedCloudProvider = settings.cloudProvider || aiSettingsStore.cloudProvider;
+        setCloudProvider(storedCloudProvider || 'openrouter');
+
+        setOpenRouterApiKey(settings.openRouterApiKey || '');
+        setOpenRouterModel(settings.openRouterModel || 'google/gemini-2.5-flash-lite');
+        // Load Gemini Direct credentials
+        setGeminiApiKey(settings.geminiApiKey || '');
+        setGeminiModel(settings.geminiModel || 'gemini-2.5-flash-lite');
+        // Load Ollama Cloud model — capture value before calling fetchOllamaModels
+        const savedOllamaCloudModel = settings.ollamaCloudModel || '';
+        setOllamaCloudModel(savedOllamaCloudModel);
+        // Load custom OpenAI-compatible endpoint settings from Zustand (not Rust DB)
+        setCustomEndpointUrl(aiSettingsStore.customEndpointUrl || '');
+        setCustomEndpointApiKey(aiSettingsStore.customEndpointApiKey || '');
+        setCustomEndpointModel(aiSettingsStore.customEndpointModel || 'gpt-4o');
+        setThemeState(settings.theme || 'system');
+        setDefaultProjectType(settings.defaultProjectType || 'construction');
+        setDateFormat(settings.dateFormat || 'MMM dd, yyyy');
+        setTimeFormat(settings.timeFormat || '24h');
+        setLanguage(settings.language || 'auto');
+        setIsLoaded(true);
+      }
+      if (prefs?.telegramAllowlist) {
+        setTelegramAllowlist(prefs.telegramAllowlist);
+      }
+      // Don't display the stored token — just mark it as configured
+      if (prefs?.telegramBotToken) {
+        setTelegramToken(''); // Always start with empty field (security)
+      }
+      // Load AI performance stats from ai_performance table (covers cloud + local, all modes)
+      tauriAdapter
+        .invoke<any>('ai:performanceAnalytics', { hoursBack: 168 }) // 7 days
+        .then((analytics: any) => {
+          if (!analytics) return;
+          const rows: any[] = analytics.model_stats || [];
+          const totalRequests = rows.reduce((s: number, r: any) => s + (r.total_requests || 0), 0);
+          const totalErrors = rows.reduce((s: number, r: any) => s + (r.errors || 0), 0);
+          const weightedAvg = rows.reduce((s: number, r: any) => s + (r.avg_response_time_ms || 0) * (r.total_requests || 0), 0);
+          const avgTtfMs = totalRequests > 0 ? weightedAvg / totalRequests : null;
+          setTelemetryStats({
+            totalRequests,
+            avgTtfMs,
+            avgTotalMs: null,
+            timeoutCount: 0,
+            fallbackCount: totalErrors,
+          });
+        })
+        .catch(() => { /* non-critical */ });
+
+      // Fetch available Ollama Cloud models — pass savedOllamaCloudModel to prevent
+      // stale-closure from treating a just-loaded model as empty and overriding it.
+      const ollamaCloudSavedModel = settings?.ollamaCloudModel || '';
+      fetchOllamaModels(ollamaCloudSavedModel);
+    } catch (error) {
+      console.error('Failed to load settings:', error);
+    }
+  };
+
+  const handleTelegramConnect = async () => {
+    if (!telegramToken.trim()) {
+      toast.error('Token required', 'Paste your Telegram Bot Token first.');
+      return;
+    }
+    setTelegramConnecting(true);
+    try {
+      const username = await tauriAdapter.invoke<any>('telegram:start', {
+        token: telegramToken.trim(),
+      });
+      setTelegramBotStatus({ running: true, username });
+      setTelegramToken(''); // Clear field after connecting
+      toast.success('Bot connected', `Running as ${username}`);
+    } catch (e) {
+      toast.error('Connection failed', String(e));
+    } finally {
+      setTelegramConnecting(false);
+    }
+  };
+
+  const handleTelegramDisconnect = async () => {
+    try {
+      await tauriAdapter.invoke<any>('telegram:stop', undefined);
+      setTelegramBotStatus({ running: false, username: null });
+      toast.success('Bot disconnected', 'Telegram bot stopped and token cleared.');
+    } catch (e) {
+      toast.error('Disconnect failed', String(e));
+    }
+  };
+
+  const handleTelegramTest = async () => {
+    if (!telegramToken.trim()) {
+      toast.error('Token required', 'Paste your Telegram Bot Token first.');
+      return;
+    }
+    setTelegramTesting(true);
+    try {
+      const result = await tauriAdapter.invoke<any>('telegram:testToken', {
+        token: telegramToken.trim(),
+      });
+      if (result?.ok) {
+        toast.success('Token valid', `Bot username: @${result.username}`);
+      } else {
+        toast.error('Token invalid', result?.error || 'Unknown error');
+      }
+    } catch (e) {
+      toast.error('Test failed', String(e));
+    } finally {
+      setTelegramTesting(false);
+    }
+  };
+
+  const handleSaveAllowlist = async () => {
+    setSavingAllowlist(true);
+    try {
+      const existing =
+        (await tauriAdapter.invoke<any>('user_preferences_get', undefined).catch(() => null)) || {};
+      await tauriAdapter.invoke<any>('user_preferences_save', {
+        preferences: { ...existing, telegramAllowlist },
+      });
+      toast.success('Allowlist saved', 'Telegram allowlist updated.');
+    } catch (e) {
+      toast.error('Save failed', String(e));
+    } finally {
+      setSavingAllowlist(false);
+    }
+  };
+
+  const patchAiDraft = (patch: Partial<AiSettings>) => {
+    setAiDraft((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      // 0. Validate the active cloud provider has the required key BEFORE saving
+      if (aiProvider === 'openrouter' || aiProvider === 'hybrid') {
+        if (cloudProvider === 'gemini' && !geminiApiKey) {
+          toast.error(
+            'Missing API key',
+            'Please enter your Google Gemini API key for Gemini Direct mode.'
+          );
+          setSaving(false);
+          return;
+        }
+        if (cloudProvider === 'openrouter') {
+          if (!openRouterApiKey) {
+            toast.error(
+              'Missing API key',
+              'Please enter your OpenRouter API key for OpenRouter mode.'
+            );
+            setSaving(false);
+            return;
+          }
+          if (openRouterApiKey.startsWith('AIza')) {
+            toast.error(
+              'Wrong API key type',
+              'OpenRouter requires a key starting with "sk-or-v1-". Your key starts with "AIza" which is a Google/Gemini key. Switch to Gemini Direct provider or get an OpenRouter key.'
+            );
+            setSaving(false);
+            return;
+          }
+        }
+        if (cloudProvider === 'ollama' && !ollamaCloudModel) {
+          toast.error('Missing model', 'Please select an Ollama Cloud model.');
+          setSaving(false);
+          return;
+        }
+      }
+
+      // 1. Save general settings to Rust DB (now AFTER validation)
+      console.log(
+        '[Settings] Saving: provider=',
+        aiProvider,
+        'cloudProvider=',
+        cloudProvider,
+        'geminiKeyPresent=',
+        !!geminiApiKey,
+        'geminiModel=',
+        geminiModel
+      );
+      await tauriAdapter.invoke<any>('settings:update', {
+        aiProvider,
+        cloudProvider, // Save cloud provider to backend for persistence
+        openRouterApiKey,
+        openRouterModel,
+        geminiApiKey, // New: separate Gemini key
+        geminiModel, // New: separate Gemini model
+        ollamaCloudModel, // Ollama Cloud model
+        foregroundModel: aiDraft.foregroundModel, // Persist main model selection to DB
+        theme: themeState as 'light' | 'dark' | 'system',
+        defaultProjectType: defaultProjectType as any,
+        dateFormat,
+        timeFormat: timeFormat as any,
+        language,
+      });
+
+      // 2. Apply theme change immediately
+      updateAppTheme(themeState as 'light' | 'dark' | 'system');
+
+      // 3. Commit AI settings to Zustand store (persisted to localStorage)
+      // ollamaCloudModel and custom endpoint fields are separate local state — must be explicitly
+      // included here otherwise Zustand retains stale values and reverts on next mount/restart.
+      aiSettingsStore.updateSettings({
+        ...aiDraft,
+        aiProvider,
+        cloudProvider,
+        ollamaCloudModel,
+        customEndpointUrl,
+        customEndpointApiKey,
+        customEndpointModel,
+      });
+
+      // 5. Apply ALL cloud service credentials immediately so switching providers
+      //    mid-session works without a restart. Both keys are always written.
+      {
+        const { geminiService } = await import('../lib/geminiService');
+        const { openRouterService } = await import('../lib/openRouterService');
+        const { setCachedCloudProvider, getCloudServiceSync } =
+          await import('../lib/cloudProviderFactory');
+
+        if (geminiApiKey) {
+          geminiService.setApiKey(geminiApiKey);
+          const resolvedGeminiModel = (geminiModel || 'gemini-2.5-flash-lite')
+            .replace('gemini-2.5-flash-preview-05-20', 'gemini-2.5-flash-lite')
+            .replace('gemini-2.5-flash-lite-preview-06-17', 'gemini-2.5-flash-lite');
+          geminiService.setModel(resolvedGeminiModel);
+        }
+        if (openRouterApiKey) {
+          openRouterService.setApiKey(openRouterApiKey);
+          openRouterService.setModel(openRouterModel || 'google/gemini-2.5-flash-lite');
+        }
+        setCachedCloudProvider(cloudProvider as 'openrouter' | 'gemini' | 'ollama' | 'openai-compatible');
+        if (cloudProvider === 'ollama' && ollamaCloudModel) {
+          const cloudSvc = getCloudServiceSync();
+          cloudSvc.setModel(ollamaCloudModel);
+        }
+      }
+
+      toast.success('Settings saved', 'All preferences updated');
+    } catch (error) {
+      console.error('Failed to save settings:', error);
+      toast.error('Failed to save settings', 'Check console for details');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleExportData = async () => {
+    try {
+      const result = await tauriAdapter.invoke<any>('export:backup', undefined);
+      if (result && result.success) {
+        toast.success('Export complete', `Data exported to: ${result.path}`);
+      } else if (result && result.reason !== 'cancelled') {
+        toast.error('Export failed', 'Could not export data');
+      }
+    } catch (error) {
+      console.error('Failed to export data:', error);
+      toast.error('Export failed', 'Check console for details');
+    }
+  };
+
+  const handleImportData = async () => {
+    try {
+      const result = await tauriAdapter.invoke<any>('import:backup', undefined);
+      if (result && result.success) {
+        const { imported } = result;
+        const counts = Object.entries(imported as Record<string, number>)
+          .filter(([, v]) => v > 0)
+          .map(([k, v]) => `${v} ${k}`)
+          .join(', ');
+        toast.success('Import complete', counts ? `Imported: ${counts}` : 'No new records to import');
+      } else if (result && result.reason !== 'cancelled') {
+        toast.error('Import failed', 'Could not import backup file');
+      }
+    } catch (error) {
+      console.error('Failed to import data:', error);
+      toast.error('Import failed', 'Check console for details');
+    }
+  };
+
+  const handleResetAiSettings = () => {
+    setAiDraft({ ...AI_SETTINGS_DEFAULTS });
+  };
+
+  if (!isLoaded) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <RefreshCw className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  const installedModels: string[] = ollamaStatus?.availableModels || [];
+
+  return (
+    <div className="pb-20">
+      {/* Header */}
+      <div className="mb-6 flex justify-between items-center">
+        <div>
+          <h1 className="text-3xl font-bold mb-1">Settings</h1>
+          <p className="text-muted-foreground text-sm">
+            Configure your application and AI preferences
+          </p>
+        </div>
+        <Button onClick={handleSave} disabled={saving}>
+          {saving ? (
+            <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+          ) : (
+            <Save className="h-4 w-4 mr-2" />
+          )}
+          Save Changes
+        </Button>
+      </div>
+
+      <Tabs defaultValue="ai" className="max-w-3xl">
+        <TabsList className="mb-6 h-9 gap-1 bg-muted/50 p-1 rounded-lg">
+          <TabsTrigger value="ai" className="gap-1.5 text-xs">
+            <Bot className="h-3.5 w-3.5" />AI &amp; Models
+          </TabsTrigger>
+          <TabsTrigger value="infra" className="gap-1.5 text-xs">
+            <Server className="h-3.5 w-3.5" />Infrastructure
+          </TabsTrigger>
+          <TabsTrigger value="appearance" className="gap-1.5 text-xs">
+            <Palette className="h-3.5 w-3.5" />Display
+          </TabsTrigger>
+          <TabsTrigger value="integrations" className="gap-1.5 text-xs">
+            <Link2 className="h-3.5 w-3.5" />Integrations
+          </TabsTrigger>
+          <TabsTrigger value="data" className="gap-1.5 text-xs">
+            <Database className="h-3.5 w-3.5" />Data
+          </TabsTrigger>
+          <TabsTrigger value="performance" className="gap-1.5 text-xs">
+            <BarChart3 className="h-3.5 w-3.5" />Performance
+          </TabsTrigger>
+        </TabsList>
+
+        {/* ── APPEARANCE TAB ────────────────────────────────────────────────── */}
+        <TabsContent value="appearance" className="space-y-6">
+        {/* ── APPEARANCE ─────────────────────────────────────────────────────── */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Palette className="h-5 w-5 text-primary" />
+              <CardTitle>Appearance</CardTitle>
+            </div>
+            <CardDescription>Customize how the application looks</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-2 max-w-xs">
+              <Label htmlFor="theme">Theme</Label>
+              <Select
+                value={themeState}
+                onValueChange={(v) => setThemeState(v as 'light' | 'dark' | 'system')}
+              >
+                <SelectTrigger id="theme">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="system">System default</SelectItem>
+                  <SelectItem value="light">Light</SelectItem>
+                  <SelectItem value="dark">Dark</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* ── GENERAL ────────────────────────────────────────────────────────── */}
+        <Card>
+          <CardHeader>
+            <CardTitle>General</CardTitle>
+            <CardDescription>Language and project defaults</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+              <div className="grid gap-2">
+                <Label htmlFor="language">AI Response Language</Label>
+                <Select
+                  value={language}
+                  onValueChange={(val) => {
+                    setLanguage(val);
+                    useSettingsStore.getState().setLanguage(val);
+                  }}
+                >
+                  <SelectTrigger id="language">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">Auto-detect</SelectItem>
+                    <SelectItem value="en">English</SelectItem>
+                    <SelectItem value="is">Icelandic (Íslenska)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="defaultProjectType">Default project type</Label>
+                <Select value={defaultProjectType} onValueChange={setDefaultProjectType}>
+                  <SelectTrigger id="defaultProjectType">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="construction">🏗️ Construction</SelectItem>
+                    <SelectItem value="software">💻 Software</SelectItem>
+                    <SelectItem value="general">📋 General</SelectItem>
+                    <SelectItem value="research">🔬 Research</SelectItem>
+                    <SelectItem value="design">🎨 Design</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+        </TabsContent>
+
+        {/* ── AI & MODELS TAB ───────────────────────────────────────────────── */}
+        <TabsContent value="ai" className="space-y-6">
+
+        {/* ── CONNECTION STATUS (pinned top) ─────────────────────────────────── */}
+        <Card className="border-primary/20">
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Zap className="h-4 w-4 text-primary" />
+                <CardTitle className="text-sm">Connection Status</CardTitle>
+              </div>
+              <Button variant="ghost" size="sm" className="h-7 text-[11px] gap-1" onClick={refreshInfrastructure}>
+                <RefreshCw className="h-3 w-3" />Refresh
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <div className="grid grid-cols-3 gap-3">
+              {/* Local AI */}
+              <div className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs ${llamaStatus?.healthy ? 'bg-emerald-500/10 border-emerald-500/30' : llamaStatus === null ? 'bg-amber-500/10 border-amber-500/30' : 'bg-red-500/10 border-red-500/30'}`}>
+                <div className={`w-2 h-2 rounded-full shrink-0 ${llamaStatus?.healthy ? 'bg-emerald-500' : llamaStatus === null ? 'bg-amber-500 animate-pulse' : 'bg-red-500'}`} />
+                <div className="min-w-0">
+                  <p className="font-semibold truncate">Local AI</p>
+                  <p className="text-[10px] text-muted-foreground truncate">
+                    {llamaStatus === null ? 'Checking…' : llamaStatus.healthy ? 'Online' : 'Offline — check llama-server'}
+                  </p>
+                </div>
+              </div>
+              {/* Cloud AI */}
+              <div className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs ${modelTestResult === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30' : modelTestResult === 'fail' ? 'bg-red-500/10 border-red-500/30' : 'bg-muted/40 border-border/40'}`}>
+                <div className={`w-2 h-2 rounded-full shrink-0 ${modelTestResult === 'ok' ? 'bg-emerald-500' : modelTestResult === 'fail' ? 'bg-red-500' : 'bg-muted-foreground/40'}`} />
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold truncate">Cloud AI</p>
+                  <p className="text-[10px] text-muted-foreground truncate">
+                    {modelTestResult === 'ok' ? 'Responding' : modelTestResult === 'fail' ? 'Not responding' : cloudProvider.toUpperCase()}
+                  </p>
+                </div>
+                <Button variant="ghost" size="sm" className="h-6 w-6 p-0 shrink-0" onClick={testCloudModel} disabled={testingModel} title="Test cloud model">
+                  <RefreshCw className={`h-2.5 w-2.5 ${testingModel ? 'animate-spin' : ''}`} />
+                </Button>
+              </div>
+              {/* Embeddings */}
+              <div className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs ${ollamaStatus?.healthy ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-red-500/10 border-red-500/30'}`}>
+                <div className={`w-2 h-2 rounded-full shrink-0 ${ollamaStatus?.healthy ? 'bg-emerald-500' : 'bg-red-500'}`} />
+                <div className="min-w-0">
+                  <p className="font-semibold truncate">Embeddings</p>
+                  <p className="text-[10px] text-muted-foreground truncate">
+                    {ollamaStatus?.healthy ? 'Ollama online' : 'Ollama offline'}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* ── AI MODELS ──────────────────────────────────────────────────────── */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Bot className="h-5 w-5 text-primary" />
+              <CardTitle>AI Models</CardTitle>
+            </div>
+            <CardDescription>
+              Single-brain local stack: one main model for all text intelligence, plus specialist
+              vision and embedding models.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {TIER_INFO.map((tier) => {
+              return (
+                <div
+                  key={tier.key}
+                  className="flex items-start gap-4 p-3 rounded-lg bg-muted/40 border border-transparent hover:border-border transition-colors"
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="text-sm font-semibold">{tier.label}</span>
+                      {tier.locked && (
+                        <Badge variant="secondary" className="text-[10px] py-0 px-1.5">
+                          Fixed
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground leading-relaxed">{tier.purpose}</p>
+                  </div>
+                  <div className="shrink-0 w-56">
+                    <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-md bg-background border text-xs text-muted-foreground font-mono">
+                      <span className="truncate">{getModelDisplayName(tier.model)}</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* ── Provider selector ────────────────────────────────────────────── */}
+            <div className="border-t pt-4 mt-4 grid gap-4">
+              <div className="grid gap-2 max-w-xs">
+                <Label>AI Provider</Label>
+                <Select
+                  value={aiProvider}
+                  onValueChange={(v) => setAiProvider(v as SimpleAIProvider)}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ollama">
+                      <div className="flex items-center gap-2">
+                        <Cpu className="h-4 w-4" />
+                        <span>Local — Private (llama.cpp + Ollama)</span>
+                      </div>
+                    </SelectItem>
+                    <SelectItem value="hybrid">
+                      <div className="flex items-center gap-2">
+                        <Layers className="h-4 w-4" />
+                        <span>Hybrid — Local + Cloud</span>
+                      </div>
+                    </SelectItem>
+                    <SelectItem value="openrouter">
+                      <div className="flex items-center gap-2">
+                        <Server className="h-4 w-4" />
+                        <span>Cloud</span>
+                      </div>
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                {aiProvider === 'ollama' && (
+                  <p className="text-[11px] text-muted-foreground leading-relaxed mt-1">
+                    Text inference (chat, tools, agents) runs on the local llama.cpp server.
+                    Vision and embeddings run on Ollama. Both stay fully on this machine — nothing leaves your device.
+                  </p>
+                )}
+                {aiProvider === 'hybrid' && (
+                  <p className="text-[11px] text-muted-foreground leading-relaxed mt-1">
+                    The local llama.cpp model handles chat &amp; tools. Document analysis routes
+                    to the cloud model below. Vision &amp; embeddings (Ollama) always stay local.
+                  </p>
+                )}
+              </div>
+
+              {/* ── Cloud provider selector (shown for openrouter AND hybrid) ──── */}
+              {(aiProvider === 'openrouter' || aiProvider === 'hybrid') && (
+                <div className="grid gap-2 max-w-xs mt-3">
+                  <Label>Cloud Provider</Label>
+                  <Select
+                    value={cloudProvider}
+                    onValueChange={(v) => setCloudProvider(v as CloudProvider)}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="openrouter">
+                        <div className="flex items-center gap-2">
+                          <Server className="h-4 w-4" />
+                          <span>OpenRouter</span>
+                        </div>
+                      </SelectItem>
+                      <SelectItem value="gemini">
+                        <div className="flex items-center gap-2">
+                          <Cloud className="h-4 w-4" />
+                          <span>Google Gemini Direct</span>
+                        </div>
+                      </SelectItem>
+                      <SelectItem value="ollama">
+                        <div className="flex items-center gap-2">
+                          <Server className="h-4 w-4" />
+                          <span>Ollama Cloud</span>
+                        </div>
+                      </SelectItem>
+                      <SelectItem value="openai-compatible">
+                        <div className="flex items-center gap-2">
+                          <Link2 className="h-4 w-4" />
+                          <span>Custom Endpoint (OpenAI-compatible)</span>
+                        </div>
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed mt-1">
+                    {cloudProvider === 'openrouter'
+                      ? 'Routes through OpenRouter proxy with unified billing.'
+                      : cloudProvider === 'gemini'
+                        ? 'Direct access to Google Gemini API - requires separate API key.'
+                        : cloudProvider === 'openai-compatible'
+                          ? 'Any server that speaks the OpenAI /v1/chat/completions API (LM Studio, Groq, vLLM, llama.cpp, LocalAI, Azure OpenAI, etc.).'
+                          : 'Uses Ollama Cloud models (e.g., minimax-m2.7:cloud) - no API key needed.'}
+                  </p>
+                </div>
+              )}
+
+              {/* ── Cloud model config (shown for openrouter AND hybrid, but NOT for ollama) ──── */}
+              {(aiProvider === 'openrouter' || aiProvider === 'hybrid') &&
+                cloudProvider !== 'ollama' && (
+                  <div className="grid gap-3 p-3 rounded-lg bg-primary/5 border border-primary/20 max-w-sm">
+                    <div>
+                      <Label htmlFor="orApiKey" className="text-xs mb-1 block">
+                        {cloudProvider === 'gemini'
+                          ? 'Google Gemini API Key'
+                          : 'OpenRouter API Key'}
+                      </Label>
+                      <Input
+                        id="orApiKey"
+                        type="password"
+                        value={cloudProvider === 'gemini' ? geminiApiKey : openRouterApiKey}
+                        onChange={(e) =>
+                          cloudProvider === 'gemini'
+                            ? setGeminiApiKey(e.target.value)
+                            : setOpenRouterApiKey(e.target.value)
+                        }
+                        placeholder={cloudProvider === 'gemini' ? 'AIza...' : 'sk-or-v1-...'}
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label className="text-xs">
+                        {aiProvider === 'hybrid' ? 'Heavy / Synthesis Cloud Model' : 'Model'}
+                      </Label>
+                      {cloudProvider === 'gemini' ? (
+                        <>
+                          <Select value={geminiModel} onValueChange={setGeminiModel}>
+                            <SelectTrigger className="h-8 text-xs">
+                              <SelectValue placeholder="Select model" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {[
+                                { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite (free)' },
+                                { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (free)' },
+                                { id: 'gemini-2.0-flash-lite', label: 'Gemini 2.0 Flash Lite (free)' },
+                                { id: 'gemini-1.5-flash', label: 'Gemini 1.5 Flash (free)' },
+                                { id: 'gemini-1.5-flash-8b', label: 'Gemini 1.5 Flash 8B (free)' },
+                                { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (paid)' },
+                                { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (paid)' },
+                              ].map((m) => (
+                                <SelectItem key={m.id} value={m.id} className="text-xs">{m.label}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Input
+                            value={geminiModel}
+                            onChange={(e) => setGeminiModel(e.target.value)}
+                            placeholder="or type custom model ID"
+                            className="h-7 text-[11px] font-mono"
+                          />
+                        </>
+                      ) : availableOpenRouterModels.length > 0 ? (
+                        <>
+                          <Select value={openRouterModel} onValueChange={setOpenRouterModel}>
+                            <SelectTrigger className="h-8 text-xs">
+                              <SelectValue placeholder="Select model" />
+                            </SelectTrigger>
+                            <SelectContent className="max-h-60">
+                              {availableOpenRouterModels.map((m) => (
+                                <SelectItem key={m.id} value={m.id} className="text-xs">
+                                  <span className="font-mono">{m.id}</span>
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Input
+                            value={openRouterModel}
+                            onChange={(e) => setOpenRouterModel(e.target.value)}
+                            placeholder="or type model ID manually"
+                            className="h-7 text-[11px] font-mono"
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <Input
+                            value={openRouterModel}
+                            onChange={(e) => setOpenRouterModel(e.target.value)}
+                            placeholder="e.g. google/gemini-2.5-flash-lite"
+                            className="h-8 text-xs font-mono"
+                          />
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={fetchOpenRouterModels}
+                            disabled={fetchingOpenRouterModels}
+                            className="h-7 text-[11px] w-fit"
+                          >
+                            <RefreshCw className={`h-3 w-3 mr-1 ${fetchingOpenRouterModels ? 'animate-spin' : ''}`} />
+                            {fetchingOpenRouterModels ? 'Loading...' : 'Browse Models'}
+                          </Button>
+                        </>
+                      )}
+                      {cloudProvider === 'openrouter' && availableOpenRouterModels.length > 0 && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={fetchOpenRouterModels}
+                          disabled={fetchingOpenRouterModels}
+                          className="h-6 text-[10px] w-fit px-2"
+                        >
+                          <RefreshCw className={`h-2.5 w-2.5 mr-1 ${fetchingOpenRouterModels ? 'animate-spin' : ''}`} />
+                          Refresh list
+                        </Button>
+                      )}
+                    </div>
+                    {/* ── Model test button ── */}
+                    <div className="flex items-center gap-2 pt-1">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={testCloudModel}
+                        disabled={testingModel}
+                        className="h-7 text-[11px] w-fit"
+                      >
+                        <RefreshCw className={`h-3 w-3 mr-1 ${testingModel ? 'animate-spin' : ''}`} />
+                        {testingModel ? 'Testing...' : 'Test Model'}
+                      </Button>
+                      {modelTestResult === 'ok' && (
+                        <span className="text-[11px] text-green-600 font-medium flex items-center gap-1">
+                          ✓ Model responding
+                        </span>
+                      )}
+                      {modelTestResult === 'fail' && (
+                        <span className="text-[11px] text-destructive font-medium flex items-center gap-1">
+                          ✗ Not responding — check API key / model ID
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+              {/* ── Ollama Cloud model config (shown when cloudProvider === 'ollama') ──── */}
+              {cloudProvider === 'ollama' && (
+                <div className="grid gap-3 p-3 rounded-lg bg-primary/5 border border-primary/20 max-w-sm">
+                  <div>
+                    <Label className="text-xs mb-1 block">Ollama Cloud Model</Label>
+                    <Select
+                      value={ollamaCloudModel}
+                      onValueChange={(value) => {
+                        setOllamaCloudModel(value);
+                      }}
+                    >
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue placeholder="Select a model" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {availableOllamaModels.length > 0 ? (
+                          availableOllamaModels.map((model) => (
+                            <SelectItem key={model} value={model} className="text-xs">
+                              {model}
+                            </SelectItem>
+                          ))
+                        ) : (
+                          <div className="p-2 text-xs text-muted-foreground">
+                            {fetchingModels
+                              ? 'Fetching models...'
+                              : 'No cloud models found — pull one with: ollama pull minimax-m2.7:cloud'}
+                          </div>
+                        )}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => fetchOllamaModels()}
+                      disabled={fetchingModels}
+                      className="mt-2 h-7 text-[11px]"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 mr-1 ${fetchingModels ? 'animate-spin' : ''}`}
+                      />
+                      {fetchingModels ? 'Fetching...' : 'Refresh Models'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* ── Custom OpenAI-compatible endpoint config ──── */}
+              {cloudProvider === 'openai-compatible' && (
+                <div className="grid gap-3 p-3 rounded-lg bg-primary/5 border border-primary/20 max-w-sm">
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="customEndpointUrl" className="text-xs">
+                      Endpoint URL
+                    </Label>
+                    <Input
+                      id="customEndpointUrl"
+                      type="text"
+                      value={customEndpointUrl}
+                      onChange={(e) => setCustomEndpointUrl(e.target.value)}
+                      placeholder="https://api.openai.com/v1 or http://localhost:1234/v1"
+                      className="h-8 text-xs font-mono"
+                    />
+                    <p className="text-[10px] text-muted-foreground leading-snug">
+                      Base URL ending in <code>/v1</code>. LM Studio: <code>http://localhost:1234/v1</code> · Groq: <code>https://api.groq.com/openai/v1</code>
+                    </p>
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="customEndpointApiKey" className="text-xs">
+                      API Key
+                    </Label>
+                    <Input
+                      id="customEndpointApiKey"
+                      type="password"
+                      value={customEndpointApiKey}
+                      onChange={(e) => setCustomEndpointApiKey(e.target.value)}
+                      placeholder="sk-... (leave blank for local servers)"
+                      className="h-8 text-xs font-mono"
+                    />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="customEndpointModel" className="text-xs">
+                      Model Name
+                    </Label>
+                    <Input
+                      id="customEndpointModel"
+                      type="text"
+                      value={customEndpointModel}
+                      onChange={(e) => setCustomEndpointModel(e.target.value)}
+                      placeholder="gpt-4o"
+                      className="h-8 text-xs font-mono"
+                    />
+                    <p className="text-[10px] text-muted-foreground leading-snug">
+                      Model ID to send in the request body (e.g. <code>gpt-4o</code>, <code>llama-3-8b</code>, <code>phi-4</code>).
+                    </p>
+                  </div>
+                  {/* ── Model test button ── */}
+                  <div className="flex items-center gap-2 pt-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={testCloudModel}
+                      disabled={testingModel}
+                      className="h-7 text-[11px] w-fit"
+                    >
+                      <RefreshCw className={`h-3 w-3 mr-1 ${testingModel ? 'animate-spin' : ''}`} />
+                      {testingModel ? 'Testing...' : 'Test Endpoint'}
+                    </Button>
+                    {modelTestResult === 'ok' && (
+                      <span className="text-[11px] text-green-600 font-medium flex items-center gap-1">
+                        ✓ Endpoint responding
+                      </span>
+                    )}
+                    {modelTestResult === 'fail' && (
+                      <span className="text-[11px] text-destructive font-medium flex items-center gap-1">
+                        ✗ Not responding — check URL / key / model
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* ── PERFORMANCE ────────────────────────────────────────────────────── */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Zap className="h-5 w-5 text-primary" />
+              <CardTitle>Performance</CardTitle>
+            </div>
+            <CardDescription>
+              Token output limits for each AI mode. Context window is fixed at 8192 tokens. Lower
+              output limits = faster responses.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {/* ── Local Context Budget (shown when using Ollama) ───────────────── */}
+            {(aiProvider === 'ollama' || aiProvider === 'hybrid') && (
+              <div className="mb-6 p-3 rounded-lg bg-primary/5 border border-primary/20">
+                <div className="flex items-center justify-between mb-2">
+                  <Label className="text-sm">Local Context Budget</Label>
+                  <Badge variant="outline" className="text-xs">
+                    {aiDraft.localContextChars || 4500} chars
+                  </Badge>
+                </div>
+                <input
+                  type="range"
+                  min={2000}
+                  max={6000}
+                  step={500}
+                  value={aiDraft.localContextChars || 4500}
+                  onChange={(e) => patchAiDraft({ localContextChars: Number(e.target.value) })}
+                  className="w-full mb-2"
+                />
+                <p className="text-[10px] text-muted-foreground">
+                  Higher = more conversation context, slower responses. Lower = faster but less
+                  context.
+                </p>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+              {/* numCtx is fixed at 8192 — not user-configurable (prevents KV cache reallocation) */}
+              <NumericField
+                label="Chat max output (tokens)"
+                description="Foreground model — max tokens for standard chat responses."
+                value={aiDraft.chatNumPredict}
+                min={128}
+                max={4096}
+                step={128}
+                onChange={(v) => patchAiDraft({ chatNumPredict: v })}
+                defaultValue={AI_SETTINGS_DEFAULTS.chatNumPredict}
+              />
+              <NumericField
+                label="Deep analysis max output (tokens)"
+                description="Main / cloud model — doc synthesis, Notebook Q&A, and complex analysis."
+                value={aiDraft.deepNumPredict}
+                min={256}
+                max={8192}
+                step={128}
+                onChange={(v) => patchAiDraft({ deepNumPredict: v })}
+                defaultValue={AI_SETTINGS_DEFAULTS.deepNumPredict}
+              />
+              <NumericField
+                label="Tool max output (tokens)"
+                description="Foreground model — tool routing and structured output generation."
+                value={aiDraft.toolNumPredict}
+                min={64}
+                max={1024}
+                step={64}
+                onChange={(v) => patchAiDraft({ toolNumPredict: v })}
+                defaultValue={AI_SETTINGS_DEFAULTS.toolNumPredict}
+              />
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* ── AI TRUST LEVEL ─────────────────────────────────────────────── */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm">AI Trust Level</CardTitle>
+            <CardDescription>
+              Control what actions the AI assistant can take without asking for confirmation.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-3 gap-3">
+              {[
+                {
+                  value: 'sandbox' as const,
+                  label: '🔒 Sandbox',
+                  desc: 'Read-only. AI can search and list data but cannot create, update, or delete anything.',
+                  color: 'border-amber-500/50 bg-amber-500/5',
+                },
+                {
+                  value: 'supervised' as const,
+                  label: '👁️ Supervised',
+                  desc: 'AI can create and update freely. Deletes require your confirmation.',
+                  color: 'border-blue-500/50 bg-blue-500/5',
+                },
+                {
+                  value: 'autonomous' as const,
+                  label: '🚀 Autonomous',
+                  desc: 'AI can do anything including deletes, without confirmation. Use with caution.',
+                  color: 'border-red-500/50 bg-red-500/5',
+                },
+              ].map((option) => (
+                <button
+                  key={option.value}
+                  onClick={() => patchAiDraft({ aiTrustLevel: option.value })}
+                  className={`p-3 rounded-lg border-2 text-left transition-all ${
+                    (aiDraft.aiTrustLevel || 'supervised') === option.value
+                      ? `${option.color} ring-2 ring-primary/30`
+                      : 'border-border hover:border-muted-foreground/30'
+                  }`}
+                >
+                  <div className="font-medium text-sm mb-1">{option.label}</div>
+                  <div className="text-[10px] text-muted-foreground leading-tight">
+                    {option.desc}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* ── PROACTIVE MONITORING (Phase 8) ──────────────────────────────────── */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm">Proactive Monitoring</CardTitle>
+            <CardDescription>
+              Background checks for overdue tasks, upcoming deadlines, and stale projects.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-sm font-medium">Morning Brief</div>
+                <div className="text-xs text-muted-foreground">
+                  Show a workspace summary on the Dashboard when the app starts.
+                </div>
+              </div>
+              <button
+                onClick={() => patchAiDraft({ morningBriefEnabled: !aiDraft.morningBriefEnabled })}
+                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                  aiDraft.morningBriefEnabled ? 'bg-primary' : 'bg-muted'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                    aiDraft.morningBriefEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+            <div className="flex items-center justify-between mt-3">
+              <div>
+                <div className="text-sm font-medium">AI-Enhanced Brief</div>
+                <div className="text-xs text-muted-foreground">
+                  Add an AI-synthesized paragraph with prioritized insights and recommendations.
+                  Adds ~5-8s to Dashboard load.
+                </div>
+              </div>
+              <button
+                onClick={() =>
+                  patchAiDraft({ morningBriefAiSynthesis: !aiDraft.morningBriefAiSynthesis })
+                }
+                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                  aiDraft.morningBriefAiSynthesis ? 'bg-primary' : 'bg-muted'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                    aiDraft.morningBriefAiSynthesis ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* ── AUTONOMOUS AGENT (Atlas Mode) ────────────────────────────────── */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm">Autonomous Agent</CardTitle>
+            <CardDescription>
+              Atlas Mode: the AI agent observes your projects and takes proactive actions
+              like creating tasks, updating briefs, and surfacing insights — without manual prompting.
+              Disabled by default. Opt-in.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-sm font-medium">Enable Autonomous Agent</div>
+                <div className="text-xs text-muted-foreground">
+                  Allow the agent to observe and act on your projects autonomously. Safe by default —
+                  no deletes, rate-limited, auto-pauses when you're chatting.
+                </div>
+              </div>
+              <button
+                onClick={() => patchAiDraft({ autonomousAgentEnabled: !aiDraft.autonomousAgentEnabled })}
+                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                  aiDraft.autonomousAgentEnabled ? 'bg-primary' : 'bg-muted'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                    aiDraft.autonomousAgentEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-4 mt-4">
+              <NumericField
+                label="Actions per hour"
+                description="Max autonomous actions per hour (1-10). Default: 2"
+                value={aiDraft.autonomousActionsPerHour}
+                min={1}
+                max={10}
+                step={1}
+                onChange={(v) => patchAiDraft({ autonomousActionsPerHour: v })}
+                defaultValue={AI_SETTINGS_DEFAULTS.autonomousActionsPerHour}
+              />
+              <NumericField
+                label="Actions per day"
+                description="Max autonomous actions per day (10-100). Default: 50"
+                value={aiDraft.autonomousActionsPerDay}
+                min={10}
+                max={100}
+                step={5}
+                onChange={(v) => patchAiDraft({ autonomousActionsPerDay: v })}
+                defaultValue={AI_SETTINGS_DEFAULTS.autonomousActionsPerDay}
+              />
+              <NumericField
+                label="Auto-resume delay (min)"
+                description="Minutes of inactivity before agent resumes after auto-pause (1-10). Default: 2"
+                value={aiDraft.autonomousAutoResumeMinutes}
+                min={1}
+                max={10}
+                step={1}
+                onChange={(v) => patchAiDraft({ autonomousAutoResumeMinutes: v })}
+                defaultValue={AI_SETTINGS_DEFAULTS.autonomousAutoResumeMinutes}
+              />
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* ── CONVERSATION MEMORY ────────────────────────────────────────────── */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <MessageSquare className="h-5 w-5 text-primary" />
+              <CardTitle>Conversation Memory</CardTitle>
+            </div>
+            <CardDescription>
+              When a conversation grows long, older messages are compressed into a structured memory
+              note by the foreground model (Qwen3 4B) — covering working context, decisions, and
+              open items.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+              <NumericField
+                label="Compress after (messages)"
+                description="Total messages before compression triggers. Default 8 (4 turns) — keeps context lean for CPU inference."
+                value={aiDraft.compressionThreshold}
+                min={6}
+                max={50}
+                step={2}
+                onChange={(v) => patchAiDraft({ compressionThreshold: v })}
+                defaultValue={AI_SETTINGS_DEFAULTS.compressionThreshold}
+              />
+              <NumericField
+                label="Keep recent (messages)"
+                description="Most recent messages kept verbatim after compression. Default 4 — preserves the last 2 turns for continuity."
+                value={aiDraft.keepRecentMessages}
+                min={2}
+                max={20}
+                step={2}
+                onChange={(v) => patchAiDraft({ keepRecentMessages: v })}
+                defaultValue={AI_SETTINGS_DEFAULTS.keepRecentMessages}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground mt-3 flex items-center gap-1">
+              <ChevronRight className="h-3 w-3" />
+              Summary is injected as a system note and persisted across sessions.
+            </p>
+          </CardContent>
+        </Card>
+
+        {/* ── BACKGROUND AGENTS ──────────────────────────────────────────────── */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Brain className="h-5 w-5 text-primary" />
+              <CardTitle>Background Agents</CardTitle>
+            </div>
+            <CardDescription>
+              Background agents analyse project events when you are idle — risk detection, stalled
+              task alerts, etc. They never run while you are actively chatting.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-5">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium">Enable background agents</p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  When disabled, no background LLM jobs run — zero CPU during idle.
+                </p>
+              </div>
+              <Switch
+                checked={aiDraft.backgroundAgentsEnabled}
+                onCheckedChange={(v) => patchAiDraft({ backgroundAgentsEnabled: v })}
+              />
+            </div>
+
+            {aiDraft.backgroundAgentsEnabled && (
+              <div className="max-w-xs">
+                <NumericField
+                  label="Idle threshold (minutes)"
+                  description="Minutes without a user request before background agents may run."
+                  value={aiDraft.idleThresholdMinutes}
+                  min={1}
+                  max={30}
+                  step={1}
+                  onChange={(v) => patchAiDraft({ idleThresholdMinutes: v })}
+                  defaultValue={AI_SETTINGS_DEFAULTS.idleThresholdMinutes}
+                />
+              </div>
+            )}
+
+            <div className="flex justify-end">
+              <Button variant="ghost" size="sm" className="text-xs" onClick={handleResetAiSettings}>
+                Reset AI settings to defaults
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* ── AI PERFORMANCE ─────────────────────────────────────────────────── */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Zap className="h-5 w-5 text-primary" />
+              <CardTitle>AI Performance</CardTitle>
+            </div>
+            <CardDescription>
+              Last 7 days — all AI requests across cloud and local modes.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {telemetryStats ? (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {[
+                  {
+                    label: 'Requests (7d)',
+                    value: telemetryStats.totalRequests.toLocaleString(),
+                  },
+                  {
+                    label: 'Avg response',
+                    value:
+                      telemetryStats.avgTtfMs != null
+                        ? `${(telemetryStats.avgTtfMs / 1000).toFixed(1)}s`
+                        : '—',
+                  },
+                  {
+                    label: 'Errors',
+                    value: telemetryStats.fallbackCount.toString(),
+                    highlight: telemetryStats.fallbackCount > 0,
+                  },
+                ].map(({ label, value, highlight }) => (
+                  <div
+                    key={label}
+                    className="flex flex-col gap-0.5 p-3 rounded-lg bg-muted/40 border border-border/40"
+                  >
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      {label}
+                    </span>
+                    <span
+                      className={`text-lg font-bold tabular-nums ${highlight ? 'text-amber-500' : ''}`}
+                    >
+                      {value}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground italic">
+                No telemetry data yet — stats appear after the first AI request.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+
+        </TabsContent>
+
+        {/* ── INFRASTRUCTURE TAB ────────────────────────────────────────────── */}
+        <TabsContent value="infra" className="space-y-6">
+
+        {/* ── LLAMA-SERVER STATUS ────────────────────────────────────────────── */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Cpu className="h-5 w-5 text-primary" />
+                <CardTitle>llama-server (Main AI)</CardTitle>
+              </div>
+            </div>
+            <CardDescription>
+              Primary inference engine — handles all local text AI (chat, tools, analysis).
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="flex items-center justify-between p-3 rounded-lg bg-muted/40 border">
+              <div className="flex items-center gap-2">
+                <div className={`w-2 h-2 rounded-full shrink-0 ${
+                  llamaStatus === null
+                    ? 'bg-amber-500 animate-pulse'
+                    : llamaStatus.healthy
+                      ? 'bg-emerald-500'
+                      : 'bg-red-500'
+                }`} />
+                <div>
+                  <p className="text-sm font-medium">llama-server process</p>
+                  <p className="text-xs text-muted-foreground">
+                    http://127.0.0.1:{llamaStatus?.port ?? 8080}
+                  </p>
+                </div>
+              </div>
+              <Badge variant={llamaStatus?.healthy ? 'default' : llamaStatus === null ? 'secondary' : 'destructive'}>
+                {llamaStatus === null ? 'Checking…' : llamaStatus.healthy ? 'Online' : 'Offline'}
+              </Badge>
+            </div>
+
+            {llamaStatus && (
+              <div className="grid gap-2">
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  Loaded model
+                </p>
+                <div className="flex items-start gap-2 p-2.5 rounded-md bg-muted/40 border border-border/40">
+                  <Brain className="h-3.5 w-3.5 text-muted-foreground mt-0.5 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium font-mono truncate">{llamaStatus.modelName}</p>
+                    <p className="text-[10px] text-muted-foreground mt-0.5 break-all leading-snug">
+                      {llamaStatus.modelPath}
+                    </p>
+                  </div>
+                </div>
+                {!llamaStatus.healthy && (
+                  <div className="p-2 rounded bg-red-500/10 border border-red-500/20">
+                    <p className="text-xs text-red-400">
+                      llama-server is not responding on port {llamaStatus.port}. The app starts it
+                      automatically on launch — check that the model file exists at the path above.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* ── OLLAMA STATUS ──────────────────────────────────────────────────── */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Server className="h-5 w-5 text-primary" />
+                <CardTitle>Ollama Status</CardTitle>
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => refreshInfrastructure()}
+                  disabled={isRefreshing}
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 mr-1.5 ${isRefreshing ? 'animate-spin' : ''}`}
+                  />
+                  Refresh
+                </Button>
+                <Button variant="ghost" size="sm" onClick={handleShowLogs}>
+                  <FileText className="h-3.5 w-3.5 mr-1.5" />
+                  Logs
+                </Button>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex items-center justify-between p-3 rounded-lg bg-muted/40 border">
+              <div className="flex items-center gap-2">
+                <Cpu className="h-4 w-4 text-muted-foreground" />
+                <div>
+                  <p className="text-sm font-medium">Local Ollama server</p>
+                  <p className="text-xs text-muted-foreground">http://localhost:11434</p>
+                </div>
+              </div>
+              <Badge variant={ollamaStatus?.healthy ? 'default' : 'destructive'}>
+                {ollamaStatus?.healthy ? 'Online' : 'Offline'}
+              </Badge>
+            </div>
+
+            {/* Debug info - show last error */}
+            {ollamaStatus === null && (
+              <div className="mt-2 p-2 rounded bg-red-500/10 border border-red-500/20">
+                <p className="text-xs text-red-400 font-mono">
+                  ❌ Cannot connect to Ollama at http://127.0.0.1:11434
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Make sure Ollama is running and accessible.
+                </p>
+              </div>
+            )}
+
+            <div>
+              <p className="text-xs font-medium text-muted-foreground mb-2 uppercase tracking-wider">
+                Installed models
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {installedModels.length > 0 ? (
+                  installedModels.map((m) => (
+                    <Badge key={m} variant="outline" className="text-[11px] font-mono px-2 py-0.5">
+                      {m}
+                    </Badge>
+                  ))
+                ) : (
+                  <p className="text-xs text-muted-foreground italic">
+                    No models found — make sure Ollama is running.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {systemValidation &&
+              (systemValidation.warnings.length > 0 ||
+                systemValidation.recommendations.length > 0) && (
+                <div className="p-3 rounded-lg bg-yellow-500/10 border border-yellow-500/20">
+                  <div className="flex items-center gap-2 text-yellow-600 mb-2">
+                    <AlertCircle className="h-4 w-4" />
+                    <span className="text-xs font-bold uppercase tracking-wider">
+                      System Recommendations
+                    </span>
+                  </div>
+                  <ul className="text-xs space-y-1 list-disc ml-4 text-muted-foreground">
+                    {systemValidation.warnings.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                    {systemValidation.recommendations.map((r, i) => (
+                      <li key={`r-${i}`} className="italic text-primary/70">
+                        {r}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+          </CardContent>
+        </Card>
+
+        </TabsContent>
+
+        {/* ── DATA TAB ──────────────────────────────────────────────────────── */}
+        <TabsContent value="data" className="space-y-6">
+        {/* ── DATA MANAGEMENT ────────────────────────────────────────────────── */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Data Management</CardTitle>
+            <CardDescription>Export a full backup of your data</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
+              <div>
+                <p className="text-sm font-medium">Export all data</p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Download projects, tasks, notes, and settings as a JSON backup.
+                </p>
+              </div>
+              <Button variant="outline" size="sm" onClick={handleExportData}>
+                <Download className="h-4 w-4 mr-2" />
+                Export
+              </Button>
+            </div>
+            <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
+              <div>
+                <p className="text-sm font-medium">Restore from backup</p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Import a JSON backup file. Existing records are preserved — only new IDs are added.
+                </p>
+              </div>
+              <Button variant="outline" size="sm" onClick={handleImportData}>
+                <Upload className="h-4 w-4 mr-2" />
+                Import
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+        </TabsContent>
+
+        {/* ── INTEGRATIONS TAB ──────────────────────────────────────────────── */}
+        <TabsContent value="integrations" className="space-y-6">
+        {/* ── INTEGRATIONS ───────────────────────────────────────────────────── */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Link2 className="h-5 w-5 text-primary" />
+              <CardTitle>Integrations</CardTitle>
+            </div>
+            <CardDescription>
+              ZeroClaw webhook gateway, Telegram bot, and allowlist configuration.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-5">
+            {/* API Server status — real health check */}
+            <div className="flex items-center gap-3 p-3 rounded-lg bg-muted/40 border border-border/40">
+              <div
+                className={`flex items-center justify-center w-7 h-7 rounded-full shrink-0 ${
+                  apiServerOnline === null
+                    ? 'bg-amber-500/15'
+                    : apiServerOnline
+                      ? 'bg-emerald-500/15'
+                      : 'bg-red-500/15'
+                }`}
+              >
+                <div
+                  className={`w-2 h-2 rounded-full ${
+                    apiServerOnline === null
+                      ? 'bg-amber-500 animate-pulse'
+                      : apiServerOnline
+                        ? 'bg-emerald-500'
+                        : 'bg-red-500'
+                  }`}
+                />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-medium flex items-center gap-1.5">
+                  OpenAI-Compatible API
+                  <span
+                    className={`text-[10px] font-normal ${
+                      apiServerOnline === null
+                        ? 'text-amber-500'
+                        : apiServerOnline
+                          ? 'text-emerald-500'
+                          : 'text-red-500'
+                    }`}
+                  >
+                    {apiServerOnline === null
+                      ? '— checking…'
+                      : apiServerOnline
+                        ? '— Online'
+                        : '— Offline (port 9001 unavailable)'}
+                  </span>
+                </p>
+                <p className="text-[11px] text-muted-foreground truncate">
+                  <code className="bg-muted px-0.5 rounded">
+                    http://127.0.0.1:9001/v1/chat/completions
+                  </code>{' '}
+                  — ZeroClaw connects here
+                </p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  ZeroClaw config:{' '}
+                  <code className="bg-muted px-0.5 rounded">~\.zeroclaw\config.toml</code>
+                  {' → '}
+                  <code className="bg-muted px-0.5 rounded">
+                    base_url = "http://127.0.0.1:9001/v1"
+                  </code>
+                </p>
+              </div>
+            </div>
+
+            {/* Telegram Bot section */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium flex items-center gap-1.5">
+                    <SendHorizonal className="h-3.5 w-3.5 text-primary" />
+                    Telegram Bot
+                  </p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Create tasks, notes and events by messaging your bot on Telegram.
+                  </p>
+                </div>
+                {/* Status badge */}
+                <Badge
+                  variant={telegramBotStatus.running ? 'default' : 'secondary'}
+                  className="shrink-0 gap-1"
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${telegramBotStatus.running ? 'bg-emerald-400' : 'bg-muted-foreground/50'}`}
+                  />
+                  {telegramBotStatus.running ? telegramBotStatus.username || 'Online' : 'Offline'}
+                </Badge>
+              </div>
+
+              {telegramBotStatus.running ? (
+                <div className="flex items-center justify-between p-3 rounded-lg bg-emerald-500/8 border border-emerald-500/20">
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400">
+                    Bot is running as <strong>{telegramBotStatus.username}</strong>. Messages are
+                    being processed.
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={handleTelegramDisconnect}
+                    className="h-7 text-xs ml-4 shrink-0 text-destructive border-destructive/30 hover:bg-destructive/10"
+                  >
+                    Disconnect
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <Label htmlFor="telegram-token" className="text-xs">
+                    Bot Token
+                  </Label>
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <Input
+                        id="telegram-token"
+                        type={telegramTokenVisible ? 'text' : 'password'}
+                        className="h-8 text-xs font-mono pr-8"
+                        placeholder="1234567890:ABCdefGHIjklMNOpqrsTUVwxyz"
+                        value={telegramToken}
+                        onChange={(e) => setTelegramToken(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                        onClick={() => setTelegramTokenVisible((v) => !v)}
+                      >
+                        {telegramTokenVisible ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs shrink-0"
+                      disabled={telegramTesting || !telegramToken.trim()}
+                      onClick={handleTelegramTest}
+                    >
+                      {telegramTesting ? <RefreshCw className="h-3 w-3 animate-spin" /> : 'Test'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      className="h-8 text-xs shrink-0"
+                      disabled={telegramConnecting || !telegramToken.trim()}
+                      onClick={handleTelegramConnect}
+                    >
+                      {telegramConnecting ? (
+                        <RefreshCw className="h-3 w-3 mr-1 animate-spin" />
+                      ) : null}
+                      Connect
+                    </Button>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-snug">
+                    Create a bot via <strong>@BotFather</strong> on Telegram, copy the token, and
+                    click Connect. The bot starts automatically on next launch.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Allowlist */}
+            <div className="space-y-2 border-t pt-4">
+              <Label htmlFor="telegram-allowlist" className="text-xs font-medium">
+                Allowlist
+              </Label>
+              <Textarea
+                id="telegram-allowlist"
+                className="text-xs font-mono min-h-[72px] resize-none"
+                placeholder={'@username\n@another_user\n123456789'}
+                value={telegramAllowlist}
+                onChange={(e) => setTelegramAllowlist(e.target.value)}
+              />
+              <p className="text-[11px] text-muted-foreground leading-snug">
+                One Telegram @username or numeric chat ID per line. Leave empty to allow all senders
+                — recommended only for private bots.
+              </p>
+              <div className="flex justify-end">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleSaveAllowlist}
+                  disabled={savingAllowlist}
+                  className="h-7 text-xs gap-1.5"
+                >
+                  <Save className="h-3 w-3" />
+                  {savingAllowlist ? 'Saving…' : 'Save Allowlist'}
+                </Button>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+        </TabsContent>
+
+        {/* ── PERFORMANCE TAB ──────────────────────────────────────────────────── */}
+        <TabsContent value="performance">
+          <PerformanceMonitor />
+        </TabsContent>
+      </Tabs>
+
+      {/* ── LOG VIEWER DIALOG ───────────────────────────────────────────────── */}
+      <Dialog open={showLogs} onOpenChange={setShowLogs}>
+        <DialogContent className="max-w-4xl max-h-[90vh] flex flex-col gap-0 p-0">
+          <DialogHeader className="px-5 py-4 border-b shrink-0">
+            <div className="flex items-center justify-between">
+              <DialogTitle className="text-base">Application Logs</DialogTitle>
+              <div className="flex items-center gap-2">
+                {/* Level filter */}
+                <select
+                  className="h-7 rounded border border-border bg-background text-[11px] px-2 font-mono"
+                  value={logLevelFilter}
+                  onChange={(e) => setLogLevelFilter(e.target.value as LogLevel | 'all')}
+                >
+                  <option value="all">All levels</option>
+                  <option value="error">Errors only</option>
+                  <option value="warn">Warn+</option>
+                  <option value="info">Info+</option>
+                  <option value="debug">Debug</option>
+                </select>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 text-xs gap-1.5"
+                  onClick={clearInAppLogs}
+                >
+                  Clear
+                </Button>
+              </div>
+            </div>
+          </DialogHeader>
+
+          {/* ── In-app log store (AI / catch-up / metrics) ── */}
+          <div className="flex-1 overflow-y-auto">
+            <div className="px-3 py-2 border-b bg-muted/30">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                AI + App Logs ({filteredInAppLogs.length} entries)
+              </p>
+            </div>
+
+            {filteredInAppLogs.length === 0 ? (
+              <p className="text-xs text-muted-foreground text-center py-8">
+                No log entries yet. Activity will appear here.
+              </p>
+            ) : (
+              <div className="font-mono text-[11px] divide-y divide-border/30">
+                {[...filteredInAppLogs].reverse().map((entry) => {
+                  const levelColor =
+                    entry.level === 'error'
+                      ? 'text-red-500'
+                      : entry.level === 'warn'
+                        ? 'text-amber-500'
+                        : entry.level === 'info'
+                          ? 'text-sky-400'
+                          : 'text-muted-foreground';
+                  const time = new Date(entry.ts).toLocaleTimeString('en-GB', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  });
+                  return (
+                    <div
+                      key={entry.id}
+                      className="flex gap-2 px-3 py-1.5 hover:bg-muted/40 transition-colors"
+                    >
+                      <span className="shrink-0 text-muted-foreground/50 tabular-nums w-[52px]">
+                        {time}
+                      </span>
+                      <span className={`shrink-0 w-[36px] font-bold uppercase ${levelColor}`}>
+                        {entry.level.slice(0, 4)}
+                      </span>
+                      <span className="text-muted-foreground/70 shrink-0 truncate max-w-[120px]">
+                        {entry.tag}
+                      </span>
+                      <span className="flex-1 text-foreground/90 break-all">{entry.message}</span>
+                      {entry.data !== undefined && (
+                        <span className="shrink-0 text-muted-foreground/40 text-[10px] truncate max-w-[200px]">
+                          {JSON.stringify(entry.data)}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* ── System / Rust logs (file-based, async load) ── */}
+            <div className="px-3 py-2 border-t border-b bg-muted/30 mt-2">
+              <div className="flex items-center justify-between">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  System Logs (Rust backend)
+                </p>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 text-[10px] gap-1"
+                  onClick={loadLogs}
+                  disabled={loadingLogs}
+                >
+                  <RefreshCw className={`h-2.5 w-2.5 ${loadingLogs ? 'animate-spin' : ''}`} />
+                  Load
+                </Button>
+              </div>
+            </div>
+            <pre className="text-[10px] font-mono text-muted-foreground px-3 py-2 whitespace-pre-wrap break-all max-h-[200px] overflow-y-auto">
+              {loadingLogs ? 'Loading...' : logContent || 'Click Load to fetch system logs.'}
+            </pre>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+// ── Reusable numeric input field ───────────────────────────────────────────────
+interface NumericFieldProps {
+  label: string;
+  description: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (v: number) => void;
+  defaultValue: number;
+}
+
+function NumericField({
+  label,
+  description,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+  defaultValue,
+}: NumericFieldProps) {
+  const isDefault = value === defaultValue;
+  return (
+    <div className="grid gap-1">
+      <div className="flex items-center justify-between">
+        <Label className="text-xs font-medium">{label}</Label>
+        {!isDefault && (
+          <button
+            className="text-[10px] text-muted-foreground hover:text-foreground transition-colors underline underline-offset-2"
+            onClick={() => onChange(defaultValue)}
+          >
+            reset
+          </button>
+        )}
+      </div>
+      <Input
+        type="number"
+        className="h-8 text-xs font-mono"
+        value={value}
+        min={min}
+        max={max}
+        step={step}
+        onChange={(e) => {
+          const n = parseInt(e.target.value, 10);
+          if (!isNaN(n) && n >= min && n <= max) onChange(n);
+        }}
+      />
+      <p className="text-[11px] text-muted-foreground leading-snug">{description}</p>
+    </div>
+  );
+}

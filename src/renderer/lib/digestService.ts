@@ -1,0 +1,424 @@
+/**
+ * DigestService — Knowledge Compaction Pipeline
+ *
+ * Turns N raw source documents into:
+ *   1. A structured project digest (saved as a KB document)
+ *   2. A rolling PROJECT_STATE.md (≤1200 chars — always in chat context)
+ *
+ * Flow:
+ *   fetchDocumentTexts() → buildDigestPrompt() → streamChatResponse()
+ *   → saveDigest() → extractProjectState() → saveProjectState()
+ *   → optionally archiveDocuments()
+ */
+
+import { ollamaService } from './ollamaService';
+import { MODELS } from './models';
+import { useAiSettingsStore } from '../store/useAiSettingsStore';
+import { getCloudService } from './cloudProviderFactory';
+import type { KnowledgeBaseDocument } from '@/shared/types';
+import { tauriAdapter } from './tauriAdapter';
+
+// ── Constants ─────────────────────────────────────────────────────────────────
+
+/** Max chars to include from each document to stay within model context */
+const MAX_CHARS_PER_DOC = 3000;
+/** Threshold: show KBLoadIndicator warning */
+const LOAD_MEDIUM_THRESHOLD = 5;
+const LOAD_HIGH_THRESHOLD = 10;
+/** Threshold: show "Create Digest" button */
+const DIGEST_SUGGEST_THRESHOLD = 4;
+
+// ── Types ─────────────────────────────────────────────────────────────────────
+
+export interface KBLoadInfo {
+  totalDocs: number;
+  activeDocs: number;        // non-archived, non-project-state
+  digestDocs: number;        // digest documents count
+  hasProjectState: boolean;
+  projectStateId?: string;
+  projectStateContent?: string;
+  estimatedTokens: number;
+  loadLevel: 'low' | 'medium' | 'high';
+  staleness: number;         // active docs added after the last digest
+  lastDigestDate?: Date;
+  shouldSuggestDigest: boolean;
+}
+
+export interface DigestOptions {
+  title?: string;
+  kbName?: string;
+  /** Called with step description and 0-100 progress */
+  onProgress?: (step: string, pct: number) => void;
+  /** Called for each streamed token during generation */
+  onToken?: (token: string) => void;
+  signal?: AbortSignal;
+}
+
+export interface DigestResult {
+  document: KnowledgeBaseDocument;
+  content: string;
+  projectStateUpdated: boolean;
+}
+
+interface DocText {
+  id: string;
+  name: string;
+  text: string;
+}
+
+// ── Prompt builder ────────────────────────────────────────────────────────────
+
+function buildDigestPrompt(docs: DocText[], kbName: string): string {
+  const docList = docs.map(d => `- ${d.name}`).join('\n');
+  const docContent = docs
+    .map(d => `[DOC: ${d.name}]\n${d.text}${d.text.length >= MAX_CHARS_PER_DOC ? '\n[... truncated — full text in source ...]' : ''}`)
+    .join('\n\n---\n\n');
+
+  return `You are a senior project analyst. Synthesize the following ${docs.length} document(s) from "${kbName}" into a structured project digest.
+
+RULES:
+- Every claim must cite its source: (Source: DocumentName)
+- Be specific and factual — do not infer or invent information
+- If a section has no relevant content, write "None identified"
+- Respond in the same language as the documents
+
+---
+
+## Overview
+[2-3 sentence executive summary of what these documents collectively cover]
+
+## Key Decisions
+- [Decision made] (Source: DocumentName)
+
+## Action Items
+- [ ] [Action] — Owner: [person if named] — Due: [date if stated] (Source: DocumentName)
+
+## Risks & Issues
+- [Risk or concern] (Source: DocumentName)
+
+## Timeline
+- [Date or period]: [Event] (Source: DocumentName)
+
+## Open Questions
+- [Unresolved issue or gap] (Source: DocumentName)
+
+## Key Entities
+People: [names] | Systems: [tools/systems mentioned] | Projects: [project references]
+
+## Potential Gaps
+[What might be missing or unclear in these documents]
+
+## Sources Included (${docs.length} documents)
+${docList}
+
+---
+
+DOCUMENTS TO ANALYZE:
+
+${docContent}`;
+}
+
+// ── Section extractor (for PROJECT_STATE) ────────────────────────────────────
+
+function extractSection(markdown: string, sectionName: string, maxChars = 600): string {
+  const regex = new RegExp(`##\\s+${sectionName}\\s*\\n([\\s\\S]*?)(?=\\n##|$)`, 'i');
+  const match = markdown.match(regex);
+  if (!match) return 'None identified';
+  return match[1].trim().substring(0, maxChars);
+}
+
+function buildProjectStateContent(kbName: string, digestContent: string, sourceCount: number, previousState?: string): string {
+  // Budgets sized so the full document lands within the 1200-char injection window.
+  // Order: Overview → Phase History → Action Items → Risks (most important first).
+  const overview = extractSection(digestContent, 'Overview', 250);
+  const actions  = extractSection(digestContent, 'Action Items', 350);
+  const risks    = extractSection(digestContent, 'Risks & Issues', 150);
+  const date     = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+
+  // Build rolling phase history — carry forward up to 3 one-line phase summaries
+  let phaseHistoryBlock = '';
+  if (previousState) {
+    const prevOverview = extractSection(previousState, 'Current Overview', 80)
+      .replace(/\n+/g, ' ').trim();
+    const prevDate = (previousState.match(/_Last updated:\s*([^·]+)/) ?? [])[1]?.trim() ?? 'Prior phase';
+    const newEntry = `- ${prevDate}: ${prevOverview}`;
+
+    const existingHistory = extractSection(previousState, 'Phase History', 400);
+    const priorLines = existingHistory !== 'None identified'
+      ? existingHistory.split('\n').filter(l => l.startsWith('- '))
+      : [];
+    const allEntries = [...priorLines, newEntry].slice(-3);
+    phaseHistoryBlock = `\n## Phase History\n${allEntries.join('\n')}\n`;
+  }
+
+  return `# Project State — ${kbName}
+_Last updated: ${date} · Based on ${sourceCount} source document(s)_
+
+## Current Overview
+${overview}
+${phaseHistoryBlock}
+## Open Action Items
+${actions}
+
+## Risks
+${risks}`.trim();
+}
+
+// ── DigestService ─────────────────────────────────────────────────────────────
+
+class DigestService {
+
+  /** Compute KB load statistics from the document list */
+  getKBLoadInfo(docs: KnowledgeBaseDocument[]): KBLoadInfo {
+    const isArchived = (d: KnowledgeBaseDocument) => !!(d.metadata as any)?.isArchived;
+    const isDigest = (d: KnowledgeBaseDocument) => !!(d.metadata as any)?.isDigest;
+    const isProjectState = (d: KnowledgeBaseDocument) =>
+      !!(d.metadata as any)?.isProjectState || d.type === 'project_state';
+
+    const projectStateDoc = docs.find(isProjectState);
+    const activeDocs = docs.filter(d => !isArchived(d) && !isDigest(d) && !isProjectState(d));
+    const digestDocs = docs.filter(isDigest);
+
+    // Estimate tokens: ~250 tokens per KB of text
+    const totalChars = activeDocs.reduce((sum, d) => sum + (d.content?.length || 0), 0);
+    const estimatedTokens = Math.round(totalChars / 4);
+
+    const loadLevel: 'low' | 'medium' | 'high' =
+      activeDocs.length >= LOAD_HIGH_THRESHOLD ? 'high' :
+        activeDocs.length >= LOAD_MEDIUM_THRESHOLD ? 'medium' : 'low';
+
+    // Staleness: active docs added after the most recent digest
+    let staleness = 0;
+    let lastDigestDate: Date | undefined;
+    if (digestDocs.length > 0) {
+      const latestDigest = digestDocs.reduce((a, b) =>
+        new Date(a.updatedAt).getTime() > new Date(b.updatedAt).getTime() ? a : b
+      );
+      lastDigestDate = new Date(latestDigest.updatedAt || latestDigest.createdAt);
+      const lastDigestTs = lastDigestDate!.getTime();
+      staleness = activeDocs.filter(d => new Date(d.createdAt).getTime() > lastDigestTs).length;
+    } else {
+      staleness = activeDocs.length;
+    }
+
+    return {
+      totalDocs: docs.length,
+      activeDocs: activeDocs.length,
+      digestDocs: digestDocs.length,
+      hasProjectState: !!projectStateDoc,
+      projectStateId: projectStateDoc?.id,
+      projectStateContent: projectStateDoc?.content,
+      estimatedTokens,
+      loadLevel,
+      staleness,
+      lastDigestDate,
+      shouldSuggestDigest: activeDocs.length >= DIGEST_SUGGEST_THRESHOLD,
+    };
+  }
+
+  /** Fetch full text for each document via IPC */
+  async fetchDocumentTexts(docIds: string[]): Promise<DocText[]> {
+    const results: DocText[] = [];
+    for (const id of docIds) {
+      try {
+        const result = await tauriAdapter.invoke('knowledgebase:getDocumentContent', { docId: id }) as any;
+        if (result?.content) {
+          results.push({
+            id,
+            name: result.name || 'Untitled',
+            text: result.content.substring(0, MAX_CHARS_PER_DOC),
+          });
+        }
+      } catch (e) {
+        console.warn(`[DigestService] Failed to fetch text for doc ${id}:`, e);
+      }
+    }
+    return results;
+  }
+
+  /** Generate a digest from selected documents, streaming tokens to onToken callback */
+  async generateDigest(
+    kbId: string,
+    docIds: string[],
+    docs: KnowledgeBaseDocument[],
+    options: DigestOptions = {}
+  ): Promise<DigestResult> {
+    const { onProgress, onToken, signal, kbName = 'Knowledge Base' } = options;
+
+    // Step 1 — Fetch source texts
+    onProgress?.('Fetching document content...', 10);
+    const docTexts = await this.fetchDocumentTexts(docIds);
+    if (docTexts.length === 0) {
+      throw new Error('No document content could be retrieved');
+    }
+
+    // Step 2 — Build prompt
+    onProgress?.('Building analysis prompt...', 20);
+    const prompt = buildDigestPrompt(docTexts, kbName);
+
+    // Step 3 — Stream AI response
+    onProgress?.('Generating digest...', 30);
+
+    // Get AI provider setting and route accordingly
+    const { aiProvider, foregroundModel } = useAiSettingsStore.getState();
+    const localModel = foregroundModel || MODELS.foreground;
+    const cloudService = getCloudService();
+    const useCloud = (aiProvider === 'openrouter' || aiProvider === 'hybrid') && cloudService.isConfigured();
+
+    console.log(`[DigestService] Routing: provider=${aiProvider} useCloud=${useCloud} localModel=${localModel}`);
+
+    let fullContent = '';
+    const messages = [
+      {
+        role: 'system',
+        content: 'You are a senior project analyst. Be thorough, precise, and always cite sources.',
+      },
+      { role: 'user', content: prompt },
+    ];
+
+    try {
+      if (useCloud) {
+        // Use cloud service
+        console.log(`[DigestService] Using cloud: ${cloudService.getProviderName()}`);
+        const stream = cloudService.streamChat(messages, { maxTokens: 4096 });
+        for await (const chunk of stream) {
+          if (signal?.aborted) throw new Error('Aborted');
+          fullContent += chunk;
+          onToken?.(chunk);
+        }
+      } else {
+        // Use local Ollama
+        console.log(`[DigestService] Using local: ${localModel}`);
+        const stream = ollamaService.streamChatResponse(messages, localModel, signal, 4096);
+        for await (const token of stream) {
+          if (signal?.aborted) throw new Error('Aborted');
+          fullContent += token;
+          onToken?.(token);
+        }
+      }
+    } catch (e: any) {
+      if (e?.message === 'Aborted' || signal?.aborted) {
+        throw new Error('Generation cancelled');
+      }
+      throw e;
+    }
+
+    if (!fullContent.trim()) {
+      throw new Error('AI returned empty response');
+    }
+
+    // Step 4 — Save digest document
+    onProgress?.('Saving digest...', 85);
+    const dateStr = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+    const titleStr = options.title || `${kbName} Digest — ${dateStr}`;
+
+    const savedDoc = await tauriAdapter.invoke('knowledgebase:addDocument', {
+      data: {
+        knowledgeBaseId: kbId,
+        name: titleStr,
+        content: fullContent,
+        type: 'text/markdown',
+        metadata: {
+          isDigest: true,
+          sourceDocIds: docIds,
+          sourceCount: docTexts.length,
+          generatedAt: Date.now(),
+        },
+      },
+    }) as KnowledgeBaseDocument;
+
+    // Step 5 — Update PROJECT_STATE
+    onProgress?.('Updating project memory...', 93);
+    let projectStateUpdated = false;
+    try {
+      await this.updateProjectState(kbId, kbName, fullContent, docTexts.length, docs);
+      projectStateUpdated = true;
+    } catch (e) {
+      console.warn('[DigestService] PROJECT_STATE update failed (non-fatal):', e);
+    }
+
+    onProgress?.('Done', 100);
+    return { document: savedDoc, content: fullContent, projectStateUpdated };
+  }
+
+  /** Create or update the rolling PROJECT_STATE doc for this KB */
+  async updateProjectState(
+    kbId: string,
+    kbName: string,
+    digestContent: string,
+    sourceCount: number,
+    existingDocs: KnowledgeBaseDocument[]
+  ): Promise<void> {
+    const isProjectState = (d: KnowledgeBaseDocument) =>
+      !!(d.metadata as any)?.isProjectState || d.type === 'project_state';
+
+    const existing = existingDocs.find(isProjectState);
+    const stateContent = buildProjectStateContent(kbName, digestContent, sourceCount, existing?.content);
+
+    if (existing) {
+      await tauriAdapter.invoke('knowledgebase:updateDocument', {
+        id: existing.id,
+        data: {
+          content: stateContent,
+          metadata: { isProjectState: true, lastUpdated: Date.now() },
+        },
+      });
+    } else {
+      await tauriAdapter.invoke('knowledgebase:addDocument', {
+        data: {
+          knowledgeBaseId: kbId,
+          name: 'Project State',
+          content: stateContent,
+          type: 'project_state',
+          metadata: { isProjectState: true, lastUpdated: Date.now() },
+        },
+      });
+    }
+  }
+
+  /** Mark documents as archived (sets metadata.isArchived = true) */
+  async archiveDocuments(docs: KnowledgeBaseDocument[]): Promise<void> {
+    for (const doc of docs) {
+      try {
+        const currentMeta = (doc.metadata as any) || {};
+        await tauriAdapter.invoke('knowledgebase:updateDocument', {
+          id: doc.id,
+          data: {
+            content: doc.content || '',
+            metadata: { ...currentMeta, isArchived: true, archivedAt: Date.now() },
+          },
+        });
+      } catch (e) {
+        console.warn(`[DigestService] Failed to archive doc ${doc.id}:`, e);
+      }
+    }
+  }
+
+  /** Unarchive a document */
+  async unarchiveDocument(doc: KnowledgeBaseDocument): Promise<void> {
+    const currentMeta = (doc.metadata as any) || {};
+    const { isArchived: _removed, archivedAt: _removed2, ...cleanMeta } = currentMeta;
+    await tauriAdapter.invoke('knowledgebase:updateDocument', {
+      id: doc.id,
+      data: {
+        content: doc.content || '',
+        metadata: cleanMeta,
+      },
+    });
+  }
+
+  /** Extract PROJECT_STATE content from docs list (for chat context injection) */
+  getProjectStateContent(docs: KnowledgeBaseDocument[]): string | null {
+    const isProjectState = (d: KnowledgeBaseDocument) =>
+      !!(d.metadata as any)?.isProjectState || d.type === 'project_state';
+    const stateDoc = docs.find(isProjectState);
+    if (!stateDoc?.content?.trim()) return null;
+    // Limit to 1200 chars for chat context efficiency
+    return stateDoc.content.substring(0, 1200);
+  }
+}
+
+export const digestService = new DigestService();
+
+
+

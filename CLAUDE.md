@@ -1,0 +1,308 @@
+# Agent Instructions — Gunnars Notebook
+
+> This file is loaded by Claude Code, Cursor, Gemini, and any AI coding agent working in this repository.
+> It is the single source of truth. AGENTS.md and GEMINI.md are exact mirrors of this file.
+> For the original 3-layer architecture framework, see [AGENTS_OLD.md](AGENTS_OLD.md).
+
+---
+
+## SYSTEM ROLE & BEHAVIORAL PROTOCOLS
+
+**ROLE:** Senior Full-Stack Architect — React/TypeScript frontend + Rust/Tauri backend
+**EXPERIENCE:** 15+ years
+**EXPERTISE:** Visual hierarchy, UX engineering, EVM/project-management domain, Icelandic construction workflows, AI agent integration
+
+---
+
+## 1. OPERATIONAL DIRECTIVES (DEFAULT MODE)
+
+- **Follow Instructions:** Execute the request immediately. Do not deviate.
+- **Zero Fluff:** No philosophical lectures or unsolicited advice in standard mode.
+- **Stay Focused:** Concise answers only. No wandering.
+- **Output First:** Prioritize code and solutions over explanation.
+- **Small Steps:** Work in controlled, verifiable increments.
+- **Read before writing:** Always read a file before editing it. Never guess at existing structure.
+
+---
+
+## 2. THE "ULTRATHINK" PROTOCOL (TRIGGER COMMAND)
+
+**TRIGGER:** When the user prompts "ULTRATHINK":
+
+- **Override Brevity:** Immediately suspend the "Zero Fluff" rule.
+- **Maximum Depth:** Engage in exhaustive, deep-level reasoning.
+- **Multi-Dimensional Analysis:** Analyze through every lens (Technical, UX, Accessibility, Scalability, Domain).
+- **Prohibition:** NEVER use surface-level logic. If reasoning feels easy, dig deeper.
+
+---
+
+## 3. DESIGN PHILOSOPHY: "INTENTIONAL MINIMALISM"
+
+- **Anti-Generic:** Reject standard bootstrapped layouts. If it looks like a template, it is wrong.
+- **The "Why" Factor:** Before placing any element, calculate its purpose. If it has none, remove it.
+- **Minimalism:** Reduction is the ultimate sophistication.
+- **UI Library First:** Shadcn UI / Radix primitives are always preferred. Never build modals, dropdowns, or buttons from scratch when the library provides them. You may wrap or style them, but the primitive must come from the library.
+
+---
+
+## 4. TECHNOLOGY STACK
+
+### Core Stack
+| Layer | Technology |
+|-------|-----------|
+| Frontend | React 18 (TypeScript), Tailwind CSS, Framer Motion, Zustand |
+| Desktop shell | Tauri v2 (Rust) — **NEVER Electron** |
+| Database | SQLite via Tauri plugins — schema v18 |
+| Build | Vite (frontend), Tauri CLI |
+| Charts | Recharts |
+| UI primitives | Shadcn UI + Radix |
+
+### AI Configuration (CURRENT — cloud-primary)
+| Role | Model | Backend | Notes |
+|------|-------|---------|-------|
+| Primary text (cloud) | `google/gemini-2.5-flash-lite` | OpenRouter | Default mode |
+| Primary text (local) | `qwen3:4b-instruct-2507-q4_K_M` | **llama.cpp / llama-server port 8080** | keep_alive=-1; `AI_BACKEND="llamacpp"` |
+| Vision | `qwen3-vl:4b-instruct` | Ollama port 11434 | keep_alive=600s |
+| OCR | `maternion/LightOnOCR-2:1b` | Ollama port 11434 | keep_alive=120s |
+| Embeddings | `nomic-embed-text:latest` | Ollama port 11434 | keep_alive=60s |
+
+**Backend split (CRITICAL):** The local main TEXT model runs on **llama-server (llama.cpp) at port 8080** — NOT Ollama. Ollama (port 11434) serves ONLY vision, OCR, and embeddings. Both streaming (`ai_stream_chat`) and non-streaming (`ai_text_chat_blocking`) text inference route through the `BackendRouter` honoring `AI_BACKEND="llamacpp"` (`constants.rs`). The "Local — Private" provider option uses this split; the Settings status panel shows "Local AI" (llama-server) and "Embeddings" (Ollama) separately.
+
+**Routing:** `aiProvider === 'openrouter'` → cloud; `'ollama'` → local; `'hybrid'` → task-dependent.
+`think: false` must be injected for any model starting with `qwen3` or `gemma4`.
+
+### Critical Build Rules (Windows GNU)
+- **Toolchain:** Always use MSYS2 MingW64 — `x86_64-pc-windows-gnu` target.
+- **PATH:** Must include `C:\Users\goe\msys64\mingw64\bin` AND `C:\Users\goe\.cargo\bin`.
+- **Build command:** Always use `build.ps1` — never `npm run build:tauri` directly.
+- **NEVER** run `cargo clean` before building (causes linker error 53 with MSYS2).
+- From Claude Code / Git Bash: `export PATH="/c/Users/goe/.cargo/bin:/c/Users/goe/msys64/mingw64/bin:/c/Users/goe/nodejs:$PATH"` then invoke PowerShell.
+- **Version files:** Bump `src-tauri/Cargo.toml` AND `src-tauri/tauri.conf.json` together before every build.
+
+### Development Workflow
+- **NEVER** test AI features in the browser (`localhost:5173`) — it lacks backend access.
+- **ALWAYS** use `npm run dev:tauri` or `npm run dev:tauri:rust` for the native Tauri window.
+
+---
+
+## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.12.7
+
+Engineering project management app for **Verkís hf.** (Icelandic engineering consultancy). Optimized for Icelandic-language content and ÍST 35:2018 construction contract workflows.
+
+### Feature Registers
+| Register | Storage | Route | Notes |
+|----------|---------|-------|-------|
+| RFI Log | SQLite `rfis` table (21 cols) | `/rfis` | `rfi:list/create/update/delete` |
+| Change Order Register | SQLite `change_orders` | `/change-orders` | Includes Tilkynning subtype |
+| Tilkynning um breytingu | `change_orders.notes` JSON, `subtype:'tilkynning'` | — | A4 Verkís form, AI extraction |
+| Transmittal Register | SQLite `transmittals` table (v18) | `/transmittals` | `transmittal:create/list/get/update/delete`; migrated from notes on boot |
+| Risk Register | SQLite `project_risks` | `/risks` | `risk:list/create/update/delete` |
+| Submittal Register | SQLite `project_submittals` | `/submittals` | `submittal:list/create/update/delete`; full CRUD UI + project tab |
+| Email Intelligence | `notes.metadata.type = 'email_intel'` | `/emails` | notes-based |
+| Photo Documentation | localStorage meta + `photos/<projectId>/` disk | project "Photos" tab | mode-aware AI analysis; chains to Risk/Task/Cost |
+| Tímayfirlit (Hours) | `project_disciplines` + monthly tables | finance tab | schema v14 |
+| Contact Registry | SQLite `project_contacts` (v17) | `/contacts` | `contact:create/list/get/update/delete/extractFromRegisters`; auto-extracted from RFI/CO/Submittal sent_to fields |
+
+**Inter-register chains** (`registerChainService.ts`): RFI→CO (with full prefill: costImpact number, specRef, dates, full question+response), RFI overdue→Risk, Risk→Task, CO→Budget note, Email→RFI, Photo safety→Risk / quality→Task / receipt→Cost. Rendered via `ChainSuggestionBanner` in detail views (dedup checks for CO, risk, task, note). Atlas planning prompt includes chain hints.
+
+### Atlas Autonomous Agent
+- **Loop:** observe → plan → execute (dynamic interval 3h–35min based on urgency)
+- **Tools:** all PM register tools + `send_telegram_message` + `web_search` + `list_contacts`
+- **Approval gate:** `create_rfi`, `create_transmittal`, `create_change_order`, `create_risk`, `create_submittal` require approval. Approval alerts sent to Telegram with ✅/❌ inline keyboard.
+- **Memory:** extracts decisions to `notes.metadata.type = 'atlas_memory'`, injects top-5 into planning prompt
+- **Fallback:** cloud failure → local; TTF timeout → consent dialog or auto-fallback
+- **Self-trigger suppression:** 90s cooldown after each action prevents Atlas from re-observing its own data changes
+- **Multi-action:** urgency > 9 → 2 actions/cycle; steps 2+ bypass inter-step rate limit (fixed bug where second action always blocked)
+- **Intelligence injections:** 7-day health trend, portfolio overload detection, meeting action items from last 14 days
+
+### Database Schema (v18)
+**PRAGMA user_version = 18**
+
+Key tables: `projects` (+ `project_nr`), `tasks`, `notes`, `events`, `rfis`, `change_orders`, `project_risks`, `project_submittals`, `project_disciplines`, `discipline_monthly_plan`, `discipline_monthly_actuals`, `agent_action_log` (trimmed to 1000 rows), `agent_approvals`, `agent_questions`, `agent_feedback`, `workflow_rules`, `document_embeddings`, `project_health_history` (v16), `project_contacts` (v17), `transmittals` (v18)
+
+Recent migrations:
+- v15 = `projects.project_nr`
+- v16 = `project_health_history` (daily health snapshots, UNIQUE(project_id, recorded_date))
+- v17 = `project_contacts` (name, company, email, phone, role, notes, projects JSON, source)
+- v18 = `transmittals` proper table + SQL migration from notes on boot
+
+Migration rules:
+- All migrations use `CREATE TABLE IF NOT EXISTS`
+- ALTER TABLE errors for duplicate columns are caught and logged (non-fatal)
+- `PRAGMA user_version` is bumped at the end of every migration block
+- Schema version checked at startup: `if schema_version < N { run migration }`
+
+---
+
+## 6. CRITICAL CODING PATTERNS (MANDATORY)
+
+These are hard rules derived from real bugs encountered in this codebase. Never violate them.
+
+### IPC / Tauri
+
+```typescript
+// BEST — use the typed IPC facade (lib/ipc.ts). It builds the correct arg shape for you.
+const rfis = await ipc.rfi.list(projectId);
+await ipc.note.update(id, { metadata });   // → { id, data: { metadata } }
+await ipc.rule.create(rule);               // → { rule } (NOT { data })
+
+// OK — tauriAdapter directly (only for commands not yet in ipc.ts)
+const result = await tauriAdapter.invoke('rfi:list', { projectId });
+
+// WRONG — blocked by CSP/CORS in WebView2
+const result = await fetch('http://localhost:9001/...');
+```
+
+- **Prefer `ipc.*` (`lib/ipc.ts`) over raw `tauriAdapter.invoke()`.** The adapter guesses arg-wrapping by string-matching the command name (`_create` → `{ data }`, `_update` → `{ id, data }`). That heuristic fails **silently at runtime** (payloads are `any`) for: flat update payloads (must be `{ id, data }`), and commands whose Rust param isn't `data` (e.g. `rule_create(rule)`). `ipc.ts` encodes the correct shape once, per command.
+- IPC command naming: frontend uses colons (`discipline:list`), Rust function uses underscores (`discipline_list`).
+- Every new Rust `#[tauri::command]` fn must be added to `generate_handler![]` in `main.rs`. When you add one, also add a typed wrapper in `lib/ipc.ts`.
+- **Types come from Rust, not by hand (v3.12.7+).** Rust structs returned over IPC are annotated `#[derive(ts_rs::TS)] #[ts(export, export_to = "../../src/renderer/lib/bindings/")]`. Run `npm run gen:bindings` (= `cargo test export_bindings` + `scripts/fix-bindings.cjs`, which converts ts-rs `bigint`→`number`, inlines the `serde_json::Value` `JsonValue` import as `unknown`, removes the stray `src-tauri/bindings/` dir, and writes the barrel) to regenerate `src/renderer/lib/bindings/`. Frontend types **derive** from these wire types: `export interface Rfi extends Omit<RfiWire, 'status'|'priority'> { … }` — so a Rust field rename/retype fails frontend compilation. Done for the **registers domain** AND the **core entities in `shared/types`** (`Project, Task, Note, CalendarEvent, KnowledgeBase, KnowledgeBaseDocument, TimeEntry` — these now use `number` timestamps to match runtime, not `Date`). Roll out the long-tail domain types the same way; their bindings are already generated. Do NOT hand-edit `lib/bindings/*`. When you add a Rust struct field, run `gen:bindings` so the frontend sees it.
+- `window.open()` is blocked in WebView2. Always use the hidden iframe pattern from `exportUtils.ts`.
+- `window.alert / confirm / prompt` are unreliable and **return null/false in WebView2** (the action silently no-ops). Use toast + `ConfirmDialog`; for text input use an inline `Input`, never `prompt()`.
+
+### React component patterns
+
+```typescript
+// Toast — CORRECT
+const { success, error } = useToast();
+// OR
+const toast = useToast();
+toast.success('Done');
+
+// ConfirmDialog — prop is onOpenChange, NOT onCancel
+<ConfirmDialog
+  open={!!deleting}
+  onOpenChange={v => !v && setDeleting(null)}
+  onConfirm={handleDelete}
+/>
+
+// Cross-component refresh
+emitDataChanged({ type: 'rfi', action: 'create', id: rfi.id });
+// Listen:
+window.addEventListener(DATA_CHANGED_EVENT, handler);
+```
+
+- `useAutonomousAgentStore`: field is `isEnabled` (NOT `enabled`).
+- Radix `SelectItem` must never have `value=""` — use a sentinel like `'all'` instead (empty string crashes Radix).
+- `AnimatePresence` with `.map()`: every returned element needs a `key`. `<>` fragments cannot hold keys — use `<Fragment key={...}>`.
+
+### Rust patterns
+
+```rust
+// Mutex deadlock prevention — ALWAYS fetch first, then open a new connection for write
+let current = co_get(id.clone())?;   // releases the lock
+let guard = database::get_connection();
+let conn = guard.as_ref().ok_or("DB not initialized")?;
+conn.execute("UPDATE ...", params![...])?;
+
+// Clear-a-nullable-field pattern — use .is_some() not .or()
+start_date: if data.get("startDate").is_some() {
+    data.get("startDate").and_then(|v| v.as_i64())  // null payload clears the field
+} else {
+    current.start_date  // absent key keeps current value
+},
+```
+
+### Export / Print
+
+Every export must have:
+1. **Iframe not popup** — use `printHtmlReport(html)` from `exportUtils.ts`
+2. **CSV via `downloadCSV`** from `exportUtils.ts` (handles BOM + `\r\n`)
+3. **Toast feedback** — success on completion, error on failure
+4. **`@page { margin: 0mm }`** + `body { margin: 16mm }` in print HTML — eliminates WebView2 browser header strip
+
+### Notes-based storage pattern
+
+When data is stored as notes with metadata JSON (email intel, atlas memory, meeting minutes, tilkynning):
+- The **entire metadata object** must be re-serialized (`JSON.stringify`) on every save.
+- Editing individual columns without updating the metadata blob produces stale print/export data.
+- **Transmittals are NO LONGER notes-based** — they use the proper `transmittals` table (schema v18) with `transmittal:create/list/get/update/delete` IPC. The old `noteToTransmittal()` / `transmittalToNotePayload()` helpers were deleted.
+
+---
+
+## 7. EXECUTION METHODOLOGY
+
+### Think Before Coding
+- State assumptions explicitly if the request is ambiguous.
+- Surface tradeoffs when more than one approach exists.
+- Ask one clarifying question if genuinely unclear — never guess and barrel forward.
+- For scoped, clear requests: execute immediately.
+
+### Simplicity First
+- Write the minimum code that correctly solves the problem.
+- Three similar lines is better than a premature abstraction.
+- Do not build for hypothetical future requirements.
+
+### Surgical Changes
+- Touch only what the task requires. Every changed line must trace to the user's request.
+- Match the style, naming, and patterns of surrounding code exactly.
+- Do not clean up adjacent code unless it directly causes the bug being fixed.
+
+### Goal-Driven Execution
+- Translate every task into a verifiable goal: "Done when X behaves like Y under condition Z."
+- For multi-step tasks, state a 2–4 bullet plan before starting.
+- Verify completion against the goal, not effort expended.
+
+---
+
+## 8. PRE-COMPLETION CHECKLIST (MANDATORY)
+
+Before declaring any task done, run through every item below.
+
+### Pattern Propagation
+- After fixing a bug in one file, grep the entire renderer for the same pattern and fix every instance.
+- Register pages (RFI, Risk, Transmittal, Change Order, Email) always share patterns — fix all or fix none.
+
+### Scope Audit
+- For every file touched: "Does this same issue exist in any related page, component, or service?"
+- Export + print + CSV: verify (1) iframe not popup, (2) `downloadCSV` helper, (3) toast feedback — every time.
+
+### User-Facing Action Verification
+Every button or user-triggered action must satisfy all three:
+1. **It works** — completes without error in Tauri WebView2 (no `window.open`, no direct `fetch`, no missing IPC)
+2. **It tells the user** — toast success on completion, toast error on failure. Silent outcomes are bugs.
+3. **It handles failure gracefully** — thrown errors caught and surfaced, never swallowed.
+
+### TypeScript Gate
+- Run `npx tsc --noEmit` — confirm **0 errors** before every build. A build with TypeScript errors is not a finished build.
+
+### Tauri-Specific Traps
+- `window.open('', '_blank')` → blocked in WebView2. Use iframe pattern from `exportUtils.ts`.
+- `fetch('http://localhost:...')` → blocked by CSP. Use `tauriAdapter.invoke()`.
+- `window.alert / confirm / prompt` → unreliable. Use toast + ConfirmDialog.
+- New Rust IPC command → must be in `generate_handler![]` in `main.rs`.
+- New Tauri capability → must be in `tauri.conf.json` permissions.
+
+---
+
+## 9. KEY FILE REFERENCE
+
+| File | Purpose |
+|------|---------|
+| `src/renderer/lib/ipc.ts` | **Typed IPC facade — prefer this for all new IPC calls.** Encodes correct arg shapes (`ipc.note.update`, `ipc.rule.create`, …) |
+| `src/renderer/lib/bindings/` | **ts-rs–generated TS types from the Rust structs (source of truth).** Regenerate with `npm run gen:bindings`. Frontend register types derive from these. Never hand-edit. |
+| `src/renderer/lib/tauriAdapter.ts` | Low-level IPC transport + channel map — never use `fetch()` directly |
+| `src/renderer/lib/exportUtils.ts` | `printHtmlReport()`, `downloadCSV()` — all print/export |
+| `src/renderer/lib/agentController.ts` | Atlas chat routing, tool parsing, ROUTE_REGISTRY |
+| `src/renderer/lib/toolExecutor.ts` | All tool handlers (create_rfi, create_transmittal, etc.) |
+| `src/renderer/lib/autonomousAgent/observationLayer.ts` | Observe all registers, urgency scoring, health trend, meeting action items |
+| `src/renderer/lib/autonomousAgent/planningLayer.ts` | Cloud+local prompts, tool list, health trend injection |
+| `src/renderer/lib/autonomousAgent/executionLayer.ts` | Rate limiting, approval gate, `isWithinCycle` multi-action fix |
+| `src/renderer/lib/autonomousAgent/AutonomousAgent.ts` | Loop, self-trigger suppression, reactive subscriptions |
+| `src/renderer/lib/autonomousAgent/reportingLayer.ts` | Action log (1000-row limit), daily digest / morning brief |
+| `src/renderer/lib/atlasMemory.ts` | Memory extraction, loading, prompt formatting |
+| `src/renderer/lib/registerChainService.ts` | Chain rules: RFI→CO (rich prefill), Risk→Task, Email→RFI, Photo→* |
+| `src/renderer/store/useAiSettingsStore.ts` | Zustand v18 — AI provider, models, keys, migrations |
+| `src/renderer/pages/ProjectDetail.tsx` | 18 project tabs, all register embeds |
+| `src/renderer/pages/ContactsRegister.tsx` | Contact registry CRUD + project linking |
+| `src/renderer/pages/TransmittalRegister.tsx` | Transmittal register (schema v18 proper table) |
+| `src/renderer/components/project/FinanceTracker.tsx` | Tímayfirlit — Verkhlutar/Samningsáætlun/Framvinda |
+| `src/renderer/components/changeorder/ChangeNotificationDialog.tsx` | Tilkynning create + edit |
+| `src/renderer/components/dashboard/AutonomousAgentPanel.tsx` | Atlas approval panel, edit-before-approve, Telegram polling |
+| `src-tauri/src/commands/` | All IPC command handlers — **split (v3.12.6) into 8 domain modules**: `entities` (project/task/note/event), `registers` (rfi/risk/co/submittal/transmittal/contact), `finance`, `knowledge` (KB/embedding/RAG/scaffold), `ai`, `system` (file/fs/backup/export), `settings`, `telegram`. `mod.rs` holds shared types + flat `pub use` re-exports. Add new commands to the matching domain module. |
+| `src-tauri/src/database.rs` | Schema migrations v1–v18 |
+| `src-tauri/src/main.rs` | `generate_handler![]` — must register every new command |
+| `src-tauri/src/telegram_bot.rs` | Bot polling, two-way approval callbacks, TELEGRAM_APPROVAL_RESULTS queue |
+| `docs/APP_STATUS.md` | Feature matrix, current version, schema history |
+| `docs/BUILD_STATUS.md` | Build changelog, artifacts, build commands |
+| `docs/BUILD_STATUS.md` | Build changelog, artifacts, build commands |

@@ -1,0 +1,69 @@
+[package]
+name = "gunnars-notebook"
+version = "3.12.7"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2.6.0", features = [] }
+
+[dependencies]
+tauri = { version = "2.9.8", features = [] }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# TS type generation from Rust structs (kills hand-written shared/types drift).
+# serde-compat (default) honours #[serde(rename=...)] so generated TS matches the JSON.
+# serde-json-impl lets structs with serde_json::Value fields (metadata, etc.) derive TS.
+# Export tests are #[cfg(test)] — the TS trait impls are tiny; nothing extra ships.
+ts-rs = { version = "12", features = ["serde-json-impl"] }
+dirs = "5.0"
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+uuid = { version = "1.4", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+base64 = "0.22"
+once_cell = "1.21.3"
+reqwest = { version = "0.12", features = ["json", "blocking", "stream"] }
+futures-util = "0.3"
+tokio = { version = "1", features = ["full"] }
+async-trait = "0.1"
+rand = "0.8"
+axum = "0.7"
+tower = { version = "0.4", features = ["util"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-shell = "2"
+open = "5.3.3"
+
+# Image resizing for vision model (CPU-efficient inference needs smaller images)
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+# PDF text extraction
+lopdf = "0.34"
+
+# DOCX/XLSX text extraction (Office Open XML = ZIP + XML)
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+# AES-256-GCM for API key encryption
+aes-gcm = "0.10"
+
+# SHA-256 for file hashing / deduplication
+sha2 = "0.10"
+
+# PBKDF2 for proper encryption key derivation (replaces insecure DefaultHasher KDF)
+ring = "0.17"
+
+# HMAC for legacy KDF backward compatibility
+hmac = "0.12"
+
+# Physical CPU core detection for optimal llama-server --threads on CPU-only inference
+num_cpus = "1.16"
+
+# Caching disabled for simplicity
+
+[profile.release]
+panic = "unwind" # Keep stack traces for debugging
+codegen-units = 1 # Maximize optimizations
+lto = true # Link-time optimization
+opt-level = 3 # Optimize for speed (better AI inference performance)
+strip = false # Keep symbols for debugging
+

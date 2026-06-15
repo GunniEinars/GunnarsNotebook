@@ -1,0 +1,330 @@
+import { useState, useEffect } from 'react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '../ui/dialog';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
+import { Label } from '../ui/label';
+import { Textarea } from '../ui/textarea';
+import { DatePicker } from '../ui/date-picker';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { Switch } from '../ui/switch';
+import { useToast } from '../ui/toast';
+import type { EventType, Project } from '@/shared/types';
+import { tauriAdapter } from '../../lib/tauriAdapter';
+
+interface CreateEventDialogProps {
+  selectedDate?: Date;
+  projectId?: string;
+  initialTitle?: string;
+  initialDescription?: string;
+  onEventCreated?: () => void;
+  trigger?: React.ReactNode;
+}
+
+type RepeatFreq = 'daily' | 'weekly' | 'monthly' | 'yearly';
+
+export function CreateEventDialog({
+  selectedDate,
+  projectId: initialProjectId,
+  initialTitle,
+  initialDescription,
+  onEventCreated,
+  trigger,
+}: CreateEventDialogProps) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [projects, setProjects] = useState<Project[]>([]);
+
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [type, setType] = useState<EventType>('meeting');
+  const [projectId, setProjectId] = useState<string>(initialProjectId || 'none');
+  const [startDate, setStartDate] = useState<Date | undefined>(selectedDate);
+  const [startTime, setStartTime] = useState('09:00');
+  const [endTime, setEndTime] = useState('10:00');
+
+  // Recurrence state
+  const [repeatEnabled, setRepeatEnabled] = useState(false);
+  const [repeatFreq, setRepeatFreq] = useState<RepeatFreq>('weekly');
+  const [repeatEnds, setRepeatEnds] = useState<'never' | 'on'>('never');
+  const [repeatUntil, setRepeatUntil] = useState<Date | undefined>(undefined);
+
+  useEffect(() => {
+    if (open) {
+      loadProjects();
+      if (initialProjectId) setProjectId(initialProjectId);
+      if (selectedDate) setStartDate(selectedDate);
+      if (initialTitle) setTitle(initialTitle);
+      if (initialDescription) setDescription(initialDescription);
+    }
+  }, [open, initialProjectId, selectedDate, initialTitle, initialDescription]);
+
+  const loadProjects = async () => {
+    try {
+      const list = await tauriAdapter.invoke<Project[]>('project:list', undefined);
+      setProjects(list || []);
+    } catch (error) {
+      console.error('Failed to load projects:', error);
+      toast.error('Failed to load projects');
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (loading) {
+      console.log('[CreateEventDialog] Submit already in progress, ignoring duplicate');
+      return;
+    }
+
+    if (!startDate) return;
+    setLoading(true);
+
+    try {
+      const [startH, startM] = startTime.split(':').map(Number);
+      const [endH, endM] = endTime.split(':').map(Number);
+
+      const startDateTime = new Date(startDate);
+      startDateTime.setHours(startH, startM, 0, 0);
+
+      const endDateTime = new Date(startDate);
+      endDateTime.setHours(endH, endM, 0, 0);
+
+      let recurrence: object | null = null;
+      if (repeatEnabled) {
+        recurrence = {
+          freq: repeatFreq,
+          ...(repeatEnds === 'on' && repeatUntil
+            ? { until: repeatUntil.getTime() }
+            : {}),
+        };
+      }
+
+      await tauriAdapter.invoke<any>('event_create', {
+        title,
+        description,
+        type,
+        projectId: projectId === 'none' ? null : projectId,
+        startDate: startDateTime.getTime(),
+        endDate: endDateTime.getTime(),
+        startTime: startTime,
+        endTime: endTime,
+        recurrence,
+      });
+
+      // Reset
+      setOpen(false);
+      setTitle('');
+      setDescription('');
+      setType('meeting');
+      setProjectId('none');
+      setStartTime('09:00');
+      setEndTime('10:00');
+      setRepeatEnabled(false);
+      setRepeatFreq('weekly');
+      setRepeatEnds('never');
+      setRepeatUntil(undefined);
+      onEventCreated?.();
+    } catch (error) {
+      console.error('Failed to create event:', error);
+      toast.error('Create failed', 'Could not create event');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>{trigger || <Button>New Event</Button>}</DialogTrigger>
+      <DialogContent className="sm:max-w-[525px]">
+        <DialogHeader>
+          <DialogTitle>Create New Event</DialogTitle>
+          <DialogDescription>Schedule a new event on your calendar.</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleSubmit}>
+          <div className="grid gap-4 py-4">
+            <div className="grid gap-2">
+              <Label htmlFor="title">Event Title *</Label>
+              <Input
+                id="title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Team Meeting"
+                required
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-2">
+                <Label htmlFor="type">Event Type *</Label>
+                <Select value={type} onValueChange={(value) => setType(value as EventType)}>
+                  <SelectTrigger id="type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="meeting">🤝 Meeting</SelectItem>
+                    <SelectItem value="deadline">⏰ Deadline</SelectItem>
+                    <SelectItem value="milestone">🎯 Milestone</SelectItem>
+                    <SelectItem value="reminder">🔔 Reminder</SelectItem>
+                    <SelectItem value="other">📌 Other</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="grid gap-2">
+                <Label htmlFor="project">Link to Project</Label>
+                <Select value={projectId} onValueChange={setProjectId}>
+                  <SelectTrigger id="project">
+                    <SelectValue placeholder="No project" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">None</SelectItem>
+                    {projects.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid gap-2">
+              <Label htmlFor="startDate">Date *</Label>
+              <DatePicker
+                id="startDate"
+                date={startDate}
+                setDate={setStartDate}
+                placeholder="Select date"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-2">
+                <Label htmlFor="startTime">Start Time</Label>
+                <Input
+                  id="startTime"
+                  type="time"
+                  value={startTime}
+                  onChange={(e) => setStartTime(e.target.value)}
+                />
+              </div>
+
+              <div className="grid gap-2">
+                <Label htmlFor="endTime">End Time</Label>
+                <Input
+                  id="endTime"
+                  type="time"
+                  value={endTime}
+                  onChange={(e) => setEndTime(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {/* Recurrence section */}
+            <div className="grid gap-3 rounded-lg border border-border p-3">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="repeat-toggle" className="cursor-pointer">
+                  Repeat
+                </Label>
+                <Switch
+                  id="repeat-toggle"
+                  checked={repeatEnabled}
+                  onCheckedChange={setRepeatEnabled}
+                />
+              </div>
+
+              {repeatEnabled && (
+                <>
+                  <div className="grid gap-2">
+                    <Label>Frequency</Label>
+                    <Select
+                      value={repeatFreq}
+                      onValueChange={(v) => setRepeatFreq(v as RepeatFreq)}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="daily">Daily</SelectItem>
+                        <SelectItem value="weekly">Weekly</SelectItem>
+                        <SelectItem value="monthly">Monthly</SelectItem>
+                        <SelectItem value="yearly">Yearly</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="grid gap-2">
+                    <Label>Ends</Label>
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={repeatEnds === 'never' ? 'default' : 'outline'}
+                        onClick={() => setRepeatEnds('never')}
+                      >
+                        Never
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={repeatEnds === 'on' ? 'default' : 'outline'}
+                        onClick={() => setRepeatEnds('on')}
+                      >
+                        On date
+                      </Button>
+                    </div>
+                  </div>
+
+                  {repeatEnds === 'on' && (
+                    <div className="grid gap-2">
+                      <Label>End date</Label>
+                      <DatePicker
+                        date={repeatUntil}
+                        setDate={setRepeatUntil}
+                        placeholder="Select end date"
+                      />
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="grid gap-2">
+              <Label htmlFor="description">Description (optional)</Label>
+              <Textarea
+                id="description"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Additional details about the event..."
+                rows={3}
+              />
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setOpen(false)}
+              disabled={loading}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={loading || !title || !startDate}>
+              {loading ? 'Creating...' : 'Create Event'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

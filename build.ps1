@@ -1,0 +1,56 @@
+# Gunnars Notebook - High-Reliability Build Script
+# Optimized for MSYS2/MinGW64 on Windows
+
+$MsysPath = "C:\Users\goe\msys64\mingw64\bin"
+$NodePath = "C:\Users\goe\nodejs"
+
+Write-Host "`n--- Initializing Build Environment ---" -ForegroundColor Cyan
+
+# 1. Environment Variable Setup
+if (Test-Path $MsysPath) {
+    # Add MSYS2 tools to the BEGINNING of the PATH
+    $env:PATH = "$MsysPath;$NodePath;" + $env:PATH
+    $env:LIBRARY_PATH = "$MsysPath\..\lib"
+    $env:CPATH = "$MsysPath\..\include"
+    Write-Host "[OK] MSYS2 MingW64 tools added to PATH." -ForegroundColor Green
+} else {
+    Write-Host "[FAIL] MSYS2 not found at $MsysPath." -ForegroundColor Red
+    exit 1
+}
+
+# 2. Kill any stale processes
+Write-Host "Checking for stale processes..." -ForegroundColor Cyan
+# Kill the running Tauri app first — it holds WebView2Loader.dll locked
+Get-Process -Name "gunnars-notebook" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# Kill stale cargo/rustc processes that may hold artifact locks
+Get-Process -Name "cargo","rustc","cc","gcc","ld" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 500
+
+$StalePorts = @(1420, 5173, 5174, 5180, 5185, 5190, 6000)
+foreach ($Port in $StalePorts) {
+    try {
+        $ProcId = (Get-NetTCPConnection -LocalPort $Port -ErrorAction SilentlyContinue).OwningProcess
+        if ($ProcId) {
+            Write-Host "Killing process $ProcId $ProcId on port $Port..." -ForegroundColor Yellow
+            Stop-Process -Id $ProcId -Force -ErrorAction SilentlyContinue
+        }
+    } catch {}
+}
+
+# 3. Cleanup stale build locks (Fast cleanup)
+Write-Host "Fast cleanup..." -ForegroundColor Cyan
+if (Test-Path "src-tauri\target\debug\*.lock") {
+    Remove-Item -Path "src-tauri\target\debug\*.lock" -Force -ErrorAction SilentlyContinue
+}
+if (Test-Path "node_modules\.vite") {
+    Remove-Item -Path "node_modules\.vite" -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# 4. Launch Tauri Build
+Write-Host "Building Native App (Tauri)..." -ForegroundColor Cyan
+Write-Host "Using MSYS2 toolchain for x86_64-pc-windows-gnu target." -ForegroundColor Gray
+
+# Force cargo to use the GNU target (MSYS2/MinGW64 toolchain)
+$env:CARGO_BUILD_TARGET = "x86_64-pc-windows-gnu"
+
+npx tauri build --target x86_64-pc-windows-gnu

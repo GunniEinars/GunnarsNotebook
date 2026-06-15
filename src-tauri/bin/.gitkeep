@@ -1,0 +1,5 @@
+# This directory contains bundled binaries
+# - llama-server.exe (download from llama.cpp releases)
+
+# DO NOT COMMIT BINARIES TO GIT
+# Add to .gitignore: src-tauri/bin/*.exe

@@ -1,0 +1,566 @@
+/**
+ * Observation Layer — Pure data aggregation (no AI calls)
+ *
+ * Reads project state from the Tauri backend and produces a rich AgentObservation
+ * that includes actual task content (titles, due dates, statuses) — not just counts.
+ * This gives the planning AI enough context to make specific, high-value decisions
+ * instead of generic ones.
+ */
+
+import { tauriAdapter } from '../tauriAdapter';
+import { ipc } from '../ipc';
+import type { AgentObservation, AgentTaskItem } from './types';
+import { isTaskSnoozed, purgeSnoozedTasks } from './snoozeService';
+import { appLog, appWarn } from '../../store/useLogStore';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function calculateHealthScore(obs: AgentObservation): number {
+  let score = 100;
+  score -= Math.min(obs.taskSummary.overdue * 5, 30);
+  score -= Math.min(obs.stalledItems * 3, 15);
+  score -= Math.min(obs.rfiSummary.overdueCount * 4, 20);
+  score -= Math.min((obs.riskSummary?.criticalCount ?? 0) * 10, 20);
+  score -= Math.min((obs.riskSummary?.highCount ?? 0) * 3, 12);
+  score -= Math.min((obs.submittalSummary?.overdueCount ?? 0) * 4, 16);
+  if (obs.financeHealth?.overrun) score -= 10;
+  if (!obs.briefSummary.hasBrief) score -= 5;
+  const total = obs.taskSummary.total;
+  if (total > 0 && obs.taskSummary.done / total > 0.7) score += 5;
+  return Math.max(0, Math.min(100, Math.round(score)));
+}
+const WEEK_MS = 7 * DAY_MS;
+const MONTH_MS = 30 * DAY_MS;
+const STALLED_THRESHOLD_MS = WEEK_MS; // 7 days with no update = stalled
+
+/**
+ * Observe all projects — used when a goal has projectId '*' (wildcard).
+ * Returns observations sorted by urgency (overdue × 3 + stalled, descending).
+ */
+export async function observeAllProjects(): Promise<AgentObservation[]> {
+  try {
+    const projects = await tauriAdapter.invoke<Array<{ id: string }>>('project:list', undefined);
+    if (!projects || projects.length === 0) return [];
+
+    const observations: AgentObservation[] = [];
+    for (const p of projects.slice(0, 15)) {
+      try {
+        const obs = await observeProject(p.id);
+        observations.push(obs);
+      } catch {
+        // Skip failed projects silently
+      }
+    }
+
+    observations.sort((a, b) => b.urgencyScore - a.urgencyScore);
+    return observations;
+  } catch (err) {
+    appWarn('[ObservationLayer]', 'Failed to observe all projects', { error: String(err) });
+    return [];
+  }
+}
+
+/**
+ * Observe a single project's full state.
+ *
+ * Returns rich content including the actual task titles, due dates, and priorities
+ * of overdue, stalled, and upcoming tasks — not just aggregate counts.
+ */
+export async function observeProject(projectId: string): Promise<AgentObservation> {
+  const now = Date.now();
+
+  const observation: AgentObservation = {
+    projectId,
+    projectName: 'Unknown',
+    projectDescription: undefined,
+    taskSummary:    { total: 0, todo: 0, inProgress: 0, done: 0, overdue: 0 },
+    deadlineSummary: { upcoming7d: 0, upcoming30d: 0, overdue: 0 },
+    docSummary:     { kbCount: 0, folderAttached: false, docCount: 0 },
+    briefSummary:   { hasBrief: false, phase: 'unknown', lastUpdated: null },
+    stalledItems: 0,
+    recentChanges: 0,
+    overdueTasks:   [],
+    stalledTasks:   [],
+    upcomingTasks:  [],
+    rfiSummary:     { openCount: 0, overdueCount: 0, topOverdue: [] },
+    transmittalSummary: { pendingCount: 0, topPending: [] },
+    urgencyScore:   0,
+    healthScore:    100,
+    riskSummary:    { openCount: 0, criticalCount: 0, highCount: 0 },
+    submittalSummary: { pendingReviewCount: 0, overdueCount: 0 },
+  };
+
+  // ── Project metadata ────────────────────────────────────────────────────────
+  try {
+    const project = await tauriAdapter.invoke<any>('project:get', { id: projectId });
+    if (project) {
+      observation.projectName = project.name || 'Unknown';
+      observation.projectDescription = project.description || undefined;
+      observation.docSummary.folderAttached = !!(
+        project.metadata?.attachedFolder || project.attachedFolder
+      );
+    }
+  } catch (err) {
+    appWarn('[ObservationLayer]', 'Failed to get project', { error: String(err) });
+  }
+
+  // ── Task data (the most important section) ──────────────────────────────────
+  try {
+    // Purge expired snoozes before each observation cycle
+    purgeSnoozedTasks();
+
+    const tasks: any[] = await tauriAdapter.invoke<any[]>('task:list', { projectId }) || [];
+    const stalledCutoff = now - STALLED_THRESHOLD_MS;
+
+    // Aggregate counts
+    observation.taskSummary.total       = tasks.length;
+    observation.taskSummary.todo        = tasks.filter((t) => t.status === 'todo').length;
+    observation.taskSummary.inProgress  = tasks.filter((t) => t.status === 'in-progress').length;
+    observation.taskSummary.done        = tasks.filter((t) => t.status === 'done').length;
+
+    // ── Overdue tasks (have a due date, not done, past due, not snoozed) ─────
+    const overdueTasks = tasks.filter((t) => {
+      if (!t.dueDate || t.status === 'done') return false;
+      if (isTaskSnoozed(t.id)) return false;
+      return new Date(t.dueDate).getTime() < now;
+    });
+    observation.taskSummary.overdue     = overdueTasks.length;
+    observation.deadlineSummary.overdue = overdueTasks.length;
+
+    observation.overdueTasks = overdueTasks
+      .map((t): AgentTaskItem => {
+        const dueDateMs = new Date(t.dueDate).getTime();
+        const daysOverdue = Math.ceil((now - dueDateMs) / DAY_MS);
+        return {
+          id:          t.id,
+          title:       t.title || t.name || '(untitled)',
+          status:      t.status,
+          priority:    t.priority || null,
+          dueDate:     t.dueDate,
+          daysOverdue,
+          description: t.description ? String(t.description).slice(0, 120) : undefined,
+          assignee:    t.assignee || undefined,
+        };
+      })
+      .sort((a, b) => (b.daysOverdue ?? 0) - (a.daysOverdue ?? 0))
+      .slice(0, 10);
+
+    // ── Stalled tasks (not done, no update in 7+ days, not snoozed) ─────────
+    const stalledRaw = tasks.filter((t) => {
+      if (t.status === 'done') return false;
+      if (isTaskSnoozed(t.id)) return false;
+      const updatedAt = t.updatedAt || t.createdAt || 0;
+      return updatedAt < stalledCutoff;
+    });
+    observation.stalledItems = stalledRaw.length;
+
+    observation.stalledTasks = stalledRaw
+      .map((t): AgentTaskItem => {
+        const updatedAt = t.updatedAt || t.createdAt || 0;
+        const daysSinceUpdate = Math.ceil((now - updatedAt) / DAY_MS);
+        return {
+          id:              t.id,
+          title:           t.title || t.name || '(untitled)',
+          status:          t.status,
+          priority:        t.priority || null,
+          dueDate:         t.dueDate || null,
+          daysSinceUpdate,
+          description:     t.description ? String(t.description).slice(0, 120) : undefined,
+          assignee:        t.assignee || undefined,
+        };
+      })
+      .sort((a, b) => (b.daysSinceUpdate ?? 0) - (a.daysSinceUpdate ?? 0))
+      .slice(0, 8);
+
+    // ── Upcoming tasks (due within 7 days, not done) ─────────────────────────
+    const upcomingRaw = tasks.filter((t) => {
+      if (!t.dueDate || t.status === 'done') return false;
+      const due = new Date(t.dueDate).getTime();
+      return due >= now && due <= now + WEEK_MS;
+    });
+
+    observation.deadlineSummary.upcoming7d = upcomingRaw.length;
+    observation.deadlineSummary.upcoming30d = tasks.filter((t) => {
+      if (!t.dueDate || t.status === 'done') return false;
+      const due = new Date(t.dueDate).getTime();
+      return due >= now && due <= now + MONTH_MS;
+    }).length;
+
+    observation.upcomingTasks = upcomingRaw
+      .map((t): AgentTaskItem => {
+        const due = new Date(t.dueDate).getTime();
+        const daysUntilDue = Math.ceil((due - now) / DAY_MS);
+        return {
+          id:           t.id,
+          title:        t.title || t.name || '(untitled)',
+          status:       t.status,
+          priority:     t.priority || null,
+          dueDate:      t.dueDate,
+          daysUntilDue,
+          description:  t.description ? String(t.description).slice(0, 120) : undefined,
+        };
+      })
+      .sort((a, b) => (a.daysUntilDue ?? 99) - (b.daysUntilDue ?? 99))
+      .slice(0, 8);
+
+  } catch (err) {
+    appWarn('[ObservationLayer]', 'Failed to get tasks', { error: String(err) });
+  }
+
+  // ── Knowledge bases (count only — no per-KB doc queries to avoid N+1) ────────
+  try {
+    const linkedKbs = await tauriAdapter
+      .invoke<Array<{ id: string }>>('project:getLinkedKnowledgeBases', { id: projectId })
+      .catch(() => []);
+    observation.docSummary.kbCount = linkedKbs?.length ?? 0;
+    // docCount intentionally omitted here — N+1 queries across all KBs are too expensive
+    // in a multi-project scan. kbCount alone is sufficient for the planning prompt.
+    observation.docSummary.docCount = 0;
+  } catch (err) {
+    appWarn('[ObservationLayer]', 'Failed to get KB info', { error: String(err) });
+  }
+
+  // ── RFIs ─────────────────────────────────────────────────────────────────────
+  try {
+    const rfis: any[] = await tauriAdapter.invoke<any[]>('rfi:list', { projectId }).catch(() => []) || [];
+    const openRfis = rfis.filter((r) => !['closed', 'answered'].includes(r.status));
+    observation.rfiSummary.openCount = openRfis.length;
+
+    const overdueRfis = openRfis.filter((r) => {
+      if (!r.responseDue) return false;
+      return r.responseDue < now;
+    });
+    observation.rfiSummary.overdueCount = overdueRfis.length;
+    observation.rfiSummary.topOverdue = overdueRfis
+      .map((r) => ({
+        id: r.id,
+        subject: r.subject || r.rfiNo || '(no subject)',
+        daysOverdue: Math.ceil((now - r.responseDue) / DAY_MS),
+      }))
+      .sort((a, b) => b.daysOverdue - a.daysOverdue)
+      .slice(0, 5);
+  } catch (err) {
+    appWarn('[ObservationLayer]', 'Failed to get RFIs', { error: String(err) });
+  }
+
+  // ── Transmittals (schema v18 — proper table) ─────────────────────────────────
+  try {
+    const transmittals: any[] = await tauriAdapter
+      .invoke<any[]>('transmittal:list', { projectId })
+      .catch(() => []) || [];
+    // Pending = sent but not yet approved (still in transit)
+    const pending = transmittals.filter((t) =>
+      t.status === 'sent' || t.status === 'under_review'
+    );
+    observation.transmittalSummary.pendingCount = pending.length;
+    observation.transmittalSummary.topPending = pending
+      .map((t) => ({
+        id: t.id,
+        title: t.title || '(untitled)',
+        daysSent: t.sentDate ? Math.ceil((now - t.sentDate) / DAY_MS) : 0,
+      }))
+      .sort((a, b) => b.daysSent - a.daysSent)
+      .slice(0, 5);
+  } catch (err) {
+    appWarn('[ObservationLayer]', 'Failed to get transmittals', { error: String(err) });
+  }
+
+  // ── Brief status ────────────────────────────────────────────────────────────
+  try {
+    const briefData = await ipc.projectBrief.load<any>(projectId).catch(() => null);
+    if (briefData) {
+      observation.briefSummary.hasBrief     = true;
+      // briefData.briefData is a JSON string holding the full ProjectBrief
+      let parsedBrief: any = null;
+      try {
+        parsedBrief = typeof briefData.briefData === 'string'
+          ? JSON.parse(briefData.briefData)
+          : briefData.briefData;
+      } catch { /* malformed brief JSON — keep defaults */ }
+      observation.briefSummary.phase        = parsedBrief?.currentStatus || briefData.phase || 'active';
+      observation.briefSummary.lastUpdated  = briefData.updatedAt || briefData.lastUpdated || null;
+    }
+  } catch {
+    // Brief may not exist yet — not an error
+  }
+
+  // ── Discipline hours health ─────────────────────────────────────────────────
+  try {
+    const summary = await tauriAdapter
+      .invoke<any>('discipline:get_summary', { projectId })
+      .catch(() => null);
+    if (summary && summary.totalBudgetHours > 0) {
+      const budgetTotal = summary.totalBudgetHours as number;
+      const actualSpend = summary.totalActualHours as number;
+      const variancePercent = budgetTotal > 0
+        ? ((actualSpend - budgetTotal) / budgetTotal) * 100
+        : 0;
+      observation.financeHealth = {
+        budgetTotal,
+        actualSpend,
+        variancePercent: Math.round(variancePercent * 10) / 10,
+        overrun: summary.overrun as boolean || variancePercent > 15,
+      };
+    }
+  } catch {
+    // Discipline table may not exist for this project — not an error
+  }
+
+  // ── Risks ──────────────────────────────────────────────────────────────────
+  try {
+    const risks: any[] = await tauriAdapter.invoke<any[]>('risk:list', { projectId }).catch(() => []) || [];
+    const openRisks = risks.filter((r) => r.status === 'open');
+    observation.riskSummary = {
+      openCount: openRisks.length,
+      criticalCount: openRisks.filter((r) => (r.riskScore ?? r.risk_score ?? 0) >= 15).length,
+      highCount: openRisks.filter((r) => { const s = r.riskScore ?? r.risk_score ?? 0; return s >= 9 && s < 15; }).length,
+    };
+  } catch {
+    // Risk table may not exist yet — not an error
+  }
+
+  // ── Submittals ─────────────────────────────────────────────────────────────
+  try {
+    const submittals: any[] = await tauriAdapter.invoke<any[]>('submittal:list', { projectId }).catch(() => []) || [];
+    const terminalStatuses = new Set(['approved', 'approved_as_noted', 'rejected']);
+    const overdueSubmittals = submittals.filter((s) =>
+      s.dueDate && s.dueDate < now && !terminalStatuses.has(s.status)
+    );
+    const pendingReview = submittals.filter((s) =>
+      s.status === 'submitted' || s.status === 'under_review'
+    );
+    observation.submittalSummary = {
+      pendingReviewCount: pendingReview.length,
+      overdueCount: overdueSubmittals.length,
+    };
+  } catch {
+    // Submittal table may not exist yet — not an error
+  }
+
+  // ── Site photos (safety/quality documentation) ─────────────────────────────
+  try {
+    const { listPhotos } = await import('../photoDocumentationService');
+    const photos: any[] = await listPhotos({ projectId }).catch(() => []) || [];
+    const criticalSafety = photos.filter((p) =>
+      p.aiAnalysis?.safetyConcerns?.some((c: any) => c.severity === 'high' || c.severity === 'critical')
+    );
+    observation.photoSummary = {
+      flaggedCount: photos.filter((p) => p.status === 'flagged').length,
+      criticalSafetyCount: criticalSafety.length,
+    };
+  } catch {
+    // Photo store may be empty — not an error
+  }
+
+  // ── Urgency score ───────────────────────────────────────────────────────────
+  // Weights: overdue tasks ×3, stalled ×1, upcoming7d ×2, overdue RFIs ×4 (contract-level),
+  // critical risks ×5, high risks ×2, overdue submittals ×2, critical-safety photos ×5 (safety-first),
+  // flagged photos ×2, finance: graduated (15-25%→2, 25-40%→4, >40%→6), transmittals not scored
+  const vp = observation.financeHealth?.variancePercent ?? 0;
+  const financeUrgency = vp > 40 ? 6 : vp > 25 ? 4 : vp > 15 ? 2 : 0;
+  const riskUrgency =
+    (observation.riskSummary?.criticalCount ?? 0) * 5 +
+    (observation.riskSummary?.highCount ?? 0) * 2;
+  const submittalUrgency = (observation.submittalSummary?.overdueCount ?? 0) * 2;
+  const photoUrgency =
+    (observation.photoSummary?.criticalSafetyCount ?? 0) * 5 +
+    (observation.photoSummary?.flaggedCount ?? 0) * 2;
+  observation.urgencyScore =
+    observation.taskSummary.overdue * 3 +
+    observation.stalledItems * 1 +
+    observation.deadlineSummary.upcoming7d * 2 +
+    observation.rfiSummary.overdueCount * 4 +
+    financeUrgency + riskUrgency + submittalUrgency + photoUrgency;
+
+  observation.healthScore = calculateHealthScore(observation);
+
+  appLog(
+    '[ObservationLayer]',
+    `"${observation.projectName}": ${observation.taskSummary.total} tasks | ` +
+    `${observation.taskSummary.overdue} overdue | ${observation.stalledItems} stalled | ` +
+    `${observation.deadlineSummary.upcoming7d} due 7d | urgency=${observation.urgencyScore} | health=${observation.healthScore}`
+  );
+
+  // Record daily health snapshot — fire-and-forget, never blocks observation
+  tauriAdapter.invoke('project_health_history_record', {
+    projectId: observation.projectId,
+    healthScore: observation.healthScore,
+    urgencyScore: observation.urgencyScore,
+    overdueTasks: observation.taskSummary.overdue,
+    overdueRfis: observation.rfiSummary.overdueCount,
+  }).catch(() => { /* non-fatal */ });
+
+  // ── 7-day health trend (gives Atlas trajectory, not just today's snapshot) ──
+  try {
+    const history: any[] = await tauriAdapter
+      .invoke<any[]>('project_health_history_get', { projectId, daysBack: 7 })
+      .catch(() => []) || [];
+
+    if (history.length >= 2) {
+      const scores = history
+        .sort((a, b) => (a.recordedDate > b.recordedDate ? 1 : -1))
+        .map((h) => h.healthScore as number);
+
+      const oldest = scores[0];
+      const newest = scores[scores.length - 1];
+      const delta = newest - oldest;
+
+      // Count consecutive declining days (last N entries each lower than previous)
+      let consecutiveDecliningDays = 0;
+      for (let i = scores.length - 1; i > 0; i--) {
+        if (scores[i] < scores[i - 1]) consecutiveDecliningDays++;
+        else break;
+      }
+
+      observation.healthTrend = {
+        scores,
+        delta: Math.round(delta),
+        direction: delta > 3 ? 'improving' : delta < -3 ? 'declining' : 'stable',
+        worstScore: Math.min(...scores),
+        consecutiveDecliningDays,
+      };
+    }
+  } catch {
+    // Non-fatal — trend is optional context
+  }
+
+  // ── Meeting action items from last meeting (Phase 1c) ────────────────────────
+  // Pass ALL action items — Atlas has full project context and can judge which are done.
+  // Fuzzy cross-referencing against task titles was too fragile and produced false negatives.
+  try {
+    const notes: any[] = await tauriAdapter
+      .invoke<any[]>('note:list', { projectId })
+      .catch(() => []) || [];
+
+    const meetingNotes = notes
+      .filter((n) => {
+        try {
+          const meta = typeof n.metadata === 'string' ? JSON.parse(n.metadata) : (n.metadata || {});
+          return meta.type === 'meeting_minutes';
+        } catch { return false; }
+      })
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+    if (meetingNotes.length > 0) {
+      const lastMeeting = meetingNotes[0];
+      const meta = typeof lastMeeting.metadata === 'string'
+        ? JSON.parse(lastMeeting.metadata)
+        : (lastMeeting.metadata || {});
+      const items: any[] = meta.actionItems || [];
+
+      if (items.length > 0) {
+        const meetingDate = meta.date || meta.meetingDate || lastMeeting.createdAt;
+        const daysAgo = meetingDate
+          ? Math.floor((Date.now() - new Date(meetingDate).getTime()) / DAY_MS)
+          : null;
+
+        // Only surface meetings from the last 14 days — older ones are noise
+        if (daysAgo === null || daysAgo <= 14) {
+          observation.incompleteActionItems = items.slice(0, 8).map((item: any) => ({
+            text: item.text || item.description || item.action || '(unnamed)',
+            assignedTo: item.actionBy || item.assignedTo || item.owner || undefined,
+            dueDate: item.dueDate || item.deadline || undefined,
+            _meetingDaysAgo: daysAgo,
+          } as any));
+        }
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  return observation;
+}
+
+/**
+ * Detect cross-project patterns from a set of observations.
+ * Returns human-readable pattern strings for injection into the planning prompt.
+ */
+export function detectPortfolioPatterns(observations: AgentObservation[]): string[] {
+  const patterns: string[] = [];
+  if (observations.length < 2) return patterns;
+
+  // Pattern 1: Multiple projects with overdue RFIs from the same general area
+  const overdueRfiProjects = observations.filter((o) => o.rfiSummary.overdueCount > 0);
+  if (overdueRfiProjects.length >= 2) {
+    patterns.push(
+      `${overdueRfiProjects.length} projects have overdue RFIs: ${overdueRfiProjects.map((o) => o.projectName).join(', ')} — may indicate systemic RFI response issue with a consultant.`
+    );
+  }
+
+  // Pattern 2: Budget overrun in multiple projects
+  const overBudgetProjects = observations.filter((o) => o.financeHealth?.overrun);
+  if (overBudgetProjects.length >= 2) {
+    patterns.push(
+      `${overBudgetProjects.length} projects are over budget: ${overBudgetProjects.map((o) => o.projectName).join(', ')} — portfolio-wide budget pressure.`
+    );
+  }
+
+  // Pattern 3: Multiple projects stalled (high stalled item count)
+  const stalledProjects = observations.filter((o) => o.stalledItems >= 3);
+  if (stalledProjects.length >= 2) {
+    patterns.push(
+      `${stalledProjects.length} projects have stalled tasks (3+): ${stalledProjects.map((o) => o.projectName).join(', ')} — possible resource constraint or blockers.`
+    );
+  }
+
+  // Pattern 4: Critical risks across portfolio
+  const criticalRiskProjects = observations.filter((o) => (o.riskSummary?.criticalCount ?? 0) > 0);
+  if (criticalRiskProjects.length >= 2) {
+    patterns.push(
+      `Critical risks (score ≥15) in ${criticalRiskProjects.length} projects: ${criticalRiskProjects.map((o) => o.projectName).join(', ')}.`
+    );
+  }
+
+  // Pattern 5: Multiple projects with overdue submittals
+  const overdueSubmittalProjects = observations.filter((o) => (o.submittalSummary?.overdueCount ?? 0) > 0);
+  if (overdueSubmittalProjects.length >= 2) {
+    patterns.push(
+      `Overdue submittals in ${overdueSubmittalProjects.length} projects: ${overdueSubmittalProjects.map((o) => o.projectName).join(', ')}.`
+    );
+  }
+
+  return patterns;
+}
+
+/**
+ * Portfolio overload detection — aggregates overdue + stalled tasks by assignee across all projects.
+ * Returns formatted lines describing who is overloaded and on which projects.
+ * Atlas injects this into its planning prompt so it can flag workload imbalance.
+ */
+export function detectPortfolioOverload(observations: AgentObservation[]): string[] {
+  if (observations.length < 2) return [];
+
+  // Map: assignee → { overdueCount, stalledCount, projects: Set<string> }
+  const byAssignee = new Map<string, { overdueCount: number; stalledCount: number; projects: Set<string> }>();
+
+  for (const obs of observations) {
+    const allItems = [...obs.overdueTasks, ...obs.stalledTasks];
+    for (const task of allItems) {
+      if (!task.assignee) continue;
+      const key = task.assignee.trim().toLowerCase();
+      if (!key || key === 'unassigned') continue;
+      const existing = byAssignee.get(key) ?? { overdueCount: 0, stalledCount: 0, projects: new Set<string>() };
+      if (task.daysOverdue != null) existing.overdueCount++;
+      if (task.daysSinceUpdate != null) existing.stalledCount++;
+      existing.projects.add(obs.projectName);
+      byAssignee.set(key, existing);
+    }
+  }
+
+  const lines: string[] = [];
+  for (const [assignee, data] of byAssignee) {
+    const total = data.overdueCount + data.stalledCount;
+    if (total < 3) continue; // Only flag when clearly overloaded
+
+    const projectList = [...data.projects].join(', ');
+    const parts: string[] = [];
+    if (data.overdueCount > 0) parts.push(`${data.overdueCount} overdue`);
+    if (data.stalledCount > 0) parts.push(`${data.stalledCount} stalled`);
+    lines.push(
+      `  • ${assignee} (${projectList}): ${parts.join(' + ')} tasks across ${data.projects.size} project(s) — possible overload`
+    );
+  }
+
+  return lines;
+}

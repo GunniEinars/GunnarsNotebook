@@ -1,0 +1,216 @@
+import { useState } from 'react';
+import { Card, CardContent } from '../ui/card';
+import { Badge } from '../ui/badge';
+import type { CalendarEvent } from '@/shared/types';
+import { Clock, Calendar as CalendarIcon, Edit2, Trash2, RefreshCw } from 'lucide-react';
+import { format } from 'date-fns';
+import { Button } from '../ui/button';
+import { EditEventDialog } from './EditEventDialog';
+import { ConfirmDialog } from '../ui/confirm-dialog';
+import { useToast } from '../ui/toast';
+import { emitDataChanged } from '../../lib/toolExecutor';
+import { eventTypeColors } from '../../lib/statusColors';
+import { tauriAdapter } from '../../lib/tauriAdapter';
+
+interface EventListProps {
+  events: CalendarEvent[];
+  selectedDate?: Date;
+  onEventUpdated?: () => void;
+  onEventDeleted?: (eventId?: string) => void;
+}
+
+const eventTypeConfig = eventTypeColors;
+
+function getRecurrenceLabel(recurrence: NonNullable<CalendarEvent['recurrence']>): string {
+  const labels: Record<string, string> = {
+    daily: 'Daily',
+    weekly: 'Weekly',
+    monthly: 'Monthly',
+    yearly: 'Yearly',
+  };
+  return labels[recurrence.frequency] || 'Recurring';
+}
+
+export function EventList({
+  events,
+  selectedDate,
+  onEventUpdated,
+  onEventDeleted,
+}: EventListProps) {
+  const toast = useToast();
+  const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
+  const [deletingEvent, setDeletingEvent] = useState<CalendarEvent | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const handleDelete = async () => {
+    if (!deletingEvent) return;
+    const eventId = deletingEvent.id;
+    const eventTitle = deletingEvent.title;
+    console.log('[EventList] Deleting event — id:', eventId, 'title:', eventTitle);
+    setIsDeleting(true);
+    try {
+      const rowsAffected = await tauriAdapter.invoke<number>('event_delete', eventId);
+      console.log(
+        '[EventList] event:delete result — rows affected:',
+        rowsAffected,
+        'for id:',
+        eventId
+      );
+      emitDataChanged({ type: 'event', action: 'delete', id: eventId });
+      setDeletingEvent(null);
+      toast.success('Event deleted', 'The event has been removed');
+      onEventDeleted?.(eventId);
+    } catch (error) {
+      console.error('[EventList] Failed to delete event:', error);
+      toast.error('Delete failed', 'Could not delete event');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const filteredEvents = selectedDate
+    ? events.filter((event) => {
+        const eventDate = new Date(event.startDate);
+        return (
+          eventDate.getFullYear() === selectedDate.getFullYear() &&
+          eventDate.getMonth() === selectedDate.getMonth() &&
+          eventDate.getDate() === selectedDate.getDate()
+        );
+      })
+    : events;
+
+  const sortedEvents = [...filteredEvents].sort(
+    (a, b) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime()
+  );
+
+  if (sortedEvents.length === 0) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="text-center py-12 rounded-lg border border-dashed border-muted-foreground/25"
+      >
+        <CalendarIcon className="mx-auto h-12 w-12 text-gray-400" />
+        <h3 className="mt-2 text-sm font-semibold text-gray-900">
+          {selectedDate ? 'No events on this date' : 'No events scheduled'}
+        </h3>
+        <p className="mt-1 text-sm text-gray-500">
+          {selectedDate
+            ? 'Click "New Event" to add an event on this date.'
+            : 'Click "New Event" to create your first event.'}
+        </p>
+      </div>
+    );
+  }
+
+  // Helper to convert minutes since midnight to HH:MM format
+  const formatMinutesAsTime = (minutes: number): string => {
+    const hours = Math.floor(minutes / 60);
+    const mins = minutes % 60;
+    return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+  };
+
+  return (
+    <div className="space-y-3">
+      {sortedEvents.map((event) => {
+        const eventType = eventTypeConfig[event.type] || eventTypeConfig.other;
+        const startDate = new Date(event.startDate);
+
+        return (
+          <Card key={event.id} className="hover:shadow-md transition-all group">
+            <CardContent className="p-4">
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 mb-2 flex-wrap">
+                    <h3 className="font-semibold truncate">{event.title}</h3>
+                    <Badge className={eventType.color} variant="outline">
+                      {eventType.label}
+                    </Badge>
+                    {event.recurrence && (
+                      <Badge variant="outline" className="text-xs gap-1">
+                        <RefreshCw className="h-2.5 w-2.5" />
+                        {getRecurrenceLabel(event.recurrence)}
+                      </Badge>
+                    )}
+                  </div>
+
+                  {event.description && (
+                    <p className="text-sm text-muted-foreground mb-2 line-clamp-2">
+                      {event.description}
+                    </p>
+                  )}
+
+                  <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                    <div className="flex items-center gap-1">
+                      <CalendarIcon className="h-3 w-3" />
+                      <span>{format(startDate, 'MMM dd, yyyy')}</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Clock className="h-3 w-3" />
+                      <span>
+                        {formatMinutesAsTime(event.startTime)} -{' '}
+                        {formatMinutesAsTime(event.endTime)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {!event.isVirtualRecurrence && (
+                  <div className="flex items-start gap-2">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="opacity-0 group-hover:opacity-100 transition-opacity h-8 w-8"
+                      onClick={() => setEditingEvent(event)}
+                    >
+                      <Edit2 className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="opacity-0 group-hover:opacity-100 transition-opacity h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDeletingEvent(event);
+                      }}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        );
+      })}
+
+      {editingEvent && (
+        <EditEventDialog
+          event={editingEvent}
+          open={!!editingEvent}
+          onOpenChange={(open) => !open && setEditingEvent(null)}
+          onEventUpdated={() => {
+            setEditingEvent(null);
+            onEventUpdated?.();
+          }}
+          onEventDeleted={() => {
+            const deletedId = editingEvent?.id;
+            setEditingEvent(null);
+            onEventDeleted?.(deletedId);
+          }}
+        />
+      )}
+
+      <ConfirmDialog
+        open={!!deletingEvent}
+        onOpenChange={(open) => !open && setDeletingEvent(null)}
+        title="Delete Event"
+        description={`Are you sure you want to delete "${deletingEvent?.title}"? This action cannot be undone.`}
+        confirmText="Delete"
+        variant="destructive"
+        onConfirm={handleDelete}
+        loading={isDeleting}
+      />
+    </div>
+  );
+}

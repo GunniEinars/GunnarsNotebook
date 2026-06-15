@@ -1,0 +1,636 @@
+/**
+ * RAG Service — Phase 6A: Backend-First Architecture
+ *
+ * Retrieval-Augmented Generation service for semantic search and context retrieval.
+ * Orchestrates backend (SQLite chunk_embeddings) and frontend (in-memory vectorStore) search.
+ *
+ * SEARCH PRIORITY (Phase 6A):
+ *   1. Backend semantic search (chunk_embeddings via IPC) — when kbIds are available
+ *   2. Auto-detect kbIds from project context (linked knowledge bases) when none provided
+ *   3. Frontend vector store as fallback for offline/edge cases
+ *
+ * Backend is the single source of truth for semantic search because:
+ *   - It persists across app restarts (no re-indexing needed)
+ *   - It handles incremental embedding updates (Phase 6B)
+ *   - It provides consistent results from any chat context
+ */
+
+import { vectorStore, SearchResult } from './vectorStore';
+import { documentIndexer, IndexedDocument } from './documentIndexer';
+import { tokenManager } from './tokenManager';
+import { ollamaService } from './ollamaService';
+import { tauriAdapter } from './tauriAdapter';
+
+export interface RAGConfig {
+  topK: number;
+  minSimilarity: number;
+  maxContextTokens: number;
+  includeMetadata: boolean;
+  rerankResults: boolean;
+}
+
+export interface RAGQuery {
+  query: string;
+  sources?: string[];
+  maxResults?: number;
+  /** Maximum characters to return in context text (for policy-driven budgeting) */
+  maxChars?: number;
+  includeContext?: boolean;
+  /** Knowledge base IDs to query via backend semantic search (chunk_embeddings table).
+   *  When provided, backend is searched FIRST. When omitted, auto-detected from project context. */
+  kbIds?: string[];
+  /** Project ID — used to auto-detect linked knowledge bases when kbIds not provided */
+  projectId?: string;
+  /** Cross-reference mode: returns chunks from ALL docs in project-linked KBs, not just one.
+   *  Used by multiDocSynthesisService for cross-document analysis. */
+  crossReference?: boolean;
+}
+
+export interface RAGContext {
+  query: string;
+  relevantDocuments: SearchResult[];
+  contextText: string;
+  totalTokens: number;
+  sources: string[];
+  /** Metadata about search coverage and failures */
+  metadata?: {
+    fromBackend: boolean;
+    partialFailures?: number;
+    failedKbIds?: string[];
+  };
+}
+
+export interface RAGResponse {
+  success: boolean;
+  context: RAGContext | null;
+  error?: string;
+}
+
+const DEFAULT_CONFIG: RAGConfig = {
+  topK: 6, // Balanced: notebook uses 6, dashboard uses 5
+  minSimilarity: 0.3,
+  // Increased from 400 → 600: foreground 4b is ~80tok/s, so extra 200 tokens costs ~2.5s
+  // Dual retrieval (chunk + question embeddings) needs room for richer context
+  maxContextTokens: 600,
+  includeMetadata: true,
+  rerankResults: true,
+};
+
+export class RAGService {
+  private config: RAGConfig;
+  private isEnabled: boolean = false;
+
+  constructor(config?: Partial<RAGConfig>) {
+    this.config = { ...DEFAULT_CONFIG, ...config };
+  }
+
+  /**
+   * Enable/disable RAG
+   */
+  setEnabled(enabled: boolean): void {
+    this.isEnabled = enabled;
+  }
+
+  /**
+   * Check if RAG is enabled
+   */
+  isRAGEnabled(): boolean {
+    return this.isEnabled;
+  }
+
+  /**
+   * Detect if a query is a RAG query
+   */
+  detectRAGQuery(query: string): boolean {
+    const ragPatterns = [
+      /search\s+(?:my\s+)?(?:documents?|knowledge|notes|papers)/i,
+      /find\s+(?:information|details?|content)\s+about/i,
+      /what\s+(?:does|is|are)\s+(?:my|the|this)\s+\w+\s+(?:say|contain|show)/i,
+      /based\s+on\s+(?:my|the)\s+(?:documents?|notes)/i,
+      /in\s+(?:my|the)\s+(?:docs?|notes|papers)/i,
+      /remember\s+(?:when|from)\s+\w+/i,
+      /my\s+(?:previous|earlier)\s+\w+/i,
+      // Document analysis patterns - these trigger RAG context
+      /extract\s+(?:meeting\s+minutes|details?|content|information)/i,
+      /analyze\s+(?:the\s+)?(?:documents?|pdf|file)/i,
+      /summarize\s+(?:the\s+)?(?:documents?|pdf|file|meeting)/i,
+      /what\s+is\s+(?:in|inside)\s+(?:the\s+)?(?:document|pdf)/i,
+      /read\s+(?:the\s+)?(?:documents?|pdf)/i,
+      /get\s+(?:the\s+)?(?:meeting\s+)?(?:minutes|notes|details)/i,
+      // More general patterns
+      /meeting\s+minutes/i,
+      /from\s+(?:the\s+)?(?:documents?|pdf|files)/i,
+      /in\s+(?:these|those)\s+docs?/i,
+      /the\s+(?:pdf|document|file)s?/i,
+      /docs?\s+you\s+(?:have|know)/i,
+    ];
+
+    return ragPatterns.some((pattern) => pattern.test(query));
+  }
+
+  /**
+   * Execute RAG query — Backend-First Architecture (Phase 6A).
+   *
+   * Search priority:
+   *   1. Backend semantic search (chunk_embeddings) — when kbIds are available or auto-detected
+   *   2. Frontend vector store as fallback — only when backend returns insufficient results
+   *   3. Auto-detect kbIds from project context when none provided
+   *
+   * Backend is preferred because it persists across restarts, handles incremental
+   * updates (Phase 6B), and provides consistent results from any chat context.
+   */
+  async query(query: string): Promise<RAGResponse>;
+  async query(options: RAGQuery): Promise<RAGResponse>;
+  async query(queryOrOptions: string | RAGQuery): Promise<RAGResponse> {
+    const query = typeof queryOrOptions === 'string' ? { query: queryOrOptions } : queryOrOptions;
+
+    try {
+      // ── Step 1: Resolve kbIds — auto-detect from project context if missing ──
+      let kbIds = query.kbIds || [];
+      if (kbIds.length === 0) {
+        kbIds = await this.autoDetectKbIds(query.projectId);
+      }
+
+      const stats = documentIndexer.getStats();
+      const hasLocalDocs = stats.documents > 0;
+      const hasKbIds = kbIds.length > 0;
+
+      if (!hasLocalDocs && !hasKbIds) {
+        return { success: false, context: null, error: 'No documents indexed' };
+      }
+
+      let results: SearchResult[] = [];
+      const failures: { source: string; reason: string }[] = [];
+      const topK = query.maxResults || this.config.topK;
+      let usedBackend = false;
+
+      // ── Step 2: BACKEND-FIRST — search chunk_embeddings via IPC ──────────────
+      if (hasKbIds) {
+        const searchPromises = kbIds.map((kbId) =>
+          this.backendSemanticSearch(kbId, query.query, topK)
+        );
+
+        const searchResults = await Promise.allSettled(searchPromises);
+
+        searchResults.forEach((result, index) => {
+          if (result.status === 'fulfilled') {
+            results.push(...result.value);
+            console.log(
+              `[RAGService] Backend search for kbId ${kbIds[index]} succeeded, ${result.value.length} results`
+            );
+          } else {
+            const reason =
+              result.reason instanceof Error ? result.reason.message : String(result.reason);
+            failures.push({ source: kbIds[index], reason });
+            console.warn(`[RAGService] Backend search for kbId ${kbIds[index]} failed:`, reason);
+          }
+        });
+
+        usedBackend = true;
+
+        if (failures.length > 0) {
+          console.warn(
+            `[RAGService] Partial RAG failure: ${failures.length}/${kbIds.length} backend searches failed`,
+            failures.map((f) => `${f.source}: ${f.reason}`)
+          );
+        }
+      }
+
+      // ── Step 3: FRONTEND FALLBACK — supplement only if backend returned insufficient results ──
+      // Run local search if: (a) no kbIds available, or (b) backend returned fewer than topK/2 results
+      const backendInsufficient = results.length < Math.ceil(topK / 2);
+      if (hasLocalDocs && (!hasKbIds || backendInsufficient)) {
+        try {
+          const embedding = await this.generateQueryEmbedding(query.query);
+          const localResults = await this.search(embedding, query);
+          console.log(`[RAGService] Local fallback search returned ${localResults.length} results`);
+          results.push(...localResults);
+        } catch (e) {
+          console.warn('[RAGService] Local fallback search failed:', e);
+          // Non-fatal — backend results (if any) are still valid
+        }
+      }
+
+      // ── Step 4: Merge, deduplicate, and sort by score ─────────────────────────
+      // Deduplicate by content similarity (not just ID) to avoid near-duplicate chunks
+      results.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+      const seen = new Set<string>();
+      results = results
+        .filter((r) => {
+          // Deduplicate by ID first
+          if (seen.has(r.id)) return false;
+          seen.add(r.id);
+          return true;
+        })
+        .slice(0, topK);
+
+      if (results.length === 0) {
+        const errorMsg =
+          failures.length > 0
+            ? `No results found (${failures.length} backend searches failed)`
+            : 'No relevant documents found';
+        return { success: false, context: null, error: errorMsg };
+      }
+
+      // Track access on top-3 results (fire-and-forget) so future searches rank them higher
+      results.slice(0, 3).forEach((r) => {
+        const src = r.metadata?.source;
+        if (src) {
+          tauriAdapter.invoke('embedding_track_access', { source: src }).catch(() => {});
+        }
+      });
+
+      const context = await this.buildContext(results, query);
+      // Add search coverage metadata to indicate backend-first path and any failures
+      if (context) {
+        context.metadata = {
+          fromBackend: usedBackend,
+          partialFailures: failures.length > 0 ? failures.length : undefined,
+          failedKbIds: failures.length > 0 ? failures.map((f) => f.source) : undefined,
+        };
+      }
+      return { success: true, context };
+    } catch (error) {
+      console.error('[RAGService] Query failed:', error);
+      return {
+        success: false,
+        context: null,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      };
+    }
+  }
+
+  /**
+   * Auto-detect knowledge base IDs from project context.
+   * When the user doesn't specify kbIds, we check the project's linked knowledge bases.
+   * This makes RAG "just work" without the caller needing to pass kbIds explicitly.
+   */
+  private async autoDetectKbIds(projectId?: string): Promise<string[]> {
+    const kbIds: string[] = [];
+
+    try {
+      // If a projectId is provided, get its linked knowledge bases
+      if (projectId) {
+        const linkedKbs = await tauriAdapter.invoke<any[]>(
+          'project:getLinkedKnowledgeBases',
+          projectId
+        );
+        if (linkedKbs && linkedKbs.length > 0) {
+          linkedKbs.forEach((kb: any) => {
+            if (kb.id && !kbIds.includes(kb.id)) kbIds.push(kb.id);
+          });
+          console.log(`[RAGService] Auto-detected ${kbIds.length} KBs from project ${projectId}`);
+          return kbIds;
+        }
+      }
+
+      // Fallback: get ALL knowledge bases — user may not have a project context
+      const allKbs = await tauriAdapter.invoke<any[]>('knowledgebase:list', undefined);
+      if (allKbs && allKbs.length > 0) {
+        allKbs.forEach((kb: any) => {
+          if (kb.id && !kbIds.includes(kb.id)) kbIds.push(kb.id);
+        });
+        console.log(`[RAGService] Auto-detected ${kbIds.length} KBs from all knowledge bases`);
+      }
+    } catch (e) {
+      console.warn('[RAGService] Auto-detect kbIds failed:', e);
+    }
+
+    return kbIds;
+  }
+
+  private async backendSemanticSearch(
+    kbId: string,
+    query: string,
+    limit: number
+  ): Promise<SearchResult[]> {
+    try {
+      const semanticResults: Array<{
+        chunk_id: string;
+        score: number;
+        text?: string;
+        page_number?: number;
+        section_title?: string;
+      }> =
+        (await tauriAdapter.invoke('knowledgebase:semanticSearch', {
+          kbId,
+          query,
+          limit: limit * 2,
+        })) || [];
+
+      return semanticResults.map((r) => ({
+        id: r.chunk_id || '',
+        score: typeof r.score === 'number' ? r.score : 0,
+        metadata: {
+          chunkIndex: 0,
+          contentPreview: (r.text as string)?.substring(0, 800) || '',
+          page: r.page_number ?? undefined,
+          source: 'backend-semantic',
+        },
+      }));
+    } catch (error) {
+      console.error(`[RAGService] Backend semantic search failed for kbId ${kbId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Search for relevant documents
+   */
+  async search(embedding: number[], query: RAGQuery): Promise<SearchResult[]> {
+    const topK = query.maxResults || this.config.topK;
+    const queryText = query.query;
+
+    // If specific sources are requested
+    if (query.sources && query.sources.length > 0) {
+      if (this.config.rerankResults) {
+        console.log(
+          `[RAGService] Performing hybrid search with source filtering for: "${queryText}"`
+        );
+        const results = await vectorStore.hybridSearchBySource(
+          embedding,
+          queryText,
+          query.sources,
+          topK,
+          this.config.minSimilarity,
+          0.7,
+          0.3
+        );
+        console.log(
+          `[RAGService] Hybrid search with source filter returned ${results.length} results`
+        );
+        return results;
+      }
+      const results = await vectorStore.searchBySource(embedding, query.sources, topK);
+      console.log(
+        `[RAGService] Vector search with source filter returned ${results.length} results`
+      );
+      return results;
+    }
+
+    if (this.config.rerankResults) {
+      console.log(
+        `[RAGService] Performing hybrid search for: "${queryText}" (minScore=${this.config.minSimilarity})`
+      );
+      const results = await vectorStore.hybridSearch(
+        embedding,
+        queryText,
+        topK,
+        this.config.minSimilarity,
+        0.7, // vector weight
+        0.3 // keyword weight
+      );
+      console.log(`[RAGService] Hybrid search returned ${results.length} results`);
+      return results;
+    }
+
+    const results = await vectorStore.search(embedding, topK, this.config.minSimilarity);
+    console.log(`[RAGService] Vector search returned ${results.length} results`);
+    return results;
+  }
+
+  /**
+   * Generate embedding for query via Ollama nomic-embed-text.
+   * Throws if Ollama is unavailable — caller's try/catch returns { success: false }.
+   */
+  private async generateQueryEmbedding(query: string): Promise<number[]> {
+    return await ollamaService.generateEmbedding(query);
+  }
+
+  /**
+   * Build context text from search results.
+   * Handles both local vectorStore entries AND backend semantic search results.
+   * Backend results (from CEO+Lib chunk_embeddings) carry their text in
+   * result.metadata.contentPreview — they have no vectorStore entry.
+   */
+  private async buildContext(results: SearchResult[], query: RAGQuery): Promise<RAGContext> {
+    let contextText = '';
+    const sources: string[] = [];
+    const uniqueSources = new Set<string>();
+
+    for (const result of results) {
+      const entry = vectorStore.get(result.id);
+      const backendMeta = (result as any).metadata as Record<string, any> | undefined;
+
+      // Resolve content — local vectorStore entry takes precedence.
+      // Backend semantic results have no vectorStore entry; their text is in
+      // result.metadata.contentPreview (set during query() IPC bridge).
+      const contentPreview: string =
+        entry?.metadata.contentPreview || backendMeta?.contentPreview || '';
+
+      if (!contentPreview) continue;
+
+      const source: string = entry?.metadata.source || backendMeta?.source || 'knowledge-base';
+
+      const title: string | undefined = entry?.metadata.title;
+      const page: number | undefined = entry?.metadata.page;
+      const sectionTitle: string | undefined = backendMeta?.sectionTitle;
+
+      // Add to unique source list
+      if (!uniqueSources.has(source)) {
+        uniqueSources.add(source);
+        sources.push(source);
+      }
+
+      // Build context segment
+      let segment = `[Source: ${source}`;
+      if (title) segment += ` - ${title}`;
+      else if (sectionTitle) segment += ` - ${sectionTitle}`;
+      if (page) segment += ` (Page ${page})`;
+      segment += ']\n';
+
+      segment += contentPreview;
+      segment += '\n---\n';
+
+      // Check token limit
+      const segmentTokens = tokenManager.estimateTokens(segment);
+      const currentTokens = tokenManager.estimateTokens(contextText);
+
+      if (currentTokens + segmentTokens > this.config.maxContextTokens) {
+        break;
+      }
+
+      // Check character limit if specified (policy-driven budget)
+      if (query.maxChars && contextText.length + segment.length > query.maxChars) {
+        const remainingChars = query.maxChars - contextText.length;
+        if (remainingChars > 100) {
+          contextText += segment.substring(0, remainingChars) + '...[truncated]\n';
+        }
+        break;
+      }
+
+      contextText += segment;
+    }
+
+    return {
+      query: query.query,
+      relevantDocuments: results,
+      contextText: contextText.trim(),
+      totalTokens: tokenManager.estimateTokens(contextText),
+      sources,
+    };
+  }
+
+  /**
+   * Index a document for RAG
+   */
+  async indexDocument(
+    source: string,
+    content: string,
+    metadata?: { title?: string }
+  ): Promise<IndexedDocument> {
+    return await documentIndexer.indexDocument(source, content, metadata);
+  }
+
+  /**
+   * Index a file for RAG
+   */
+  async indexFile(file: File): Promise<IndexedDocument> {
+    return await documentIndexer.indexFile(file);
+  }
+
+  /**
+   * Remove a document from RAG index
+   */
+  async removeDocument(source: string): Promise<boolean> {
+    return await documentIndexer.removeDocument(source);
+  }
+
+  /**
+   * Clear all RAG documents
+   */
+  async clearAll(): Promise<void> {
+    await documentIndexer.clearAll();
+  }
+
+  /**
+   * Get list of indexed documents
+   */
+  getIndexedDocuments(): IndexedDocument[] {
+    return documentIndexer.getIndexedDocuments();
+  }
+
+  /**
+   * Get RAG statistics
+   */
+  getStats(): {
+    enabled: boolean;
+    documents: number;
+    totalChunks: number;
+    memoryUsage: number;
+  } {
+    const docStats = documentIndexer.getStats();
+    return {
+      enabled: this.isEnabled,
+      documents: docStats.documents,
+      totalChunks: docStats.totalChunks,
+      memoryUsage: docStats.memoryUsage,
+    };
+  }
+
+  /**
+   * Configure RAG settings
+   */
+  configure(config: Partial<RAGConfig>): void {
+    this.config = { ...this.config, ...config };
+  }
+
+  /**
+   * Get current configuration
+   */
+  getConfig(): RAGConfig {
+    return { ...this.config };
+  }
+
+  /**
+   * Select relevant sections from document content based on query.
+   * This is deterministic (no AI) and runs before model invocation.
+   *
+   * Used by local document analysis to select only relevant sections,
+   * reducing context size and improving extraction quality.
+   */
+  selectRelevantSections(content: string, query: string, maxSections: number = 3): string[] {
+    // Split content by semantic boundaries
+    const rawSections = content.split(/(?:\n\s*){2,}|\n#{1,3}\s+|\n[A-Z][A-Z\s]{2,}\n/);
+
+    // Clean and filter sections
+    const sections = rawSections
+      .map((s) => s.trim())
+      .filter((s) => s.length > 50)
+      .slice(0, 20);
+
+    // Extract query keywords
+    const keywords = query
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length > 2)
+      .slice(0, 10);
+
+    // Score each section
+    const scored = sections.map((section) => {
+      const sectionLower = section.toLowerCase();
+      const score = keywords.filter((kw) => sectionLower.includes(kw)).length;
+      return { section, score };
+    });
+
+    // Return top sections
+    const topSections = scored
+      .sort((a, b) => b.score - a.score)
+      .slice(0, maxSections)
+      .map((s) => s.section);
+
+    return topSections.length > 0 ? topSections : sections.slice(0, maxSections);
+  }
+
+  /**
+   * Export RAG index
+   */
+  exportIndex(): string {
+    return vectorStore.exportData();
+  }
+
+  /**
+   * Import RAG index
+   */
+  async importIndex(jsonData: string): Promise<{ success: boolean; documentsImported: number }> {
+    // First clear existing
+    await this.clearAll();
+
+    // Import vector store
+    const result = await vectorStore.importData(jsonData);
+
+    return {
+      success: result.success,
+      documentsImported: result.entriesImported,
+    };
+  }
+}
+
+// Export singleton
+export const ragService = new RAGService();
+
+// Utility functions
+export function createRAGPrompt(query: string, context: RAGContext): string {
+  if (!context.contextText) {
+    return query;
+  }
+
+  return `
+## Task
+Answer the user's question based on the provided context.
+
+## Context
+${context.contextText}
+
+## User Question
+${query}
+
+## Instructions
+- Base your answer primarily on the context provided
+- Cite sources when possible
+- If the context doesn't contain relevant information, say so
+- Provide a clear, concise answer
+
+## Answer
+`.trim();
+}

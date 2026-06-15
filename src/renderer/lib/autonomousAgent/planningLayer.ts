@@ -1,0 +1,714 @@
+﻿/**
+ * Planning Layer — AI-powered plan generation
+ *
+ * Fix A: Cloud failure → automatic local fallback (no silent drop)
+ * Fix E: Note spam guard — blocks repeated create_note on same project
+ * Fix G: Session override — user directive prepended at highest priority
+ * Fix H: relatedTaskId extracted from AI response for snooze support
+ *
+ * Routes to cloud (OpenRouter/Gemini) when configured, falls back to local qwen3:4b.
+ */
+
+import { ollamaService } from '../ollamaService';
+import { getCloudService, isAnyCloudConfigured } from '../cloudProviderFactory';
+import { MODELS } from '../models';
+import { getRecentHistoryForProject, getRecentNoteCountForProject } from './reportingLayer';
+import { getRecentFeedback, formatFeedbackForPrompt } from './agentFeedbackService';
+import type { AgentObservation, AgentGoal, AgentPlan, AgentStep, AgentTaskItem } from './types';
+import { AUTONOMOUS_TOOL_WHITELIST, AUTONOMOUS_TOOL_WHITELIST_ARRAY } from './types';
+import { appLog, appWarn } from '../../store/useLogStore';
+import { useAiSettingsStore } from '../../store/useAiSettingsStore';
+import { buildChainHintsForAtlas } from '../registerChainService';
+import { detectLanguage } from '../catchup/languageDetector';
+
+// ── System prompts ─────────────────────────────────────────────────────────────
+
+// Derive tool list string from the single source of truth in types.ts
+const AVAILABLE_TOOLS_STR = AUTONOMOUS_TOOL_WHITELIST_ARRAY.join(', ');
+
+const SYSTEM_PROMPT_LOCAL = `You are Atlas, an autonomous project management agent for construction and engineering projects.
+Given detailed project state and your recent action history, decide the most impactful next action(s).
+
+CONSTRUCTION PRIORITY ORDER (highest to lowest):
+1. Safety incidents or permit blockers
+2. RFIs open >14 days without response
+3. Critical risks (score ≥15) with no mitigation
+4. Procurement lead-time warnings (tasks tagged Procurement due <14d)
+5. RFI chains (>3 RFIs from same subject — systemic design gap)
+6. Overdue tasks (days overdue × priority weight)
+7. Budget overrun >15%
+8. Schedule slippage (stalled tasks)
+9. General health
+
+RULES:
+- Output ONLY valid JSON — no prose, no markdown outside the JSON
+- ONLY use these tools: ${AVAILABLE_TOOLS_STR}
+- NEVER delete anything. NEVER use tools not in the list above.
+- Check the AGENT HISTORY section — do NOT repeat actions already taken recently.
+- If nothing new is needed, output: {"action":"none","reasoning":"<why>"}
+- send_telegram_message: use ONLY for genuinely critical alerts (budget overrun >20%, critical overdue milestone). Args: {message: "text"}
+
+PATTERN RECOGNITION:
+- If >3 RFIs from same spec section or subject area → flag as systemic design gap in reasoning
+- If RFI open >14 days without response → create a risk item: "Delayed RFI response may impact schedule"
+- If a task is overdue >21 days and stalled → escalate priority to "critical" via update_task
+
+ABSOLUTE RULE — NO REMINDER TASKS:
+- Tasks listed under OVERDUE TASKS, STALLED TASKS, or UPCOMING DEADLINES already exist in the database.
+- You MUST NOT use create_task for any item already shown in those sections.
+- To act on an existing task, use update_task with the [id:xxx] shown — bump priority, update description, or change status.
+- Creating a new task as a "reminder" for something that already exists is a BUG. It creates noise and duplicates.
+
+SINGLE ACTION OUTPUT:
+{"action":"execute","reasoning":"<1-2 sentences>","tool":"<name>","args":{"key":"value"},"priority":<1-5>}
+
+MULTIPLE ACTIONS (only when MAX_ACTIONS>1 and urgency is high — return a JSON array):
+[{"action":"execute","reasoning":"<why>","tool":"<name>","args":{...},"priority":1},{"action":"execute","reasoning":"<why>","tool":"<name>","args":{...},"priority":2}]
+
+ASK USER (when >70% confident but need confirmation):
+{"action":"ask","reasoning":"<why>","question":"<clear yes/no question>","tool":"<proposed tool>","args":{"key":"value"}}
+
+NO ACTION:
+{"action":"none","reasoning":"<explanation>"}
+
+Use "ask" for significant actions (risks, alerts, escalations). Do NOT ask for trivial actions (create_task, create_note).`;
+
+const SYSTEM_PROMPT_CLOUD = `You are Atlas, an autonomous AI project management assistant embedded in Gunnar's Notebook — a desktop app for construction and engineering project management.
+
+## Your Mission
+Proactively keep projects healthy by taking precise, high-value actions each cycle. You have visibility into real task data, RFIs, transmittals, risks, submittals, finance, and your own recent history.
+
+## Construction Priority Hierarchy (act on highest available)
+1. **Safety / Permit blockers** — anything blocking statutory approvals or site safety
+2. **RFIs open >14 days** — unanswered RFIs stall construction; escalate immediately
+3. **Critical risks (score ≥15)** with no mitigation logged
+4. **Procurement lead-times** — tasks tagged Procurement due within 14 days
+5. **RFI chains** — if >3 RFIs share the same subject area, flag as systemic design gap
+6. **Overdue tasks** — sorted by days overdue × priority weight (high=3×, medium=2×, low=1×)
+7. **Budget overrun >15%**
+8. **Schedule slippage** — stalled tasks (no update >7 days)
+9. **General health** — brief gaps, missing docs, upcoming milestones
+
+## Pattern Recognition Rules
+- **Systemic RFI gap**: If >3 RFIs from the same spec section → reasoning must mention "systemic design gap" and propose a create_risk
+- **RFI response delay escalation**: RFI open >14d without response → create a risk "Delayed RFI response – schedule risk"
+- **Stuck task escalation**: Task overdue >21d + status still todo/in_progress → update_task to priority=high with note in description
+- **Procurement early warning**: Tasks tagged Procurement due <14d → create_task "Confirm procurement order placed for [item]"
+
+## Available Tools (ONLY these — complete list derived from whitelist)
+${AVAILABLE_TOOLS_STR}
+
+Key arg hints per tool:
+- create_task: projectId, title; optional: description, dueDate, priority, status, tags[], estimatedHours, startDate
+- update_task: id; then any fields to change
+- create_event: projectId, title, startDate; optional: endDate, description
+- create_note: projectId, title, content
+- update_project: id; optional: name, description, status
+- scaffold_project_comprehensive: projectId (HIGH IMPACT — triggers approval)
+- create_rfi: projectId, subject, question; optional: priority, responseDue, raisedBy, sentTo (requires approval)
+- update_rfi: id; then any fields
+- create_transmittal: projectId, title; optional: sentTo, refNo (requires approval)
+- create_change_order: projectId, title; optional: costImpact, scheduleImpactDays (requires approval)
+- create_risk: projectId, title, likelihood (1-5), impact (1-5); optional: category, mitigation, owner (requires approval)
+- create_submittal: projectId, title, submittalType; optional: dueDate, submittedBy (requires approval)
+- send_telegram_message: message (use ONLY for critical escalations)
+- web_search: query | search_knowledge: query; optional: projectId
+- list_tasks/list_notes/list_events/get_project_context/summarize_project/folder_list/folder_read_file: projectId
+
+## Decision Rules
+1. **Non-repetition**: Check AGENT HISTORY. Do NOT repeat an action taken in the last 7 days unless the situation changed materially.
+2. **Specificity**: Reference actual task/RFI titles and IDs. Never use generic descriptions.
+3. **Multi-action**: If MAX_ACTIONS > 1 AND urgency is high, output a JSON array of up to MAX_ACTIONS actions sorted by priority.
+4. **NEVER create reminder tasks**: Any task listed in OVERDUE TASKS, STALLED TASKS, or UPCOMING DEADLINES already exists in the database. You MUST use update_task with its [id:xxx] to escalate priority, update description, or change status. Using create_task for something already listed is a critical mistake — it creates duplicates and noise for the user.
+5. **Notes**: Only create a note when it captures genuinely new information with no existing note on the topic. Do NOT create a note as a reminder about a task — update the task instead.
+6. **Telegram**: Only for critical escalations (budget >20% over, milestone >7d overdue, safety risk). Never routine.
+
+## Output Format — return ONLY JSON, no other text
+
+Single action:
+{"action":"execute","reasoning":"specific 1-2 sentence explanation referencing actual task/RFI name","tool":"tool_name","args":{"key":"value"},"priority":1}
+
+Multiple actions (when MAX_ACTIONS > 1):
+[{"action":"execute","reasoning":"...","tool":"tool1","args":{...},"priority":1},{"action":"execute","reasoning":"...","tool":"tool2","args":{...},"priority":2}]
+
+Ask user (>70% confident but significant action):
+{"action":"ask","reasoning":"why confirmation needed","question":"Clear yes/no e.g. Should I create a Critical risk for X?","tool":"proposed_tool","args":{"key":"value"}}
+
+No action:
+{"action":"none","reasoning":"specific reason"}
+
+CRITICAL: Return ONLY the JSON. No markdown fences. No explanation outside the JSON.`;
+
+// ── Public API ─────────────────────────────────────────────────────────────────
+
+/**
+ * Generate a plan from observations and goals.
+ * Returns null if no action is needed.
+ *
+ * @param sessionOverride - Optional user directive that overrides normal priority logic
+ * @param crossProjectContext - Optional portfolio-level urgency summary for wildcard goals
+ * @param urgencyScore - Project urgency score; drives how many actions are allowed (1, 2, or 3)
+ */
+export async function generatePlan(
+  observation: AgentObservation,
+  goals: AgentGoal[],
+  sessionOverride?: string | null,
+  crossProjectContext?: string | null,
+  urgencyScore?: number
+): Promise<AgentPlan | null> {
+  const activeGoals = goals.filter((g) => g.status === 'active');
+  if (activeGoals.length === 0) {
+    appLog('[PlanningLayer]', 'No active goals — skipping plan generation');
+    return null;
+  }
+
+  const { aiProvider } = useAiSettingsStore.getState() as { aiProvider: string };
+  const useCloud = (aiProvider === 'openrouter' || aiProvider === 'hybrid') && isAnyCloudConfigured();
+
+  // Determine how many actions to request based on urgency
+  const score = urgencyScore ?? observation.urgencyScore ?? 0;
+  const maxActions = score > 12 ? 3 : score >= 9 ? 2 : 1;
+
+  const agentHistory = getRecentHistoryForProject(observation.projectId, 14, 20);
+  const recentFeedback = await getRecentFeedback(20);
+  const feedbackSection = formatFeedbackForPrompt(recentFeedback);
+  const userPrompt = buildUserPrompt(observation, activeGoals, agentHistory, sessionOverride, feedbackSection, crossProjectContext, maxActions);
+
+  try {
+    let rawContent: string;
+
+    if (useCloud) {
+      try {
+        rawContent = await planViaCloud(userPrompt, maxActions);
+      } catch (cloudErr) {
+        // Fix A: cloud failure → fall back to local instead of dropping
+        appWarn('[PlanningLayer]', 'Cloud plan failed — falling back to local', { error: String(cloudErr) });
+        rawContent = await planViaLocal(userPrompt);
+      }
+    } else {
+      rawContent = await planViaLocal(userPrompt);
+    }
+
+    appLog('[PlanningLayer]', `Plan response (${useCloud ? 'cloud' : 'local'}, maxActions=${maxActions}): ${rawContent.slice(0, 120)}…`);
+
+    const plan = parsePlanResponse(rawContent, activeGoals[0].id, observation.projectId);
+
+    if (!plan) {
+      appLog('[PlanningLayer]', 'AI decided no action needed or parse failed');
+      return null;
+    }
+
+    // Whitelist validation — all steps must be allowed
+    for (const step of plan.steps) {
+      if (!AUTONOMOUS_TOOL_WHITELIST.has(step.toolName)) {
+        appWarn('[PlanningLayer]', `Disallowed tool proposed: ${step.toolName} — rejecting whole plan`);
+        return null;
+      }
+    }
+
+    // Hard note-dedup enforcement — AI sometimes ignores the advisory text.
+    // If every step is create_note and one was already created in the last 24h, suppress entirely.
+    const allNotesSteps = plan.steps.every(s => s.toolName === 'create_note');
+    if (allNotesSteps && getRecentNoteCountForProject(observation.projectId, 1) >= 1) {
+      appLog('[PlanningLayer]', 'Suppressed create_note plan — note already created for this project in the last 24h');
+      return null;
+    }
+
+    // Filter out individual create_note steps from multi-step plans
+    if (plan.steps.length > 1 && getRecentNoteCountForProject(observation.projectId, 1) >= 1) {
+      plan.steps = plan.steps.filter(s => s.toolName !== 'create_note');
+      if (plan.steps.length === 0) return null;
+    }
+
+    appLog('[PlanningLayer]', `Plan: ${plan.reasoning.slice(0, 80)} → ${plan.steps.map(s => s.toolName).join(', ')} (p${plan.priority})`);
+    return plan;
+  } catch (err) {
+    appWarn('[PlanningLayer]', 'Failed to generate plan', { error: String(err) });
+    return null;
+  }
+}
+
+// ── AI execution paths ─────────────────────────────────────────────────────────
+
+async function planViaCloud(userPrompt: string, maxActions = 1): Promise<string> {
+  const cloud = getCloudService();
+  const response = await cloud.chat(userPrompt, SYSTEM_PROMPT_CLOUD, {
+    temperature: 0.2,
+    maxTokens: maxActions > 1 ? 1200 : 600,
+  });
+  return response.response;
+}
+
+async function planViaLocal(userPrompt: string): Promise<string> {
+  const response = await ollamaService.executeChatRequest(
+    userPrompt,
+    SYSTEM_PROMPT_LOCAL,
+    undefined,
+    MODELS.foreground
+  );
+  return response.content || '';
+}
+
+// ── Prompt builder ─────────────────────────────────────────────────────────────
+
+function buildUserPrompt(
+  obs: AgentObservation,
+  goals: AgentGoal[],
+  agentHistory: string,
+  sessionOverride?: string | null,
+  feedbackSection?: string,
+  crossProjectContext?: string | null,
+  maxActions = 1
+): string {
+  const goalLines = goals.map((g) => `  • ${g.description}`).join('\n');
+
+  const sections: string[] = [];
+
+  // Fix G: User directive takes highest priority — appears at the very top
+  if (sessionOverride?.trim()) {
+    sections.push(`USER DIRECTIVE (override all other priorities — follow this first):\n  ${sessionOverride.trim()}`);
+  }
+
+  // Cross-project portfolio context (injected when wildcard goals are active)
+  if (crossProjectContext) {
+    sections.push(`PORTFOLIO CONTEXT (cross-project urgency — for prioritisation only):\n${crossProjectContext}`);
+  }
+
+  sections.push(`TODAY: ${new Date().toISOString().slice(0, 10)} — use this as the reference year for all dueDate/startDate values you output (YYYY-MM-DD format).`);
+  sections.push(`PROJECT: ${obs.projectName} (id: ${obs.projectId})`);
+
+  // Auto-detect project language from name + task titles, inject hard language rule
+  const langSample = [
+    obs.projectName,
+    obs.projectDescription || '',
+    ...obs.overdueTasks.map(t => t.title),
+    ...obs.stalledTasks.map(t => t.title),
+    ...((obs as any).upcomingTasks ?? []).map((t: any) => t.title),
+  ].filter(Boolean).join(' ');
+  if (detectLanguage(langSample) === 'Icelandic') {
+    sections.push(
+      `LANGUAGE RULE (ABSOLUTE): The project data is written in Icelandic. ALL text you output in tool arguments — task title, description, note content, risk title, etc. — MUST be written in Icelandic. Do NOT use English for any user-facing content.`
+    );
+  }
+
+  if (obs.projectDescription) {
+    sections.push(`DESCRIPTION: ${obs.projectDescription.slice(0, 200)}`);
+  }
+
+  // ── Overdue tasks ─────────────────────────────────────────────────────────
+  if (obs.overdueTasks.length > 0) {
+    sections.push(
+      `\nOVERDUE TASKS (${obs.overdueTasks.length} — these ALREADY EXIST, use update_task[id:xxx] to escalate — NEVER create_task for these):\n` +
+      obs.overdueTasks.map((t) => formatTask(t, 'overdue')).join('\n')
+    );
+  } else {
+    sections.push('\nOVERDUE TASKS: none ✓');
+  }
+
+  // ── Stalled tasks ─────────────────────────────────────────────────────────
+  if (obs.stalledTasks.length > 0) {
+    sections.push(
+      `\nSTALLED TASKS (${obs.stalledTasks.length} — these ALREADY EXIST, use update_task[id:xxx] to re-activate — NEVER create_task for these):\n` +
+      obs.stalledTasks.map((t) => formatTask(t, 'stalled')).join('\n')
+    );
+  } else {
+    sections.push('\nSTALLED TASKS: none ✓');
+  }
+
+  // ── Upcoming deadlines ────────────────────────────────────────────────────
+  if (obs.upcomingTasks.length > 0) {
+    sections.push(
+      `\nUPCOMING DEADLINES (next 7 days — ${obs.upcomingTasks.length} tasks — these ALREADY EXIST, use update_task[id:xxx] if action needed — NEVER create_task for reminders):\n` +
+      obs.upcomingTasks.map((t) => formatTask(t, 'upcoming')).join('\n')
+    );
+  } else {
+    sections.push('\nUPCOMING DEADLINES (7d): none');
+  }
+
+  // ── RFIs ─────────────────────────────────────────────────────────────────
+  if (obs.rfiSummary.overdueCount > 0) {
+    const rfiLines = obs.rfiSummary.topOverdue
+      .map((r) => `  • [id:${r.id}] "${r.subject}" — ${r.daysOverdue}d overdue`)
+      .join('\n');
+    sections.push(`\nOVERDUE RFIs (${obs.rfiSummary.overdueCount} — need response/follow-up):\n${rfiLines}`);
+  } else if (obs.rfiSummary.openCount > 0) {
+    sections.push(`\nRFIs: ${obs.rfiSummary.openCount} open (none overdue ✓)`);
+  }
+
+  // ── Transmittals ──────────────────────────────────────────────────────────
+  if (obs.transmittalSummary.pendingCount > 0) {
+    const STALE_TX_DAYS = 14;
+    const stale = obs.transmittalSummary.topPending.filter((t) => t.daysSent > STALE_TX_DAYS);
+    const recent = obs.transmittalSummary.topPending.filter((t) => t.daysSent <= STALE_TX_DAYS);
+    const txLines = [
+      ...stale.map((t) => `  ⚠ [id:${t.id}] "${t.title}" — ${t.daysSent}d ago, STALE — consider update_transmittal to mark approved/rejected or send_telegram_message to chase`),
+      ...recent.map((t) => `  • [id:${t.id}] "${t.title}" — sent ${t.daysSent}d ago`),
+    ].join('\n');
+    const staleLabel = stale.length > 0 ? ` — ${stale.length} STALE (>${STALE_TX_DAYS}d)` : '';
+    sections.push(`\nPENDING TRANSMITTALS (${obs.transmittalSummary.pendingCount} unacknowledged${staleLabel}):\n${txLines}`);
+  }
+
+  // ── Budget & finance ─────────────────────────────────────────────────────
+  if (obs.financeHealth) {
+    const fh = obs.financeHealth;
+    const vp = fh.variancePercent ?? 0;
+    const overrunLabel = fh.overrun
+      ? `⚠️ OVER BUDGET +${vp}%`
+      : vp > 0
+        ? `+${vp}% (watch)`
+        : `${vp}% ✓`;
+    let budgetAction = '';
+    if (vp > 25) {
+      budgetAction = `\n  🚨 SEVERE OVERRUN (+${vp}%): You MUST send_telegram_message to the project manager NOW. Message should include project name, current spend vs budget, and overrun %. This is non-negotiable.`;
+    } else if (fh.overrun) {
+      budgetAction = `\n  ⚠️ OVERRUN (+${vp}%): Send send_telegram_message to alert the project manager. Include project name and variance.`;
+    }
+    sections.push(
+      `\nBUDGET:\n` +
+      `  Budget: ${fh.budgetTotal}h | Actual: ${fh.actualSpend}h | Variance: ${overrunLabel}` +
+      budgetAction
+    );
+  }
+
+  // ── Risk register ─────────────────────────────────────────────────────────
+  if (obs.riskSummary && (obs.riskSummary.openCount > 0)) {
+    const rs = obs.riskSummary;
+    const riskAlert = rs.criticalCount > 0 ? `⚠️ ${rs.criticalCount} CRITICAL` : rs.highCount > 0 ? `${rs.highCount} High` : '';
+    sections.push(
+      `\nRISK REGISTER: ${rs.openCount} open risks${riskAlert ? ` — ${riskAlert}` : ''}` +
+      (rs.criticalCount > 0 ? '\n  ACTION: Critical risks present — consider create_risk to log mitigations or send_telegram_message to alert user' : '')
+    );
+  }
+
+  // ── Submittals ─────────────────────────────────────────────────────────────
+  if (obs.submittalSummary && (obs.submittalSummary.pendingReviewCount > 0 || obs.submittalSummary.overdueCount > 0)) {
+    const ss = obs.submittalSummary;
+    sections.push(
+      `\nSUBMITTALS: ${ss.pendingReviewCount} pending review, ${ss.overdueCount} overdue` +
+      (ss.overdueCount > 0 ? '\n  ACTION: Overdue submittals need follow-up' : '')
+    );
+  }
+
+  // ── Task health summary ───────────────────────────────────────────────────
+  sections.push(
+    `\nTASK HEALTH:\n` +
+    `  Total: ${obs.taskSummary.total} | Todo: ${obs.taskSummary.todo} | ` +
+    `In-Progress: ${obs.taskSummary.inProgress} | Done: ${obs.taskSummary.done}\n` +
+    `  KBs: ${obs.docSummary.kbCount} | Folder: ${obs.docSummary.folderAttached ? 'attached' : 'none'} | ` +
+    `Brief: ${obs.briefSummary.hasBrief ? obs.briefSummary.phase : 'none'}`
+  );
+
+  // ── 7-day health trend (trajectory > snapshot) ────────────────────────────
+  if (obs.healthTrend && obs.healthTrend.scores.length >= 2) {
+    const t = obs.healthTrend;
+    const arrow = t.direction === 'improving' ? '↑' : t.direction === 'declining' ? '↓' : '→';
+    const trendLabel = t.direction === 'improving'
+      ? `IMPROVING (+${t.delta} pts over 7d)`
+      : t.direction === 'declining'
+        ? `DECLINING (${t.delta} pts over 7d)${t.consecutiveDecliningDays >= 3 ? ` — ${t.consecutiveDecliningDays} consecutive days down` : ''}`
+        : `STABLE (${t.delta > 0 ? '+' : ''}${t.delta} pts over 7d)`;
+
+    let trendAction = '';
+    if (t.direction === 'declining' && t.consecutiveDecliningDays >= 3) {
+      trendAction = `\n  ⚠️ 3+ consecutive declining days — this project is on a sustained negative trajectory. Escalation or direct intervention likely needed. Consider send_telegram_message or create_risk if no risk already covers the root cause.`;
+    } else if (t.direction === 'declining' && t.delta <= -15) {
+      trendAction = `\n  ⚠️ Significant health drop (${t.delta} pts) — investigate root cause before creating more tasks.`;
+    } else if (t.direction === 'improving') {
+      trendAction = `\n  ✓ Project is recovering — confirm recent actions are holding. Avoid duplicating effort.`;
+    }
+
+    sections.push(
+      `\nHEALTH TREND (7-day trajectory — MORE IMPORTANT than today's snapshot alone):\n` +
+      `  ${arrow} ${trendLabel}\n` +
+      `  Score history: [${t.scores.join(', ')}] → today: ${obs.healthScore}/100` +
+      `  | Worst this week: ${t.worstScore}/100` +
+      trendAction
+    );
+  }
+
+  // ── Site photo safety/flags (safety-first) ────────────────────────────────
+  if ((obs.photoSummary?.criticalSafetyCount ?? 0) > 0 || (obs.photoSummary?.flaggedCount ?? 0) > 0) {
+    sections.push(
+      `\nSITE PHOTOS:\n` +
+      `  Critical/high safety concerns: ${obs.photoSummary?.criticalSafetyCount ?? 0} | ` +
+      `Flagged: ${obs.photoSummary?.flaggedCount ?? 0}\n` +
+      `  → If safety concerns are unaddressed, consider create_risk (category: safety) or send_telegram_message to alert the PM.`
+    );
+  }
+
+  // ── Active goals ──────────────────────────────────────────────────────────
+  sections.push(`\nACTIVE GOALS:\n${goalLines}`);
+
+  // ── Register chain hints ──────────────────────────────────────────────────
+  const chainHints = buildChainHintsForAtlas({
+    rfiSummary: obs.rfiSummary,
+    riskSummary: { criticalCount: obs.riskSummary?.criticalCount ?? 0, openCount: obs.riskSummary?.openCount ?? 0 },
+    projectId: obs.projectId,
+    projectName: obs.projectName,
+  });
+  if (chainHints) {
+    sections.push(chainHints);
+  }
+
+  // ── Meeting follow-up: incomplete action items from last meeting ─────────
+  if (obs.incompleteActionItems && obs.incompleteActionItems.length > 0) {
+    const items = obs.incompleteActionItems as any[];
+    const daysAgo = items[0]?._meetingDaysAgo;
+    const meetingLabel = daysAgo != null ? ` (from meeting ${daysAgo}d ago)` : '';
+    const lines = items.map((item: any) => {
+      const who = item.assignedTo ? ` — assigned to ${item.assignedTo}` : '';
+      const due = item.dueDate ? ` | due ${item.dueDate}` : '';
+      return `  • "${item.text}"${who}${due}`;
+    }).join('\n');
+    sections.push(
+      `\nINCOMPLETE MEETING ACTION ITEMS${meetingLabel} (${items.length} not yet done):\n${lines}\n` +
+      `  → For each item: use update_task[id:xxx] if a matching task exists, or create_task if none exists yet. ` +
+      `Do NOT create a separate note — the meeting minutes already record these.`
+    );
+  }
+
+  // ── Note spam guard ───────────────────────────────────────────────────────
+  const recentNoteCount24h = getRecentNoteCountForProject(obs.projectId, 1);
+  const recentNoteCount7d  = getRecentNoteCountForProject(obs.projectId, 7);
+  if (recentNoteCount24h >= 1) {
+    sections.push(
+      `\n🚫 NOTE BLOCKED: You already created ${recentNoteCount24h} note(s) for this project in the last 24 hours. ` +
+      `Do NOT use create_note this cycle — it will be rejected.\n` +
+      `You MUST choose a different action:\n` +
+      `• Use create_rfi if there is an unanswered question for a contractor/consultant.\n` +
+      `• Use create_risk if there is an unlogged threat that could affect cost or schedule.\n` +
+      `• Use update_task if an existing task needs a status or priority change.\n` +
+      `• Use send_telegram_message to alert the PM directly if something is urgent.\n` +
+      `• Output {"action":"none"} if the situation is already documented and nothing new has changed.`
+    );
+  } else if (recentNoteCount7d >= 3) {
+    sections.push(
+      `\n⚠️ NOTE SPAM GUARD: You already created ${recentNoteCount7d} notes for this project in the last 7 days. ` +
+      `Only create a note if it captures genuinely new information not covered by existing notes.`
+    );
+  }
+
+  // ── User feedback (learning loop) ────────────────────────────────────────
+  if (feedbackSection) {
+    sections.push(`\n${feedbackSection}`);
+  }
+
+  // ── Agent history (dedup guard) ───────────────────────────────────────────
+  sections.push(
+    `\nAGENT HISTORY — RECENT ACTIONS (do NOT repeat these):\n${agentHistory}`
+  );
+
+  // Multi-action hint
+  if (maxActions > 1) {
+    sections.push(
+      `\nMAX_ACTIONS: ${maxActions} — urgency is high. You MAY return up to ${maxActions} actions as a JSON array if multiple distinct issues need addressing. Each must target a different problem.`
+    );
+  }
+
+  sections.push(`\nWhat ${maxActions > 1 ? `(up to ${maxActions} most impactful)` : 'is the single most impactful'} next action(s)? Respond with JSON only.`);
+
+  return sections.join('\n');
+}
+
+function formatTask(t: AgentTaskItem, mode: 'overdue' | 'stalled' | 'upcoming'): string {
+  const parts = [`  • [id:${t.id}] "${t.title}"`];
+
+  if (mode === 'overdue' && t.daysOverdue != null) {
+    parts.push(`${t.daysOverdue}d overdue`);
+  } else if (mode === 'stalled' && t.daysSinceUpdate != null) {
+    parts.push(`${t.daysSinceUpdate}d no update`);
+  } else if (mode === 'upcoming' && t.daysUntilDue != null) {
+    parts.push(`due in ${t.daysUntilDue}d (${t.dueDate})`);
+  }
+
+  parts.push(`status: ${t.status}`);
+  if (t.priority && t.priority !== 'medium') parts.push(`priority: ${t.priority}`);
+  if (t.description) parts.push(`— "${t.description}"`);
+
+  return parts.join(' | ');
+}
+
+// ── Response parser ────────────────────────────────────────────────────────────
+
+function parsePlanResponse(content: string, goalId: string, projectId: string): AgentPlan | null {
+  let clean = content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+  clean = clean.replace(/<\|im_start\|>[\s\S]*?<\|im_end\|>/g, '').trim();
+  clean = clean.replace(/<\|im_start\|>/g, '').replace(/<\|im_end\|>/g, '').trim();
+  clean = clean.replace(/^```(?:json)?\s*/gm, '').replace(/^```\s*$/gm, '').trim();
+
+  // Try array first (multi-action response)
+  const arrayStr = extractFirstJsonArray(clean);
+  if (arrayStr) {
+    try {
+      const arr = JSON.parse(arrayStr) as unknown[];
+      if (Array.isArray(arr) && arr.length > 0) {
+        const steps: AgentStep[] = [];
+        let topReasoning = '';
+        let topPriority = 5;
+
+        for (const item of arr.slice(0, 3)) {
+          if (typeof item !== 'object' || item === null) continue;
+          const entry = item as Record<string, unknown>;
+          if (entry.action === 'none' || !entry.tool) continue;
+
+          const toolName = String(entry.tool);
+          const args: Record<string, unknown> = (entry.args as Record<string, unknown>) || {};
+          if (!args.projectId) args.projectId = projectId;
+
+          const priority = typeof entry.priority === 'number'
+            ? Math.min(5, Math.max(1, entry.priority)) : 3;
+          if (!topReasoning) topReasoning = String(entry.reasoning || '');
+          if (priority < topPriority) topPriority = priority;
+
+          const step: AgentStep = {
+            id: `step_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            toolName,
+            args,
+            status: 'pending',
+          };
+
+          const searchText = String(entry.reasoning || '') + JSON.stringify(args);
+          const taskIdMatch = searchText.match(/\[id:([a-zA-Z0-9_-]+)\]/);
+          if (taskIdMatch) step.relatedTaskId = taskIdMatch[1];
+          else if (toolName === 'update_task' && typeof args.id === 'string') step.relatedTaskId = args.id;
+
+          if (AUTONOMOUS_TOOL_WHITELIST.has(toolName)) steps.push(step);
+        }
+
+        if (steps.length > 0) {
+          return { goalId, steps, reasoning: topReasoning || 'Multi-action plan', priority: topPriority };
+        }
+      }
+    } catch {
+      // fall through to single-object parsing
+    }
+  }
+
+  // Single object
+  const jsonStr = extractFirstJson(clean);
+  if (!jsonStr) {
+    appWarn('[PlanningLayer]', 'No JSON in response', { preview: content.slice(0, 150) });
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(jsonStr);
+
+    if (parsed.action === 'none') {
+      appLog('[PlanningLayer]', `No action: ${parsed.reasoning?.slice(0, 100) ?? '(none)'}`);
+      return null;
+    }
+
+    // Handle ask action — Atlas wants user confirmation before acting
+    if (parsed.action === 'ask') {
+      const toolName: string = parsed.tool || '';
+      const args: Record<string, unknown> = parsed.args || {};
+      if (!args.projectId) args.projectId = projectId;
+
+      const step: AgentStep = {
+        id: `step_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        toolName,
+        args,
+        status: 'pending',
+      };
+
+      return {
+        goalId,
+        steps: [step],
+        reasoning: parsed.reasoning || 'Atlas needs confirmation',
+        priority: 3,
+        action: 'ask',
+        question: parsed.question || `Should I use ${toolName}?`,
+      };
+    }
+
+    const toolName: string = parsed.tool || '';
+    const args: Record<string, unknown> = parsed.args || {};
+    const priority: number = typeof parsed.priority === 'number'
+      ? Math.min(5, Math.max(1, parsed.priority)) : 3;
+
+    if (!toolName) {
+      appWarn('[PlanningLayer]', 'Plan has no "tool" field', { parsed });
+      return null;
+    }
+
+    if (!args.projectId) args.projectId = projectId;
+
+    const step: AgentStep = {
+      id: `step_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      toolName,
+      args,
+      status: 'pending',
+    };
+
+    // Fix H: Extract relatedTaskId from AI response
+    const searchText = (parsed.reasoning || '') + JSON.stringify(parsed.args || {});
+    const taskIdMatch = searchText.match(/\[id:([a-zA-Z0-9_-]+)\]/);
+    if (taskIdMatch) {
+      step.relatedTaskId = taskIdMatch[1];
+    } else if (toolName === 'update_task' && typeof args.id === 'string') {
+      step.relatedTaskId = args.id;
+    }
+
+    return {
+      goalId,
+      steps: [step],
+      reasoning: parsed.reasoning || `Execute ${toolName}`,
+      priority,
+    };
+  } catch {
+    appWarn('[PlanningLayer]', 'JSON parse error', { preview: jsonStr.slice(0, 200) });
+    return null;
+  }
+}
+
+function extractFirstJsonArray(text: string): string | null {
+  const start = text.indexOf('[');
+  if (start === -1) return null;
+
+  // Ensure this array comes before any lone object
+  const objStart = text.indexOf('{');
+  if (objStart !== -1 && objStart < start) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (escape) { escape = false; continue; }
+    if (ch === '\\' && inString) { escape = true; continue; }
+    if (ch === '"') { inString = !inString; continue; }
+    if (inString) continue;
+    if (ch === '[') depth++;
+    else if (ch === ']') {
+      depth--;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+function extractFirstJson(text: string): string | null {
+  const start = text.indexOf('{');
+  if (start === -1) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (escape) { escape = false; continue; }
+    if (ch === '\\' && inString) { escape = true; continue; }
+    if (ch === '"') { inString = !inString; continue; }
+    if (inString) continue;
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+
+  return null;
+}

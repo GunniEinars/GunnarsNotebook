@@ -1,0 +1,3354 @@
+#![allow(unused_imports)]
+use super::*;
+use crate::database;
+use chrono::{Datelike, Timelike};
+use rusqlite::types::Null;
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
+use tauri::{command, Manager};
+use uuid::Uuid;
+use std::collections::VecDeque;
+
+// ============================================================================
+// KNOWLEDGE BASE COMMANDS
+// ============================================================================
+
+#[command]
+pub fn knowledgebase_create(data: serde_json::Value) -> Result<KnowledgeBase, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = Uuid::new_v4().to_string();
+
+    let kb = KnowledgeBase {
+        id: id.clone(),
+        name: data
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Untitled Library")
+            .to_string(),
+        description: data
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        document_count: 0,
+        created_at: now,
+        updated_at: now,
+    };
+
+    database::execute(
+        "INSERT INTO knowledge_bases (id, name, description, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        &[&kb.id, &kb.name, &kb.description, &kb.created_at, &kb.updated_at]
+    ).map_err(|e| e.to_string())?;
+
+    Ok(kb)
+}
+
+#[command]
+pub fn knowledgebase_list() -> Result<Vec<KnowledgeBase>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn.prepare("SELECT kb.*, COUNT(kbd.id) as doc_count FROM knowledge_bases kb LEFT JOIN knowledge_base_documents kbd ON kb.id = kbd.knowledge_base_id GROUP BY kb.id ORDER BY kb.updated_at DESC")
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(KnowledgeBase {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                description: row.get(2)?,
+                created_at: row.get(3)?,
+                updated_at: row.get(4)?,
+                document_count: row.get(5)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn knowledgebase_list_documents(id: String) -> Result<Vec<KnowledgeBaseDocument>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn.prepare("SELECT * FROM knowledge_base_documents WHERE knowledge_base_id = ?1 ORDER BY created_at DESC")
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map([&id], |row| {
+            Ok(KnowledgeBaseDocument {
+                id: row.get(0)?,
+                knowledge_base_id: row.get(1)?,
+                name: row.get(2)?,
+                content: row.get(3)?,
+                doc_type: row.get(4)?,
+                metadata: serde_json::from_str(&row.get::<_, String>(5)?).ok(),
+                created_at: row.get(6)?,
+                updated_at: row.get(7)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn knowledgebase_add_document(
+    data: serde_json::Value,
+) -> Result<KnowledgeBaseDocument, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = Uuid::new_v4().to_string();
+
+    let kb_id = data
+        .get("knowledgeBaseId")
+        .or(data.get("knowledge_base_id"))
+        .and_then(|v| v.as_str())
+        .ok_or("Missing knowledgeBaseId")?;
+
+    let doc = KnowledgeBaseDocument {
+        id: id.clone(),
+        knowledge_base_id: kb_id.to_string(),
+        name: data
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Untitled")
+            .to_string(),
+        content: data
+            .get("content")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        doc_type: data
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("text")
+            .to_string(),
+        metadata: data.get("metadata").cloned(),
+        created_at: now,
+        updated_at: now,
+    };
+
+    database::execute(
+        "INSERT INTO knowledge_base_documents (id, knowledge_base_id, name, content, type, metadata, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        &[&doc.id, &doc.knowledge_base_id, &doc.name, &doc.content, &doc.doc_type, &serde_json::to_string(&doc.metadata).unwrap(), &doc.created_at, &doc.updated_at]
+    ).map_err(|e| e.to_string())?;
+
+    Ok(doc)
+}
+
+#[command]
+pub fn knowledgebase_update_document(id: String, data: serde_json::Value) -> Result<bool, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let content = data
+        .get("content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let metadata_str = data
+        .get("metadata")
+        .map(|m| serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string()))
+        .unwrap_or_else(|| "{}".to_string());
+    let name_opt = data
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    if let Some(name) = name_opt {
+        database::execute(
+            "UPDATE knowledge_base_documents SET name = ?1, content = ?2, metadata = ?3, updated_at = ?4 WHERE id = ?5",
+            &[&name, &content, &metadata_str, &now, &id]
+        ).map_err(|e| e.to_string())?;
+    } else {
+        database::execute(
+            "UPDATE knowledge_base_documents SET content = ?1, metadata = ?2, updated_at = ?3 WHERE id = ?4",
+            &[&content, &metadata_str, &now, &id]
+        ).map_err(|e| e.to_string())?;
+    }
+
+    Ok(true)
+}
+
+// Helper function to create ingest job (safe to call outside transaction)
+fn create_ingest_job(asset_id: &str, asset_type: &str) -> Result<String, String> {
+    use crate::ingest_worker::JobType;
+    let job_type = match asset_type {
+        "pdf" => JobType::PdfPreprocess,
+        "image" => JobType::ImagePreprocess,
+        _ => JobType::PdfPreprocess,
+    };
+
+    let job_id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().timestamp_millis();
+
+    let job_type_str = match job_type {
+        JobType::PdfPreprocess => "PDF_PREPROCESS",
+        JobType::ImagePreprocess => "IMAGE_PREPROCESS",
+        JobType::LiveImageAnalysis => "LIVE_IMAGE_ANALYSIS",
+    };
+
+    database::execute(
+        r#"INSERT INTO ingest_jobs 
+           (id, asset_id, job_type, status, progress, retry_count, created_at, updated_at)
+           VALUES (?1, ?2, ?3, 'queued', 0, 0, ?4, ?4)"#,
+        &[&job_id.as_str(), &asset_id, &job_type_str, &now],
+    )
+    .map_err(|e| format!("Failed to create job: {}", e))?;
+
+    Ok(job_id)
+}
+
+/// Extract plain text from a DOCX file (Office Open XML = ZIP + XML).
+/// Module-level so ingest_worker can reuse it for DOCX ingestion.
+pub fn extract_docx_text(path: &std::path::Path) -> Result<String, String> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(path).map_err(|e| format!("Cannot open DOCX: {}", e))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|_| "Not a valid DOCX file (cannot open ZIP)".to_string())?;
+
+    let mut xml = String::new();
+    archive
+        .by_name("word/document.xml")
+        .map_err(|_| "No word/document.xml found — may not be a valid DOCX".to_string())?
+        .read_to_string(&mut xml)
+        .map_err(|e| format!("Failed to read document.xml: {}", e))?;
+
+    // Walk paragraph by paragraph: collect <w:t> text nodes, newline at </w:p>
+    let mut result = String::new();
+    let mut pos = 0;
+    while pos < xml.len() {
+        match xml[pos..].find("</w:p>") {
+            None => break,
+            Some(p_end) => {
+                let para = &xml[pos..pos + p_end];
+                let mut para_text = String::new();
+                let mut tp = 0;
+                while let Some(rel) = para[tp..].find("<w:t") {
+                    let t_start = tp + rel;
+                    if let Some(gt) = para[t_start..].find('>') {
+                        let content_start = t_start + gt + 1;
+                        if let Some(te) = para[content_start..].find("</w:t>") {
+                            para_text.push_str(&para[content_start..content_start + te]);
+                            tp = content_start + te + 6;
+                        } else {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                if !para_text.trim().is_empty() {
+                    result.push_str(&para_text);
+                    result.push('\n');
+                }
+                pos += p_end + 6; // skip past </w:p>
+            }
+        }
+    }
+
+    let trimmed = result.trim().to_string();
+    if trimmed.is_empty() {
+        Err("DOCX contains no readable text".to_string())
+    } else {
+        Ok(trimmed)
+    }
+}
+
+/// Extract text from XLSX/XLS as a markdown table.
+/// Module-level so it can be reused by extract_file_content_base64 and the upload command.
+pub fn extract_xlsx_text(path: &std::path::Path) -> Result<String, String> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(path).map_err(|e| format!("Cannot open XLSX: {}", e))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|_| "Not a valid XLSX file".to_string())?;
+
+    let mut shared: Vec<String> = Vec::new();
+    if let Ok(mut ss) = archive.by_name("xl/sharedStrings.xml") {
+        let mut xml = String::new();
+        ss.read_to_string(&mut xml).ok();
+        let mut pos = 0;
+        while let Some(rel) = xml[pos..].find("<t") {
+            let t_start = pos + rel;
+            if let Some(gt) = xml[t_start..].find('>') {
+                let cs = t_start + gt + 1;
+                if let Some(te) = xml[cs..].find("</t>") {
+                    shared.push(xml[cs..cs + te].to_string());
+                    pos = cs + te + 4;
+                } else { break; }
+            } else { break; }
+        }
+    }
+
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut max_col = 0usize;
+
+    if let Ok(mut sheet) = archive.by_name("xl/worksheets/sheet1.xml") {
+        let mut xml = String::new();
+        sheet.read_to_string(&mut xml).ok();
+
+        if let Some(sd_start) = xml.find("<sheetData>") {
+            let sd_end = xml.find("</sheetData>").unwrap_or(xml.len());
+            let sheet_data = &xml[sd_start..sd_end];
+            let mut row_pos = 0;
+            while let Some(rel) = sheet_data[row_pos..].find("<row ") {
+                let row_start = row_pos + rel;
+                let row_end = sheet_data[row_start..].find("</row>").map(|r| row_start + r + 6).unwrap_or(sheet_data.len());
+                let row_xml = &sheet_data[row_start..row_end];
+                let mut cells: Vec<(usize, String)> = Vec::new();
+                let mut cell_pos = 0;
+                while let Some(crel) = row_xml[cell_pos..].find("<c ") {
+                    let c_start = cell_pos + crel;
+                    let c_end = row_xml[c_start..].find("</c>").map(|r| c_start + r + 5).unwrap_or(row_xml.len());
+                    let cell_xml = &row_xml[c_start..c_end];
+                    let col_index = if let Some(r_start) = cell_xml.find("r=\"") {
+                        let s = r_start + 3;
+                        if let Some(e) = cell_xml[s..].find('"') {
+                            let col_str: String = cell_xml[s..s+e].chars().take_while(|c| c.is_alphabetic()).collect();
+                            let mut col = 0usize;
+                            for ch in col_str.chars() { col = col * 26 + (ch as usize - 'A' as usize + 1); }
+                            col.saturating_sub(1)
+                        } else { cells.len() }
+                    } else { cells.len() };
+                    let cell_type = if let Some(t) = cell_xml.find("t=\"") { let s = t+3; cell_xml[s..].find('"').map(|e| &cell_xml[s..s+e]).unwrap_or("") } else { "" };
+                    let value = if let Some(v) = cell_xml.find("<v>") {
+                        let s = v + 3;
+                        if let Some(e) = cell_xml[s..].find("</v>") {
+                            let v_str = &cell_xml[s..s+e];
+                            if cell_type == "s" { if let Ok(idx) = v_str.parse::<usize>() { shared.get(idx).cloned().unwrap_or_else(|| v_str.to_string()) } else { v_str.to_string() } }
+                            else { v_str.to_string() }
+                        } else { String::new() }
+                    } else { String::new() };
+                    if !value.is_empty() {
+                        if col_index + 1 > max_col { max_col = col_index + 1; }
+                        cells.push((col_index, value));
+                    }
+                    cell_pos = c_end;
+                }
+                if !cells.is_empty() {
+                    let mut row = vec![String::new(); max_col];
+                    for (col, val) in cells { if col < max_col { row[col] = val; } }
+                    rows.push(row);
+                }
+                row_pos = row_end;
+            }
+        }
+    }
+
+    if rows.is_empty() && shared.is_empty() {
+        return Err("No text content found in XLSX".to_string());
+    }
+
+    if !rows.is_empty() {
+        let num_cols = max_col.max(1);
+        let mut result = String::new();
+        result.push_str("| ");
+        for i in 0..num_cols {
+            if i > 0 { result.push_str(" | "); }
+            result.push_str(rows.get(0).and_then(|r| r.get(i)).map(|s| s.as_str()).unwrap_or(""));
+        }
+        result.push_str(" |\n|");
+        for _ in 0..num_cols { result.push_str(" --- |"); }
+        result.push('\n');
+        for row in rows.iter().skip(1) {
+            result.push_str("| ");
+            for i in 0..num_cols {
+                if i > 0 { result.push_str(" | "); }
+                result.push_str(row.get(i).map(|s| s.as_str()).unwrap_or(""));
+            }
+            result.push_str(" |\n");
+        }
+        Ok(result)
+    } else {
+        Ok(shared.join("\t"))
+    }
+}
+
+#[command]
+pub async fn knowledgebase_upload_file(
+    _app: tauri::AppHandle,
+    data: serde_json::Value,
+) -> Result<KnowledgeBaseDocument, String> {
+    use lopdf::Document;
+    use std::path::Path;
+
+    // Helper function to extract text from PDF using lopdf
+    fn extract_pdf_text(path: &Path) -> Result<String, String> {
+        let doc = Document::load(path).map_err(|e| format!("Failed to load PDF: {}", e))?;
+        let mut text = String::new();
+
+        for page_num in 1..=doc.get_pages().len() as u32 {
+            if let Ok(page_text) = doc.extract_text(&[page_num]) {
+                text.push_str(&format!("[Page {}]\n", page_num));
+                text.push_str(&page_text);
+                text.push_str("\n\n");
+            }
+        }
+
+        if text.trim().is_empty() {
+            return Err("PDF appears to be empty or contains no extractable text".to_string());
+        }
+
+        Ok(text)
+    }
+
+    // Helper: extract plain text from a DOCX file (Office Open XML = ZIP + XML)
+    /// Delegates to module-level extract_docx_text for reuse by ingest_worker.
+    fn extract_docx_text_local(path: &Path) -> Result<String, String> {
+        extract_docx_text(path)
+    }
+
+    #[allow(dead_code)]
+    fn _extract_xlsx_text_local(path: &Path) -> Result<String, String> {
+        use std::io::Read;
+
+        let file = std::fs::File::open(path).map_err(|e| format!("Cannot open XLSX: {}", e))?;
+        let mut archive =
+            zip::ZipArchive::new(file).map_err(|_| "Not a valid XLSX file".to_string())?;
+
+        // Extract shared strings (text cell values are stored here by index)
+        let mut shared: Vec<String> = Vec::new();
+        if let Ok(mut ss) = archive.by_name("xl/sharedStrings.xml") {
+            let mut xml = String::new();
+            ss.read_to_string(&mut xml).ok();
+            let mut pos = 0;
+            while let Some(rel) = xml[pos..].find("<t") {
+                let t_start = pos + rel;
+                if let Some(gt) = xml[t_start..].find('>') {
+                    let cs = t_start + gt + 1;
+                    if let Some(te) = xml[cs..].find("</t>") {
+                        let val = &xml[cs..cs + te];
+                        shared.push(val.to_string());
+                        pos = cs + te + 4;
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+        }
+
+        // Parse sheet1.xml to build structured rows
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        let mut max_col = 0usize;
+
+        if let Ok(mut sheet) = archive.by_name("xl/worksheets/sheet1.xml") {
+            let mut xml = String::new();
+            sheet.read_to_string(&mut xml).ok();
+
+            // Find <sheetData> block
+            if let Some(sd_start) = xml.find("<sheetData>") {
+                let sd_end = xml.find("</sheetData>").unwrap_or(xml.len());
+                let sheet_data = &xml[sd_start..sd_end];
+
+                // Parse each <row>
+                let mut row_pos = 0;
+                while let Some(rel) = sheet_data[row_pos..].find("<row ") {
+                    let row_start = row_pos + rel;
+                    let row_end = sheet_data[row_start..].find("</row>")
+                        .map(|r| row_start + r + 6)
+                        .unwrap_or(sheet_data.len());
+                    let row_xml = &sheet_data[row_start..row_end];
+
+                    let mut cells: Vec<(usize, String)> = Vec::new(); // (col_index, value)
+
+                    // Parse each <c> cell in this row
+                    let mut cell_pos = 0;
+                    while let Some(crel) = row_xml[cell_pos..].find("<c ") {
+                        let c_start = cell_pos + crel;
+                        let c_end = row_xml[c_start..].find("</c>")
+                            .map(|r| c_start + r + 5)
+                            .unwrap_or(row_xml.len());
+                        let cell_xml = &row_xml[c_start..c_end];
+
+                        // Extract cell reference (e.g., "A1", "B2") to determine column
+                        let col_index = if let Some(r_start) = cell_xml.find("r=\"") {
+                            let r_val_start = r_start + 3;
+                            if let Some(r_val_end) = cell_xml[r_val_start..].find('"') {
+                                let ref_str = &cell_xml[r_val_start..r_val_start + r_val_end];
+                                // Parse column letters (A=0, B=1, ..., Z=25, AA=26, etc.)
+                                let col_str: String = ref_str.chars().take_while(|c| c.is_alphabetic()).collect();
+                                let mut col = 0usize;
+                                for ch in col_str.chars() {
+                                    col = col * 26 + (ch as usize - 'A' as usize + 1);
+                                }
+                                col - 1 // 0-indexed
+                            } else {
+                                cells.len()
+                            }
+                        } else {
+                            cells.len()
+                        };
+
+                        // Determine cell type: 's' = shared string index, 'n' or absent = inline value
+                        let cell_type = if let Some(t_start) = cell_xml.find("t=\"") {
+                            let t_val_start = t_start + 3;
+                            if let Some(t_val_end) = cell_xml[t_val_start..].find('"') {
+                                &cell_xml[t_val_start..t_val_start + t_val_end]
+                            } else {
+                                ""
+                            }
+                        } else {
+                            ""
+                        };
+
+                        // Extract value from <v> tag
+                        let value = if let Some(v_start) = cell_xml.find("<v>") {
+                            let v_content_start = v_start + 3;
+                            if let Some(v_end) = cell_xml[v_content_start..].find("</v>") {
+                                let v_str = &cell_xml[v_content_start..v_content_start + v_end];
+                                if cell_type == "s" {
+                                    // Shared string index
+                                    if let Ok(idx) = v_str.parse::<usize>() {
+                                        shared.get(idx).cloned().unwrap_or_else(|| v_str.to_string())
+                                    } else {
+                                        v_str.to_string()
+                                    }
+                                } else {
+                                    v_str.to_string()
+                                }
+                            } else {
+                                String::new()
+                            }
+                        } else {
+                            String::new()
+                        };
+
+                        if !value.is_empty() {
+                            cells.push((col_index, value));
+                            if col_index + 1 > max_col {
+                                max_col = col_index + 1;
+                            }
+                        }
+
+                        cell_pos = c_end;
+                    }
+
+                    if !cells.is_empty() {
+                        // Build a row with proper column positions
+                        let mut row = vec![String::new(); max_col];
+                        for (col, val) in cells {
+                            if col < max_col {
+                                row[col] = val;
+                            }
+                        }
+                        rows.push(row);
+                    }
+
+                    row_pos = row_end;
+                }
+            }
+        }
+
+        if rows.is_empty() && shared.is_empty() {
+            return Err("No text content found in XLSX".to_string());
+        }
+
+        // Format as markdown table
+        if !rows.is_empty() {
+            let num_cols = max_col.max(1);
+            let mut result = String::new();
+
+            // Header row
+            result.push_str("| ");
+            for i in 0..num_cols {
+                if i > 0 { result.push_str(" | "); }
+                // Use first row as header if it has values
+                result.push_str(rows.get(0).and_then(|r| r.get(i)).map(|s| s.as_str()).unwrap_or(""));
+            }
+            result.push_str(" |\n");
+
+            // Separator
+            result.push_str("|");
+            for _ in 0..num_cols {
+                result.push_str(" --- |");
+            }
+            result.push('\n');
+
+            // Data rows
+            for row in rows.iter().skip(1) {
+                result.push_str("| ");
+                for i in 0..num_cols {
+                    if i > 0 { result.push_str(" | "); }
+                    result.push_str(row.get(i).map(|s| s.as_str()).unwrap_or(""));
+                }
+                result.push_str(" |\n");
+            }
+
+            Ok(result)
+        } else {
+            // Fallback: just join shared strings with tabs
+            Ok(shared.join("\t"))
+        }
+    }
+
+    let kb_id = data
+        .get("knowledgeBaseId")
+        .or(data.get("knowledge_base_id"))
+        .and_then(|v| v.as_str())
+        .ok_or("Missing knowledgeBaseId")?;
+    let file_path_str = data
+        .get("filePath")
+        .or(data.get("path"))
+        .and_then(|v| v.as_str())
+        .ok_or("Missing filePath")?;
+    let file_path = Path::new(file_path_str);
+
+    if !file_path.exists() {
+        return Err(format!("File does not exist: {}", file_path_str));
+    }
+
+    let file_name = file_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("Unknown File")
+        .to_string();
+    let extension = file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let file_size = std::fs::metadata(file_path).map(|m| m.len()).unwrap_or(0);
+
+    // Reject files larger than 200MB to prevent database bloat
+    const MAX_FILE_SIZE: u64 = 200 * 1024 * 1024;
+    if file_size > MAX_FILE_SIZE {
+        return Err(format!(
+            "File too large ({:.1} MB). Maximum allowed size is 200 MB.",
+            file_size as f64 / (1024.0 * 1024.0)
+        ));
+    }
+
+    // Categorize file type and determine processing needs
+    let (doc_type, needs_ocr, _needs_text_extraction) = match extension.as_str() {
+        // Text files - can be read directly
+        "md" | "markdown" => ("markdown", false, false),
+        "txt" | "text" => ("text", false, false),
+        "json" => ("json", false, false),
+        "csv" => ("csv", false, false),
+        "xml" => ("xml", false, false),
+        "html" | "htm" => ("html", false, false),
+        "css" => ("css", false, false),
+        "js" | "ts" | "jsx" | "tsx" => ("code", false, false),
+        "py" | "rs" | "go" | "java" | "c" | "cpp" | "h" => ("code", false, false),
+        "sql" => ("code", false, false),
+        "yaml" | "yml" => ("yaml", false, false),
+        "toml" => ("toml", false, false),
+        "log" => ("log", false, false),
+
+        // Documents - need text extraction or OCR
+        "pdf" => ("pdf", true, true),
+        "doc" => ("word", true, true),
+        "docx" => ("word", true, true),
+        "odt" => ("opendocument", true, true),
+        "rtf" => ("rtf", true, true),
+
+        // Spreadsheets
+        "xls" => ("excel", true, true),
+        "xlsx" => ("excel", true, true),
+        "ods" => ("opendocument-spreadsheet", true, true),
+
+        // Presentations
+        "ppt" => ("powerpoint", true, true),
+        "pptx" => ("powerpoint", true, true),
+        "odp" => ("opendocument-presentation", true, true),
+
+        // Images - need OCR
+        "png" => ("image", true, false),
+        "jpg" | "jpeg" => ("image", true, false),
+        "gif" => ("image", true, false),
+        "bmp" => ("image", true, false),
+        "tiff" | "tif" => ("image", true, false),
+        "webp" => ("image", true, false),
+        "svg" => ("svg", false, false), // SVG is text-based
+
+        // Drawings and diagrams
+        "dwg" => ("autocad", true, true),
+        "dxf" => ("autocad", true, true),
+        "vsd" | "vsdx" => ("visio", true, true),
+
+        // Archives
+        "zip" => ("archive", false, true),
+        "rar" => ("archive", false, true),
+        "7z" => ("archive", false, true),
+        "tar" => ("archive", false, true),
+        "gz" => ("archive", false, true),
+
+        // Audio/Video (metadata only)
+        "mp3" | "wav" | "ogg" | "flac" => ("audio", false, true),
+        "mp4" | "avi" | "mkv" | "mov" => ("video", false, true),
+
+        // Other
+        _ => ("binary", true, true),
+    };
+
+    // Read file content — attempt real text extraction per format
+    let content = if extension == "pdf" {
+        // Use lopdf for PDF text extraction
+        match extract_pdf_text(file_path) {
+            Ok(text) => text,
+            Err(e) => {
+                println!(
+                    "[KnowledgeBase] PDF text extraction failed (likely scanned/image PDF): {}",
+                    e
+                );
+                format!(
+                    "[This PDF appears to be image-based or encrypted and could not be read as text. \
+                    For best results, use a text-based PDF or export the content as plain text first. \
+                    File: {}]",
+                    file_name
+                )
+            }
+        }
+    } else if extension == "docx" || extension == "doc" {
+        // Extract text from Word documents (Office Open XML)
+        match extract_docx_text_local(file_path) {
+            Ok(text) => text,
+            Err(e) => {
+                println!("[KnowledgeBase] DOCX extraction failed: {}", e);
+                format!(
+                    "[Word document '{}' could not be read ({}). \
+                    For best results, copy the content and paste as plain text, or save as PDF first.]",
+                    file_name, e
+                )
+            }
+        }
+    } else if extension == "xlsx" || extension == "xls" {
+        // Extract text strings from Excel spreadsheets
+        match extract_xlsx_text(file_path) {
+            Ok(text) => text,
+            Err(e) => {
+                println!("[KnowledgeBase] XLSX extraction failed: {}", e);
+                format!(
+                    "[Excel spreadsheet '{}' could not be read as text ({}). \
+                    For best results, export as CSV: File → Save As → CSV.]",
+                    file_name, e
+                )
+            }
+        }
+    } else if !needs_ocr {
+        // Plain text files — read directly
+        match std::fs::read_to_string(file_path) {
+            Ok(text) => text,
+            Err(_) => {
+                let bytes =
+                    std::fs::read(file_path).map_err(|e| format!("Failed to read file: {}", e))?;
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes)
+            }
+        }
+    } else {
+        // Images and other binary files needing OCR — store placeholder
+        format!(
+            "[Image uploaded: '{}'. Text extraction will be processed automatically during ingestion. \
+            If the image contains text, it will become searchable once processing completes.]",
+            file_name
+        )
+    };
+
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = Uuid::new_v4().to_string();
+
+    // Create an asset record for the new ingestion pipeline
+    let asset_id = Uuid::new_v4().to_string();
+    let asset_type = match extension.as_str() {
+        "pdf" => "pdf",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tiff" | "tif" => "image",
+        _ => "document",
+    };
+
+    // Compute SHA-256 hash from actual file content for deduplication
+    let sha256 = {
+        use sha2::{Sha256, Digest};
+        match std::fs::read(&file_path) {
+            Ok(bytes) => {
+                let mut hasher = Sha256::new();
+                hasher.update(&bytes);
+                format!("{:x}", hasher.finalize())
+            }
+            Err(_) => {
+                // Fallback: hash file path + size if file is unreadable
+                // (e.g., file deleted between selection and upload)
+                let mut hasher = Sha256::new();
+                hasher.update(file_path_str.as_bytes());
+                hasher.update(&file_size.to_le_bytes());
+                format!("{:x}", hasher.finalize())
+            }
+        }
+    };
+
+    // Wrap asset + document inserts in a transaction
+    // NOTE: We skip creating ingest_job here to avoid deadlock (create_job tries to acquire db lock)
+    let doc = database::with_transaction(|conn| -> Result<KnowledgeBaseDocument, String> {
+        // Verify knowledge base exists (prevent FOREIGN KEY error)
+        let kb_exists: bool = conn
+            .query_row(
+                "SELECT 1 FROM knowledge_bases WHERE id = ?1",
+                rusqlite::params![kb_id],
+                |_| Ok(true),
+            )
+            .unwrap_or(false);
+        if !kb_exists {
+            return Err(format!(
+                "Knowledge base '{}' does not exist. Please create it first.",
+                kb_id
+            ));
+        }
+
+        // Create asset record only for types the assets table supports (pdf + image).
+        // Other file types (xlsx, docx, txt, etc.) go straight to knowledge_base_documents.
+        if asset_type == "pdf" || asset_type == "image" {
+            conn.execute(
+                r#"INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at)
+                   VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, 'upload', 'pending', ?8, ?8)"#,
+                rusqlite::params![&asset_id, &asset_type.to_string(), &file_name, &file_path_str, &format!("application/{}", extension), &sha256, &(file_size as i64), now]
+            ).map_err(|e| format!("Failed to create asset: {}", e))?;
+        }
+
+        let doc = KnowledgeBaseDocument {
+            id: id.clone(),
+            knowledge_base_id: kb_id.to_string(),
+            name: file_name.clone(),
+            content: content.clone(),
+            doc_type: doc_type.to_string(),
+            metadata: Some(serde_json::json!({
+                "originalPath": file_path_str,
+                "extension": extension,
+                "size": file_size,
+                "needsOcr": needs_ocr && (extension == "png" || extension == "jpg" || extension == "jpeg" || extension == "gif" || extension == "webp" || extension == "bmp"),
+                "needsTextExtraction": false,
+                "uploadedAt": now,
+                "processingStatus": "completed",
+                "assetId": asset_id.clone()
+            })),
+            created_at: now,
+            updated_at: now,
+        };
+
+        conn.execute(
+            "INSERT INTO knowledge_base_documents (id, knowledge_base_id, name, content, type, metadata, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            rusqlite::params![&doc.id, &doc.knowledge_base_id, &doc.name, &doc.content, &doc.doc_type, &serde_json::to_string(&doc.metadata).unwrap(), &doc.created_at, &doc.updated_at]
+        ).map_err(|e| format!("Failed to insert document: {}", e))?;
+
+        Ok(doc)
+    })?;
+
+    // Try to create ingest job AFTER transaction commits (to avoid deadlock).
+    // Only PDF and image types need background processing (OCR / vision analysis).
+    // Text-based types (xlsx, docx, txt, csv…) already have content extracted above.
+    if asset_type != "pdf" && asset_type != "image" {
+        println!("[KnowledgeBase] Skipping ingest job for text-based type: {}", asset_type);
+        return Ok(doc);
+    }
+    match create_ingest_job(&asset_id, &asset_type) {
+        Ok(job_id) => {
+            println!("[KnowledgeBase] Created ingest job: {}", job_id);
+        }
+        Err(e) => {
+            println!(
+                "[KnowledgeBase] Warning: Failed to create ingest job: {}",
+                e
+            );
+        }
+    }
+
+    println!(
+        "[KnowledgeBase] Uploaded document: {} (type: {}, size: {} bytes, asset: {})",
+        doc.name, doc.doc_type, file_size, asset_id
+    );
+
+    Ok(doc)
+}
+
+#[command]
+pub fn knowledgebase_delete(id: String) -> Result<bool, String> {
+    database::execute("DELETE FROM knowledge_bases WHERE id = ?1", &[&id])
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[command]
+pub fn knowledgebase_update(id: String, data: serde_json::Value) -> Result<bool, String> {
+    let name = data
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let description = data
+        .get("description")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    if name.is_none() && description.is_none() {
+        return Err("No fields to update. Provide 'name' and/or 'description'.".to_string());
+    }
+
+    let now = chrono::Utc::now().timestamp_millis();
+
+    if let Some(n) = name {
+        database::execute(
+            "UPDATE knowledge_bases SET name = ?1, updated_at = ?2 WHERE id = ?3",
+            &[&n, &now, &id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    if let Some(d) = description {
+        database::execute(
+            "UPDATE knowledge_bases SET description = ?1, updated_at = ?2 WHERE id = ?3",
+            &[&d, &now, &id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    Ok(true)
+}
+
+#[command]
+pub fn knowledgebase_delete_document(id: String) -> Result<bool, String> {
+    database::execute("DELETE FROM knowledge_base_documents WHERE id = ?1", &[&id])
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[command]
+pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json::Value, String> {
+    println!("[KnowledgeBase] Query KB {} with: {}", id, query);
+
+    let mut results = vec![];
+    let mut used_semantic_search = false;
+
+    // First, try semantic search on chunks (new asset pipeline)
+    match knowledgebase_semantic_search(id.clone(), query.clone(), Some(20)).await {
+        Ok(semantic_results) if !semantic_results.is_empty() => {
+            used_semantic_search = true;
+            for result in semantic_results {
+                results.push(serde_json::json!({
+                    "id": result.chunk_id,
+                    "assetId": result.asset_id,
+                    "name": result.section_title.unwrap_or_else(|| "Document Section".to_string()),
+                    "score": result.score as i64,
+                    "preview": if result.text.len() > 300 { format!("{}...", &result.text[..300]) } else { result.text },
+                    "pageNumber": result.page_number,
+                    "tokenEstimate": result.token_estimate,
+                    "source": "semantic_chunk"
+                }));
+            }
+        }
+        _ => {
+            // Fall back to legacy keyword search on document content
+            println!(
+                "[KnowledgeBase] Semantic search returned no results, using legacy keyword search"
+            );
+        }
+    }
+
+    // If no semantic results, fall back to legacy document content search
+    if results.is_empty() {
+        let docs = knowledgebase_list_documents(id.clone())?;
+
+        let keywords: Vec<String> = query
+            .to_lowercase()
+            .split_whitespace()
+            .filter(|w| w.len() > 3)
+            .map(|s| s.to_string())
+            .collect();
+
+        for doc in docs {
+            let content_lower = doc.content.to_lowercase();
+            let mut score = 0;
+
+            for keyword in &keywords {
+                if content_lower.contains(keyword) {
+                    score += 1;
+                }
+                if doc.name.to_lowercase().contains(keyword) {
+                    score += 2;
+                }
+            }
+
+            if score > 0 {
+                results.push(serde_json::json!({
+                    "id": doc.id,
+                    "name": doc.name,
+                    "score": score,
+                    "preview": if doc.content.len() > 200 { format!("{}...", &doc.content[..200]) } else { doc.content.clone() },
+                    "source": "legacy_document"
+                }));
+            }
+        }
+    }
+
+    // Sort by score descending
+    results.sort_by(|a, b| {
+        b["score"]
+            .as_i64()
+            .unwrap_or(0)
+            .cmp(&a["score"].as_i64().unwrap_or(0))
+    });
+
+    let info = if used_semantic_search {
+        "Matches found using semantic chunk search (asset pipeline)"
+    } else if results.is_empty() {
+        "No matches found."
+    } else {
+        "Matches found using legacy keyword search. Process documents for better results."
+    };
+
+    Ok(serde_json::json!({
+        "results": results,
+        "query": query,
+        "kbId": id,
+        "info": info,
+        "usedSemanticSearch": used_semantic_search
+    }))
+}
+
+#[command]
+pub async fn knowledgebase_generate_document(
+    app: tauri::AppHandle,
+    data: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let title = data
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Document");
+    let content = data.get("content").and_then(|v| v.as_str()).unwrap_or("");
+    let format = data.get("format").and_then(|v| v.as_str()).unwrap_or("txt");
+
+    // Map requested format to actual output format and extension
+    let (ext, filter_name) = match format {
+        "pdf" => ("html", "HTML Document (open in browser to print as PDF)"),
+        "docx" => ("md", "Markdown Document"),
+        "xlsx" => ("csv", "CSV Spreadsheet"),
+        _ => ("txt", "Text Document"),
+    };
+
+    let file_name = format!("{}.{}", title, ext);
+
+    let path = app
+        .dialog()
+        .file()
+        .set_file_name(&file_name)
+        .add_filter(filter_name, &[ext])
+        .blocking_save_file();
+
+    match path {
+        Some(p) => {
+            let path_str = p.to_string();
+
+            let output = match format {
+                "pdf" => {
+                    // Generate a printable HTML document
+                    format!(
+                        "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>{}</title>\
+                        <style>body{{font-family:system-ui,sans-serif;max-width:800px;margin:40px auto;\
+                        padding:20px;line-height:1.6}}h1{{border-bottom:2px solid #333;padding-bottom:8px}}\
+                        pre{{background:#f5f5f5;padding:16px;border-radius:4px;overflow-x:auto}}\
+                        @media print{{body{{margin:0;padding:20px}}}}</style></head>\
+                        <body><h1>{}</h1><div style=\"white-space:pre-wrap\">{}</div>\
+                        <script>window.onload=function(){{window.print()}}</script>\
+                        </body></html>",
+                        title, title, content
+                    )
+                }
+                _ => content.to_string(),
+            };
+
+            std::fs::write(&path_str, output).map_err(|e| format!("Failed to save file: {}", e))?;
+
+            Ok(serde_json::json!({
+                "success": true,
+                "path": path_str,
+                "format": ext
+            }))
+        }
+        None => Ok(serde_json::json!({"success": false, "cancelled": true})),
+    }
+}
+
+
+// ============================================================================
+// DOCUMENT EMBEDDING COMMANDS (Generation & RAG)
+// ============================================================================
+
+/// Generate embeddings for texts using Ollama - packaged-build-safe
+#[command]
+pub async fn generate_embeddings(
+    texts: Vec<String>,
+    model: String,
+) -> Result<Vec<Vec<f32>>, String> {
+    // CRITICAL: Always use Ollama for embeddings — llama-server has no embedding model.
+    // Only Ollama serves nomic-embed-text via /api/embed.
+    let router = crate::inference_backend::get_backend_router();
+    let backend = router.get_embeddings_backend();
+    backend.embeddings(texts, &model).await
+}
+
+
+// ============================================================================
+// DOCUMENT EMBEDDING COMMANDS (RAG Persistence)
+// ============================================================================
+
+/// Upsert a batch of embeddings into SQLite
+#[command]
+pub fn embedding_upsert_batch(entries: Vec<serde_json::Value>) -> Result<usize, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let now = chrono::Utc::now().timestamp_millis();
+
+    let mut count = 0usize;
+    for entry in &entries {
+        let id = entry
+            .get("id")
+            .and_then(|v| v.as_str())
+            .ok_or("Missing id")?;
+        let source = entry
+            .get("source")
+            .and_then(|v| v.as_str())
+            .ok_or("Missing source")?;
+        let title = entry.get("title").and_then(|v| v.as_str()).unwrap_or("");
+        let chunk_index = entry
+            .get("chunkIndex")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let content_preview = entry
+            .get("contentPreview")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let page = entry.get("page").and_then(|v| v.as_i64());
+        let line_start = entry.get("lineStart").and_then(|v| v.as_i64());
+        let line_end = entry.get("lineEnd").and_then(|v| v.as_i64());
+
+        // Embedding comes as base64-encoded Float64Array
+        let embedding_b64 = entry
+            .get("embedding")
+            .and_then(|v| v.as_str())
+            .ok_or("Missing embedding")?;
+        let embedding_bytes =
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, embedding_b64)
+                .map_err(|e| format!("Base64 decode error: {}", e))?;
+
+        conn.execute(
+            "INSERT OR REPLACE INTO document_embeddings \
+             (id, source, title, chunk_index, content_preview, embedding, page, line_start, line_end, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            rusqlite::params![id, source, title, chunk_index, content_preview, embedding_bytes, page, line_start, line_end, now]
+        ).map_err(|e| e.to_string())?;
+        count += 1;
+    }
+    println!("[Embeddings] Upserted {} entries", count);
+    Ok(count)
+}
+
+/// Get all embeddings for a specific source (document)
+#[command]
+pub fn embedding_get_by_source(source: String) -> Result<Vec<serde_json::Value>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn.prepare(
+        "SELECT id, source, title, chunk_index, content_preview, embedding, page, line_start, line_end, created_at, access_count, last_accessed \
+         FROM document_embeddings WHERE source = ?1"
+    ).map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map(rusqlite::params![source], |row| {
+            let embedding_bytes: Vec<u8> = row.get(5)?;
+            let embedding_b64 = base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                &embedding_bytes,
+            );
+            Ok(serde_json::json!({
+                "id": row.get::<_, String>(0)?,
+                "source": row.get::<_, String>(1)?,
+                "title": row.get::<_, Option<String>>(2)?,
+                "chunkIndex": row.get::<_, i64>(3)?,
+                "contentPreview": row.get::<_, String>(4)?,
+                "embedding": embedding_b64,
+                "page": row.get::<_, Option<i64>>(6)?,
+                "lineStart": row.get::<_, Option<i64>>(7)?,
+                "lineEnd": row.get::<_, Option<i64>>(8)?,
+                "createdAt": row.get::<_, i64>(9)?,
+                "accessCount": row.get::<_, i64>(10).unwrap_or(0),
+                "lastAccessed": row.get::<_, Option<i64>>(11)?
+            }))
+        })
+        .map_err(|e| e.to_string())?;
+
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+/// Get all embeddings (for startup load into memory cache)
+#[command]
+pub fn embedding_get_all() -> Result<Vec<serde_json::Value>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn.prepare(
+        "SELECT id, source, title, chunk_index, content_preview, embedding, page, line_start, line_end, created_at, access_count, last_accessed \
+         FROM document_embeddings"
+    ).map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            let embedding_bytes: Vec<u8> = row.get(5)?;
+            let embedding_b64 = base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                &embedding_bytes,
+            );
+            Ok(serde_json::json!({
+                "id": row.get::<_, String>(0)?,
+                "source": row.get::<_, String>(1)?,
+                "title": row.get::<_, Option<String>>(2)?,
+                "chunkIndex": row.get::<_, i64>(3)?,
+                "contentPreview": row.get::<_, String>(4)?,
+                "embedding": embedding_b64,
+                "page": row.get::<_, Option<i64>>(6)?,
+                "lineStart": row.get::<_, Option<i64>>(7)?,
+                "lineEnd": row.get::<_, Option<i64>>(8)?,
+                "createdAt": row.get::<_, i64>(9)?,
+                "accessCount": row.get::<_, i64>(10).unwrap_or(0),
+                "lastAccessed": row.get::<_, Option<i64>>(11)?
+            }))
+        })
+        .map_err(|e| e.to_string())?;
+
+    let results: Vec<_> = rows.flatten().collect();
+    println!(
+        "[Embeddings] Loaded {} entries from database",
+        results.len()
+    );
+    Ok(results)
+}
+
+/// Delete all embeddings for a specific source
+#[command]
+pub fn embedding_delete_by_source(source: String) -> Result<usize, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let count = conn
+        .execute(
+            "DELETE FROM document_embeddings WHERE source = ?1",
+            rusqlite::params![source],
+        )
+        .map_err(|e| e.to_string())?;
+    println!(
+        "[Embeddings] Deleted {} entries for source: {}",
+        count, source
+    );
+    Ok(count)
+}
+
+/// Clear all embeddings
+#[command]
+pub fn embedding_clear_all() -> Result<usize, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let count = conn
+        .execute("DELETE FROM document_embeddings", [])
+        .map_err(|e| e.to_string())?;
+    println!("[Embeddings] Cleared all {} entries", count);
+    Ok(count)
+}
+
+/// Track access for an embedding source — increments access_count and sets last_accessed timestamp.
+/// Called fire-and-forget after RAG search returns results for a source.
+#[command]
+pub fn embedding_track_access(source: String) -> Result<(), String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let now = chrono::Utc::now().timestamp_millis();
+    conn.execute(
+        "UPDATE document_embeddings SET access_count = access_count + 1, last_accessed = ?1 WHERE source = ?2",
+        rusqlite::params![now, source],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+
+// ============================================================================
+// CONVERSATION PERSISTENCE COMMANDS (HP-4)
+// ============================================================================
+
+/// Save/upsert a conversation to SQLite
+#[command]
+pub fn conversation_save(data: serde_json::Value) -> Result<serde_json::Value, String> {
+    let id = data
+        .get("id")
+        .and_then(|v| v.as_str())
+        .ok_or("Missing id")?;
+    let title = data
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Untitled");
+    let messages = data.get("messages").ok_or("Missing messages")?;
+    let project_id = data.get("projectId").and_then(|v| v.as_str());
+    let now = chrono::Utc::now().timestamp_millis();
+    let messages_json = serde_json::to_string(messages).map_err(|e| e.to_string())?;
+
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    conn.execute(
+        "INSERT OR REPLACE INTO ai_conversations (id, project_id, title, messages, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, COALESCE((SELECT created_at FROM ai_conversations WHERE id = ?1), ?5), ?5)",
+        rusqlite::params![id, project_id, title, messages_json, now]
+    ).map_err(|e| e.to_string())?;
+
+    Ok(serde_json::json!({"success": true, "id": id}))
+}
+
+/// Load a single conversation by ID
+#[command]
+pub fn conversation_load(id: String) -> Result<serde_json::Value, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let result = conn.query_row(
+        "SELECT id, project_id, title, messages, created_at, updated_at FROM ai_conversations WHERE id = ?1",
+        rusqlite::params![id],
+        |row| {
+            let messages_str: String = row.get(3)?;
+            let messages: serde_json::Value = serde_json::from_str(&messages_str).unwrap_or(serde_json::json!([]));
+            Ok(serde_json::json!({
+                "id": row.get::<_, String>(0)?,
+                "projectId": row.get::<_, Option<String>>(1)?,
+                "title": row.get::<_, String>(2)?,
+                "messages": messages,
+                "createdAt": row.get::<_, i64>(4)?,
+                "updatedAt": row.get::<_, i64>(5)?
+            }))
+        }
+    );
+
+    match result {
+        Ok(conv) => Ok(conv),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(serde_json::json!(null)),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// List all conversations (metadata only, not full messages)
+#[command]
+pub fn conversation_list() -> Result<Vec<serde_json::Value>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn.prepare(
+        "SELECT id, project_id, title, created_at, updated_at FROM ai_conversations ORDER BY updated_at DESC"
+    ).map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(serde_json::json!({
+                "id": row.get::<_, String>(0)?,
+                "projectId": row.get::<_, Option<String>>(1)?,
+                "title": row.get::<_, String>(2)?,
+                "createdAt": row.get::<_, i64>(3)?,
+                "updatedAt": row.get::<_, i64>(4)?
+            }))
+        })
+        .map_err(|e| e.to_string())?;
+
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+/// Delete a conversation
+#[command]
+pub fn conversation_delete(id: String) -> Result<bool, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    conn.execute(
+        "DELETE FROM ai_conversations WHERE id = ?1",
+        rusqlite::params![id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+
+// ============================================================================
+// ASSET MANAGEMENT
+// ============================================================================
+
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct Asset {
+    pub id: String,
+    pub project_id: Option<String>,
+    pub asset_type: String, // 'pdf' | 'image'
+    pub name: String,
+    pub path: String,
+    pub mime: String,
+    pub sha256: String,
+    pub size_bytes: i64,
+    pub source: String, // 'upload' | 'import' | 'camera'
+    pub status: String, // 'pending' | 'processing' | 'searchable' | 'failed'
+    pub processing_error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Create a new asset record
+#[command]
+pub fn asset_create(data: serde_json::Value) -> Result<Asset, String> {
+    let id = Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().timestamp_millis();
+
+    let project_id = data
+        .get("projectId")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let asset_type = data
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("pdf")
+        .to_string();
+    let name = data
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unnamed")
+        .to_string();
+    let path = data
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mime = data
+        .get("mime")
+        .and_then(|v| v.as_str())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let sha256 = data
+        .get("sha256")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let size_bytes = data.get("sizeBytes").and_then(|v| v.as_i64()).unwrap_or(0);
+    let source = data
+        .get("source")
+        .and_then(|v| v.as_str())
+        .unwrap_or("upload")
+        .to_string();
+
+    database::execute(
+        r#"INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', ?10, ?10)"#,
+        &[
+            &id,
+            &project_id.as_deref().unwrap_or(""),
+            &asset_type,
+            &name,
+            &path,
+            &mime,
+            &sha256,
+            &size_bytes,
+            &source,
+            &now,
+        ]
+    ).map_err(|e| format!("Failed to create asset: {}", e))?;
+
+    Ok(Asset {
+        id,
+        project_id,
+        asset_type,
+        name,
+        path,
+        mime,
+        sha256,
+        size_bytes,
+        source,
+        status: "pending".to_string(),
+        processing_error: None,
+        created_at: now,
+        updated_at: now,
+    })
+}
+
+/// Get asset by ID
+#[command]
+pub fn asset_get(id: String) -> Result<Option<Asset>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let result = conn.query_row(
+        r#"SELECT id, project_id, type, name, path, mime, sha256, size_bytes, source, status, processing_error, created_at, updated_at 
+           FROM assets WHERE id = ?1"#,
+        rusqlite::params![id],
+        |row| {
+            Ok(Asset {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                asset_type: row.get(2)?,
+                name: row.get(3)?,
+                path: row.get(4)?,
+                mime: row.get(5)?,
+                sha256: row.get(6)?,
+                size_bytes: row.get(7)?,
+                source: row.get(8)?,
+                status: row.get(9)?,
+                processing_error: row.get(10)?,
+                created_at: row.get(11)?,
+                updated_at: row.get(12)?,
+            })
+        }
+    );
+
+    match result {
+        Ok(asset) => Ok(Some(asset)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// List assets (optionally filtered by project)
+#[command]
+pub fn asset_list(project_id: Option<String>) -> Result<Vec<Asset>, String> {
+    let sql = if project_id.is_some() {
+        r#"SELECT id, project_id, type, name, path, mime, sha256, size_bytes, source, status, processing_error, created_at, updated_at 
+           FROM assets WHERE project_id = ?1 ORDER BY created_at DESC"#
+    } else {
+        r#"SELECT id, project_id, type, name, path, mime, sha256, size_bytes, source, status, processing_error, created_at, updated_at 
+           FROM assets ORDER BY created_at DESC"#
+    };
+
+    let params: Vec<&dyn rusqlite::ToSql> = if let Some(ref pid) = project_id {
+        vec![pid]
+    } else {
+        vec![]
+    };
+
+    database::query(sql, &params, |row| {
+        Ok(Asset {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            asset_type: row.get(2)?,
+            name: row.get(3)?,
+            path: row.get(4)?,
+            mime: row.get(5)?,
+            sha256: row.get(6)?,
+            size_bytes: row.get(7)?,
+            source: row.get(8)?,
+            status: row.get(9)?,
+            processing_error: row.get(10)?,
+            created_at: row.get(11)?,
+            updated_at: row.get(12)?,
+        })
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Update asset status
+#[command]
+pub fn asset_update_status(
+    id: String,
+    status: String,
+    error: Option<String>,
+) -> Result<bool, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+
+    database::execute(
+        "UPDATE assets SET status = ?2, processing_error = ?3, updated_at = ?4 WHERE id = ?1",
+        &[&id, &status, &error.as_deref().unwrap_or(""), &now],
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(true)
+}
+
+/// Delete asset and all related data
+#[command]
+pub fn asset_delete(id: String) -> Result<bool, String> {
+    // Cascading delete will handle related records
+    database::execute("DELETE FROM assets WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+
+// ============================================================================
+// INGEST JOB MANAGEMENT
+// ============================================================================
+
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct IngestJobView {
+    pub id: String,
+    pub asset_id: String,
+    pub job_type: String,
+    pub status: String,
+    pub progress: i32,
+    pub current_step: Option<String>,
+    pub current_page: i32,
+    pub total_pages: i32,
+    pub retry_count: i32,
+    pub error: Option<String>,
+    pub created_at: i64,
+}
+
+/// Create a new ingest job (queues for background processing)
+#[command]
+pub fn ingest_job_create(asset_id: String, job_type: String) -> Result<String, String> {
+    use crate::ingest_worker::{create_job, JobType};
+
+    let jt = match job_type.as_str() {
+        "PDF_PREPROCESS" => JobType::PdfPreprocess,
+        "IMAGE_PREPROCESS" => JobType::ImagePreprocess,
+        "LIVE_IMAGE_ANALYSIS" => JobType::LiveImageAnalysis,
+        _ => return Err(format!("Unknown job type: {}", job_type)),
+    };
+
+    create_job(&asset_id, jt)
+}
+
+/// Get ingest job by ID
+#[command]
+pub fn ingest_job_get(id: String) -> Result<Option<IngestJobView>, String> {
+    use crate::ingest_worker::get_job;
+
+    let job = get_job(&id)?;
+
+    Ok(job.map(|j| IngestJobView {
+        id: j.id,
+        asset_id: j.asset_id,
+        job_type: format!("{:?}", j.job_type).to_uppercase(),
+        status: format!("{:?}", j.status).to_lowercase(),
+        progress: j.progress,
+        current_step: j.current_step,
+        current_page: j.current_page,
+        total_pages: j.total_pages,
+        retry_count: j.retry_count,
+        error: j.error,
+        created_at: j.created_at,
+    }))
+}
+
+/// List all active ingest jobs (for the UI progress panel)
+/// Returns queued/running/paused jobs across all assets, newest first up to `limit` (default 50)
+#[command]
+pub fn ingest_job_list(limit: Option<i32>) -> Result<Vec<IngestJobView>, String> {
+    use crate::ingest_worker::get_all_active_jobs;
+
+    let jobs = get_all_active_jobs(limit.unwrap_or(50) as i64)?;
+
+    Ok(jobs
+        .into_iter()
+        .map(|j| IngestJobView {
+            id: j.id,
+            asset_id: j.asset_id,
+            job_type: format!("{:?}", j.job_type).to_uppercase(),
+            status: format!("{:?}", j.status).to_lowercase(),
+            progress: j.progress,
+            current_step: j.current_step,
+            current_page: j.current_page,
+            total_pages: j.total_pages,
+            retry_count: j.retry_count,
+            error: j.error,
+            created_at: 0,
+        })
+        .collect())
+}
+
+/// Cancel a queued or paused job
+#[command]
+pub fn ingest_job_cancel(id: String) -> Result<bool, String> {
+    // Allow cancelling running jobs too — they become orphaned when the app is restarted
+    database::execute(
+        "UPDATE ingest_jobs SET status = 'failed', error = 'Cancelled by user', updated_at = ?2 WHERE id = ?1 AND status IN ('queued', 'paused', 'running')",
+        &[
+            &id,
+            &chrono::Utc::now().timestamp_millis(),
+        ]
+    ).map_err(|e| e.to_string())?;
+
+    Ok(true)
+}
+
+
+// ============================================================================
+// CHUNK SEARCH (RAG)
+// ============================================================================
+
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct ChunkResult {
+    pub id: String,
+    pub asset_id: String,
+    pub chunk_index: i32,
+    pub text: String,
+    pub token_estimate: i32,
+    pub page_number: Option<i32>,
+    pub section_title: Option<String>,
+}
+
+/// Search chunks by asset ID (returns all chunks for an asset, ordered)
+#[command]
+pub fn chunk_search(asset_id: String) -> Result<Vec<ChunkResult>, String> {
+    println!("[chunk_search] Starting for asset_id: {}", asset_id);
+
+    // Try non-blocking lock with retries - the IngestWorker holds the lock continuously
+    // during document processing. For a just-uploaded doc, worker may take 10-30s to complete.
+    // Retry up to 100 times with 100ms delays = 10s max wait
+    for attempt in 0..100 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+
+        match database::try_get_connection() {
+            Some(guard) => {
+                let conn = guard
+                    .as_ref()
+                    .ok_or_else(|| "Database connection unavailable".to_string())?;
+                let mut stmt = conn
+                    .prepare(
+                        r#"SELECT id, asset_id, chunk_index, text, token_estimate, page_number, section_title
+                       FROM chunks WHERE asset_id = ?1 ORDER BY chunk_index"#,
+                    )
+                    .map_err(|e| e.to_string())?;
+
+                let chunks = stmt
+                    .query_map(rusqlite::params![asset_id], |row| {
+                        Ok(ChunkResult {
+                            id: row.get(0)?,
+                            asset_id: row.get(1)?,
+                            chunk_index: row.get(2)?,
+                            text: row.get(3)?,
+                            token_estimate: row.get(4)?,
+                            page_number: row.get(5)?,
+                            section_title: row.get(6)?,
+                        })
+                    })
+                    .map_err(|e| e.to_string())?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| e.to_string())?;
+
+                println!(
+                    "[chunk_search] Found {} chunks (attempt {}/100)",
+                    chunks.len(),
+                    attempt + 1
+                );
+                return Ok(chunks);
+            }
+            None => {
+                if attempt % 20 == 0 {
+                    println!(
+                        "[chunk_search] Lock unavailable, attempt {}/100",
+                        attempt + 1
+                    );
+                }
+                continue;
+            }
+        }
+    }
+
+    println!("[chunk_search] Could not acquire lock after 100 attempts (10s), returning empty");
+    Ok(vec![])
+}
+
+/// Semantic search result from chunks
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct SemanticSearchResult {
+    pub chunk_id: String,
+    pub asset_id: String,
+    pub text: String,
+    pub score: f64,
+    pub page_number: Option<i32>,
+    pub section_title: Option<String>,
+    pub token_estimate: i32,
+}
+
+/// Compute cosine similarity between two equal-length f32 vectors.
+fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
+    if a.len() != b.len() || a.is_empty() {
+        return 0.0;
+    }
+    let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+    let norm_a: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let norm_b: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm_a == 0.0 || norm_b == 0.0 {
+        return 0.0;
+    }
+    dot / (norm_a * norm_b)
+}
+
+/// Deserialize a BLOB (4 bytes per f32, little-endian) into a Vec<f32>.
+fn blob_to_embedding(blob: Vec<u8>) -> Vec<f32> {
+    blob.chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect()
+}
+
+/// Semantic search across chunks in a knowledge base.
+/// Generates a query embedding via nomic-embed-text and ranks chunks by cosine similarity.
+/// Falls back to keyword TF scoring if Ollama is unavailable or no embeddings are stored.
+#[command]
+pub async fn knowledgebase_semantic_search(
+    kb_id: String,
+    query: String,
+    limit: Option<i64>,
+) -> Result<Vec<SemanticSearchResult>, String> {
+    let limit = limit.unwrap_or(10);
+
+    // Get all documents in the KB that have assets
+    let docs = knowledgebase_list_documents(kb_id)?;
+    if docs.is_empty() {
+        return Ok(vec![]);
+    }
+
+    // Collect all chunks across all docs
+    let mut all_chunks: Vec<ChunkResult> = vec![];
+    for doc in &docs {
+        if let Some(ref metadata) = doc.metadata {
+            if let Some(asset_id) = metadata.get("assetId").and_then(|v| v.as_str()) {
+                let chunks = chunk_search(asset_id.to_string())?;
+                all_chunks.extend(chunks);
+            }
+        }
+    }
+
+    if all_chunks.is_empty() {
+        return Ok(vec![]);
+    }
+
+    // --- Attempt dual cosine similarity search (chunk embeddings + question embeddings) ---
+    if let Ok(query_embedding) = crate::ingest_worker::generate_embedding(&query).await {
+        if !query_embedding.is_empty() {
+            // Map: chunk_id → best score across both sources
+            let mut best_score: std::collections::HashMap<String, f64> =
+                std::collections::HashMap::new();
+
+            // Build a set of valid chunk IDs for this KB
+            let chunk_ids: std::collections::HashSet<String> =
+                all_chunks.iter().map(|c| c.id.clone()).collect();
+
+            // ── Pass 1: chunk embeddings ─────────────────────────────────────
+            for chunk in &all_chunks {
+                let embedding_blob: Option<Vec<u8>> = {
+                    let guard = database::get_connection();
+                    let conn = guard.as_ref().ok_or("Database not initialized")?;
+                    conn.query_row(
+                        "SELECT embedding FROM chunk_embeddings WHERE chunk_id = ?1",
+                        rusqlite::params![chunk.id],
+                        |row| row.get(0),
+                    )
+                    .ok()
+                };
+
+                if let Some(blob) = embedding_blob {
+                    let chunk_embedding = blob_to_embedding(blob);
+                    if !chunk_embedding.is_empty() {
+                        let score = cosine_similarity(&query_embedding, &chunk_embedding) as f64;
+                        if score > 0.30 {
+                            let entry = best_score.entry(chunk.id.clone()).or_insert(0.0);
+                            if score > *entry {
+                                *entry = score;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── Pass 2: question embeddings (boosted 1.1×, capped 1.0) ──────
+            // Fetch all (chunk_id, question_embedding) pairs for our chunk set.
+            // We batch by IN clause; SQLite handles up to 999 params so chunk in groups.
+            let chunk_id_list: Vec<String> = chunk_ids.iter().cloned().collect();
+            for batch in chunk_id_list.chunks(200) {
+                let placeholders = batch
+                    .iter()
+                    .enumerate()
+                    .map(|(i, _)| format!("?{}", i + 1))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let sql = format!(
+                    "SELECT cq.chunk_id, qe.embedding \
+                     FROM question_embeddings qe \
+                     JOIN chunk_questions cq ON cq.id = qe.question_id \
+                     WHERE cq.chunk_id IN ({})",
+                    placeholders
+                );
+                let guard = database::get_connection();
+                let conn = guard.as_ref().ok_or("Database not initialized")?;
+                let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+                let params_vec: Vec<&dyn rusqlite::ToSql> =
+                    batch.iter().map(|s| s as &dyn rusqlite::ToSql).collect();
+                let rows: Vec<(String, Vec<u8>)> = stmt
+                    .query_map(params_vec.as_slice(), |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+                    })
+                    .map_err(|e| e.to_string())?
+                    .filter_map(|r| r.ok())
+                    .collect();
+
+                for (cid, blob) in rows {
+                    let q_embedding = blob_to_embedding(blob);
+                    if q_embedding.is_empty() {
+                        continue;
+                    }
+                    let raw = cosine_similarity(&query_embedding, &q_embedding) as f64;
+                    // 10% boost for question match — questions are closer in form to user queries
+                    let boosted = (raw * 1.1_f64).min(1.0_f64);
+                    if boosted > 0.30 {
+                        let entry = best_score.entry(cid).or_insert(0.0);
+                        if boosted > *entry {
+                            *entry = boosted;
+                        }
+                    }
+                }
+            }
+
+            // ── Merge: build final results from best_score map ───────────────
+            if !best_score.is_empty() {
+                let chunk_map: std::collections::HashMap<String, &ChunkResult> =
+                    all_chunks.iter().map(|c| (c.id.clone(), c)).collect();
+
+                let mut results: Vec<SemanticSearchResult> = best_score
+                    .into_iter()
+                    .filter_map(|(cid, score)| {
+                        chunk_map.get(&cid).map(|chunk| SemanticSearchResult {
+                            chunk_id: chunk.id.clone(),
+                            asset_id: chunk.asset_id.clone(),
+                            text: chunk.text.clone(),
+                            score,
+                            page_number: chunk.page_number,
+                            section_title: chunk.section_title.clone(),
+                            token_estimate: chunk.token_estimate,
+                        })
+                    })
+                    .collect();
+
+                results.sort_by(|a, b| {
+                    b.score
+                        .partial_cmp(&a.score)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+                return Ok(results.into_iter().take(limit as usize).collect());
+            }
+        }
+    }
+
+    // --- Keyword fallback: TF-like scoring ---
+    let query_lower = query.to_lowercase();
+    let keywords: Vec<String> = query_lower
+        .split_whitespace()
+        .filter(|w| w.len() > 2)
+        .map(|s| s.to_string())
+        .collect();
+
+    if keywords.is_empty() {
+        return Ok(vec![]);
+    }
+
+    let mut all_results: Vec<SemanticSearchResult> = vec![];
+    for chunk in &all_chunks {
+        let chunk_lower = chunk.text.to_lowercase();
+        let mut score = 0.0f64;
+
+        for keyword in &keywords {
+            if chunk_lower.contains(keyword) {
+                score += 1.0;
+                if chunk
+                    .section_title
+                    .as_ref()
+                    .map(|t| t.to_lowercase().contains(keyword))
+                    .unwrap_or(false)
+                {
+                    score += 2.0;
+                }
+            }
+        }
+
+        if score > 0.0 {
+            let length_factor = (chunk.text.len() as f64 / 500.0).max(1.0);
+            score /= length_factor;
+            all_results.push(SemanticSearchResult {
+                chunk_id: chunk.id.clone(),
+                asset_id: chunk.asset_id.clone(),
+                text: chunk.text.clone(),
+                score,
+                page_number: chunk.page_number,
+                section_title: chunk.section_title.clone(),
+                token_estimate: chunk.token_estimate,
+            });
+        }
+    }
+
+    all_results.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    Ok(all_results.into_iter().take(limit as usize).collect())
+}
+
+
+// ============================================================================
+// UNIT TESTS — pure functions: cosine_similarity, blob_to_embedding
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_cosine_similarity_identical_vectors() {
+        let a = vec![1.0_f32, 0.0, 0.0];
+        let score = cosine_similarity(&a, &a);
+        assert!(
+            (score - 1.0).abs() < 1e-6,
+            "identical vectors should give score 1.0, got {}",
+            score
+        );
+    }
+
+    #[test]
+    fn test_cosine_similarity_orthogonal_vectors() {
+        let a = vec![1.0_f32, 0.0, 0.0];
+        let b = vec![0.0_f32, 1.0, 0.0];
+        let score = cosine_similarity(&a, &b);
+        assert!(
+            score.abs() < 1e-6,
+            "orthogonal vectors should give score 0.0, got {}",
+            score
+        );
+    }
+
+    #[test]
+    fn test_cosine_similarity_opposite_vectors() {
+        let a = vec![1.0_f32, 0.0, 0.0];
+        let b = vec![-1.0_f32, 0.0, 0.0];
+        let score = cosine_similarity(&a, &b);
+        assert!(
+            (score + 1.0).abs() < 1e-6,
+            "opposite vectors should give -1.0, got {}",
+            score
+        );
+    }
+
+    #[test]
+    fn test_cosine_similarity_empty_returns_zero() {
+        let a: Vec<f32> = vec![];
+        let b: Vec<f32> = vec![];
+        assert_eq!(cosine_similarity(&a, &b), 0.0);
+    }
+
+    #[test]
+    fn test_cosine_similarity_mismatched_lengths() {
+        let a = vec![1.0_f32, 0.0];
+        let b = vec![1.0_f32, 0.0, 0.0];
+        assert_eq!(cosine_similarity(&a, &b), 0.0);
+    }
+
+    #[test]
+    fn test_blob_roundtrip_little_endian() {
+        let original = vec![0.5_f32, -1.2, 3.14159, 0.0, -0.0001];
+        let blob: Vec<u8> = original
+            .iter()
+            .flat_map(|f| f.to_le_bytes().to_vec())
+            .collect();
+        let recovered = blob_to_embedding(blob);
+        assert_eq!(recovered.len(), original.len());
+        for (a, b) in original.iter().zip(recovered.iter()) {
+            assert!((a - b).abs() < 1e-7, "roundtrip mismatch: {} != {}", a, b);
+        }
+    }
+
+    #[test]
+    fn test_blob_to_embedding_truncates_partial_bytes() {
+        // 9 bytes — only 2 complete f32s (8 bytes); last byte ignored
+        let mut blob = vec![0u8; 9];
+        blob[0..4].copy_from_slice(&1.0_f32.to_le_bytes());
+        blob[4..8].copy_from_slice(&2.0_f32.to_le_bytes());
+        let result = blob_to_embedding(blob);
+        assert_eq!(result.len(), 2);
+        assert!((result[0] - 1.0).abs() < 1e-7);
+        assert!((result[1] - 2.0).abs() < 1e-7);
+    }
+
+    #[test]
+    fn test_cosine_similarity_normalized_close_vectors() {
+        // Two unit vectors with small angle — should give high similarity
+        let angle: f32 = 0.1_f32;
+        let a = vec![angle.cos(), angle.sin()];
+        let b = vec![1.0_f32, 0.0];
+        let score = cosine_similarity(&a, &b);
+        assert!(
+            score > 0.99,
+            "close vectors should score > 0.99, got {}",
+            score
+        );
+    }
+}
+
+#[command]
+pub fn cost_estimate_save_to_notebook(cost_estimate_id: String) -> Result<String, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    // Get the cost estimate
+    let estimate: CostEstimate = conn.query_row(
+        "SELECT id, project_id, title, version, status, currency, grand_total, sheet_count, row_count, item_count, data_json, notes, created_at, updated_at
+         FROM cost_estimates WHERE id = ?1",
+        [&cost_estimate_id],
+        |row| Ok(CostEstimate {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            title: row.get(2)?,
+            version: row.get(3)?,
+            status: row.get(4)?,
+            currency: row.get(5)?,
+            grand_total: row.get(6)?,
+            sheet_count: row.get(7)?,
+            row_count: row.get(8)?,
+            item_count: row.get(9)?,
+            data_json: row.get(10)?,
+            notes: row.get(11)?,
+            created_at: row.get(12)?,
+            updated_at: row.get(13)?,
+        }),
+    ).map_err(|e| format!("Failed to find cost estimate: {}", e))?;
+
+    // Get project info if available
+    let project_name = if let Some(ref project_id) = estimate.project_id {
+        conn.query_row(
+            "SELECT name FROM projects WHERE id = ?1",
+            [project_id],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap_or_else(|_| "Unknown Project".to_string())
+    } else {
+        "No Project".to_string()
+    };
+
+    // Format the cost estimate as a readable document
+    let document_content = format!(
+        "# Cost Estimate: {}\n\n**Project:** {}\n**Version:** {}\n**Status:** {}\n**Currency:** {}\n**Grand Total:** {:.2}\n\n**Summary:**\n- Sheets: {}\n- Rows: {}\n- Items: {}\n\n**Notes:**\n{}\n\n**Data:**\n```json\n{}\n```",
+        estimate.title,
+        project_name,
+        estimate.version,
+        estimate.status,
+        estimate.currency,
+        estimate.grand_total,
+        estimate.sheet_count,
+        estimate.row_count,
+        estimate.item_count,
+        estimate.notes,
+        estimate.data_json
+    );
+
+    // Find or create knowledge base for cost estimates
+    let kb_name = format!("{} - Cost Estimates", project_name);
+    let kb_id = match conn.query_row(
+        "SELECT id FROM knowledge_bases WHERE name = ?1",
+        [&kb_name],
+        |row| row.get::<_, String>(0),
+    ) {
+        Ok(id) => id,
+        Err(_) => {
+            // Create new knowledge base
+            let new_kb_id = Uuid::new_v4().to_string();
+            let now = chrono::Utc::now().timestamp_millis();
+
+            conn.execute(
+                "INSERT INTO knowledge_bases (id, name, description, document_count, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                &[&new_kb_id, &kb_name, &format!("Cost estimates for project {}", project_name), &0.to_string(), &now.to_string(), &now.to_string()]
+            ).map_err(|e| format!("Failed to create knowledge base: {}", e))?;
+
+            // Link to project if project exists
+            if let Some(ref project_id) = estimate.project_id {
+                project_link_knowledge_base(project_id.clone(), new_kb_id.clone())?;
+            }
+
+            new_kb_id
+        }
+    };
+
+    // Create the document
+    let _doc_id = Uuid::new_v4().to_string();
+    let doc_name = format!("{} (v{})", estimate.title, estimate.version);
+    let _now = chrono::Utc::now().timestamp_millis();
+
+    let metadata = serde_json::json!({
+        "cost_estimate_id": estimate.id,
+        "project_id": estimate.project_id,
+        "version": estimate.version,
+        "currency": estimate.currency,
+        "grand_total": estimate.grand_total,
+        "created_at": estimate.created_at,
+        "updated_at": estimate.updated_at
+    });
+
+    knowledgebase_add_document(serde_json::json!({
+        "knowledgeBaseId": kb_id,
+        "name": doc_name,
+        "content": document_content,
+        "type": "cost_estimate",
+        "metadata": metadata
+    }))?;
+
+    // Update document count
+    conn.execute(
+        "UPDATE knowledge_bases SET document_count = document_count + 1 WHERE id = ?1",
+        [&kb_id],
+    )
+    .map_err(|e| format!("Failed to update document count: {}", e))?;
+
+    Ok(format!(
+        "Cost estimate '{}' saved to knowledge base '{}'",
+        estimate.title, kb_name
+    ))
+}
+
+
+// ============================================================================
+// SCAFFOLD SESSION COMMANDS — Multi-Doc Synthesis Pipeline
+// ============================================================================
+
+/// Create a new scaffold session
+#[tauri::command]
+pub fn scaffold_create_session(session_data: serde_json::Value) -> Result<serde_json::Value, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let id = session_data["id"].as_str().ok_or("Missing id")?;
+    let project_id = session_data["project_id"].as_str().ok_or("Missing project_id")?;
+    let kb_ids = session_data["kb_ids"].as_str().unwrap_or("[]");
+    let status = session_data["status"].as_str().unwrap_or("pending");
+    let extraction_json = session_data["extraction_json"].as_str().unwrap_or("{}");
+    let created_items = session_data["created_items"].as_str().unwrap_or("[]");
+    let pending_items = session_data["pending_items"].as_str().unwrap_or("[]");
+    let template_id = session_data["template_id"].as_str();
+    let created_at = session_data["created_at"].as_i64().unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+    let updated_at = session_data["updated_at"].as_i64().unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+
+    conn.execute(
+        "INSERT INTO scaffold_sessions (id, project_id, kb_ids, status, extraction_json, created_items, pending_items, template_id, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        rusqlite::params![id, project_id, kb_ids, status, extraction_json, created_items, pending_items, template_id, created_at, updated_at],
+    )
+    .map_err(|e| format!("Failed to create scaffold session: {}", e))?;
+
+    Ok(serde_json::json!({ "id": id, "status": status }))
+}
+
+/// Get a scaffold session by ID
+#[tauri::command]
+pub fn scaffold_get_session(session_id: String) -> Result<serde_json::Value, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn
+        .prepare("SELECT id, project_id, kb_ids, status, extraction_json, created_items, pending_items, template_id, created_at, updated_at FROM scaffold_sessions WHERE id = ?1")
+        .map_err(|e| format!("Failed to prepare: {}", e))?;
+
+    let result = stmt
+        .query_row(rusqlite::params![session_id], |row| {
+            Ok(serde_json::json!({
+                "id": row.get::<_, String>(0)?,
+                "project_id": row.get::<_, String>(1)?,
+                "kb_ids": row.get::<_, String>(2)?,
+                "status": row.get::<_, String>(3)?,
+                "extraction_json": row.get::<_, String>(4)?,
+                "created_items": row.get::<_, String>(5)?,
+                "pending_items": row.get::<_, String>(6)?,
+                "template_id": row.get::<_, Option<String>>(7)?,
+                "created_at": row.get::<_, i64>(8)?,
+                "updated_at": row.get::<_, i64>(9)?,
+            }))
+        })
+        .map_err(|e| format!("Session not found: {}", e))?;
+
+    Ok(result)
+}
+
+/// List scaffold sessions for a project
+#[tauri::command]
+pub fn scaffold_list_sessions(project_id: String) -> Result<Vec<serde_json::Value>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn
+        .prepare("SELECT id, project_id, kb_ids, status, extraction_json, created_items, pending_items, template_id, created_at, updated_at FROM scaffold_sessions WHERE project_id = ?1 ORDER BY created_at DESC")
+        .map_err(|e| format!("Failed to prepare: {}", e))?;
+
+    let result = stmt
+        .query_map(rusqlite::params![project_id], |row| {
+            Ok(serde_json::json!({
+                "id": row.get::<_, String>(0)?,
+                "project_id": row.get::<_, String>(1)?,
+                "kb_ids": row.get::<_, String>(2)?,
+                "status": row.get::<_, String>(3)?,
+                "extraction_json": row.get::<_, String>(4)?,
+                "created_items": row.get::<_, String>(5)?,
+                "pending_items": row.get::<_, String>(6)?,
+                "template_id": row.get::<_, Option<String>>(7)?,
+                "created_at": row.get::<_, i64>(8)?,
+                "updated_at": row.get::<_, i64>(9)?,
+            }))
+        })
+        .map_err(|e| format!("Failed to query: {}", e))?
+        .filter_map(|r| r.ok())
+        .collect();
+
+    Ok(result)
+}
+
+/// Update a scaffold session
+#[tauri::command]
+pub fn scaffold_update_session(session_id: String, update_data: serde_json::Value) -> Result<serde_json::Value, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let now = chrono::Utc::now().timestamp_millis();
+
+    // Build dynamic UPDATE based on provided fields
+    let mut set_clauses = Vec::new();
+    let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+    let mut param_idx = 1;
+
+    if let Some(status) = update_data["status"].as_str() {
+        set_clauses.push(format!("status = ?{}", param_idx));
+        param_values.push(Box::new(status.to_string()));
+        param_idx += 1;
+    }
+    if let Some(kb_ids) = update_data["kb_ids"].as_str() {
+        set_clauses.push(format!("kb_ids = ?{}", param_idx));
+        param_values.push(Box::new(kb_ids.to_string()));
+        param_idx += 1;
+    }
+    if let Some(extraction_json) = update_data["extraction_json"].as_str() {
+        set_clauses.push(format!("extraction_json = ?{}", param_idx));
+        param_values.push(Box::new(extraction_json.to_string()));
+        param_idx += 1;
+    }
+    if let Some(created_items) = update_data["created_items"].as_str() {
+        set_clauses.push(format!("created_items = ?{}", param_idx));
+        param_values.push(Box::new(created_items.to_string()));
+        param_idx += 1;
+    }
+    if let Some(pending_items) = update_data["pending_items"].as_str() {
+        set_clauses.push(format!("pending_items = ?{}", param_idx));
+        param_values.push(Box::new(pending_items.to_string()));
+        param_idx += 1;
+    }
+    // template_id can be null — handle both Some(string) and explicit null
+    if update_data.get("template_id").is_some() {
+        if let Some(tid) = update_data["template_id"].as_str() {
+            set_clauses.push(format!("template_id = ?{}", param_idx));
+            param_values.push(Box::new(tid.to_string()));
+            param_idx += 1;
+        } else if update_data["template_id"].is_null() {
+            set_clauses.push(format!("template_id = NULL"));
+        }
+    }
+
+    set_clauses.push(format!("updated_at = ?{}", param_idx));
+    param_values.push(Box::new(now as i64));
+    param_idx += 1;
+
+    if set_clauses.is_empty() {
+        return Err("No fields to update".to_string());
+    }
+
+    let sql = format!(
+        "UPDATE scaffold_sessions SET {} WHERE id = ?{}",
+        set_clauses.join(", "),
+        param_idx
+    );
+
+    param_values.push(Box::new(session_id.clone()));
+
+    let params: Vec<&dyn rusqlite::types::ToSql> = param_values.iter().map(|p| p.as_ref()).collect();
+
+    conn.execute(&sql, params.as_slice())
+        .map_err(|e| format!("Failed to update scaffold session: {}", e))?;
+
+    Ok(serde_json::json!({ "id": session_id, "updated_at": now }))
+}
+
+/// Discard a scaffold session (soft delete by setting status)
+#[tauri::command]
+pub fn scaffold_discard_session(session_id: String) -> Result<serde_json::Value, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let now = chrono::Utc::now().timestamp_millis();
+    conn.execute(
+        "UPDATE scaffold_sessions SET status = 'discarded', updated_at = ?1 WHERE id = ?2",
+        rusqlite::params![now, session_id],
+    )
+    .map_err(|e| format!("Failed to discard scaffold session: {}", e))?;
+
+    Ok(serde_json::json!({ "id": session_id, "status": "discarded" }))
+}
+
+/// Save a project template
+#[tauri::command]
+pub fn scaffold_save_template(template_data: serde_json::Value) -> Result<serde_json::Value, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let id = template_data["id"].as_str().ok_or("Missing id")?;
+    let name = template_data["name"].as_str().ok_or("Missing name")?;
+    let description = template_data["description"].as_str().unwrap_or("");
+    let project_type = template_data["project_type"].as_str().unwrap_or("general");
+    let template_json = template_data["template_json"].as_str().unwrap_or("{}");
+    let is_builtin = template_data["is_builtin"].as_i64().unwrap_or(0);
+    let now = chrono::Utc::now().timestamp_millis();
+
+    conn.execute(
+        "INSERT OR REPLACE INTO project_templates (id, name, description, project_type, template_json, is_builtin, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        rusqlite::params![id, name, description, project_type, template_json, is_builtin, now, now],
+    )
+    .map_err(|e| format!("Failed to save template: {}", e))?;
+
+    Ok(serde_json::json!({ "id": id, "name": name }))
+}
+
+/// List all project templates
+#[tauri::command]
+pub fn scaffold_list_templates() -> Result<Vec<serde_json::Value>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn
+        .prepare("SELECT id, name, description, project_type, template_json, is_builtin, created_at, updated_at FROM project_templates ORDER BY is_builtin DESC, name ASC")
+        .map_err(|e| format!("Failed to prepare: {}", e))?;
+
+    let result = stmt
+        .query_map([], |row| {
+            Ok(serde_json::json!({
+                "id": row.get::<_, String>(0)?,
+                "name": row.get::<_, String>(1)?,
+                "description": row.get::<_, String>(2)?,
+                "project_type": row.get::<_, String>(3)?,
+                "template_json": row.get::<_, String>(4)?,
+                "is_builtin": row.get::<_, i64>(5)?,
+                "created_at": row.get::<_, i64>(6)?,
+                "updated_at": row.get::<_, i64>(7)?,
+            }))
+        })
+        .map_err(|e| format!("Failed to query: {}", e))?
+        .filter_map(|r| r.ok())
+        .collect();
+
+    Ok(result)
+}
+
+/// Save a project brief
+#[tauri::command]
+pub fn project_brief_save(data: serde_json::Value) -> Result<serde_json::Value, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let project_id = data["projectId"].as_str().ok_or("Missing projectId")?;
+    let brief_json = data.get("briefData")
+        .ok_or("Missing briefData")?;
+    // briefData must be a string (JSON.stringify'd from the frontend)
+    let brief_str = brief_json.as_str()
+        .ok_or("briefData must be a JSON string, received a different type")?;
+    let language = data["language"].as_str().unwrap_or("en");
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = format!("brief_{}", project_id);
+
+    conn.execute(
+        "INSERT OR REPLACE INTO project_briefs (id, project_id, brief_json, language, version, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, COALESCE((SELECT version FROM project_briefs WHERE project_id = ?2), 0) + 1, ?5, ?6)",
+        rusqlite::params![id, project_id, brief_str, language, now, now],
+    )
+    .map_err(|e| format!("Failed to save project brief: {}", e))?;
+
+    Ok(serde_json::json!({ "id": id, "projectId": project_id }))
+}
+
+// ── Autonomous Agent Action Log (SQLite persistence) ──────────────────────────
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct AgentLogEntryInput {
+    pub id: String,
+    pub timestamp: i64,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "projectName")]
+    pub project_name: String,
+    #[serde(rename = "goalId")]
+    pub goal_id: String,
+    #[serde(rename = "toolName")]
+    pub tool_name: String,
+    #[serde(rename = "argsSummary")]
+    pub args_summary: String,
+    pub result: String,
+    #[serde(rename = "resultSummary")]
+    pub result_summary: String,
+    #[serde(rename = "relatedTaskId")]
+    pub related_task_id: Option<String>,
+    #[serde(default)]
+    pub reasoning: String,
+}
+
+/// Persist a single autonomous agent action log entry.
+#[tauri::command]
+pub fn agent_log_add(entry: AgentLogEntryInput) -> Result<(), String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    conn.execute(
+        "INSERT OR REPLACE INTO agent_action_log
+         (id, timestamp, project_id, project_name, goal_id, tool_name, args_summary, result, result_summary, related_task_id, reasoning)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        rusqlite::params![
+            entry.id,
+            entry.timestamp,
+            entry.project_id,
+            entry.project_name,
+            entry.goal_id,
+            entry.tool_name,
+            entry.args_summary,
+            entry.result,
+            entry.result_summary,
+            entry.related_task_id,
+            entry.reasoning,
+        ],
+    )
+    .map_err(|e| format!("Failed to insert agent log: {}", e))?;
+
+    // Trim to the newest 1000 entries so the table never grows unbounded.
+    // Atlas runs daily — 1000 entries covers ~6 months at 5 actions/day.
+    let _ = conn.execute(
+        "DELETE FROM agent_action_log WHERE id NOT IN (
+            SELECT id FROM agent_action_log ORDER BY timestamp DESC LIMIT 1000
+         )",
+        [],
+    );
+
+    Ok(())
+}
+
+/// Retrieve recent agent action log entries, newest first.
+/// Optionally filter by project_id and/or limit row count.
+#[tauri::command]
+pub fn agent_log_list(
+    project_id: Option<String>,
+    limit: Option<i64>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let max = limit.unwrap_or(50).min(200);
+
+    let map_row = |row: &rusqlite::Row<'_>| {
+        Ok(serde_json::json!({
+            "id":            row.get::<_, String>(0)?,
+            "timestamp":     row.get::<_, i64>(1)?,
+            "projectId":     row.get::<_, String>(2)?,
+            "projectName":   row.get::<_, String>(3)?,
+            "goalId":        row.get::<_, String>(4)?,
+            "toolName":      row.get::<_, String>(5)?,
+            "argsSummary":   row.get::<_, String>(6)?,
+            "result":        row.get::<_, String>(7)?,
+            "resultSummary": row.get::<_, String>(8)?,
+            "relatedTaskId": row.get::<_, Option<String>>(9)?,
+            "reasoning":     row.get::<_, Option<String>>(10)?.unwrap_or_default(),
+        }))
+    };
+
+    if let Some(pid) = project_id {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, timestamp, project_id, project_name, goal_id, tool_name,
+                        args_summary, result, result_summary, related_task_id, reasoning
+                 FROM agent_action_log
+                 WHERE project_id = ?1
+                 ORDER BY timestamp DESC
+                 LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(rusqlite::params![pid, max], map_row)
+            .map_err(|e| e.to_string())?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    } else {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, timestamp, project_id, project_name, goal_id, tool_name,
+                        args_summary, result, result_summary, related_task_id, reasoning
+                 FROM agent_action_log
+                 ORDER BY timestamp DESC
+                 LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(rusqlite::params![max], map_row)
+            .map_err(|e| e.to_string())?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+}
+
+/// Delete all agent action log entries.
+#[tauri::command]
+pub fn agent_log_clear() -> Result<(), String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    conn.execute("DELETE FROM agent_action_log", [])
+        .map_err(|e| format!("Failed to clear agent log: {}", e))?;
+    Ok(())
+}
+
+// ── Autonomous Agent Approval Persistence (schema v5) ─────────────────────────
+
+#[derive(serde::Deserialize)]
+pub struct AgentApprovalInput {
+    pub id: String,
+    #[serde(rename = "goalId")]
+    pub goal_id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "projectName")]
+    pub project_name: Option<String>,
+    #[serde(rename = "toolName")]
+    pub tool_name: String,
+    pub args: serde_json::Value,
+    pub reasoning: String,
+    #[serde(rename = "requestedAt")]
+    pub requested_at: i64,
+    pub plan: serde_json::Value,
+}
+
+/// Persist a pending approval request so it survives app restarts.
+#[tauri::command]
+pub fn agent_approval_save(approval: AgentApprovalInput) -> Result<(), String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let args_json = approval.args.to_string();
+    let plan_json = approval.plan.to_string();
+    conn.execute(
+        "INSERT OR REPLACE INTO agent_approvals
+         (id, goal_id, project_id, project_name, tool_name, args_json, reasoning, requested_at, plan_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        rusqlite::params![
+            approval.id,
+            approval.goal_id,
+            approval.project_id,
+            approval.project_name.unwrap_or_default(),
+            approval.tool_name,
+            args_json,
+            approval.reasoning,
+            approval.requested_at,
+            plan_json,
+        ],
+    )
+    .map_err(|e| format!("Failed to save approval: {}", e))?;
+    Ok(())
+}
+
+/// List all pending approval requests, oldest first.
+#[tauri::command]
+pub fn agent_approval_list() -> Result<Vec<serde_json::Value>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, goal_id, project_id, project_name, tool_name, args_json, reasoning, requested_at, plan_json
+             FROM agent_approvals
+             ORDER BY requested_at ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            let args_str: String = row.get(5)?;
+            let plan_str: String = row.get(8)?;
+            let args: serde_json::Value = serde_json::from_str(&args_str).unwrap_or_default();
+            let plan: serde_json::Value = serde_json::from_str(&plan_str).unwrap_or_default();
+            Ok(serde_json::json!({
+                "id":          row.get::<_, String>(0)?,
+                "goalId":      row.get::<_, String>(1)?,
+                "projectId":   row.get::<_, String>(2)?,
+                "projectName": row.get::<_, String>(3)?,
+                "toolName":    row.get::<_, String>(4)?,
+                "args":        args,
+                "reasoning":   row.get::<_, String>(6)?,
+                "requestedAt": row.get::<_, i64>(7)?,
+                "plan":        plan,
+            }))
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(rows.filter_map(|r| r.ok()).collect())
+}
+
+/// Remove a resolved approval request (approved or rejected).
+#[tauri::command]
+pub fn agent_approval_delete(id: String) -> Result<(), String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    conn.execute("DELETE FROM agent_approvals WHERE id = ?1", rusqlite::params![id])
+        .map_err(|e| format!("Failed to delete approval: {}", e))?;
+    Ok(())
+}
+
+// ── Agent Feedback (learning loop) ──────────────────────────────────────────
+
+/// Record user feedback on an agent action (approved / rejected).
+#[tauri::command]
+pub fn agent_feedback_add(
+    tool_name: String,
+    args_summary: String,
+    decision: String,
+    reason: String,
+    project_id: String,
+) -> Result<(), String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    conn.execute(
+        "INSERT INTO agent_feedback (id, tool_name, args_summary, decision, reason, project_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![id, tool_name, args_summary, decision, reason, project_id, now],
+    )
+    .map_err(|e| format!("Failed to save feedback: {}", e))?;
+    Ok(())
+}
+
+/// Return recent feedback entries, newest first, capped at 50.
+#[tauri::command]
+pub fn agent_feedback_list(limit: Option<i64>) -> Result<Vec<serde_json::Value>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let cap = limit.unwrap_or(50);
+    let mut stmt = conn.prepare(
+        "SELECT id, tool_name, args_summary, decision, reason, project_id, created_at FROM agent_feedback ORDER BY created_at DESC LIMIT ?1"
+    ).map_err(|e| e.to_string())?;
+    let rows: Vec<serde_json::Value> = stmt
+        .query_map(rusqlite::params![cap], |row| {
+            Ok(serde_json::json!({
+                "id": row.get::<_, String>(0)?,
+                "toolName": row.get::<_, String>(1)?,
+                "argsSummary": row.get::<_, String>(2)?,
+                "decision": row.get::<_, String>(3)?,
+                "reason": row.get::<_, String>(4)?,
+                "projectId": row.get::<_, String>(5)?,
+                "createdAt": row.get::<_, i64>(6)?,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}
+
+// ── Agent Questions (Atlas asks user) ────────────────────────────────────────
+
+#[tauri::command]
+pub fn agent_question_save(
+    id: String,
+    project_id: String,
+    project_name: String,
+    question: String,
+    context: String,
+    proposed_tool: String,
+    proposed_args: String,
+) -> Result<(), String> {
+    let conn = crate::database::get_connection();
+    let conn = conn.as_ref().ok_or("DB not initialized")?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    conn.execute(
+        "INSERT OR REPLACE INTO agent_questions (id, project_id, project_name, question, context, proposed_tool, proposed_args, asked_at, answer, answered_at, executed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, NULL, 0)",
+        rusqlite::params![id, project_id, project_name, question, context, proposed_tool, proposed_args, now],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn agent_question_list_pending() -> Result<Vec<serde_json::Value>, String> {
+    let conn = crate::database::get_connection();
+    let conn = conn.as_ref().ok_or("DB not initialized")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, project_id, project_name, question, context, proposed_tool, proposed_args, asked_at FROM agent_questions WHERE answer IS NULL AND executed = 0 ORDER BY asked_at DESC"
+    ).map_err(|e| e.to_string())?;
+    let rows: Vec<serde_json::Value> = stmt.query_map([], |row| {
+        Ok(serde_json::json!({
+            "id": row.get::<_, String>(0)?,
+            "projectId": row.get::<_, String>(1)?,
+            "projectName": row.get::<_, String>(2)?,
+            "question": row.get::<_, String>(3)?,
+            "context": row.get::<_, String>(4)?,
+            "proposedTool": row.get::<_, String>(5)?,
+            "proposedArgs": row.get::<_, String>(6)?,
+            "askedAt": row.get::<_, i64>(7)?,
+        }))
+    }).map_err(|e| e.to_string())?
+    .filter_map(|r| r.ok())
+    .collect();
+    Ok(rows)
+}
+
+#[tauri::command]
+pub fn agent_question_answer(id: String, answer: String) -> Result<(), String> {
+    let conn = crate::database::get_connection();
+    let conn = conn.as_ref().ok_or("DB not initialized")?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    conn.execute(
+        "UPDATE agent_questions SET answer = ?1, answered_at = ?2 WHERE id = ?3",
+        rusqlite::params![answer, now, id],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn agent_question_list_answered() -> Result<Vec<serde_json::Value>, String> {
+    let conn = crate::database::get_connection();
+    let conn = conn.as_ref().ok_or("DB not initialized")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, project_id, project_name, question, proposed_tool, proposed_args, answer FROM agent_questions WHERE answer IS NOT NULL AND executed = 0 ORDER BY answered_at ASC"
+    ).map_err(|e| e.to_string())?;
+    let rows: Vec<serde_json::Value> = stmt.query_map([], |row| {
+        Ok(serde_json::json!({
+            "id": row.get::<_, String>(0)?,
+            "projectId": row.get::<_, String>(1)?,
+            "projectName": row.get::<_, String>(2)?,
+            "question": row.get::<_, String>(3)?,
+            "proposedTool": row.get::<_, String>(4)?,
+            "proposedArgs": row.get::<_, String>(5)?,
+            "answer": row.get::<_, String>(6)?,
+        }))
+    }).map_err(|e| e.to_string())?
+    .filter_map(|r| r.ok())
+    .collect();
+    Ok(rows)
+}
+
+#[tauri::command]
+pub fn agent_question_mark_executed(id: String) -> Result<(), String> {
+    let conn = crate::database::get_connection();
+    let conn = conn.as_ref().ok_or("DB not initialized")?;
+    conn.execute(
+        "UPDATE agent_questions SET executed = 1 WHERE id = ?1",
+        rusqlite::params![id],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ── Workflow Rules ─────────────────────────────────────────────────────────────
+
+#[derive(serde::Deserialize)]
+pub struct WorkflowRuleInput {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_true_i64")]
+    pub enabled: i64,
+    pub project_id: Option<String>,
+    pub condition_type: String,
+    #[serde(default = "default_seven")]
+    pub condition_threshold: i64,
+    pub action_type: String,
+    #[serde(default = "default_empty_json")]
+    pub action_args: String,
+    pub created_at: i64,
+}
+
+fn default_true_i64() -> i64 { 1 }
+fn default_seven() -> i64 { 7 }
+fn default_empty_json() -> String { "{}".to_string() }
+
+#[tauri::command]
+pub fn rule_create(rule: WorkflowRuleInput) -> Result<(), String> {
+    let conn = crate::database::get_connection();
+    let conn = conn.as_ref().ok_or("DB not initialized")?;
+    conn.execute(
+        "INSERT INTO workflow_rules (id, name, description, enabled, project_id, condition_type, condition_threshold, action_type, action_args, last_triggered, trigger_count, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL, 0, ?10)",
+        rusqlite::params![
+            rule.id, rule.name, rule.description, rule.enabled, rule.project_id,
+            rule.condition_type, rule.condition_threshold, rule.action_type, rule.action_args,
+            rule.created_at
+        ],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn rule_list() -> Result<Vec<serde_json::Value>, String> {
+    let conn = crate::database::get_connection();
+    let conn = conn.as_ref().ok_or("DB not initialized")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, name, description, enabled, project_id, condition_type, condition_threshold, action_type, action_args, last_triggered, trigger_count, created_at FROM workflow_rules ORDER BY created_at DESC"
+    ).map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], |row| {
+        Ok(serde_json::json!({
+            "id": row.get::<_, String>(0)?,
+            "name": row.get::<_, String>(1)?,
+            "description": row.get::<_, String>(2)?,
+            "enabled": row.get::<_, i64>(3)? != 0,
+            "projectId": row.get::<_, Option<String>>(4)?,
+            "conditionType": row.get::<_, String>(5)?,
+            "conditionThreshold": row.get::<_, i64>(6)?,
+            "actionType": row.get::<_, String>(7)?,
+            "actionArgs": row.get::<_, String>(8)?,
+            "lastTriggered": row.get::<_, Option<i64>>(9)?,
+            "triggerCount": row.get::<_, i64>(10)?,
+            "createdAt": row.get::<_, i64>(11)?,
+        }))
+    }).map_err(|e| e.to_string())?;
+    rows.map(|r| r.map_err(|e| e.to_string())).collect()
+}
+
+#[tauri::command]
+pub fn rule_update(rule: WorkflowRuleInput) -> Result<(), String> {
+    let conn = crate::database::get_connection();
+    let conn = conn.as_ref().ok_or("DB not initialized")?;
+    conn.execute(
+        "UPDATE workflow_rules SET name=?1, description=?2, enabled=?3, project_id=?4, condition_type=?5, condition_threshold=?6, action_type=?7, action_args=?8 WHERE id=?9",
+        rusqlite::params![
+            rule.name, rule.description, rule.enabled, rule.project_id,
+            rule.condition_type, rule.condition_threshold, rule.action_type, rule.action_args,
+            rule.id
+        ],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn rule_delete(id: String) -> Result<(), String> {
+    let conn = crate::database::get_connection();
+    let conn = conn.as_ref().ok_or("DB not initialized")?;
+    conn.execute("DELETE FROM workflow_rules WHERE id = ?1", rusqlite::params![id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn rule_toggle(id: String, enabled: bool) -> Result<(), String> {
+    let conn = crate::database::get_connection();
+    let conn = conn.as_ref().ok_or("DB not initialized")?;
+    conn.execute(
+        "UPDATE workflow_rules SET enabled = ?1 WHERE id = ?2",
+        rusqlite::params![if enabled { 1i64 } else { 0i64 }, id],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn rule_record_trigger(id: String, timestamp: i64) -> Result<(), String> {
+    let conn = crate::database::get_connection();
+    let conn = conn.as_ref().ok_or("DB not initialized")?;
+    conn.execute(
+        "UPDATE workflow_rules SET last_triggered = ?1, trigger_count = trigger_count + 1 WHERE id = ?2",
+        rusqlite::params![timestamp, id],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Extract text from a file supplied as base64-encoded bytes.
+/// Handles XLSX/XLS via the shared extract_xlsx_text helper; everything else as UTF-8 text.
+/// Used by the frontend when a file is selected via drag-and-drop (no native path available).
+#[tauri::command]
+pub fn extract_file_content_base64(filename: String, base64_content: String) -> Result<String, String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&base64_content)
+        .map_err(|e| format!("Invalid base64: {}", e))?;
+
+    let ext = std::path::Path::new(&filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+
+    match ext.as_str() {
+        "xlsx" | "xls" => {
+            let temp_path = std::env::temp_dir().join(format!("gnb_upload_{}", filename));
+            std::fs::write(&temp_path, &bytes).map_err(|e| format!("Cannot write temp file: {}", e))?;
+            let result = extract_xlsx_text(&temp_path);
+            let _ = std::fs::remove_file(&temp_path);
+            result
+        }
+        _ => String::from_utf8(bytes).map_err(|e| format!("File is not valid UTF-8 text: {}", e)),
+    }
+}
+
+/// Load a project brief
+#[tauri::command]
+pub fn project_brief_load(project_id: String) -> Result<serde_json::Value, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn
+        .prepare("SELECT id, project_id, brief_json, language, version, created_at, updated_at FROM project_briefs WHERE project_id = ?1")
+        .map_err(|e| format!("Failed to prepare: {}", e))?;
+
+    let result = stmt
+        .query_row(rusqlite::params![project_id], |row| {
+            Ok(serde_json::json!({
+                "id": row.get::<_, String>(0)?,
+                "projectId": row.get::<_, String>(1)?,
+                "briefData": row.get::<_, String>(2)?,
+                "language": row.get::<_, String>(3)?,
+                "version": row.get::<_, i64>(4)?,
+                "createdAt": row.get::<_, i64>(5)?,
+                "updatedAt": row.get::<_, i64>(6)?,
+            }))
+        })
+        .map_err(|e| format!("Brief not found: {}", e))?;
+
+    Ok(result)
+}
+
+// ── Discipline Hours Tracking ─────────────────────────────────────────────────
+
+fn map_discipline(row: &rusqlite::Row) -> rusqlite::Result<serde_json::Value> {
+    Ok(serde_json::json!({
+        "id":           row.get::<_, String>(0)?,
+        "projectId":    row.get::<_, String>(1)?,
+        "nr":           row.get::<_, String>(2)?,
+        "name":         row.get::<_, String>(3)?,
+        "plannedHours": row.get::<_, f64>(4)?,
+        "progressPct":  row.get::<_, f64>(5)?,
+        "sortOrder":    row.get::<_, i64>(6)?,
+        "createdAt":    row.get::<_, i64>(7)?,
+        "updatedAt":    row.get::<_, i64>(8)?,
+    }))
+}
+
+fn map_monthly_plan(row: &rusqlite::Row) -> rusqlite::Result<serde_json::Value> {
+    Ok(serde_json::json!({
+        "id":           row.get::<_, String>(0)?,
+        "projectId":    row.get::<_, String>(1)?,
+        "disciplineId": row.get::<_, String>(2)?,
+        "month":        row.get::<_, String>(3)?,
+        "plannedHours": row.get::<_, f64>(4)?,
+        "createdAt":    row.get::<_, i64>(5)?,
+        "updatedAt":    row.get::<_, i64>(6)?,
+    }))
+}
+
+fn map_monthly_actual(row: &rusqlite::Row) -> rusqlite::Result<serde_json::Value> {
+    Ok(serde_json::json!({
+        "id":           row.get::<_, String>(0)?,
+        "projectId":    row.get::<_, String>(1)?,
+        "disciplineId": row.get::<_, String>(2)?,
+        "month":        row.get::<_, String>(3)?,
+        "actualHours":  row.get::<_, f64>(4)?,
+        "note":         row.get::<_, String>(5)?,
+        "createdAt":    row.get::<_, i64>(6)?,
+        "updatedAt":    row.get::<_, i64>(7)?,
+    }))
+}
+
+#[tauri::command]
+pub fn discipline_list(project_id: String) -> Result<Vec<serde_json::Value>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("DB not initialized")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, project_id, nr, name, planned_hours, progress_pct, sort_order, created_at, updated_at \
+         FROM project_disciplines WHERE project_id = ?1 ORDER BY sort_order, nr, name"
+    ).map_err(|e| e.to_string())?;
+    let rows = stmt.query_map(rusqlite::params![project_id], map_discipline)
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}
+
+#[tauri::command]
+pub fn discipline_create(data: serde_json::Value) -> Result<serde_json::Value, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("DB not initialized")?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().timestamp_millis();
+    let project_id = data.get("projectId").and_then(|v| v.as_str()).ok_or("projectId required")?.to_string();
+    let nr           = data.get("nr").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let name         = data.get("name").and_then(|v| v.as_str()).ok_or("name required")?.to_string();
+    let planned_hrs  = data.get("plannedHours").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let progress_pct = data.get("progressPct").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let sort_order   = data.get("sortOrder").and_then(|v| v.as_i64()).unwrap_or(0);
+    conn.execute(
+        "INSERT INTO project_disciplines (id, project_id, nr, name, planned_hours, progress_pct, sort_order, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        rusqlite::params![id, project_id, nr, name, planned_hrs, progress_pct, sort_order, now, now],
+    ).map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare(
+        "SELECT id, project_id, nr, name, planned_hours, progress_pct, sort_order, created_at, updated_at \
+         FROM project_disciplines WHERE id = ?1"
+    ).map_err(|e| e.to_string())?;
+    let row = stmt.query_row(rusqlite::params![id], map_discipline).map_err(|e| e.to_string())?;
+    Ok(row)
+}
+
+#[tauri::command]
+pub fn discipline_update(id: String, data: serde_json::Value) -> Result<serde_json::Value, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let current = {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().ok_or("DB not initialized")?;
+        let mut stmt = conn.prepare(
+            "SELECT id, project_id, nr, name, planned_hours, progress_pct, sort_order, created_at, updated_at \
+             FROM project_disciplines WHERE id = ?1"
+        ).map_err(|e| e.to_string())?;
+        stmt.query_row(rusqlite::params![id], map_discipline).map_err(|e| e.to_string())?
+    };
+    let nr           = data.get("nr").and_then(|v| v.as_str()).unwrap_or_else(|| current["nr"].as_str().unwrap_or("")).to_string();
+    let name         = data.get("name").and_then(|v| v.as_str()).unwrap_or_else(|| current["name"].as_str().unwrap_or("")).to_string();
+    let planned_hrs  = data.get("plannedHours").and_then(|v| v.as_f64()).unwrap_or_else(|| current["plannedHours"].as_f64().unwrap_or(0.0));
+    let progress_pct = data.get("progressPct").and_then(|v| v.as_f64()).unwrap_or_else(|| current["progressPct"].as_f64().unwrap_or(0.0));
+    let sort_order   = data.get("sortOrder").and_then(|v| v.as_i64()).unwrap_or_else(|| current["sortOrder"].as_i64().unwrap_or(0));
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("DB not initialized")?;
+    conn.execute(
+        "UPDATE project_disciplines SET nr=?1, name=?2, planned_hours=?3, progress_pct=?4, sort_order=?5, updated_at=?6 WHERE id=?7",
+        rusqlite::params![nr, name, planned_hrs, progress_pct, sort_order, now, id],
+    ).map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare(
+        "SELECT id, project_id, nr, name, planned_hours, progress_pct, sort_order, created_at, updated_at \
+         FROM project_disciplines WHERE id = ?1"
+    ).map_err(|e| e.to_string())?;
+    let row = stmt.query_row(rusqlite::params![id], map_discipline).map_err(|e| e.to_string())?;
+    Ok(row)
+}
+
+#[tauri::command]
+pub fn discipline_delete(id: String) -> Result<(), String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("DB not initialized")?;
+    conn.execute("DELETE FROM project_disciplines WHERE id = ?1", rusqlite::params![id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn discipline_monthly_plan_list(project_id: String) -> Result<Vec<serde_json::Value>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("DB not initialized")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, project_id, discipline_id, month, planned_hours, created_at, updated_at \
+         FROM discipline_monthly_plan WHERE project_id = ?1 ORDER BY discipline_id, month"
+    ).map_err(|e| e.to_string())?;
+    let rows = stmt.query_map(rusqlite::params![project_id], map_monthly_plan)
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}
+
+#[tauri::command]
+pub fn discipline_monthly_plan_upsert(data: serde_json::Value) -> Result<serde_json::Value, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("DB not initialized")?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = uuid::Uuid::new_v4().to_string();
+    let project_id    = data.get("projectId").and_then(|v| v.as_str()).ok_or("projectId required")?.to_string();
+    let discipline_id = data.get("disciplineId").and_then(|v| v.as_str()).ok_or("disciplineId required")?.to_string();
+    let month         = data.get("month").and_then(|v| v.as_str()).ok_or("month required")?.to_string();
+    let planned_hrs   = data.get("plannedHours").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    conn.execute(
+        "INSERT INTO discipline_monthly_plan (id, project_id, discipline_id, month, planned_hours, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+         ON CONFLICT(discipline_id, month) DO UPDATE SET planned_hours=excluded.planned_hours, updated_at=excluded.updated_at",
+        rusqlite::params![id, project_id, discipline_id, month, planned_hrs, now, now],
+    ).map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare(
+        "SELECT id, project_id, discipline_id, month, planned_hours, created_at, updated_at \
+         FROM discipline_monthly_plan WHERE discipline_id = ?1 AND month = ?2"
+    ).map_err(|e| e.to_string())?;
+    let row = stmt.query_row(rusqlite::params![discipline_id, month], map_monthly_plan).map_err(|e| e.to_string())?;
+    Ok(row)
+}
+
+#[tauri::command]
+pub fn discipline_monthly_actuals_list(project_id: String) -> Result<Vec<serde_json::Value>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("DB not initialized")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, project_id, discipline_id, month, actual_hours, note, created_at, updated_at \
+         FROM discipline_monthly_actuals WHERE project_id = ?1 ORDER BY discipline_id, month"
+    ).map_err(|e| e.to_string())?;
+    let rows = stmt.query_map(rusqlite::params![project_id], map_monthly_actual)
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}
+
+#[tauri::command]
+pub fn discipline_monthly_actuals_upsert(data: serde_json::Value) -> Result<serde_json::Value, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("DB not initialized")?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = uuid::Uuid::new_v4().to_string();
+    let project_id    = data.get("projectId").and_then(|v| v.as_str()).ok_or("projectId required")?.to_string();
+    let discipline_id = data.get("disciplineId").and_then(|v| v.as_str()).ok_or("disciplineId required")?.to_string();
+    let month         = data.get("month").and_then(|v| v.as_str()).ok_or("month required")?.to_string();
+    let actual_hrs    = data.get("actualHours").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let note          = data.get("note").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    conn.execute(
+        "INSERT INTO discipline_monthly_actuals (id, project_id, discipline_id, month, actual_hours, note, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+         ON CONFLICT(discipline_id, month) DO UPDATE SET actual_hours=excluded.actual_hours, note=excluded.note, updated_at=excluded.updated_at",
+        rusqlite::params![id, project_id, discipline_id, month, actual_hrs, note, now, now],
+    ).map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare(
+        "SELECT id, project_id, discipline_id, month, actual_hours, note, created_at, updated_at \
+         FROM discipline_monthly_actuals WHERE discipline_id = ?1 AND month = ?2"
+    ).map_err(|e| e.to_string())?;
+    let row = stmt.query_row(rusqlite::params![discipline_id, month], map_monthly_actual).map_err(|e| e.to_string())?;
+    Ok(row)
+}
+
+#[tauri::command]
+pub fn discipline_monthly_actuals_delete(id: String) -> Result<(), String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("DB not initialized")?;
+    conn.execute("DELETE FROM discipline_monthly_actuals WHERE id = ?1", rusqlite::params![id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn discipline_get_summary(project_id: String) -> Result<serde_json::Value, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("DB not initialized")?;
+
+    let mut stmt = conn.prepare(
+        "SELECT id, planned_hours, progress_pct FROM project_disciplines WHERE project_id = ?1"
+    ).map_err(|e| e.to_string())?;
+    let disciplines: Vec<(String, f64, f64)> = stmt.query_map(rusqlite::params![project_id], |row| {
+        Ok((row.get::<_,String>(0)?, row.get::<_,f64>(1)?, row.get::<_,f64>(2)?))
+    }).map_err(|e| e.to_string())?
+    .filter_map(|r| r.ok())
+    .collect();
+
+    if disciplines.is_empty() {
+        return Ok(serde_json::json!({
+            "totalBudgetHours": 0.0, "totalActualHours": 0.0,
+            "budgetRatioPercent": 0.0, "weightedProgress": 0.0,
+            "weightedCpi": 0.0, "totalEacHours": 0.0, "totalVarianceHours": 0.0,
+            "criticalCount": 0, "warningCount": 0, "healthyCount": 0,
+            "rowCount": 0, "overrun": false
+        }));
+    }
+
+    let mut act_stmt = conn.prepare(
+        "SELECT discipline_id, COALESCE(SUM(actual_hours), 0) FROM discipline_monthly_actuals \
+         WHERE project_id = ?1 GROUP BY discipline_id"
+    ).map_err(|e| e.to_string())?;
+    let actuals_map: std::collections::HashMap<String, f64> = act_stmt.query_map(rusqlite::params![project_id], |row| {
+        Ok((row.get::<_,String>(0)?, row.get::<_,f64>(1)?))
+    }).map_err(|e| e.to_string())?
+    .filter_map(|r| r.ok())
+    .collect();
+
+    let mut total_bac = 0.0f64;
+    let mut total_ac = 0.0f64;
+    let mut ev_sum = 0.0f64;
+    let mut critical = 0i64;
+    let mut warning = 0i64;
+    let mut healthy = 0i64;
+
+    for (disc_id, planned, progress) in &disciplines {
+        let ac = actuals_map.get(disc_id).copied().unwrap_or(0.0);
+        let ev = planned * (progress / 100.0);
+        let cpi = if ac > 0.0 { ev / ac } else { 0.0 };
+        total_bac += planned;
+        total_ac += ac;
+        ev_sum += ev;
+        if cpi > 0.0 && cpi < 0.7 { critical += 1; }
+        else if cpi > 0.0 && cpi < 0.9 { warning += 1; }
+        else if cpi >= 0.9 { healthy += 1; }
+    }
+
+    let overall_cpi = if total_ac > 0.0 { ev_sum / total_ac } else { 0.0 };
+    let total_eac = if overall_cpi > 0.0 { total_bac / overall_cpi } else { total_bac };
+    let variance = total_eac - total_bac;
+    let ratio_pct = if total_bac > 0.0 { (total_ac / total_bac) * 100.0 } else { 0.0 };
+    let weighted_progress = if total_bac > 0.0 { (ev_sum / total_bac) * 100.0 } else { 0.0 };
+    let overrun = total_ac > total_bac * 1.15;
+
+    Ok(serde_json::json!({
+        "totalBudgetHours": total_bac,
+        "totalActualHours": total_ac,
+        "budgetRatioPercent": ratio_pct,
+        "weightedProgress": weighted_progress,
+        "weightedCpi": overall_cpi,
+        "totalEacHours": total_eac,
+        "totalVarianceHours": variance,
+        "criticalCount": critical,
+        "warningCount": warning,
+        "healthyCount": healthy,
+        "rowCount": disciplines.len() as i64,
+        "overrun": overrun,
+    }))
+}
+
+// ── Project health history ────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn project_health_history_record(data: serde_json::Value) -> Result<(), String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("DB not initialized")?;
+    let project_id = data.get("projectId").and_then(|v| v.as_str())
+        .ok_or("projectId is required")?;
+    let health_score  = data.get("healthScore").and_then(|v| v.as_i64()).unwrap_or(0);
+    let urgency_score = data.get("urgencyScore").and_then(|v| v.as_i64()).unwrap_or(0);
+    let overdue_tasks = data.get("overdueTasks").and_then(|v| v.as_i64()).unwrap_or(0);
+    let overdue_rfis  = data.get("overdueRfis").and_then(|v| v.as_i64()).unwrap_or(0);
+    let id = uuid::Uuid::new_v4().to_string();
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    conn.execute(
+        "INSERT INTO project_health_history (id, project_id, recorded_date, health_score, urgency_score, overdue_tasks, overdue_rfis, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(project_id, recorded_date) DO UPDATE SET
+           health_score = excluded.health_score,
+           urgency_score = excluded.urgency_score,
+           overdue_tasks = excluded.overdue_tasks,
+           overdue_rfis = excluded.overdue_rfis",
+        rusqlite::params![id, project_id, today, health_score, urgency_score, overdue_tasks, overdue_rfis, now_ms],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn project_health_history_get(data: serde_json::Value) -> Result<serde_json::Value, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("DB not initialized")?;
+    let project_id = data.get("projectId").and_then(|v| v.as_str())
+        .ok_or("projectId is required")?;
+    let limit = data.get("daysBack").and_then(|v| v.as_i64()).unwrap_or(30);
+    let mut stmt = conn.prepare(
+        "SELECT recorded_date, health_score, urgency_score, overdue_tasks, overdue_rfis
+         FROM project_health_history
+         WHERE project_id = ?1
+         ORDER BY recorded_date DESC
+         LIMIT ?2"
+    ).map_err(|e| e.to_string())?;
+    let rows: Vec<serde_json::Value> = stmt.query_map(
+        rusqlite::params![project_id, limit],
+        |row| {
+            Ok(serde_json::json!({
+                "date": row.get::<_, String>(0)?,
+                "healthScore": row.get::<_, i64>(1)?,
+                "urgencyScore": row.get::<_, i64>(2)?,
+                "overdueTasks": row.get::<_, i64>(3)?,
+                "overdueRfis": row.get::<_, i64>(4)?,
+            }))
+        }
+    ).map_err(|e| e.to_string())?
+    .filter_map(|r| r.ok())
+    .collect();
+    Ok(serde_json::json!(rows))
+}

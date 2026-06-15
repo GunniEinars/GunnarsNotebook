@@ -1,0 +1,307 @@
+﻿/**
+ * Autonomous Agent Types — "Atlas mode"
+ *
+ * Defines the type system for the autonomous observe → plan → execute → report loop.
+ * The agent tracks goals per project, observes project state, plans next steps,
+ * executes them via toolExecutor, and reports results via eventBus.
+ */
+
+// ── Goal & Step Types ────────────────────────────────────────────────────────
+
+export interface AgentGoal {
+  id: string;
+  projectId: string;
+  description: string;
+  status: 'active' | 'completed' | 'blocked';
+  createdAt: number;
+  updatedAt: number;
+  steps: AgentStep[];
+}
+
+export interface AgentStep {
+  id: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  result?: StepResultData;
+  /** Task ID this action is about — extracted from AI response for snooze support */
+  relatedTaskId?: string;
+}
+
+export interface StepResultData {
+  success: boolean;
+  content: string;
+  error?: string;
+  metadata?: Record<string, unknown>;
+}
+
+// ── Rich Task Item (actual content, not just counts) ─────────────────────────
+
+/**
+ * A single task with enough detail for the AI to reason about it specifically.
+ */
+export interface AgentTaskItem {
+  id: string;
+  title: string;
+  status: string;
+  priority: string | null;
+  dueDate: string | null;
+  /** Positive = days overdue. Only set for overdue tasks. */
+  daysOverdue?: number;
+  /** Days since last update. Only set for stalled tasks. */
+  daysSinceUpdate?: number;
+  /** Days until due. Only set for upcoming tasks. */
+  daysUntilDue?: number;
+  description?: string;
+  /** Person or team this task is assigned to — used for portfolio overload detection */
+  assignee?: string;
+}
+
+// ── Observation Types ────────────────────────────────────────────────────────
+
+export interface AgentObservation {
+  projectId: string;
+  projectName: string;
+  projectDescription?: string;
+
+  taskSummary: {
+    total: number;
+    todo: number;
+    inProgress: number;
+    done: number;
+    overdue: number;
+  };
+  deadlineSummary: {
+    upcoming7d: number;
+    upcoming30d: number;
+    overdue: number;
+  };
+  docSummary: {
+    kbCount: number;
+    folderAttached: boolean;
+    docCount: number;
+  };
+  briefSummary: {
+    hasBrief: boolean;
+    phase: string;
+    lastUpdated: number | null;
+  };
+  stalledItems: number;
+  recentChanges: number;
+
+  /** Actual overdue task content — top 10, sorted by days overdue desc */
+  overdueTasks: AgentTaskItem[];
+  /** Actual stalled task content — top 8, no update in 7+ days, not done */
+  stalledTasks: AgentTaskItem[];
+  /** Tasks due within 7 days — top 8, sorted by due date asc */
+  upcomingTasks: AgentTaskItem[];
+
+  /** RFI (Request for Information) health */
+  rfiSummary: {
+    openCount: number;
+    overdueCount: number;
+    topOverdue: Array<{ id: string; subject: string; daysOverdue: number }>;
+  };
+  /** Transmittal health — from `transmittals` table (schema v18) via `transmittal:list` IPC */
+  transmittalSummary: {
+    pendingCount: number;
+    topPending: Array<{ id: string; title: string; daysSent: number }>;
+  };
+
+  /** Budget & finance health (undefined if no finance data found) */
+  financeHealth?: {
+    budgetTotal: number;
+    actualSpend: number;
+    variancePercent: number; // positive = over budget
+    overrun: boolean;        // variancePercent > 15
+  };
+
+  /** Risk register health */
+  riskSummary?: {
+    openCount: number;
+    criticalCount: number; // riskScore >= 15
+    highCount: number;     // riskScore >= 9 && < 15
+  };
+
+  /** Submittal health */
+  submittalSummary?: {
+    pendingReviewCount: number; // submitted or under_review
+    overdueCount: number;       // dueDate < now, not in terminal status
+  };
+
+  /** Site photo documentation health */
+  photoSummary?: {
+    flaggedCount: number;        // photos manually flagged
+    criticalSafetyCount: number; // photos whose AI analysis found high/critical safety concerns
+  };
+
+  /** Urgency score — used to prioritise which project to process first */
+  urgencyScore: number;
+
+  /** Health score 0-100 (100 = perfect health). Shown on Dashboard. */
+  healthScore: number;
+
+  /**
+   * 7-day health trend — populated from project_health_history table.
+   * Gives Atlas trajectory context so it reasons about direction, not just today's snapshot.
+   */
+  healthTrend?: {
+    /** Daily scores oldest→newest (up to 7 entries) */
+    scores: number[];
+    /** Score delta: today vs 7 days ago (positive = improving) */
+    delta: number;
+    direction: 'improving' | 'declining' | 'stable';
+    /** Worst score in the window */
+    worstScore: number;
+    /** Number of consecutive days health has been declining */
+    consecutiveDecliningDays: number;
+  };
+
+  /**
+   * Incomplete action items from the last meeting minutes note.
+   * Injected into Atlas planning so it can ask about follow-up before the next meeting.
+   */
+  incompleteActionItems?: Array<{ text: string; assignedTo?: string; dueDate?: string }>;
+}
+
+// ── Planning Types ───────────────────────────────────────────────────────────
+
+export interface AgentPlan {
+  goalId: string;
+  steps: AgentStep[];
+  reasoning: string;
+  priority: number;
+  /** 'ask' when Atlas wants human confirmation before acting */
+  action?: 'execute' | 'ask';
+  /** The yes/no question to present when action === 'ask' */
+  question?: string;
+}
+
+export interface NoActionPlan {
+  action: 'none';
+  reasoning: string;
+}
+
+// ── Loop State ───────────────────────────────────────────────────────────────
+
+export type AgentLoopState =
+  | 'idle'
+  | 'observing'
+  | 'planning'
+  | 'executing'
+  | 'reporting'
+  | 'paused'
+  | 'stopped';
+
+// ── Action Log ───────────────────────────────────────────────────────────────
+
+export interface AgentActionLogEntry {
+  id: string;
+  timestamp: number;
+  projectId: string;
+  projectName: string;
+  goalId: string;
+  toolName: string;
+  argsSummary: string;
+  result: 'success' | 'failed' | 'skipped' | 'approval_needed';
+  resultSummary: string;
+  /** Task ID that this action was related to — enables snooze button in the UI */
+  relatedTaskId?: string;
+  /** AI reasoning for taking this action */
+  reasoning?: string;
+}
+
+// ── Agent Approval Request ───────────────────────────────────────────────────
+
+/**
+ * A pending approval request from the autonomous agent.
+ * Shown in the AutonomousAgentPanel for user to approve/reject.
+ */
+export interface AgentApprovalRequest {
+  id: string;
+  goalId: string;
+  projectId: string;
+  projectName?: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  reasoning: string;
+  requestedAt: number;
+  plan: AgentPlan;
+}
+
+// ── Tool Whitelist ───────────────────────────────────────────────────────────
+
+/** Tools the autonomous agent is allowed to invoke */
+export const AUTONOMOUS_TOOL_WHITELIST = new Set([
+  // Core CRUD
+  'create_task',
+  'update_task',
+  'create_event',
+  'create_note',
+  'update_project',
+  // Project scaffold
+  'scaffold_project_comprehensive',
+  'refine_scaffold',
+  'link_knowledge_base_to_project',
+  // Read-only queries
+  'list_tasks',
+  'list_projects',
+  'list_events',
+  'list_notes',
+  'get_project_context',
+  'summarize_project',
+  'folder_list',
+  'folder_read_file',
+  // Research & knowledge
+  'web_search',
+  'search_knowledge',
+  // PM-specific writes (require approval)
+  'create_rfi',
+  'create_transmittal',
+  'create_change_order',
+  'create_risk',
+  'create_submittal',
+  // PM-specific updates (no approval needed — updating existing records)
+  'update_rfi',
+  'update_risk',
+  'update_submittal',
+  'update_change_order',
+  'update_transmittal',
+  // PM-specific reads (no approval needed)
+  'list_rfis',
+  'list_rfi',
+  'list_risks',
+  'list_submittals',
+  'list_transmittals',
+  'list_change_orders',
+  // Communication
+  'send_telegram_message',
+  // Contact registry (read-only for agent)
+  'list_contacts',
+]);
+
+/** Sorted array of all whitelisted tool names — importable for prompt building */
+export const AUTONOMOUS_TOOL_WHITELIST_ARRAY = Array.from(AUTONOMOUS_TOOL_WHITELIST).sort();
+
+/** Tools that require approval before autonomous execution (high-impact writes) */
+export const APPROVAL_REQUIRED_TOOLS = new Set([
+  'scaffold_project_comprehensive',
+  'refine_scaffold',
+  'create_project',
+  'create_rfi',
+  'create_transmittal',
+  'create_change_order',
+  'create_risk',
+  'create_submittal',
+]);
+
+// ── Persistence Keys ────────────────────────────────────────────────────────
+
+export const STORAGE_KEYS = {
+  goals: 'autonomous_agent_goals',
+  enabled: 'autonomous_agent_enabled',
+  actionLog: 'autonomous_agent_log',
+  dailyCount: 'autonomous_agent_daily_count',
+  dailyCountDate: 'autonomous_agent_daily_count_date',
+  sessionCount: 'autonomous_agent_session_count',
+} as const;

@@ -1,0 +1,4399 @@
+﻿/**
+ * Agent Controller — Single-Brain AI Architecture
+ *
+ * MODEL ROLES:
+ *   main   qwen3:4b-instruct-2507-q4_K_M  — one always-live brain: chat, tools, doc analysis, synthesis
+ *   cloud  google/gemini-2.5-flash-lite   — TTF fallback / hybrid doc analysis
+ *
+ * ROUTING:
+ *   FastPath   → greetings, identity patterns (instant, zero LLM)
+ *   DirectCRUD → regex-matched create commands (instant, zero LLM)
+ *   CHAT       → main model handles everything else (tools, reasoning, doc Q&A, synthesis)
+ *   TTF race   → if main model stalls, consent dialog or auto-fallback to OpenRouter
+ *
+ * OUTPUT ROUTING (isHeavyTier):
+ *   hasInlineDocContext = true  → result accumulates silently in ResultPanel (<RESULT> tags)
+ *   hasInlineDocContext = false → streams directly to chat
+ *
+ * KEEP_ALIVE:
+ *   main: -1 (always resident, never evicted)
+ */
+
+import { ollamaService } from './ollamaService';
+import { tauriAdapter } from './tauriAdapter';
+import { NAVIGATE_EVENT } from './constants';
+import { useAiConversationStore } from '../store/useAiConversationStore';
+import {
+  getCloudService,
+  setCachedCloudProvider,
+  initCloudServicesFromDB,
+} from './cloudProviderFactory';
+import { toolExecutor } from './toolExecutor';
+import { MODELS, calcTtfFromPolicy, getModePolicy, type ModePolicy } from './models';
+import { useAiSettingsStore } from '../store/useAiSettingsStore';
+import { useSettingsStore } from '../store/useSettingsStore';
+import { useNotebookResultStore } from '../store/useNotebookResultStore';
+import { AgentResponse, AgentContext } from '../types/agent';
+import {
+  checkDirectTool,
+  checkDirectCRUD,
+  checkFastPath,
+  checkSpecializedTask,
+  checkProactivePatterns,
+  checkConfirmation,
+  checkRejection,
+  checkNavigationIntent,
+  RouteDecision,
+} from './smartRouter';
+import routerPromptRaw from '@renderer/directives/router.md?raw';
+import assistantPromptRaw from '@renderer/directives/assistant.md?raw';
+import assistantCorePromptRaw from '@renderer/directives/assistant_core.md?raw';
+import localExtensionsRaw from '@renderer/directives/local_extensions.md?raw';
+import cloudExtensionsRaw from '@renderer/directives/cloud_extensions.md?raw';
+import { ragService } from './ragService';
+import { eventBus } from './eventBus';
+import {
+  getChatTools,
+  isNativeToolCallsSentinel,
+  decodeNativeToolCalls,
+  type ToolSchema,
+} from './toolSchemas';
+import { recordTtfMeasurement } from './ttfEma';
+import { compressContext } from './tokenJuice';
+import { loadRelevantMemories, formatMemoriesForPrompt } from './atlasMemory';
+
+// Local ToolCall interface for internal parsing
+interface ToolCall {
+  id: string;
+  tool?: string; // Used in most places
+  name?: string; // Used in some parsing paths
+  args: Record<string, any>;
+}
+
+// Safe extraction for different bundler/loader behaviors
+const routerPrompt =
+  typeof routerPromptRaw === 'string' ? routerPromptRaw : (routerPromptRaw as any)?.default || '';
+const assistantPrompt =
+  typeof assistantPromptRaw === 'string'
+    ? assistantPromptRaw
+    : (assistantPromptRaw as any)?.default || '';
+const assistantCorePrompt =
+  typeof assistantCorePromptRaw === 'string'
+    ? assistantCorePromptRaw
+    : (assistantCorePromptRaw as any)?.default || '';
+const localExtensions =
+  typeof localExtensionsRaw === 'string'
+    ? localExtensionsRaw
+    : (localExtensionsRaw as any)?.default || '';
+const cloudExtensions =
+  typeof cloudExtensionsRaw === 'string'
+    ? cloudExtensionsRaw
+    : (cloudExtensionsRaw as any)?.default || '';
+
+/**
+ * Build unified assistant prompt using core + extensions architecture.
+ * This ensures consistent assistant identity across all modes.
+ */
+function buildUnifiedPrompt(mode: 'local' | 'cloud'): string {
+  const extensions = mode === 'local' ? localExtensions : cloudExtensions;
+  return assistantCorePrompt.replace('{{CUSTOM_EXTENSIONS}}', extensions);
+}
+
+// ============================================================================
+// RETRIEVAL INTENT CLASSIFICATION — For local/hybrid mode fallback
+// ============================================================================
+
+export type RetrievalIntent =
+  | { type: 'tasks'; projectName?: string }
+  | { type: 'projects' }
+  | { type: 'notes'; projectName?: string }
+  | { type: 'events'; projectName?: string }
+  | { type: 'ambiguous'; reason: string }
+  | { type: 'none' };
+
+/**
+ * Classify if the user message is an obvious structured retrieval request.
+ * Used for local/hybrid mode fallback when model doesn't use tools.
+ */
+export function classifyRetrievalIntent(message: string): RetrievalIntent {
+  const normalized = message.toLowerCase().trim();
+
+  // Task patterns
+  const taskPatterns = [
+    /^show.*tasks?/i,
+    /^list.*tasks?/i,
+    /^what.*tasks?/i,
+    /^get.*tasks?/i,
+    /^show me.*tasks?/i,
+    /^do i have.*tasks?/i,
+    /^my tasks/i,
+    /^tasks for/i,
+    /^show.*todo/i,
+    /^show.*pending/i,
+  ];
+
+  // Project patterns
+  const projectPatterns = [/^show.*projects?/i, /^list.*projects?/i, /^what.*projects?/i];
+
+  // Notes patterns
+  const notePatterns = [/^show.*notes?/i, /^list.*notes?/i, /^what.*notes?/i];
+
+  // Events patterns
+  const eventPatterns = [/^show.*events?/i, /^list.*events?/i, /^what.*events?/i];
+
+  // Check for task retrieval with optional project
+  for (const pattern of taskPatterns) {
+    if (pattern.test(normalized)) {
+      // Extract potential project name (capture multiple words until end or next clause)
+      const projectMatch = normalized.match(
+        /(?:for|in|under)\s+(?:project\s+)?["']?(.+?)["']?\s*$/i
+      );
+      const projectName = projectMatch ? projectMatch[1].trim() : undefined;
+      return { type: 'tasks', projectName };
+    }
+  }
+
+  // Check for project retrieval
+  for (const pattern of projectPatterns) {
+    if (pattern.test(normalized)) {
+      return { type: 'projects' };
+    }
+  }
+
+  // Check for notes retrieval
+  for (const pattern of notePatterns) {
+    if (pattern.test(normalized)) {
+      const projectMatch = normalized.match(
+        /(?:for|in|under)\s+(?:project\s+)?["']?(.+?)["']?\s*$/i
+      );
+      const projectName = projectMatch ? projectMatch[1].trim() : undefined;
+      return { type: 'notes', projectName };
+    }
+  }
+
+  // Check for events retrieval
+  for (const pattern of eventPatterns) {
+    if (pattern.test(normalized)) {
+      const projectMatch = normalized.match(
+        /(?:for|in|under)\s+(?:project\s+)?["']?(.+?)["']?\s*$/i
+      );
+      const projectName = projectMatch ? projectMatch[1].trim() : undefined;
+      return { type: 'events', projectName };
+    }
+  }
+
+  // Check for ambiguous patterns (could be retrieval but unclear)
+  const ambiguousPatterns = [/what do i have/i, /what's going on/i, /what is happening/i];
+
+  for (const pattern of ambiguousPatterns) {
+    if (pattern.test(normalized)) {
+      return { type: 'ambiguous', reason: 'Could be task review or general status' };
+    }
+  }
+
+  return { type: 'none' };
+}
+
+// ============================================================================
+// TASK TYPE DETECTION — Enables task-specific context shaping
+// ============================================================================
+
+export type TaskType = 'fact_qa' | 'catchup' | 'synthesis' | 'action' | 'general';
+
+/**
+ * Detect task type from user message for context shaping
+ */
+export function detectTaskType(message: string): TaskType {
+  const lower = message.toLowerCase();
+
+  // Catch-up patterns
+  if (
+    lower.includes('catch-up') ||
+    lower.includes('catch up') ||
+    lower.includes("what's happening") ||
+    lower.includes('whats happening') ||
+    lower.includes('status') ||
+    lower.includes('update me') ||
+    lower.includes('give me an update') ||
+    lower.includes('project status')
+  ) {
+    return 'catchup';
+  }
+
+  // Action patterns
+  if (
+    lower.includes('what should i do') ||
+    lower.includes('what should we do') ||
+    lower.includes('action items') ||
+    lower.includes('next steps') ||
+    lower.includes('priority') ||
+    lower.includes('deadline') ||
+    lower.includes('overdue') ||
+    lower.includes('risks')
+  ) {
+    return 'action';
+  }
+
+  // Synthesis patterns
+  if (
+    lower.includes('analyze') ||
+    lower.includes('compare') ||
+    lower.includes('summary of') ||
+    lower.includes('synthesize') ||
+    lower.includes('report') ||
+    lower.includes('find patterns') ||
+    lower.includes('trends')
+  ) {
+    return 'synthesis';
+  }
+
+  // Fact Q&A patterns (document-specific questions)
+  if (
+    lower.includes('what does') ||
+    lower.includes('does it say') ||
+    lower.includes('document') ||
+    lower.includes('file') ||
+    lower.includes('according to') ||
+    lower.includes('from the') ||
+    lower.includes('in the document')
+  ) {
+    return 'fact_qa';
+  }
+
+  return 'general';
+}
+
+/**
+ * LOCAL MODE CONTRACT: Allow synthesis/catchup with staged extraction pipeline
+ *
+ * The old blocking approach is REMOVED because we now have a proper staged local pipeline:
+ * - localDocAnalyzer.ts provides staged extraction
+ * - docNotesCache.ts uses the new analyzer
+ * - LocalCatchUpHandler.ts provides constrained catchup
+ *
+ * Local mode now supports:
+ * - fact_qa: Simple Q&A from single document
+ * - action: Task/action extraction
+ * - synthesis: Staged extraction (facts, dates, decisions, actions)
+ * - catchup: Constrained extraction via LocalCatchUpHandler
+ * - general: General conversation
+ *
+ * The constraints are now enforced BY THE PIPELINE, not by blocking task types.
+ */
+export function getConstrainedTaskType(message: string, isLocalMode: boolean): TaskType {
+  const detected = detectTaskType(message);
+
+  if (!isLocalMode) {
+    return detected; // Cloud mode can handle all types
+  }
+
+  // Local mode: Allow all task types - the pipeline enforces constraints
+  // No more blocking - the staged extraction handles limits internally
+  return detected;
+}
+
+/**
+ * Simplify CatchUp prompt for local 4B q4 model.
+ *
+ * The full CatchUp prompt asks for:
+ * - 4+ different action types (tasks, events, notes, summary)
+ * - Exhaustive extraction of ALL items
+ * - Complete summary generation
+ *
+ * This is impossible for 4B q4 in one pass. We simplify to:
+ * - Extract only TOP 3 most important items
+ * - Single action type (tasks only)
+ * - Skip summary generation
+ * - Truncate content to 1500 chars
+ */
+export function simplifyCatchUpForLocal(message: string): string {
+  const MAX_CONTENT_LENGTH = 1500;
+
+  // Extract the [CATCH-UP CONTENT] section and truncate
+  const contentMatch = message.match(/\[CATCH-UP CONTENT\]([\s\S]*?)\[END CONTENT\]/i);
+  let contentSection = '';
+
+  if (contentMatch) {
+    const rawContent = contentMatch[1];
+    const truncatedContent =
+      rawContent.length > MAX_CONTENT_LENGTH
+        ? rawContent.substring(0, MAX_CONTENT_LENGTH) + '... [content truncated]'
+        : rawContent;
+    contentSection = `[CATCH-UP CONTENT]\n${truncatedContent}\n[END CONTENT]`;
+  } else {
+    // Fallback: truncate entire message
+    contentSection =
+      message.length > MAX_CONTENT_LENGTH
+        ? message.substring(0, MAX_CONTENT_LENGTH) + '... [content truncated]'
+        : message;
+  }
+
+  // Build simplified prompt - focus on top 3 tasks only, skip exhaustive extraction
+  const simplifiedPrompt = `Extract the TOP 3 most important action items from this catch-up content.
+
+For each item, output ONE create_task action with title and priority.
+Focus on items that are: urgent, have deadlines, or are explicitly assigned to someone.
+
+${contentSection}
+
+IMPORTANT: Only extract up to 3 items. Skip events, notes, and summaries. Be brief.`;
+
+  return simplifiedPrompt;
+}
+
+// ============================================================================
+// CONSTANTS
+// ============================================================================
+
+const OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
+
+// ============================================================================
+// ROUTE REGISTRY — Single source of truth for all AI-routable actions.
+//
+// To add a new action:
+//   1. Add one entry here (tool name + isWrite flag)
+//   2. Implement the tool handler in toolExecutor.ts
+//   3. Add classification examples to router.md
+//
+// ROUTE_REGISTRY is the single source of truth — no more 4-file synchronization.
+// ============================================================================
+
+interface RouteConfig {
+  /** toolExecutor tool name. Empty string = handled inline (CHAT/streaming). */
+  tool: string;
+  /** True = action modifies state → requires confirmation or high confidence. */
+  isWrite?: boolean;
+}
+
+const ROUTE_REGISTRY: Record<string, RouteConfig> = {
+  // ── CRUD: Write operations ────────────────────────────────────────────────
+  CREATE_PROJECT: { tool: 'create_project', isWrite: true },
+  CREATE_TASK: { tool: 'create_task', isWrite: true },
+  CREATE_EVENT: { tool: 'create_event', isWrite: true },
+  CREATE_NOTE: { tool: 'create_note', isWrite: true },
+  CREATE_NOTEBOOK: { tool: 'link_notebook_to_project', isWrite: true },
+  LINK_NOTEBOOK: { tool: 'link_notebook_to_project', isWrite: true },
+  SCAFFOLD_PROJECT: { tool: 'scaffold_project_comprehensive', isWrite: true },
+  CREATE_PROJECT_FROM_DOCUMENTS: { tool: 'create_project_from_documents', isWrite: true },
+  AUTONOMOUS_ADD_GOAL: { tool: 'autonomous_add_goal', isWrite: true },
+  AUTONOMOUS_LIST_GOALS: { tool: 'autonomous_list_goals' },
+  AUTONOMOUS_ENABLE: { tool: 'autonomous_enable', isWrite: true },
+  UPDATE_PROJECT: { tool: 'update_project', isWrite: true },
+  UPDATE_TASK: { tool: 'update_task', isWrite: true },
+  UPDATE_EVENT: { tool: 'update_event', isWrite: true },
+  UPDATE_NOTE: { tool: 'update_note', isWrite: true },
+  DELETE_PROJECT: { tool: 'delete_project', isWrite: true },
+  DELETE_TASK: { tool: 'delete_task', isWrite: true },
+  DELETE_EVENT: { tool: 'delete_event', isWrite: true },
+  DELETE_NOTE: { tool: 'delete_note', isWrite: true },
+  ANALYZE_AND_CREATE_TASKS: { tool: 'analyze_and_create_tasks', isWrite: true },
+
+  // ── Lists: Read operations ────────────────────────────────────────────────
+  LIST_PROJECTS: { tool: 'list_projects' },
+  LIST_TASKS: { tool: 'list_tasks' },
+  LIST_EVENTS: { tool: 'list_events' },
+  LIST_NOTES: { tool: 'list_notes' },
+  LIST_KNOWLEDGE_BASES: { tool: 'list_knowledge_bases' },
+
+  // ── Knowledge / Search ───────────────────────────────────────────────────
+  SEARCH_KNOWLEDGE: { tool: 'search_knowledge' },
+  SEARCH_KNOWLEDGE_BASE: { tool: 'search_knowledge_base' },
+  SEARCH_NOTES: { tool: 'search_notes' },
+  GET_KNOWLEDGE_BASE: { tool: 'get_knowledge_base' },
+  GENERATE_DOCUMENT: { tool: 'generate_document' },
+
+  // ── Project Intelligence ──────────────────────────────────────────────────
+  SUMMARIZE_PROJECT: { tool: 'summarize_project' },
+  EXPORT_PROJECT_DOCUMENT: { tool: 'export_project_document' },
+  GET_PROJECT_CONTEXT: { tool: 'get_project_context' },
+  GENERATE_STAKEHOLDER_REPORT: { tool: 'generate_stakeholder_report', isWrite: true },
+  LINK_KNOWLEDGE_BASE_TO_PROJECT: { tool: 'link_knowledge_base_to_project', isWrite: true },
+  UNLINK_KNOWLEDGE_BASE_FROM_PROJECT: { tool: 'unlink_knowledge_base_from_project', isWrite: true },
+
+  // ── Cost Estimates ──────────────────────────────────────────────────────
+  SAVE_COST_ESTIMATE: { tool: 'save_cost_estimate', isWrite: true },
+  LIST_COST_ESTIMATES: { tool: 'list_cost_estimates' },
+  DELETE_COST_ESTIMATE: { tool: 'delete_cost_estimate', isWrite: true },
+  SUMMARIZE_COST_ESTIMATE: { tool: 'summarize_cost_estimate' },
+  SAVE_COST_ESTIMATE_TO_NOTEBOOK: { tool: 'save_cost_estimate_to_notebook', isWrite: true },
+
+  // ── Search ────────────────────────────────────────────────────────────────
+  GLOBAL_SEARCH: { tool: 'global_search' },
+  WEB_SEARCH: { tool: 'web_search' },
+
+  // ── Dashboard ────────────────────────────────────────────────────────────
+  GET_DASHBOARD_INSIGHTS: { tool: 'get_dashboard_insights' },
+
+  // ── Daily Planner ─────────────────────────────────────────────────────────
+  WHATS_NEXT: { tool: 'whats_next' },
+
+  // ── Construction: Transmittal Register ────────────────────────────────────
+  CREATE_TRANSMITTAL: { tool: 'create_transmittal', isWrite: true },
+  UPDATE_TRANSMITTAL: { tool: 'update_transmittal', isWrite: true },
+
+  // ── Construction: RFI Log ─────────────────────────────────────────────────
+  CREATE_RFI: { tool: 'create_rfi', isWrite: true },
+  UPDATE_RFI: { tool: 'update_rfi', isWrite: true },
+  LIST_RFIS: { tool: 'list_rfis' },
+
+  // ── Construction: Risk Register ────────────────────────────────────────────
+  CREATE_RISK: { tool: 'create_risk', isWrite: true },
+  UPDATE_RISK: { tool: 'update_risk', isWrite: true },
+  LIST_RISKS: { tool: 'list_risks' },
+
+  // ── Construction: Change Orders ────────────────────────────────────────────
+  CREATE_CHANGE_ORDER: { tool: 'create_change_order', isWrite: true },
+  UPDATE_CHANGE_ORDER: { tool: 'update_change_order', isWrite: true },
+  LIST_CHANGE_ORDERS: { tool: 'list_change_orders' },
+
+  // ── Construction: Submittals ───────────────────────────────────────────────
+  CREATE_SUBMITTAL: { tool: 'create_submittal', isWrite: true },
+  UPDATE_SUBMITTAL: { tool: 'update_submittal', isWrite: true },
+  LIST_SUBMITTALS: { tool: 'list_submittals' },
+
+  // ── Construction: Transmittals ─────────────────────────────────────────────
+  LIST_TRANSMITTALS: { tool: 'list_transmittals' },
+
+  // ── Construction: Delete operations ──────────────────────────────────────
+  DELETE_RFI: { tool: 'delete_rfi', isWrite: true },
+  DELETE_RISK: { tool: 'delete_risk', isWrite: true },
+  DELETE_SUBMITTAL: { tool: 'delete_submittal', isWrite: true },
+  DELETE_CHANGE_ORDER: { tool: 'delete_change_order', isWrite: true },
+
+  // ── Contacts ──────────────────────────────────────────────────────────────
+  LIST_CONTACTS: { tool: 'list_contacts' },
+
+  // ── Telegram ──────────────────────────────────────────────────────────────
+  SEND_TELEGRAM_MESSAGE: { tool: 'send_telegram_message', isWrite: true },
+
+  // ── File Analysis ─────────────────────────────────────────────────────────
+  ANALYZE_FILE: { tool: 'analyze_file' },
+
+  // ── Project Folder / System File Operations ──────────────────────────────
+  FOLDER_LIST: { tool: 'folder_list' },
+  FOLDER_READ_FILE: { tool: 'folder_read_file' },
+  FOLDER_WRITE_FILE: { tool: 'folder_write_file', isWrite: true },
+  FOLDER_CREATE_DIRECTORY: { tool: 'folder_create_directory', isWrite: true },
+  FOLDER_DELETE: { tool: 'folder_delete', isWrite: true },
+  FOLDER_FILE_EXISTS: { tool: 'folder_file_exists' },
+
+  // ── Chat: handled inline (streaming), no toolExecutor call ───────────────
+  CHAT: { tool: '' },
+};
+
+// Routing context for page-aware classification
+export interface RoutingContext {
+  currentPage: 'dashboard' | 'projects' | 'tasks' | 'calendar' | 'notes' | 'notebook';
+  lastAction?: string;
+  lastEntityId?: string;
+  projectInfo?: {
+    name: string;
+    status: string;
+    description?: string;
+  } | null;
+}
+
+// ============================================================================
+// HELPER FUNCTIONS
+// ============================================================================
+
+/**
+ * Get current date/time formatted for prompts
+ */
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function getCurrentDateTime(): {
+  date: string;
+  time: string;
+  tomorrow: string;
+  dayOfWeek: string;
+  nextDays: string;
+} {
+  const now = new Date();
+  const today = now.toISOString().split('T')[0];
+  const dayOfWeek = DAY_NAMES[now.getDay()];
+
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const tomorrowStr = tomorrow.toISOString().split('T')[0];
+
+  const time = now.toTimeString().split(' ')[0]; // HH:mm:ss
+
+  // Build "next 7 days" mapping for day-name → ISO date so the router can
+  // resolve "Friday at 10am" to the correct date without guessing.
+  const nextDayLines: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(now);
+    d.setDate(d.getDate() + i);
+    const iso = d.toISOString().split('T')[0];
+    const name = DAY_NAMES[d.getDay()];
+    nextDayLines.push(`${name}=${iso}`);
+  }
+
+  return {
+    date: today,
+    time,
+    tomorrow: tomorrowStr,
+    dayOfWeek,
+    nextDays: nextDayLines.join(' | '),
+  };
+}
+
+/**
+ * Validate and normalize action from LLM response.
+ * Checks against ROUTE_REGISTRY (single source of truth).
+ */
+// ============================================================================
+// AGENT CONTROLLER CLASS
+// ============================================================================
+
+export class AgentController {
+  private static readonly MAX_CONTENT_SIZE = 100 * 1024; // 100KB
+  private static readonly CONTENT_TRUNCATE_TO = 50 * 1024; // Keep last 50KB when truncating
+  private static readonly CONTENT_WARN_THRESHOLD = 80 * 1024; // Warn at 80KB
+
+  private initialized: boolean = false;
+  private contentWarningLogged: boolean = false;
+  private initPromise: Promise<void> | null = null;
+  // Provider tracking (reserved for future use)
+
+  // Guards against concurrent history compression on the same conversation
+  private readonly _compressionInProgress = new Set<string>();
+
+  // Pending proposal state — stores last proposed action per conversation for confirmation
+  private pendingProposal: Map<
+    string,
+    {
+      action: string;
+      parameters: any;
+      proposedAt: number;
+      description: string;
+    }
+  > = new Map();
+  private readonly PROPOSAL_TTL_MS = 5 * 60 * 1000; // 5 minutes
+  private readonly PROPOSAL_CLEANUP_INTERVAL_MS = 60 * 1000; // 1 minute
+  private proposalCleanupInterval: ReturnType<typeof setInterval> | null = null;
+
+  constructor() {
+    this.initialize();
+    this.setupModeChangeListener();
+  }
+
+  /**
+   * Log a tool operation to the AI operations log for undo tracking.
+   * Fire-and-forget — never blocks the response flow.
+   */
+  private logToolOperation(
+    sessionId: string,
+    toolName: string,
+    args: Record<string, any>,
+    resultContent?: string,
+    previousState?: Record<string, any>
+  ): void {
+    // Determine entity type and action from tool name
+    const actionMap: Record<string, { entityType: string; action: string }> = {
+      create_project: { entityType: 'project', action: 'create' },
+      create_project_from_documents: { entityType: 'project', action: 'create' },
+      update_project: { entityType: 'project', action: 'update' },
+      delete_project: { entityType: 'project', action: 'delete' },
+      create_task: { entityType: 'task', action: 'create' },
+      update_task: { entityType: 'task', action: 'update' },
+      delete_task: { entityType: 'task', action: 'delete' },
+      create_note: { entityType: 'note', action: 'create' },
+      update_note: { entityType: 'note', action: 'update' },
+      delete_note: { entityType: 'note', action: 'delete' },
+      create_event: { entityType: 'event', action: 'create' },
+      update_event: { entityType: 'event', action: 'update' },
+      delete_event: { entityType: 'event', action: 'delete' },
+      create_rfi: { entityType: 'rfi', action: 'create' },
+      update_rfi: { entityType: 'rfi', action: 'update' },
+      delete_rfi: { entityType: 'rfi', action: 'delete' },
+      create_time_entry: { entityType: 'time_entry', action: 'create' },
+      update_time_entry: { entityType: 'time_entry', action: 'update' },
+      delete_time_entry: { entityType: 'time_entry', action: 'delete' },
+      create_notebook: { entityType: 'notebook', action: 'create' },
+      rename_notebook: { entityType: 'notebook', action: 'update' },
+      delete_notebook: { entityType: 'notebook', action: 'delete' },
+      create_finance_row: { entityType: 'finance_row', action: 'create' },
+      update_finance_row: { entityType: 'finance_row', action: 'update' },
+      delete_finance_row: { entityType: 'finance_row', action: 'delete' },
+      create_deliverable: { entityType: 'deliverable', action: 'create' },
+      update_deliverable: { entityType: 'deliverable', action: 'update' },
+      delete_deliverable: { entityType: 'deliverable', action: 'delete' },
+    };
+
+    const mapping = actionMap[toolName];
+    if (!mapping) return; // Only log mutation operations
+
+    // Extract entity ID from result content (matches "ID: uuid" pattern)
+    const idMatch = resultContent?.match(/ID:\s*([a-zA-Z0-9-]+)/);
+    const entityId = args.id || args.projectId || idMatch?.[1] || undefined;
+
+    // Build undo data — includes previousState for updates and deletes
+    let undoData: Record<string, any> | undefined;
+    if (mapping.action === 'create') {
+      undoData = { undoAction: 'delete', entityType: mapping.entityType };
+    } else if (mapping.action === 'update') {
+      undoData = {
+        undoAction: 'update',
+        entityType: mapping.entityType,
+        previousState: previousState || null,
+      };
+    } else if (mapping.action === 'delete') {
+      undoData = {
+        undoAction: 'restore',
+        entityType: mapping.entityType,
+        previousState: previousState || { ...args },
+      };
+    }
+
+    // Fire-and-forget
+    toolExecutor
+      .logOperation({
+        sessionId,
+        toolName,
+        entityType: mapping.entityType,
+        entityId,
+        action: mapping.action,
+        args,
+        result: resultContent?.substring(0, 500), // Truncate large results
+        undoData,
+      })
+      .catch((e) => {
+        console.warn('[AgentController] Failed to log tool operation:', e);
+      });
+
+    // Phase 8A: Also record in the shared conversation store for cross-context continuity
+    try {
+      const entityName = args.name || args.title || args.subject || undefined;
+      useAiConversationStore.getState().recordOperation({
+        toolName,
+        entityType: mapping.entityType,
+        entityName,
+        action: mapping.action,
+      });
+    } catch {
+      // Non-critical — shared store is optional
+    }
+  }
+
+  /**
+   * Subscribe to AI settings changes to clear caches on mode switch
+   */
+  private setupModeChangeListener() {
+    let previousProvider = useAiSettingsStore.getState().aiProvider;
+    let previousCloudProvider = useAiSettingsStore.getState().cloudProvider;
+    let previousOllamaCloudModel = useAiSettingsStore.getState().ollamaCloudModel;
+
+    // Track aiProvider, cloudProvider, and ollamaCloudModel changes
+    useAiSettingsStore.subscribe((state) => {
+      const newProvider = state.aiProvider;
+      const newCloudProvider = state.cloudProvider;
+      const newOllamaCloudModel = state.ollamaCloudModel;
+
+      if (previousProvider && newProvider !== previousProvider) {
+        console.log(
+          `[AgentController] AI mode changed: ${previousProvider} -> ${newProvider}, clearing caches`
+        );
+        this.clearContextSnapshotCache();
+      }
+
+      if (previousCloudProvider && newCloudProvider !== previousCloudProvider) {
+        console.log(
+          `[AgentController] Cloud provider changed: ${previousCloudProvider} -> ${newCloudProvider}, updating cloud service`
+        );
+        setCachedCloudProvider(newCloudProvider as 'openrouter' | 'gemini' | 'ollama');
+      }
+
+      // Apply ollamaCloudModel change immediately so it takes effect without restart
+      if (
+        newCloudProvider === 'ollama' &&
+        newOllamaCloudModel &&
+        newOllamaCloudModel !== previousOllamaCloudModel
+      ) {
+        const cloudSvc = getCloudService();
+        cloudSvc.setModel(newOllamaCloudModel);
+        console.log(
+          `[AgentController] Ollama Cloud model updated: ${previousOllamaCloudModel} -> ${newOllamaCloudModel}`
+        );
+      }
+
+      previousProvider = newProvider;
+      previousCloudProvider = newCloudProvider;
+      previousOllamaCloudModel = newOllamaCloudModel;
+    });
+  }
+
+  /**
+   * Clear the context snapshot cache - call when mode changes
+   */
+  public clearContextSnapshotCache(): void {
+    this._contextSnapshotCache = null;
+    console.log('[AgentController] Context snapshot cache cleared');
+  }
+
+  private async initialize() {
+    // Check initPromise FIRST before initialized flag to prevent concurrent init race
+    if (this.initPromise) return this.initPromise;
+    if (this.initialized) return;
+    this.initPromise = this._doInitialize();
+    return this.initPromise;
+  }
+
+  private async _doInitialize() {
+    try {
+      console.log('[AgentController] Initializing with Ollama backend');
+
+      // Initialize cloud provider from settings
+      const { cloudProvider, ollamaCloudModel } = useAiSettingsStore.getState();
+      setCachedCloudProvider(cloudProvider);
+      console.log('[AgentController] Cloud provider set to:', cloudProvider);
+
+      // Load API keys + models for ALL cloud providers from the Rust DB.
+      // This is the authoritative init path — it runs regardless of which page is open
+      // so Gemini/OpenRouter work in Notebook even if ChatInterface was never mounted.
+      await initCloudServicesFromDB();
+
+      // Set the Ollama Cloud model if applicable
+      if (cloudProvider === 'ollama' && ollamaCloudModel) {
+        const cloudSvc = getCloudService();
+        cloudSvc.setModel(ollamaCloudModel);
+        console.log('[AgentController] Ollama Cloud model set to:', ollamaCloudModel);
+      }
+
+      // Check Ollama health
+      const health = await ollamaService.checkHealth();
+      if (health.healthy) {
+        console.log(
+          '[AgentController] Ollama is healthy. Available models:',
+          health.availableModels
+        );
+
+        if (health.missingModels && health.missingModels.length > 0) {
+          console.warn('[AgentController] Missing models:', health.missingModels);
+        }
+
+        // Warmup foreground model (qwen3:4b) on startup — resident indefinitely (keep_alive=-1).
+        // Single main model — warm on startup, always resident.
+        ollamaService
+          .warmupEssentialModel()
+          .then(() => {
+            console.log('[AgentController] Foreground model warmed up successfully');
+          })
+          .catch((e) => {
+            console.error(
+              '[AgentController] ⚠️ CRITICAL: Foreground model warmup FAILED. AI features will NOT work. Error:',
+              e
+            );
+          });
+      } else {
+        console.warn('[AgentController] Ollama is not running. AI features will be limited.');
+      }
+
+      this.initialized = true;
+      console.log('[AgentController] Initialization complete');
+
+      // Start periodic proposal cleanup to prevent memory leaks
+      this.startProposalCleanup();
+    } finally {
+      this.initPromise = null;
+    }
+  }
+
+  private startProposalCleanup(): void {
+    if (this.proposalCleanupInterval) return;
+
+    this.proposalCleanupInterval = setInterval(() => {
+      this.cleanupExpiredProposals();
+    }, this.PROPOSAL_CLEANUP_INTERVAL_MS);
+
+    console.log('[AgentController] Started proposal cleanup interval');
+  }
+
+  private cleanupExpiredProposals(): void {
+    const now = Date.now();
+    const expired: string[] = [];
+
+    for (const [id, proposal] of this.pendingProposal) {
+      const age = now - proposal.proposedAt;
+      if (age > this.PROPOSAL_TTL_MS) {
+        expired.push(id);
+      }
+    }
+
+    if (expired.length > 0) {
+      expired.forEach((id) => {
+        this.pendingProposal.delete(id);
+      });
+      console.log(
+        `[AgentController] Cleaned up ${expired.length} expired proposals, ${this.pendingProposal.size} remaining`
+      );
+    }
+  }
+
+  public getProposalStats(): { total: number; expired: number; oldest: number } {
+    const now = Date.now();
+    let expired = 0;
+    let oldest = 0;
+
+    for (const [, proposal] of this.pendingProposal) {
+      const age = now - proposal.proposedAt;
+      if (age > this.PROPOSAL_TTL_MS) {
+        expired++;
+      }
+      if (age > oldest) {
+        oldest = age;
+      }
+    }
+
+    return {
+      total: this.pendingProposal.size,
+      expired,
+      oldest,
+    };
+  }
+
+  destroy() {
+    console.log('[AgentController] Destroying instance');
+    this.initialized = false;
+    this.initPromise = null;
+    this._contextSnapshotCache = null;
+    if (this.proposalCleanupInterval) {
+      clearInterval(this.proposalCleanupInterval);
+      this.proposalCleanupInterval = null;
+      console.log('[AgentController] Stopped proposal cleanup interval');
+    }
+    this.pendingProposal.clear();
+  }
+
+  private async ensureInitialized() {
+    if (!this.initialized) {
+      await this.initialize();
+    }
+  }
+
+  // ============================================================================
+  /**
+   * Get routing context (page-aware)
+   */
+  private async getRoutingContext(projectId?: string): Promise<RoutingContext> {
+    // Determine current page from URL path if projectId is available
+    let currentPage: RoutingContext['currentPage'] = 'dashboard';
+
+    // Try to get more detailed project info if projectId is provided
+    let projectInfo: { name: string; status: string; description?: string } | null = null;
+    if (projectId) {
+      currentPage = 'projects';
+      try {
+        // Try to get project details from storage
+        const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
+        if (projects && Array.isArray(projects)) {
+          const project = projects.find((p: any) => p.id === projectId);
+          if (project) {
+            projectInfo = {
+              name: project.name,
+              status: project.status,
+              description: project.description,
+            };
+          }
+        }
+      } catch (e) {
+        console.warn('[AgentController] Could not fetch project details:', e);
+      }
+    }
+
+    return {
+      currentPage,
+      lastAction: undefined,
+      lastEntityId: projectId,
+      projectInfo,
+    };
+  }
+
+  // ============================================================================
+  // MAIN ENTRY POINTS
+  // ============================================================================
+
+  /**
+   * Send a message with interface context
+   */
+  async sendMessage(
+    message: string,
+    interfaceType: 'notebook' | 'chat' | 'project' = 'chat',
+    options: {
+      signal?: AbortSignal;
+      conversationId?: string;
+      projectId?: string;
+      knowledgeBaseId?: string;
+    } = {}
+  ): Promise<AgentResponse> {
+    await this.ensureInitialized();
+    const { signal, conversationId, projectId, knowledgeBaseId } = options;
+
+    const convId = conversationId || `msg_${Date.now()}`;
+
+    let enhancedMessage = message;
+    switch (interfaceType) {
+      case 'notebook':
+        enhancedMessage = `[Notebook Mode] ${message}`;
+        break;
+      case 'chat':
+        enhancedMessage = `[Chat Mode] ${message}`;
+        break;
+      case 'project':
+        enhancedMessage = `[Project Mode] ${message}`;
+        break;
+    }
+
+    return this.processRequest(enhancedMessage, convId, projectId, knowledgeBaseId, signal);
+  }
+
+  /**
+   * Alias for processRequest to maintain compatibility with legacy calls
+   */
+  async processMessage(
+    message: string,
+    interfaceType: 'notebook' | 'chat' | 'project' = 'chat',
+    options: any = {}
+  ): Promise<AgentResponse> {
+    const processedOptions = {
+      ...options,
+      knowledgeBaseId:
+        options.knowledgeBaseId ||
+        (interfaceType === 'notebook' ? options.conversationId?.replace('kb-', '') : undefined),
+    };
+    return this.sendMessage(message, interfaceType, processedOptions);
+  }
+
+  // ============================================================================
+  // STREAMING API (HP-2)
+  // ============================================================================
+
+  /**
+   * Process a request with streaming support
+   * Yields string chunks for chat content, and returns final AgentResponse
+   */
+  async *processMessageStream(
+    message: string,
+    options: any = {}
+  ): AsyncGenerator<string | AgentResponse, AgentResponse, unknown> {
+    await this.ensureInitialized();
+    const {
+      conversationId,
+      projectId,
+      knowledgeBaseId: _kbId,
+      signal,
+      forceForeground: _forceForeground,
+      forceCloud,
+    } = options;
+
+    // 0. Check for autopilot commands first
+    if (projectId) {
+      const autopilotResponse = await this.processAutopilotCommand(message, projectId);
+      if (autopilotResponse) {
+        yield autopilotResponse.content;
+        yield autopilotResponse;
+        return autopilotResponse;
+      }
+    }
+
+    // 1. Check fast path first (greetings, simple patterns - no LLM needed)
+    const fastResponse = checkFastPath(message);
+    if (fastResponse) {
+      console.log('[AgentController] Fast path matched, returning instant response');
+
+      // Handle FAST_PATH commands - trigger UI actions directly
+      if (fastResponse.startsWith('FAST_PATH:')) {
+        const action = fastResponse.replace('FAST_PATH:', '');
+        if (action === 'CREATE_PROJECT') {
+          const response: AgentResponse = {
+            content: "I'll open the create project dialog for you.",
+            agentName: 'System',
+            toolCalls: [{ name: 'CREATE_PROJECT', args: {} }],
+            metadata: { model: 'System', tier: 'ultraFast', action: 'open_create_project' },
+          };
+          yield response;
+          return response;
+        }
+        if (action === 'CREATE_TASK') {
+          const response: AgentResponse = {
+            content: "I'll open the create task dialog for you.",
+            agentName: 'System',
+            toolCalls: [{ name: 'CREATE_TASK', args: {} }],
+            metadata: { model: 'System', tier: 'ultraFast', action: 'open_create_task' },
+          };
+          yield response;
+          return response;
+        }
+      }
+
+      const response: AgentResponse = {
+        content: fastResponse,
+        agentName: 'System',
+        toolCalls: [],
+        metadata: { model: 'System', tier: 'ultraFast' },
+      };
+      yield response;
+      return response;
+    }
+
+    // 1b. Direct CRUD — regex-matched create commands with explicit names.
+    // Handles "create [type] project called X", "add task called X", etc.
+    // No LLM involved — saves 15-25 s of CPU classification per request.
+    const directCRUD = checkDirectCRUD(message);
+    if (directCRUD) {
+      console.log(`[AgentController] Direct CRUD: ${directCRUD.action}`, directCRUD.parameters);
+      const crudContext = await this.getContext(conversationId, projectId);
+      const crudCleanMsg = this.extractCleanMessage(message);
+      crudContext.history.push({ role: 'user' as const, content: crudCleanMsg });
+      await this.saveContext(crudContext);
+      const crudResponse = await this.executeAction(
+        directCRUD.action,
+        directCRUD.parameters,
+        crudContext,
+        message,
+        signal,
+        conversationId
+      );
+      yield crudResponse;
+      return crudResponse;
+    }
+
+    // 2. Check for confirmation/rejection of a pending proposal
+    const convId = conversationId || 'default';
+    const cleanForCheck = this.extractCleanMessage(message);
+
+    if (checkConfirmation(cleanForCheck)) {
+      const proposal = this.pendingProposal.get(convId);
+      if (proposal && Date.now() - proposal.proposedAt < this.PROPOSAL_TTL_MS) {
+        console.log('[AgentController] Executing confirmed proposal:', proposal.action);
+        this.pendingProposal.delete(convId);
+        const context = await this.getContext(conversationId, projectId);
+        const response = await this.executeAction(
+          proposal.action,
+          proposal.parameters,
+          context,
+          message,
+          signal,
+          convId
+        );
+        yield response;
+        return response;
+      }
+    }
+
+    if (checkRejection(cleanForCheck)) {
+      const proposal = this.pendingProposal.get(convId);
+      if (proposal) {
+        this.pendingProposal.delete(convId);
+        const cancelResponse: AgentResponse = {
+          content: "Got it, I won't make that change. Let me know if you need anything else.",
+          agentName: 'AI Assistant',
+          toolCalls: [],
+          metadata: { model: 'System', tier: 'ultraFast' },
+        };
+        yield cancelResponse.content;
+        yield cancelResponse;
+        return cancelResponse;
+      }
+    }
+
+    // 3. Get Context
+    const context = await this.getContext(conversationId, projectId);
+
+    // 4. Push current user message to history (clean — strips doc context preambles)
+    const cleanMessage = this.extractCleanMessage(message);
+    context.history.push({ role: 'user' as const, content: cleanMessage });
+    await this.saveContext(context);
+
+    const routingContext = await this.getRoutingContext(projectId);
+
+    // 5. Determine model tier from context signals — no LLM classification needed.
+    //    DirectCRUD (above) handles all unambiguous create/task/note commands via regex.
+    //    Everything else goes directly to CHAT where the model reads the message,
+    //    responds naturally, and outputs action blocks for any tools it wants to call.
+    const hasInlineDocContext =
+      message.includes('--- DOCUMENT:') || // legacy format
+      message.includes('[DOCUMENT:') || // refTree compact view format
+      message.includes('[CATCH-UP CONTENT]') || // CatchUp page
+      message.includes('[ATTACHED FILE:'); // CatchUp file attachments
+
+    // SINGLE-BRAIN ROUTING — one model handles all non-vision, non-embedding work.
+    // forceForeground is now a no-op (kept in signature for call-site compatibility).
+    const { aiProvider, foregroundModel: _fm } = useAiSettingsStore.getState();
+    const chatModel = _fm || MODELS.foreground;
+    console.log(
+      `[AgentController] CHAT path: model=${chatModel} provider=${aiProvider} (docCtx=${hasInlineDocContext})`
+    );
+
+    // ── Early policy resolution for RAG budgeting ───────────────────────────────────
+    // Determine execution target early so RAG can use policy-driven budget
+    // CRITICAL: Check if RAG will be triggered - local 4B q4 model cannot handle RAG context
+    const willUseRAG = !hasInlineDocContext && ragService.detectRAGQuery(cleanMessage);
+    console.log(
+      `[AgentController] RAG detection: willUseRAG=${willUseRAG}, hasInlineDocContext=${hasInlineDocContext}`
+    );
+
+    // CatchUp content uses dual-profile handler system
+    // Use the new CatchUp routing system for explicit local/cloud paths
+    const { routeCatchUp } = await import('./catchup');
+
+    // Debug: log what we're passing
+    console.log(
+      `[DEBUG] routeCatchUp: aiProvider=${aiProvider}, contentSize=${message.length}, willUseRAG=${willUseRAG}`
+    );
+
+    const catchupRouting = routeCatchUp(
+      aiProvider,
+      message.length,
+      undefined,
+      hasInlineDocContext,
+      willUseRAG
+    );
+
+    // Override useCloud decision based on CatchUp routing
+    const useCloud = catchupRouting.mode === 'cloud';
+    const policy = getModePolicy(aiProvider, useCloud);
+
+    console.log(
+      `[AgentController] CatchUp routing: ${catchupRouting.mode} (reason: ${catchupRouting.reason})`
+    );
+    console.log(`[AgentController] Using policy: ${policy.mode} (useCloud=${useCloud})`);
+
+    // Get cloud provider setting
+    const { cloudProvider } = useAiSettingsStore.getState();
+
+    // Handle Ollama Cloud specially — it uses native Ollama streaming (not llama-server)
+    const useOllamaCloud =
+      cloudProvider === 'ollama' && (aiProvider === 'openrouter' || aiProvider === 'hybrid');
+
+    // Compute cloud service based on provider setting
+    const cloudService = getCloudService();
+    // For Ollama Cloud, treat as configured (no API key needed)
+    const useCloudConfigured = useOllamaCloud || cloudService.isConfigured();
+    const providerName = useOllamaCloud ? 'ollama' : cloudService.getProviderName();
+
+    // Compute legacy variables for downstream code that references them
+    const forceOpenRouter = aiProvider === 'openrouter' && useCloudConfigured;
+    const hybridHeavyToCloud = aiProvider === 'hybrid' && hasInlineDocContext && useCloudConfigured;
+
+    // Build the full assistant prompt with live data context
+    const intelligentSystemPrompt = await this.buildAssistantPrompt(routingContext, policy);
+
+    // Optionally add RAG context for document queries
+    let ragAppend = '';
+    if (!hasInlineDocContext && ragService.detectRAGQuery(cleanMessage)) {
+      try {
+        // Detect task type for context shaping (with local mode constraint)
+        const taskType = getConstrainedTaskType(cleanMessage, policy.mode === 'local');
+
+        // Task-specific context headers and RAG parameters
+        // LOCAL MODE CONTRACT: Max 2 results, limited chars
+        let taskMaxResults = policy.mode === 'local' ? 2 : 2;
+        let taskMaxChars = policy.ragBudgetChars;
+
+        // Adjust based on task type
+        switch (taskType) {
+          case 'action':
+            // Focused results for actions - local mode limited to 1
+            taskMaxResults = policy.mode === 'local' ? 1 : 2;
+            break;
+          case 'fact_qa':
+          default:
+            // Default behavior - already set
+            break;
+        }
+
+        // LOCAL MODE: Use policy values for RAG limits
+        // These are tuned per-profile in models.ts
+        // Always limit to 1 for STRICT, allow 2 for BALANCED/ROOMY
+        if (policy.mode === 'local') {
+          taskMaxResults = policy.ragBudgetChars >= 900 ? 2 : 1; // 2 results if roomy profile
+          taskMaxChars = policy.ragBudgetChars; // Use policy value for tuning
+        }
+
+        console.log(
+          `[AgentController] Task type detected: ${taskType}, using ${taskMaxResults} results, ${taskMaxChars} chars`
+        );
+
+        // Policy-driven RAG budget with task-specific adjustments
+        const ragResult = await ragService.query({
+          query: cleanMessage,
+          maxResults: taskMaxResults,
+          maxChars: taskMaxChars,
+          projectId, // Phase 6A: Auto-detect kbIds from project context
+        });
+        if (ragResult.success && ragResult.context?.contextText) {
+          // Build context - simpler for local mode, layered for cloud
+          const evidence = ragResult.context.contextText;
+
+          if (policy.mode === 'local') {
+            // LOCAL MODE: Single simple evidence layer
+            // 4B q4 model cannot handle complex layered context
+            ragAppend = '\n\n[Evidence]\n' + evidence;
+          } else {
+            // Cloud mode: Layered context with headers
+            // Layer 1: Context header with task-specific focus
+            let headerSection = '';
+            switch (taskType) {
+              case 'catchup':
+                headerSection = `## 🎯 PROJECT CONTEXT\n[Focus: Status, recent changes, key items]`;
+                break;
+              case 'synthesis':
+                headerSection = `## 📊 DOCUMENT ANALYSIS\n[Focus: Patterns, insights, comparisons]`;
+                break;
+              case 'action':
+                headerSection = `## ⚡ ACTION ITEMS\n[Focus: Risks, deadlines, decisions]`;
+                break;
+              case 'fact_qa':
+              default:
+                headerSection = `## 📑 RELEVANT DOCUMENTS\n[Focus: Specific answers from sources]`;
+                break;
+            }
+
+            // Layer 2: Source evidence with clear provenance
+            const evidenceSection = `## 📄 SOURCE EVIDENCE\n${evidence}`;
+
+            // Build final context with clear layer separation
+            ragAppend = '\n\n' + headerSection + '\n\n' + evidenceSection;
+          }
+        }
+      } catch (e) {
+        console.warn('[AgentController] RAG query failed:', e);
+      }
+    }
+
+    const finalSystemPrompt = ragAppend
+      ? `${intelligentSystemPrompt}\n${ragAppend}`
+      : intelligentSystemPrompt;
+
+    // openRouterToolInstructions: legacy action block fallback — no longer used since native
+    // tool calling handles all function dispatch. Kept as comment for reference only.
+
+    // Inject rolling summary into the system prompt (not as a separate system message).
+    // OpenRouter/Gemini models reject multiple system messages with finish_reason=error.
+    const systemContent = context.historySummary
+      ? `${finalSystemPrompt}\n\n[Earlier conversation summary: ${context.historySummary}]`
+      : finalSystemPrompt;
+
+    const chatMessages: Array<{ role: string; content: string }> = [
+      { role: 'system', content: systemContent },
+    ];
+
+    // ── Stream source selection (must come before context assembly) ─────────────────
+    // NOTE: Policy and useCloud are now resolved early (before RAG query) for budget calculations
+    // Reusing: forceOpenRouter, hybridHeavyToCloud, useCloud, policy
+    console.log(`[AgentController] Using policy: ${policy.mode} (useCloud=${useCloud})`);
+
+    // History limits — use policy-based maxHistoryTurns
+    const historyLimit = policy.maxHistoryTurns;
+    const priorHistory = context.history.slice(-(historyLimit + 1), -1);
+    for (const h of priorHistory) {
+      chatMessages.push({
+        role: h.role === 'assistant' ? 'assistant' : 'user',
+        content: h.content,
+      });
+    }
+    // Use processedMessage (simplified for local CatchUp) instead of original message
+    chatMessages.push({ role: 'user', content: message });
+
+    // ── Context Truncation for Local CPU Model ─────────────────────────────────────
+    // Local Ollama on CPU cannot handle 18K+ char contexts efficiently.
+    // Truncate to ~6000 chars (≈1500 tokens) for local, keep full for cloud.
+    // EXCEPTION: hasInlineDocContext (doc analysis / CatchUp) is NEVER truncated here.
+    // buildRefTreeContext already applies per-doc char budgets (MODELS.NOTEBOOK.perDocChars).
+    // Truncating the enhancedPrompt strips the trailing show_result instruction and PDF2+,
+    // causing the model to generate raw text with no action block → result panel stays empty.
+    const maxContextChars = policy.maxContextChars;
+    const preTruncationChars = chatMessages.reduce((s: number, m: any) => s + m.content.length, 0);
+    console.log(
+      `[AgentController] Context budget: ${preTruncationChars}/${maxContextChars} chars (${policy.mode} mode, docCtx=${hasInlineDocContext})`
+    );
+
+    if (preTruncationChars > maxContextChars && !hasInlineDocContext) {
+      const systemMsg = chatMessages[0];
+      let remainingChars = maxContextChars - systemMsg.content.length;
+
+      // Build truncated messages: keep system (includes merged history summary), then most recent history
+      const truncatedMessages: typeof chatMessages = [systemMsg];
+
+      // Add as much of the latest user message as fits
+      const lastUserMsg = chatMessages[chatMessages.length - 1];
+      if (lastUserMsg.role === 'user' && lastUserMsg.content.length > 0) {
+        // Smart truncation: find sentence/word boundaries instead of arbitrary cuts
+        const originalContent = lastUserMsg.content;
+        let truncatedUserContent = '';
+
+        if (originalContent.length <= remainingChars) {
+          // No truncation needed
+          truncatedUserContent = originalContent;
+        } else {
+          // Find the last complete sentence within the limit
+          const truncated = originalContent.substring(0, remainingChars - 20);
+
+          // Look for sentence-ending punctuation (., ?, !)
+          const sentenceMatch = truncated.match(/[.?!][\s\n]+[^.?!]*$/);
+          if (sentenceMatch && sentenceMatch.index && sentenceMatch.index > 50) {
+            // Found a complete sentence, use it
+            truncatedUserContent = truncated.substring(0, sentenceMatch.index + 1);
+          } else {
+            // No complete sentence, find last word boundary
+            const lastSpace = truncated.lastIndexOf(' ');
+            const lastNewline = truncated.lastIndexOf('\n');
+            const lastBoundary = Math.max(lastSpace, lastNewline);
+
+            if (lastBoundary > 20) {
+              truncatedUserContent = truncated.substring(0, lastBoundary);
+            } else {
+              // Just truncate at character limit
+              truncatedUserContent = truncated;
+            }
+          }
+        }
+
+        truncatedMessages.push({
+          role: 'user',
+          content: truncatedUserContent + '...',
+        });
+      }
+
+      // Replace chatMessages with truncated version
+      const originalLength = chatMessages.reduce((s, m) => s + m.content.length, 0);
+      chatMessages.length = 0;
+      chatMessages.push(...truncatedMessages);
+      const newLength = chatMessages.reduce((s, m) => s + m.content.length, 0);
+      const truncationRatio = (((originalLength - newLength) / originalLength) * 100).toFixed(1);
+      console.log(
+        `[AgentController] Truncated context: ${originalLength} → ${newLength} chars (${truncationRatio}% reduction) for ${policy.mode} model`
+      );
+    }
+
+    let fullContent = '';
+    this.contentWarningLogged = false;
+    const executedToolCalls: Array<{ name: string; args: any }> = [];
+    let streamingToolBlock = false; // local flag — safe for concurrent calls
+    const _reqStartMs = Date.now();
+    let _ttfMs: number | null = null;
+    let _usedFallback = false;
+    // Native tool calling: sentinel token captured from any provider stream
+    let nativeToolCallsFromStream: string | null = null;
+    const isHeavyTier = hasInlineDocContext && useCloud;
+    // Tool schemas for native function calling.
+    // Cloud providers (OpenRouter/Gemini): full 20-tool set — GPU handles it instantly.
+    // Local Ollama: no tools — even 10 schemas add ~900 tokens = ~90s CPU prefill (unusable).
+    // Ollama dispatches tools via text action blocks instead.
+    const chatTools: ToolSchema[] = !isHeavyTier && aiProvider !== 'ollama' ? getChatTools() : [];
+
+    // ── First-Token Timeout (TTF) ─────────────────────────────────────────────
+    // chatMessages[0] is the system message, so systemContent is already included in
+    // totalContextChars. Apply 1.25× safety factor for CPU prefill variance.
+    const totalContextChars = chatMessages.reduce((s, m) => s + m.content.length, 0);
+    const estimatedTokens = Math.ceil((totalContextChars / 4) * 1.25);
+
+    // Use policy from earlier (set during context assembly)
+    const rawTTF_MS = calcTtfFromPolicy(policy, estimatedTokens);
+    // Doc analysis (isHeavyTier) needs a longer floor: larger context + rich Markdown output.
+    // 16384 num_ctx with 2-PDF analysis can be ~3000 tokens → ~100s prefill on CPU.
+    // Apply the NOTEBOOK ttfFloorMs (180s) so we never hit cloud-consent on legitimate analysis.
+    const TTF_MS =
+      isHeavyTier && policy.mode === 'local'
+        ? Math.max(rawTTF_MS, MODELS.NOTEBOOK.ttfFloorMs)
+        : rawTTF_MS;
+    console.log(
+      `[AgentController] TTF=${TTF_MS}ms (raw=${rawTTF_MS}ms) ctx=${totalContextChars}chars ~${estimatedTokens}tok model=${chatModel} policy=${policy.mode} heavy=${isHeavyTier}`
+    );
+
+    const canFallback = !useCloud && useCloudConfigured;
+
+    const streamChunk = (chunk: string) => {
+      // Native tool calls sentinel — capture and suppress from UI output.
+      // Yielded by all providers (Ollama/OpenRouter/Gemini) at end of stream when
+      // the model used function calling instead of text action blocks.
+      if (isNativeToolCallsSentinel(chunk)) {
+        nativeToolCallsFromStream = chunk;
+        return null;
+      }
+
+      const projectedSize = fullContent.length + chunk.length;
+      if (projectedSize > AgentController.MAX_CONTENT_SIZE) {
+        if (fullContent.length > AgentController.CONTENT_WARN_THRESHOLD) {
+          console.warn(
+            `[AgentController] Content size limit exceeded (${fullContent.length} bytes), truncating`
+          );
+          fullContent = fullContent.slice(-AgentController.CONTENT_TRUNCATE_TO);
+          eventBus.emit('agent:content_truncated', {
+            originalSize: projectedSize,
+            truncatedTo: AgentController.CONTENT_TRUNCATE_TO,
+          });
+        } else {
+          console.warn(`[AgentController] Dropping chunk, would exceed limit`);
+          return null;
+        }
+      }
+      if (
+        fullContent.length > AgentController.CONTENT_WARN_THRESHOLD &&
+        !this.contentWarningLogged
+      ) {
+        this.contentWarningLogged = true;
+        console.warn(
+          `[AgentController] Content size approaching limit: ${fullContent.length}/${AgentController.MAX_CONTENT_SIZE} bytes`
+        );
+        eventBus.emit('agent:content_warning', {
+          currentSize: fullContent.length,
+          maxSize: AgentController.MAX_CONTENT_SIZE,
+          percentUsed: Math.round((fullContent.length / AgentController.MAX_CONTENT_SIZE) * 100),
+        });
+      }
+      fullContent += chunk;
+      if (streamingToolBlock) return null;
+      if (fullContent.includes('```action')) {
+        streamingToolBlock = true;
+        return null;
+      }
+      // Also suppress raw JSON tool calls: model output {"tool":...} without action wrapper
+      if (fullContent.trimStart().startsWith('{')) {
+        streamingToolBlock = true;
+        return null;
+      }
+      // Buffer leading backticks: don't yield "```ac" before "```action" is fully detected.
+      // If fullContent so far is a prefix of "```action", wait for more tokens.
+      const soFar = fullContent.trimStart();
+      if (soFar.length <= 9 && '```action'.startsWith(soFar)) return null;
+      return chunk;
+    };
+
+    // For cloud model + heavy doc analysis: use XML tag delimiters instead of JSON show_result.
+    // Icelandic (and other non-Latin) chars in JSON become \uXXXX (6 chars each), causing
+    // 4-6× token bloat that exceeds maxTokens and produces truncated/invalid JSON.
+    // XML tags avoid encoding entirely — model outputs native UTF-8 markdown.
+    const buildCloudMessages = (
+      messages: Array<{ role: string; content: string }>,
+      heavy: boolean
+    ) => {
+      if (heavy) {
+        const heavySystem = `\n\n## LANGUAGE (CRITICAL)\nYou MUST respond in the SAME language as the document content. If the documents are in Icelandic, your ENTIRE response must be in Icelandic. Match the language of the source documents, NOT the language of the user's query.\n\n## STRUCTURE (CRITICAL)\nFollow the user's requested format EXACTLY. If the user specifies sections, headings, tables, or bullet points, reproduce that exact structure. Do NOT ignore any requested section. If a section cannot be filled from the documents, include it anyway and note "Not found in documents."\n\n## OUTPUT FORMAT (CRITICAL)\nYou MUST wrap your ENTIRE analysis in exactly these XML tags:\n<RESULT>\n[your full markdown analysis here]\n</RESULT>\nDo NOT use show_result or action blocks. Use ONLY the <RESULT> XML tags above.`;
+        return messages.map((m) => {
+          if (m.role === 'user') {
+            // Remove ANY show_result / action block references from user prompt — replace with <RESULT> tag instruction
+            return {
+              ...m,
+              content: m.content
+                .replace(
+                  /When done,?\s*call show_result[^.]*\./gi,
+                  'Output your complete analysis between <RESULT> and </RESULT> tags.'
+                )
+                .replace(
+                  /Call show_result[^.]*\./gi,
+                  'Output the full analysis between <RESULT> and </RESULT> tags.'
+                ),
+            };
+          }
+          if (m.role === 'system') return { ...m, content: m.content + heavySystem };
+          return m;
+        });
+      }
+      // Non-heavy: native tools handle function calling — no action block instructions needed.
+      // Return messages unchanged; tools are passed separately in ChatOptions.
+      return messages;
+    };
+
+    try {
+      const _cloudErrorMsg = (err: any) => {
+        const msg = err?.message ?? String(err);
+        const name =
+          providerName === 'gemini'
+            ? 'Google Gemini'
+            : providerName === 'ollama'
+              ? 'Ollama Cloud'
+              : 'OpenRouter';
+        const model = cloudService.getModel();
+        // Translate common API errors to human-readable messages
+        if (
+          msg.includes('401') ||
+          msg.includes('invalid_api_key') ||
+          msg.includes('Unauthorized')
+        ) {
+          return `\n\n*${name} API key is invalid or expired. Go to Settings → AI → Cloud to update it.*`;
+        }
+        if (
+          msg.includes('429') ||
+          msg.includes('rate_limit') ||
+          msg.includes('Too Many Requests')
+        ) {
+          return `\n\n*${name} rate limit reached. Wait a moment and try again, or switch to a different model.*`;
+        }
+        if (msg.includes('404') || msg.includes('model not found')) {
+          return `\n\n*Model "${model}" not found on ${name}. Go to Settings → AI → Cloud to select a valid model.*`;
+        }
+        if (msg.includes('context_length') || msg.includes('token') || msg.includes('too long')) {
+          return `\n\n*Your message is too long for ${name}'s context limit. Try a shorter request or use the Notebook for large documents.*`;
+        }
+        if (msg.includes('finish_reason=error')) {
+          return `\n\n*${name} rejected the request (model error). This may be a temporary issue — try again, or switch to a different model in Settings → AI.*`;
+        }
+        return `\n\n*${name} request failed. Check your API key and model (${model}) in Settings → AI.*`;
+      };
+
+      // Shared cloud streaming logic for both forceCloud and useCloud paths
+      const _runCloudStream = async function* (_label: string) {
+        const orMessages = buildCloudMessages(chatMessages, isHeavyTier);
+        try {
+          const _deepNumPredict1 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
+          for await (const chunk of cloudService.streamChat(orMessages, {
+            // Heavy (doc analysis): large budget for full markdown output.
+            // Non-heavy: 4096 tokens to allow multiple tool calls (e.g., task extraction).
+            maxTokens: isHeavyTier ? _deepNumPredict1 * 2 : 4096,
+            // Explicitly disable native tool calling — cloud streaming uses action-block
+            // fallback from the system prompt. Passing tools[] auto-injects 50+ schemas
+            // which causes finish_reason=error on Gemini/Lite and is unreliable on OpenRouter.
+            tools: [],
+          })) {
+            if (signal?.aborted) break;
+            if (isHeavyTier) {
+              fullContent += chunk;
+            } else {
+              const out = streamChunk(chunk);
+              if (out !== null) yield out;
+            }
+          }
+          if (isHeavyTier && !fullContent.trim() && !signal?.aborted) {
+            const errMsg = _cloudErrorMsg(new Error('empty response'));
+            fullContent = errMsg; // Store in fullContent so downstream code sees it
+            yield errMsg;
+          }
+        } catch (cloudErr) {
+          const errMsg = _cloudErrorMsg(cloudErr);
+          fullContent = errMsg; // Store in fullContent so downstream code sees it
+          yield errMsg;
+        }
+      };
+
+      if (forceCloud && useCloudConfigured) {
+        yield* _runCloudStream(`forceCloud (user-approved) [${providerName}]`);
+      } else if (!forceCloud && useCloud) {
+        const routeLabel = hybridHeavyToCloud ? 'hybrid-heavy→cloud' : providerName;
+        yield* _runCloudStream(
+          `${providerName.toUpperCase()} [${routeLabel}] model=${cloudService.getModel()}`
+        );
+      } else {
+        // Warn if user requested cloud but it's not configured
+        if (forceCloud && !useCloudConfigured) {
+          console.warn(
+            '[AgentController] forceCloud requested but cloud not configured, falling back to Ollama'
+          );
+        }
+        // ── Ollama path with TTF timeout + OpenRouter auto-fallback ─────────
+        // No pre-flight ping here — qwen3.5:9b on CPU takes 35-75s cold start,
+        // far longer than any reasonable ping timeout. The TTF mechanism inside
+        // streamChatResponse already handles model unavailability: effectiveLoadTimeout
+        // equals ttfDeadlineMs, so a cold model load is tolerated for the full TTF window.
+
+        // Heavy analysis: larger output budget for full synthesis response (user-configurable).
+        // Foreground: use settings default (chatNumPredict ≈ 2000).
+        const streamNumPredict = isHeavyTier
+          ? (useAiSettingsStore.getState().deepNumPredict ?? 4000)
+          : undefined;
+        // Pass TTF deadline INTO streamChatResponse — checked every 100ms inside the polling loop.
+        // This avoids the unreliable Promise.race(nextPromise, setTimeout) pattern that suffers
+        // from setTimeout callback delays of 100s+ in WebView2/Tauri (non-deterministic).
+        const ttfMs = canFallback || aiProvider === 'ollama' ? TTF_MS : undefined;
+        let firstTokenReceived = false;
+        let ttfTimedOut = false;
+
+        for await (const token of ollamaService.streamChatResponse(
+          chatMessages,
+          chatModel,
+          signal,
+          streamNumPredict,
+          ttfMs,
+          isHeavyTier ? undefined : chatTools // pass tools for native function calling (non-heavy only)
+        )) {
+          if (signal?.aborted) break;
+          if (token === '__TTF_EXCEEDED__') {
+            // TTF deadline fired inside the generator's 100ms polling loop — reliable unlike Promise.race.
+            ttfTimedOut = true;
+            break;
+          }
+          // Heavy-tier doc analysis: accumulate silently (like cloud path) so
+          // <RESULT> tags and raw analysis text don't pollute the chat window.
+          // The post-stream extraction at line ~1892 handles result panel display.
+          if (isHeavyTier) {
+            if (!firstTokenReceived) {
+              // Yield a one-time progress indicator for the silent accumulation
+              yield '🔄 Analyzing documents...\n\n';
+            }
+            fullContent += token;
+          } else {
+            const out = streamChunk(token);
+            if (out !== null) yield out;
+          }
+          if (!firstTokenReceived) {
+            _ttfMs = Date.now() - _reqStartMs;
+            firstTokenReceived = true;
+            // Record real TTF for adaptive floor calibration (local requests only).
+            if (!useCloud && _ttfMs !== null) {
+              try {
+                recordTtfMeasurement(_ttfMs);
+              } catch {
+                /* non-critical */
+              }
+            }
+          }
+        }
+
+        // Check for empty response in heavy-tier local mode (same pattern as cloud path)
+        if (isHeavyTier && !fullContent.trim() && !signal?.aborted && !ttfTimedOut) {
+          const emptyMsg =
+            'The model produced an empty response. This may indicate a context window issue or the model failed to generate. Please try again with a shorter query.';
+          fullContent = emptyMsg;
+          yield emptyMsg;
+        }
+
+        if (ttfTimedOut) {
+          const elapsed = Date.now() - _reqStartMs;
+          console.error(
+            `[AgentController] TTF timeout: ${elapsed}ms > ${TTF_MS}ms deadline — aiProvider=${aiProvider} heavy=${isHeavyTier} mode=${policy.mode} tokens=${estimatedTokens} — model failed to produce first token`
+          );
+          fullContent = '';
+          streamingToolBlock = false;
+          _usedFallback = true;
+
+          if (aiProvider === 'ollama') {
+            // Ollama-only mode: check if cloud is even configured before asking
+            if (!useCloudConfigured) {
+              // No cloud configured — give actionable error instead of showing
+              // a consent dialog that can never be fulfilled
+              console.warn(
+                '[AgentController] TTF timeout but no cloud configured — giving actionable error'
+              );
+              yield '\n\n⚠️ *The local AI model did not respond in time.* This usually means:\n\n' +
+                '1. **The model is still loading** — wait 10-15 seconds and try again\n' +
+                '2. **Ollama/llama-server is stuck** — restart it from the terminal\n' +
+                '3. **The request is too large** — try a shorter message\n\n' +
+                '*To enable cloud fallback, add an OpenRouter API key in Settings → AI.*\n';
+            } else {
+              // Cloud is configured — ask for consent
+              eventBus.emit('ai:cloud_consent_required', {
+                message: 'Local AI model is unresponsive. Would you like to use cloud AI instead?',
+                estimatedTime: '~5 seconds',
+                provider: providerName,
+              });
+              yield '\n\n__CLOUD_CONSENT_REQUIRED__';
+            }
+          } else {
+            // Hybrid / OpenRouter mode: auto-fallback seamlessly
+            yield '\n\n*(Local model stalled — switching to cloud...)*\n\n';
+            try {
+              const orMessages = buildCloudMessages(chatMessages, isHeavyTier);
+              const _deepNumPredict2 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
+              for await (const chunk of cloudService.streamChat(orMessages, {
+                maxTokens: isHeavyTier ? _deepNumPredict2 * 2 : 4096,
+                tools: [], // explicitly disable — cloud streaming uses action-block fallback
+              })) {
+                if (signal?.aborted) break;
+                if (isHeavyTier) {
+                  const projectedSize = fullContent.length + chunk.length;
+                  if (projectedSize > AgentController.MAX_CONTENT_SIZE) {
+                    if (fullContent.length > AgentController.CONTENT_WARN_THRESHOLD) {
+                      console.warn(
+                        `[AgentController] Heavy-tier content size limit exceeded (${fullContent.length} bytes), truncating`
+                      );
+                      fullContent = fullContent.slice(-AgentController.CONTENT_TRUNCATE_TO);
+                      eventBus.emit('agent:content_truncated', {
+                        originalSize: projectedSize,
+                        truncatedTo: AgentController.CONTENT_TRUNCATE_TO,
+                      });
+                    } else {
+                      console.warn(
+                        `[AgentController] Heavy-tier dropping chunk, would exceed limit`
+                      );
+                      continue;
+                    }
+                  }
+                  if (
+                    fullContent.length > AgentController.CONTENT_WARN_THRESHOLD &&
+                    !this.contentWarningLogged
+                  ) {
+                    this.contentWarningLogged = true;
+                    console.warn(
+                      `[AgentController] Heavy-tier content size approaching limit: ${fullContent.length}/${AgentController.MAX_CONTENT_SIZE} bytes`
+                    );
+                    eventBus.emit('agent:content_warning', {
+                      currentSize: fullContent.length,
+                      maxSize: AgentController.MAX_CONTENT_SIZE,
+                      percentUsed: Math.round(
+                        (fullContent.length / AgentController.MAX_CONTENT_SIZE) * 100
+                      ),
+                    });
+                  }
+                  fullContent += chunk;
+                } else {
+                  const out = streamChunk(chunk);
+                  if (out !== null) yield out;
+                }
+              }
+            } catch (fallbackErr: any) {
+              console.error(
+                `[AgentController] ${providerName.toUpperCase()} fallback failed:`,
+                fallbackErr
+              );
+              const msg = fallbackErr?.message ?? String(fallbackErr);
+              yield `\n\n*Cloud fallback failed: ${msg}. Check your ${providerName === 'gemini' ? 'Google Gemini' : 'OpenRouter'} API key and model in Settings → AI.*`;
+            }
+          }
+        }
+      }
+
+      // Fire-and-forget telemetry record (never blocks the response path)
+      // Rust command `ai_telemetry_append(data: serde_json::Value)` expects a `data` wrapper
+      tauriAdapter
+        .invoke('ai:telemetryAppend', {
+          data: {
+            model: chatModel,
+            provider: forceOpenRouter
+              ? providerName
+              : _usedFallback
+                ? `${providerName}_fallback`
+                : 'ollama',
+            ttfMs: _ttfMs,
+            totalMs: Date.now() - _reqStartMs,
+            timedOut: _usedFallback,
+            fallbackUsed: _usedFallback,
+          },
+        })
+        .catch(() => {
+          /* telemetry is best-effort */
+        });
+    } catch (streamError) {
+      console.error('[AgentController] Chat stream error:', streamError);
+      throw streamError;
+    }
+
+    // After full response: parse ALL tool calls and execute each one.
+    // This supports both single-action chat ("create a task") and multi-action
+    // CatchUp ("create 5 tasks + 2 events + 3 notes").
+    // Strip any /no_think that leaked from user message into the response.
+    fullContent = fullContent
+      .replace(/\s*\/no_think\s*/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    console.log(
+      '[AgentController] Full response from model:',
+      fullContent.substring(0, 500) + '...'
+    );
+
+    // Detect error messages from Ollama (language-agnostic patterns)
+    // If detected and fallback is available, retry with cloud model
+    const isOllamaError =
+      /response timed out|model may be overloaded|error processing|timeout|connection refused|model is busy|failed to generate/i.test(
+        fullContent.toLowerCase()
+      ) ||
+      /svarið tímamörk|líkan kann að vera yfirhálað|villa við vinnslu/i.test(
+        fullContent.toLowerCase()
+      ); // Icelandic patterns
+    const shouldRetryWithCloud = isOllamaError && canFallback && !_usedFallback;
+
+    if (shouldRetryWithCloud) {
+      console.log(
+        '[AgentController] Ollama returned error message — checking aiProvider for fallback behavior'
+      );
+      fullContent = '';
+      streamingToolBlock = false;
+      _usedFallback = true;
+
+      if (aiProvider === 'ollama') {
+        // Strictly local mode: check if cloud is configured before asking consent
+        if (!useCloudConfigured) {
+          yield '\n\n⚠️ *The local AI model returned an error.* Try:\n\n' +
+            '1. Restart Ollama/llama-server from the terminal\n' +
+            '2. Use a shorter message\n' +
+            '3. Add an OpenRouter API key in Settings → AI for cloud fallback\n';
+        } else {
+          yield '\n\n__CLOUD_CONSENT_REQUIRED__';
+        }
+      } else {
+        // Hybrid / OpenRouter mode: auto-fallback seamlessly
+        yield '\n\n*(Local model timed out — switching to cloud...)*\n\n';
+        try {
+          const orMessages = buildCloudMessages(chatMessages, isHeavyTier);
+          const _deepNumPredict3 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
+          for await (const chunk of cloudService.streamChat(orMessages, {
+            maxTokens: isHeavyTier ? _deepNumPredict3 * 2 : 4096,
+            tools: [], // explicitly disable — cloud streaming uses action-block fallback
+          })) {
+            if (signal?.aborted) break;
+            if (isHeavyTier) {
+              fullContent += chunk;
+            } else {
+              const out = streamChunk(chunk);
+              if (out !== null) yield out;
+            }
+          }
+        } catch (fallbackErr: any) {
+          console.error(
+            `[AgentController] ${providerName.toUpperCase()} fallback failed:`,
+            fallbackErr
+          );
+          const msg = fallbackErr?.message ?? String(fallbackErr);
+          yield `\n\n*Cloud fallback failed: ${msg}. Check your ${providerName === 'gemini' ? 'Google Gemini' : 'OpenRouter'} API key and model in Settings → AI.*`;
+        }
+      }
+
+      // Re-parse tool calls from cloud response
+      fullContent = fullContent
+        .replace(/\s*\/no_think\s*/g, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+    }
+
+    // Tool call resolution — native tool calls take priority over action block parsing.
+    // Native calls are reliable (structured JSON from the model's function calling API).
+    // Action block parsing is the fallback for cases where native calling wasn't used
+    // (e.g., model fell back to text, cloud model doesn't support tools, etc.).
+    let allToolCalls: Array<{ id: string; name: string | undefined; args: Record<string, any> }>;
+
+    if (nativeToolCallsFromStream) {
+      // PRIMARY PATH: native tool calls from __NATIVE_TOOL_CALLS__ sentinel
+      const rawCalls = decodeNativeToolCalls(nativeToolCallsFromStream);
+      allToolCalls = rawCalls
+        .filter((tc) => tc.function?.name)
+        .map((tc, i) => {
+          let args: Record<string, any> = {};
+          try {
+            args =
+              typeof tc.function.arguments === 'string'
+                ? JSON.parse(tc.function.arguments)
+                : (tc.function.arguments as any) || {};
+          } catch {
+            args = {};
+          }
+          return {
+            id: `native-${Date.now()}-${i}`,
+            name: tc.function.name,
+            args,
+          };
+        });
+      console.log(`[AgentController] Native tool calls: ${allToolCalls.length}`);
+    } else {
+      // FALLBACK PATH: parse action blocks from model text output
+      allToolCalls = this.parseToolCalls(fullContent) as Array<{
+        id: string;
+        name: string | undefined;
+        args: Record<string, any>;
+      }>;
+      console.log(`[AgentController] Action-block tool calls: ${allToolCalls.length}`);
+    }
+
+    // LOCAL MODE CONTRACT: Limit tool calls, but allow more for task creation operations
+    // 4B q4 model cannot reliably produce multiple tool calls, but task extraction needs multiple create_task calls
+    const isLocalMode = policy.mode === 'local';
+    const MULTI_ITEM_TOOLS = new Set([
+      'create_task', 'create_change_order', 'create_rfi', 'create_risk',
+      'create_submittal', 'create_transmittal',
+    ]);
+    const hasMultiItemCalls = allToolCalls.some((tc) => MULTI_ITEM_TOOLS.has(tc.name ?? ''));
+    const LOCAL_MODE_MAX_TOOLS = hasMultiItemCalls ? 8 : 1;
+    const limitedToolCalls =
+      isLocalMode && allToolCalls.length > LOCAL_MODE_MAX_TOOLS
+        ? allToolCalls.slice(0, LOCAL_MODE_MAX_TOOLS)
+        : allToolCalls;
+    if (isLocalMode && allToolCalls.length > LOCAL_MODE_MAX_TOOLS) {
+      console.log(
+        `[AgentController] LOCAL MODE: Limited to ${LOCAL_MODE_MAX_TOOLS} tool call(s), got ${allToolCalls.length}`
+      );
+    }
+
+    // FALLBACK: If no tool calls but intent is obvious retrieval, execute directly
+    // This handles cases where local model answers in free text instead of using tools
+    if (isLocalMode && limitedToolCalls.length === 0) {
+      const intent = classifyRetrievalIntent(message);
+
+      if (
+        intent.type === 'tasks' ||
+        intent.type === 'projects' ||
+        intent.type === 'notes' ||
+        intent.type === 'events'
+      ) {
+        console.log(
+          `[AgentController] FALLBACK: Detected ${intent.type} intent but no tool call, executing directly`
+        );
+
+        let toolName: string;
+        const toolArgs: Record<string, unknown> = {};
+
+        switch (intent.type) {
+          case 'tasks':
+            toolName = 'list_tasks';
+            if (intent.projectName) toolArgs.projectId = intent.projectName;
+            break;
+          case 'projects':
+            toolName = 'list_projects';
+            break;
+          case 'notes':
+            toolName = 'list_notes';
+            if (intent.projectName) toolArgs.projectId = intent.projectName;
+            break;
+          case 'events':
+            toolName = 'list_events';
+            if (intent.projectName) toolArgs.projectId = intent.projectName;
+            break;
+        }
+
+        try {
+          const toolCallObj = { id: `fallback-${Date.now()}`, name: toolName, args: toolArgs };
+          const toolResult = await toolExecutor.execute(toolCallObj, {
+            rawUserMessage: message,
+            sessionId: convId,
+            projectId: context.projectId,
+          });
+          executedToolCalls.push({ name: toolName, args: toolArgs });
+
+          // Format the fallback result
+          const fallbackContent = toolResult.content || 'No results found.';
+          console.log(`[AgentController] FALLBACK: Executed ${toolName} successfully`);
+          yield fallbackContent;
+          // Return a proper AgentResponse-like object
+          return {
+            content: fallbackContent,
+            agentName: 'Local-Fallback',
+            toolCalls: executedToolCalls,
+          };
+        } catch (fallbackError) {
+          console.error(`[AgentController] FALLBACK failed:`, fallbackError);
+          // Continue with normal flow if fallback fails
+        }
+      } else if (intent.type === 'ambiguous') {
+        // Ask clarification question for ambiguous intents
+        console.log(`[AgentController] Detected ambiguous intent, asking for clarification`);
+        const clarificationContent = `${intent.reason}. Could you clarify whether you want to see tasks, projects, notes, or events?`;
+        yield clarificationContent;
+        return {
+          content: clarificationContent,
+          agentName: 'Local-Fallback',
+          toolCalls: executedToolCalls,
+        };
+      }
+    }
+
+    if (
+      limitedToolCalls.length === 0 &&
+      !nativeToolCallsFromStream &&
+      fullContent.includes('```action')
+    ) {
+      console.warn(
+        '[AgentController] Found action block but failed to parse. Content around action:',
+        fullContent.substring(
+          fullContent.indexOf('```action'),
+          fullContent.indexOf('```action') + 200
+        )
+      );
+      // Surface the failure — user sees "Done!" but nothing was actually created.
+      // A visible nudge prevents silent confusion and gives them a chance to retry.
+      const parseFailNotice =
+        '\n\n_(Action could not be completed — please try again or rephrase your request.)_';
+      yield parseFailNotice;
+      fullContent += parseFailNotice;
+    }
+
+    // Hallucination recovery — fires for ALL providers (cloud and local) when the model
+    // confirms a creation in text but did not emit a tool call or action block.
+    // Double-execution is prevented by the limitedToolCalls.length === 0 guard:
+    // if a tool was actually called, this block is skipped entirely.
+    if (limitedToolCalls.length === 0) {
+      const fakeNoteSaved = /Note\s+"([^"]+)"\s+saved/i.test(fullContent);
+      if (fakeNoteSaved) {
+        const noteTitleMatch = fullContent.match(/Note\s+"([^"]+)"/i);
+        const noteContentMatch = fullContent.match(/(?:with content|content)\s+"([^"]+)"/i);
+        if (noteTitleMatch) {
+          const title = noteTitleMatch[1].trim();
+          const content = noteContentMatch ? noteContentMatch[1].trim() : title;
+          // Try to extract project from user message
+          const projMatch = message.match(/(?:for|in)\s+(?:project\s+)?([A-Za-zÀ-ÿ0-9_-]+)/i);
+          const args: Record<string, string> = { title, content };
+          if (projMatch) args.projectId = projMatch[1];
+          console.log(
+            '[AgentController] Cloud note recovery: extracting from fake text response',
+            args
+          );
+          try {
+            const toolCallObj = { id: `note-recovery-${Date.now()}`, name: 'create_note', args };
+          const toolResult = await toolExecutor.execute(toolCallObj, {
+            rawUserMessage: message,
+            sessionId: convId,
+            projectId: context.projectId,
+          });
+            executedToolCalls.push({ name: 'create_note', args });
+            const confirmText = this.buildNaturalConfirmation(
+              'CREATE_NOTE',
+              args,
+              toolResult.content || ''
+            );
+            yield `\n\n${confirmText}`;
+            fullContent = confirmText;
+          } catch (recoveryErr) {
+            console.error('[AgentController] Note recovery failed:', recoveryErr);
+          }
+        }
+      }
+
+      // Hallucination recovery for all creation tools.
+      // When the model outputs a confirmation phrase without making a function call
+      // (common on 2nd+ requests due to history pattern-matching), intercept and
+      // force-execute the real tool so the record is actually saved.
+      // Helper: extract the best title from the user's original message (more reliable
+      // than parsing the AI's summary text which may abbreviate or rephrase).
+      const extractTitleFromUserMsg = (userMsg: string, fallback: string): string => {
+        const quoted = userMsg.match(/["'`]([^"'`]{3,100})["'`]/);
+        if (quoted) return quoted[1].trim();
+        const titled = userMsg.match(/(?:titled?|called|named)\s+(.{3,80})(?:\s*[,\n]|$)/i);
+        if (titled) return titled[1].trim();
+        return fallback;
+      };
+
+      const creationRecoveryPatterns: Array<{
+        // Detection pattern — group 1 = fallback title from AI text (used only when user msg yields nothing)
+        pattern: RegExp;
+        toolName: string;
+        titleKey: string;
+        confirmAction: string;
+        extraArgs?: (content: string) => Record<string, string>;
+      }> = [
+        {
+          // Matches: "created transmittal TX-007", "logged transmittal for X", etc.
+          pattern: /(?:created|logged)\s+transmittal(?:\s+([^,.\n]{2,60}))?/i,
+          toolName: 'create_transmittal',
+          titleKey: 'title',
+          confirmAction: 'CREATE_TRANSMITTAL',
+          extraArgs: (c) => {
+            const refNoMatch = c.match(/\b(TX-\d+|T-\d+)\b/i);
+            return refNoMatch ? { refNo: refNoMatch[1].trim() } : {} as Record<string, string>;
+          },
+        },
+        {
+          pattern: /(?:created|added|logged)\s+task(?:\s+([^,.\n]{2,80}))?/i,
+          toolName: 'create_task',
+          titleKey: 'title',
+          confirmAction: 'CREATE_TASK',
+        },
+        {
+          pattern: /(?:created|scheduled|added)\s+event(?:\s+([^,.\n]{2,80}))?/i,
+          toolName: 'create_event',
+          titleKey: 'title',
+          confirmAction: 'CREATE_EVENT',
+        },
+        {
+          pattern: /(?:created|logged|raised)\s+rfi(?:\s+([^,.\n]{2,80}))?/i,
+          toolName: 'create_rfi',
+          titleKey: 'subject',
+          confirmAction: 'CREATE_RFI',
+        },
+        {
+          pattern: /(?:created|logged)\s+risk(?:\s+([^,.\n]{2,80}))?/i,
+          toolName: 'create_risk',
+          titleKey: 'title',
+          confirmAction: 'CREATE_RISK',
+        },
+        {
+          pattern: /(?:created|logged)\s+submittal(?:\s+([^,.\n]{2,80}))?/i,
+          toolName: 'create_submittal',
+          titleKey: 'title',
+          confirmAction: 'CREATE_SUBMITTAL',
+        },
+        {
+          pattern: /(?:created|logged)\s+change\s+order(?:\s+([^,.\n]{2,80}))?/i,
+          toolName: 'create_change_order',
+          titleKey: 'title',
+          confirmAction: 'CREATE_CHANGE_ORDER',
+        },
+        {
+          pattern: /(?:created|saved|added)\s+note(?:\s+([^,.\n]{2,80}))?/i,
+          toolName: 'create_note',
+          titleKey: 'title',
+          confirmAction: 'CREATE_NOTE',
+        },
+      ];
+
+      for (const { pattern, toolName, titleKey, confirmAction, extraArgs } of creationRecoveryPatterns) {
+        const match = fullContent.match(pattern);
+        if (match) {
+          // Prefer title from user message; fall back to what AI mentioned
+          const aiFallback = match[1] ? match[1].trim() : toolName.replace('create_', '');
+          const title = extractTitleFromUserMsg(message, aiFallback);
+          const args: Record<string, string> = {
+            [titleKey]: title,
+            ...(extraArgs ? extraArgs(fullContent) : {}),
+          };
+          if (context.projectId) args.projectId = context.projectId;
+          console.log(`[AgentController] Hallucination recovery: forcing ${toolName}`, args);
+          try {
+            const toolCallObj = { id: `recovery-${Date.now()}`, name: toolName, args };
+            const toolResult = await toolExecutor.execute(toolCallObj, {
+              rawUserMessage: message,
+              sessionId: convId,
+              projectId: context.projectId,
+            });
+            executedToolCalls.push({ name: toolName, args });
+            const confirmText = this.buildNaturalConfirmation(confirmAction, args, toolResult.content || '');
+            yield `\n\n${confirmText}`;
+            fullContent = confirmText;
+          } catch (recoveryErr) {
+            console.error(`[AgentController] ${toolName} recovery failed:`, recoveryErr);
+          }
+          break; // one recovery per response
+        }
+      }
+    }
+
+    // Strip tool call block from original model output and prepare final content
+    let strippedContent: string = '';
+
+    if (limitedToolCalls.length > 0) {
+      console.log(`[AgentController] Executing ${limitedToolCalls.length} tool call(s)`);
+      const confirmParts: string[] = [];
+      for (const toolCall of limitedToolCalls) {
+        if (!toolCall.name) {
+          console.warn('[AgentController] Tool call missing name, skipping:', toolCall);
+          continue;
+        }
+        const toolNameLower = toolCall.name.toLowerCase();
+
+        // DELETE safety gate: always PROPOSE, never auto-execute destructive operations.
+        // Store as pending proposal so the user can confirm with "yes".
+        // Trust level 'autonomous' bypasses this gate.
+        const { aiTrustLevel } = useAiSettingsStore.getState();
+        const isDestructiveOp = toolNameLower.startsWith('delete_') || toolNameLower === 'folder_delete';
+        if (isDestructiveOp && aiTrustLevel !== 'autonomous') {
+          const actionKey = toolCall.name.toUpperCase().replace(/-/g, '_');
+          const description = this.buildProposalDescription(actionKey, toolCall.args);
+          this.pendingProposal.set(convId, {
+            action: actionKey,
+            parameters: toolCall.args,
+            proposedAt: Date.now(),
+            description,
+          });
+          confirmParts.push(
+            `Just to confirm — should I ${description.toLowerCase()}? Say yes to proceed.`
+          );
+          console.log(
+            `[AgentController] DELETE action "${actionKey}" intercepted — proposing instead of executing.`
+          );
+          continue;
+        }
+
+        // SANDBOX mode: block ALL write operations (create/update/delete/send)
+        if (aiTrustLevel === 'sandbox') {
+          const isWriteOp =
+            toolNameLower.startsWith('create_') ||
+            toolNameLower.startsWith('update_') ||
+            toolNameLower.startsWith('delete_') ||
+            toolNameLower.startsWith('rename_') ||
+            toolNameLower.startsWith('link_') ||
+            toolNameLower.startsWith('unlink_') ||
+            toolNameLower.startsWith('send_') ||   // e.g. send_telegram_message
+            toolNameLower === 'folder_write_file' ||
+            toolNameLower === 'folder_create_directory' ||
+            toolNameLower === 'folder_delete';
+          if (isWriteOp) {
+            confirmParts.push(
+              `🔒 Sandbox mode: "${toolCall.name}" is a write operation and is blocked. Switch to Supervised or Autonomous mode in Settings to allow AI modifications.`
+            );
+            console.log(`[AgentController] SANDBOX: Blocked write operation "${toolCall.name}"`);
+            continue;
+          }
+        }
+
+        const toolCallObj = {
+          id: `chat-tool-${Date.now()}`,
+          name: toolCall.name,
+          args: toolCall.args,
+        };
+        try {
+          const toolResult = await toolExecutor.execute(toolCallObj, {
+            rawUserMessage: message,
+            sessionId: convId,
+          });
+          executedToolCalls.push({ name: toolCall.name, args: toolCall.args });
+          // Log the operation for undo tracking (Phase 1)
+          this.logToolOperation(
+            convId,
+            toolCall.name,
+            toolCall.args,
+            toolResult.content,
+            toolResult.previousState
+          );
+          confirmParts.push(
+            this.buildNaturalConfirmation(
+              toolCall.name.toUpperCase().replace(/-/g, '_'),
+              toolCall.args,
+              toolResult.content || ''
+            )
+          );
+        } catch (toolError) {
+          console.error(`[AgentController] Tool ${toolCall.name} failed:`, toolError);
+          confirmParts.push(
+            `(Couldn't complete ${toolCall.name} — ${toolError instanceof Error ? toolError.message : String(toolError)})`
+          );
+        }
+      }
+      // For single tool: show full confirmation. For multiple: brief list.
+      const confirmText =
+        limitedToolCalls.length === 1 ? `\n\n${confirmParts[0]}` : `\n\n${confirmParts.join('\n')}`;
+      yield confirmText;
+      // Never show preamble text before tool results — the confirmation is the complete response
+      fullContent = confirmText.trim();
+
+      // ── PHASE 3: ITERATIVE TOOL LOOP ──────────────────────────────
+      // If the model called tools that return IDs or lists, give it a chance
+      // to follow up (e.g., "list tasks → update one of them").
+      // Only runs for local mode (4B models need the loop) and only up to 3 iterations.
+      const MAX_TOOL_ITERATIONS = 3;
+      let iteration = 0;
+      const toolResultsForLoop = confirmParts; // Results from the initial execution
+
+      while (iteration < MAX_TOOL_ITERATIONS && executedToolCalls.length > 0) {
+        // Check if the tool results suggest a follow-up is needed
+        // (e.g., listing items that the user then wants to modify)
+        const hasListResult = executedToolCalls.some(
+          (tc) => tc.name.startsWith('list_') || tc.name.startsWith('get_project')
+        );
+        const hasCreateResult = executedToolCalls.some(
+          (tc) => tc.name.startsWith('create_') || tc.name.startsWith('update_')
+        );
+
+        // Only iterate if we did a read (list/get) — the user might want to act on the results
+        // Don't iterate after create/update — those are terminal actions
+        if (!hasListResult || hasCreateResult) break;
+
+        iteration++;
+        console.log(`[AgentController] Tool iteration ${iteration}: checking for follow-up`);
+
+        // Build a follow-up prompt asking the model what to do with the results
+        const followUpPrompt = `Based on the results above, do you need to take any further action? If so, use the appropriate tool. If not, just respond with a brief summary.
+
+Tool results so far:
+${toolResultsForLoop.join('\n')}
+
+User's original request: "${message}"`;
+
+        try {
+          const followUpSystemPrompt = `You are a project management assistant. You just executed some tools and got results. Based on these results and the user's original request, take the next action if needed using the available tools. If no further action is needed, respond with a brief summary of what was accomplished.`;
+
+          const followUpResult = await ollamaService.executeChatRequest(
+            followUpPrompt,
+            followUpSystemPrompt
+          );
+          const followUpContent = followUpResult.content.trim();
+
+          if (!followUpContent || followUpContent.length < 10) break;
+
+          // Parse any tool calls from the follow-up response
+          const followUpToolCalls = this.parseToolCalls(followUpContent) as Array<{
+            id: string;
+            name: string | undefined;
+            args: Record<string, any>;
+          }>;
+
+          if (followUpToolCalls.length === 0) {
+            // No more tools — the model summarized the results
+            const summary = this.extractPrefixBeforeFirstAction(followUpContent);
+            if (summary && summary.length > 5) {
+              yield `\n\n${summary}`;
+              fullContent += '\n\n' + summary;
+            }
+            break;
+          }
+
+          // Execute the follow-up tool calls
+          const followUpConfirmParts: string[] = [];
+          for (const toolCall of followUpToolCalls) {
+            if (!toolCall.name) continue;
+            const toolNameLower = toolCall.name.toLowerCase();
+
+            // DELETE safety gate
+            if (toolNameLower.startsWith('delete_')) {
+              const actionKey = toolCall.name.toUpperCase().replace(/-/g, '_');
+              const description = this.buildProposalDescription(actionKey, toolCall.args);
+              this.pendingProposal.set(convId, {
+                action: actionKey,
+                parameters: toolCall.args,
+                proposedAt: Date.now(),
+                description,
+              });
+              followUpConfirmParts.push(
+                `Just to confirm — should I ${description.toLowerCase()}? Say yes to proceed.`
+              );
+              continue;
+            }
+
+            const toolCallObj = {
+              id: `loop-${Date.now()}-${iteration}`,
+              name: toolCall.name,
+              args: toolCall.args,
+            };
+            try {
+              const toolResult = await toolExecutor.execute(toolCallObj, {
+                rawUserMessage: message,
+                sessionId: convId,
+                projectId: context.projectId,
+              });
+              executedToolCalls.push({ name: toolCall.name, args: toolCall.args });
+              this.logToolOperation(
+                convId,
+                toolCall.name,
+                toolCall.args,
+                toolResult.content,
+                toolResult.previousState
+              );
+              followUpConfirmParts.push(
+                this.buildNaturalConfirmation(
+                  toolCall.name.toUpperCase().replace(/-/g, '_'),
+                  toolCall.args,
+                  toolResult.content || ''
+                )
+              );
+            } catch (toolError) {
+              console.error(`[AgentController] Follow-up tool ${toolCall.name} failed:`, toolError);
+              followUpConfirmParts.push(
+                `(Couldn't complete ${toolCall.name} — ${toolError instanceof Error ? toolError.message : String(toolError)})`
+              );
+            }
+          }
+
+          if (followUpConfirmParts.length > 0) {
+            const followUpText = `\n${followUpConfirmParts.join('\n')}`;
+            yield followUpText;
+            fullContent += followUpText;
+            toolResultsForLoop.push(...followUpConfirmParts);
+          }
+        } catch (loopError) {
+          console.warn('[AgentController] Tool iteration failed:', loopError);
+          break; // Don't block on loop errors
+        }
+      }
+      // ── END TOOL LOOP ───────────────────────────────────────────────
+    } else {
+      // No tool call — extract prefix before any action block (should be none)
+      strippedContent = this.extractPrefixBeforeFirstAction(fullContent);
+      fullContent = strippedContent;
+    }
+
+    // HEAVY DOC FALLBACK: Extract content from <RESULT> tags.
+    // Both cloud and local models now use <RESULT>...</RESULT> to avoid the
+    // fragile show_result action block that local 4B models often fail to produce.
+    const showResultCalled = executedToolCalls.some((tc) => tc.name === 'show_result');
+    if (!showResultCalled && hasInlineDocContext) {
+      const tagMatch = fullContent.match(/<RESULT>([\s\S]*?)<\/RESULT>/);
+      const resultContent = tagMatch
+        ? tagMatch[1].trim()
+        : strippedContent.replace(/^Done[\s:]*[-]?\s*/i, '').trim();
+      if (resultContent.length > 20) {
+        // Extract document names from [DOCUMENT: ...] markers for metadata
+        const docNames = [...message.matchAll(/\[DOCUMENT:\s*([^\]]+)\]/g)].map((m) => m[1].trim());
+        const resultTitle =
+          docNames.length > 0 ? `Analysis: ${docNames.join(' + ')}` : 'Analysis Result';
+        useNotebookResultStore.getState().setResult(
+          resultTitle,
+          resultContent,
+          docNames.length > 0
+            ? {
+                totalDocs: docNames.length,
+                succeeded: docNames.length,
+                failed: 0,
+                docTitles: docNames,
+              }
+            : undefined,
+          undefined,
+          useCloud ? 'cloud' : 'local'
+        );
+        yield '\n✓ Analysis complete — results shown in results panel.';
+        fullContent = '✓ Analysis complete — results shown in results panel.';
+      }
+    }
+
+    const response: AgentResponse = {
+      content: fullContent,
+      agentName: 'AI Assistant',
+      toolCalls: executedToolCalls.map((tc) => ({
+        id: `tc-${Date.now()}`,
+        name: tc.name,
+        args: tc.args,
+      })),
+      metadata: { model: chatModel, tier: isHeavyTier ? 'heavy' : 'foreground' },
+    };
+    await this.updateContext(context, message, response);
+    return response;
+  }
+
+  /**
+   * Helper to execute action (refactored from processRequest)
+   */
+  private async executeAction(
+    action: string,
+    parameters: any,
+    context: AgentContext,
+    userInput: string,
+    signal?: AbortSignal,
+    sessionId?: string
+  ): Promise<AgentResponse> {
+    // Handle LIST actions - use list tool directly
+    if (action.startsWith('LIST_')) {
+      const listToolMap: Record<string, string> = {
+        LIST_PROJECTS: 'list_projects',
+        LIST_TASKS: 'list_tasks',
+        LIST_EVENTS: 'list_events',
+        LIST_NOTES: 'list_notes',
+      };
+      const toolName = listToolMap[action] || 'list_tasks';
+      const toolCall = { id: `list-${Date.now()}`, name: toolName, args: parameters || {} };
+
+      try {
+        const toolResult = await toolExecutor.execute(toolCall, {
+          sessionId: sessionId || 'system',
+          projectId: context.projectId,
+        });
+        this.logToolOperation(
+          sessionId || 'system',
+          toolName,
+          parameters || {},
+          toolResult.content,
+          toolResult.previousState
+        );
+        const response: AgentResponse = {
+          content: toolResult.content,
+          agentName: 'System',
+          toolCalls: [toolCall],
+          metadata: { unifiedClassification: true, toolExecuted: true },
+        };
+        await this.updateContext(context, userInput, response);
+        return response;
+      } catch (toolError) {
+        const response: AgentResponse = {
+          content: `Error fetching data: ${toolError instanceof Error ? toolError.message : String(toolError)}`,
+          agentName: 'System',
+          toolCalls: [toolCall],
+          metadata: { unifiedClassification: true, toolExecuted: false, error: true },
+        };
+        return response;
+      }
+    }
+
+    // Resolve tool name from ROUTE_REGISTRY — single source of truth.
+    // Use a shallow copy so corrections never mutate the singleton.
+    let routeConfig = ROUTE_REGISTRY[action] ? { ...ROUTE_REGISTRY[action] } : undefined;
+    const toolName = routeConfig?.tool;
+
+    // Correct misclassification: if user clearly said "note" but model chose "project", fix it
+    if (toolName === 'create_project') {
+      const userInputLower = userInput.toLowerCase();
+      const clearlyWantsNote =
+        /\b(note|notes|documentation|doc|meeting.?notes?)\b/i.test(userInputLower) &&
+        !/\b(project|projects?)\b/i.test(userInputLower.replace(/default project/gi, ''));
+      if (clearlyWantsNote) {
+        console.log(
+          `[AgentController] Correcting misclassification: CREATE_PROJECT -> CREATE_NOTE`
+        );
+        parameters.title = parameters.name || parameters.title || 'Untitled Note';
+        delete parameters.name;
+        parameters.content = parameters.description || '';
+        delete parameters.description;
+        action = 'CREATE_NOTE';
+        // Re-resolve tool name for corrected action (copy, not mutate)
+        routeConfig = ROUTE_REGISTRY[action] ? { ...ROUTE_REGISTRY[action] } : undefined;
+      }
+    }
+
+    if (!routeConfig?.tool) {
+      // Unknown action — fall back to intelligent chat using the rich assistant prompt
+      const routingCtx = await this.getRoutingContext(context.projectId);
+      const { aiProvider } = useAiSettingsStore.getState();
+      const policy = getModePolicy(aiProvider, false);
+      const systemPrompt = await this.buildAssistantPrompt(routingCtx, policy);
+      const response = await ollamaService.executeChatRequest(userInput, systemPrompt, signal);
+      await this.updateContext(context, userInput, response);
+      return response;
+    }
+
+    // Post-process parameters for common extraction failures
+    // The 1.5B router sometimes sets title/name to the full user message instead of extracting just the name
+    if (action === 'CREATE_PROJECT' && parameters?.name) {
+      const name = parameters.name;
+      if (name.length > 40 || /\b(create|make|start)\s+(a\s+)?(new\s+)?project\b/i.test(name)) {
+        const namePatterns = [
+          /(?:called|named|titled|name[: ]+)\s*['""]?(.+?)['""]?\s*$/i,
+          /project\s+['""]?(.{2,30}?)['""]?\s*$/i,
+        ];
+        for (const pattern of namePatterns) {
+          const match = name.match(pattern) || this.extractCleanMessage(userInput).match(pattern);
+          if (match && match[1]) {
+            console.log(
+              `[AgentController] Extracted project name: "${match[1].trim()}" from "${name}"`
+            );
+            parameters.name = match[1].trim();
+            break;
+          }
+        }
+      }
+    }
+    if (action === 'CREATE_TASK' && parameters?.title) {
+      const title = parameters.title;
+      // If the title looks like it contains the full user message, try to extract the actual name
+      if (title.length > 40 || /\b(create|make|add)\s+(a\s+)?task\b/i.test(title)) {
+        const namePatterns = [
+          /(?:called|named|titled|name[: ]+)\s*['""]?(.+?)['""]?\s*$/i,
+          /task\s+(?:for\s+.+?\s+)?(?:called|named|titled)\s+['""]?(.+?)['""]?\s*$/i,
+          /(?:the\s+task\s+(?:name|title)\s+(?:is|should\s+be))\s+['""]?(.+?)['""]?\s*$/i,
+        ];
+        for (const pattern of namePatterns) {
+          const match = title.match(pattern);
+          if (match && match[1]) {
+            console.log(
+              `[AgentController] Extracted task title: "${match[1].trim()}" from "${title}"`
+            );
+            parameters.title = match[1].trim();
+            break;
+          }
+        }
+        // Also try extracting from the original user input if parameters.title is still the full message
+        if (parameters.title === title) {
+          const cleanMsg = this.extractCleanMessage(userInput);
+          for (const pattern of namePatterns) {
+            const match = cleanMsg.match(pattern);
+            if (match && match[1]) {
+              console.log(
+                `[AgentController] Extracted task title from user input: "${match[1].trim()}"`
+              );
+              parameters.title = match[1].trim();
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if (action === 'CREATE_NOTE' && parameters?.title) {
+      const title = parameters.title;
+      // If the title looks like it contains the full user message, try to extract the actual name
+      if (title.length > 40 || /\b(create|make|add)\s+(a\s+)?(new\s+)?note\b/i.test(title)) {
+        const namePatterns = [
+          /(?:called|named|titled|name[: ]+)\s*['"]?(.+?)['"]?\s*$/i,
+          /note\s+(?:for\s+.+?\s+)?(?:called|named|titled)\s+['"]?(.+?)['"]?\s*$/i,
+        ];
+        for (const pattern of namePatterns) {
+          const match = title.match(pattern);
+          if (match && match[1]) {
+            console.log(
+              `[AgentController] Extracted note title: "${match[1].trim()}" from "${title}"`
+            );
+            parameters.title = match[1].trim();
+            break;
+          }
+        }
+      }
+    }
+
+    // Create and execute tool call (toolName is guaranteed non-null by the guard above)
+    const toolCall = {
+      id: `llm-${Date.now()}`,
+      name: toolName as string,
+      args: parameters || {},
+    };
+
+    try {
+      const toolResult = await toolExecutor.execute(toolCall, { sessionId: sessionId || 'system', projectId: context.projectId });
+      this.logToolOperation(
+        sessionId || 'system',
+        toolName || 'unknown',
+        parameters || {},
+        toolResult.content,
+        toolResult.previousState
+      );
+      // Build a natural confirmation message from the tool result
+      const resultText = toolResult.content || '';
+      const content = this.buildNaturalConfirmation(action, parameters, resultText);
+      const response: AgentResponse = {
+        content,
+        agentName: 'AI Assistant',
+        toolCalls: [toolCall],
+        metadata: { unifiedClassification: true, toolExecuted: true },
+      };
+      await this.updateContext(context, userInput, response);
+      return response;
+    } catch (toolError) {
+      console.error('[AgentController] Tool execution failed:', toolError);
+      const errDetail = toolError instanceof Error ? toolError.message : String(toolError);
+      const response: AgentResponse = {
+        content: `I couldn't complete that — ${errDetail}. Let me know if you'd like to try again.`,
+        agentName: 'AI Assistant',
+        toolCalls: [toolCall],
+        metadata: { unifiedClassification: true, toolExecuted: false, error: true },
+      };
+      await this.updateContext(context, userInput, response);
+      return response;
+    }
+  }
+
+  /**
+   * Build a natural, human-sounding confirmation for a completed tool action.
+   * Avoids robotic "I've create_project successfully." style messages.
+   */
+  private buildNaturalConfirmation(
+    action: string,
+    parameters: any,
+    toolResultText: string
+  ): string {
+    const name = parameters?.name || parameters?.title || '';
+    switch (action) {
+      case 'CREATE_PROJECT': {
+        const withNotebook = parameters?.createNotebook ? ' with linked notebook' : '';
+        return `Done — "${name || 'project'}" is live${withNotebook}. ${toolResultText}`.trim();
+      }
+      case 'CREATE_TASK': {
+        const details: string[] = [];
+        if (parameters?.priority) details.push(`${parameters.priority} priority`);
+        if (parameters?.dueDate) details.push(`due ${parameters.dueDate}`);
+        if (parameters?.tags?.length) details.push(parameters.tags.join(', '));
+        const detailStr = details.length ? ` (${details.join(' · ')})` : '';
+        return `Task "${name || 'task'}" created${detailStr}. ${toolResultText}`.trim();
+      }
+      case 'CREATE_EVENT': {
+        const when: string[] = [];
+        if (parameters?.startDate) when.push(parameters.startDate);
+        if (parameters?.startTime) when.push(`at ${parameters.startTime}`);
+        const whenStr = when.length ? ` for ${when.join(' ')}` : '';
+        return `Event "${name}"${whenStr} scheduled. ${toolResultText}`.trim();
+      }
+      case 'CREATE_NOTE':
+        return `Note "${name}" saved. ${toolResultText}`.trim();
+      case 'LINK_NOTEBOOK':
+      case 'CREATE_NOTEBOOK':
+        return `Notebook created and linked. ${toolResultText}`.trim();
+      case 'SCAFFOLD_PROJECT':
+        return `Project scaffolded from documents. ${toolResultText}`.trim();
+      case 'CREATE_PROJECT_FROM_DOCUMENTS':
+        return `Project created and scaffolded from documents. ${toolResultText}`.trim();
+      case 'AUTONOMOUS_ADD_GOAL':
+        return `Goal added to the autonomous agent. ${toolResultText}`.trim();
+      case 'AUTONOMOUS_LIST_GOALS':
+        return toolResultText;
+      case 'AUTONOMOUS_ENABLE':
+        return `Autonomous agent enabled. The agent will observe your projects and take proactive actions. ${toolResultText}`.trim();
+      case 'UPDATE_PROJECT': {
+        const changes: string[] = [];
+        if (parameters?.status) changes.push(`status → ${parameters.status}`);
+        if (parameters?.name) changes.push(`name → "${parameters.name}"`);
+        if (parameters?.description) changes.push('description updated');
+        const changeStr = changes.length ? ` (${changes.join(', ')})` : '';
+        return `Project updated${changeStr}. ${toolResultText}`.trim();
+      }
+      case 'UPDATE_TASK': {
+        const changes: string[] = [];
+        if (parameters?.status) changes.push(`status → ${parameters.status}`);
+        if (parameters?.priority) changes.push(`priority → ${parameters.priority}`);
+        if (parameters?.dueDate) changes.push(`due → ${parameters.dueDate}`);
+        if (parameters?.title) changes.push(`title → "${parameters.title}"`);
+        if (parameters?.assignee) changes.push(`assignee → ${parameters.assignee}`);
+        const taskName = name || 'task';
+        const changeStr = changes.length ? ` (${changes.join(', ')})` : '';
+        return `"${taskName}" updated${changeStr}. ${toolResultText}`.trim();
+      }
+      case 'DELETE_PROJECT':
+      case 'DELETE_TASK':
+      case 'DELETE_EVENT':
+      case 'DELETE_NOTE':
+        return `Deleted${name ? ` "${name}"` : ''}. ${toolResultText}`.trim();
+
+      // Search-specific handling for better user experience
+      case 'GLOBAL_SEARCH': {
+        const query = parameters?.query || '';
+        const lowerResult = toolResultText.toLowerCase();
+        const noResultIndicators = ['no results found', 'no matching', 'no items found'];
+        if (noResultIndicators.some((ind) => lowerResult.includes(ind))) {
+          return `I couldn't find any results for "${query}" in your projects, tasks, events, or notes. This could be because:\n\n- The term is misspelled or uses different wording\n- The data you're looking for doesn't exist yet\n- You need to create the item first\n\nTry searching with different keywords, or check if the item exists in your notebook.`;
+        }
+        return toolResultText;
+      }
+      case 'SEARCH_KNOWLEDGE':
+      case 'SEARCH_KNOWLEDGE_BASE': {
+        const query = parameters?.query || '';
+        const lowerResult = toolResultText.toLowerCase();
+        const noResultIndicators = [
+          'no matching documents found',
+          'no results found',
+          'no knowledge base',
+          'no documents',
+        ];
+        if (noResultIndicators.some((ind) => lowerResult.includes(ind))) {
+          return `I couldn't find any documents matching "${query}" in the selected notebooks. Suggestions:\n\n- Try different keywords or synonyms\n- Ensure the notebooks contain relevant content (you may need to upload documents first)\n- Check if you're searching in the right notebook\n- Consider using 'global search' to search across all notebooks and your projects/tasks`;
+        }
+        return toolResultText;
+      }
+      case 'SEARCH_NOTES': {
+        const query = parameters?.query || '';
+        const lowerResult = toolResultText.toLowerCase();
+        if (lowerResult.includes('no notes found')) {
+          return `I couldn't find any notes matching "${query}". Try different keywords or check if notes exist.`;
+        }
+        return toolResultText;
+      }
+      case 'WEB_SEARCH': {
+        const lowerResult = toolResultText.toLowerCase();
+        if (
+          lowerResult.includes('no search results found') ||
+          lowerResult.includes('error: web search failed')
+        ) {
+          return `I couldn't retrieve web search results for "${parameters?.query || ''}". This could be due to network issues or no matches. Try rephrasing your query.`;
+        }
+        return toolResultText;
+      }
+
+      default:
+        // For LIST, UPDATE, etc. — just return the tool result directly (it IS the content)
+        return toolResultText || `Done.`;
+    }
+  }
+
+  /**
+   * Process a request through the routing pipeline
+   */
+  async processRequest(
+    userInput: string,
+    conversationId: string,
+    projectId?: string,
+    _knowledgeBaseId?: string,
+    signal?: AbortSignal
+  ): Promise<AgentResponse> {
+    // 1. Get persistent context
+    const context = await this.getContext(conversationId, projectId);
+    const cleanInput = userInput.replace(/^\[.*?\]\s*/, '');
+    const sessionId = conversationId; // For operation logging
+
+    // =========================================================================
+    // FAST-PATH: Identity, greetings - bypass AI entirely (instant)
+    // =========================================================================
+    const fastPathResponse = checkFastPath(cleanInput);
+    if (fastPathResponse) {
+      console.log('[AgentController] Fast-path match');
+      const response: AgentResponse = {
+        content: fastPathResponse,
+        agentName: 'System',
+        metadata: { fastPath: true },
+      };
+      await this.updateContext(context, userInput, response);
+      return response;
+    }
+
+    // =========================================================================
+    // NAVIGATION INTENT: "go to tasks", "show calendar", etc.
+    // =========================================================================
+    const navigationIntent = checkNavigationIntent(cleanInput);
+    if (navigationIntent) {
+      console.log('[AgentController] Navigation intent:', navigationIntent.path);
+      // Dispatch a navigation event — App.tsx listens for this
+      window.dispatchEvent(
+        new CustomEvent(NAVIGATE_EVENT, { detail: { path: navigationIntent.path } })
+      );
+      const response: AgentResponse = {
+        content: navigationIntent.response,
+        agentName: 'System',
+        metadata: { navigation: true, path: navigationIntent.path },
+      };
+      await this.updateContext(context, userInput, response);
+      return response;
+    }
+
+    // =========================================================================
+    // PROACTIVE: Human-like project management suggestions
+    // =========================================================================
+    const proactiveMatch = checkProactivePatterns(userInput);
+    if (proactiveMatch) {
+      console.log('[AgentController] Proactive pattern match:', proactiveMatch.name);
+
+      const toolCall = {
+        id: `proactive-${Date.now()}`,
+        name: proactiveMatch.name,
+        args: proactiveMatch.args || {},
+      };
+
+      try {
+        const toolResult = await toolExecutor.execute(toolCall, {
+          sessionId: sessionId || 'system',
+          projectId: context.projectId,
+        });
+        this.logToolOperation(
+          sessionId || 'system',
+          proactiveMatch.name,
+          proactiveMatch.args || {},
+          toolResult.content,
+          toolResult.previousState
+        );
+        const response: AgentResponse = {
+          content: `${proactiveMatch.response}\n\n**Result:**\n${toolResult.content}`,
+          agentName: 'Assistant',
+          metadata: { proactive: true },
+        };
+        await this.updateContext(context, userInput, response);
+        return response;
+      } catch (toolError) {
+        console.error('[AgentController] Proactive execution failed:', toolError);
+      }
+    }
+
+    // =========================================================================
+    // DIRECT TOOL: Regex-based tool detection (instant)
+    // =========================================================================
+    const directToolMatch = checkDirectTool(cleanInput);
+    if (directToolMatch) {
+      console.log('[AgentController] Direct tool match:', directToolMatch.name);
+
+      const toolCall = {
+        id: `direct-${Date.now()}`,
+        name: directToolMatch.name,
+        args: directToolMatch.args,
+      };
+
+      try {
+        const toolResult = await toolExecutor.execute(toolCall, {
+          sessionId: sessionId || 'system',
+          projectId: context.projectId,
+        });
+        this.logToolOperation(
+          sessionId || 'system',
+          directToolMatch.name,
+          directToolMatch.args,
+          toolResult.content,
+          toolResult.previousState
+        );
+        const response: AgentResponse = {
+          content: `${directToolMatch.response}\n\n**Result:**\n${toolResult.content}`,
+          agentName: 'System',
+          toolCalls: [toolCall],
+          metadata: { directMatch: true, toolExecuted: true },
+        };
+        await this.updateContext(context, userInput, response);
+        return response;
+      } catch (toolError) {
+        console.error('[AgentController] Direct tool execution failed:', toolError);
+        const response: AgentResponse = {
+          content: `${directToolMatch.response}\n\n**Error:** ${toolError instanceof Error ? toolError.message : String(toolError)}`,
+          agentName: 'System',
+          toolCalls: [toolCall],
+          metadata: { directMatch: true, toolExecuted: false, error: true },
+        };
+        await this.updateContext(context, userInput, response);
+        return response;
+      }
+    }
+
+    // =========================================================================
+    // DIRECT CRUD: Regex-matched create commands with explicit names (no LLM)
+    // =========================================================================
+    const directCRUDMatch = checkDirectCRUD(cleanInput);
+    if (directCRUDMatch) {
+      console.log(
+        '[AgentController] Direct CRUD match:',
+        directCRUDMatch.action,
+        directCRUDMatch.parameters
+      );
+      const crudResponse = await this.executeAction(
+        directCRUDMatch.action,
+        directCRUDMatch.parameters,
+        context,
+        userInput,
+        signal,
+        sessionId
+      );
+      await this.updateContext(context, userInput, crudResponse);
+      return crudResponse;
+    }
+
+    // =========================================================================
+    // SPECIALIZED TASKS: Check before LLM classification
+    // =========================================================================
+    const specialized = checkSpecializedTask(cleanInput);
+    if (specialized) {
+      console.log('[AgentController] Specialized task detected:', specialized.tier);
+
+      const patternDecision: RouteDecision = {
+        tier: specialized.tier,
+        model: specialized.model,
+        role: specialized.role as any,
+        reason: specialized.reason,
+        estimatedSeconds: specialized.tier === 'ocr' ? 8 : specialized.tier === 'vision' ? 12 : 45,
+      };
+      return this.executeOllamaTask(userInput, context, patternDecision, signal);
+    }
+
+    // =========================================================================
+    // AI MODE ROUTING: CLOUD, HYBRID, or OLLAMA
+    // =========================================================================
+    const { aiProvider } = useAiSettingsStore.getState();
+    const cloudSvc = getCloudService();
+    const useCloud =
+      (aiProvider === 'openrouter' || aiProvider === 'hybrid') && cloudSvc.isConfigured();
+    const policy = getModePolicy(aiProvider, useCloud);
+
+    // If cloud should be used, try cloud first; fall back to Ollama only if cloud fails
+    if (useCloud) {
+      try {
+        const hasInlineDocCtxCheck =
+          cleanInput.includes('--- DOCUMENT:') ||
+          cleanInput.includes('[DOCUMENT:') ||
+          cleanInput.includes('[CATCH-UP CONTENT]') ||
+          cleanInput.includes('[ATTACHED FILE:');
+        let chatSystemPrompt = await this.buildAssistantPrompt(
+          await this.getRoutingContext(projectId),
+          policy
+        );
+
+        // Append RAG context for non-doc queries
+        if (!hasInlineDocCtxCheck && ragService.detectRAGQuery(cleanInput)) {
+          try {
+            const ragResult = await ragService.query({
+              query: cleanInput,
+              maxResults: policy.mode === 'local' ? 1 : 2,
+              maxChars: policy.ragBudgetChars,
+            });
+            if (ragResult.success && ragResult.context?.contextText) {
+              chatSystemPrompt += `\n\n## Relevant Documents\n${ragResult.context.contextText}`;
+            }
+          } catch (e) {
+            console.warn('[AgentController] RAG query failed:', e);
+          }
+        }
+
+        const historyLimit = hasInlineDocCtxCheck ? 2 : 4;
+        // Merge summary into system prompt — multiple system messages cause errors on Gemini/OpenRouter
+        const systemContentCloud = context.historySummary
+          ? `${chatSystemPrompt}\n\n[Earlier conversation summary: ${context.historySummary}]`
+          : chatSystemPrompt;
+        const chatMessages: Array<{ role: string; content: string }> = [
+          { role: 'system', content: systemContentCloud },
+        ];
+        context.history.slice(-historyLimit).forEach((h) => {
+          chatMessages.push({
+            role: h.role === 'assistant' ? 'assistant' : 'user',
+            content: h.content,
+          });
+        });
+        chatMessages.push({ role: 'user', content: cleanInput });
+
+        // Convert messages array to prompt string for cloud service
+        const systemPrompt =
+          chatMessages.find((m) => m.role === 'system')?.content ||
+          buildUnifiedPrompt('cloud')
+            .replace('{{CUSTOM_EXTENSIONS}}', '')
+            .replace('{{TODAY}}', '')
+            .replace('{{TIME}}', '')
+            .replace('{{LIVE_CONTEXT}}', '');
+        const userMessages = chatMessages
+          .filter((m) => m.role !== 'system')
+          .map((m) => `${m.role}: ${m.content}`)
+          .join('\n');
+        const response = await cloudSvc.chat(userMessages, systemPrompt);
+        const agentResponse: AgentResponse = {
+          content: response.response,
+          agentName: 'Cloud',
+          metadata: { provider: 'cloud' },
+        };
+        await this.updateContext(context, userInput, agentResponse);
+        return agentResponse;
+      } catch (cloudError: any) {
+        console.error('[AgentController] Cloud execution failed:', cloudError.message);
+        // Fall back to Ollama if cloud fails
+        console.log('[AgentController] Falling back to Ollama after cloud failure');
+      }
+    }
+
+    // =========================================================================
+    // OLLAMA FALLBACK PATH
+    // =========================================================================
+    const health = await ollamaService.checkHealth();
+
+    if (health.healthy) {
+      try {
+        const hasInlineDocCtxCheck =
+          cleanInput.includes('--- DOCUMENT:') ||
+          cleanInput.includes('[DOCUMENT:') ||
+          cleanInput.includes('[CATCH-UP CONTENT]') ||
+          cleanInput.includes('[ATTACHED FILE:');
+        const { foregroundModel: _nsFm } = useAiSettingsStore.getState();
+        const selectedChatModel = _nsFm || MODELS.foreground;
+        console.log(`[AgentController] Non-stream CHAT via Ollama -> ${selectedChatModel}`);
+        const routingCtxForChat = await this.getRoutingContext(projectId);
+        const ollamaPolicy = getModePolicy(aiProvider, false);
+        let chatSystemPrompt = await this.buildAssistantPrompt(routingCtxForChat, ollamaPolicy);
+
+        // Append RAG context for non-doc queries (doc queries carry their own context)
+        if (!hasInlineDocCtxCheck && ragService.detectRAGQuery(cleanInput)) {
+          try {
+            // Policy-driven RAG budget
+            const ragResult = await ragService.query({
+              query: cleanInput,
+              maxResults: ollamaPolicy.mode === 'local' ? 1 : 2,
+              maxChars: ollamaPolicy.ragBudgetChars,
+            });
+            if (ragResult.success && ragResult.context?.contextText) {
+              chatSystemPrompt += `\n\n## Relevant Documents\n${ragResult.context.contextText}`;
+            }
+          } catch (e) {
+            console.warn('[AgentController] RAG query failed:', e);
+          }
+        }
+
+        // Build full messages array with conversation history so the model
+        // can reference prior turns — executeChatRequest() loses this.
+        const historyLimit = hasInlineDocCtxCheck ? 2 : 4;
+        // Merge summary into system prompt (single system message required by Gemini/OpenRouter)
+        const systemContentOllama = context.historySummary
+          ? `${chatSystemPrompt}\n\n[Earlier conversation summary: ${context.historySummary}]`
+          : chatSystemPrompt;
+        const chatMessages: Array<{ role: string; content: string }> = [
+          { role: 'system', content: systemContentOllama },
+        ];
+        context.history.slice(-historyLimit).forEach((h) => {
+          chatMessages.push({
+            role: h.role === 'assistant' ? 'assistant' : 'user',
+            content: h.content,
+          });
+        });
+        chatMessages.push({ role: 'user', content: cleanInput });
+
+        const response = await ollamaService.executeChatMessages(
+          chatMessages,
+          selectedChatModel,
+          signal
+        );
+        await this.updateContext(context, userInput, response);
+        return response;
+      } catch (error: any) {
+        console.error('[AgentController] Ollama execution error:', error.message);
+        return {
+          content: `Ollama encountered an error: ${error.message}. Please check that Ollama is running.`,
+          agentName: 'System',
+          metadata: { error: true },
+        };
+      }
+    }
+
+    // Both Ollama and cloud unavailable
+    const cloudMissingMsg =
+      useCloud && !cloudSvc.isConfigured() ? ' Cloud API is also not configured.' : '';
+    return {
+      content: `Ollama is not reachable. Please start Ollama to use AI features.${cloudMissingMsg}`,
+      agentName: 'System',
+      metadata: { offline: true, error: true },
+    };
+  }
+
+  // ============================================================================
+  // EXECUTION METHODS
+  // ============================================================================
+
+  /**
+   * Execute task using Ollama (Tiered Architecture)
+   */
+  private async executeOllamaTask(
+    input: string,
+    context: AgentContext,
+    decision: { tier: string; model: string; role?: string },
+    signal?: AbortSignal
+  ): Promise<AgentResponse> {
+    // For tools, use minimal history and router prompt to save tokens
+    if (decision.tier === 'tool') {
+      const historyText = context.history
+        .slice(-2) // Only last 2 turns for tools
+        .map((h) => `${h.role}: ${h.content}`)
+        .join('\n');
+
+      const { date, time, tomorrow, dayOfWeek, nextDays } = getCurrentDateTime();
+      const systemPrompt = routerPrompt
+        .replace('{{TODAY}}', date)
+        .replace('{{TIME}}', time)
+        .replace('{{DAY_OF_WEEK}}', dayOfWeek)
+        .replace('{{TOMORROW}}', tomorrow)
+        .replace('{{NEXT_DAYS}}', nextDays)
+        .replace('{{CURRENT_PAGE}}', '')
+        .replace('{{LAST_ACTION}}', '')
+        .replace('{{PROJECT_ID}}', context.projectId || '');
+      const prompt = historyText ? `History:\n${historyText}\n\nUser: ${input}` : `User: ${input}`;
+
+      console.log(
+        `[AgentController] Executing tool request via ${decision.model} with optimized context`
+      );
+      return await ollamaService.executeToolRequest(prompt, systemPrompt, signal);
+    }
+
+    // Build history text for vision/OCR prompt (these use raw prompt format, not messages array)
+    const historyText = context.history
+      .slice(-6)
+      .map((h) => `${h.role}: ${h.content}`)
+      .join('\n');
+    const prompt = historyText
+      ? `Recent History:\n${historyText}\n\nUser: ${input}`
+      : `User: ${input}`;
+
+    if (decision.tier === 'vision' || decision.tier === 'ocr') {
+      // Vision/OCR: focused directive, not the full assistant personality
+      const visionSystemPrompt = `You are a vision and OCR assistant. Extract and describe what you see accurately and completely.`;
+      console.log(`[AgentController] Executing ${decision.tier} request via ${decision.model}`);
+      return await ollamaService.completion({
+        model: decision.model,
+        prompt,
+        systemPrompt: visionSystemPrompt,
+        num_predict: decision.tier === 'ocr' ? 2048 : 512,
+        signal,
+      });
+    } else {
+      // General chat tier: use full assistant directive for consistent personality
+      console.log(`[AgentController] Executing chat request via ${decision.model}`);
+      const { date, time } = getCurrentDateTime();
+      const assistantSystemPrompt = assistantPrompt
+        .replace('{{TODAY}}', date)
+        .replace('{{TIME}}', time)
+        .replace('{{CURRENT_PAGE}}', 'chat')
+        .replace('{{LIVE_CONTEXT}}', '');
+      const response = await ollamaService.executeChatRequest(
+        input,
+        assistantSystemPrompt,
+        signal,
+        decision.model
+      );
+      return response;
+    }
+  }
+
+  // ============================================================================
+  // CONTEXT MANAGEMENT
+  // ============================================================================
+
+  async getContext(conversationId: string, projectId?: string): Promise<AgentContext> {
+    const context: AgentContext = {
+      conversationId,
+      projectId,
+      history: [],
+    };
+
+    // Try to load existing context
+    try {
+      const saved = await tauriAdapter.invoke<any>('ai:getConversation', conversationId);
+      if (saved?.messages) {
+        context.history = saved.messages;
+      }
+      if (saved?.historySummary) {
+        context.historySummary = saved.historySummary;
+      }
+    } catch (e) {
+      // No saved context, start fresh — try localStorage fallback
+      const saved = localStorage.getItem(`conversation_${conversationId}`);
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          context.history = parsed.history || [];
+          if (parsed.historySummary) {
+            context.historySummary = parsed.historySummary;
+          }
+        } catch (e) {
+          // Invalid data
+        }
+      }
+    }
+
+    // Clean up messages that contain raw document context prompts
+    // CRITICAL: Strip document blobs to prevent 3000+ char dumps from accumulating
+    context.history = context.history
+      .map((msg) => {
+        // First extract the clean message (removes context wrappers)
+        let content = msg.role === 'user' ? this.extractCleanMessage(msg.content) : msg.content;
+
+        // Then strip document blobs (replaces [Doc:...] ... [END DOC] with placeholders)
+        if (content.includes('[') && content.length > 500) {
+          const { cleaned } = this.stripDocumentBlobs(content);
+          content = cleaned;
+        }
+
+        return { ...msg, content };
+      })
+      .filter((msg) => msg.content && msg.content.trim().length > 0);
+
+    return context;
+  }
+
+  private async updateContext(context: AgentContext, userInput: string, response: AgentResponse) {
+    // Add user message if not already in history
+    const cleanMessage = this.extractCleanMessage(userInput);
+    const lastUserMsg = [...context.history].reverse().find((h) => h.role === 'user');
+    // Strip document blobs BEFORE saving to history (critical for token budget)
+    const { cleaned: strippedUserMsg } = this.stripDocumentBlobs(cleanMessage);
+    if (!lastUserMsg || lastUserMsg.content !== strippedUserMsg) {
+      // Enforce max message size - truncate if over 2000 chars after stripping
+      const maxUserMsgSize = 2000;
+      const finalUserMsg =
+        strippedUserMsg.length > maxUserMsgSize
+          ? strippedUserMsg.slice(0, maxUserMsgSize) + '...[truncated]'
+          : strippedUserMsg;
+      context.history.push({ role: 'user', content: finalUserMsg });
+    }
+
+    // Strip think blocks and tool-call action blocks before saving to history.
+    // Think blocks inflate context on every subsequent turn and degrade model quality.
+    let historyContent = this.stripThinkBlocks(response.content);
+    historyContent = this.stripToolCallBlock(historyContent);
+    // Trim very long responses — the model doesn't need its own verbatim output.
+    // IMPORTANT: Never trim tool confirmations ("Done —", "created", "logged") — these
+    // prevent hallucination on the next turn by showing the model what was already done.
+    const { aiProvider: _trimProvider } = useAiSettingsStore.getState();
+    const trimCloudSvc = getCloudService();
+    const trimUseCloud =
+      (_trimProvider === 'openrouter' || _trimProvider === 'hybrid') && trimCloudSvc.isConfigured();
+    const trimPolicy = getModePolicy(_trimProvider, trimUseCloud);
+    const MAX_RESPONSE_CHARS = trimPolicy.mode === 'local' ? 1200 : 2000;
+    const isToolConfirmation =
+      /done\s*[—–-]/i.test(historyContent) ||
+      /(?:created|logged|updated|saved|added)\s+(?:transmittal|task|event|note|rfi|risk|submittal|change\s+order)/i.test(historyContent);
+    if (!isToolConfirmation && historyContent.length > MAX_RESPONSE_CHARS) {
+      historyContent = historyContent.slice(0, MAX_RESPONSE_CHARS) + '…';
+    } else if (isToolConfirmation && historyContent.length > MAX_RESPONSE_CHARS * 2) {
+      // Allow up to 2× limit for confirmations, but still cap extreme cases
+      historyContent = historyContent.slice(0, MAX_RESPONSE_CHARS * 2) + '…';
+    }
+
+    context.history.push({
+      role: 'assistant',
+      content: historyContent,
+      agentName: response.agentName,
+      sources: response.sources,
+      metadata: response.metadata,
+    });
+
+    // Conversation length management — use policy-driven maxHistoryTurns.
+    // Each turn = 1 user message + 1 assistant message = 2 history entries.
+    const { aiProvider, compressionThreshold, keepRecentMessages } = useAiSettingsStore.getState();
+    const histCloudSvc = getCloudService();
+    const histUseCloud =
+      (aiProvider === 'openrouter' || aiProvider === 'hybrid') && histCloudSvc.isConfigured();
+    const histPolicy = getModePolicy(aiProvider, histUseCloud);
+    // maxHistoryTurns drives everything: local=6 turns, hybrid=6, cloud=10
+    const maxTurns = histPolicy.maxHistoryTurns; // from models.ts
+    const MAX_HISTORY_MESSAGES = compressionThreshold ?? maxTurns * 2; // turns × 2 entries each
+    // Keep recent: for local use sliding window of all turns; cloud compresses to last 8 entries
+    const KEEP_RECENT_MESSAGES = keepRecentMessages ?? (histPolicy.mode === 'local' ? maxTurns * 2 : 8);
+    if (context.history.length > MAX_HISTORY_MESSAGES) {
+      await this.compressOldHistory(context, KEEP_RECENT_MESSAGES);
+    }
+
+    await this.saveContext(context);
+  }
+
+  /**
+   * Compress older history into a rolling summary.
+   * Keeps the last N messages intact so recent context is verbatim.
+   * The summary is prepended as a system note in subsequent message builds.
+   *
+   * Uses the FOREGROUND model (qwen3:4b) — it runs post-response while the user reads
+   * the reply, so speed matters. 4b produces adequate fact-dense summaries for this use.
+   * The heavy model is reserved for synthesis tasks that the user explicitly initiates.
+   *
+   * LOCAL MODE: Uses sliding window only - no generative summary (4B q4 cannot do reliable synthesis)
+   */
+  private async compressOldHistory(context: AgentContext, keepRecent = 4): Promise<void> {
+    // Guard against concurrent compression on the same conversation (e.g., rapid double-send)
+    const convId = context.conversationId;
+    if (this._compressionInProgress.has(convId)) {
+      console.log('[AgentController] Compression already in progress, skipping concurrent call');
+      return;
+    }
+    this._compressionInProgress.add(convId);
+    try {
+      await this._doCompressOldHistory(context, keepRecent);
+    } finally {
+      this._compressionInProgress.delete(convId);
+    }
+  }
+
+  private async _doCompressOldHistory(context: AgentContext, keepRecent = 4): Promise<void> {
+    const KEEP_RECENT = Math.max(2, keepRecent);
+    const toSummarize = context.history.slice(0, -KEEP_RECENT);
+    if (toSummarize.length < 2) return; // Nothing worth summarizing
+
+    // Check policy - local mode uses sliding window only, no generative summary
+    const { aiProvider: _comprProvider } = useAiSettingsStore.getState();
+    const comprCloudSvc = getCloudService();
+    const comprUseCloud =
+      (_comprProvider === 'openrouter' || _comprProvider === 'hybrid') &&
+      comprCloudSvc.isConfigured();
+    const comprPolicy = getModePolicy(_comprProvider, comprUseCloud);
+
+    if (comprPolicy.mode === 'local') {
+      // LOCAL MODE CONTRACT: Sliding window only, no generative summary
+      // 4B q4 model cannot reliably synthesize conversation history
+      console.log(
+        `[AgentController] LOCAL MODE: Using sliding window (${KEEP_RECENT} msgs), no generative summary`
+      );
+      context.history = context.history.slice(-KEEP_RECENT);
+      context.historySummary = undefined; // Clear any existing summary
+      return;
+    }
+
+    const historyText = toSummarize
+      .map((h) => `${h.role === 'assistant' ? 'Assistant' : 'User'}: ${h.content}`)
+      .join('\n');
+
+    const existingSummary = context.historySummary
+      ? `Previous summary: ${context.historySummary}\n\n`
+      : '';
+
+    // Use foreground model (qwen3:4b) for history compression — it runs post-response
+    // while the user reads the reply. Foreground is fast enough for summaries and is
+    // always resident. Using heavy model here would evict it unnecessarily.
+    const { foregroundModel: _comprFm } = useAiSettingsStore.getState();
+    const compressionModel = _comprFm || MODELS.foreground;
+
+    // Policy already checked above for local mode - this is cloud-only path
+    const summaryWordLimit = Math.floor(comprPolicy.summaryBudgetChars / 4); // ~4 chars per word
+
+    try {
+      let summaryText = '';
+
+      // Use cloud service if configured for cloud mode, otherwise use Ollama
+      if (comprUseCloud && comprCloudSvc.isConfigured()) {
+        const prompt = `${existingSummary}Conversation to summarize:\n${historyText}`;
+        const systemPrompt = `Write a structured memory summary of this conversation in under ${summaryWordLimit} words. Format:\n- Working on: [project/task context]\n- Key facts: [names, IDs, dates mentioned]\n- Decisions made: [what was created, updated, or decided]\n- Open items: [anything unresolved or pending]\nBe factual and dense — omit filler words. This will be injected as context for the next request.`;
+        const cloudResult = await comprCloudSvc.chat(prompt, systemPrompt);
+        summaryText = cloudResult.response.trim();
+      } else {
+        // Fall back to Ollama for local/hybrid when cloud unavailable
+        const result = await ollamaService.executeChatRequest(
+          `${existingSummary}Conversation to summarize:\n${historyText}`,
+          `Write a structured memory summary of this conversation in under ${summaryWordLimit} words. Format:\n- Working on: [project/task context]\n- Key facts: [names, IDs, dates mentioned]\n- Decisions made: [what was created, updated, or decided]\n- Open items: [anything unresolved or pending]\nBe factual and dense — omit filler words. This will be injected as context for the next request.`,
+          undefined,
+          compressionModel
+        );
+        summaryText = result.content.trim();
+      }
+
+      const summary = summaryText;
+      if (summary) {
+        // Enforce policy-driven character limit on summary
+        const truncatedSummary =
+          summary.length > comprPolicy.summaryBudgetChars
+            ? summary.substring(0, comprPolicy.summaryBudgetChars) + '...'
+            : summary;
+        context.historySummary = truncatedSummary;
+        context.history = context.history.slice(-KEEP_RECENT);
+        console.log(
+          `[AgentController] History compressed (7b): ${toSummarize.length} msgs → ${truncatedSummary.length} chars`
+        );
+      }
+    } catch (err) {
+      // Summarization failed — fall back to hard truncation rather than losing all context
+      console.warn('[AgentController] History summarization failed, truncating:', err);
+      context.history = context.history.slice(-KEEP_RECENT);
+    }
+  }
+
+  /** Strip <think>...</think> blocks from model output before storing in history. */
+  private stripThinkBlocks(text: string): string {
+    return text
+      .replace(/<think>[\s\S]*?<\/think>/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+
+  private async saveContext(context: AgentContext) {
+    try {
+      await tauriAdapter.invoke('ai:saveConversation', {
+        id: context.conversationId,
+        projectId: context.projectId,
+        messages: context.history,
+        historySummary: context.historySummary,
+      });
+    } catch (e) {
+      console.warn('[AgentController] Failed to save context:', e);
+      localStorage.setItem(
+        `conversation_${context.conversationId}`,
+        JSON.stringify({
+          history: context.history,
+          projectId: context.projectId,
+          historySummary: context.historySummary,
+        })
+      );
+    }
+  }
+
+  // ============================================================================
+  // UTILITY METHODS
+  // ============================================================================
+
+  /**
+   * Build a human-readable description of a proposed action for confirmation UX.
+   */
+  private buildProposalDescription(action: string, parameters: any): string {
+    switch (action) {
+      case 'CREATE_TASK':
+        return `create task "${parameters.title || 'Untitled'}"${parameters.dueDate ? ` due ${parameters.dueDate}` : ''}`;
+      case 'CREATE_PROJECT':
+        return `create project "${parameters.name || 'Untitled'}"`;
+      case 'CREATE_EVENT':
+        return `schedule "${parameters.title || 'Untitled'}"${parameters.startDate ? ` on ${parameters.startDate}` : ''}`;
+      case 'CREATE_NOTE':
+        return `create note "${parameters.title || 'Untitled'}"`;
+      case 'UPDATE_TASK':
+        return `update task "${parameters.targetName || parameters.taskId || 'recent task'}"`;
+      case 'UPDATE_PROJECT':
+        return `update project "${parameters.name || parameters.projectId || 'current project'}"`;
+      case 'UPDATE_EVENT':
+        return `update event "${parameters.title || parameters.eventId || 'recent event'}"`;
+      case 'DELETE_TASK':
+      case 'DELETE_PROJECT':
+      case 'DELETE_EVENT':
+      case 'DELETE_NOTE':
+        return `delete ${action.split('_')[1].toLowerCase()} "${parameters.title || parameters.name || parameters.id || 'item'}"`;
+      case 'ANALYZE_AND_CREATE_TASKS':
+        return `analyze project and create up to ${parameters.maxTasks || 5} suggested tasks`;
+      default:
+        return action.toLowerCase().replace(/_/g, ' ');
+    }
+  }
+
+  /**
+   * Extract the clean user question from an enhanced prompt.
+   * Strips document context, RAG results, and help content preambles.
+   * CRITICAL: This prevents document blobs from accumulating in history.
+   */
+  private extractCleanMessage(message: string): string {
+    // Check for "User question: ..." pattern (used by KB chat)
+    const userQuestionMatch = message.match(
+      /\nUser question:\s*(.+?)(?:\n\nPlease provide|\n\n---|$)/s
+    );
+    if (userQuestionMatch) {
+      return userQuestionMatch[1].trim();
+    }
+    // Check for "Question: ..." pattern (used by help system)
+    const questionMatch = message.match(/\nQuestion:\s*(.+?)(?:\n\nPlease provide|\n\n---|$)/s);
+    if (questionMatch) {
+      return questionMatch[1].trim();
+    }
+    // Check for document context blocks — extract just the user question
+    if (message.includes('--- DOCUMENT:') || message.includes('--- SOURCE:')) {
+      // Look for the user question after the last END DOCUMENT block
+      const afterDocs = message.split('--- END DOCUMENT ---').pop() || '';
+      const cleanedAfterDocs = afterDocs
+        .replace(/\(Note:.*?\)/gs, '')
+        .replace(/Please provide a comprehensive.*$/s, '')
+        .replace(/User question:\s*/g, '')
+        .trim();
+      if (cleanedAfterDocs.length > 5) {
+        return cleanedAfterDocs;
+      }
+      return message.split('\n\n').pop()?.trim() || message;
+    }
+    // Check for "You have access to" or "You are focusing on" preambles without DOCUMENT blocks
+    if (message.includes('You have access to') || message.includes('You are focusing on')) {
+      const uqMatch = message.match(/User question:\s*(.+?)(?:\n\nPlease provide|$)/s);
+      if (uqMatch) return uqMatch[1].trim();
+    }
+    return message;
+  }
+
+  /**
+   * Strip document content blobs from message before persisting to history.
+   * CRITICAL: Prevents 3000+ char document dumps from accumulating in context.
+   * Replaces with compact placeholders like [DocQuery: "..." docIds=[...]]
+   */
+  private stripDocumentBlobs(message: string): { cleaned: string; placeholders: string[] } {
+    const placeholders: string[] = [];
+    let cleaned = message;
+
+    // Pattern 1: [DOCUMENT: name] ... [END DOCUMENT]
+    const docPattern = /\[DOCUMENT:\s*([^\]]+)\][\s\S]*?\[END DOCUMENT\]/g;
+    cleaned = cleaned.replace(docPattern, (_match, docName) => {
+      const placeholder = `[Doc:${docName.trim().slice(0, 30)}]`;
+      placeholders.push(`Document: ${docName.trim()}`);
+      return placeholder;
+    });
+
+    // Pattern 2: --- DOCUMENT: name --- ... --- END DOCUMENT ---
+    const docPatternAlt = /---\s*DOCUMENT:\s*([^\n]+)\s*---[\s\S]*?---\s*END DOCUMENT\s*---/g;
+    cleaned = cleaned.replace(docPatternAlt, (_match, docName) => {
+      const placeholder = `[Doc:${docName.trim().slice(0, 30)}]`;
+      placeholders.push(`Document: ${docName.trim()}`);
+      return placeholder;
+    });
+
+    // Pattern 3: [ATTACHED FILE: name] ... [END FILE]
+    const filePattern = /\[ATTACHED FILE:\s*([^\]]+)\][\s\S]*?\[END FILE\]/g;
+    cleaned = cleaned.replace(filePattern, (_match, fileName) => {
+      const placeholder = `[File:${fileName.trim().slice(0, 30)}]`;
+      placeholders.push(`File: ${fileName.trim()}`);
+      return placeholder;
+    });
+
+    // Pattern 4: RefTree document structure markers
+    const refTreePattern = /## Document Structure:[\s\S]*?(?=\n## |\n\n\[|$)/g;
+    cleaned = cleaned.replace(refTreePattern, () => {
+      return '[DocStructure]';
+    });
+
+    // Pattern 5: RAG chunk dumps (relevant sections with large content)
+    const ragPattern = /## Relevant Sections:[\s\S]*?---END RELEVANT SECTIONS---/g;
+    cleaned = cleaned.replace(ragPattern, () => {
+      return '[RelevantSections]';
+    });
+
+    // Pattern 6: [CATCH-UP CONTENT] ... [END CONTENT]
+    const catchUpPattern = /\[CATCH-UP CONTENT\][\s\S]*?\[END CONTENT\]/g;
+    cleaned = cleaned.replace(catchUpPattern, () => {
+      return '[CatchUpContent]';
+    });
+
+    // Pattern 7: TOC dumps (table of contents)
+    const tocPattern = /## Table of Contents:[\s\S]*?(?=\n## |\n\n|$)/g;
+    cleaned = cleaned.replace(tocPattern, () => {
+      return '[TOC]';
+    });
+
+    // Pattern 8: Large RAG context blobs (>500 chars in a section)
+    // Look for markdown sections that are likely RAG content
+    const sectionPattern = /(## .+\n)([\s\S]{500,}?)(?=\n## |\n\n## |$)/g;
+    cleaned = cleaned.replace(sectionPattern, (_match, header, content) => {
+      // Keep the header, truncate content
+      return `${header}[Content:${content.length}chars]`;
+    });
+
+    return { cleaned, placeholders };
+  }
+
+  // ============================================================================
+  // STATUS & MANAGEMENT (for Settings UI)
+  // ============================================================================
+
+  async getServerStatus(agentName?: string, forceRefresh: boolean = false): Promise<any> {
+    await this.ensureInitialized();
+
+    if (forceRefresh) {
+      ollamaService.clearCache();
+    }
+
+    // For Ollama
+    const health = await ollamaService.checkHealth(forceRefresh);
+
+    if (agentName === 'Ollama-Unified') {
+      return {
+        ...health,
+        name: agentName,
+        running: health.healthy,
+        status: health.healthy ? 'running' : 'stopped',
+        baseUrl: OLLAMA_BASE_URL,
+      };
+    }
+
+    if (agentName) {
+      return {
+        name: agentName,
+        running: health.healthy,
+        health: health.healthy,
+        status: health.healthy ? 'running' : 'stopped',
+        baseUrl: OLLAMA_BASE_URL,
+        models: health.availableModels,
+      };
+    }
+
+    // Return status for all "agents" (simplified view)
+    return [
+      {
+        ...health,
+        name: 'Ollama-Unified',
+        role: 'assistant',
+        running: health.healthy,
+        status: health.healthy ? 'running' : 'stopped',
+        baseUrl: OLLAMA_BASE_URL,
+      },
+    ];
+  }
+
+  async getAvailableModels(): Promise<any[]> {
+    const health = await ollamaService.checkHealth();
+    return health.availableModels.map((name) => ({
+      name,
+      source: 'ollama',
+      available: true,
+    }));
+  }
+
+  /**
+   * Returns warmup status so the UI can show "Loading AI model..." during startup.
+   */
+  getWarmupStatus(): { isWarmingUp: boolean; modelName: string } {
+    return {
+      isWarmingUp: ollamaService.isWarmingUp,
+      modelName: ollamaService.warmupModelName,
+    };
+  }
+
+  /**
+   * Fetch a brief snapshot of current data (projects, tasks) to inject into
+   * the assistant's context so it can respond intelligently without being blind.
+   * Cached for 30s to avoid hammering the DB on every message.
+   */
+  private _contextSnapshotCache: { text: string; ts: number } | null = null;
+
+  private async getContextSnapshot(): Promise<string> {
+    const now = Date.now();
+
+    // Check if we should use minimal context (for local CPU model)
+    const { aiProvider } = useAiSettingsStore.getState();
+    const isLocalMode = aiProvider === 'ollama';
+
+    if (isLocalMode && this._contextSnapshotCache && now - this._contextSnapshotCache.ts < 30000) {
+      // For local mode, use cached but still return minimal version
+      return this._getMinimalContext();
+    }
+
+    if (this._contextSnapshotCache && now - this._contextSnapshotCache.ts < 30000) {
+      return this._contextSnapshotCache.text;
+    }
+    try {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const todayStart = today.getTime();
+      const todayEnd = today.getTime() + 86400000 - 1; // end of day
+      // Use tauriAdapter — window.electron does not exist in Tauri
+      const { tauriAdapter } = await import('./tauriAdapter');
+      const [projects, tasks, events] = await Promise.all([
+        tauriAdapter.invoke<any[]>('project:list', undefined).catch(() => []),
+        tauriAdapter.invoke<any[]>('task:list', {}).catch(() => []),
+        tauriAdapter
+          .invoke<any[]>('event:list', {
+            start_date: todayStart,
+            end_date: todayEnd,
+          })
+          .catch(() => []),
+      ]);
+      const projectList = Array.isArray(projects) ? projects : [];
+      const taskList = Array.isArray(tasks) ? tasks : [];
+      const eventList = Array.isArray(events) ? events : [];
+
+      const todayMidnight = new Date();
+      todayMidnight.setHours(0, 0, 0, 0);
+
+      let snapshot = '';
+
+      // Projects — show name + ID + status for up to 8 (ID required for create_task/create_event)
+      if (projectList.length > 0) {
+        const shown = projectList
+          .slice(0, 8)
+          .map((p: any) => {
+            let entry = `"${p.name}" (id:${p.id}) [${p.status}]`;
+            // Include attached folder path if present
+            const attachedFolder = p.metadata?.attachedFolder;
+            if (attachedFolder) {
+              entry += ` 📁${attachedFolder}`;
+            }
+            return entry;
+          })
+          .join(', ');
+        snapshot += `Projects (${projectList.length} total): ${shown}.\n`;
+      } else {
+        snapshot += 'No projects yet.\n';
+      }
+
+      // Tasks — open only, with ALL titles so the AI can avoid creating duplicates
+      const openTasks = taskList.filter((t: any) => t.status !== 'done');
+      if (openTasks.length > 0) {
+        const overdue = openTasks.filter(
+          (t: any) => t.dueDate && new Date(t.dueDate) < todayMidnight
+        );
+        const urgent = openTasks.filter(
+          (t: any) =>
+            (t.priority === 'urgent' || t.priority === 'high') &&
+            !overdue.some((o: any) => o.id === t.id)
+        );
+
+        snapshot += `Open tasks (${openTasks.length} total)`;
+        if (overdue.length > 0) {
+          snapshot += `. OVERDUE (${overdue.length})`;
+        }
+        if (urgent.length > 0) {
+          snapshot += `. High/urgent (${urgent.length})`;
+        }
+        snapshot += '. DO NOT recreate any of these:\n';
+
+        // List ALL open task titles grouped by project for dedup awareness
+        const tasksByProject = new Map<string, any[]>();
+        for (const t of openTasks) {
+          const projId = t.projectId || '_none';
+          if (!tasksByProject.has(projId)) tasksByProject.set(projId, []);
+          tasksByProject.get(projId)!.push(t);
+        }
+        for (const [projId, projTasks] of tasksByProject) {
+          const proj = projectList.find((p: any) => p.id === projId);
+          const label = proj ? proj.name : 'No project';
+          const titles = projTasks
+            .slice(0, 20)
+            .map((t: any) => {
+              let entry = `"${t.title}"[${t.status}]`;
+              if (t.priority === 'urgent' || t.priority === 'high') entry += `(${t.priority})`;
+              if (t.dueDate) entry += ` due:${new Date(t.dueDate).toISOString().slice(0, 10)}`;
+              return entry;
+            })
+            .join(', ');
+          snapshot += `  ${label}: ${titles}`;
+          if (projTasks.length > 20) snapshot += ` (+${projTasks.length - 20} more)`;
+          snapshot += '\n';
+        }
+      } else {
+        snapshot += 'No open tasks.\n';
+      }
+
+      // Today's calendar events
+      if (eventList.length > 0) {
+        const eventNames = eventList
+          .slice(0, 5)
+          .map((e: any) => {
+            const time = e.startTime ? ` at ${e.startTime}` : '';
+            return `"${e.title}"${time}`;
+          })
+          .join(', ');
+        snapshot += `Today's events (${eventList.length}): ${eventNames}.\n`;
+      } else {
+        snapshot += 'No events today.\n';
+      }
+
+      this._contextSnapshotCache = { text: snapshot.trim(), ts: now };
+      return snapshot.trim();
+    } catch {
+      return 'Context unavailable.';
+    }
+  }
+
+  /**
+   * Get minimal context for local CPU model - much smaller footprint
+   */
+  private async _getMinimalContext(projectId?: string): Promise<string> {
+    try {
+      const todayMidnight = new Date();
+      todayMidnight.setHours(0, 0, 0, 0);
+      const todayStart = todayMidnight.getTime();
+      const todayEnd = todayStart + 86_400_000 - 1;
+
+      // Use tauriAdapter — window.electron does not exist in Tauri
+      const { tauriAdapter } = await import('./tauriAdapter');
+      const [projects, tasks, events] = await Promise.all([
+        tauriAdapter.invoke<any[]>('project:list', undefined).catch(() => []),
+        tauriAdapter.invoke<any[]>('task:list', {}).catch(() => []),
+        tauriAdapter
+          .invoke<any[]>('event:list', {
+            start_date: todayStart,
+            end_date: todayEnd,
+          })
+          .catch(() => []),
+      ]);
+
+      const projectList = Array.isArray(projects) ? projects : [];
+      const taskList = Array.isArray(tasks) ? tasks : [];
+      const eventList = Array.isArray(events) ? events : [];
+
+      let snapshot = '';
+
+      // Projects — IDs are required for create_task/create_event linking
+      if (projectList.length > 0) {
+        snapshot += `Projects(${projectList.length}): ${projectList
+          .slice(0, 5)
+          .map((p: any) => {
+            let entry = `"${p.name}"(id:${p.id})`;
+            const af = p.metadata?.attachedFolder;
+            if (af) entry += `📁${af}`;
+            return entry;
+          })
+          .join(', ')}.\n`;
+      } else {
+        snapshot += 'No projects yet.\n';
+      }
+
+      const openTasks = taskList.filter((t: any) => t.status !== 'done');
+      const overdueTasks = openTasks.filter(
+        (t: any) => t.dueDate && new Date(t.dueDate) < todayMidnight
+      );
+      const blockedTasks = openTasks.filter((t: any) => t.status === 'blocked');
+
+      // OVERDUE — highest priority signal for PM awareness
+      if (overdueTasks.length > 0) {
+        snapshot += `OVERDUE(${overdueTasks.length}): ${overdueTasks
+          .slice(0, 3)
+          .map((t: any) => `"${t.title}"`)
+          .join(', ')}.\n`;
+      }
+      // Blocked tasks — second most urgent PM signal
+      if (blockedTasks.length > 0) {
+        snapshot += `Blocked(${blockedTasks.length}): ${blockedTasks
+          .slice(0, 2)
+          .map((t: any) => `"${t.title}"`)
+          .join(', ')}.\n`;
+      }
+
+      // All open task titles for dedup — show grouped by project (current project first)
+      if (openTasks.length > 0) {
+        snapshot += `Existing tasks (DO NOT recreate): `;
+        const tasksByProject = new Map<string, any[]>();
+        for (const t of openTasks) {
+          const projId = t.projectId || '_none';
+          if (!tasksByProject.has(projId)) tasksByProject.set(projId, []);
+          tasksByProject.get(projId)!.push(t);
+        }
+        // Sort project groups: current project first, then others
+        const sortedProjectIds = [...tasksByProject.keys()].sort((a, b) => {
+          if (a === projectId) return -1;
+          if (b === projectId) return 1;
+          return 0;
+        });
+        const parts: string[] = [];
+        for (const projId of sortedProjectIds) {
+          const projTasks = tasksByProject.get(projId)!;
+          const proj = projectList.find((p: any) => p.id === projId);
+          const label = proj ? proj.name : 'No project';
+          const titles = projTasks
+            .slice(0, 15)
+            .map((t: any) => `"${t.title}"`)
+            .join(', ');
+          parts.push(`${label}: ${titles}${projTasks.length > 15 ? ` (+${projTasks.length - 15})` : ''}`);
+        }
+        snapshot += parts.join(' | ') + '.\n';
+      }
+
+      // Today's calendar events
+      if (eventList.length > 0) {
+        snapshot += `Today's events(${eventList.length}): ${eventList
+          .slice(0, 4)
+          .map((e: any) => `"${e.title}"${e.startTime ? ` @${e.startTime}` : ''}`)
+          .join(', ')}.`;
+      } else {
+        snapshot += 'No events today.';
+      }
+
+      return snapshot.trim() || 'No active projects or tasks.';
+    } catch {
+      return 'Context unavailable.';
+    }
+  }
+
+  /**
+   * Parse ALL ```action ... ``` blocks from a model response.
+   * Used when the model outputs multiple tool calls (e.g. CatchUp creates tasks + events + notes).
+   */
+  private parseToolCalls(content: string): ToolCall[] {
+    const strategies = [
+      this.parseJsonArrayTools.bind(this),
+      this.parseJsonObjectTools.bind(this),
+      this.parseMarkdownBlockTools.bind(this),
+      this.parseInlineToolFormat.bind(this),
+    ];
+
+    for (const strategy of strategies) {
+      try {
+        const tools = strategy(content);
+        if (tools.length > 0) {
+          console.log(
+            `[AgentController] Tool parsing succeeded with ${strategy.name}, found ${tools.length} tools`
+          );
+          return tools;
+        }
+      } catch (e) {
+        console.warn(`[AgentController] Tool parsing strategy ${strategy.name} failed:`, e);
+      }
+    }
+
+    console.log('[AgentController] No tool parsing strategy succeeded, returning empty');
+    return [];
+  }
+
+  private parseJsonArrayTools(content: string): ToolCall[] {
+    const arrayMatch = content.match(/\[\s*\{[\s\S]*?\}\s*\]/);
+    if (!arrayMatch) return [];
+
+    const tools: ToolCall[] = JSON.parse(arrayMatch[0]);
+    return tools
+      .filter((t) => {
+        const toolName = t.name || t.tool;
+        return typeof toolName === 'string' && toolName.length > 0 && this.isValidToolName(toolName);
+      })
+      .map((t) => ({
+        id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        name: t.name || t.tool,
+        args: t.args || {},
+      }));
+  }
+
+  private parseJsonObjectTools(content: string): ToolCall[] {
+    // Match either "name" or "tool" key
+    const objMatch = content.match(/\{[\s\S]*?"(?:name|tool)"\s*:\s*"[^"]+"[\s\S]*?\}/);
+    if (!objMatch) return [];
+
+    try {
+      const tool = JSON.parse(objMatch[0]);
+      const toolName = tool.name || tool.tool;
+      if (toolName && this.isValidToolName(toolName)) {
+        return [
+          {
+            id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            name: toolName,
+            args: tool.args || {},
+          },
+        ];
+      }
+    } catch (e) {
+      // Invalid JSON
+    }
+
+    return [];
+  }
+
+  private parseMarkdownBlockTools(content: string): ToolCall[] {
+    // Match ALL ```action/json/tool ... ``` blocks (can be multiple)
+    const blockMatches = Array.from(content.matchAll(/```(?:json|tool|action)[\s\S]*?```/g));
+    if (blockMatches.length === 0) return [];
+
+    const tools: ToolCall[] = [];
+
+    for (const blockMatch of blockMatches) {
+      const blockContent = blockMatch[0].replace(/```(?:json|tool|action)?/g, '').trim();
+
+      // Try direct JSON.parse first — avoids regex truncating nested objects like {"args":{"key":"val"}}
+      let parsedDirectly = false;
+      try {
+        const parsed = JSON.parse(blockContent);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            const toolName = item.name || item.tool;
+            if (toolName && this.isValidToolName(toolName)) {
+              tools.push({
+                id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                name: toolName,
+                args: item.args || {},
+              });
+            }
+          }
+          parsedDirectly = true;
+        } else if (parsed && typeof parsed === 'object') {
+          const toolName = (parsed as any).name || (parsed as any).tool;
+          // Mark as parsed regardless of whether tool name is valid — avoids
+          // redundant regex fallback on well-formed JSON with unknown tool names.
+          parsedDirectly = true;
+          if (toolName && this.isValidToolName(toolName)) {
+            tools.push({
+              id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              name: toolName,
+              args: (parsed as any).args || {},
+            });
+          }
+        }
+      } catch {
+        // Fall through to regex strategies
+      }
+
+      if (!parsedDirectly) {
+        // Regex fallback for malformed JSON
+        let parsedTools = this.parseJsonArrayTools(blockContent);
+        if (parsedTools.length === 0) {
+          parsedTools = this.parseJsonObjectTools(blockContent);
+        }
+        tools.push(...parsedTools);
+      }
+    }
+
+    return tools;
+  }
+
+  private parseInlineToolFormat(content: string): ToolCall[] {
+    const inlineMatch = content.match(/(\w+)\s*\(\s*([^)]+)\s*\)/g);
+    if (!inlineMatch) return [];
+
+    const tools: ToolCall[] = [];
+
+    for (const match of inlineMatch) {
+      const nameMatch = match.match(/^(\w+)\s*\(/);
+      if (!nameMatch) continue;
+
+      const name = nameMatch[1];
+      if (!this.isValidToolName(name)) continue;
+
+      const argsMatch = match.match(/\(([^)]+)\)/);
+      if (!argsMatch) continue;
+
+      const args: Record<string, string> = {};
+      const argsStr = argsMatch[1];
+
+      const pairs = argsStr.split(',');
+      for (const pair of pairs) {
+        const [key, value] = pair.split('=').map((s) => s.trim());
+        if (key && value) {
+          args[key] = value.replace(/^["']|["']$/g, '');
+        }
+      }
+
+      tools.push({
+        id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        name: name,
+        args,
+      });
+    }
+
+    return tools;
+  }
+
+  private isValidToolName(name: string): boolean {
+    const validTools = [
+      // Projects
+      'create_project',
+      'create_project_from_documents',
+      'update_project',
+      'delete_project',
+      'list_projects',
+      'link_notebook_to_project',
+      // Tasks
+      'create_task',
+      'update_task',
+      'delete_task',
+      'list_tasks',
+      // Events
+      'create_event',
+      'update_event',
+      'delete_event',
+      'list_events',
+      // Notes
+      'create_note',
+      'update_note',
+      'delete_note',
+      'list_notes',
+      'search_notes',
+      // Search & output
+      'global_search',
+      'web_search',
+      'show_result',
+      'whats_next',
+      // Analysis
+      'get_dashboard_insights',
+      'summarize_project',
+      'get_project_context',
+      'analyze_and_create_tasks',
+      // Knowledge base
+      'create_knowledgebase',
+      'link_knowledgebase',
+      'link_knowledge_base_to_project',
+      'unlink_knowledge_base_from_project',
+      'list_knowledge_bases',
+      'get_knowledge_base',
+      'search_knowledge_base',
+      // Generation / creative studio
+      'generate_mind_map',
+      'generate_executive_summary',
+      'generate_research_report',
+      'generate_data_chart',
+      'generate_slide_deck',
+      'generate_infographic',
+      'generate_data_table',
+      'generate_template',
+      // Document tools
+      'analyze_file',
+      'generate_document',
+      'export_project_document',
+      'generate_stakeholder_report',
+      // Scaffold tools
+      'scaffold_project_comprehensive',
+      'refine_scaffold',
+      // Construction PM registers
+      'create_transmittal',
+      'update_transmittal',
+      'list_transmittals',
+      'create_rfi',
+      'update_rfi',
+      'delete_rfi',
+      'list_rfis',
+      'create_risk',
+      'update_risk',
+      'delete_risk',
+      'list_risks',
+      'create_submittal',
+      'update_submittal',
+      'delete_submittal',
+      'list_submittals',
+      'create_change_order',
+      'update_change_order',
+      'delete_change_order',
+      'list_change_orders',
+      'list_contacts',
+      'send_telegram_message',
+    ];
+    return validTools.includes(name);
+  }
+
+  /**
+   * Strip the ```action ... ``` block from model output so it doesn't display to user.
+   */
+  private stripToolCallBlock(content: string): string {
+    return content.replace(/```(?:action|ac)\s*\n[\s\S]*?\n```/g, '').trim();
+  }
+
+  /**
+   * Extract only the prefix before the first action block.
+   * The model should not output any text after the first action block,
+   * so we discard anything after it to avoid showing premature conclusions.
+   */
+  private extractPrefixBeforeFirstAction(content: string): string {
+    const actionIndex = content.indexOf('```action');
+    const acIndex = content.indexOf('```ac');
+    if (actionIndex === -1 && acIndex === -1) {
+      return content;
+    }
+    // Find the earliest valid index
+    let firstIndex = -1;
+    if (actionIndex !== -1) firstIndex = actionIndex;
+    if (acIndex !== -1 && (firstIndex === -1 || acIndex < firstIndex)) firstIndex = acIndex;
+    return content.substring(0, firstIndex).trim();
+  }
+
+  /**
+   * Build the rich assistant system prompt with live context injected.
+   */
+  /**
+   * Build a language instruction to prepend to the system prompt.
+   * 'auto' = no instruction (model mirrors the user's input language naturally).
+   * 'is'   = enforce Icelandic for all responses.
+   * 'en'   = enforce English for all responses.
+   */
+  private buildLanguageRule(): string {
+    const { language } = useSettingsStore.getState();
+    if (!language || language === 'auto') return '';
+    if (language === 'is') {
+      return `LANGUAGE RULE (ABSOLUTE PRIORITY):
+The user communicates in Icelandic (Íslenska).
+You MUST respond entirely in Icelandic.
+Every word of your response — titles, content, explanations — must be in Icelandic.
+DO NOT respond in English or any other language under any circumstances.`;
+    }
+    if (language === 'en') {
+      return `LANGUAGE RULE: Respond in English only.`;
+    }
+    return '';
+  }
+
+  private async buildAssistantPrompt(
+    routingContext: RoutingContext,
+    policy?: ModePolicy
+  ): Promise<string> {
+    const { date, time, tomorrow, dayOfWeek, nextDays } = getCurrentDateTime();
+    const languagePrefix = this.buildLanguageRule();
+
+    // Use simplified prompt for local/CPU mode with 4-bit quantized 4B model
+    const isLocalMode = policy?.mode === 'local';
+    // Pass the current projectId so the context snapshot can include project-specific tasks
+    const activeProjectId = routingContext.lastEntityId;
+    const rawContext = isLocalMode
+      ? await this._getMinimalContext(activeProjectId)
+      : await this.getContextSnapshot();
+
+    // TokenJuice: compress context before sending to LLM
+    const { compressed: liveContext } = compressContext(rawContext, isLocalMode ? 80 : 120);
+
+    // Risk 3: Include cross-context summary from shared conversation store
+    let crossContextSummary = '';
+    try {
+      const sharedCtx = useAiConversationStore.getState().getContextSummary();
+      const recentMsgs = useAiConversationStore.getState().getRecentMessages(3);
+      if (recentMsgs.length > 0 || sharedCtx) {
+        const parts: string[] = [];
+        if (sharedCtx) parts.push(sharedCtx);
+        if (recentMsgs.length > 0) {
+          parts.push('Recent cross-context messages:');
+          recentMsgs.forEach((m) => {
+            parts.push(
+              `  [${m.role}] ${m.content.substring(0, 100)}${m.content.length > 100 ? '...' : ''}`
+            );
+          });
+        }
+        crossContextSummary = parts.join('\n');
+      }
+    } catch {
+      // Shared store is optional — don't block prompt building
+    }
+
+    // Load Atlas memories (top 5 relevant) — silent fail, never blocks prompt building
+    let memoryBlock = '';
+    try {
+      const memories = await loadRelevantMemories(activeProjectId ?? null, isLocalMode ? 3 : 5);
+      if (memories.length > 0) {
+        memoryBlock = `\n\n[Atlas Memory — ${memories.length} recalled]\n${formatMemoriesForPrompt(memories)}`;
+        console.log(`[AgentController] Injecting ${memories.length} atlas memories into prompt`);
+      }
+    } catch {
+      // Non-fatal — never block the prompt
+    }
+
+    if (isLocalMode) {
+      // Use unified core + local extensions prompt
+      const basePrompt = buildUnifiedPrompt('local');
+      let prompt = basePrompt
+        .replace('{{TODAY}}', date)
+        .replace('{{TIME}}', time)
+        .replace('{{DAY_OF_WEEK}}', dayOfWeek)
+        .replace('{{TOMORROW}}', tomorrow)
+        .replace('{{NEXT_DAYS}}', nextDays)
+        .replace('{{LIVE_CONTEXT}}', liveContext);
+      if (memoryBlock) prompt += memoryBlock;
+      if (crossContextSummary) {
+        prompt += `\n\n[Cross-Context]\n${crossContextSummary}`;
+      }
+      return languagePrefix ? `${languagePrefix}\n\n${prompt}` : prompt;
+    }
+
+    // Use unified core + cloud extensions prompt
+    const basePrompt = buildUnifiedPrompt('cloud');
+    let prompt = basePrompt
+      .replace('{{TODAY}}', date)
+      .replace('{{TIME}}', time)
+      .replace('{{DAY_OF_WEEK}}', dayOfWeek)
+      .replace('{{TOMORROW}}', tomorrow)
+      .replace('{{NEXT_DAYS}}', nextDays)
+      .replace('{{CURRENT_PAGE}}', routingContext.currentPage || 'home')
+      .replace('{{LIVE_CONTEXT}}', liveContext);
+    if (memoryBlock) prompt += memoryBlock;
+    if (crossContextSummary) {
+      prompt += `\n\n[Cross-Context]\n${crossContextSummary}`;
+    }
+    return languagePrefix ? `${languagePrefix}\n\n${prompt}` : prompt;
+  }
+
+  async validateSystem(force: boolean = false): Promise<any> {
+    const health = await ollamaService.checkHealth(force);
+
+    const warnings: string[] = [];
+    const recommendations: string[] = [];
+
+    if (!health.healthy) {
+      warnings.push('Ollama is not running');
+      recommendations.push('Start Ollama with: ollama serve');
+    }
+
+    if (!health.modelLoaded) {
+      warnings.push(`${MODELS.chat} model not found`);
+      recommendations.push(`Pull model with: ollama pull ${MODELS.chat}`);
+    }
+
+    return {
+      healthy: health.healthy,
+      warnings,
+      recommendations,
+    };
+  }
+
+  /**
+   * Clear conversation context
+   */
+  async clearContext(conversationId: string): Promise<void> {
+    console.log(`[AgentController] Clearing context for: ${conversationId}`);
+
+    // Always clear localStorage (works in both browser and Tauri modes)
+    localStorage.removeItem(`conversation_${conversationId}`);
+
+    // Also try IPC
+    try {
+      await tauriAdapter.invoke('ai:clearConversation', conversationId);
+      console.log('[AgentController] Context cleared via IPC');
+    } catch (e) {
+      console.warn('[AgentController] IPC clear failed (non-critical):', e);
+    }
+  }
+
+  // ============================================================================
+  // AUTOPILOT MODE - Autonomous Project Management
+  // ============================================================================
+
+  /**
+   * Project Autopilot Mode - AI autonomously manages a project
+   */
+  private autopilotEnabled: Map<string, boolean> = new Map();
+
+  /** Enable autopilot for a project */
+  async enableAutopilot(projectId: string): Promise<AgentResponse> {
+    console.log(`[AgentController] Enabling autopilot for project: ${projectId}`);
+    try {
+      const projectContext = await tauriAdapter.invoke<any>(
+        'ai:getProjectContext',
+        projectId
+      );
+      if (!projectContext?.project) {
+        return {
+          content: `Could not find project: ${projectId}`,
+          agentName: 'Autopilot',
+          toolCalls: [],
+        };
+      }
+      this.autopilotEnabled.set(projectId, true);
+      return {
+        content: `🤖 **Autopilot Enabled** for "${projectContext.project.name}". I'll proactively monitor and provide insights.`,
+        agentName: 'Autopilot',
+        toolCalls: [],
+        metadata: { autopilotEnabled: true, projectId },
+      };
+    } catch (error: any) {
+      return { content: `Failed: ${error.message}`, agentName: 'Autopilot', toolCalls: [] };
+    }
+  }
+
+  /** Disable autopilot for a project */
+  async disableAutopilot(projectId: string): Promise<AgentResponse> {
+    this.autopilotEnabled.delete(projectId);
+    return { content: '🤖 **Autopilot Disabled**', agentName: 'Autopilot', toolCalls: [] };
+  }
+
+  /** Check if autopilot is enabled */
+  isAutopilotEnabled(projectId: string): boolean {
+    return this.autopilotEnabled.get(projectId) || false;
+  }
+
+  /** Handle autopilot commands */
+  async processAutopilotCommand(command: string, projectId: string): Promise<AgentResponse | null> {
+    const lower = command.toLowerCase();
+    if (
+      lower.includes('enable autopilot') ||
+      lower.includes('start autopilot') ||
+      lower.includes('run project')
+    ) {
+      return this.enableAutopilot(projectId);
+    }
+    if (lower.includes('disable autopilot') || lower.includes('stop autopilot')) {
+      return this.disableAutopilot(projectId);
+    }
+    if (!this.autopilotEnabled.get(projectId)) return null;
+
+    // Autopilot enabled - handle queries
+    if (lower.includes('status') || lower.includes('update')) {
+      const summary = await tauriAdapter.invoke<string>('project:summarize', projectId);
+      return {
+        content: `📊 **Status**: ${summary || 'Loading...'}`,
+        agentName: 'Autopilot',
+        toolCalls: [],
+      };
+    }
+    if (lower.includes('insight') || lower.includes('analyze')) {
+      // Gather insight data from existing IPC
+      const tasks = (await tauriAdapter.invoke<any[]>('task:list', { projectId })) || [];
+      const overdue = tasks.filter(
+        (t: any) => t.dueDate && new Date(t.dueDate) < new Date() && t.status !== 'done'
+      ).length;
+      const blocked = tasks.filter((t: any) => t.status === 'blocked').length;
+      const done = tasks.filter((t: any) => t.status === 'done').length;
+      const progress = tasks.length > 0 ? Math.round((done / tasks.length) * 100) : 0;
+      const insights = [`${progress}% complete (${done}/${tasks.length} tasks)`];
+      if (overdue > 0) insights.push(`${overdue} overdue task${overdue > 1 ? 's' : ''}`);
+      if (blocked > 0) insights.push(`${blocked} blocked task${blocked > 1 ? 's' : ''}`);
+      return {
+        content: `💡 **Insights**:\n${insights.join('\n')}`,
+        agentName: 'Autopilot',
+        toolCalls: [],
+      };
+    }
+    return null;
+  }
+}
+
+export const agentController = new AgentController();

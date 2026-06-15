@@ -1,0 +1,20 @@
+/* Loading state - prevents flash of white screen */
+body {
+  background-color: #1a1a2e;
+  margin: 0;
+  padding: 0;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+/* Loading spinner while React loads */
+.app-loading {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100vh;
+  color: #eee;
+  font-family: system-ui, -apple-system, sans-serif;
+}

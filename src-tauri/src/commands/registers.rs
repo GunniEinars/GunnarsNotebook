@@ -1,0 +1,1113 @@
+#![allow(unused_imports)]
+use super::*;
+use crate::database;
+use chrono::{Datelike, Timelike};
+use rusqlite::types::Null;
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
+use tauri::{command, Manager};
+use uuid::Uuid;
+use std::collections::VecDeque;
+
+// ============================================================================
+// RISK REGISTER COMMANDS
+// ============================================================================
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct ProjectRisk {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub title: String,
+    pub description: String,
+    pub category: String,
+    pub likelihood: i32,
+    pub impact: i32,
+    #[serde(rename = "riskScore")]
+    pub risk_score: i32,
+    pub status: String,
+    pub mitigation: String,
+    pub owner: String,
+    #[serde(rename = "dueDate")]
+    pub due_date: Option<i64>,
+    #[serde(rename = "createdAt")]
+    pub created_at: i64,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+fn map_risk_row(row: &rusqlite::Row) -> rusqlite::Result<ProjectRisk> {
+    Ok(ProjectRisk {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        title: row.get(2)?,
+        description: row.get(3)?,
+        category: row.get(4)?,
+        likelihood: row.get(5)?,
+        impact: row.get(6)?,
+        risk_score: row.get(7)?,
+        status: row.get(8)?,
+        mitigation: row.get(9)?,
+        owner: row.get(10)?,
+        due_date: row.get(11)?,
+        created_at: row.get(12)?,
+        updated_at: row.get(13)?,
+    })
+}
+
+#[command]
+pub fn risk_create(data: serde_json::Value) -> Result<ProjectRisk, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = uuid::Uuid::new_v4().to_string();
+    let likelihood = data.get("likelihood").and_then(|v| v.as_i64()).unwrap_or(2) as i32;
+    let impact = data.get("impact").and_then(|v| v.as_i64()).unwrap_or(2) as i32;
+    let risk_score = likelihood * impact;
+    conn.execute(
+        "INSERT INTO project_risks (id, project_id, title, description, category, likelihood, impact, risk_score, status, mitigation, owner, due_date, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        rusqlite::params![
+            id,
+            data.get("projectId").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("description").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("category").and_then(|v| v.as_str()).unwrap_or("general"),
+            likelihood, impact, risk_score,
+            data.get("status").and_then(|v| v.as_str()).unwrap_or("open"),
+            data.get("mitigation").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("owner").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("dueDate").and_then(|v| v.as_i64()),
+            now, now
+        ],
+    ).map_err(|e| e.to_string())?;
+    conn.query_row(
+        "SELECT id, project_id, title, description, category, likelihood, impact, risk_score, status, mitigation, owner, due_date, created_at, updated_at FROM project_risks WHERE id = ?1",
+        rusqlite::params![id], map_risk_row,
+    ).map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn risk_list(project_id: Option<String>) -> Result<Vec<ProjectRisk>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let sql = if project_id.is_some() {
+        "SELECT id, project_id, title, description, category, likelihood, impact, risk_score, status, mitigation, owner, due_date, created_at, updated_at FROM project_risks WHERE project_id = ?1 ORDER BY risk_score DESC, created_at DESC"
+    } else {
+        "SELECT id, project_id, title, description, category, likelihood, impact, risk_score, status, mitigation, owner, due_date, created_at, updated_at FROM project_risks ORDER BY risk_score DESC, created_at DESC"
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let pid = project_id.unwrap_or_default();
+    let risks: Vec<ProjectRisk> = if pid.is_empty() {
+        stmt.query_map([], map_risk_row).map_err(|e| e.to_string())?
+            .filter_map(|r| r.ok()).collect()
+    } else {
+        stmt.query_map(rusqlite::params![pid], map_risk_row).map_err(|e| e.to_string())?
+            .filter_map(|r| r.ok()).collect()
+    };
+    Ok(risks)
+}
+
+#[command]
+pub fn risk_update(id: String, data: serde_json::Value) -> Result<ProjectRisk, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let current = conn.query_row(
+        "SELECT id, project_id, title, description, category, likelihood, impact, risk_score, status, mitigation, owner, due_date, created_at, updated_at FROM project_risks WHERE id = ?1",
+        rusqlite::params![id], map_risk_row,
+    ).map_err(|e| format!("Risk not found: {}", e))?;
+    let likelihood = data.get("likelihood").and_then(|v| v.as_i64()).unwrap_or(current.likelihood as i64) as i32;
+    let impact = data.get("impact").and_then(|v| v.as_i64()).unwrap_or(current.impact as i64) as i32;
+    let risk_score = likelihood * impact;
+    conn.execute(
+        "UPDATE project_risks SET title=?1, description=?2, category=?3, likelihood=?4, impact=?5, risk_score=?6, status=?7, mitigation=?8, owner=?9, due_date=?10, updated_at=?11 WHERE id=?12",
+        rusqlite::params![
+            data.get("title").and_then(|v| v.as_str()).unwrap_or(&current.title),
+            data.get("description").and_then(|v| v.as_str()).unwrap_or(&current.description),
+            data.get("category").and_then(|v| v.as_str()).unwrap_or(&current.category),
+            likelihood, impact, risk_score,
+            data.get("status").and_then(|v| v.as_str()).unwrap_or(&current.status),
+            data.get("mitigation").and_then(|v| v.as_str()).unwrap_or(&current.mitigation),
+            data.get("owner").and_then(|v| v.as_str()).unwrap_or(&current.owner),
+            data.get("dueDate").and_then(|v| v.as_i64()).or(current.due_date),
+            now, id
+        ],
+    ).map_err(|e| e.to_string())?;
+    conn.query_row(
+        "SELECT id, project_id, title, description, category, likelihood, impact, risk_score, status, mitigation, owner, due_date, created_at, updated_at FROM project_risks WHERE id = ?1",
+        rusqlite::params![id], map_risk_row,
+    ).map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn risk_delete(id: String) -> Result<(), String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    conn.execute("DELETE FROM project_risks WHERE id = ?1", rusqlite::params![id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+
+// ============================================================================
+// SUBMITTAL REGISTER COMMANDS
+// ============================================================================
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct ProjectSubmittal {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "submittalNumber")]
+    pub submittal_number: String,
+    pub title: String,
+    pub description: String,
+    #[serde(rename = "submittalType")]
+    pub submittal_type: String,
+    pub status: String,
+    pub revision: String,
+    #[serde(rename = "submittedBy")]
+    pub submitted_by: String,
+    #[serde(rename = "submittedTo")]
+    pub submitted_to: String,
+    #[serde(rename = "submittedDate")]
+    pub submitted_date: Option<i64>,
+    #[serde(rename = "dueDate")]
+    pub due_date: Option<i64>,
+    #[serde(rename = "returnedDate")]
+    pub returned_date: Option<i64>,
+    #[serde(rename = "reviewComments")]
+    pub review_comments: String,
+    #[serde(rename = "createdAt")]
+    pub created_at: i64,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+fn map_submittal_row(row: &rusqlite::Row) -> rusqlite::Result<ProjectSubmittal> {
+    Ok(ProjectSubmittal {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        submittal_number: row.get(2)?,
+        title: row.get(3)?,
+        description: row.get(4)?,
+        submittal_type: row.get(5)?,
+        status: row.get(6)?,
+        revision: row.get(7)?,
+        submitted_by: row.get(8)?,
+        submitted_to: row.get(9)?,
+        submitted_date: row.get(10)?,
+        due_date: row.get(11)?,
+        returned_date: row.get(12)?,
+        review_comments: row.get(13)?,
+        created_at: row.get(14)?,
+        updated_at: row.get(15)?,
+    })
+}
+
+const SUBMITTAL_SELECT: &str = "SELECT id, project_id, submittal_number, title, description, submittal_type, status, revision, submitted_by, submitted_to, submitted_date, due_date, returned_date, review_comments, created_at, updated_at FROM project_submittals";
+
+#[command]
+pub fn submittal_create(data: serde_json::Value) -> Result<ProjectSubmittal, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = uuid::Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO project_submittals (id, project_id, submittal_number, title, description, submittal_type, status, revision, submitted_by, submitted_to, submitted_date, due_date, returned_date, review_comments, created_at, updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+        rusqlite::params![
+            id,
+            data.get("projectId").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("submittalNumber").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("description").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("submittalType").and_then(|v| v.as_str()).unwrap_or("shop_drawing"),
+            data.get("status").and_then(|v| v.as_str()).unwrap_or("draft"),
+            data.get("revision").and_then(|v| v.as_str()).unwrap_or("A"),
+            data.get("submittedBy").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("submittedTo").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("submittedDate").and_then(|v| v.as_i64()),
+            data.get("dueDate").and_then(|v| v.as_i64()),
+            data.get("returnedDate").and_then(|v| v.as_i64()),
+            data.get("reviewComments").and_then(|v| v.as_str()).unwrap_or(""),
+            now, now
+        ],
+    ).map_err(|e| e.to_string())?;
+    conn.query_row(&format!("{} WHERE id = ?1", SUBMITTAL_SELECT), rusqlite::params![id], map_submittal_row)
+        .map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn submittal_list(project_id: Option<String>) -> Result<Vec<ProjectSubmittal>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let pid = project_id.unwrap_or_default();
+    let sql = if pid.is_empty() {
+        format!("{} ORDER BY created_at DESC", SUBMITTAL_SELECT)
+    } else {
+        format!("{} WHERE project_id = ?1 ORDER BY created_at DESC", SUBMITTAL_SELECT)
+    };
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let submittals: Vec<ProjectSubmittal> = if pid.is_empty() {
+        stmt.query_map([], map_submittal_row).map_err(|e| e.to_string())?
+            .filter_map(|r| r.ok()).collect()
+    } else {
+        stmt.query_map(rusqlite::params![pid], map_submittal_row).map_err(|e| e.to_string())?
+            .filter_map(|r| r.ok()).collect()
+    };
+    Ok(submittals)
+}
+
+#[command]
+pub fn submittal_update(id: String, data: serde_json::Value) -> Result<ProjectSubmittal, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let current = conn.query_row(&format!("{} WHERE id = ?1", SUBMITTAL_SELECT), rusqlite::params![id], map_submittal_row)
+        .map_err(|e| format!("Submittal not found: {}", e))?;
+    conn.execute(
+        "UPDATE project_submittals SET submittal_number=?1, title=?2, description=?3, submittal_type=?4, status=?5, revision=?6, submitted_by=?7, submitted_to=?8, submitted_date=?9, due_date=?10, returned_date=?11, review_comments=?12, updated_at=?13 WHERE id=?14",
+        rusqlite::params![
+            data.get("submittalNumber").and_then(|v| v.as_str()).unwrap_or(&current.submittal_number),
+            data.get("title").and_then(|v| v.as_str()).unwrap_or(&current.title),
+            data.get("description").and_then(|v| v.as_str()).unwrap_or(&current.description),
+            data.get("submittalType").and_then(|v| v.as_str()).unwrap_or(&current.submittal_type),
+            data.get("status").and_then(|v| v.as_str()).unwrap_or(&current.status),
+            data.get("revision").and_then(|v| v.as_str()).unwrap_or(&current.revision),
+            data.get("submittedBy").and_then(|v| v.as_str()).unwrap_or(&current.submitted_by),
+            data.get("submittedTo").and_then(|v| v.as_str()).unwrap_or(&current.submitted_to),
+            data.get("submittedDate").and_then(|v| v.as_i64()).or(current.submitted_date),
+            data.get("dueDate").and_then(|v| v.as_i64()).or(current.due_date),
+            data.get("returnedDate").and_then(|v| v.as_i64()).or(current.returned_date),
+            data.get("reviewComments").and_then(|v| v.as_str()).unwrap_or(&current.review_comments),
+            now, id
+        ],
+    ).map_err(|e| e.to_string())?;
+    conn.query_row(&format!("{} WHERE id = ?1", SUBMITTAL_SELECT), rusqlite::params![id], map_submittal_row)
+        .map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn submittal_delete(id: String) -> Result<(), String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    conn.execute("DELETE FROM project_submittals WHERE id = ?1", rusqlite::params![id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+
+// ============================================================================
+// CONTACT REGISTRY COMMANDS (schema v17)
+// ============================================================================
+
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct ProjectContact {
+    pub id: String,
+    pub name: String,
+    pub company: String,
+    pub email: String,
+    pub phone: String,
+    pub role: String,
+    pub notes: String,
+    pub projects: String, // JSON array of project IDs/names
+    pub source: String,   // "manual" | "rfi" | "co" | "submittal" | "email"
+    #[serde(rename = "createdAt")]
+    pub created_at: i64,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+fn row_to_contact(row: &rusqlite::Row) -> rusqlite::Result<ProjectContact> {
+    Ok(ProjectContact {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        company: row.get(2)?,
+        email: row.get(3)?,
+        phone: row.get(4)?,
+        role: row.get(5)?,
+        notes: row.get(6)?,
+        projects: row.get(7)?,
+        source: row.get(8)?,
+        created_at: row.get(9)?,
+        updated_at: row.get(10)?,
+    })
+}
+
+#[command]
+pub fn contact_create(data: serde_json::Value) -> Result<ProjectContact, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = uuid::Uuid::new_v4().to_string();
+
+    let name = data.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let company = data.get("company").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let email = data.get("email").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let phone = data.get("phone").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let role = data.get("role").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let notes = data.get("notes").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let projects = data.get("projects").map(|v| v.to_string()).unwrap_or_else(|| "[]".to_string());
+    let source = data.get("source").and_then(|v| v.as_str()).unwrap_or("manual").to_string();
+
+    conn.execute(
+        "INSERT INTO project_contacts (id,name,company,email,phone,role,notes,projects,source,created_at,updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        rusqlite::params![id, name, company, email, phone, role, notes, projects, source, now, now],
+    ).map_err(|e| e.to_string())?;
+
+    conn.query_row(
+        "SELECT id,name,company,email,phone,role,notes,projects,source,created_at,updated_at FROM project_contacts WHERE id=?1",
+        rusqlite::params![id],
+        row_to_contact,
+    ).map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn contact_list() -> Result<Vec<ProjectContact>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let mut stmt = conn.prepare(
+        "SELECT id,name,company,email,phone,role,notes,projects,source,created_at,updated_at
+         FROM project_contacts ORDER BY company ASC, name ASC"
+    ).map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], row_to_contact).map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn contact_get(id: String) -> Result<ProjectContact, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    conn.query_row(
+        "SELECT id,name,company,email,phone,role,notes,projects,source,created_at,updated_at FROM project_contacts WHERE id=?1",
+        rusqlite::params![id],
+        row_to_contact,
+    ).map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn contact_update(id: String, data: serde_json::Value) -> Result<ProjectContact, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let now = chrono::Utc::now().timestamp_millis();
+
+    let current = conn.query_row(
+        "SELECT id,name,company,email,phone,role,notes,projects,source,created_at,updated_at FROM project_contacts WHERE id=?1",
+        rusqlite::params![id],
+        row_to_contact,
+    ).map_err(|e| e.to_string())?;
+
+    let name = data.get("name").and_then(|v| v.as_str()).unwrap_or(&current.name).to_string();
+    let company = data.get("company").and_then(|v| v.as_str()).unwrap_or(&current.company).to_string();
+    let email = data.get("email").and_then(|v| v.as_str()).unwrap_or(&current.email).to_string();
+    let phone = data.get("phone").and_then(|v| v.as_str()).unwrap_or(&current.phone).to_string();
+    let role = data.get("role").and_then(|v| v.as_str()).unwrap_or(&current.role).to_string();
+    let notes = data.get("notes").and_then(|v| v.as_str()).unwrap_or(&current.notes).to_string();
+    let projects = data.get("projects").map(|v| v.to_string()).unwrap_or(current.projects.clone());
+
+    conn.execute(
+        "UPDATE project_contacts SET name=?2,company=?3,email=?4,phone=?5,role=?6,notes=?7,projects=?8,updated_at=?9 WHERE id=?1",
+        rusqlite::params![id, name, company, email, phone, role, notes, projects, now],
+    ).map_err(|e| e.to_string())?;
+
+    conn.query_row(
+        "SELECT id,name,company,email,phone,role,notes,projects,source,created_at,updated_at FROM project_contacts WHERE id=?1",
+        rusqlite::params![id],
+        row_to_contact,
+    ).map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn contact_delete(id: String) -> Result<(), String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    conn.execute("DELETE FROM project_contacts WHERE id=?1", rusqlite::params![id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Auto-extract unique contacts from all RFI sent_to / raised_by, CO submitted_to,
+/// and submittal submitted_to fields. Inserts new records, skips duplicates by name+company.
+#[command]
+pub fn contact_extract_from_registers() -> Result<usize, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut inserted = 0usize;
+
+    // Collect name candidates from multiple columns
+    let mut candidates: Vec<(String, String)> = Vec::new(); // (name, source)
+
+    let collect_column = |table: &str, col: &str, source: &str, rows: &mut Vec<(String, String)>| {
+        let sql = format!("SELECT DISTINCT {} FROM {} WHERE {} IS NOT NULL AND {} != ''", col, table, col, col);
+        let _ = conn.prepare(&sql).and_then(|mut stmt| {
+            stmt.query_map([], |row| row.get::<_, String>(0)).map(|it| {
+                for val in it.flatten() {
+                    for name in val.split([',', ';', '/', '\n']) {
+                        let trimmed = name.trim().to_string();
+                        if !trimmed.is_empty() && trimmed.len() < 100 {
+                            rows.push((trimmed, source.to_string()));
+                        }
+                    }
+                }
+            })
+        });
+    };
+
+    collect_column("rfis", "sent_to", "rfi", &mut candidates);
+    collect_column("rfis", "raised_by", "rfi", &mut candidates);
+    collect_column("rfis", "assigned_to", "rfi", &mut candidates);
+    collect_column("change_orders", "submitted_to", "co", &mut candidates);
+    collect_column("change_orders", "raised_by", "co", &mut candidates);
+    collect_column("project_submittals", "submitted_to", "submittal", &mut candidates);
+    collect_column("project_submittals", "submitted_by", "submittal", &mut candidates);
+
+    for (raw_name, source) in candidates {
+        // Check for duplicate by name (case-insensitive)
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM project_contacts WHERE LOWER(name)=LOWER(?1))",
+            rusqlite::params![raw_name],
+            |row| row.get(0),
+        ).unwrap_or(false);
+
+        if !exists {
+            let id = uuid::Uuid::new_v4().to_string();
+            let _ = conn.execute(
+                "INSERT INTO project_contacts (id,name,company,email,phone,role,notes,projects,source,created_at,updated_at)
+                 VALUES (?1,?2,'','','','','','[]',?3,?4,?4)",
+                rusqlite::params![id, raw_name, source, now],
+            );
+            inserted += 1;
+        }
+    }
+
+    Ok(inserted)
+}
+
+
+// ============================================================================
+// RFI (Request for Information) COMMANDS
+// ============================================================================
+
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct Rfi {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: Option<String>,
+    #[serde(rename = "rfiNo")]
+    pub rfi_number: String,
+    pub subject: String,
+    pub question: String,       // stored in DB as `description`
+    pub response: String,       // stored in DB as `answer`
+    #[serde(rename = "specRef")]
+    pub spec_ref: String,
+    pub category: String,
+    pub status: String,
+    pub priority: String,
+    #[serde(rename = "raisedBy")]
+    pub raised_by: String,
+    #[serde(rename = "sentTo")]
+    pub sent_to: String,
+    #[serde(rename = "assignedTo")]
+    pub assigned_to: Option<String>,
+    #[serde(rename = "dateRaised")]
+    pub date_raised: Option<i64>,
+    #[serde(rename = "responseDue")]
+    pub due_date: Option<i64>,
+    #[serde(rename = "answeredAt")]
+    pub answered_at: Option<i64>,
+    #[serde(rename = "costImpact")]
+    pub cost_impact: bool,
+    #[serde(rename = "costNote")]
+    pub cost_note: String,
+    pub tags: Vec<String>,
+    #[serde(rename = "createdAt")]
+    pub created_at: i64,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+fn map_rfi_row(row: &rusqlite::Row) -> rusqlite::Result<Rfi> {
+    Ok(Rfi {
+        id: row.get("id")?,
+        project_id: row.get("project_id")?,
+        rfi_number: row.get::<_, String>("rfi_number").unwrap_or_default(),
+        subject: row.get("subject")?,
+        question: row.get::<_, String>("description").unwrap_or_default(),
+        response: row.get::<_, String>("answer").unwrap_or_default(),
+        spec_ref: row.get::<_, String>("spec_ref").unwrap_or_default(),
+        category: row.get::<_, String>("category").unwrap_or_else(|_| "other".to_string()),
+        status: row.get::<_, String>("status").unwrap_or_else(|_| "draft".to_string()),
+        priority: row.get::<_, String>("priority").unwrap_or_else(|_| "medium".to_string()),
+        raised_by: row.get::<_, String>("raised_by")
+            .or_else(|_| row.get::<_, String>("requested_by"))
+            .unwrap_or_default(),
+        sent_to: row.get::<_, String>("sent_to").unwrap_or_default(),
+        assigned_to: row.get::<_, Option<String>>("assigned_to").unwrap_or(None),
+        date_raised: row.get::<_, Option<i64>>("date_raised").unwrap_or(None),
+        due_date: row.get::<_, Option<i64>>("due_date").unwrap_or(None),
+        answered_at: row.get::<_, Option<i64>>("answered_at").unwrap_or(None),
+        cost_impact: row.get::<_, i64>("cost_impact").unwrap_or(0) != 0,
+        cost_note: row.get::<_, String>("cost_note").unwrap_or_default(),
+        tags: serde_json::from_str(
+            &row.get::<_, String>("tags").unwrap_or_else(|_| "[]".to_string())
+        ).unwrap_or_default(),
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+#[command]
+pub fn rfi_create(data: serde_json::Value) -> Result<Rfi, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = Uuid::new_v4().to_string();
+
+    let rfi = Rfi {
+        id: id.clone(),
+        project_id: data.get("projectId").and_then(|v| v.as_str()).map(|s| s.to_string()),
+        rfi_number: data.get("rfiNo").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        subject: data.get("subject").and_then(|v| v.as_str()).unwrap_or("Untitled RFI").to_string(),
+        question: data.get("question").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        response: String::new(),
+        spec_ref: data.get("specRef").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        category: data.get("category").and_then(|v| v.as_str()).unwrap_or("other").to_string(),
+        status: data.get("status").and_then(|v| v.as_str()).unwrap_or("draft").to_string(),
+        priority: data.get("priority").and_then(|v| v.as_str()).unwrap_or("medium").to_string(),
+        raised_by: data.get("raisedBy").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        sent_to: data.get("sentTo").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        assigned_to: data.get("assignedTo").and_then(|v| v.as_str()).map(|s| s.to_string()),
+        date_raised: data.get("dateRaised").and_then(|v| v.as_i64()),
+        due_date: data.get("responseDue").and_then(|v| v.as_i64()),
+        answered_at: None,
+        cost_impact: data.get("costImpact").and_then(|v| v.as_bool()).unwrap_or(false),
+        cost_note: data.get("costNote").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        tags: vec![],
+        created_at: now,
+        updated_at: now,
+    };
+
+    let cost_impact_int: i64 = if rfi.cost_impact { 1 } else { 0 };
+
+    database::execute(
+        "INSERT INTO rfis (id, project_id, rfi_number, subject, description, spec_ref, category, status, priority, raised_by, sent_to, assigned_to, date_raised, due_date, answered_at, answer, cost_impact, cost_note, tags, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+        &[
+            &rfi.id,
+            &rfi.project_id,
+            &rfi.rfi_number,
+            &rfi.subject,
+            &rfi.question,
+            &rfi.spec_ref,
+            &rfi.category,
+            &rfi.status,
+            &rfi.priority,
+            &rfi.raised_by,
+            &rfi.sent_to,
+            &rfi.assigned_to,
+            &rfi.date_raised,
+            &rfi.due_date,
+            &rfi.answered_at,
+            &"",
+            &cost_impact_int,
+            &rfi.cost_note,
+            &"[]",
+            &rfi.created_at,
+            &rfi.updated_at,
+        ]
+    ).map_err(|e| e.to_string())?;
+
+    Ok(rfi)
+}
+
+#[command]
+pub fn rfi_list(project_id: Option<String>) -> Result<Vec<Rfi>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let sql = match &project_id {
+        Some(_) => "SELECT * FROM rfis WHERE project_id = ?1 ORDER BY updated_at DESC",
+        None => "SELECT * FROM rfis ORDER BY updated_at DESC",
+    };
+
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+
+    let rows = if let Some(pid) = project_id {
+        stmt.query_map([pid], map_rfi_row)
+    } else {
+        stmt.query_map([], map_rfi_row)
+    }
+    .map_err(|e| e.to_string())?;
+
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn get_rfi_list(project_id: Option<String>) -> Result<Vec<Rfi>, String> {
+    rfi_list(project_id)
+}
+
+#[command]
+pub fn rfi_get(id: String) -> Result<Option<Rfi>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn
+        .prepare("SELECT * FROM rfis WHERE id = ?1")
+        .map_err(|e| e.to_string())?;
+
+    let result = stmt.query_row([&id], map_rfi_row);
+
+    match result {
+        Ok(rfi) => Ok(Some(rfi)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+pub fn rfi_update(id: String, data: serde_json::Value) -> Result<Rfi, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let current = rfi_get(id.clone())?.ok_or("RFI not found")?;
+
+    let response = data.get("response").and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or(current.response.clone());
+
+    let answered_at = if !response.is_empty() && current.response.is_empty() {
+        Some(now)
+    } else {
+        current.answered_at
+    };
+
+    let cost_impact = data.get("costImpact").and_then(|v| v.as_bool())
+        .unwrap_or(current.cost_impact);
+    let cost_impact_int: i64 = if cost_impact { 1 } else { 0 };
+
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let rows_affected = conn.execute(
+        "UPDATE rfis SET rfi_number=?1, subject=?2, description=?3, spec_ref=?4, category=?5, status=?6, priority=?7, raised_by=?8, sent_to=?9, assigned_to=?10, date_raised=?11, due_date=?12, answered_at=?13, answer=?14, cost_impact=?15, cost_note=?16, updated_at=?17 WHERE id=?18",
+        rusqlite::params![
+            data.get("rfiNo").and_then(|v| v.as_str()).unwrap_or(&current.rfi_number),
+            data.get("subject").and_then(|v| v.as_str()).unwrap_or(&current.subject),
+            data.get("question").and_then(|v| v.as_str()).unwrap_or(&current.question),
+            data.get("specRef").and_then(|v| v.as_str()).unwrap_or(&current.spec_ref),
+            data.get("category").and_then(|v| v.as_str()).unwrap_or(&current.category),
+            data.get("status").and_then(|v| v.as_str()).unwrap_or(&current.status),
+            data.get("priority").and_then(|v| v.as_str()).unwrap_or(&current.priority),
+            data.get("raisedBy").and_then(|v| v.as_str()).unwrap_or(&current.raised_by),
+            data.get("sentTo").and_then(|v| v.as_str()).unwrap_or(&current.sent_to),
+            data.get("assignedTo").and_then(|v| v.as_str()).map(|s| s.to_string()).or(current.assigned_to),
+            data.get("dateRaised").and_then(|v| v.as_i64()).or(current.date_raised),
+            data.get("responseDue").and_then(|v| v.as_i64()).or(current.due_date),
+            answered_at,
+            response,
+            cost_impact_int,
+            data.get("costNote").and_then(|v| v.as_str()).unwrap_or(&current.cost_note),
+            now,
+            id
+        ]
+    ).map_err(|e| e.to_string())?;
+
+    if rows_affected == 0 {
+        return Err("RFI update failed: no rows affected".to_string());
+    }
+
+    drop(guard); // release mutex before re-acquiring in rfi_get
+    rfi_get(id)?.ok_or("RFI not found after update".to_string())
+}
+
+#[command]
+pub fn rfi_delete(id: String) -> Result<(), String> {
+    database::execute("DELETE FROM rfis WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+
+// ============================================================================
+// CHANGE ORDER COMMANDS
+// ============================================================================
+
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct ChangeOrder {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: Option<String>,
+    #[serde(rename = "coNumber")]
+    pub co_number: String,
+    pub title: String,
+    pub description: String,
+    #[serde(rename = "coType")]
+    pub co_type: String,
+    pub status: String,
+    #[serde(rename = "raisedBy")]
+    pub raised_by: String,
+    #[serde(rename = "submittedTo")]
+    pub submitted_to: String,
+    #[serde(rename = "dateRaised")]
+    pub date_raised: Option<i64>,
+    #[serde(rename = "dateRequired")]
+    pub date_required: Option<i64>,
+    #[serde(rename = "dateApproved")]
+    pub date_approved: Option<i64>,
+    #[serde(rename = "costImpact")]
+    pub cost_impact: f64,
+    #[serde(rename = "scheduleImpactDays")]
+    pub schedule_impact_days: i64,
+    #[serde(rename = "contractRef")]
+    pub contract_ref: String,
+    #[serde(rename = "linkedRfiId")]
+    pub linked_rfi_id: String,
+    #[serde(rename = "linkedTransmittalId")]
+    pub linked_transmittal_id: String,
+    pub notes: String,
+    #[serde(rename = "createdAt")]
+    pub created_at: i64,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+fn map_co_row(row: &rusqlite::Row) -> rusqlite::Result<ChangeOrder> {
+    Ok(ChangeOrder {
+        id: row.get("id")?,
+        project_id: row.get("project_id").ok(),
+        co_number: row.get::<_, String>("co_number").unwrap_or_default(),
+        title: row.get::<_, String>("title").unwrap_or_default(),
+        description: row.get::<_, String>("description").unwrap_or_default(),
+        co_type: row.get::<_, String>("co_type").unwrap_or_else(|_| "addition".to_string()),
+        status: row.get::<_, String>("status").unwrap_or_else(|_| "draft".to_string()),
+        raised_by: row.get::<_, String>("raised_by").unwrap_or_default(),
+        submitted_to: row.get::<_, String>("submitted_to").unwrap_or_default(),
+        date_raised: row.get("date_raised").ok(),
+        date_required: row.get("date_required").ok(),
+        date_approved: row.get("date_approved").ok(),
+        cost_impact: row.get::<_, f64>("cost_impact").unwrap_or(0.0),
+        schedule_impact_days: row.get::<_, i64>("schedule_impact_days").unwrap_or(0),
+        contract_ref: row.get::<_, String>("contract_ref").unwrap_or_default(),
+        linked_rfi_id: row.get::<_, String>("linked_rfi_id").unwrap_or_default(),
+        linked_transmittal_id: row.get::<_, String>("linked_transmittal_id").unwrap_or_default(),
+        notes: row.get::<_, String>("notes").unwrap_or_default(),
+        created_at: row.get::<_, i64>("created_at").unwrap_or(0),
+        updated_at: row.get::<_, i64>("updated_at").unwrap_or(0),
+    })
+}
+
+
+// ============================================================================
+// TRANSMITTAL COMMANDS (schema v18 — proper table, migrated from notes)
+// ============================================================================
+
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct Transmittal {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: Option<String>,
+    pub title: String,
+    #[serde(rename = "refNo")]
+    pub ref_no: String,
+    pub revision: String,
+    #[serde(rename = "type")]
+    pub transmittal_type: String,
+    #[serde(rename = "sentTo")]
+    pub sent_to: String,
+    #[serde(rename = "sentDate")]
+    pub sent_date: Option<i64>,
+    pub status: String,
+    pub description: String,
+    pub drawings: String, // JSON array string
+    #[serde(rename = "linkedRfiId")]
+    pub linked_rfi_id: Option<String>,
+    #[serde(rename = "createdAt")]
+    pub created_at: i64,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+fn row_to_transmittal(row: &rusqlite::Row) -> rusqlite::Result<Transmittal> {
+    Ok(Transmittal {
+        id: row.get("id")?,
+        project_id: row.get("project_id")?,
+        title: row.get("title")?,
+        ref_no: row.get::<_, String>("ref_no").unwrap_or_default(),
+        revision: row.get::<_, String>("revision").unwrap_or_else(|_| "Rev A".to_string()),
+        transmittal_type: row.get::<_, String>("type").unwrap_or_else(|_| "other".to_string()),
+        sent_to: row.get::<_, String>("sent_to").unwrap_or_default(),
+        sent_date: row.get("sent_date")?,
+        status: row.get::<_, String>("status").unwrap_or_else(|_| "draft".to_string()),
+        description: row.get::<_, String>("description").unwrap_or_default(),
+        drawings: row.get::<_, String>("drawings").unwrap_or_else(|_| "[]".to_string()),
+        linked_rfi_id: row.get("linked_rfi_id")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+#[command]
+pub fn transmittal_create(data: serde_json::Value) -> Result<Transmittal, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = uuid::Uuid::new_v4().to_string();
+
+    let title = data.get("title").and_then(|v| v.as_str()).unwrap_or("Untitled").to_string();
+    let project_id = data.get("projectId").or_else(|| data.get("project_id")).and_then(|v| v.as_str()).map(|s| s.to_string());
+    let ref_no = data.get("refNo").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let revision = data.get("revision").and_then(|v| v.as_str()).unwrap_or("Rev A").to_string();
+    let tx_type = data.get("type").or_else(|| data.get("transmittalType")).and_then(|v| v.as_str()).unwrap_or("other").to_string();
+    let sent_to = data.get("sentTo").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let sent_date = data.get("sentDate").and_then(|v| v.as_i64());
+    let status = data.get("status").and_then(|v| v.as_str()).unwrap_or("draft").to_string();
+    let description = data.get("description").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let drawings = data.get("drawings").map(|v| v.to_string()).unwrap_or_else(|| "[]".to_string());
+    let linked_rfi_id = data.get("linkedRfiId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string());
+
+    conn.execute(
+        "INSERT INTO transmittals (id,project_id,title,ref_no,revision,type,sent_to,sent_date,status,description,drawings,linked_rfi_id,created_at,updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13)",
+        rusqlite::params![id, project_id, title, ref_no, revision, tx_type, sent_to, sent_date, status, description, drawings, linked_rfi_id, now],
+    ).map_err(|e| e.to_string())?;
+
+    conn.query_row(
+        "SELECT id,project_id,title,ref_no,revision,type,sent_to,sent_date,status,description,drawings,linked_rfi_id,created_at,updated_at FROM transmittals WHERE id=?1",
+        rusqlite::params![id],
+        row_to_transmittal,
+    ).map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn transmittal_list(project_id: Option<String>) -> Result<Vec<Transmittal>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let sql = if project_id.is_some() {
+        "SELECT id,project_id,title,ref_no,revision,type,sent_to,sent_date,status,description,drawings,linked_rfi_id,created_at,updated_at FROM transmittals WHERE project_id=?1 ORDER BY created_at DESC"
+    } else {
+        "SELECT id,project_id,title,ref_no,revision,type,sent_to,sent_date,status,description,drawings,linked_rfi_id,created_at,updated_at FROM transmittals ORDER BY created_at DESC"
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let rows = if let Some(pid) = project_id {
+        stmt.query_map(rusqlite::params![pid], row_to_transmittal)
+    } else {
+        stmt.query_map([], row_to_transmittal)
+    }.map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn transmittal_get(id: String) -> Result<Transmittal, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    conn.query_row(
+        "SELECT id,project_id,title,ref_no,revision,type,sent_to,sent_date,status,description,drawings,linked_rfi_id,created_at,updated_at FROM transmittals WHERE id=?1",
+        rusqlite::params![id],
+        row_to_transmittal,
+    ).map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn transmittal_update(id: String, data: serde_json::Value) -> Result<Transmittal, String> {
+    let current = transmittal_get(id.clone())?;
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let now = chrono::Utc::now().timestamp_millis();
+
+    let title = data.get("title").and_then(|v| v.as_str()).unwrap_or(&current.title).to_string();
+    let ref_no = data.get("refNo").and_then(|v| v.as_str()).unwrap_or(&current.ref_no).to_string();
+    let revision = data.get("revision").and_then(|v| v.as_str()).unwrap_or(&current.revision).to_string();
+    let tx_type = data.get("type").and_then(|v| v.as_str()).unwrap_or(&current.transmittal_type).to_string();
+    let sent_to = data.get("sentTo").and_then(|v| v.as_str()).unwrap_or(&current.sent_to).to_string();
+    let sent_date = if data.get("sentDate").is_some() { data.get("sentDate").and_then(|v| v.as_i64()) } else { current.sent_date };
+    let status = data.get("status").and_then(|v| v.as_str()).unwrap_or(&current.status).to_string();
+    let description = data.get("description").and_then(|v| v.as_str()).unwrap_or(&current.description).to_string();
+    let drawings = data.get("drawings").map(|v| v.to_string()).unwrap_or(current.drawings.clone());
+    let linked_rfi_id = if data.get("linkedRfiId").is_some() {
+        data.get("linkedRfiId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string())
+    } else { current.linked_rfi_id };
+
+    conn.execute(
+        "UPDATE transmittals SET title=?2,ref_no=?3,revision=?4,type=?5,sent_to=?6,sent_date=?7,status=?8,description=?9,drawings=?10,linked_rfi_id=?11,updated_at=?12 WHERE id=?1",
+        rusqlite::params![id, title, ref_no, revision, tx_type, sent_to, sent_date, status, description, drawings, linked_rfi_id, now],
+    ).map_err(|e| e.to_string())?;
+
+    conn.query_row(
+        "SELECT id,project_id,title,ref_no,revision,type,sent_to,sent_date,status,description,drawings,linked_rfi_id,created_at,updated_at FROM transmittals WHERE id=?1",
+        rusqlite::params![id],
+        row_to_transmittal,
+    ).map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn transmittal_delete(id: String) -> Result<(), String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    conn.execute("DELETE FROM transmittals WHERE id=?1", rusqlite::params![id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[command]
+pub fn co_list(project_id: Option<String>) -> Result<Vec<ChangeOrder>, String> {
+    let conn = database::get_connection();
+    let conn = conn.as_ref().ok_or("DB not initialized")?;
+    let sql = if project_id.is_some() {
+        "SELECT * FROM change_orders WHERE project_id = ?1 ORDER BY created_at DESC"
+    } else {
+        "SELECT * FROM change_orders ORDER BY created_at DESC"
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let rows = if let Some(pid) = project_id {
+        stmt.query_map([pid], map_co_row)
+    } else {
+        stmt.query_map([], map_co_row)
+    }.map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn co_get(id: String) -> Result<ChangeOrder, String> {
+    let conn = database::get_connection();
+    let conn = conn.as_ref().ok_or("DB not initialized")?;
+    let mut stmt = conn.prepare("SELECT * FROM change_orders WHERE id = ?1").map_err(|e| e.to_string())?;
+    stmt.query_row([&id], map_co_row).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChangeOrderCreate {
+    #[serde(rename = "projectId")]
+    pub project_id: Option<String>,
+    #[serde(rename = "coNumber")]
+    pub co_number: Option<String>,
+    pub title: String,
+    pub description: Option<String>,
+    #[serde(rename = "coType")]
+    pub co_type: Option<String>,
+    pub status: Option<String>,
+    #[serde(rename = "raisedBy")]
+    pub raised_by: Option<String>,
+    #[serde(rename = "submittedTo")]
+    pub submitted_to: Option<String>,
+    #[serde(rename = "dateRaised")]
+    pub date_raised: Option<i64>,
+    #[serde(rename = "dateRequired")]
+    pub date_required: Option<i64>,
+    #[serde(rename = "costImpact")]
+    pub cost_impact: Option<f64>,
+    #[serde(rename = "scheduleImpactDays")]
+    pub schedule_impact_days: Option<i64>,
+    #[serde(rename = "contractRef")]
+    pub contract_ref: Option<String>,
+    #[serde(rename = "linkedRfiId")]
+    pub linked_rfi_id: Option<String>,
+    #[serde(rename = "linkedTransmittalId")]
+    pub linked_transmittal_id: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[command]
+pub fn co_create(data: ChangeOrderCreate) -> Result<ChangeOrder, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = Uuid::new_v4().to_string();
+    database::execute(
+        "INSERT INTO change_orders (id, project_id, co_number, title, description, co_type, status, raised_by, submitted_to, date_raised, date_required, cost_impact, schedule_impact_days, contract_ref, linked_rfi_id, linked_transmittal_id, notes, created_at, updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+        &[
+            &id, &data.project_id, &data.co_number.unwrap_or_default(),
+            &data.title, &data.description.unwrap_or_default(),
+            &data.co_type.unwrap_or_else(|| "addition".to_string()),
+            &data.status.unwrap_or_else(|| "draft".to_string()),
+            &data.raised_by.unwrap_or_default(), &data.submitted_to.unwrap_or_default(),
+            &data.date_raised, &data.date_required,
+            &data.cost_impact.unwrap_or(0.0), &data.schedule_impact_days.unwrap_or(0),
+            &data.contract_ref.unwrap_or_default(),
+            &data.linked_rfi_id.unwrap_or_default(),
+            &data.linked_transmittal_id.unwrap_or_default(),
+            &data.notes.unwrap_or_default(), &now, &now,
+        ],
+    ).map_err(|e| e.to_string())?;
+    co_get(id)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChangeOrderUpdate {
+    #[serde(rename = "coNumber")]
+    pub co_number: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    #[serde(rename = "coType")]
+    pub co_type: Option<String>,
+    pub status: Option<String>,
+    #[serde(rename = "raisedBy")]
+    pub raised_by: Option<String>,
+    #[serde(rename = "submittedTo")]
+    pub submitted_to: Option<String>,
+    #[serde(rename = "dateRaised")]
+    pub date_raised: Option<i64>,
+    #[serde(rename = "dateRequired")]
+    pub date_required: Option<i64>,
+    #[serde(rename = "dateApproved")]
+    pub date_approved: Option<i64>,
+    #[serde(rename = "costImpact")]
+    pub cost_impact: Option<f64>,
+    #[serde(rename = "scheduleImpactDays")]
+    pub schedule_impact_days: Option<i64>,
+    #[serde(rename = "contractRef")]
+    pub contract_ref: Option<String>,
+    #[serde(rename = "linkedRfiId")]
+    pub linked_rfi_id: Option<String>,
+    #[serde(rename = "linkedTransmittalId")]
+    pub linked_transmittal_id: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[command]
+pub fn co_update(id: String, data: ChangeOrderUpdate) -> Result<ChangeOrder, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    // Fetch current record first (guard released when this block ends)
+    let current = co_get(id.clone())?;
+    let co_number = data.co_number.unwrap_or(current.co_number);
+    let title = data.title.unwrap_or(current.title);
+    let description = data.description.unwrap_or(current.description);
+    let co_type = data.co_type.unwrap_or(current.co_type);
+    let status = data.status.unwrap_or(current.status);
+    let raised_by = data.raised_by.unwrap_or(current.raised_by);
+    let submitted_to = data.submitted_to.unwrap_or(current.submitted_to);
+    let date_raised = data.date_raised.or(current.date_raised);
+    let date_required = data.date_required.or(current.date_required);
+    let date_approved = data.date_approved.or(current.date_approved);
+    let cost_impact = data.cost_impact.unwrap_or(current.cost_impact);
+    let schedule_impact_days = data.schedule_impact_days.unwrap_or(current.schedule_impact_days);
+    let contract_ref = data.contract_ref.unwrap_or(current.contract_ref);
+    let linked_rfi_id = data.linked_rfi_id.unwrap_or(current.linked_rfi_id);
+    let linked_transmittal_id = data.linked_transmittal_id.unwrap_or(current.linked_transmittal_id);
+    let notes = data.notes.unwrap_or(current.notes);
+    // Acquire a fresh connection for the UPDATE (no lock held at this point)
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("DB not initialized")?;
+    conn.execute(
+        "UPDATE change_orders SET co_number=?1,title=?2,description=?3,co_type=?4,status=?5,raised_by=?6,submitted_to=?7,date_raised=?8,date_required=?9,date_approved=?10,cost_impact=?11,schedule_impact_days=?12,contract_ref=?13,linked_rfi_id=?14,linked_transmittal_id=?15,notes=?16,updated_at=?17 WHERE id=?18",
+        rusqlite::params![co_number,title,description,co_type,status,raised_by,submitted_to,date_raised,date_required,date_approved,cost_impact,schedule_impact_days,contract_ref,linked_rfi_id,linked_transmittal_id,notes,now,id],
+    ).map_err(|e| e.to_string())?;
+    // Read the updated record using same connection (guard still held)
+    let mut stmt = conn.prepare("SELECT * FROM change_orders WHERE id = ?1").map_err(|e| e.to_string())?;
+    stmt.query_row([&id], map_co_row).map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn co_delete(id: String) -> Result<(), String> {
+    database::execute("DELETE FROM change_orders WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ============================================================================
+// CEO + LIBRARIAN + FIELD WORKERS ARCHITECTURE
+// Upload-time preprocessing pipeline commands
+// ============================================================================

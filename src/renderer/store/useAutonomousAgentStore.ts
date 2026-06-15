@@ -1,0 +1,247 @@
+/**
+ * Autonomous Agent Store — Zustand
+ *
+ * Manages UI state for the autonomous agent:
+ *   - Loop state display (synced from eventBus)
+ *   - Active goals (synced from agent events)
+ *   - Pending approvals (Fix C: persisted to SQLite across restarts)
+ *   - Action log
+ *   - Enable/disable toggle (canonical source: useAiSettingsStore.autonomousAgentEnabled)
+ *   - Rate limit info
+ *   - Session override (Fix G: user directive injected into every planning prompt)
+ *
+ * IMPORTANT: The "enabled" state has ONE source of truth:
+ *   useAiSettingsStore.autonomousAgentEnabled
+ * This store derives its `isEnabled` from AiSettingsStore and syncs
+ * changes back to it.
+ */
+
+import { create } from 'zustand';
+import type { AgentGoal, AgentLoopState, AgentActionLogEntry, AgentApprovalRequest } from '../lib/autonomousAgent/types';
+import { getActionLog } from '../lib/autonomousAgent/reportingLayer';
+import { getCurrentDailyActionCount, getCurrentSessionActionCount } from '../lib/autonomousAgent/executionLayer';
+import { STORAGE_KEYS } from '../lib/autonomousAgent/types';
+import { useAiSettingsStore } from './useAiSettingsStore';
+import { tauriAdapter } from '../lib/tauriAdapter';
+import { autonomousAgent } from '../lib/autonomousAgent/AutonomousAgent';
+
+function getAgent() {
+  return autonomousAgent;
+}
+
+interface AgentErrorState {
+  hasError: boolean;
+  message: string | null;
+  since: number | null;
+}
+
+interface AutonomousAgentState {
+  // State
+  loopState: AgentLoopState;
+  activeGoals: AgentGoal[];
+  actionLog: AgentActionLogEntry[];
+  pendingApprovals: AgentApprovalRequest[];
+  isEnabled: boolean;
+  dailyActionCount: number;
+  sessionActionCount: number;
+  errorState: AgentErrorState;
+  /** Fix G: User directive prepended to every planning prompt this session */
+  sessionOverride: string | null;
+  /** Dynamic loop interval in ms — updated after each cycle based on urgency */
+  currentIntervalMs: number;
+
+  // Actions
+  addGoal: (projectId: string, description: string) => void;
+  removeGoal: (goalId: string) => void;
+  completeGoal: (goalId: string) => void;
+  toggleEnabled: () => void;
+  setEnabled: (enabled: boolean) => void;
+  setLoopState: (state: AgentLoopState) => void;
+  setGoals: (goals: AgentGoal[]) => void;
+  refreshActionLog: () => void;
+  refreshCounts: () => void;
+  refreshGoalsFromAgent: () => void;
+  addApprovalRequest: (request: AgentApprovalRequest) => void;
+  removeApprovalRequest: (id: string) => void;
+  clearError: () => void;
+  /** Fix G: Set user session directive; syncs to agent instance */
+  setSessionOverride: (text: string | null) => void;
+  /** Update the current loop interval displayed in the UI */
+  setCurrentInterval: (ms: number) => void;
+}
+
+export const useAutonomousAgentStore = create<AutonomousAgentState>((set, get) => ({
+  // Initial state — isEnabled derived from AiSettingsStore (the canonical source)
+  loopState: 'stopped',
+  activeGoals: loadPersistedGoals(),
+  actionLog: getActionLog(),
+  pendingApprovals: [],
+  isEnabled: useAiSettingsStore.getState().autonomousAgentEnabled,
+  dailyActionCount: getCurrentDailyActionCount(),
+  sessionActionCount: getCurrentSessionActionCount(),
+  errorState: { hasError: false, message: null, since: null },
+  sessionOverride: null,
+  currentIntervalMs: 60_000,
+
+  // Actions
+  addGoal: (projectId, description) => {
+    const goal = getAgent().addGoal(projectId, description);
+    set({ activeGoals: [...get().activeGoals, goal] });
+  },
+
+  removeGoal: (goalId) => {
+    getAgent().removeGoal(goalId);
+    set({ activeGoals: get().activeGoals.filter((g) => g.id !== goalId) });
+  },
+
+  completeGoal: (goalId) => {
+    getAgent().completeGoal(goalId);
+    set({
+      activeGoals: get().activeGoals.map((g) =>
+        g.id === goalId ? { ...g, status: 'completed' as const, updatedAt: Date.now() } : g
+      ),
+    });
+  },
+
+  toggleEnabled: () => {
+    const newEnabled = !get().isEnabled;
+    get().setEnabled(newEnabled);
+  },
+
+  setEnabled: (enabled) => {
+    set({ isEnabled: enabled });
+    // Sync to AiSettingsStore (canonical source of truth)
+    useAiSettingsStore.getState().updateSettings({ autonomousAgentEnabled: enabled });
+    // Sync to the actual agent
+    getAgent().setEnabled(enabled);
+  },
+
+  setLoopState: (state) => {
+    set({ loopState: state });
+  },
+
+  setGoals: (goals) => {
+    set({ activeGoals: goals });
+  },
+
+  refreshActionLog: () => {
+    set({ actionLog: getActionLog() });
+  },
+
+  refreshCounts: () => {
+    set({
+      dailyActionCount: getCurrentDailyActionCount(),
+      sessionActionCount: getCurrentSessionActionCount(),
+    });
+  },
+
+  refreshGoalsFromAgent: () => {
+    const goals = getAgent().getGoals();
+    set({ activeGoals: goals });
+  },
+
+  // Fix C: persist approval to SQLite on add
+  addApprovalRequest: (request) => {
+    set((state) => ({
+      pendingApprovals: [...state.pendingApprovals, request],
+    }));
+    void tauriAdapter.invoke('agent_approval_save', {
+      id: request.id,
+      goalId: request.goalId,
+      projectId: request.projectId,
+      projectName: request.projectName ?? '',
+      toolName: request.toolName,
+      args: request.args,
+      reasoning: request.reasoning,
+      requestedAt: request.requestedAt,
+      plan: request.plan,
+    }).catch(() => {
+      // Non-critical — approval is still shown in-memory
+    });
+  },
+
+  // Fix C: delete from SQLite on remove
+  removeApprovalRequest: (id) => {
+    set((state) => ({
+      pendingApprovals: state.pendingApprovals.filter((r) => r.id !== id),
+    }));
+    void tauriAdapter.invoke('agent_approval_delete', { id }).catch((e) =>
+      console.warn('[AutonomousAgentStore] Failed to delete approval from DB:', e)
+    );
+  },
+
+  clearError: () => {
+    set({ errorState: { hasError: false, message: null, since: null } });
+  },
+
+  // Fix G: sync directive to the agent instance
+  setSessionOverride: (text) => {
+    const trimmed = text?.trim() || null;
+    set({ sessionOverride: trimmed });
+    getAgent().setSessionOverride(trimmed);
+  },
+
+  setCurrentInterval: (ms) => set({ currentIntervalMs: ms }),
+}));
+
+// ── Fix C: Bootstrap approvals from SQLite on module init ─────────────────────
+
+void tauriAdapter.invoke<AgentApprovalRequest[]>('agent_approval_list', undefined)
+  .then((rows) => {
+    if (Array.isArray(rows) && rows.length > 0) {
+      useAutonomousAgentStore.setState({ pendingApprovals: rows });
+    }
+  })
+  .catch(() => {
+    // SQLite not ready yet (schema v5 not migrated) — start with empty queue
+  });
+
+// ── Bridge: eventBus → Store ──────────────────────────────────────────────────
+
+import { eventBus } from '../lib/eventBus';
+
+eventBus.on('agent:loop_state_changed', (event) => {
+  useAutonomousAgentStore.getState().setLoopState(event.data.state as AgentLoopState);
+});
+
+eventBus.on('agent:goal_created', (event) => {
+  const store = useAutonomousAgentStore.getState();
+  if (!store.activeGoals.some((g) => g.id === event.data.goalId)) {
+    store.refreshGoalsFromAgent();
+  }
+});
+
+eventBus.on('agent:goal_completed', (event) => {
+  useAutonomousAgentStore.setState({
+    activeGoals: useAutonomousAgentStore.getState().activeGoals.map((g) =>
+      g.id === event.data.goalId ? { ...g, status: 'completed' as const, updatedAt: Date.now() } : g
+    ),
+  });
+});
+
+// Wire approval requests from executionLayer into the store
+eventBus.on('agent:approval_required', (event) => {
+  const request = event.data?.approvalRequest as AgentApprovalRequest | undefined;
+  if (request) {
+    useAutonomousAgentStore.getState().addApprovalRequest(request);
+  }
+});
+
+// Wire agent error events
+eventBus.on('agent:error' as any, (event) => {
+  const { message, since } = event.data as { message: string; since: number };
+  useAutonomousAgentStore.setState({
+    errorState: { hasError: true, message, since },
+  });
+});
+
+// ── Persistence helpers ────────────────────────────────────────────────────────
+
+function loadPersistedGoals(): AgentGoal[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.goals);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}

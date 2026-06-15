@@ -1,0 +1,78 @@
+# Dependencies
+node_modules
+.pnp
+.pnp.js
+
+# Production
+dist
+release
+build
+
+# Testing
+coverage
+
+# Environment variables
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+logs
+*.log
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Electron
+out/
+*.tgz
+
+# Database
+*.db
+*.db-shm
+*.db-wal
+
+# User data
+userData/
+
+# Temporary files
+temp/
+tmp/
+temp_check/
+temp_extract/
+
+# Accidental build/shell artifacts
+$null
+nul
+UTF8
+*.tsbuildinfo
+
+# Tauri build artifacts
+src-tauri/target/
+
+# Bundled AI components (large files, download separately)
+src-tauri/bin/*.exe
+src-tauri/resources/models/*.gguf
+
+# Compiled binaries / DLLs — build artifacts, not source (keeps the repo source-only)
+*.exe
+*.dll
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/

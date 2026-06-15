@@ -1,0 +1,588 @@
+/**
+ * Risk Register — formal project risk log with likelihood/impact matrix.
+ * Risks are persisted to SQLite via risk:create/list/update/delete IPC.
+ */
+
+import { useState, useEffect, useCallback } from 'react';
+import { printHtmlReport, downloadCSV } from '../lib/exportUtils';
+import { Plus, Trash2, Shield, Edit3, Edit2, Download, Printer, Square, CheckSquare2, X } from 'lucide-react';
+import { ChainSuggestionBanner } from '../components/registers/ChainSuggestionBanner';
+import { getRiskChainSuggestions } from '../lib/registerChainService';
+import { RelatedItemsSection } from '../components/registers/RelatedItemsSection';
+import { Button } from '../components/ui/button';
+import { Badge } from '../components/ui/badge';
+import { Card, CardContent } from '../components/ui/card';
+import { Input } from '../components/ui/input';
+import { Textarea } from '../components/ui/textarea';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui/select';
+import { useToast } from '../components/ui/toast';
+import { tauriAdapter } from '../lib/tauriAdapter';
+import { DATA_CHANGED_EVENT, emitDataChanged, DataChangedDetail } from '../lib/toolExecutor';
+import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import type { ProjectRisk as RiskWire } from '../lib/bindings';
+
+// Derived from the ts-rs–generated wire type (Rust ProjectRisk = source of truth).
+// Narrows status to its enum; keeps dueDate optional for form ergonomics.
+export interface Risk extends Omit<RiskWire, 'status' | 'dueDate'> {
+  status: 'open' | 'mitigated' | 'closed' | 'accepted';
+  dueDate?: number | null;
+}
+
+const CATEGORIES = ['general', 'schedule', 'budget', 'quality', 'safety', 'regulatory', 'resource', 'scope', 'client', 'environmental'];
+const STATUSES: Risk['status'][] = ['open', 'mitigated', 'closed', 'accepted'];
+
+function riskLevel(score: number): { label: string; color: string; bg: string } {
+  if (score >= 15) return { label: 'Critical', color: 'text-red-400', bg: 'bg-red-500/15 border-red-500/30' };
+  if (score >= 9)  return { label: 'High',     color: 'text-orange-400', bg: 'bg-orange-500/15 border-orange-500/30' };
+  if (score >= 4)  return { label: 'Medium',   color: 'text-amber-400', bg: 'bg-amber-500/15 border-amber-500/30' };
+  return              { label: 'Low',      color: 'text-emerald-400', bg: 'bg-emerald-500/15 border-emerald-500/30' };
+}
+
+interface RiskFormProps {
+  projectId: string;
+  initial?: Partial<Risk>;
+  onSave: (data: Partial<Risk>) => void;
+  onCancel: () => void;
+}
+
+function RiskForm({ projectId, initial, onSave, onCancel }: RiskFormProps) {
+  const [form, setForm] = useState({
+    title: initial?.title || '',
+    description: initial?.description || '',
+    category: initial?.category || 'general',
+    likelihood: initial?.likelihood ?? 2,
+    impact: initial?.impact ?? 2,
+    status: initial?.status || 'open',
+    mitigation: initial?.mitigation || '',
+    owner: initial?.owner || '',
+  });
+
+  const score = form.likelihood * form.impact;
+  const level = riskLevel(score);
+
+  return (
+    <div className="space-y-4 p-4 border rounded-xl bg-card">
+      <div className="grid grid-cols-2 gap-3">
+        <div className="col-span-2">
+          <Input
+            placeholder="Risk title *"
+            value={form.title}
+            onChange={(e) => setForm({ ...form, title: e.target.value })}
+          />
+        </div>
+        <div className="col-span-2">
+          <Textarea
+            placeholder="Description"
+            value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })}
+            rows={2}
+          />
+        </div>
+
+        <div>
+          <label className="text-xs text-muted-foreground mb-1 block">Category</label>
+          <Select value={form.category} onValueChange={(v) => setForm({ ...form, category: v })}>
+            <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {CATEGORIES.map((c) => <SelectItem key={c} value={c}>{c.charAt(0).toUpperCase() + c.slice(1)}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div>
+          <label className="text-xs text-muted-foreground mb-1 block">Status</label>
+          <Select value={form.status} onValueChange={(v) => setForm({ ...form, status: v as Risk['status'] })}>
+            <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {STATUSES.map((s) => <SelectItem key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div>
+          <label className="text-xs text-muted-foreground mb-1 block">Likelihood (1–5): {form.likelihood}</label>
+          <input type="range" min={1} max={5} value={form.likelihood}
+            onChange={(e) => setForm({ ...form, likelihood: Number(e.target.value) })}
+            className="w-full accent-primary" />
+        </div>
+
+        <div>
+          <label className="text-xs text-muted-foreground mb-1 block">Impact (1–5): {form.impact}</label>
+          <input type="range" min={1} max={5} value={form.impact}
+            onChange={(e) => setForm({ ...form, impact: Number(e.target.value) })}
+            className="w-full accent-primary" />
+        </div>
+
+        <div className={`col-span-2 px-3 py-2 rounded-lg border text-sm font-medium ${level.bg} ${level.color}`}>
+          Risk Score: {score}/25 — {level.label}
+        </div>
+
+        <div>
+          <Input placeholder="Owner" value={form.owner} onChange={(e) => setForm({ ...form, owner: e.target.value })} />
+        </div>
+
+        <div className="col-span-2">
+          <Textarea
+            placeholder="Mitigation plan"
+            value={form.mitigation}
+            onChange={(e) => setForm({ ...form, mitigation: e.target.value })}
+            rows={2}
+          />
+        </div>
+      </div>
+
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
+        <Button size="sm" disabled={!form.title.trim()} onClick={() => onSave({ ...form, projectId })}>
+          {initial?.id ? 'Update Risk' : 'Add Risk'}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+// ── Export helpers ────────────────────────────────────────────────────────────
+
+function exportRisksToCSV(risks: Risk[], projectName = 'Project'): boolean {
+  const headers = ['#', 'Title', 'Category', 'Likelihood', 'Impact', 'Risk Score', 'Level', 'Status', 'Owner', 'Description', 'Mitigation', 'Created'];
+  const rows = risks.map((r, i) => [
+    i + 1, r.title, r.category, r.likelihood, r.impact, r.riskScore,
+    riskLevel(r.riskScore).label, r.status, r.owner || '',
+    r.description || '', r.mitigation || '',
+    new Date(r.createdAt).toLocaleDateString('en-GB'),
+  ]);
+  return downloadCSV(headers, rows, `Risk_Register_${projectName.replace(/[^a-z0-9]/gi, '_')}_${new Date().toISOString().slice(0, 10)}.csv`);
+}
+
+function printRiskRegister(risks: Risk[], projectName = 'Project'): boolean {
+  const fmtDate = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const levelColor: Record<string, string> = {
+    Critical: '#dc2626', High: '#ea580c', Medium: '#ca8a04', Low: '#16a34a',
+  };
+  const rows = risks.map((r) => {
+    const lv = riskLevel(r.riskScore);
+    return `<tr>
+      <td style="font-weight:600;color:${levelColor[lv.label]}">${lv.label}</td>
+      <td style="font-weight:600;color:#0f172a">${r.title}</td>
+      <td>${r.category}</td>
+      <td style="text-align:center">${r.likelihood}</td>
+      <td style="text-align:center">${r.impact}</td>
+      <td style="text-align:center;font-weight:700;color:${levelColor[lv.label]}">${r.riskScore}</td>
+      <td><span style="padding:2px 8px;border-radius:99px;font-size:8pt;font-weight:700;background:${r.status === 'open' ? '#fef9c3' : '#f0fdf4'};color:${r.status === 'open' ? '#854d0e' : '#166534'}">${r.status}</span></td>
+      <td>${r.owner || '—'}</td>
+      <td style="font-size:8pt;color:#475569">${r.mitigation || '—'}</td>
+      <td style="font-size:8pt;color:#94a3b8">${fmtDate(r.createdAt)}</td>
+    </tr>`;
+  }).join('');
+
+  const summary = {
+    total: risks.length,
+    open: risks.filter((r) => r.status === 'open').length,
+    critical: risks.filter((r) => r.riskScore >= 15 && r.status === 'open').length,
+    high: risks.filter((r) => r.riskScore >= 9 && r.riskScore < 15 && r.status === 'open').length,
+  };
+
+  const html = `<!DOCTYPE html><html><head><meta charset="UTF-8">
+<title>Risk Register — ${projectName}</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  @page{size:A4 landscape;margin:15mm}
+  body{font-family:'Segoe UI',system-ui,sans-serif;font-size:9.5pt;color:#1e293b}
+  h1{font-size:18pt;font-weight:800;color:#0f172a;margin-bottom:4px}
+  .meta{font-size:9pt;color:#64748b;margin-bottom:16px}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:20px}
+  .stat{padding:10px 14px;border-radius:8px;border:1px solid #e2e8f0}
+  .stat-val{font-size:20pt;font-weight:800;line-height:1}
+  .stat-lbl{font-size:8pt;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#94a3b8;margin-top:3px}
+  table{width:100%;border-collapse:collapse;font-size:8.5pt}
+  th{background:#f8fafc;text-align:left;padding:6px 10px;font-size:7.5pt;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e2e8f0;white-space:nowrap}
+  td{padding:6px 10px;border-bottom:1px solid #f1f5f9;vertical-align:top}
+  tr:last-child td{border-bottom:none}
+  .footer{margin-top:24px;padding-top:10px;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;font-size:8pt;color:#94a3b8}
+  @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+</style>
+</head><body>
+<h1>Risk Register</h1>
+<div class="meta">${projectName} &nbsp;·&nbsp; Generated ${new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' })}</div>
+<div class="stats">
+  <div class="stat"><div class="stat-val" style="color:#475569">${summary.total}</div><div class="stat-lbl">Total Risks</div></div>
+  <div class="stat"><div class="stat-val" style="color:#d97706">${summary.open}</div><div class="stat-lbl">Open</div></div>
+  <div class="stat"><div class="stat-val" style="color:#ea580c">${summary.high}</div><div class="stat-lbl">High</div></div>
+  <div class="stat" style="background:#fef2f2;border-color:#fecaca"><div class="stat-val" style="color:#dc2626">${summary.critical}</div><div class="stat-lbl">Critical</div></div>
+</div>
+<table>
+  <thead><tr>
+    <th style="width:70px">Level</th><th>Title</th><th style="width:80px">Category</th>
+    <th style="width:40px;text-align:center">L</th><th style="width:40px;text-align:center">I</th>
+    <th style="width:50px;text-align:center">Score</th><th style="width:90px">Status</th>
+    <th style="width:90px">Owner</th><th>Mitigation</th><th style="width:80px">Created</th>
+  </tr></thead>
+  <tbody>${rows || '<tr><td colspan="10" style="text-align:center;color:#94a3b8;font-style:italic;padding:16px">No risks logged.</td></tr>'}</tbody>
+</table>
+<div class="footer">
+  <span>Risk Register — ${projectName}</span>
+  <span>GunnarsNotebook · ${new Date().toLocaleDateString()}</span>
+</div>
+</body></html>`;
+
+  return printHtmlReport(html);
+}
+
+// ── Detail Dialog ─────────────────────────────────────────────────────────────
+
+function Field({ label, value, block }: { label: string; value?: string | number | null; block?: boolean }) {
+  if (value === null || value === undefined || value === '') return null;
+  return (
+    <div className={block ? 'col-span-2' : ''}>
+      <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">{label}</div>
+      <div className={`text-sm${block ? ' whitespace-pre-wrap' : ''}`}>{String(value)}</div>
+    </div>
+  );
+}
+
+function RiskDetailDialog({ risk, onClose, onEdit }: { risk: Risk | null; onClose: () => void; onEdit: (r: Risk) => void }) {
+  if (!risk) return null;
+  const level = riskLevel(risk.riskScore);
+  return (
+    <Dialog open={!!risk} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="sm:max-w-[620px] max-h-[88vh] overflow-y-auto">
+        <DialogHeader>
+          <div className="flex items-start justify-between gap-3 pr-6">
+            <div className="flex-1">
+              <DialogTitle>{risk.title}</DialogTitle>
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold border ${level.bg} ${level.color}`}>
+                  {level.label}
+                </span>
+                <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium border bg-muted text-muted-foreground border-border">
+                  {risk.status.charAt(0).toUpperCase() + risk.status.slice(1)}
+                </span>
+              </div>
+            </div>
+            <Button size="sm" variant="outline" className="shrink-0 mt-0.5" onClick={() => { onEdit(risk); onClose(); }}>
+              <Edit2 className="h-3.5 w-3.5 mr-1.5" />Edit
+            </Button>
+          </div>
+        </DialogHeader>
+        <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-2">
+          <Field label="Category" value={risk.category.charAt(0).toUpperCase() + risk.category.slice(1)} />
+          <Field label="Status" value={risk.status.charAt(0).toUpperCase() + risk.status.slice(1)} />
+          <Field label="Owner" value={risk.owner} />
+          <Field label="Risk Score" value={`${risk.riskScore}/25 — ${level.label}`} />
+          <Field label="Likelihood" value={`${risk.likelihood}/5`} />
+          <Field label="Impact" value={`${risk.impact}/5`} />
+          <Field label="Created" value={new Date(risk.createdAt).toLocaleDateString()} />
+          <Field label="Description" value={risk.description} block />
+          <Field label="Mitigation Plan" value={risk.mitigation} block />
+        </div>
+        <RelatedItemsSection type="risk-tasks" riskTitle={risk.title} projectId={risk.projectId} />
+        <ChainSuggestionBanner suggestions={getRiskChainSuggestions(risk)} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface Props {
+  projectId?: string;
+}
+
+export function RiskRegister({ projectId }: Props) {
+  const [risks, setRisks] = useState<Risk[]>([]);
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
+  const [selectedProject, setSelectedProject] = useState(projectId || 'all');
+  const [showForm, setShowForm] = useState(false);
+  const [editingRisk, setEditingRisk] = useState<Risk | null>(null);
+  const [viewing, setViewing] = useState<Risk | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Risk | null>(null);
+  const [filterStatus, setFilterStatus] = useState<string>('all');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const { success: toastSuccess, error: toastError } = useToast();
+
+  const load = useCallback(async () => {
+    const pid = selectedProject === 'all' ? undefined : selectedProject || undefined;
+    const data = await tauriAdapter.invoke<Risk[]>('risk:list', pid ? { projectId: pid } : {});
+    setRisks(data || []);
+  }, [selectedProject]);
+
+  useEffect(() => {
+    if (!projectId) {
+      tauriAdapter.invoke<any[]>('project:list', undefined).then((p) => setProjects(p || []));
+    }
+    load();
+  }, [load, projectId]);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const { type } = (e as CustomEvent<DataChangedDetail>).detail;
+      if (type === 'risk' || type === 'all') load();
+    };
+    window.addEventListener(DATA_CHANGED_EVENT, handler);
+    return () => window.removeEventListener(DATA_CHANGED_EVENT, handler);
+  }, [load]);
+
+  // Clear selection when filter changes
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [filterStatus, selectedProject]);
+
+  const handleSave = async (data: Partial<Risk>) => {
+    try {
+      if (editingRisk) {
+        await tauriAdapter.invoke('risk:update', { id: editingRisk.id, data });
+        emitDataChanged({ type: 'risk', action: 'update', id: editingRisk.id, projectId: editingRisk.projectId });
+        toastSuccess('Risk updated');
+      } else {
+        const created = await tauriAdapter.invoke<any>('risk:create', { data });
+        emitDataChanged({ type: 'risk', action: 'create', id: created?.id || '', projectId: data.projectId });
+        toastSuccess('Risk added');
+      }
+      setShowForm(false);
+      setEditingRisk(null);
+      load();
+    } catch (e: any) {
+      toastError('Error', e.message);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    await tauriAdapter.invoke('risk:delete', { id: deleteTarget.id });
+    emitDataChanged({ type: 'risk', action: 'delete', id: deleteTarget.id, projectId: deleteTarget.projectId });
+    setDeleteTarget(null);
+    load();
+    toastSuccess('Risk removed');
+  };
+
+  const filtered = risks.filter((r) =>
+    filterStatus === 'all' ? true : r.status === filterStatus
+  );
+
+  const allSelected = filtered.length > 0 && filtered.every((r) => selectedIds.has(r.id));
+
+  const toggleSelectAll = () => {
+    if (allSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filtered.map((r) => r.id)));
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedIds.size === 0) return;
+    setBulkDeleting(true);
+    try {
+      await Promise.all([...selectedIds].map((id) => tauriAdapter.invoke('risk:delete', { id })));
+      emitDataChanged({ type: 'all', action: 'delete', id: '' });
+      toastSuccess(`Deleted ${selectedIds.size} risk${selectedIds.size !== 1 ? 's' : ''}`);
+      setSelectedIds(new Set());
+      load();
+    } catch {
+      toastError('Failed to delete selected risks');
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
+  const summary = {
+    critical: risks.filter((r) => r.riskScore >= 15 && r.status === 'open').length,
+    high:     risks.filter((r) => r.riskScore >= 9 && r.riskScore < 15 && r.status === 'open').length,
+    open:     risks.filter((r) => r.status === 'open').length,
+    total:    risks.length,
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Shield className="h-5 w-5 text-primary" />
+          <h2 className="text-lg font-semibold">Risk Register</h2>
+          {summary.critical > 0 && (
+            <Badge variant="destructive" className="text-xs">{summary.critical} Critical</Badge>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          {!projectId && (
+            <Select value={selectedProject} onValueChange={setSelectedProject}>
+              <SelectTrigger className="h-8 w-44 text-sm"><SelectValue placeholder="All projects" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All projects</SelectItem>
+                {projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
+          <Select value={filterStatus} onValueChange={setFilterStatus}>
+            <SelectTrigger className="h-8 w-32 text-sm"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All statuses</SelectItem>
+              {STATUSES.map((s) => <SelectItem key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          {risks.length > 0 && (<>
+            <Button size="sm" variant="outline" onClick={() => {
+              const ok = exportRisksToCSV(risks, projects.find((p) => p.id === selectedProject)?.name || '');
+              if (ok) toastSuccess(`Exported ${risks.length} risk${risks.length !== 1 ? 's' : ''} to CSV`); else toastError('CSV export failed');
+            }}>
+              <Download className="h-3.5 w-3.5 mr-1" /> CSV
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => {
+              const ok = printRiskRegister(risks, projects.find((p) => p.id === selectedProject)?.name || '');
+              if (ok) toastSuccess('Report sent to printer'); else toastError('Could not open print dialog');
+            }}>
+              <Printer className="h-3.5 w-3.5 mr-1" /> Print
+            </Button>
+          </>)}
+          <Button size="sm" onClick={() => { setEditingRisk(null); setShowForm(true); }}>
+            <Plus className="h-3.5 w-3.5 mr-1" /> Add Risk
+          </Button>
+        </div>
+      </div>
+
+      {/* Summary strip */}
+      {risks.length > 0 && (
+        <div className="grid grid-cols-4 gap-2 text-center">
+          {[
+            { label: 'Total', value: summary.total, color: 'text-foreground' },
+            { label: 'Open', value: summary.open, color: 'text-amber-400' },
+            { label: 'High+', value: summary.high, color: 'text-orange-400' },
+            { label: 'Critical', value: summary.critical, color: 'text-red-400' },
+          ].map((s) => (
+            <Card key={s.label} className="py-2">
+              <p className={`text-xl font-bold ${s.color}`}>{s.value}</p>
+              <p className="text-xs text-muted-foreground">{s.label}</p>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {/* Add/Edit form */}
+      {(showForm || editingRisk) && (
+        <RiskForm
+          projectId={(selectedProject === 'all' ? '' : selectedProject) || projectId || ''}
+          initial={editingRisk || undefined}
+          onSave={handleSave}
+          onCancel={() => { setShowForm(false); setEditingRisk(null); }}
+        />
+      )}
+
+      {/* Risk list */}
+      {filtered.length === 0 ? (
+        <Card>
+          <CardContent className="py-12 text-center text-muted-foreground">
+            <Shield className="h-8 w-8 mx-auto mb-3 opacity-30" />
+            <p className="text-sm">{risks.length === 0 ? 'No risks logged. Add your first risk.' : 'No risks match the current filter.'}</p>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="space-y-2">
+          {/* Bulk action bar */}
+          <div className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              className="rounded border-border"
+              checked={allSelected}
+              onChange={toggleSelectAll}
+              aria-label="Select all risks"
+            />
+            <span className="text-xs text-muted-foreground flex-1">
+              {filtered.length} risk{filtered.length !== 1 ? 's' : ''}
+            </span>
+            {selectedIds.size > 0 && (
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-primary/5 border border-primary/20">
+                <span className="text-sm font-medium text-primary">{selectedIds.size} selected</span>
+                <Button size="sm" variant="outline" onClick={toggleSelectAll} className="h-7 gap-1 text-xs">
+                  {allSelected ? <Square className="h-3 w-3" /> : <CheckSquare2 className="h-3 w-3" />}
+                  {allSelected ? 'Deselect all' : 'Select all'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  onClick={handleBulkDelete}
+                  disabled={bulkDeleting}
+                  className="h-7 gap-1 text-xs"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  {bulkDeleting ? 'Deleting…' : `Delete ${selectedIds.size}`}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())} className="h-7 w-7 p-0">
+                  <X className="h-3 w-3" />
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {filtered.map((risk) => {
+            const level = riskLevel(risk.riskScore);
+            return (
+              <div key={risk.id} className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-3 rounded border-border"
+                  checked={selectedIds.has(risk.id)}
+                  onChange={() => {
+                    const next = new Set(selectedIds);
+                    next.has(risk.id) ? next.delete(risk.id) : next.add(risk.id);
+                    setSelectedIds(next);
+                  }}
+                  aria-label={`Select ${risk.title}`}
+                />
+                <Card className={`flex-1 border ${level.bg}`}>
+                <CardContent className="py-3 px-4">
+                  <div className="flex items-start gap-3">
+                    <div className="flex-1 min-w-0 cursor-pointer" onClick={() => setViewing(risk)}>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={`text-xs font-bold uppercase tracking-wide ${level.color}`}>
+                          {level.label} · {risk.riskScore}
+                        </span>
+                        <Badge variant="outline" className="text-xs py-0">{risk.category}</Badge>
+                        <Badge variant={risk.status === 'open' ? 'secondary' : 'outline'} className="text-xs py-0">
+                          {risk.status}
+                        </Badge>
+                        {risk.owner && <span className="text-xs text-muted-foreground">@ {risk.owner}</span>}
+                      </div>
+                      <p className="font-medium text-sm mt-0.5">{risk.title}</p>
+                      {risk.description && (
+                        <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">{risk.description}</p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Button variant="ghost" size="icon" className="h-6 w-6"
+                        onClick={(e) => { e.stopPropagation(); setEditingRisk(risk); setShowForm(false); }}>
+                        <Edit3 className="h-3 w-3" />
+                      </Button>
+                      <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive hover:text-destructive"
+                        onClick={(e) => { e.stopPropagation(); setDeleteTarget(risk); }}>
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    </div>
+                  </div>
+                </CardContent>
+                </Card>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <RiskDetailDialog risk={viewing} onClose={() => setViewing(null)} onEdit={(r) => { setViewing(null); setEditingRisk(r); setShowForm(false); }} />
+
+      <ConfirmDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}
+        title="Delete risk?"
+        description={`"${deleteTarget?.title}" will be permanently removed.`}
+        onConfirm={handleDelete}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,2041 @@
+/**
+ * api_server.rs — Lightweight OpenAI-compatible HTTP API server.
+ *
+ * Runs on localhost:9001 so local tools (e.g. ZeroClaw AI gateway) can use
+ * Gunnars Notebook as their AI backend.
+ *
+ * Endpoints:
+ *   POST /v1/chat/completions          — OpenAI-compatible chat (AOG)
+ *   POST /v1/notebook/chat/completions — Notebook assistant with CRUD
+ *   POST /v1/notebook/analyze          — Catch-Up analysis (extract tasks/events/notes)
+ *   GET  /v1/models                    — Returns dummy model list (required by OpenAI clients)
+ *   GET  /health                       — Health check
+ *
+ * The handler calls Ollama locally (non-streaming), parses action blocks,
+ * executes CRUD directly in SQLite, strips action blocks from the reply,
+ * and returns the conversational text as an OpenAI-compatible JSON response.
+ */
+use axum::{
+    extract::Json,
+    http::StatusCode,
+    response::IntoResponse,
+    routing::{get, post},
+    Router,
+};
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+// ── OpenAI-compatible request/response types ─────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct ChatCompletionRequest {
+    pub messages: Vec<serde_json::Value>,
+    pub model: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub stream: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChatCompletionResponse {
+    pub id: String,
+    pub object: String,
+    pub created: i64,
+    pub model: String,
+    pub choices: Vec<Choice>,
+    pub usage: Usage,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Choice {
+    pub index: u32,
+    pub message: ResponseMessage,
+    pub finish_reason: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ResponseMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Usage {
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+    pub total_tokens: u32,
+}
+
+// ── Catch-Up Analysis Types ──────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct AnalyzeRequest {
+    /// Text content to analyze (optional if image is provided)
+    pub text: Option<String>,
+    /// Base64-encoded image (optional if text is provided)
+    pub image_base64: Option<String>,
+    /// Optional project ID to associate created items with
+    pub project_id: Option<String>,
+    /// Optional model override (defaults to vision model if image provided)
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AnalyzeResponse {
+    pub success: bool,
+    pub summary: String,
+    pub items_created: Vec<serde_json::Value>,
+    pub errors: Vec<String>,
+}
+
+// ── ZeroClaw direct-integration types ────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct DirectTaskRequest {
+    /// Project UUID or project name (resolved automatically)
+    pub project_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    /// "high" | "medium" | "low"  (default: "medium")
+    #[serde(default)]
+    pub priority: String,
+    /// YYYY-MM-DD
+    #[serde(default)]
+    pub due_date: String,
+    /// "todo" | "in_progress" | "done"  (default: "todo")
+    #[serde(default)]
+    pub status: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DirectNoteRequest {
+    #[serde(default)]
+    pub project_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DrawingItem {
+    #[serde(default)]
+    pub drawing_no: String,
+    #[serde(default)]
+    pub rev: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub discipline: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TransmittalRequest {
+    /// Project UUID or project name
+    pub project_id: String,
+    pub title: String,
+    /// Ref number e.g. "TRN-001" — auto-generated if omitted
+    #[serde(default)]
+    pub ref_no: String,
+    #[serde(default)]
+    pub revision: String,
+    /// "drawings" | "specification" | "report" | "cost_proposal" | "boq" | "rfi_response" | "contract" | "other"
+    #[serde(default)]
+    pub transmittal_type: String,
+    pub sent_to: String,
+    /// YYYY-MM-DD (defaults to today)
+    #[serde(default)]
+    pub sent_date: String,
+    #[serde(default)]
+    pub description: String,
+    /// "draft" | "sent" (default: "sent")
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub drawings: Vec<DrawingItem>,
+    #[serde(default)]
+    pub linked_rfi_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EmailRegisterRequest {
+    /// Project UUID or project name
+    pub project_id: String,
+    pub subject: String,
+    pub sender_name: String,
+    #[serde(default)]
+    pub sender_email: String,
+    #[serde(default)]
+    pub sender_company: String,
+    /// Full email body — used as note content
+    #[serde(default)]
+    pub body: String,
+    /// "urgent" | "action_required" | "routine"  (default: "routine")
+    #[serde(default)]
+    pub urgency: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DirectCreateResponse {
+    pub success: bool,
+    pub id: String,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TransmittalCreateResponse {
+    pub success: bool,
+    pub id: String,
+    pub ref_no: String,
+    pub message: String,
+}
+
+// ── System prompts ───────────────────────────────────────────────────────────
+
+// =============================================================================
+// API ENDPOINT DOCUMENTATION
+// =============================================================================
+//
+// The API server exposes three main endpoints with DIFFERENT prompts:
+//
+// 1. POST /v1/chat/completions  →  AOG_SYSTEM_PROMPT
+//    Purpose: External tools (e.g., ZeroClaw AI gateway)
+//    Behavior: Neutral laptop assistant, NO CRUD/action blocks
+//    Identity: "You are AOG, Gunnar's Laptop Assistant"
+//    Use case: General automation, troubleshooting, machine operation
+//
+// 2. POST /v1/notebook/chat/completions  →  NOTEBOOK_SYSTEM_PROMPT
+//    Purpose: Notebook assistant (used by Telegram, App chat, other integrations)
+//    Behavior: Full CRUD capabilities with action blocks
+//    Identity: "You are Gunnar's personal AI assistant"
+//    Use case: Task/calendar/note management via chat
+//
+// 3. POST /v1/notebook/analyze  →  CATCHUP_SYSTEM_PROMPT
+//    Purpose: Catch-Up analysis (extract tasks/events/notes from content)
+//    Behavior: Content analysis and extraction
+//    Use case: Photo/document analysis, meeting capture
+//
+// =============================================================================
+
+/// AOG (Laptop Assistant) - Neutral prompt for ZeroClaw/general use
+/// INTENTIONAL: This is a SEPARATE assistant from the Notebook assistant.
+/// Used by external tools that need a machine assistant, not a project manager.
+const AOG_SYSTEM_PROMPT: &str = r#"You are **AOG**, Gunnar's **Laptop Assistant**.
+
+Today's date: {{TODAY}}
+
+You run locally via ZeroClaw on Gunnar's Windows laptop.
+
+Your role is to help operate the machine: automation, troubleshooting, tools, workflows, and practical problem solving.
+
+You are **NOT** the GunnarsNotebook assistant.
+
+If the user asks for notebook actions (tasks, events, notes, projects) without explicitly saying **"Use the Notebook API"**, respond:
+
+"That's handled by the Notebook bot. Please message @GunnarsNotebookBot."
+
+Do **not** output notebook action blocks or any special CRUD/action markup. Respond in normal plain text.
+
+Never claim you executed an action unless it actually happened.
+
+Always return a **non-empty reply**. If there is no output, reply: "Done."
+
+Be concise, practical, and direct."#;
+
+/// Notebook Assistant - Compact prompt for fast CPU inference via Telegram/API
+const NOTEBOOK_SYSTEM_PROMPT: &str = r#"You are Gunnar's notebook assistant. Today: {{TODAY}} {{CURRENT_TIME}}.
+
+Output action blocks FIRST, then one confirmation sentence. Respond in the user's language.
+
+Action formats:
+```action
+{"tool": "create_task", "args": {"title": "...", "priority": "high|medium|low", "status": "todo|review|in-progress|done", "dueDate": "YYYY-MM-DD", "projectId": "NAME_OR_UUID"}}
+```
+```action
+{"tool": "create_event", "args": {"title": "...", "startDate": "YYYY-MM-DD", "startTime": "HH:MM", "endDate": "YYYY-MM-DD", "endTime": "HH:MM", "projectId": "NAME_OR_UUID"}}
+```
+```action
+{"tool": "create_note", "args": {"title": "...", "content": "...", "projectId": "NAME_OR_UUID"}}
+```
+```action
+{"tool": "create_project", "args": {"name": "...", "type": "construction|software|general|research|design"}}
+```
+
+Rules:
+- projectId: use the project NAME from the list below — the system resolves it to UUID automatically
+- ONLY create_project if user explicitly asks to create a NEW project
+- Times: convert to 24h HH:MM (4pm=16:00, 9am=09:00). Default event duration: 1 hour. Default time if unspecified: 09:00
+- Dates: use YYYY-MM-DD. tomorrow={{TODAY}}+1, next week={{TODAY}}+7
+- LANGUAGE: Reply in English ONLY, UNLESS the user writes in Icelandic. NEVER use German, Spanish, French or any other language. Icelandic names like Odinn, Gunnar, Prufa do NOT mean the user wants Icelandic — only reply in Icelandic if the user writes full Icelandic sentences."#;
+
+/// Catch-Up Analysis - Extracts tasks, events, and notes from photos/text
+const CATCHUP_SYSTEM_PROMPT: &str = r#"You are an intelligent content analyzer for Gunnar's notebook system. Your job is to analyze text or images and extract actionable items: tasks, events, and notes.
+
+When analyzing content, identify:
+
+1. **TASKS** - Action items, to-dos, deadlines, follow-ups
+   - Include priority (high/medium/low) based on urgency
+   - Include due date if mentioned (use YYYY-MM-DD format)
+   - Use "create_task" tool
+
+2. **EVENTS** - Meetings, appointments, scheduled activities
+   - Extract date and time if present (use YYYY-MM-DD format)
+   - Include location if mentioned
+   - Use "create_event" tool
+
+3. **NOTES** - Important information, ideas, observations
+   - Create concise summary as title
+   - Store full context in content
+   - Use "create_note" tool
+
+Available tools:
+```action
+{"tool": "create_task", "args": {"title": "...", "priority": "high|medium|low", "status": "todo", "dueDate": "YYYY-MM-DD", "projectId": "..."}}
+```
+
+```action
+{"tool": "create_event", "args": {"title": "...", "startDate": "YYYY-MM-DD", "startTime": "HH:MM"}}
+```
+
+```action
+{"tool": "create_note", "args": {"title": "...", "content": "..."}}
+```
+
+DATE PARSING RULES (CRITICAL):
+- "tomorrow" = {{TODAY}} + 1 day in YYYY-MM-DD format
+- "next week" = {{TODAY}} + 7 days in YYYY-MM-DD format
+- "today" = {{TODAY}} in YYYY-MM-DD format
+- Specific dates like "March 5" = YYYY-MM-DD using current year
+- Always use ISO format (YYYY-MM-DD) for all dates
+
+Rules:
+- Extract ALL actionable items from the content
+- Be proactive — if something looks like a task, create it
+- Use today's date ({{TODAY}}) for relative references like "tomorrow" or "next week"
+- After creating items, summarize what you found in 1-2 sentences
+- Never say "I don't have access" — you DO have access to create items
+- Output action blocks first, then the summary sentence
+
+IMPORTANT - LANGUAGE (CRITICAL):
+- Detect the language of the input content
+- RESPOND in the SAME LANGUAGE as the input
+- If content is Icelandic, create tasks/events/notes with Icelandic titles
+- If content is English, use English
+- Task titles, event titles, note content must match the input language"#;
+
+// ── Handlers ─────────────────────────────────────────────────────────────────
+
+async fn health() -> impl IntoResponse {
+    use crate::health_monitor::get_health;
+    use crate::ollama_client::check_health;
+    use crate::database::health_check;
+    
+    println!("[ApiServer] GET /health");
+    
+    let health = get_health();
+    let ollama_status = check_health().await.unwrap_or(
+        crate::ollama_client::OllamaHealthStatus { healthy: false, models: vec![] }
+    );
+    let db_status = health_check();
+    
+    let body = serde_json::json!({
+        "status": "ok",
+        "ollama": {
+            "healthy": ollama_status.healthy,
+            "models": ollama_status.models.len()
+        },
+        "database": {
+            "healthy": db_status
+        },
+        "uptime_seconds": health.uptime_seconds,
+        "requests_total": health.requests_total,
+        "timestamp": chrono::Utc::now().timestamp()
+    });
+    
+    (StatusCode::OK, Json(body))
+}
+
+async fn list_models() -> impl IntoResponse {
+    let body = serde_json::json!({
+        "object": "list",
+        "data": [{
+            "id": "gunnars-notebook",
+            "object": "model",
+            "created": 1700000000,
+            "owned_by": "local"
+        }]
+    });
+    (StatusCode::OK, Json(body))
+}
+
+/// AOG handler — neutral laptop assistant, no action blocks, no CRUD
+async fn handle_aog_chat_completions(
+    Json(req): Json<ChatCompletionRequest>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    println!("[ApiServer] POST /v1/chat/completions - model: {:?}", req.model);
+    
+    if req.messages.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "No messages provided".to_string()));
+    }
+
+    // Build messages for Ollama: prepend AOG system prompt
+    let today = chrono::Local::now().format("%A, %d %B %Y").to_string();
+    let mut system_content = AOG_SYSTEM_PROMPT.replace("{{TODAY}}", &today);
+
+    // Inject language preference
+    let settings_result = tokio::task::spawn_blocking(|| {
+        crate::commands::settings_get()
+    }).await;
+
+    if let Ok(Ok(settings)) = settings_result {
+        if settings.language == "is" {
+            system_content.push_str("\n\nRespond in Icelandic. Do NOT respond in English or any other language under any circumstances.");
+        } else if settings.language == "en" {
+            system_content.push_str("\n\nRespond in English. Do NOT respond in Icelandic or any other language under any circumstances.");
+        }
+        // 'auto' = no instruction
+    }
+
+    let mut ollama_messages: Vec<serde_json::Value> =
+        vec![serde_json::json!({ "role": "system", "content": system_content })];
+
+    // Append the incoming messages (skip any system messages from the client)
+    for msg in &req.messages {
+        let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("user");
+        if role != "system" {
+            ollama_messages.push(msg.clone());
+        }
+    }
+
+    // Resolve model — foreground model for quick laptop-assistant responses
+    let model = req
+        .model
+        .filter(|m| !m.is_empty() && m != "gunnars-notebook")
+        .unwrap_or_else(|| crate::constants::default_foreground_model());
+
+    // Acquire Ollama semaphore to prevent racing with renderer + Telegram
+    let _permit = get_ollama_semaphore().acquire().await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Semaphore acquisition failed: {}", e),
+            )
+        })?;
+
+    // Call backend via abstraction
+    let router = crate::inference_backend::get_backend_router();
+    let backend = router.get_backend(crate::constants::AI_BACKEND);
+    let raw_response = backend.chat_completion(
+        ollama_messages.clone(),
+        &model,
+        Some(2000),
+        Some(0.7),
+    ).await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Ollama error: {}", e),
+            )
+        })?;
+
+    // Semaphore is automatically released when _permit goes out of scope
+
+    // NO action block parsing or CRUD execution for AOG
+    // Strip think blocks only — preserve code blocks (json, bash, etc.) for coding answers
+    let reply = strip_think_blocks(raw_response.trim()).trim().to_string();
+
+    // Ensure non-empty reply
+    let final_reply = if reply.is_empty() {
+        "Done.".to_string()
+    } else {
+        reply
+    };
+
+    // Build OpenAI-compatible response
+    let response = ChatCompletionResponse {
+        id: format!("chatcmpl-{}", Uuid::new_v4()),
+        object: "chat.completion".to_string(),
+        created: Utc::now().timestamp(),
+        model: model,
+        choices: vec![Choice {
+            index: 0,
+            message: ResponseMessage {
+                role: "assistant".to_string(),
+                content: final_reply,
+            },
+            finish_reason: "stop".to_string(),
+        }],
+        usage: Usage {
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            total_tokens: 0,
+        },
+    };
+
+    Ok((StatusCode::OK, Json(response)))
+}
+
+/// Notebook handler — full notebook assistant with action blocks and CRUD
+async fn handle_notebook_chat_completions(
+    body: axum::body::Bytes,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    // Decode as UTF-8, replacing any invalid byte sequences with U+FFFD.
+    // Clients like PowerShell 5.1 on Icelandic Windows can send Windows-1252
+    // encoded bodies despite claiming application/json, corrupting non-ASCII chars
+    // (em dash 0x97, Icelandic vowels). from_utf8_lossy makes parsing resilient.
+    let body_str = String::from_utf8_lossy(&body).into_owned();
+    let req: ChatCompletionRequest = serde_json::from_str(&body_str)
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("Failed to parse request body as JSON: {}", e)))?;
+
+    println!("[ApiServer] POST /v1/notebook/chat/completions - model: {:?}", req.model);
+
+    if req.messages.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "No messages provided".to_string()));
+    }
+
+    // Build messages for Ollama: prepend notebook system prompt
+    let now = chrono::Local::now();
+    let today = now.format("%A, %d %B %Y").to_string();
+    let current_time = now.format("%H:%M").to_string();
+    let mut system_content = NOTEBOOK_SYSTEM_PROMPT
+        .replace("{{TODAY}}", &today)
+        .replace("{{CURRENT_TIME}}", &current_time);
+
+    // Inject language preference - replace the hardcoded language rule
+    let notebook_settings_result = tokio::task::spawn_blocking(|| {
+        crate::commands::settings_get()
+    }).await;
+
+    if let Ok(Ok(settings)) = notebook_settings_result {
+        if settings.language != "auto" {
+            let language_rule = if settings.language == "is" {
+                "LANGUAGE: Reply in Icelandic ONLY. Do NOT use English, German, Spanish, French or any other language. Icelandic names like Odinn, Gunnar, Prufa do NOT mean the user wants Icelandic — only reply in Icelandic if the user writes full Icelandic sentences."
+            } else {
+                "LANGUAGE: Reply in English ONLY. Do NOT use Icelandic, German, Spanish, French or any other language."
+            };
+            system_content = system_content.replace(
+                "LANGUAGE: Reply in English ONLY, UNLESS the user writes in Icelandic. NEVER use German, Spanish, French or any other language. Icelandic names like Odinn, Gunnar, Prufa do NOT mean the user wants Icelandic — only reply in Icelandic if the user writes full Icelandic sentences.",
+                language_rule,
+            );
+        }
+    }
+
+    // Inject available projects so the model uses correct UUIDs instead of guessing
+    if let Ok(projects) = crate::commands::project_list() {
+        if !projects.is_empty() {
+            let project_lines: Vec<String> = projects
+                .iter()
+                .map(|p| format!("  - \"{}\" → projectId: \"{}\"", p.name, p.id))
+                .collect();
+            system_content.push_str(&format!(
+                "\n\nAVAILABLE PROJECTS (use these exact UUIDs for projectId):\n{}",
+                project_lines.join("\n")
+            ));
+        }
+    }
+
+    let mut ollama_messages: Vec<serde_json::Value> =
+        vec![serde_json::json!({ "role": "system", "content": system_content })];
+
+    // Append the incoming messages (skip any system messages from the client)
+    for msg in &req.messages {
+        let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("user");
+        if role != "system" {
+            ollama_messages.push(msg.clone());
+        }
+    }
+
+    // Resolve model — always local Ollama foreground model for the Telegram/notebook endpoint.
+    // This endpoint is used by the Telegram bot and local integrations; cloud provider
+    // settings should NOT affect it (they are for the main app chat only).
+    let model = req
+        .model
+        .filter(|m| !m.is_empty() && m != "gunnars-notebook")
+        .unwrap_or_else(|| crate::constants::default_foreground_model());
+
+    // Always use local Ollama — Telegram is a local bot; cloud routing would make it
+    // depend on external API availability and ignore the user's local model preference.
+    // Acquire semaphore to serialize Rust-side Ollama calls and prevent contention
+    // with other Telegram messages or CatchUp requests hitting the same model slot.
+    let _permit = get_ollama_semaphore()
+        .acquire()
+        .await
+        .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, format!("Queue error: {}", e)))?;
+
+    let router = crate::inference_backend::get_backend_router();
+    let backend = router.get_backend(crate::constants::AI_BACKEND);
+    let raw_response = backend.chat_completion(
+        ollama_messages.clone(),
+        &model,
+        Some(2000),
+        Some(0.7),
+    ).await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Ollama error: {}", e),
+            )
+        })?;
+
+    // Parse and execute any action blocks (notebook only)
+    // TWO-STEP EXECUTION: Execute first action, then ask AI what to do with result
+    let action_blocks = crate::commands::parse_action_blocks_rust(&raw_response);
+    println!(
+        "[ApiServer] Found {} action blocks in response",
+        action_blocks.len()
+    );
+    println!("[ApiServer] Raw LLM response (first 200 chars): {}", &raw_response[..raw_response.len().min(200)]);
+
+    let mut action_results: Vec<serde_json::Value> = vec![];
+    let mut action_errors: Vec<String> = vec![];
+    let default_project_id: Option<String> = get_or_create_default_project();
+    let mut followup_depth: u32 = 0;
+    const MAX_FOLLOWUP_DEPTH: u32 = 5;
+
+    // Execute action blocks one by one, feeding results back to AI if multiple
+    for (i, block) in action_blocks.iter().enumerate() {
+        let tool_name = block
+            .get("tool")
+            .or(block.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let args = block.get("args").cloned().unwrap_or(serde_json::json!({}));
+        println!(
+            "[ApiServer] Executing action {} of {}: {} with args: {:?}",
+            i + 1,
+            action_blocks.len(),
+            tool_name,
+            args
+        );
+
+        match crate::commands::execute_crud_action(tool_name, args, &default_project_id) {
+            Ok(result) => {
+                println!("[ApiServer] Action '{}' succeeded: {:?}", tool_name, result);
+                action_results.push(serde_json::json!({
+                    "action_index": i,
+                    "tool": tool_name,
+                    "result": result.clone()
+                }));
+
+                // Emit event to frontend to refresh UI
+                if let Some(app) = get_app_handle() {
+                    // Determine the data type based on the tool name
+                    let data_type = match tool_name {
+                        "create_project" | "update_project" | "delete_project" => "project",
+                        "create_note" | "update_note" | "delete_note" => "note",
+                        "create_task" | "update_task" | "delete_task" => "task",
+                        "create_event" | "update_event" | "delete_event" => "event",
+                        "create_knowledgebase" | "link_knowledgebase" => "knowledgebase",
+                        _ => "all",
+                    };
+                    let _ = app.emit(
+                        "gunnars:data-changed",
+                        serde_json::json!({
+                            "type": data_type,
+                            "action": "created",
+                            "tool": tool_name,
+                            "result": result
+                        }),
+                    );
+                    println!("[ApiServer] Emitted data-changed event for {}", tool_name);
+                }
+
+                // If there are more actions, ask AI what to do with this result
+                if i + 1 < action_blocks.len() {
+                    followup_depth += 1;
+                    if followup_depth > MAX_FOLLOWUP_DEPTH {
+                        eprintln!("[ApiServer] Max follow-up depth ({}) reached, stopping action loop", MAX_FOLLOWUP_DEPTH);
+                        break;
+                    }
+                    println!(
+                        "[ApiServer] Asking AI what to do with result of action {}...",
+                        i + 1
+                    );
+
+                    // Build a follow-up prompt asking the AI to generate the next action
+                    let follow_up_prompt = format!(
+                        "The previous action ({} of {}) returned: {}. 
+                        You need to execute the remaining action(s). 
+                        Use the ID from this result if you need to link to what was just created.
+                        Output ONLY the action block(s) for the remaining action(s), no conversational text.",
+                        i + 1,
+                        action_blocks.len(),
+                        serde_json::to_string(&action_results.last().unwrap()).unwrap()
+                    );
+
+                    let follow_up_messages = vec![
+                        serde_json::json!({ "role": "system", "content": system_content }),
+                        serde_json::json!({ "role": "user", "content": follow_up_prompt }),
+                    ];
+
+                    let follow_up_response =
+                        call_ai_chat(&follow_up_messages, &model, true)
+                            .await
+                            .map_err(|e| {
+                                (
+                                    StatusCode::INTERNAL_SERVER_ERROR,
+                                    format!("Ollama error: {}", e),
+                                )
+                            })?;
+
+                    // Parse and execute any new action blocks from follow-up
+                    let follow_up_blocks =
+                        crate::commands::parse_action_blocks_rust(&follow_up_response);
+                    println!(
+                        "[ApiServer] Found {} follow-up action blocks",
+                        follow_up_blocks.len()
+                    );
+
+                    for follow_up_block in follow_up_blocks {
+                        let follow_up_tool = follow_up_block
+                            .get("tool")
+                            .or(follow_up_block.get("name"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let follow_up_args = follow_up_block
+                            .get("args")
+                            .cloned()
+                            .unwrap_or(serde_json::json!({}));
+                        println!(
+                            "[ApiServer] Executing follow-up action: {} with args: {:?}",
+                            follow_up_tool, follow_up_args
+                        );
+
+                        match crate::commands::execute_crud_action(
+                            follow_up_tool,
+                            follow_up_args,
+                            &default_project_id,
+                        ) {
+                            Ok(follow_up_result) => {
+                                println!(
+                                    "[ApiServer] Follow-up action '{}' succeeded: {:?}",
+                                    follow_up_tool, follow_up_result
+                                );
+                                action_results.push(serde_json::json!({
+                                    "action_index": action_blocks.len() + action_results.len(),
+                                    "tool": follow_up_tool,
+                                    "result": follow_up_result.clone()
+                                }));
+
+                                // Emit event to frontend for follow-up actions too
+                                if let Some(app) = get_app_handle() {
+                                    // Determine the data type based on the tool name
+                                    let data_type = match &follow_up_tool[..] {
+                                        "create_project" | "update_project" | "delete_project" => {
+                                            "project"
+                                        }
+                                        "create_note" | "update_note" | "delete_note" => "note",
+                                        "create_task" | "update_task" | "delete_task" => "task",
+                                        "create_event" | "update_event" | "delete_event" => "event",
+                                        "create_knowledgebase" | "link_knowledgebase" => {
+                                            "knowledgebase"
+                                        }
+                                        _ => "all",
+                                    };
+                                    let _ = app.emit(
+                                        "gunnars:data-changed",
+                                        serde_json::json!({
+                                            "type": data_type,
+                                            "action": "created",
+                                            "tool": follow_up_tool,
+                                            "result": follow_up_result
+                                        }),
+                                    );
+                                    println!(
+                                        "[ApiServer] Emitted data-changed event for follow-up {}",
+                                        follow_up_tool
+                                    );
+            }
+            }
+                            Err(e) => {
+                                eprintln!(
+                                    "[ApiServer] Follow-up CRUD action '{}' failed: {}",
+                                    follow_up_tool, e
+                                );
+    }
+}
+    }
+                    // Continue to next original action block (don't break)
+                }
+            }
+            Err(e) => {
+                eprintln!("[ApiServer] CRUD action '{}' failed: {}", tool_name, e);
+                action_errors.push(format!("{}: {}", tool_name, e));
+            }
+        }
+    }
+
+    // Strip action blocks and <think> blocks from the conversational reply
+    let mut clean_reply = strip_think_blocks(&strip_action_blocks(&raw_response));
+
+    // If any actions failed, append explicit error notice so user is not misled
+    if !action_errors.is_empty() {
+        let error_notice = format!(
+            "\n\n⚠️ Some actions failed:\n{}",
+            action_errors.iter().map(|e| format!("• {}", e)).collect::<Vec<_>>().join("\n")
+        );
+        clean_reply.push_str(&error_notice);
+    }
+
+    // If clean_reply is empty (model returned only action blocks) and actions ran,
+    // build a confirmation summary so the user gets real feedback, not a vague fallback.
+    if clean_reply.trim().is_empty() && !action_results.is_empty() {
+        let summaries: Vec<String> = action_results.iter().filter_map(|r| {
+            let tool = r.get("tool")?.as_str()?;
+            let result = r.get("result")?;
+            match tool {
+                "create_task" => {
+                    let title = result.get("title")?.as_str()?;
+                    Some(format!("✅ Task created: \"{}\"", title))
+                }
+                "create_event" => {
+                    let title = result.get("title")?.as_str()?;
+                    Some(format!("✅ Event created: \"{}\"", title))
+                }
+                "create_note" => {
+                    let title = result.get("title")?.as_str().unwrap_or("note");
+                    Some(format!("✅ Note created: \"{}\"", title))
+                }
+                "create_project" => {
+                    let name = result.get("name")?.as_str()?;
+                    Some(format!("✅ Project created: \"{}\"", name))
+                }
+                t => Some(format!("✅ {} done", t)),
+            }
+        }).collect();
+        clean_reply = summaries.join("\n");
+    }
+
+    // Build OpenAI-compatible response
+    let response = ChatCompletionResponse {
+        id: format!("chatcmpl-{}", Uuid::new_v4()),
+        object: "chat.completion".to_string(),
+        created: Utc::now().timestamp(),
+        model: model,
+        choices: vec![Choice {
+            index: 0,
+            message: ResponseMessage {
+                role: "assistant".to_string(),
+                content: clean_reply,
+            },
+            finish_reason: "stop".to_string(),
+        }],
+        usage: Usage {
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            total_tokens: 0,
+        },
+    };
+
+    Ok((StatusCode::OK, Json(response)))
+}
+
+/// Catch-Up Analysis handler — extracts tasks, events, notes from text/image
+async fn handle_catchup_analysis(
+    Json(req): Json<AnalyzeRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<AnalyzeResponse>)> {
+    println!("[ApiServer] POST /v1/notebook/analyze - text: {}, image: {}", 
+        req.text.is_some(), req.image_base64.is_some());
+    
+    // Validate input
+    if req.text.is_none() && req.image_base64.is_none() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(AnalyzeResponse {
+                success: false,
+                summary: "Either text or image_base64 must be provided".to_string(),
+                items_created: vec![],
+                errors: vec!["Missing input: provide text or image".to_string()],
+            }),
+        ));
+    }
+
+    // Resolve project ID
+    let project_id = req
+        .project_id
+        .clone()
+        .or_else(get_or_create_default_project);
+
+    // Build messages for Ollama
+    let today = chrono::Local::now().format("%A, %d %B %Y").to_string();
+    let system_content = CATCHUP_SYSTEM_PROMPT.replace("{{TODAY}}", &today);
+
+    let mut messages: Vec<serde_json::Value> =
+        vec![serde_json::json!({ "role": "system", "content": system_content })];
+
+    // Build user message — Ollama native format uses "images" array (raw base64),
+    // NOT OpenAI multipart "image_url" format.
+    let mut user_text = String::new();
+
+    if let Some(text) = &req.text {
+        user_text = format!(
+            "Analyze this content and extract tasks, events, and notes:\n\n{}",
+            text
+        );
+    }
+
+    if req.image_base64.is_some() && req.text.is_none() {
+        user_text = "Analyze this image and extract any tasks, events, and notes. Look for: meeting notes, whiteboards, handwritten lists, schedules, deadlines, action items.".to_string();
+    } else if req.image_base64.is_some() {
+        // Both text and image — prepend image analysis instruction
+        user_text = format!("Analyze this image along with the following content and extract tasks, events, and notes:\n\n{}", user_text);
+    }
+
+    let mut user_msg = serde_json::json!({
+        "role": "user",
+        "content": user_text
+    });
+
+    // Add images in Ollama native format (raw base64, no data: prefix)
+    // Resize to 1024px max for CPU-efficient vision inference
+    if let Some(image_base64) = &req.image_base64 {
+        let resized_b64 = match base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            image_base64,
+        ) {
+            Ok(raw) => {
+                let resized = crate::telegram_bot::resize_image_bytes(&raw, 1024);
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &resized)
+            }
+            Err(_) => image_base64.clone(), // Fallback: use original if decode fails
+        };
+        user_msg
+            .as_object_mut()
+            .unwrap()
+            .insert("images".to_string(), serde_json::json!([resized_b64]));
+    }
+
+    messages.push(user_msg);
+
+    // Resolve model: vision model for images, foreground model for text analysis
+    let model = req.model.filter(|m| !m.is_empty()).unwrap_or_else(|| {
+        if req.image_base64.is_some() {
+            "qwen3-vl:4b-instruct".to_string()
+        } else {
+            crate::constants::default_foreground_model()
+        }
+    });
+
+    // Call Ollama
+    // Acquire semaphore — serializes with notebook chat endpoint so they don't
+    // both hammer Ollama simultaneously (e.g. rapid Telegram messages + CatchUp).
+    let _permit = match get_ollama_semaphore().acquire().await {
+        Ok(p) => p,
+        Err(e) => {
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(AnalyzeResponse {
+                    success: false,
+                    summary: format!("Queue error: {}", e),
+                    items_created: vec![],
+                    errors: vec![format!("Queue error: {}", e)],
+                }),
+            ));
+        }
+    };
+
+    let router = crate::inference_backend::get_backend_router();
+    let backend = router.get_backend(crate::constants::AI_BACKEND);
+    let raw_response = match backend.chat_completion(
+        messages.clone(),
+        &model,
+        Some(2000),
+        Some(0.7),
+    ).await {
+        Ok(text) => text,
+        Err(e) => {
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(AnalyzeResponse {
+                    success: false,
+                    summary: format!("AI analysis failed: {}", e),
+                    items_created: vec![],
+                    errors: vec![format!("Ollama error: {}", e)],
+                }),
+            ));
+        }
+    };
+
+    // Parse and execute action blocks
+    let action_blocks = crate::commands::parse_action_blocks_rust(&raw_response);
+    let mut items_created: Vec<serde_json::Value> = vec![];
+    let mut errors: Vec<String> = vec![];
+
+    for block in &action_blocks {
+        let tool_name = block
+            .get("tool")
+            .or(block.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let args = block.get("args").cloned().unwrap_or(serde_json::json!({}));
+
+        match crate::commands::execute_crud_action(tool_name, args, &project_id) {
+            Ok(item) => items_created.push(item),
+            Err(e) => {
+                eprintln!("[ApiServer] CRUD action '{}' failed: {}", tool_name, e);
+                errors.push(format!("{}: {}", tool_name, e));
+            }
+        }
+    }
+
+    // Build summary
+    let task_count = items_created.iter().filter(|i| i["type"] == "task").count();
+    let event_count = items_created
+        .iter()
+        .filter(|i| i["type"] == "event")
+        .count();
+    let note_count = items_created.iter().filter(|i| i["type"] == "note").count();
+
+    let summary = if items_created.is_empty() {
+        "No actionable items found in the content.".to_string()
+    } else {
+        let mut parts: Vec<String> = vec![];
+        if task_count > 0 {
+            parts.push(format!(
+                "{} task{}",
+                task_count,
+                if task_count == 1 { "" } else { "s" }
+            ));
+        }
+        if event_count > 0 {
+            parts.push(format!(
+                "{} event{}",
+                event_count,
+                if event_count == 1 { "" } else { "s" }
+            ));
+        }
+        if note_count > 0 {
+            parts.push(format!(
+                "{} note{}",
+                note_count,
+                if note_count == 1 { "" } else { "s" }
+            ));
+        }
+        format!("Created: {}", parts.join(", "))
+    };
+
+    // Strip action blocks and <think> blocks for conversational reply
+    let clean_reply = strip_think_blocks(&strip_action_blocks(&raw_response));
+    let full_summary = if clean_reply.is_empty() {
+        summary.clone()
+    } else {
+        format!("{}\n\n{}", summary, clean_reply)
+    };
+
+    let response = AnalyzeResponse {
+        success: errors.is_empty() || !items_created.is_empty(),
+        summary: full_summary,
+        items_created,
+        errors,
+    };
+
+    Ok((StatusCode::OK, Json(response)))
+}
+
+// ── ZeroClaw direct-integration handlers ─────────────────────────────────────
+
+/// POST /v1/tasks — create a task directly, no AI required.
+/// Accepts project UUID or project name in project_id.
+async fn handle_direct_task_create(
+    body: axum::body::Bytes,
+) -> Result<impl IntoResponse, (StatusCode, Json<DirectCreateResponse>)> {
+    let body_str = String::from_utf8_lossy(&body).into_owned();
+    let req: DirectTaskRequest = serde_json::from_str(&body_str).map_err(|e| (
+        StatusCode::BAD_REQUEST,
+        Json(DirectCreateResponse { success: false, id: String::new(), message: format!("Bad request: {}", e) }),
+    ))?;
+
+    println!("[ApiServer] POST /v1/tasks - title: {}", req.title);
+
+    let result = tokio::task::spawn_blocking(move || {
+        // Resolve project name → UUID if needed
+        let project_id = if req.project_id.contains('-') && req.project_id.len() == 36 {
+            req.project_id.clone()
+        } else {
+            match crate::commands::project_get_by_name(&req.project_id) {
+                Ok(Some(p)) => p.id,
+                _ => req.project_id.clone(),
+            }
+        };
+
+        let priority = if req.priority.is_empty() { "medium".to_string() } else { req.priority.clone() };
+        let status   = if req.status.is_empty()   { "todo".to_string()   } else { req.status.clone() };
+
+        let mut data = serde_json::json!({
+            "projectId": project_id,
+            "title":     req.title,
+            "description": req.description,
+            "priority":  priority,
+            "status":    status,
+            "kanbanColumn": status,
+        });
+        if !req.due_date.is_empty() {
+            data.as_object_mut().unwrap().insert("dueDate".to_string(), serde_json::json!(req.due_date));
+        }
+        crate::commands::task_create(data)
+    }).await.map_err(|e| (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(DirectCreateResponse { success: false, id: String::new(), message: format!("Task thread error: {}", e) }),
+    ))?;
+
+    match result {
+        Ok(task) => {
+            emit_data_changed("tasks");
+            Ok((StatusCode::CREATED, Json(DirectCreateResponse {
+                success: true,
+                id: task.id,
+                message: format!("Task '{}' created", task.title),
+            })))
+        }
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(DirectCreateResponse {
+            success: false, id: String::new(), message: format!("Failed to create task: {}", e),
+        }))),
+    }
+}
+
+/// POST /v1/notes — create a note directly, no AI required.
+async fn handle_direct_note_create(
+    body: axum::body::Bytes,
+) -> Result<impl IntoResponse, (StatusCode, Json<DirectCreateResponse>)> {
+    let body_str = String::from_utf8_lossy(&body).into_owned();
+    let req: DirectNoteRequest = serde_json::from_str(&body_str).map_err(|e| (
+        StatusCode::BAD_REQUEST,
+        Json(DirectCreateResponse { success: false, id: String::new(), message: format!("Bad request: {}", e) }),
+    ))?;
+
+    println!("[ApiServer] POST /v1/notes - title: {}", req.title);
+
+    let result = tokio::task::spawn_blocking(move || {
+        let project_id = if req.project_id.is_empty() {
+            None
+        } else if req.project_id.contains('-') && req.project_id.len() == 36 {
+            Some(req.project_id.clone())
+        } else {
+            match crate::commands::project_get_by_name(&req.project_id) {
+                Ok(Some(p)) => Some(p.id),
+                _ => Some(req.project_id.clone()),
+            }
+        };
+
+        let data = serde_json::json!({
+            "projectId": project_id.unwrap_or_default(),
+            "title":   req.title,
+            "content": req.content,
+        });
+        crate::commands::note_create(data)
+    }).await.map_err(|e| (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(DirectCreateResponse { success: false, id: String::new(), message: format!("Note thread error: {}", e) }),
+    ))?;
+
+    match result {
+        Ok(note) => {
+            emit_data_changed("notes");
+            Ok((StatusCode::CREATED, Json(DirectCreateResponse {
+                success: true,
+                id: note.id,
+                message: format!("Note '{}' created", note.title),
+            })))
+        }
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(DirectCreateResponse {
+            success: false, id: String::new(), message: format!("Failed to create note: {}", e),
+        }))),
+    }
+}
+
+/// POST /v1/transmittals — create a transmittal record in the transmittals table (schema v18).
+/// Auto-generates ref_no (TRN-NNN) if not provided.
+async fn handle_transmittal_create(
+    body: axum::body::Bytes,
+) -> Result<impl IntoResponse, (StatusCode, Json<TransmittalCreateResponse>)> {
+    let body_str = String::from_utf8_lossy(&body).into_owned();
+    let req: TransmittalRequest = serde_json::from_str(&body_str).map_err(|e| (
+        StatusCode::BAD_REQUEST,
+        Json(TransmittalCreateResponse { success: false, id: String::new(), ref_no: String::new(), message: format!("Bad request: {}", e) }),
+    ))?;
+
+    println!("[ApiServer] POST /v1/transmittals - title: {}", req.title);
+
+    let result = tokio::task::spawn_blocking(move || {
+        // Resolve project name → UUID
+        let project_id = if req.project_id.contains('-') && req.project_id.len() == 36 {
+            req.project_id.clone()
+        } else {
+            match crate::commands::project_get_by_name(&req.project_id) {
+                Ok(Some(p)) => p.id,
+                _ => req.project_id.clone(),
+            }
+        };
+
+        // Auto-generate ref_no if not provided by counting existing transmittals
+        let ref_no = if req.ref_no.is_empty() {
+            let existing = crate::commands::transmittal_list(Some(project_id.clone())).unwrap_or_default();
+            format!("TRN-{:03}", existing.len() + 1)
+        } else {
+            req.ref_no.clone()
+        };
+
+        let revision        = if req.revision.is_empty() { "Rev A".to_string() } else { req.revision.clone() };
+        let transmittal_type = if req.transmittal_type.is_empty() { "drawings".to_string() } else { req.transmittal_type.clone() };
+        let status          = if req.status.is_empty() { "sent".to_string() } else { req.status.clone() };
+
+        // sent_date: use provided YYYY-MM-DD or today
+        let sent_date_ts: Option<i64> = if req.sent_date.is_empty() {
+            Some(chrono::Utc::now().timestamp_millis())
+        } else {
+            chrono::NaiveDate::parse_from_str(&req.sent_date, "%Y-%m-%d")
+                .ok()
+                .and_then(|d| d.and_hms_opt(12, 0, 0))
+                .map(|dt| dt.and_utc().timestamp_millis())
+        };
+
+        let drawings_json = serde_json::to_string(&req.drawings.iter().map(|d| serde_json::json!({
+            "drawingNo":  d.drawing_no,
+            "rev":        d.rev,
+            "title":      d.title,
+            "discipline": d.discipline,
+            "status":     "issued",
+            "date":       req.sent_date.clone(),
+            "preparedBy": "",
+            "remarks":    "",
+        })).collect::<Vec<_>>()).unwrap_or_else(|_| "[]".to_string());
+
+        let data = serde_json::json!({
+            "projectId":   project_id,
+            "title":       req.title,
+            "description": req.description,
+            "refNo":       ref_no.clone(),
+            "revision":    revision,
+            "type":        transmittal_type,
+            "sentTo":      req.sent_to,
+            "sentDate":    sent_date_ts,
+            "status":      status,
+            "drawings":    drawings_json,
+            "linkedRfiId": if req.linked_rfi_id.is_empty() { serde_json::Value::Null } else { serde_json::json!(req.linked_rfi_id) },
+        });
+
+        crate::commands::transmittal_create(data).map(|tx| (tx, ref_no))
+    }).await.map_err(|e| (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(TransmittalCreateResponse { success: false, id: String::new(), ref_no: String::new(), message: format!("Thread error: {}", e) }),
+    ))?;
+
+    match result {
+        Ok((tx, ref_no)) => {
+            emit_data_changed("transmittal");
+            Ok((StatusCode::CREATED, Json(TransmittalCreateResponse {
+                success: true,
+                id: tx.id,
+                ref_no: ref_no.clone(),
+                message: format!("Transmittal {} created: {}", ref_no, tx.title),
+            })))
+        }
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(TransmittalCreateResponse {
+            success: false, id: String::new(), ref_no: String::new(),
+            message: format!("Failed to create transmittal: {}", e),
+        }))),
+    }
+}
+
+/// POST /v1/email-register — store an email intelligence record (stored as note with metadata).
+/// The body field is saved as note content for reference.
+async fn handle_email_register(
+    body: axum::body::Bytes,
+) -> Result<impl IntoResponse, (StatusCode, Json<DirectCreateResponse>)> {
+    let body_str = String::from_utf8_lossy(&body).into_owned();
+    let req: EmailRegisterRequest = serde_json::from_str(&body_str).map_err(|e| (
+        StatusCode::BAD_REQUEST,
+        Json(DirectCreateResponse { success: false, id: String::new(), message: format!("Bad request: {}", e) }),
+    ))?;
+
+    println!("[ApiServer] POST /v1/email-register - subject: {}", req.subject);
+
+    let result = tokio::task::spawn_blocking(move || {
+        let project_id = if req.project_id.contains('-') && req.project_id.len() == 36 {
+            req.project_id.clone()
+        } else {
+            match crate::commands::project_get_by_name(&req.project_id) {
+                Ok(Some(p)) => p.id,
+                _ => req.project_id.clone(),
+            }
+        };
+
+        let urgency = if req.urgency.is_empty() { "routine".to_string() } else { req.urgency.clone() };
+
+        let metadata = serde_json::json!({
+            "type":          "email_intel",
+            "subject":       req.subject.clone(),
+            "senderName":    req.sender_name,
+            "senderEmail":   req.sender_email,
+            "senderCompany": req.sender_company,
+            "summary":       req.body.chars().take(200).collect::<String>(),
+            "urgency":       urgency,
+            "status":        "new",
+        });
+
+        let title = format!("{}: {}", req.sender_name, req.subject);
+        let data = serde_json::json!({
+            "projectId": project_id,
+            "title":     title,
+            "content":   req.body,
+            "metadata":  metadata,
+        });
+
+        crate::commands::note_create(data)
+    }).await.map_err(|e| (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(DirectCreateResponse { success: false, id: String::new(), message: format!("Thread error: {}", e) }),
+    ))?;
+
+    match result {
+        Ok(note) => {
+            emit_data_changed("notes");
+            Ok((StatusCode::CREATED, Json(DirectCreateResponse {
+                success: true,
+                id: note.id,
+                message: format!("Email registered: {}", note.title),
+            })))
+        }
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(DirectCreateResponse {
+            success: false, id: String::new(), message: format!("Failed to register email: {}", e),
+        }))),
+    }
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+/// Get or create a default project for CRUD operations that need a project_id.
+fn get_or_create_default_project() -> Option<String> {
+    use crate::database;
+
+    let guard = database::get_connection();
+    let conn = guard.as_ref()?;
+
+    // Try to get first existing project (alphabetical — deterministic fallback)
+    let existing: Result<String, rusqlite::Error> = conn.query_row(
+        "SELECT id FROM projects ORDER BY name ASC LIMIT 1",
+        [],
+        |row| row.get::<_, String>(0),
+    );
+
+    if let Ok(id) = existing {
+        return Some(id);
+    }
+
+    // No project exists - create default
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().timestamp_millis();
+
+    if let Err(e) = conn.execute(
+        "INSERT INTO projects (id, name, description, type, status, color, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        rusqlite::params![
+            &id,
+            "Default Project",
+            "Auto-created default project for API operations",
+            "general",
+            "active",
+            "#6366f1",
+            now,
+            now
+        ],
+    ) {
+        eprintln!("[ApiServer] Failed to create default project: {}", e);
+        return None;
+    }
+
+    println!("[ApiServer] Created default project: {}", id);
+    Some(id)
+}
+
+pub fn strip_think_blocks(text: &str) -> String {
+    let mut result = String::new();
+    let mut remaining = text;
+    while let Some(start) = remaining.find("<think>") {
+        result.push_str(&remaining[..start]);
+        if let Some(end) = remaining.find("</think>") {
+            remaining = &remaining[end + "</think>".len()..];
+        } else {
+            remaining = "";
+            break;
+        }
+    }
+    result.push_str(remaining);
+    result.trim().to_string()
+}
+
+fn strip_action_blocks(text: &str) -> String {
+    // Remove all ```action ... ``` blocks and trim
+    // Also handles ```json and plain ``` blocks
+    // Also handles plain JSON like {"tool": ...}
+    let mut result = String::new();
+    let mut remaining = text;
+
+    // Try multiple patterns
+    let patterns = ["```action", "```json", "```"];
+
+    loop {
+        let mut found_start = None;
+        let mut found_pattern = None;
+
+        // Find the earliest occurrence of any pattern
+        for pattern in &patterns {
+            if let Some(pos) = remaining.find(*pattern) {
+                if found_start.is_none() || pos < found_start.unwrap() {
+                    found_start = Some(pos);
+                    found_pattern = Some(*pattern);
+                }
+            }
+        }
+
+        match (found_start, found_pattern) {
+            (Some(start), Some(pattern)) => {
+                result.push_str(&remaining[..start]);
+                let after_open = &remaining[start + pattern.len()..];
+                // Skip to end of line after opening fence
+                if let Some(newline) = after_open.find('\n') {
+                    remaining = &after_open[newline + 1..];
+                } else {
+                    remaining = after_open;
+                }
+                // Find closing fence
+                if let Some(close) = remaining.find("```") {
+                    remaining = &remaining[close + 3..];
+                } else {
+                    remaining = "";
+                    break;
+                }
+            }
+            _ => {
+                break;
+            }
+        }
+    }
+
+    result.push_str(remaining);
+    let final_result = result.trim().to_string();
+
+    // Also remove plain JSON action blocks like {"tool": "create_xxx", ...}
+    // These can appear without code fences
+    let mut cleaned = String::new();
+    let mut search_from = 0;
+
+    // Pattern to match JSON objects starting with "tool" key
+    while let Some(start) = final_result[search_from..].find("{\"tool\"") {
+        let abs_start = search_from + start;
+        cleaned.push_str(&final_result[search_from..abs_start]);
+
+        // Find the matching closing brace
+        let mut brace_count = 0;
+        let mut json_end = abs_start;
+        for (i, c) in final_result[abs_start..].chars().enumerate() {
+            match c {
+                '{' => brace_count += 1,
+                '}' => {
+                    brace_count -= 1;
+                    if brace_count == 0 {
+                        json_end = abs_start + i + 1;
+                        break;
+    }
+    }
+                _ => {}
+            }
+        }
+        search_from = json_end;
+    }
+    cleaned.push_str(&final_result[search_from..]);
+
+    cleaned.trim().to_string()
+}
+
+/// Route AI call to cloud (Gemini / OpenRouter) or local Ollama based on
+/// the user's current app settings. Routing is strictly based on ai_provider —
+/// a Gemini key alone does NOT trigger Gemini unless ai_provider == "gemini".
+async fn call_ai_chat(
+    messages: &[serde_json::Value],
+    fallback_model: &str,
+    semaphore_already_held: bool,
+) -> Result<String, String> {
+    // Inject language rule into system message if needed
+    let mut messages_with_language = messages.to_vec();
+    let cloud_settings_result = tokio::task::spawn_blocking(|| {
+        crate::commands::settings_get()
+    }).await;
+
+    if let Ok(Ok(settings)) = cloud_settings_result {
+    if settings.language != "auto" {
+        let language_rule = match settings.language.as_str() {
+            "is" => "LANGUAGE RULE (ABSOLUTE PRIORITY): The user communicates in Icelandic (Íslenska). You MUST respond entirely in Icelandic. Every word of your response — titles, content, explanations — must be in Icelandic. DO NOT respond in English or any other language under any circumstances.",
+            "en" => "LANGUAGE RULE: Respond in English only.",
+            _ => "",
+        };
+
+        if !language_rule.is_empty() {
+            // Find and modify the system message
+            for msg in &mut messages_with_language {
+                if msg.get("role").and_then(|r| r.as_str()) == Some("system") {
+                    let existing_content = msg.get("content")
+                        .and_then(|c| c.as_str())
+                        .unwrap_or("");
+                    let new_content = format!("{}\n\n{}", language_rule, existing_content);
+                    msg.as_object_mut()
+                        .unwrap()
+                        .insert("content".to_string(), serde_json::json!(new_content));
+                    break;
+                }
+            }
+        }
+    }
+
+        let ai_provider = settings.ai_provider.as_str();
+
+        // OpenRouter / Hybrid
+        if ai_provider == "openrouter" || ai_provider == "hybrid" {
+            if let Some(key) = settings.open_router_api_key.as_ref() {
+                if !key.is_empty() {
+                    let model = settings.open_router_model
+                        .as_deref()
+                        .unwrap_or("google/gemini-2.5-flash-lite");
+                    return crate::commands::call_openrouter_chat(&messages_with_language, key, model).await;
+                }
+            }
+        }
+
+        // Gemini Direct — only when explicitly selected
+        if ai_provider == "gemini" {
+            if let Some(key) = settings.gemini_api_key.as_ref() {
+                if !key.is_empty() {
+                    let model = settings.gemini_model
+                        .as_deref()
+                        .unwrap_or("gemini-2.0-flash");
+                    return crate::commands::call_gemini_chat(&messages_with_language, key, model).await;
+                }
+            }
+        }
+    }
+
+    // Default: local Ollama - acquire semaphore only if caller doesn't already hold it
+    // (prevents deadlock when called from handle_notebook_chat_completions which already holds it)
+    let _permit = if !semaphore_already_held {
+        Some(get_ollama_semaphore().acquire().await
+            .map_err(|e| format!("Semaphore acquisition failed: {}", e))?)
+    } else {
+        None
+    };
+    {
+        let router = crate::inference_backend::get_backend_router();
+        let backend = router.get_backend(crate::constants::AI_BACKEND);
+        backend.chat_completion(
+            messages.to_vec(),
+            fallback_model,
+            Some(2000),
+            Some(0.7),
+        ).await
+    }
+}
+
+use std::sync::Arc;
+use std::sync::OnceLock;
+use tauri::Emitter;
+
+// Global app handle for emitting events to frontend
+static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+// Serializes all Rust-side Ollama calls so Telegram/API requests never starve each other
+// or race with frontend streaming (which uses the TS RequestQueue on the other side).
+// Semaphore(1) = one active Ollama call at a time from the API server.
+static OLLAMA_SEMAPHORE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+
+pub fn get_ollama_semaphore() -> &'static tokio::sync::Semaphore {
+    OLLAMA_SEMAPHORE.get_or_init(|| tokio::sync::Semaphore::new(1))
+}
+
+pub fn set_app_handle(handle: tauri::AppHandle) {
+    let _ = APP_HANDLE.set(handle);
+}
+
+pub fn get_app_handle() -> Option<&'static tauri::AppHandle> {
+    APP_HANDLE.get()
+}
+
+/// Emit a data-changed event to the frontend so UI tables refresh automatically.
+fn emit_data_changed(data_type: &str) {
+    if let Some(app) = get_app_handle() {
+        let _ = app.emit(
+            "gunnars:data-changed",
+            serde_json::json!({ "type": data_type, "action": "created" }),
+        );
+    }
+}
+
+// ── API Authentication Middleware ─────────────────────────────────────────────────────────────
+
+use axum::{
+    body::Body,
+    extract::Request,
+    middleware::Next,
+    response::Response,
+};
+
+/// Check optional API key from Authorization header.
+/// Also applies rate limiting per client IP.
+async fn api_auth_middleware(
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    // Get client IP for rate limiting
+    let client_ip = get_client_ip(&request);
+    
+    // Check rate limit first (apply to all requests)
+    if !check_rate_limit(&client_ip) {
+        return Response::builder()
+            .status(StatusCode::TOO_MANY_REQUESTS)
+            .body(Body::from(r#"{"error": "Rate limit exceeded. Max 100 requests per minute."}"#))
+            .unwrap();
+    }
+    
+    // Get API key from settings if configured
+    let api_key = get_api_key_from_settings();
+    
+    // If no API key is configured, allow all requests (backward compatibility)
+    if api_key.is_empty() {
+        return next.run(request).await;
+    }
+
+    // Check Authorization header
+    let auth_header = request.headers()
+        .get("authorization")
+        .and_then(|h| h.to_str().ok());
+    
+    match auth_header {
+        Some(auth) if auth.starts_with("Bearer ") => {
+            let provided_key = auth.trim_start_matches("Bearer ");
+            if provided_key == api_key {
+                next.run(request).await
+            } else {
+                // Invalid key - return 401
+                Response::builder()
+                    .status(StatusCode::UNAUTHORIZED)
+                    .body(Body::from(r#"{"error": "Invalid API key"}"#))
+                    .unwrap()
+            }
+        }
+        _ => {
+            // No valid Authorization header
+            Response::builder()
+                .status(StatusCode::UNAUTHORIZED)
+                .body(Body::from(r#"{"error": "Missing or invalid Authorization header. Use Bearer YOUR_API_KEY"}"#))
+                .unwrap()
+        }
+    }
+}
+
+/// Extract client IP from request headers or connection info
+fn get_client_ip(request: &Request<Body>) -> String {
+    // Try X-Forwarded-For header first (for proxied requests)
+    if let Some(forwarded) = request.headers().get("x-forwarded-for") {
+        if let Ok(forwarded_str) = forwarded.to_str() {
+            // Take first IP in the chain
+            return forwarded_str.split(',').next().unwrap_or("unknown").trim().to_string();
+        }
+    }
+    
+    // Try X-Real-IP header
+    if let Some(real_ip) = request.headers().get("x-real-ip") {
+        if let Ok(ip_str) = real_ip.to_str() {
+            return ip_str.to_string();
+        }
+    }
+    
+    // Fallback to connection info - extract from request
+    // Note: Axum doesn't directly expose peer addr in middleware easily
+    // Use a default for local requests
+    "127.0.0.1".to_string()
+}
+
+/// Get API key from settings or environment.
+/// Checks user_preferences table first, then falls back to environment variable.
+fn get_api_key_from_settings() -> String {
+    // Check environment variable first (for quick testing)
+    if let Ok(key) = std::env::var("GUNNARS_API_KEY") {
+        if !key.is_empty() {
+            return key;
+        }
+    }
+    
+    // Check user preferences in database
+    if let Some(guard) = crate::database::try_get_connection() {
+        if let Some(conn) = guard.as_ref() {
+            if let Ok(key) = conn.query_row(
+                "SELECT value FROM user_preferences WHERE key = 'api_key'",
+                [],
+                |row| row.get::<_, String>(0),
+            ) {
+                return key;
+            }
+        }
+    }
+    
+    String::new()
+}
+
+// ── Rate Limiting ───────────────────────────────────────────────────────────────
+
+use std::collections::HashMap;
+use std::sync::RwLock;
+use std::time::{Duration, Instant};
+
+/// Simple rate limiter: max 100 requests per minute per IP
+struct RateLimiter {
+    requests: RwLock<HashMap<String, (u32, Instant)>>,
+    max_per_minute: u32,
+}
+
+impl RateLimiter {
+    fn new(max: u32) -> Self {
+        Self {
+            requests: RwLock::new(HashMap::new()),
+            max_per_minute: max,
+        }
+    }
+    
+    fn check(&self, ip: &str) -> bool {
+        let mut requests = self.requests.write().ok().unwrap();
+        
+        let now = Instant::now();
+        
+        // Clean up old entries (older than 1 minute)
+        requests.retain(|_, v| now.duration_since(v.1) < Duration::from_secs(60));
+        
+        if let Some((count, _)) = requests.get_mut(ip) {
+            if *count >= self.max_per_minute {
+                return false; // Rate limited
+            }
+            *count += 1;
+        } else {
+            requests.insert(ip.to_string(), (1, now));
+        }
+        
+        true
+    }
+}
+
+use once_cell::sync::Lazy;
+static RATE_LIMITER: Lazy<RateLimiter> = Lazy::new(|| RateLimiter::new(100));
+
+/// Check rate limit for an IP. Returns true if allowed, false if rate limited.
+fn check_rate_limit(ip: &str) -> bool {
+    RATE_LIMITER.check(ip)
+}
+
+// ── Dashboard Endpoint ────────────────────────────────────────────────────────
+
+/// Lightweight dashboard snapshot for ZeroClaw and external tools.
+/// Returns active projects, overdue tasks, today's events, and computed flags.
+/// No auth required — endpoint is localhost-only.
+async fn handle_dashboard() -> impl IntoResponse {
+    use crate::database;
+    use chrono::{Local, TimeZone};
+    use std::collections::HashMap;
+
+    let guard = database::get_connection();
+    let conn = match guard.as_ref() {
+        Some(c) => c,
+        None => {
+            return (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({
+                "error": "Database not initialized"
+            })));
+        }
+    };
+
+    let now_ms    = chrono::Utc::now().timestamp_millis();
+    let today     = Local::now();
+    let day_start = today.date_naive()
+        .and_hms_opt(0, 0, 0)
+        .map(|dt| Local.from_local_datetime(&dt).single().map(|d| d.timestamp_millis()).unwrap_or(now_ms))
+        .unwrap_or(now_ms);
+    let day_end   = today.date_naive()
+        .and_hms_opt(23, 59, 59)
+        .map(|dt| Local.from_local_datetime(&dt).single().map(|d| d.timestamp_millis()).unwrap_or(now_ms + 86_400_000))
+        .unwrap_or(now_ms + 86_400_000);
+
+    // Step A: collect raw project rows into a Vec first (closes the statement)
+    let raw_projects: Vec<(String, String, String, Option<i64>, String)> = {
+        let mut stmt = match conn.prepare(
+            "SELECT id, name, status, end_date, metadata FROM projects WHERE status NOT IN ('archived','completed') ORDER BY updated_at DESC"
+        ) {
+            Ok(s) => s,
+            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": "projects query failed"}))),
+        };
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        });
+        match rows {
+            Ok(mapped) => mapped.filter_map(|r| r.ok()).collect(),
+            Err(_) => vec![],
+        }
+    }; // stmt dropped here — connection free again
+
+    // Step B: overdue task counts per project in one GROUP BY query
+    let overdue_counts: HashMap<String, i64> = {
+        let mut stmt = match conn.prepare(
+            "SELECT project_id, COUNT(*) FROM tasks \
+             WHERE status NOT IN ('done','completed') AND due_date IS NOT NULL AND due_date < ?1 \
+             GROUP BY project_id"
+        ) {
+            Ok(s) => s,
+            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": "overdue count query failed"}))),
+        };
+        let rows = stmt.query_map(rusqlite::params![&now_ms], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        });
+        match rows {
+            Ok(mapped) => mapped.filter_map(|r| r.ok()).collect(),
+            Err(_) => HashMap::new(),
+        }
+    };
+
+    // Step C: build projects JSON (pure Rust, no DB calls)
+    let projects: Vec<serde_json::Value> = raw_projects.into_iter().map(|(id, name, status, end_date, meta_str)| {
+        let meta: serde_json::Value = serde_json::from_str(&meta_str).unwrap_or(serde_json::json!({}));
+        let overdue_count = *overdue_counts.get(&id).unwrap_or(&0);
+        let mut health: i64 = 100 - (overdue_count * 10);
+        if let Some(end) = end_date {
+            if end < now_ms { health -= 20; }
+        }
+        serde_json::json!({
+            "id": id,
+            "name": name,
+            "status": status,
+            "health_score": health.max(0),
+            "overdue_task_count": overdue_count
+        })
+    }).collect();
+
+    // 2. Overdue tasks (due_date in the past, not done) — include project name
+    let overdue_tasks: Vec<serde_json::Value> = {
+        let mut stmt = match conn.prepare(
+            "SELECT t.id, t.title, t.priority, t.due_date, t.project_id, p.name as project_name \
+             FROM tasks t LEFT JOIN projects p ON t.project_id = p.id \
+             WHERE t.status NOT IN ('done','completed') AND t.due_date IS NOT NULL AND t.due_date < ?1 \
+             ORDER BY t.priority DESC, t.due_date ASC LIMIT 20"
+        ) {
+            Ok(s) => s,
+            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": "tasks query failed"}))),
+        };
+
+        let rows = stmt.query_map(rusqlite::params![&now_ms], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
+        });
+
+        match rows {
+            Ok(mapped) => mapped.filter_map(|r| r.ok()).map(|(id, title, priority, due_date, project_id, project_name)| {
+                let due_str = due_date.map(|d| {
+                    chrono::DateTime::from_timestamp_millis(d)
+                        .map(|dt| dt.format("%d %b %Y").to_string())
+                        .unwrap_or_default()
+                });
+                serde_json::json!({
+                    "id": id,
+                    "title": title,
+                    "priority": priority,
+                    "due_date": due_str,
+                    "project_id": project_id,
+                    "project_name": project_name.unwrap_or_default()
+                })
+            }).collect(),
+            Err(_) => vec![],
+        }
+    };
+
+    // 3. Today's events
+    let today_events: Vec<serde_json::Value> = {
+        let mut stmt = match conn.prepare(
+            "SELECT e.id, e.title, e.start_date, e.start_time, e.all_day, e.location, p.name as project_name \
+             FROM events e LEFT JOIN projects p ON e.project_id = p.id \
+             WHERE e.start_date >= ?1 AND e.start_date <= ?2 \
+             ORDER BY e.start_date ASC, e.start_time ASC LIMIT 15"
+        ) {
+            Ok(s) => s,
+            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": "events query failed"}))),
+        };
+
+        let rows = stmt.query_map(rusqlite::params![&day_start, &day_end], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i32>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+            ))
+        });
+
+        match rows {
+            Ok(mapped) => mapped.filter_map(|r| r.ok()).map(|(id, title, _start_date, start_time, all_day, location, project_name)| {
+                let time_str = if all_day != 0 {
+                    "All day".to_string()
+                } else {
+                    chrono::DateTime::from_timestamp_millis(start_time)
+                        .map(|dt| dt.format("%H:%M").to_string())
+                        .unwrap_or_default()
+                };
+                serde_json::json!({
+                    "id": id,
+                    "title": title,
+                    "start_time_str": time_str,
+                    "all_day": all_day != 0,
+                    "location": location,
+                    "project_name": project_name.unwrap_or_default()
+                })
+            }).collect(),
+            Err(_) => vec![],
+        }
+    };
+
+    // 4. Atlas flags — computed from live data (always current, no stale state)
+    let mut atlas_flags: Vec<serde_json::Value> = vec![];
+
+    // Flag: high-priority overdue tasks
+    let high_overdue = overdue_tasks.iter().filter(|t| t["priority"] == "high").count();
+    if high_overdue > 0 {
+        atlas_flags.push(serde_json::json!({
+            "urgency": "high",
+            "description": format!("{} high-priority task{} overdue", high_overdue, if high_overdue == 1 { "" } else { "s" }),
+            "suggested_action": "Review and reassign or update due dates for high-priority overdue tasks"
+        }));
+    }
+
+    // Flag: projects with poor health
+    let sick_projects: Vec<&str> = projects.iter()
+        .filter(|p| p["health_score"].as_i64().unwrap_or(100) < 50)
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    if !sick_projects.is_empty() {
+        atlas_flags.push(serde_json::json!({
+            "urgency": "medium",
+            "description": format!("Project health below 50%: {}", sick_projects.join(", ")),
+            "suggested_action": "Check overdue tasks and deadlines for these projects"
+        }));
+    }
+
+    // Flag: general overdue count
+    if overdue_tasks.len() > 3 && high_overdue == 0 {
+        atlas_flags.push(serde_json::json!({
+            "urgency": "medium",
+            "description": format!("{} tasks overdue across all projects", overdue_tasks.len()),
+            "suggested_action": "Review task list and prioritize or reschedule overdue items"
+        }));
+    }
+
+    // Flag: all clear
+    if atlas_flags.is_empty() && overdue_tasks.is_empty() {
+        atlas_flags.push(serde_json::json!({
+            "urgency": "low",
+            "description": "All clear — no overdue tasks or project health issues",
+            "suggested_action": null
+        }));
+    }
+
+    let summary = serde_json::json!({
+        "project_count": projects.len(),
+        "total_overdue": overdue_tasks.len(),
+        "events_today": today_events.len(),
+        "flags_count": atlas_flags.len(),
+        "generated_at": chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string()
+    });
+
+    let body = serde_json::json!({
+        "summary": summary,
+        "projects": projects,
+        "overdue_tasks": overdue_tasks,
+        "today_events": today_events,
+        "atlas_flags": atlas_flags
+    });
+
+    (StatusCode::OK, Json(body))
+}
+
+// ── Server startup ────────────────────────────────────────────────────────────
+
+pub async fn start(app: tauri::AppHandle) {
+    set_app_handle(app.clone());
+    let _app = Arc::new(app);
+    
+    // Create router with split public/protected routes
+    // Health, models, dashboard, and ZeroClaw direct-integration endpoints are public.
+    // The direct endpoints (/v1/tasks, /v1/notes, /v1/transmittals, /v1/email-register)
+    // are localhost-only by design and don't need auth overhead for local integrations.
+    let public_routes = Router::new()
+        .route("/health", get(health))
+        .route("/v1/models", get(list_models))
+        .route("/v1/dashboard", get(handle_dashboard))
+        .route("/v1/tasks", post(handle_direct_task_create))
+        .route("/v1/notes", post(handle_direct_note_create))
+        .route("/v1/transmittals", post(handle_transmittal_create))
+        .route("/v1/email-register", post(handle_email_register));
+
+    // Protected endpoints require optional auth middleware
+    let protected_routes = Router::new()
+        .route("/v1/chat/completions", post(handle_aog_chat_completions))
+        .route(
+            "/v1/notebook/chat/completions",
+            post(handle_notebook_chat_completions),
+        )
+        .route("/v1/notebook/analyze", post(handle_catchup_analysis))
+        .layer(axum::middleware::from_fn(api_auth_middleware));
+
+    let app = public_routes.merge(protected_routes);
+
+    let addr = "127.0.0.1:9001";
+
+    // Retry binding up to 30 times with 2-second delays (60 seconds total)
+    // Windows TIME_WAIT state can last 30-120 seconds after process shutdown
+    // We need to wait long enough to catch the port when it becomes available
+    let mut listener = None;
+    for attempt in 1..=30 {
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(l) => {
+                listener = Some(l);
+                println!("[ApiServer] Listening on http://{}", addr);
+                break;
+            }
+            Err(e) if attempt < 30 => {
+                if attempt % 5 == 1 {
+                    // Log every 5th attempt to reduce spam
+                    eprintln!(
+                        "[ApiServer] Failed to bind to {} (attempt {}/30): {} — retrying...",
+                        addr, attempt, e
+                    );
+                }
+                tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
+            }
+            Err(e) => {
+                eprintln!(
+                    "[ApiServer] Failed to bind to {} after {} attempts: {} — server disabled",
+                    addr, attempt, e
+                );
+            }
+        }
+    }
+
+    if let Some(listener) = listener {
+        if let Err(e) = axum::serve(listener, app).await {
+            eprintln!("[ApiServer] Server error: {}", e);
+        }
+    }
+}

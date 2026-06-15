@@ -1,0 +1,14 @@
+{
+    "extends": "./tsconfig.json",
+    "include": [
+        "tests/**/*.ts",
+        "playwright.config.ts"
+    ],
+    "compilerOptions": {
+        "noEmit": true,
+        "types": [
+            "node",
+            "playwright"
+        ]
+    }
+}

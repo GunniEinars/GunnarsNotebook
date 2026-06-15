@@ -1,0 +1,223 @@
+/**
+ * AiAuditPanel — floating bottom-right panel that surfaces every item
+ * created autonomously by the AI, with per-item undo and bulk clear.
+ *
+ * Collapses to a badge when minimised. Expands on click.
+ */
+
+import { useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Bot,
+  ChevronDown,
+  ChevronUp,
+  Undo2,
+  Trash2,
+  CheckCircle2,
+  CalendarDays,
+  FileText,
+  FolderOpen,
+  X,
+} from 'lucide-react';
+import { Badge } from '../ui/badge';
+import { useAiAuditStore, type AiAuditEntry, type AiAuditEntityType } from '../../store/useAiAuditStore';
+import { tauriAdapter } from '../../lib/tauriAdapter';
+import { emitDataChanged } from '../../lib/toolExecutor';
+import { cn } from '@/shared/utils/cn';
+
+// ── Icon per entity type ────────────────────────────────────────────────────
+
+function EntityIcon({ type, className }: { type: AiAuditEntityType; className?: string }) {
+  const cls = cn('h-3.5 w-3.5 shrink-0', className);
+  switch (type) {
+    case 'task':        return <CheckCircle2 className={cls} />;
+    case 'event':       return <CalendarDays className={cls} />;
+    case 'note':        return <FileText className={cls} />;
+    case 'project':     return <FolderOpen className={cls} />;
+    case 'transmittal': return <FileText className={cls} />;
+    case 'contact':     return <FileText className={cls} />;
+    default:            return <FileText className={cls} />;
+  }
+}
+
+// ── Undo helpers ────────────────────────────────────────────────────────────
+
+const DELETE_COMMANDS: Record<AiAuditEntityType, string> = {
+  task:        'task:delete',
+  event:       'event:delete',
+  note:        'note:delete',
+  project:     'project:delete',
+  transmittal: 'transmittal:delete',
+  contact:     'contact:delete',
+};
+
+async function undoEntry(entry: AiAuditEntry): Promise<void> {
+  const cmd = DELETE_COMMANDS[entry.entityType];
+  await tauriAdapter.invoke(cmd, entry.entityId);
+  emitDataChanged({ type: (entry.entityType as any), action: 'delete', id: entry.entityId });
+}
+
+// ── Row ─────────────────────────────────────────────────────────────────────
+
+function AuditRow({ entry, onUndo }: { entry: AiAuditEntry; onUndo: (id: string) => void }) {
+  const [loading, setLoading] = useState(false);
+
+  const handleUndo = async () => {
+    setLoading(true);
+    try {
+      await undoEntry(entry);
+      onUndo(entry.auditId);
+    } catch (e) {
+      console.error('[AiAuditPanel] Undo failed:', e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const timeAgo = (() => {
+    const s = Math.floor((Date.now() - entry.createdAt) / 1000);
+    if (s < 60) return 'just now';
+    if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+    return `${Math.floor(s / 3600)}h ago`;
+  })();
+
+  return (
+    <div
+      className={cn(
+        'flex items-start gap-2 py-2 px-3 rounded-md transition-opacity',
+        entry.undone && 'opacity-40 line-through'
+      )}
+    >
+      <EntityIcon type={entry.entityType} className="mt-0.5 text-muted-foreground" />
+      <div className="flex-1 min-w-0">
+        <p className="text-xs font-medium leading-tight truncate">{entry.entityTitle}</p>
+        <p className="text-[10px] text-muted-foreground mt-0.5">
+          {entry.source} · {timeAgo}
+          {entry.confidence != null && (
+            <span className={cn('ml-1', entry.confidence < 0.75 ? 'text-amber-500' : 'text-emerald-500')}>
+              {Math.round(entry.confidence * 100)}%
+            </span>
+          )}
+        </p>
+      </div>
+      {!entry.undone && (
+        <button
+          onClick={handleUndo}
+          disabled={loading}
+          className="text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50 mt-0.5"
+          title="Undo this AI action"
+        >
+          <Undo2 className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ── Main panel ──────────────────────────────────────────────────────────────
+
+export function AiAuditPanel() {
+  const { entries, unseenCount, markUndone, acknowledge, clear } = useAiAuditStore();
+  const [expanded, setExpanded] = useState(false);
+
+  // Only show if there are entries
+  if (entries.length === 0) return null;
+
+  const activeEntries = entries.filter((e) => !e.undone);
+  const displayEntries = entries.slice(0, 20);
+
+  const handleToggle = () => {
+    setExpanded((v) => !v);
+    if (!expanded) acknowledge();
+  };
+
+  const handleClear = () => {
+    clear();
+    setExpanded(false);
+  };
+
+  return (
+    <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2 pointer-events-none">
+      <AnimatePresence>
+        {expanded && (
+          <motion.div
+            key="panel"
+            initial={{ opacity: 0, y: 8, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.96 }}
+            transition={{ duration: 0.15 }}
+            className="pointer-events-auto w-72 bg-popover border border-border rounded-xl shadow-xl overflow-hidden"
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between px-3 py-2.5 border-b border-border">
+              <div className="flex items-center gap-2">
+                <Bot className="h-3.5 w-3.5 text-primary" />
+                <span className="text-xs font-semibold">AI Actions</span>
+                <Badge variant="secondary" className="h-4 text-[10px] px-1.5">
+                  {activeEntries.length}
+                </Badge>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={handleClear}
+                  className="text-muted-foreground hover:text-destructive transition-colors"
+                  title="Clear all AI actions"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  onClick={handleToggle}
+                  className="text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Entry list */}
+            <div className="max-h-72 overflow-y-auto divide-y divide-border/50">
+              {displayEntries.map((entry) => (
+                <AuditRow
+                  key={entry.auditId}
+                  entry={entry}
+                  onUndo={markUndone}
+                />
+              ))}
+              {entries.length > 20 && (
+                <p className="text-[10px] text-muted-foreground text-center py-2">
+                  +{entries.length - 20} more in history
+                </p>
+              )}
+            </div>
+
+            {/* Footer hint */}
+            <div className="px-3 py-2 border-t border-border bg-muted/30">
+              <p className="text-[10px] text-muted-foreground">
+                All items created by AI. Click <Undo2 className="inline h-2.5 w-2.5" /> to revert any action.
+              </p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Floating toggle button */}
+      <button
+        onClick={handleToggle}
+        className="pointer-events-auto relative flex items-center gap-2 bg-primary text-primary-foreground rounded-full px-3 py-2 shadow-lg hover:bg-primary/90 transition-colors text-xs font-medium"
+      >
+        <Bot className="h-3.5 w-3.5" />
+        <span>AI Actions</span>
+        {unseenCount > 0 && !expanded && (
+          <span className="absolute -top-1.5 -right-1.5 h-4.5 w-4.5 rounded-full bg-emerald-500 text-white text-[9px] font-bold flex items-center justify-center min-w-[18px] px-0.5">
+            +{unseenCount}
+          </span>
+        )}
+        {expanded ? (
+          <ChevronDown className="h-3 w-3 opacity-70" />
+        ) : (
+          <ChevronUp className="h-3 w-3 opacity-70" />
+        )}
+      </button>
+    </div>
+  );
+}

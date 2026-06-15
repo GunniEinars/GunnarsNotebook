@@ -1,0 +1,698 @@
+/**
+ * ProjectBrief — Live-data command center for a single project.
+ *
+ * Layout:
+ *   1. Attention panel — ranked list of items needing action right now (live data)
+ *   2. Register health strip — clickable tiles per register, link to each tab
+ *   3. AI Brief — collapsible; secondary narrative generated on demand
+ */
+
+import { useState, useEffect, useCallback } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  RefreshCw,
+  Sparkles,
+  CheckSquare,
+  FileQuestion,
+  ShieldAlert,
+  ClipboardList,
+  GitPullRequest,
+  DollarSign,
+  CalendarClock,
+  TrendingUp,
+  TrendingDown,
+  Minus,
+} from 'lucide-react';
+import { Button } from '../ui/button';
+import { Badge } from '../ui/badge';
+import { Progress } from '../ui/progress';
+import { tauriAdapter } from '../../lib/tauriAdapter';
+import {
+  getProjectBrief,
+  initializeProjectBrief,
+  refreshBriefFromData,
+  type ProjectBrief as BriefData,
+} from '../../lib/livingProjectBrief';
+import type { Project } from '@/shared/types';
+
+// ── Types ──────────────────────────────────────────────────────────────────────
+
+interface AttentionItem {
+  id: string;
+  type: 'task' | 'rfi' | 'risk' | 'submittal' | 'co';
+  title: string;
+  detail: string;
+  severity: 'critical' | 'high' | 'medium';
+  tab: string;
+  daysOverdue?: number;
+}
+
+interface RegisterHealth {
+  tasks: { total: number; done: number; inProgress: number; overdue: number };
+  rfis: { open: number; overdue: number };
+  risks: { critical: number; high: number; open: number };
+  submittals: { pendingReview: number; overdue: number };
+  cos: { open: number; pendingCost: number };
+  finance: { budgetTotal: number; actualSpend: number; variancePercent: number; overrun: boolean } | null;
+}
+
+interface ProjectBriefProps {
+  projectId: string;
+  projectName: string;
+  project?: Project;
+  onTabChange?: (tab: string) => void;
+}
+
+// ── Helpers ────────────────────────────────────────────────────────────────────
+
+function daysAgo(ts: number | null | undefined): number {
+  if (!ts) return 0;
+  return Math.floor((Date.now() - ts) / 86_400_000);
+}
+
+
+function severityColor(s: AttentionItem['severity']) {
+  if (s === 'critical') return 'border-l-red-500 bg-red-500/5';
+  if (s === 'high') return 'border-l-amber-500 bg-amber-500/5';
+  return 'border-l-blue-500 bg-blue-500/5';
+}
+
+function severityDot(s: AttentionItem['severity']) {
+  if (s === 'critical') return 'bg-red-500';
+  if (s === 'high') return 'bg-amber-500';
+  return 'bg-blue-500';
+}
+
+function severityLabel(s: AttentionItem['severity']) {
+  if (s === 'critical') return 'Critical';
+  if (s === 'high') return 'High';
+  return 'Medium';
+}
+
+// ── Main component ─────────────────────────────────────────────────────────────
+
+export function ProjectBrief({ projectId, projectName, project, onTabChange }: ProjectBriefProps) {
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(false);
+  const [brief, setBrief] = useState<BriefData | null>(null);
+
+  const [attention, setAttention] = useState<AttentionItem[]>([]);
+  const [health, setHealth] = useState<RegisterHealth | null>(null);
+  const [tasks, setTasks] = useState<any[]>([]);
+  const [notes, setNotes] = useState<any[]>([]);
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [taskList, rfiList, riskList, subList, coList, financeSummary, noteList] =
+        await Promise.all([
+          tauriAdapter.invoke<any[]>('task:list', { projectId }).catch(() => []),
+          tauriAdapter.invoke<any[]>('rfi:list', { projectId }).catch(() => []),
+          tauriAdapter.invoke<any[]>('risk:list', { projectId }).catch(() => []),
+          tauriAdapter.invoke<any[]>('submittal:list', { projectId }).catch(() => []),
+          tauriAdapter.invoke<any[]>('co:list', { projectId }).catch(() => []),
+          tauriAdapter.invoke<any>('discipline:get_summary', { projectId }).catch(() => null),
+          tauriAdapter.invoke<any[]>('note:list', { projectId }).catch(() => []),
+        ]);
+
+      setTasks(taskList ?? []);
+      setNotes(noteList ?? []);
+
+      // ── Register health ──────────────────────────────────────────────────────
+      const now = Date.now();
+      const t = taskList ?? [];
+      const r = rfiList ?? [];
+      const ri = riskList ?? [];
+      const s = subList ?? [];
+      const co = coList ?? [];
+
+      const taskOverdue = t.filter(
+        (x: any) => x.dueDate && new Date(x.dueDate).getTime() < now && x.status !== 'done'
+      );
+      // RFI statuses: draft | submitted | under_review | answered | closed | rejected
+      const RFI_RESOLVED = ['closed', 'answered', 'rejected'];
+      const RFI_AWAITING = ['submitted', 'under_review'];
+      const rfiOverdue = r.filter(
+        (x: any) => x.responseDue && x.responseDue < now && RFI_AWAITING.includes(x.status)
+      );
+      const riskOpen = ri.filter((x: any) => x.status === 'open');
+      const riskCritical = riskOpen.filter((x: any) => x.riskScore >= 15);
+      const riskHigh = riskOpen.filter((x: any) => x.riskScore >= 10 && x.riskScore < 15);
+      // Submittal statuses: draft | submitted | under_review | approved | approved_as_noted | rejected
+      const SUB_TERMINAL = ['approved', 'approved_as_noted', 'rejected'];
+      const subPending = s.filter((x: any) => x.status === 'submitted' || x.status === 'under_review');
+      const subOverdue = s.filter((x: any) => x.dueDate && x.dueDate < now && !SUB_TERMINAL.includes(x.status));
+      // CO statuses: draft | submitted | under_review | approved | rejected | withdrawn
+      const coOpen = co.filter((x: any) => !x.dateApproved && x.status !== 'approved' && x.status !== 'rejected' && x.status !== 'withdrawn');
+      const coPendingCost = coOpen.reduce((sum: number, x: any) => sum + (x.costImpact || 0), 0);
+
+      const newHealth: RegisterHealth = {
+        tasks: {
+          total: t.length,
+          done: t.filter((x: any) => x.status === 'done').length,
+          inProgress: t.filter((x: any) => x.status === 'in-progress').length,
+          overdue: taskOverdue.length,
+        },
+        rfis: { open: r.filter((x: any) => !RFI_RESOLVED.includes(x.status)).length, overdue: rfiOverdue.length },
+        risks: { critical: riskCritical.length, high: riskHigh.length, open: riskOpen.length },
+        submittals: { pendingReview: subPending.length, overdue: subOverdue.length },
+        cos: { open: coOpen.length, pendingCost: coPendingCost },
+        finance: financeSummary?.totalBudgetHours > 0
+          ? {
+              budgetTotal: financeSummary.totalBudgetHours,
+              actualSpend: financeSummary.totalActualHours,
+              variancePercent: Math.round(
+                ((financeSummary.totalActualHours - financeSummary.totalBudgetHours) /
+                  financeSummary.totalBudgetHours) * 1000
+              ) / 10,
+              overrun: financeSummary.overrun || false,
+            }
+          : null,
+      };
+      setHealth(newHealth);
+
+      // ── Attention items ──────────────────────────────────────────────────────
+      const items: AttentionItem[] = [];
+
+      // Critical risks with no mitigation
+      riskCritical
+        .filter((x: any) => !x.mitigation?.trim())
+        .slice(0, 3)
+        .forEach((x: any) => {
+          items.push({
+            id: x.id, type: 'risk', tab: 'risks',
+            title: x.title,
+            detail: `Risk score ${x.riskScore} — no mitigation logged`,
+            severity: 'critical',
+          });
+        });
+
+      // RFIs overdue > 14 days
+      rfiOverdue
+        .filter((x: any) => daysAgo(x.responseDue) > 14)
+        .slice(0, 3)
+        .forEach((x: any) => {
+          items.push({
+            id: x.id, type: 'rfi', tab: 'rfi',
+            title: x.subject,
+            detail: `Response overdue by ${daysAgo(x.responseDue)}d — no reply`,
+            severity: 'critical',
+            daysOverdue: daysAgo(x.responseDue),
+          });
+        });
+
+      // Overdue tasks with high priority
+      taskOverdue
+        .filter((x: any) => x.priority === 'high' || x.priority === 'critical')
+        .slice(0, 3)
+        .forEach((x: any) => {
+          const days = daysAgo(new Date(x.dueDate).getTime());
+          items.push({
+            id: x.id, type: 'task', tab: 'tasks',
+            title: x.title,
+            detail: `${days}d overdue · ${x.status}`,
+            severity: days > 7 ? 'critical' : 'high',
+            daysOverdue: days,
+          });
+        });
+
+      // High risks with no mitigation
+      riskHigh
+        .filter((x: any) => !x.mitigation?.trim())
+        .slice(0, 2)
+        .forEach((x: any) => {
+          items.push({
+            id: x.id, type: 'risk', tab: 'risks',
+            title: x.title,
+            detail: `Risk score ${x.riskScore} — mitigation needed`,
+            severity: 'high',
+          });
+        });
+
+      // RFIs overdue ≤ 14 days
+      rfiOverdue
+        .filter((x: any) => daysAgo(x.responseDue) <= 14)
+        .slice(0, 2)
+        .forEach((x: any) => {
+          items.push({
+            id: x.id, type: 'rfi', tab: 'rfi',
+            title: x.subject,
+            detail: `Response overdue by ${daysAgo(x.responseDue)}d`,
+            severity: 'high',
+            daysOverdue: daysAgo(x.responseDue),
+          });
+        });
+
+      // Remaining overdue tasks (medium priority)
+      taskOverdue
+        .filter((x: any) => x.priority !== 'high' && x.priority !== 'critical')
+        .slice(0, 2)
+        .forEach((x: any) => {
+          const days = daysAgo(new Date(x.dueDate).getTime());
+          items.push({
+            id: x.id, type: 'task', tab: 'tasks',
+            title: x.title,
+            detail: `${days}d overdue`,
+            severity: 'medium',
+            daysOverdue: days,
+          });
+        });
+
+      // Submittals overdue
+      subOverdue.slice(0, 2).forEach((x: any) => {
+        items.push({
+          id: x.id, type: 'submittal', tab: 'submittals',
+          title: x.title,
+          detail: `Submittal overdue for review`,
+          severity: 'medium',
+        });
+      });
+
+      // Change orders open > 21 days
+      coOpen
+        .filter((x: any) => x.dateRaised && daysAgo(x.dateRaised) > 21)
+        .slice(0, 2)
+        .forEach((x: any) => {
+          items.push({
+            id: x.id, type: 'co', tab: 'change-orders',
+            title: x.title,
+            detail: `Awaiting approval for ${daysAgo(x.dateRaised)}d · ${x.costImpact ? `${x.costImpact > 0 ? '+' : ''}${x.costImpact}h cost` : 'no cost impact'}`,
+            severity: 'medium',
+          });
+        });
+
+      // Sort: critical first, then high, then medium; within same severity by daysOverdue desc
+      items.sort((a, b) => {
+        const sOrder = { critical: 0, high: 1, medium: 2 };
+        if (sOrder[a.severity] !== sOrder[b.severity]) return sOrder[a.severity] - sOrder[b.severity];
+        return (b.daysOverdue ?? 0) - (a.daysOverdue ?? 0);
+      });
+
+      setAttention(items.slice(0, 8));
+
+      // ── Brief (lazy) ─────────────────────────────────────────────────────────
+      let briefData = getProjectBrief(projectId);
+      if (!briefData) briefData = await initializeProjectBrief(projectId, projectName);
+      setBrief(briefData);
+
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId, projectName]);
+
+  useEffect(() => { void loadAll(); }, [loadAll]);
+
+  const handleAiRefresh = async () => {
+    setRefreshing(true);
+    try {
+      const refreshed = await refreshBriefFromData(projectId, tasks, notes);
+      if (refreshed) {
+        setBrief(refreshed);
+        setBriefOpen(true);
+      }
+    } catch (e) {
+      console.error('[ProjectBrief] AI refresh failed:', e);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const goTo = (tab: string) => onTabChange?.(tab);
+
+  // ── Timeline progress ──────────────────────────────────────────────────────
+  const timelineProgress = (() => {
+    if (!project?.startDate || !project?.endDate) return null;
+    const start = new Date(project.startDate).getTime();
+    const end = new Date(project.endDate).getTime();
+    const now = Date.now();
+    const pct = Math.min(100, Math.max(0, Math.round(((now - start) / (end - start)) * 100)));
+    const daysLeft = Math.max(0, Math.ceil((end - now) / 86_400_000));
+    const totalDays = Math.ceil((end - start) / 86_400_000);
+    return { pct, daysLeft, totalDays };
+  })();
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-48 text-muted-foreground text-sm">
+        <RefreshCw className="h-4 w-4 animate-spin mr-2" />
+        Loading project data…
+      </div>
+    );
+  }
+
+  const criticalCount = attention.filter(a => a.severity === 'critical').length;
+  const highCount = attention.filter(a => a.severity === 'high').length;
+  const allClear = attention.length === 0;
+
+  return (
+    <div className="space-y-4">
+
+      {/* ── Attention Panel ──────────────────────────────────────────────────── */}
+      <div className="rounded-xl border bg-card">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-border/50">
+          <div className="flex items-center gap-2">
+            {allClear ? (
+              <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+            ) : criticalCount > 0 ? (
+              <AlertTriangle className="h-4 w-4 text-red-500" />
+            ) : (
+              <AlertTriangle className="h-4 w-4 text-amber-500" />
+            )}
+            <span className="text-sm font-semibold">
+              {allClear ? 'All Clear' : 'Needs Attention'}
+            </span>
+            {!allClear && (
+              <div className="flex items-center gap-1.5 ml-1">
+                {criticalCount > 0 && (
+                  <Badge variant="destructive" className="text-[10px] h-4 px-1.5">
+                    {criticalCount} critical
+                  </Badge>
+                )}
+                {highCount > 0 && (
+                  <Badge variant="outline" className="text-[10px] h-4 px-1.5 text-amber-500 border-amber-500/40">
+                    {highCount} high
+                  </Badge>
+                )}
+              </div>
+            )}
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 text-[11px] gap-1"
+            onClick={() => void loadAll()}
+          >
+            <RefreshCw className="h-3 w-3" />
+            Refresh
+          </Button>
+        </div>
+
+        {allClear ? (
+          <div className="px-4 py-6 flex items-center gap-3 text-emerald-500">
+            <CheckCircle2 className="h-8 w-8 shrink-0" />
+            <div>
+              <p className="font-semibold">No outstanding issues</p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                All tasks on track · No overdue RFIs · No unmitigated critical risks
+              </p>
+            </div>
+          </div>
+        ) : (
+          <ul className="divide-y divide-border/30">
+            {attention.map((item) => (
+              <li key={item.id}>
+                <button
+                  onClick={() => goTo(item.tab)}
+                  className={`w-full flex items-start gap-3 px-4 py-3 border-l-2 hover:bg-muted/40 transition-colors text-left ${severityColor(item.severity)}`}
+                >
+                  <div className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${severityDot(item.severity)}`} />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium truncate">{item.title}</p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">{item.detail}</p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${
+                      item.severity === 'critical' ? 'text-red-400 bg-red-500/10' :
+                      item.severity === 'high' ? 'text-amber-400 bg-amber-500/10' :
+                      'text-blue-400 bg-blue-500/10'
+                    }`}>
+                      {severityLabel(item.severity)}
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 text-muted-foreground/50" />
+                  </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {/* ── Register Health Strip ─────────────────────────────────────────────── */}
+      {health && (
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
+          {/* Tasks */}
+          <HealthTile
+            icon={<CheckSquare className="h-4 w-4" />}
+            label="Tasks"
+            main={`${health.tasks.done}/${health.tasks.total}`}
+            sub={health.tasks.overdue > 0 ? `${health.tasks.overdue} overdue` : `${health.tasks.inProgress} active`}
+            status={health.tasks.overdue > 0 ? 'warn' : health.tasks.total === health.tasks.done && health.tasks.total > 0 ? 'ok' : 'neutral'}
+            progress={health.tasks.total > 0 ? Math.round((health.tasks.done / health.tasks.total) * 100) : 0}
+            onClick={() => goTo('tasks')}
+          />
+
+          {/* RFIs */}
+          <HealthTile
+            icon={<FileQuestion className="h-4 w-4" />}
+            label="RFIs"
+            main={`${health.rfis.open} open`}
+            sub={health.rfis.overdue > 0 ? `${health.rfis.overdue} overdue` : 'all on time'}
+            status={health.rfis.overdue > 0 ? (health.rfis.overdue > 2 ? 'crit' : 'warn') : 'ok'}
+            onClick={() => goTo('rfi')}
+          />
+
+          {/* Risks */}
+          <HealthTile
+            icon={<ShieldAlert className="h-4 w-4" />}
+            label="Risks"
+            main={health.risks.open > 0 ? `${health.risks.open} open` : 'None open'}
+            sub={health.risks.critical > 0 ? `${health.risks.critical} critical` : health.risks.high > 0 ? `${health.risks.high} high` : 'no critical risks'}
+            status={health.risks.critical > 0 ? 'crit' : health.risks.high > 0 ? 'warn' : 'ok'}
+            onClick={() => goTo('risks')}
+          />
+
+          {/* Submittals */}
+          <HealthTile
+            icon={<ClipboardList className="h-4 w-4" />}
+            label="Submittals"
+            main={health.submittals.pendingReview > 0 ? `${health.submittals.pendingReview} pending` : 'None pending'}
+            sub={health.submittals.overdue > 0 ? `${health.submittals.overdue} overdue` : 'on schedule'}
+            status={health.submittals.overdue > 0 ? 'crit' : health.submittals.pendingReview > 0 ? 'warn' : 'ok'}
+            onClick={() => goTo('submittals')}
+          />
+
+          {/* Change Orders */}
+          <HealthTile
+            icon={<GitPullRequest className="h-4 w-4" />}
+            label="Change Orders"
+            main={health.cos.open > 0 ? `${health.cos.open} open` : 'None open'}
+            sub={health.cos.pendingCost !== 0 ? `${health.cos.pendingCost > 0 ? '+' : ''}${health.cos.pendingCost}h pending` : 'no cost impact'}
+            status={health.cos.open > 3 ? 'warn' : health.cos.open > 0 ? 'neutral' : 'ok'}
+            onClick={() => goTo('change-orders')}
+          />
+
+          {/* Budget or Timeline */}
+          {health.finance ? (
+            <HealthTile
+              icon={<DollarSign className="h-4 w-4" />}
+              label="Budget"
+              main={`${health.finance.variancePercent > 0 ? '+' : ''}${health.finance.variancePercent}%`}
+              sub={health.finance.overrun ? 'over budget' : health.finance.variancePercent < 0 ? 'under budget' : 'on budget'}
+              status={health.finance.variancePercent > 25 ? 'crit' : health.finance.overrun ? 'warn' : 'ok'}
+              trendIcon={
+                health.finance.variancePercent > 5 ? <TrendingUp className="h-3 w-3" /> :
+                health.finance.variancePercent < -5 ? <TrendingDown className="h-3 w-3" /> :
+                <Minus className="h-3 w-3" />
+              }
+              onClick={() => goTo('finance')}
+            />
+          ) : timelineProgress ? (
+            <HealthTile
+              icon={<CalendarClock className="h-4 w-4" />}
+              label="Timeline"
+              main={`${timelineProgress.pct}%`}
+              sub={`${timelineProgress.daysLeft}d remaining`}
+              status={timelineProgress.daysLeft < 14 ? 'warn' : 'neutral'}
+              progress={timelineProgress.pct}
+              onClick={() => goTo('gantt')}
+            />
+          ) : (
+            <HealthTile
+              icon={<CalendarClock className="h-4 w-4" />}
+              label="Timeline"
+              main="—"
+              sub="no dates set"
+              status="neutral"
+              onClick={() => goTo('gantt')}
+            />
+          )}
+        </div>
+      )}
+
+      {/* ── Timeline bar (if project has dates) ──────────────────────────────── */}
+      {timelineProgress && (
+        <div className="rounded-xl border bg-card px-4 py-3">
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <CalendarClock className="h-4 w-4 text-muted-foreground" />
+              Project Timeline
+            </div>
+            <div className="text-xs text-muted-foreground">
+              {timelineProgress.daysLeft > 0
+                ? `${timelineProgress.daysLeft} days remaining of ${timelineProgress.totalDays}`
+                : 'Project past end date'}
+            </div>
+          </div>
+          <Progress value={timelineProgress.pct} className="h-2" />
+          <div className="flex justify-between text-[10px] text-muted-foreground mt-1.5">
+            <span>{project?.startDate ? new Date(project.startDate).toLocaleDateString() : ''}</span>
+            <span className="font-medium">{timelineProgress.pct}% elapsed</span>
+            <span>{project?.endDate ? new Date(project.endDate).toLocaleDateString() : ''}</span>
+          </div>
+        </div>
+      )}
+
+      {/* ── AI Brief (collapsible) ────────────────────────────────────────────── */}
+      <div className="rounded-xl border bg-card">
+        <button
+          className="w-full flex items-center justify-between px-4 py-3 text-left hover:bg-muted/20 transition-colors"
+          onClick={() => setBriefOpen(!briefOpen)}
+        >
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-violet-400" />
+            <span className="text-sm font-semibold">AI Project Brief</span>
+            {brief && (
+              <Badge variant="outline" className="text-[10px] h-4 px-1.5">
+                v{brief.version}
+              </Badge>
+            )}
+            {brief?.lastUpdated && (
+              <span className="text-[11px] text-muted-foreground/60">
+                Updated {new Date(brief.lastUpdated).toLocaleDateString()}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 text-[11px] gap-1"
+              disabled={refreshing}
+              onClick={handleAiRefresh}
+            >
+              <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
+              {refreshing ? 'Generating…' : 'AI Refresh'}
+            </Button>
+            {briefOpen
+              ? <ChevronUp className="h-4 w-4 text-muted-foreground" />
+              : <ChevronDown className="h-4 w-4 text-muted-foreground" />}
+          </div>
+        </button>
+
+        <AnimatePresence>
+          {briefOpen && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="overflow-hidden"
+            >
+              <div className="px-4 pb-4 space-y-3 border-t border-border/40 pt-3">
+                {brief ? (
+                  <>
+                    {brief.overview && brief.overview !== 'Project created.' && !brief.overview.startsWith('**UPDATED') ? (
+                      <div>
+                        <p className="text-[10px] uppercase tracking-wider text-muted-foreground/60 mb-1">Overview</p>
+                        <p className="text-sm text-foreground/80 leading-relaxed">{brief.overview}</p>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-muted-foreground/60 italic">
+                        No AI summary yet. Click "AI Refresh" to generate one from current project data.
+                      </p>
+                    )}
+                    {brief.currentStatus && brief.currentStatus !== 'Updated' && (
+                      <div>
+                        <p className="text-[10px] uppercase tracking-wider text-muted-foreground/60 mb-1">Current Status</p>
+                        <p className="text-sm text-foreground/80">{brief.currentStatus}</p>
+                      </div>
+                    )}
+                    {brief.goals.length > 0 && (
+                      <div>
+                        <p className="text-[10px] uppercase tracking-wider text-muted-foreground/60 mb-1">Goals</p>
+                        <ul className="space-y-1">
+                          {brief.goals.slice(0, 4).map((g, i) => (
+                            <li key={i} className="text-sm text-foreground/70 flex items-start gap-1.5">
+                              <span className="text-muted-foreground/40 mt-0.5 shrink-0">·</span>
+                              {g}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-sm text-muted-foreground/60">Brief not available. Click "AI Refresh" to generate.</p>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+    </div>
+  );
+}
+
+// ── HealthTile sub-component ───────────────────────────────────────────────────
+
+interface HealthTileProps {
+  icon: React.ReactNode;
+  label: string;
+  main: string;
+  sub: string;
+  status: 'ok' | 'warn' | 'crit' | 'neutral';
+  progress?: number;
+  trendIcon?: React.ReactNode;
+  onClick?: () => void;
+}
+
+function HealthTile({ icon, label, main, sub, status, progress, trendIcon, onClick }: HealthTileProps) {
+  const borderColor = {
+    ok:      'border-emerald-500/30',
+    warn:    'border-amber-500/30',
+    crit:    'border-red-500/40',
+    neutral: 'border-border',
+  }[status];
+
+  const iconColor = {
+    ok:      'text-emerald-400',
+    warn:    'text-amber-400',
+    crit:    'text-red-400',
+    neutral: 'text-muted-foreground',
+  }[status];
+
+  const mainColor = {
+    ok:      'text-emerald-400',
+    warn:    'text-amber-400',
+    crit:    'text-red-400',
+    neutral: 'text-foreground',
+  }[status];
+
+  return (
+    <button
+      onClick={onClick}
+      className={`rounded-xl border bg-card p-3 text-left hover:bg-muted/40 active:scale-[0.98] transition-all ${borderColor} group`}
+    >
+      <div className="flex items-center justify-between mb-1.5">
+        <span className={iconColor}>{icon}</span>
+        {trendIcon && <span className={iconColor}>{trendIcon}</span>}
+        <ArrowRight className="h-3 w-3 text-muted-foreground/30 group-hover:text-muted-foreground/70 transition-colors" />
+      </div>
+      <p className={`text-base font-bold leading-none mb-1 ${mainColor}`}>{main}</p>
+      <p className="text-[11px] text-muted-foreground leading-tight">{sub}</p>
+      {progress !== undefined && (
+        <Progress value={progress} className="h-1 mt-2" />
+      )}
+      <p className="text-[10px] text-muted-foreground/50 mt-1.5 uppercase tracking-wide">{label}</p>
+    </button>
+  );
+}
+
+export default ProjectBrief;

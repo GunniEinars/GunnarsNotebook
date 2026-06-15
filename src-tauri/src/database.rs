@@ -1,0 +1,1641 @@
+// Database module - Rust port of src/main/database/index.ts
+// Uses rusqlite for SQLite operations
+
+use base64::{engine::general_purpose, Engine as _};
+use once_cell::sync::Lazy;
+use rusqlite::{params, Connection, Result};
+use std::sync::Mutex;
+
+static DB: Lazy<Mutex<Option<Connection>>> = Lazy::new(|| Mutex::new(None));
+
+// Separate read connection for WAL-mode concurrent reads.
+// In WAL mode, readers don't block writers and vice versa.
+// This connection is used for read-heavy operations like chunk_search.
+static DB_READ: Lazy<Mutex<Option<Connection>>> = Lazy::new(|| Mutex::new(None));
+
+// Track the DB path so we can open the read connection lazily
+static DB_PATH: Lazy<Mutex<String>> = Lazy::new(|| Mutex::new(String::new()));
+
+pub fn init_database(db_path: &str) -> Result<()> {
+    let conn = Connection::open(db_path)?;
+
+    // Performance PRAGMAs — use execute_batch (sqlite3_exec) which discards result rows
+    // Note: journal_mode and mmap_size return rows, so execute() would fail with ExecuteReturnedResults
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA cache_size = -65536;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA mmap_size = 134217728;
+         PRAGMA foreign_keys = ON;",
+    )?;
+
+    // Run migrations
+    run_migrations(&conn)?;
+
+    let mut db = DB.lock().unwrap();
+    *db = Some(conn);
+
+    // Store path for read connection
+    {
+        let mut path_guard = DB_PATH.lock().unwrap();
+        *path_guard = db_path.to_string();
+    }
+
+    // Open read connection (WAL mode allows concurrent reads while writes happen)
+    if let Ok(read_conn) = Connection::open(db_path) {
+        read_conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA cache_size = -65536;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA mmap_size = 134217728;
+             PRAGMA query_only = ON;",
+        ).ok();
+        let mut read_guard = DB_READ.lock().unwrap();
+        *read_guard = Some(read_conn);
+    }
+
+    println!("[Database] Initialized at: {}", db_path);
+    Ok(())
+}
+
+fn run_migrations(conn: &Connection) -> Result<()> {
+    let migrations = vec![
+        // Projects table
+        r#"CREATE TABLE IF NOT EXISTS projects (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            type TEXT NOT NULL DEFAULT 'general',
+            status TEXT NOT NULL DEFAULT 'planning',
+            start_date INTEGER,
+            end_date INTEGER,
+            budget REAL,
+            color TEXT NOT NULL DEFAULT '#3b82f6',
+            icon TEXT,
+            metadata TEXT DEFAULT '{}',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        
+        // Tasks table
+        r#"CREATE TABLE IF NOT EXISTS tasks (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'todo',
+            priority TEXT NOT NULL DEFAULT 'medium',
+            assignee TEXT,
+            estimated_hours REAL,
+            actual_hours REAL,
+            dependencies TEXT DEFAULT '[]',
+            tags TEXT DEFAULT '[]',
+            due_date INTEGER,
+            start_date INTEGER,
+            kanban_column TEXT NOT NULL DEFAULT 'todo',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            completed_at INTEGER,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            metadata TEXT DEFAULT '{}'
+        )"#,
+        
+        // Notes table
+        r#"CREATE TABLE IF NOT EXISTS notes (
+            id TEXT PRIMARY KEY,
+            project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            content TEXT NOT NULL,
+            plain_text TEXT NOT NULL,
+            tags TEXT DEFAULT '[]',
+            linked_entities TEXT DEFAULT '[]',
+            is_pinned INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        
+        // Events table
+        r#"CREATE TABLE IF NOT EXISTS events (
+            id TEXT PRIMARY KEY,
+            project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+            task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+            title TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            type TEXT NOT NULL DEFAULT 'meeting',
+            start_date INTEGER NOT NULL,
+            end_date INTEGER NOT NULL,
+            start_time INTEGER NOT NULL,
+            end_time INTEGER NOT NULL,
+            all_day INTEGER NOT NULL DEFAULT 0,
+            recurrence TEXT,
+            attendees TEXT DEFAULT '[]',
+            location TEXT,
+            color TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        
+        // Settings table
+        r#"CREATE TABLE IF NOT EXISTS settings (
+            id INTEGER PRIMARY KEY DEFAULT 1,
+            theme TEXT NOT NULL DEFAULT 'system',
+            ai_provider TEXT NOT NULL DEFAULT 'ollama',
+            cloud_provider TEXT NOT NULL DEFAULT 'openrouter',
+            open_router_api_key TEXT,
+            open_router_model TEXT,
+            anthropic_api_key TEXT,
+            gemini_api_key TEXT,
+            gemini_model TEXT,
+            ollama_cloud_model TEXT,
+            foreground_model TEXT,
+            openai_api_key TEXT,
+            llama_server_binary TEXT,
+            gguf_model_folder TEXT,
+            auto_save INTEGER NOT NULL DEFAULT 1,
+            auto_save_interval INTEGER NOT NULL DEFAULT 5,
+            default_project_type TEXT NOT NULL DEFAULT 'general',
+            date_format TEXT NOT NULL DEFAULT 'MMM dd, yyyy',
+            time_format TEXT NOT NULL DEFAULT '24h',
+            language TEXT NOT NULL DEFAULT 'en',
+            strict_local_mode INTEGER NOT NULL DEFAULT 0,
+            backup_enabled INTEGER NOT NULL DEFAULT 1,
+            backup_frequency TEXT NOT NULL DEFAULT 'weekly',
+            backup_location TEXT,
+            updated_at INTEGER NOT NULL
+        )"#,
+
+        // Migration: Add settings columns for backward compatibility (if they don't exist)
+        // These are already in the CREATE TABLE above, but migrations ensure upgrades work
+        "ALTER TABLE settings ADD COLUMN cloud_provider TEXT NOT NULL DEFAULT 'openrouter'",
+        "ALTER TABLE settings ADD COLUMN gemini_api_key TEXT",
+        "ALTER TABLE settings ADD COLUMN gemini_model TEXT",
+        "ALTER TABLE settings ADD COLUMN ollama_cloud_model TEXT",
+        "ALTER TABLE settings ADD COLUMN foreground_model TEXT",
+
+        // Knowledge Bases table
+        r#"CREATE TABLE IF NOT EXISTS knowledge_bases (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        
+        // Knowledge Base Documents table
+        r#"CREATE TABLE IF NOT EXISTS knowledge_base_documents (
+            id TEXT PRIMARY KEY,
+            knowledge_base_id TEXT NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            content TEXT NOT NULL,
+            type TEXT NOT NULL,
+            metadata TEXT DEFAULT '{}',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        
+        // Project-KnowledgeBase linking table
+        r#"CREATE TABLE IF NOT EXISTS project_knowledge_bases (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            knowledge_base_id TEXT NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+            created_at INTEGER NOT NULL,
+            UNIQUE(project_id, knowledge_base_id)
+        )"#,
+        
+        // AI Context table
+        r#"CREATE TABLE IF NOT EXISTS ai_contexts (
+            id TEXT PRIMARY KEY,
+            project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+            context_type TEXT NOT NULL DEFAULT 'general',
+            context_data TEXT NOT NULL DEFAULT '{}',
+            token_count INTEGER DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+
+        // AI Conversations table
+        r#"CREATE TABLE IF NOT EXISTS ai_conversations (
+            id TEXT PRIMARY KEY,
+            project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            messages TEXT NOT NULL, -- JSON array of messages
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        
+        // Document Embeddings table (RAG persistence)
+        r#"CREATE TABLE IF NOT EXISTS document_embeddings (
+            id TEXT PRIMARY KEY,
+            source TEXT NOT NULL,
+            title TEXT,
+            chunk_index INTEGER NOT NULL DEFAULT 0,
+            content_preview TEXT NOT NULL DEFAULT '',
+            embedding BLOB NOT NULL,
+            page INTEGER,
+            line_start INTEGER,
+            line_end INTEGER,
+            created_at INTEGER NOT NULL
+        )"#,
+
+        // Time Entries table (Phase 1.2 - Time Tracking)
+        r#"CREATE TABLE IF NOT EXISTS time_entries (
+            id TEXT PRIMARY KEY,
+            project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+            task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+            user_name TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            start_time INTEGER NOT NULL,
+            end_time INTEGER,
+            duration_minutes INTEGER NOT NULL DEFAULT 0,
+            billable INTEGER NOT NULL DEFAULT 1,
+            hourly_rate REAL,
+            cost REAL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        
+        // Ref Tree cache — stores parsed document structure for fast context building.
+        // Each row is the compact ref tree for one KB document (keyed by doc_id).
+        // The full tree_json contains all sections and the compact_view string.
+        r#"CREATE TABLE IF NOT EXISTS ref_trees (
+            doc_id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            tree_json TEXT NOT NULL,
+            content_hash TEXT NOT NULL,
+            parsed_at INTEGER NOT NULL
+        )"#,
+
+        // Background Jobs table — long-running extractions that survive frontend navigation
+        r#"CREATE TABLE IF NOT EXISTS jobs (
+            id TEXT PRIMARY KEY,
+            job_type TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            input_json TEXT NOT NULL,
+            output_json TEXT,
+            error TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+
+        // User preferences key-value store
+        "CREATE TABLE IF NOT EXISTS user_preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+
+        // AI telemetry — per-request latency and fallback tracking (Phase 6)
+        r#"CREATE TABLE IF NOT EXISTS ai_telemetry (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts INTEGER NOT NULL,
+            model TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            ttf_ms INTEGER,
+            total_ms INTEGER NOT NULL,
+            timed_out INTEGER NOT NULL DEFAULT 0,
+            fallback_used INTEGER NOT NULL DEFAULT 0
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_ai_telemetry_ts ON ai_telemetry(ts)",
+
+        // ============================================================================
+        // CEO + Librarian + Field Workers Architecture (Phase 1)
+        // ============================================================================
+        
+        // Assets table - original files (PDFs, images)
+        r#"CREATE TABLE IF NOT EXISTS assets (
+            id TEXT PRIMARY KEY,
+            project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+            type TEXT NOT NULL CHECK(type IN ('pdf', 'image')),
+            name TEXT NOT NULL,
+            path TEXT NOT NULL,
+            mime TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            source TEXT NOT NULL DEFAULT 'upload' CHECK(source IN ('upload', 'import', 'camera', 'telegram')),
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'processing', 'searchable', 'failed')),
+            processing_error TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        
+        // Asset text extraction results
+        r#"CREATE TABLE IF NOT EXISTS asset_text (
+            asset_id TEXT PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+            extracted_text TEXT,
+            extraction_quality TEXT NOT NULL DEFAULT 'none' 
+                CHECK(extraction_quality IN ('native', 'ocr', 'vl_ocr', 'none')),
+            language TEXT,
+            page_count INTEGER DEFAULT 1,
+            word_count INTEGER DEFAULT 0,
+            extraction_model TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        
+        // Asset vision analysis results (for construction photos)
+        r#"CREATE TABLE IF NOT EXISTS asset_vision (
+            asset_id TEXT PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+            caption TEXT NOT NULL DEFAULT '',
+            observations TEXT NOT NULL DEFAULT '[]',
+            safety_risks TEXT NOT NULL DEFAULT '[]',
+            visible_text TEXT NOT NULL DEFAULT '',
+            suggested_tasks TEXT NOT NULL DEFAULT '[]',
+            confidence REAL NOT NULL DEFAULT 0.0 CHECK(confidence >= 0.0 AND confidence <= 1.0),
+            details_json TEXT NOT NULL DEFAULT '{}',
+            vision_model TEXT NOT NULL DEFAULT 'qwen3-vl:4b-instruct',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        
+        // Text chunks for RAG
+        r#"CREATE TABLE IF NOT EXISTS chunks (
+            id TEXT PRIMARY KEY,
+            asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+            chunk_index INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            token_estimate INTEGER NOT NULL DEFAULT 0,
+            char_count INTEGER NOT NULL DEFAULT 0,
+            page_number INTEGER,
+            section_title TEXT,
+            created_at INTEGER NOT NULL,
+            UNIQUE(asset_id, chunk_index)
+        )"#,
+        
+        // Embeddings for chunks (separate from legacy document_embeddings)
+        r#"CREATE TABLE IF NOT EXISTS chunk_embeddings (
+            chunk_id TEXT PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,
+            embedding BLOB NOT NULL,
+            model TEXT NOT NULL DEFAULT 'nomic-embed-text:latest',
+            created_at INTEGER NOT NULL
+        )"#,
+        
+        // Ingestion jobs - background processing queue
+        r#"CREATE TABLE IF NOT EXISTS ingest_jobs (
+            id TEXT PRIMARY KEY,
+            asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+            job_type TEXT NOT NULL CHECK(job_type IN ('PDF_PREPROCESS', 'IMAGE_PREPROCESS', 'LIVE_IMAGE_ANALYSIS')),
+            status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued', 'running', 'paused', 'completed', 'failed')),
+            progress INTEGER NOT NULL DEFAULT 0 CHECK(progress >= 0 AND progress <= 100),
+            current_step TEXT,
+            retry_count INTEGER NOT NULL DEFAULT 0,
+            max_retries INTEGER NOT NULL DEFAULT 3,
+            backoff_ms INTEGER NOT NULL DEFAULT 1000,
+            error TEXT,
+            started_at INTEGER,
+            completed_at INTEGER,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        
+        // Doc notes - Notebook memory (structured document summaries)
+        r#"CREATE TABLE IF NOT EXISTS doc_notes (
+            id TEXT PRIMARY KEY,
+            asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+            conversation_id TEXT,  -- NULL = global notes
+            notes_markdown TEXT NOT NULL,
+            key_facts TEXT NOT NULL DEFAULT '[]',
+            dates TEXT NOT NULL DEFAULT '[]',
+            decisions TEXT NOT NULL DEFAULT '[]',
+            obligations TEXT NOT NULL DEFAULT '[]',
+            action_items TEXT NOT NULL DEFAULT '[]',
+            notes_version_hash TEXT NOT NULL,
+            token_estimate INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            UNIQUE(asset_id, conversation_id)
+        )"#,
+        
+        // Synthetic questions per chunk — generated by qwen3:4b after embedding
+        // Improves RAG recall by bridging the query-form vs answer-form embedding gap.
+        r#"CREATE TABLE IF NOT EXISTS chunk_questions (
+            id TEXT PRIMARY KEY,
+            chunk_id TEXT NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
+            question TEXT NOT NULL,
+            question_index INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            UNIQUE(chunk_id, question_index)
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_chunk_questions_chunk ON chunk_questions(chunk_id)",
+
+        // Embeddings for synthetic questions (same model as chunk_embeddings)
+        r#"CREATE TABLE IF NOT EXISTS question_embeddings (
+            question_id TEXT PRIMARY KEY REFERENCES chunk_questions(id) ON DELETE CASCADE,
+            embedding BLOB NOT NULL,
+            model TEXT NOT NULL DEFAULT 'nomic-embed-text:latest',
+            created_at INTEGER NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_question_embeddings_question ON question_embeddings(question_id)",
+
+        // Indexes for new tables
+        "CREATE INDEX IF NOT EXISTS idx_assets_project ON assets(project_id)",
+        "CREATE INDEX IF NOT EXISTS idx_assets_status ON assets(status)",
+        "CREATE INDEX IF NOT EXISTS idx_assets_type ON assets(type)",
+        "CREATE INDEX IF NOT EXISTS idx_chunks_asset ON chunks(asset_id)",
+        "CREATE INDEX IF NOT EXISTS idx_ingest_jobs_asset ON ingest_jobs(asset_id)",
+        "CREATE INDEX IF NOT EXISTS idx_ingest_jobs_status ON ingest_jobs(status)",
+        "CREATE INDEX IF NOT EXISTS idx_doc_notes_asset ON doc_notes(asset_id)",
+        "CREATE INDEX IF NOT EXISTS idx_doc_notes_conv ON doc_notes(conversation_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_doc_notes_global ON doc_notes(asset_id) WHERE conversation_id IS NULL",
+
+        // Indexes
+        "CREATE INDEX IF NOT EXISTS idx_tasks_project_id ON tasks(project_id)",
+        "CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)",
+        "CREATE INDEX IF NOT EXISTS idx_notes_project_id ON notes(project_id)",
+        "CREATE INDEX IF NOT EXISTS idx_project_kb_project ON project_knowledge_bases(project_id)",
+        "CREATE INDEX IF NOT EXISTS idx_project_kb_kb ON project_knowledge_bases(knowledge_base_id)",
+        "CREATE INDEX IF NOT EXISTS idx_ai_contexts_project ON ai_contexts(project_id)",
+        "CREATE INDEX IF NOT EXISTS idx_time_entries_project ON time_entries(project_id)",
+        "CREATE INDEX IF NOT EXISTS idx_time_entries_task ON time_entries(task_id)",
+        "CREATE INDEX IF NOT EXISTS idx_time_entries_user ON time_entries(user_name)",
+        "CREATE INDEX IF NOT EXISTS idx_ai_conv_project ON ai_conversations(project_id)",
+        "CREATE INDEX IF NOT EXISTS idx_embeddings_source ON document_embeddings(source)",
+        // Event date range queries (Calendar page loads ±2 years on mount)
+        "CREATE INDEX IF NOT EXISTS idx_events_dates ON events(start_date, end_date)",
+        "CREATE INDEX IF NOT EXISTS idx_events_project ON events(project_id)",
+        // Schema evolution — silently ignored if column already exists
+        "ALTER TABLE ai_conversations ADD COLUMN history_summary TEXT",
+        
+        // RFI (Request for Information) table — full construction-management schema
+        r#"CREATE TABLE IF NOT EXISTS rfis (
+            id TEXT PRIMARY KEY,
+            project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+            rfi_number TEXT NOT NULL DEFAULT '',
+            subject TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            spec_ref TEXT DEFAULT '',
+            category TEXT DEFAULT 'other',
+            status TEXT NOT NULL DEFAULT 'draft',
+            priority TEXT NOT NULL DEFAULT 'medium',
+            raised_by TEXT DEFAULT '',
+            sent_to TEXT DEFAULT '',
+            assigned_to TEXT,
+            date_raised INTEGER,
+            due_date INTEGER,
+            answered_at INTEGER,
+            answer TEXT DEFAULT '',
+            cost_impact INTEGER NOT NULL DEFAULT 0,
+            cost_note TEXT DEFAULT '',
+            tags TEXT DEFAULT '[]',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_rfis_project ON rfis(project_id)",
+        "CREATE INDEX IF NOT EXISTS idx_rfis_status ON rfis(status)",
+        // Extend rfis on existing installs — silently ignored if columns already exist
+        "ALTER TABLE rfis ADD COLUMN rfi_number TEXT DEFAULT ''",
+        "ALTER TABLE rfis ADD COLUMN spec_ref TEXT DEFAULT ''",
+        "ALTER TABLE rfis ADD COLUMN category TEXT DEFAULT 'other'",
+        "ALTER TABLE rfis ADD COLUMN raised_by TEXT DEFAULT ''",
+        "ALTER TABLE rfis ADD COLUMN sent_to TEXT DEFAULT ''",
+        "ALTER TABLE rfis ADD COLUMN date_raised INTEGER",
+        "ALTER TABLE rfis ADD COLUMN cost_impact INTEGER DEFAULT 0",
+        "ALTER TABLE rfis ADD COLUMN cost_note TEXT DEFAULT ''",
+
+        // =====================================================
+        // FINANCE & DELIVERABLES TABLES (2026-03-16)
+        // =====================================================
+        
+        // Project Finance Rows - budget control by work package/division
+        r#"CREATE TABLE IF NOT EXISTS project_finance_rows (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            code TEXT,
+            name TEXT NOT NULL,
+            division TEXT,
+            phase TEXT,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            budget_hours REAL NOT NULL DEFAULT 0,
+            actual_hours REAL NOT NULL DEFAULT 0,
+            progress_percent REAL NOT NULL DEFAULT 0,
+            owner_user_id TEXT,
+            target_date INTEGER,
+            notes TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_finance_rows_project ON project_finance_rows(project_id)",
+        "CREATE INDEX IF NOT EXISTS idx_finance_rows_division ON project_finance_rows(division)",
+        
+        // Project Deliverables - Afurðir / output production tracking
+        r#"CREATE TABLE IF NOT EXISTS project_deliverables (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            finance_row_id TEXT REFERENCES project_finance_rows(id) ON DELETE SET NULL,
+            code TEXT,
+            title TEXT NOT NULL,
+            description TEXT,
+            type TEXT NOT NULL,
+            division TEXT,
+            phase TEXT,
+            status TEXT NOT NULL DEFAULT 'planned',
+            priority TEXT NOT NULL DEFAULT 'medium',
+            planned_start INTEGER,
+            planned_due INTEGER,
+            actual_completed_at INTEGER,
+            owner_user_id TEXT,
+            planned_hours REAL NOT NULL DEFAULT 0,
+            actual_hours REAL NOT NULL DEFAULT 0,
+            revision_count INTEGER NOT NULL DEFAULT 0,
+            approval_status TEXT NOT NULL DEFAULT 'pending',
+            notes TEXT,
+            metadata_json TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_deliverables_project ON project_deliverables(project_id)",
+        "CREATE INDEX IF NOT EXISTS idx_deliverables_finance ON project_deliverables(finance_row_id)",
+        "CREATE INDEX IF NOT EXISTS idx_deliverables_status ON project_deliverables(status)",
+        "CREATE INDEX IF NOT EXISTS idx_deliverables_type ON project_deliverables(type)",
+        
+        // Link: Deliverable to Task
+        r#"CREATE TABLE IF NOT EXISTS deliverable_tasks (
+            id TEXT PRIMARY KEY,
+            deliverable_id TEXT NOT NULL REFERENCES project_deliverables(id) ON DELETE CASCADE,
+            task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            created_at INTEGER NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_deliverable_tasks_deliverable ON deliverable_tasks(deliverable_id)",
+        "CREATE INDEX IF NOT EXISTS idx_deliverable_tasks_task ON deliverable_tasks(task_id)",
+        
+        // Link: Deliverable to Note
+        r#"CREATE TABLE IF NOT EXISTS deliverable_notes (
+            id TEXT PRIMARY KEY,
+            deliverable_id TEXT NOT NULL REFERENCES project_deliverables(id) ON DELETE CASCADE,
+            note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+            created_at INTEGER NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_deliverable_notes_deliverable ON deliverable_notes(deliverable_id)",
+        "CREATE INDEX IF NOT EXISTS idx_deliverable_notes_note ON deliverable_notes(note_id)",
+        
+        // Link: Deliverable to Knowledge Base Document
+        r#"CREATE TABLE IF NOT EXISTS deliverable_documents (
+            id TEXT PRIMARY KEY,
+            deliverable_id TEXT NOT NULL REFERENCES project_deliverables(id) ON DELETE CASCADE,
+            document_id TEXT NOT NULL REFERENCES knowledge_base_documents(id) ON DELETE CASCADE,
+            created_at INTEGER NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_deliverable_docs_deliverable ON deliverable_documents(deliverable_id)",
+        "CREATE INDEX IF NOT EXISTS idx_deliverable_docs_document ON deliverable_documents(document_id)",
+        
+        // Link: Finance Row to Note
+        r#"CREATE TABLE IF NOT EXISTS finance_row_notes (
+            id TEXT PRIMARY KEY,
+            finance_row_id TEXT NOT NULL REFERENCES project_finance_rows(id) ON DELETE CASCADE,
+            note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+            created_at INTEGER NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_finance_row_notes_row ON finance_row_notes(finance_row_id)",
+        "CREATE INDEX IF NOT EXISTS idx_finance_row_notes_note ON finance_row_notes(note_id)",
+
+        // Cost Estimates (parsed Excel workbook data, versioned per project)
+        r#"CREATE TABLE IF NOT EXISTS cost_estimates (
+            id TEXT PRIMARY KEY,
+            project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+            title TEXT NOT NULL,
+            version INTEGER NOT NULL DEFAULT 1,
+            status TEXT NOT NULL DEFAULT 'imported',
+            currency TEXT NOT NULL DEFAULT 'ISK',
+            grand_total REAL DEFAULT 0,
+            sheet_count INTEGER DEFAULT 0,
+            row_count INTEGER DEFAULT 0,
+            item_count INTEGER DEFAULT 0,
+            data_json TEXT NOT NULL DEFAULT '{}',
+            notes TEXT DEFAULT '',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_cost_estimates_project ON cost_estimates(project_id)",
+        "CREATE INDEX IF NOT EXISTS idx_cost_estimates_updated ON cost_estimates(updated_at DESC)",
+
+        // Cost Analytics (variance tracking and forecasting)
+        r#"CREATE TABLE IF NOT EXISTS cost_analytics (
+            id TEXT PRIMARY KEY,
+            project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+            estimate_id TEXT REFERENCES cost_estimates(id) ON DELETE CASCADE,
+            period_start INTEGER NOT NULL,
+            period_end INTEGER NOT NULL,
+            budget_amount REAL NOT NULL DEFAULT 0,
+            actual_amount REAL NOT NULL DEFAULT 0,
+            variance_amount REAL NOT NULL DEFAULT 0,
+            variance_percentage REAL NOT NULL DEFAULT 0,
+            category TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_cost_analytics_project ON cost_analytics(project_id)",
+        "CREATE INDEX IF NOT EXISTS idx_cost_analytics_estimate ON cost_analytics(estimate_id)",
+        "CREATE INDEX IF NOT EXISTS idx_cost_analytics_period ON cost_analytics(period_start, period_end)",
+        "CREATE INDEX IF NOT EXISTS idx_cost_analytics_updated ON cost_analytics(updated_at DESC)",
+
+        // Estimate Templates (reusable cost estimate templates)
+        r#"CREATE TABLE IF NOT EXISTS estimate_templates (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT,
+            category TEXT NOT NULL,
+            structure_json TEXT NOT NULL,
+            metadata_json TEXT DEFAULT '{}',
+            is_public BOOLEAN NOT NULL DEFAULT FALSE,
+            author_id TEXT,
+            version INTEGER NOT NULL DEFAULT 1,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_estimate_templates_category ON estimate_templates(category)",
+        "CREATE INDEX IF NOT EXISTS idx_estimate_templates_public ON estimate_templates(is_public)",
+        "CREATE INDEX IF NOT EXISTS idx_estimate_templates_updated ON estimate_templates(updated_at DESC)",
+
+        // Performance Metrics (AI and system performance tracking)
+        r#"CREATE TABLE IF NOT EXISTS performance_metrics (
+            id TEXT PRIMARY KEY,
+            timestamp INTEGER NOT NULL,
+            metric_type TEXT NOT NULL,
+            value REAL NOT NULL,
+            metadata_json TEXT DEFAULT '{}',
+            session_id TEXT
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_performance_metrics_type ON performance_metrics(metric_type)",
+        "CREATE INDEX IF NOT EXISTS idx_performance_metrics_timestamp ON performance_metrics(timestamp DESC)",
+
+        // AI Insights (predictive analytics and suggestions)
+        r#"CREATE TABLE IF NOT EXISTS ai_insights (
+            id TEXT PRIMARY KEY,
+            estimate_id TEXT REFERENCES cost_estimates(id) ON DELETE CASCADE,
+            insight_type TEXT NOT NULL,
+            confidence REAL NOT NULL DEFAULT 0.5,
+            data_json TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_ai_insights_estimate ON ai_insights(estimate_id)",
+        "CREATE INDEX IF NOT EXISTS idx_ai_insights_type ON ai_insights(insight_type)",
+        "CREATE INDEX IF NOT EXISTS idx_ai_insights_created ON ai_insights(created_at DESC)",
+
+        // ============================================================================
+        // AI PERFORMANCE MONITORING TABLES (2026-03-26)
+        // ============================================================================
+
+        // AI Model Performance tracking
+        r#"CREATE TABLE IF NOT EXISTS ai_model_performance (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            model_name TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            response_time_ms INTEGER,
+            token_count INTEGER,
+            tokens_used INTEGER,
+            error_count INTEGER DEFAULT 0,
+            cost_cents INTEGER DEFAULT 0,
+            cost_usd REAL,
+            timestamp INTEGER NOT NULL,
+            success BOOLEAN NOT NULL,
+            error_message TEXT,
+            request_type TEXT DEFAULT 'unknown'
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_ai_performance_model_provider ON ai_model_performance(model_name, provider)",
+        "CREATE INDEX IF NOT EXISTS idx_ai_performance_timestamp ON ai_model_performance(timestamp)",
+        "CREATE INDEX IF NOT EXISTS idx_ai_performance_success ON ai_model_performance(success)",
+        "CREATE INDEX IF NOT EXISTS idx_ai_performance_cost ON ai_model_performance(cost_cents)",
+        "CREATE INDEX IF NOT EXISTS idx_ai_performance_response_time ON ai_model_performance(response_time_ms)",
+        "CREATE INDEX IF NOT EXISTS idx_ai_performance_provider_timestamp ON ai_model_performance(provider, timestamp)",
+        "CREATE INDEX IF NOT EXISTS idx_ai_performance_model_timestamp ON ai_model_performance(model_name, timestamp)",
+
+        // Migration: Add ai_model_performance columns for backward compatibility
+        // These are already in the CREATE TABLE above, but migrations ensure upgrades work
+        "ALTER TABLE ai_model_performance ADD COLUMN tokens_used INTEGER",
+        "ALTER TABLE ai_model_performance ADD COLUMN cost_usd REAL",
+        "ALTER TABLE ai_model_performance ADD COLUMN request_type TEXT DEFAULT 'unknown'",
+
+        // Available models registry
+        r#"CREATE TABLE IF NOT EXISTS available_models (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            model_name TEXT UNIQUE NOT NULL,
+            provider TEXT NOT NULL,
+            is_cloud BOOLEAN DEFAULT FALSE,
+            last_checked INTEGER,
+            status TEXT DEFAULT 'unknown',
+            context_length INTEGER,
+            description TEXT
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_available_models_provider ON available_models(provider)",
+
+        // Migration: Add available_models columns for new model capabilities
+        "ALTER TABLE available_models ADD COLUMN supports_function_calling BOOLEAN DEFAULT FALSE",
+        "ALTER TABLE available_models ADD COLUMN supports_vision BOOLEAN DEFAULT FALSE",
+        "ALTER TABLE available_models ADD COLUMN cost_per_1k_input_tokens REAL DEFAULT 0.0",
+        "ALTER TABLE available_models ADD COLUMN cost_per_1k_output_tokens REAL DEFAULT 0.0",
+        "ALTER TABLE available_models ADD COLUMN last_health_check INTEGER DEFAULT 0",
+
+        // Model health status cache
+        r#"CREATE TABLE IF NOT EXISTS model_health_cache (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            model_name TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            last_health_check INTEGER,
+            is_healthy BOOLEAN,
+            avg_response_time_ms INTEGER,
+            error_rate REAL DEFAULT 0,
+            last_error TEXT,
+            UNIQUE(model_name, provider)
+        )"#,
+
+        // AI Operations Log — tracks every AI mutation with undo data
+        r#"CREATE TABLE IF NOT EXISTS ai_operations_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            ts INTEGER NOT NULL,
+            tool_name TEXT NOT NULL,
+            entity_type TEXT,
+            entity_id TEXT,
+            action TEXT NOT NULL,
+            args_json TEXT NOT NULL,
+            result_json TEXT,
+            undo_data TEXT,
+            undone INTEGER NOT NULL DEFAULT 0,
+            undone_at INTEGER
+        )"#,
+
+        // ── Scaffold & Template tables (Multi-Doc Synthesis Pipeline) ────────
+
+        // Scaffold sessions — persists extraction results for review/apply lifecycle
+        r#"CREATE TABLE IF NOT EXISTS scaffold_sessions (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            kb_ids TEXT NOT NULL DEFAULT '[]',
+            status TEXT NOT NULL DEFAULT 'pending',
+            extraction_json TEXT NOT NULL DEFAULT '{}',
+            created_items TEXT NOT NULL DEFAULT '[]',
+            pending_items TEXT NOT NULL DEFAULT '[]',
+            template_id TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_scaffold_sessions_project ON scaffold_sessions(project_id)",
+        "CREATE INDEX IF NOT EXISTS idx_scaffold_sessions_status ON scaffold_sessions(status)",
+
+        // Project templates — built-in and user-created WBS templates
+        r#"CREATE TABLE IF NOT EXISTS project_templates (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            project_type TEXT NOT NULL DEFAULT 'general',
+            template_json TEXT NOT NULL,
+            is_builtin INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_project_templates_type ON project_templates(project_type)",
+
+        // Project briefs — generalized living project brief (Phase 4)
+        r#"CREATE TABLE IF NOT EXISTS project_briefs (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            brief_json TEXT NOT NULL DEFAULT '{}',
+            language TEXT NOT NULL DEFAULT 'en',
+            version INTEGER NOT NULL DEFAULT 1,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS idx_project_briefs_project ON project_briefs(project_id)",
+    ];
+
+    // Fix corrupted TEXT timestamps (from old bug with RFC3339 format)
+    // Delete any projects with non-integer timestamps - they'll be recreated
+    if let Err(e) = conn.execute("DELETE FROM projects WHERE typeof(created_at) = 'text'", []) {
+        eprintln!(
+            "[Database] Failed to fix TEXT timestamps in projects: {}",
+            e
+        );
+    }
+
+    // Delete other corrupted entries — log count before deleting
+    for table in ["tasks", "notes", "events", "assets"] {
+        let count: i32 = conn.query_row(
+            &format!("SELECT COUNT(*) FROM {} WHERE typeof(created_at) = 'text'", table),
+            [],
+            |r| r.get(0),
+        ).unwrap_or(0);
+        if count > 0 {
+            eprintln!("[Database] WARNING: Deleting {} rows from '{}' with text timestamps (data corruption from previous bug)", count, table);
+        }
+        let _ = conn.execute(&format!("DELETE FROM {} WHERE typeof(created_at) = 'text'", table), []);
+    }
+
+    for migration in migrations {
+        if let Err(e) = conn.execute(migration, []) {
+            let err_str = e.to_string();
+            // SQLite has no "ALTER TABLE IF NOT EXISTS" syntax.
+            // "duplicate column" is the correct SQLite idiom for idempotent ADD COLUMN migrations.
+            // "already exists" covers residual CREATE TABLE/INDEX edge cases on some SQLite versions.
+            // All other errors are logged (non-fatal) to surface real schema problems.
+            if !err_str.contains("duplicate column") && !err_str.contains("already exists") {
+                eprintln!("[Database] Migration warning (non-fatal): {}", err_str);
+            }
+        }
+    }
+
+    // Insert default settings
+    let now = chrono::Utc::now().timestamp_millis();
+    conn.execute(
+        "INSERT OR IGNORE INTO settings (id, updated_at) VALUES (1, ?1)",
+        params![now],
+    )?;
+
+    // Schema v2: recreate rfis table — removes old CHECK constraints, adds construction fields
+    let schema_version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
+    if schema_version < 2 {
+        let v2 = "
+            BEGIN;
+            CREATE TABLE IF NOT EXISTS rfis_v2 (
+                id TEXT PRIMARY KEY,
+                project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+                rfi_number TEXT NOT NULL DEFAULT '',
+                subject TEXT NOT NULL,
+                description TEXT DEFAULT '',
+                spec_ref TEXT DEFAULT '',
+                category TEXT DEFAULT 'other',
+                status TEXT NOT NULL DEFAULT 'draft',
+                priority TEXT NOT NULL DEFAULT 'medium',
+                raised_by TEXT DEFAULT '',
+                sent_to TEXT DEFAULT '',
+                assigned_to TEXT,
+                date_raised INTEGER,
+                due_date INTEGER,
+                answered_at INTEGER,
+                answer TEXT DEFAULT '',
+                cost_impact INTEGER NOT NULL DEFAULT 0,
+                cost_note TEXT DEFAULT '',
+                tags TEXT DEFAULT '[]',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            INSERT OR IGNORE INTO rfis_v2 (id, project_id, subject, description, status, priority, assigned_to, due_date, answered_at, answer, tags, created_at, updated_at)
+                SELECT id, project_id, subject, description,
+                    CASE status WHEN 'open' THEN 'draft' WHEN 'pending' THEN 'submitted' ELSE status END,
+                    priority, assigned_to, due_date, answered_at, COALESCE(answer,''), tags, created_at, updated_at
+                FROM rfis;
+            DROP TABLE IF EXISTS rfis;
+            ALTER TABLE rfis_v2 RENAME TO rfis;
+            COMMIT;
+        ";
+        if let Err(e) = conn.execute_batch(v2) {
+            eprintln!("[Database] Schema v2 migration warning (non-fatal): {}", e);
+        } else {
+            let _ = conn.execute_batch("PRAGMA user_version = 2;");
+            println!("[Database] Schema v2 migration complete");
+        }
+    }
+
+    // Schema v3: add change_orders table
+    if schema_version < 3 {
+        let v3 = "
+            BEGIN;
+            CREATE TABLE IF NOT EXISTS change_orders (
+                id TEXT PRIMARY KEY,
+                project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+                co_number TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL,
+                description TEXT DEFAULT '',
+                co_type TEXT NOT NULL DEFAULT 'addition',
+                status TEXT NOT NULL DEFAULT 'draft',
+                raised_by TEXT DEFAULT '',
+                submitted_to TEXT DEFAULT '',
+                date_raised INTEGER,
+                date_required INTEGER,
+                date_approved INTEGER,
+                cost_impact REAL NOT NULL DEFAULT 0.0,
+                schedule_impact_days INTEGER NOT NULL DEFAULT 0,
+                contract_ref TEXT DEFAULT '',
+                linked_rfi_id TEXT DEFAULT '',
+                linked_transmittal_id TEXT DEFAULT '',
+                notes TEXT DEFAULT '',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_co_project ON change_orders(project_id);
+            CREATE INDEX IF NOT EXISTS idx_co_status ON change_orders(status);
+            COMMIT;
+        ";
+        if let Err(e) = conn.execute_batch(v3) {
+            eprintln!("[Database] Schema v3 migration warning (non-fatal): {}", e);
+        } else {
+            let _ = conn.execute_batch("PRAGMA user_version = 3;");
+            println!("[Database] Schema v3 migration complete");
+        }
+    }
+
+    // Schema v4: autonomous agent action log
+    if schema_version < 4 {
+        let v4 = "
+            BEGIN;
+            CREATE TABLE IF NOT EXISTS agent_action_log (
+                id TEXT PRIMARY KEY,
+                timestamp INTEGER NOT NULL,
+                project_id TEXT NOT NULL DEFAULT '',
+                project_name TEXT NOT NULL DEFAULT '',
+                goal_id TEXT NOT NULL DEFAULT '',
+                tool_name TEXT NOT NULL,
+                args_summary TEXT NOT NULL DEFAULT '',
+                result TEXT NOT NULL DEFAULT 'failed',
+                result_summary TEXT NOT NULL DEFAULT '',
+                related_task_id TEXT DEFAULT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_aal_project ON agent_action_log(project_id);
+            CREATE INDEX IF NOT EXISTS idx_aal_timestamp ON agent_action_log(timestamp);
+            COMMIT;
+        ";
+        if let Err(e) = conn.execute_batch(v4) {
+            eprintln!("[Database] Schema v4 migration warning (non-fatal): {}", e);
+        } else {
+            let _ = conn.execute_batch("PRAGMA user_version = 4;");
+            println!("[Database] Schema v4 migration complete");
+        }
+    }
+
+    // Schema v5: autonomous agent approval queue — persists across restarts
+    // NOTE: schema_version check uses the value read BEFORE any v5 migration ran,
+    // so existing databases at v4 will run v5, and fresh installs skip straight through.
+    if schema_version < 5 {
+        let v5 = "
+            BEGIN;
+            CREATE TABLE IF NOT EXISTS agent_approvals (
+                id TEXT PRIMARY KEY,
+                goal_id TEXT NOT NULL DEFAULT '',
+                project_id TEXT NOT NULL DEFAULT '',
+                project_name TEXT NOT NULL DEFAULT '',
+                tool_name TEXT NOT NULL,
+                args_json TEXT NOT NULL DEFAULT '{}',
+                reasoning TEXT NOT NULL DEFAULT '',
+                requested_at INTEGER NOT NULL,
+                plan_json TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE INDEX IF NOT EXISTS idx_agent_approvals_project ON agent_approvals(project_id);
+            CREATE INDEX IF NOT EXISTS idx_agent_approvals_ts ON agent_approvals(requested_at);
+            COMMIT;
+        ";
+        if let Err(e) = conn.execute_batch(v5) {
+            eprintln!("[Database] Schema v5 migration warning (non-fatal): {}", e);
+        } else {
+            let _ = conn.execute_batch("PRAGMA user_version = 5;");
+            println!("[Database] Schema v5 migration complete");
+        }
+    }
+
+    // Schema v6: add metadata column to notes (required by transmittals, future extensions)
+    if schema_version < 6 {
+        let v6 = "
+            BEGIN;
+            ALTER TABLE notes ADD COLUMN metadata TEXT DEFAULT '{}';
+            COMMIT;
+        ";
+        if let Err(e) = conn.execute_batch(v6) {
+            // "duplicate column" means already added — safe to ignore
+            let s = e.to_string();
+            if !s.contains("duplicate column") {
+                eprintln!("[Database] Schema v6 migration warning (non-fatal): {}", s);
+            }
+        } else {
+            let _ = conn.execute_batch("PRAGMA user_version = 6;");
+            println!("[Database] Schema v6 migration complete (notes.metadata added)");
+        }
+    }
+
+    if schema_version < 7 {
+        // Split into individual statements so a "duplicate column" on one does not
+        // roll back the other.  Each ALTER TABLE is idempotent on its own.
+        let add_col = |sql: &str| -> Result<()> {
+            match conn.execute_batch(sql) {
+                Ok(_) => Ok(()),
+                Err(e) if e.to_string().contains("duplicate column") => Ok(()),
+                Err(e) => Err(e),
+            }
+        };
+        let r1 = add_col("ALTER TABLE ingest_jobs ADD COLUMN current_page INTEGER NOT NULL DEFAULT 0");
+        let r2 = add_col("ALTER TABLE ingest_jobs ADD COLUMN total_pages INTEGER NOT NULL DEFAULT 0");
+        match (r1, r2) {
+            (Ok(_), Ok(_)) => {
+                let _ = conn.execute_batch("PRAGMA user_version = 7;");
+                println!("[Database] Schema v7 migration complete (ingest_jobs page progress added)");
+            }
+            (Err(e), _) | (_, Err(e)) => {
+                eprintln!("[Database] Schema v7 migration warning (non-fatal): {}", e);
+                // Still bump version so we don't retry on next start if it was a real
+                // but non-blocking error (e.g. table already has both columns).
+                let _ = conn.execute_batch("PRAGMA user_version = 7;");
+            }
+        }
+    }
+
+    if schema_version < 8 {
+        let v8 = "
+            BEGIN;
+            CREATE TABLE IF NOT EXISTS agent_feedback (
+                id TEXT PRIMARY KEY,
+                tool_name TEXT NOT NULL,
+                args_summary TEXT NOT NULL DEFAULT '',
+                decision TEXT NOT NULL,
+                reason TEXT NOT NULL DEFAULT '',
+                project_id TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL
+            );
+            COMMIT;
+        ";
+        if let Err(e) = conn.execute_batch(v8) {
+            let s = e.to_string();
+            if !s.contains("already exists") {
+                eprintln!("[Database] Schema v8 migration warning (non-fatal): {}", s);
+            }
+        } else {
+            let _ = conn.execute_batch("PRAGMA user_version = 8;");
+            println!("[Database] Schema v8 migration complete (agent_feedback table added)");
+        }
+    }
+
+    if schema_version < 9 {
+        let v9 = "
+            BEGIN;
+            CREATE TABLE IF NOT EXISTS project_risks (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                category TEXT NOT NULL DEFAULT 'general',
+                likelihood INTEGER NOT NULL DEFAULT 2,
+                impact INTEGER NOT NULL DEFAULT 2,
+                risk_score INTEGER NOT NULL DEFAULT 4,
+                status TEXT NOT NULL DEFAULT 'open',
+                mitigation TEXT NOT NULL DEFAULT '',
+                owner TEXT NOT NULL DEFAULT '',
+                due_date INTEGER,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS project_submittals (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                submittal_number TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                submittal_type TEXT NOT NULL DEFAULT 'shop_drawing',
+                status TEXT NOT NULL DEFAULT 'draft',
+                revision TEXT NOT NULL DEFAULT 'A',
+                submitted_by TEXT NOT NULL DEFAULT '',
+                submitted_to TEXT NOT NULL DEFAULT '',
+                submitted_date INTEGER,
+                due_date INTEGER,
+                returned_date INTEGER,
+                review_comments TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            COMMIT;
+        ";
+        if let Err(e) = conn.execute_batch(v9) {
+            let s = e.to_string();
+            if !s.contains("already exists") {
+                eprintln!("[Database] Schema v9 migration warning (non-fatal): {}", s);
+            }
+        } else {
+            let _ = conn.execute_batch("PRAGMA user_version = 9;");
+            println!("[Database] Schema v9 migration complete (project_risks + project_submittals added)");
+        }
+    }
+
+    if schema_version < 10 {
+        let v10 = "
+            CREATE TABLE IF NOT EXISTS agent_questions (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL DEFAULT '',
+                project_name TEXT NOT NULL DEFAULT '',
+                question TEXT NOT NULL,
+                context TEXT NOT NULL DEFAULT '',
+                proposed_tool TEXT NOT NULL DEFAULT '',
+                proposed_args TEXT NOT NULL DEFAULT '{}',
+                asked_at INTEGER NOT NULL,
+                answer TEXT,
+                answered_at INTEGER,
+                executed INTEGER NOT NULL DEFAULT 0
+            );
+        ";
+        if let Err(e) = conn.execute_batch(v10) {
+            let s = e.to_string();
+            if !s.contains("already exists") {
+                eprintln!("[Database] Schema v10 migration warning (non-fatal): {}", s);
+            }
+        } else {
+            let _ = conn.execute_batch("PRAGMA user_version = 10;");
+            println!("[Database] Schema v10 migration complete (agent_questions added)");
+        }
+    }
+
+    // Schema v11: Add reasoning column to agent_action_log
+    if schema_version < 11 {
+        let result = conn.execute_batch(
+            "ALTER TABLE agent_action_log ADD COLUMN reasoning TEXT DEFAULT '';"
+        );
+        match result {
+            Ok(_) => {
+                let _ = conn.execute_batch("PRAGMA user_version = 11;");
+                println!("[Database] Schema v11 migration complete (agent_action_log.reasoning added)");
+            }
+            Err(e) => {
+                let s = e.to_string();
+                if !s.contains("duplicate column") && !s.contains("already exists") {
+                    eprintln!("[Database] Schema v11 migration warning (non-fatal): {}", s);
+                }
+                let _ = conn.execute_batch("PRAGMA user_version = 11;");
+            }
+        }
+    }
+
+    // Schema v12: Custom workflow rules
+    if schema_version < 12 {
+        let result = conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS workflow_rules (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                project_id TEXT DEFAULT NULL,
+                condition_type TEXT NOT NULL,
+                condition_threshold INTEGER NOT NULL DEFAULT 7,
+                action_type TEXT NOT NULL,
+                action_args TEXT NOT NULL DEFAULT '{}',
+                last_triggered INTEGER DEFAULT NULL,
+                trigger_count INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            );
+            PRAGMA user_version = 12;"
+        );
+        if let Err(e) = result {
+            let s = e.to_string();
+            if !s.contains("already exists") {
+                eprintln!("[Database] Schema v12 migration warning (non-fatal): {}", s);
+            }
+            let _ = conn.execute_batch("PRAGMA user_version = 12;");
+        } else {
+            println!("[Database] Schema v12 migration complete (workflow_rules added)");
+        }
+    }
+
+    // Schema v13: Access tracking on document embeddings
+    // Split into individual ALTER TABLE statements so a "duplicate column" on one
+    // does not prevent the other from running (execute_batch is all-or-nothing).
+    if schema_version < 13 {
+        let add_col = |sql: &str| -> Result<()> {
+            match conn.execute_batch(sql) {
+                Ok(_) => Ok(()),
+                Err(e) if e.to_string().contains("duplicate column") => Ok(()),
+                Err(e) => Err(e),
+            }
+        };
+        let r1 = add_col("ALTER TABLE document_embeddings ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0");
+        let r2 = add_col("ALTER TABLE document_embeddings ADD COLUMN last_accessed INTEGER");
+        match (r1, r2) {
+            (Ok(_), Ok(_)) => {
+                let _ = conn.execute_batch("PRAGMA user_version = 13;");
+                println!("[Database] Schema v13 migration complete (embedding access tracking added)");
+            }
+            (Err(e), _) | (_, Err(e)) => {
+                eprintln!("[Database] Schema v13 warning (non-fatal): {}", e);
+                let _ = conn.execute_batch("PRAGMA user_version = 13;");
+            }
+        }
+    }
+
+    // ── v14: project_disciplines + monthly plan + monthly actuals ──────────────
+    if schema_version < 14 {
+        let r = conn.execute_batch(r#"
+            CREATE TABLE IF NOT EXISTS project_disciplines (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                nr TEXT NOT NULL DEFAULT '',
+                name TEXT NOT NULL,
+                planned_hours REAL NOT NULL DEFAULT 0,
+                progress_pct REAL NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_disciplines_project ON project_disciplines(project_id);
+
+            CREATE TABLE IF NOT EXISTS discipline_monthly_plan (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                discipline_id TEXT NOT NULL REFERENCES project_disciplines(id) ON DELETE CASCADE,
+                month TEXT NOT NULL,
+                planned_hours REAL NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                UNIQUE(discipline_id, month)
+            );
+            CREATE INDEX IF NOT EXISTS idx_disc_monthly_plan_disc ON discipline_monthly_plan(discipline_id);
+            CREATE INDEX IF NOT EXISTS idx_disc_monthly_plan_proj ON discipline_monthly_plan(project_id);
+
+            CREATE TABLE IF NOT EXISTS discipline_monthly_actuals (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                discipline_id TEXT NOT NULL REFERENCES project_disciplines(id) ON DELETE CASCADE,
+                month TEXT NOT NULL,
+                actual_hours REAL NOT NULL DEFAULT 0,
+                note TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                UNIQUE(discipline_id, month)
+            );
+            CREATE INDEX IF NOT EXISTS idx_disc_monthly_act_disc ON discipline_monthly_actuals(discipline_id);
+            CREATE INDEX IF NOT EXISTS idx_disc_monthly_act_proj ON discipline_monthly_actuals(project_id);
+
+            PRAGMA user_version = 14;
+        "#);
+        match r {
+            Ok(_) => println!("[Database] Schema v14 migration complete (discipline hours tracking)"),
+            Err(e) => {
+                eprintln!("[Database] Schema v14 warning (non-fatal): {}", e);
+                let _ = conn.execute_batch("PRAGMA user_version = 14;");
+            }
+        }
+    }
+
+    // ── v15: project_nr column on projects ─────────────────────────────────────
+    if schema_version < 15 {
+        let add_col = |sql: &str| -> Result<(), String> {
+            match conn.execute_batch(sql) {
+                Ok(_) => Ok(()),
+                Err(e) => {
+                    let msg = e.to_string().to_lowercase();
+                    if msg.contains("duplicate column") { Ok(()) } else { Err(e.to_string()) }
+                }
+            }
+        };
+        let _ = add_col("ALTER TABLE projects ADD COLUMN project_nr TEXT NOT NULL DEFAULT ''");
+        let _ = conn.execute_batch("PRAGMA user_version = 15;");
+        println!("[Database] Schema v15 migration complete (project_nr added)");
+    }
+
+    // ── v16: project_health_history — daily health snapshots for trend tracking ──
+    if schema_version < 16 {
+        let r = conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS project_health_history (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                recorded_date TEXT NOT NULL,
+                health_score INTEGER NOT NULL DEFAULT 0,
+                urgency_score INTEGER NOT NULL DEFAULT 0,
+                overdue_tasks INTEGER NOT NULL DEFAULT 0,
+                overdue_rfis INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_phh_project_date
+                ON project_health_history(project_id, recorded_date);
+            PRAGMA user_version = 16;"
+        );
+        match r {
+            Ok(_) => println!("[Database] Schema v16 migration complete (project_health_history)"),
+            Err(e) => {
+                let s = e.to_string();
+                if !s.contains("already exists") {
+                    eprintln!("[Database] Schema v16 warning (non-fatal): {}", s);
+                }
+                let _ = conn.execute_batch("PRAGMA user_version = 16;");
+            }
+        }
+    }
+
+    // ── v17: project_contacts — contractor / consultant contact registry ──────────
+    if schema_version < 17 {
+        let r = conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS project_contacts (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                company TEXT NOT NULL DEFAULT '',
+                email TEXT DEFAULT '',
+                phone TEXT DEFAULT '',
+                role TEXT DEFAULT '',
+                notes TEXT DEFAULT '',
+                projects TEXT NOT NULL DEFAULT '[]',
+                source TEXT NOT NULL DEFAULT 'manual',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_contacts_company ON project_contacts(company);
+            CREATE INDEX IF NOT EXISTS idx_contacts_name ON project_contacts(name);
+            PRAGMA user_version = 17;"
+        );
+        match r {
+            Ok(_) => println!("[Database] Schema v17 migration complete (project_contacts)"),
+            Err(e) => {
+                let s = e.to_string();
+                if !s.contains("already exists") {
+                    eprintln!("[Database] Schema v17 warning (non-fatal): {}", s);
+                }
+                let _ = conn.execute_batch("PRAGMA user_version = 17;");
+            }
+        }
+    }
+
+    // ── v18: proper transmittals table — migrated from notes metadata JSON ────────
+    if schema_version < 18 {
+        let r = conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS transmittals (
+                id TEXT PRIMARY KEY,
+                project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+                title TEXT NOT NULL,
+                ref_no TEXT NOT NULL DEFAULT '',
+                revision TEXT NOT NULL DEFAULT 'Rev A',
+                type TEXT NOT NULL DEFAULT 'other',
+                sent_to TEXT NOT NULL DEFAULT '',
+                sent_date INTEGER,
+                status TEXT NOT NULL DEFAULT 'draft',
+                description TEXT NOT NULL DEFAULT '',
+                drawings TEXT NOT NULL DEFAULT '[]',
+                linked_rfi_id TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_transmittals_project ON transmittals(project_id);
+            CREATE INDEX IF NOT EXISTS idx_transmittals_status ON transmittals(status);
+            -- Migrate existing transmittals from notes table (notes with metadata.type='transmittal')
+            INSERT OR IGNORE INTO transmittals
+                (id, project_id, title, ref_no, revision, type, sent_to, sent_date, status, description, drawings, linked_rfi_id, created_at, updated_at)
+            SELECT
+                n.id,
+                n.project_id,
+                n.title,
+                COALESCE(json_extract(n.metadata, '$.refNo'), ''),
+                COALESCE(json_extract(n.metadata, '$.revision'), 'Rev A'),
+                COALESCE(json_extract(n.metadata, '$.transmittalType'), 'other'),
+                COALESCE(json_extract(n.metadata, '$.sentTo'), ''),
+                json_extract(n.metadata, '$.sentDate'),
+                COALESCE(json_extract(n.metadata, '$.status'), 'draft'),
+                COALESCE(n.content, ''),
+                COALESCE(json_extract(n.metadata, '$.drawings'), '[]'),
+                json_extract(n.metadata, '$.linkedRfiId'),
+                n.created_at,
+                n.updated_at
+            FROM notes n
+            WHERE n.metadata IS NOT NULL
+              AND json_extract(n.metadata, '$.type') = 'transmittal';
+            PRAGMA user_version = 18;"
+        );
+        match r {
+            Ok(_) => println!("[Database] Schema v18 migration complete (transmittals table + data migration from notes)"),
+            Err(e) => {
+                let s = e.to_string();
+                if !s.contains("already exists") {
+                    eprintln!("[Database] Schema v18 warning (non-fatal): {}", s);
+                }
+                let _ = conn.execute_batch("PRAGMA user_version = 18;");
+            }
+        }
+    }
+
+    // One-time data normalisation: projects saved via the UI edit dialog used
+    // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
+    // Normalize all existing records to underscore form (idempotent).
+    let _ = conn.execute(
+        "UPDATE projects SET status = 'on_hold' WHERE status = 'on-hold'",
+        [],
+    );
+
+    println!("[Database] Migrations completed");
+    Ok(())
+}
+
+pub fn get_connection() -> std::sync::MutexGuard<'static, Option<Connection>> {
+    let mut guard = DB.lock().unwrap();
+
+    // Validate connection on checkout - ping the database
+    if let Some(ref conn) = *guard {
+        if conn.execute_batch("SELECT 1").is_err() {
+            // Connection is stale — reconnect in-place while holding the lock
+            let db_path = DB_PATH.lock().unwrap().clone();
+            let db_path = if db_path.is_empty() {
+                std::env::var("GUNNARS_DB_PATH").unwrap_or_else(|_| "database/gunnars.db".to_string())
+            } else { db_path };
+            match Connection::open(&db_path) {
+                Ok(new_conn) => {
+                    new_conn.execute_batch(
+                        "PRAGMA journal_mode = WAL;
+                         PRAGMA synchronous = NORMAL;
+                         PRAGMA cache_size = -65536;
+                         PRAGMA temp_store = MEMORY;
+                         PRAGMA mmap_size = 134217728;
+                         PRAGMA foreign_keys = ON;",
+                    ).ok();
+                    *guard = Some(new_conn);
+                }
+                Err(e) => {
+                    eprintln!("[Database] Failed to reconnect: {}", e);
+                }
+            }
+        }
+    }
+
+    guard
+}
+
+/// Get the read-only connection for concurrent reads in WAL mode.
+/// Use this for read-heavy operations like chunk_search, semantic search, etc.
+#[allow(dead_code)]
+pub fn get_read_connection() -> std::sync::MutexGuard<'static, Option<Connection>> {
+    let guard = DB_READ.lock().unwrap();
+    if guard.is_some() {
+        return guard;
+    }
+
+    // Lazily open read connection if not yet available
+    drop(guard);
+    let db_path_stored = DB_PATH.lock().unwrap().clone();
+    let db_path = if db_path_stored.is_empty() {
+        std::env::var("GUNNARS_DB_PATH").unwrap_or_else(|_| "database/gunnars.db".to_string())
+    } else { db_path_stored };
+    let mut read_guard = DB_READ.lock().unwrap();
+    if read_guard.is_none() {
+        if let Ok(read_conn) = Connection::open(&db_path) {
+            read_conn.execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 PRAGMA synchronous = NORMAL;
+                 PRAGMA cache_size = -65536;
+                 PRAGMA temp_store = MEMORY;
+                 PRAGMA mmap_size = 134217728;
+                 PRAGMA query_only = ON;",
+            ).ok();
+            *read_guard = Some(read_conn);
+        }
+    }
+    read_guard
+}
+
+/// Try to get database connection without blocking - returns None if lock is held
+pub fn try_get_connection() -> Option<std::sync::MutexGuard<'static, Option<Connection>>> {
+    DB.try_lock().ok()
+}
+
+/// Check database health - returns true if database is accessible
+pub fn health_check() -> bool {
+    if let Some(guard) = try_get_connection() {
+        if let Some(conn) = guard.as_ref() {
+            return conn.execute_batch("SELECT 1").is_ok();
+        }
+    }
+    false
+}
+
+/// Non-blocking query - returns None if lock is held
+#[allow(dead_code)]
+pub fn try_query<T, F>(
+    sql: &str,
+    params: &[&dyn rusqlite::ToSql],
+    map_fn: F,
+) -> Option<Result<Vec<T>>>
+where
+    F: Fn(&rusqlite::Row) -> Result<T>,
+{
+    let guard = try_get_connection()?;
+    let conn = guard.as_ref()?;
+    let mut stmt = conn.prepare(sql).ok()?;
+    let rows = stmt.query_map(params, map_fn).ok()?;
+    rows.collect::<Result<Vec<_>, _>>().ok().map(Ok)
+}
+
+/// Non-blocking execute - returns None if lock is held
+#[allow(dead_code)]
+pub fn try_execute(sql: &str, params: &[&dyn rusqlite::ToSql]) -> Option<Result<usize>> {
+    let guard = try_get_connection()?;
+    let conn = guard.as_ref()?;
+    conn.execute(sql, params).ok().map(Ok)
+}
+
+#[allow(dead_code)]
+pub fn query<T, F>(
+    sql: &str,
+    params: &[&dyn rusqlite::ToSql],
+    map_fn: F,
+) -> Result<Vec<T>, rusqlite::Error>
+where
+    F: Fn(&rusqlite::Row) -> Result<T>,
+{
+    let guard = get_connection();
+    let conn = guard.as_ref().ok_or(rusqlite::Error::InvalidQuery)?;
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params, map_fn)?;
+    rows.collect()
+}
+
+pub fn execute(sql: &str, params: &[&dyn rusqlite::ToSql]) -> Result<usize, String> {
+    let guard = get_connection();
+    let conn = guard
+        .as_ref()
+        .ok_or_else(|| "Database not initialized or locked".to_string())?;
+    conn.execute(sql, params).map_err(|e| e.to_string())
+}
+
+/// Execute a closure inside a SQLite transaction.
+/// If the closure returns Ok, the transaction is committed.
+/// If it returns Err or panics, the transaction is rolled back.
+pub fn with_transaction<T, F>(callback: F) -> std::result::Result<T, String>
+where
+    F: FnOnce(&Connection) -> std::result::Result<T, String>,
+{
+    let guard = get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    conn.execute_batch("BEGIN IMMEDIATE")
+        .map_err(|e| format!("Failed to begin transaction: {}", e))?;
+    match callback(conn) {
+        Ok(result) => {
+            conn.execute_batch("COMMIT")
+                .map_err(|e| format!("Failed to commit transaction: {}", e))?;
+            Ok(result)
+        }
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(e)
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub fn query_json(
+    sql: &str,
+    params: Vec<serde_json::Value>,
+) -> std::result::Result<Vec<serde_json::Value>, String> {
+    let guard = get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let column_names: Vec<String> = stmt
+        .column_names()
+        .into_iter()
+        .map(|s| s.to_string())
+        .collect();
+
+    // Convert serde_json::Value to rusqlite parameters
+    let rusqlite_params = json_to_rusqlite_params(&params);
+    let rusqlite_params_refs: Vec<&dyn rusqlite::ToSql> = rusqlite_params
+        .iter()
+        .map(|p| p as &dyn rusqlite::ToSql)
+        .collect();
+
+    let rows = stmt
+        .query_map(&rusqlite_params_refs[..], |row| {
+            let mut map = serde_json::Map::new();
+            for (i, name) in column_names.iter().enumerate() {
+                let value = match row.get_ref(i)? {
+                    rusqlite::types::ValueRef::Null => serde_json::Value::Null,
+                    rusqlite::types::ValueRef::Integer(i) => serde_json::Value::Number(i.into()),
+                    rusqlite::types::ValueRef::Real(f) => serde_json::Value::Number(
+                        serde_json::Number::from_f64(f).unwrap_or(serde_json::Number::from(0)),
+                    ),
+                    rusqlite::types::ValueRef::Text(t) => {
+                        serde_json::Value::String(String::from_utf8_lossy(t).into_owned())
+                    }
+                    rusqlite::types::ValueRef::Blob(b) => {
+                        serde_json::Value::String(general_purpose::STANDARD.encode(b))
+                    } // Or handle as hex/array
+                };
+                map.insert(name.clone(), value);
+            }
+            Ok(serde_json::Value::Object(map))
+        })
+        .map_err(|e| e.to_string())?;
+
+    rows.collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+#[allow(dead_code)]
+pub fn execute_json(
+    sql: &str,
+    params: Vec<serde_json::Value>,
+) -> std::result::Result<usize, String> {
+    let guard = get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let rusqlite_params = json_to_rusqlite_params(&params);
+    let rusqlite_params_refs: Vec<&dyn rusqlite::ToSql> = rusqlite_params
+        .iter()
+        .map(|p| p as &dyn rusqlite::ToSql)
+        .collect();
+
+    conn.execute(sql, &rusqlite_params_refs[..])
+        .map_err(|e| e.to_string())
+}
+
+#[allow(dead_code)]
+fn json_to_rusqlite_params(params: &[serde_json::Value]) -> Vec<Box<dyn rusqlite::ToSql>> {
+    params
+        .iter()
+        .map(|v| match v {
+            serde_json::Value::Null => Box::new(rusqlite::types::Null) as Box<dyn rusqlite::ToSql>,
+            serde_json::Value::Bool(b) => Box::new(*b) as Box<dyn rusqlite::ToSql>,
+            serde_json::Value::Number(n) => {
+                if let Some(i) = n.as_i64() {
+                    Box::new(i) as Box<dyn rusqlite::ToSql>
+                } else if let Some(f) = n.as_f64() {
+                    Box::new(f) as Box<dyn rusqlite::ToSql>
+                } else {
+                    Box::new(rusqlite::types::Null) as Box<dyn rusqlite::ToSql>
+                }
+            }
+            serde_json::Value::String(s) => Box::new(s.clone()) as Box<dyn rusqlite::ToSql>,
+            _ => Box::new(v.to_string()) as Box<dyn rusqlite::ToSql>,
+        })
+        .collect()
+}

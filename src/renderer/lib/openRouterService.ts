@@ -1,0 +1,505 @@
+/**
+ * OpenRouter AI Service — Cloud Text Intelligence
+ *
+ * Default cloud model: google/gemini-2.5-flash
+ *
+ * Roles by provider mode:
+ *   ollama   → not used (pure local)
+ *   hybrid   → used only for doc analysis (hasInlineDocContext) + TTF consent fallback
+ *   openrouter → all text requests go here (replaces local qwen3:4b)
+ *
+ * Uses OpenAI-compatible streaming API via OpenRouter.
+ * Converts function_call / tool_calls → action blocks for unified execution.
+ *
+ * Usage:
+ * - Set API key: openRouterService.setApiKey('sk-or-v1-...')
+ * - Set model: openRouterService.setModel('google/gemini-2.5-flash')
+ * - Chat: await openRouterService.streamChat(messages, options)
+ */
+
+import { ToolCall } from '@/shared/types';
+import { MODELS } from './models';
+
+export interface OpenRouterResponse {
+  response: string;
+  model: string;
+  toolCalls?: ToolCall[];
+  usage?: {
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+  };
+}
+
+export interface ChatOptions {
+  model?: string;
+  systemPrompt?: string;
+  temperature?: number;
+  maxTokens?: number;
+  tools?: OpenRouterTool[];
+}
+
+/**
+ * OpenAI-compatible tool definition
+ */
+export interface OpenRouterTool {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: {
+      type: 'object';
+      properties: Record<string, unknown>;
+      required?: string[];
+    };
+  };
+}
+
+/**
+ * Convert ROUTE_REGISTRY actions to OpenRouter tools format
+ */
+export function createOpenRouterTools(): OpenRouterTool[] {
+  return [
+    {
+      type: 'function',
+      function: {
+        name: 'create_task',
+        description: 'Create a new task in the project management system',
+        parameters: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'Task title' },
+            description: { type: 'string', description: 'Task description' },
+            priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
+            status: { type: 'string', enum: ['todo', 'in-progress', 'review', 'blocked', 'done'] },
+            dueDate: { type: 'string', description: 'Due date in ISO format' },
+            projectId: { type: 'string', description: 'Project ID to associate with' },
+          },
+          required: ['title'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'create_event',
+        description: 'Create a calendar event or meeting',
+        parameters: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'Event title' },
+            description: { type: 'string', description: 'Event description' },
+            startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
+            startTime: {
+              type: 'string',
+              description: 'Start time in HH:MM 24-hour format (e.g., "14:00" for 2pm)',
+            },
+            endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
+            endTime: {
+              type: 'string',
+              description: 'End time in HH:MM 24-hour format (e.g., "15:00" for 3pm)',
+            },
+            location: { type: 'string', description: 'Event location' },
+            projectId: { type: 'string', description: 'Project ID to associate with' },
+            attendees: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['title', 'startDate', 'startTime'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'create_note',
+        description: 'Create a note or document',
+        parameters: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'Note title' },
+            content: { type: 'string', description: 'Note content' },
+            projectId: { type: 'string', description: 'Project ID to associate with' },
+          },
+          required: ['title', 'content'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'update_task',
+        description: 'Update an existing task',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: 'Task ID' },
+            title: { type: 'string' },
+            description: { type: 'string' },
+            priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
+            status: { type: 'string', enum: ['todo', 'in-progress', 'review', 'blocked', 'done'] },
+          },
+          required: ['id'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'delete_task',
+        description: 'Delete a task',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: 'Task ID to delete' },
+          },
+          required: ['id'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'show_result',
+        description: 'Display detailed results to the user in the Results panel',
+        parameters: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'Result title' },
+            content: { type: 'string', description: 'Detailed content to display' },
+          },
+          required: ['title', 'content'],
+        },
+      },
+    },
+  ];
+}
+
+class OpenRouterService {
+  private apiKey: string | null = null;
+  private model: string = 'google/gemini-2.5-flash-lite'; // Default cloud model (better free tier quotas)
+  private baseUrl = 'https://openrouter.ai/api/v1';
+
+  setApiKey(key: string) {
+    this.apiKey = key;
+    console.log(
+      '[OpenRouterService] API key set | key length:',
+      key?.length ?? 0,
+      '| key prefix:',
+      key?.substring(0, 15) ?? 'N/A',
+      '| stack:',
+      new Error().stack?.split('\n').slice(2, 5).join(' | ')
+    );
+  }
+
+  setModel(model: string) {
+    this.model = model;
+    console.log('[OpenRouterService] Model set to:', model);
+  }
+
+  getModel(): string {
+    return this.model;
+  }
+
+  isConfigured(): boolean {
+    return !!this.apiKey && this.apiKey.length > 0;
+  }
+
+  /**
+   * Send a chat request to OpenRouter with optional tool calling
+   */
+  async chat(
+    prompt: string,
+    systemPrompt?: string,
+    options?: ChatOptions
+  ): Promise<OpenRouterResponse> {
+    if (!this.apiKey) {
+      throw new Error('OpenRouter API key not configured');
+    }
+
+    const model = options?.model || this.model;
+    const messages: Array<{ role: string; content: string | Array<{ type: string; [k: string]: unknown }> }> = [];
+
+    if (systemPrompt) {
+      messages.push({ role: 'system', content: systemPrompt });
+    }
+
+    // Build multimodal user message when images are present
+    if ((options as any)?.images?.length) {
+      const imageParts = ((options as any).images as string[]).map((dataUrl: string) => ({
+        type: 'image_url',
+        image_url: { url: dataUrl },
+      }));
+      messages.push({
+        role: 'user',
+        content: [{ type: 'text', text: prompt }, ...imageParts],
+      });
+    } else {
+      messages.push({ role: 'user', content: prompt });
+    }
+
+    const requestBody: Record<string, unknown> = {
+      model,
+      messages,
+    };
+
+    requestBody.temperature = options?.temperature ?? MODELS.CLOUD_SAMPLING.temperature;
+    requestBody.top_p = MODELS.CLOUD_SAMPLING.top_p;
+    if (options?.maxTokens) {
+      requestBody.max_tokens = options.maxTokens;
+    }
+
+    // Enable native function calling for tool parity with local model.
+    // Only inject tools when the caller explicitly wants them (non-empty array) or hasn't
+    // opted out (undefined). An empty array [] means "no tools" — caller is asking for plain text.
+    const tools = options?.tools !== undefined ? options.tools : createOpenRouterTools();
+    if (tools.length > 0) {
+      requestBody.tools = tools;
+      requestBody.tool_choice = 'auto';
+    }
+
+    console.log('[OpenRouterService] Sending request to model:', model);
+
+    try {
+      const response = await fetch(`${this.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': 'https://github.com/GunnarsNotebook',
+          'X-Title': 'Gunnars Notebook',
+        },
+        body: JSON.stringify(requestBody),
+      });
+
+      if (!response.ok) {
+        const error = await response.text();
+        throw new Error(`OpenRouter API error: ${response.status} - ${error}`);
+      }
+
+      const data = await response.json();
+
+      if (!data.choices || data.choices.length === 0) {
+        throw new Error('No response from OpenRouter');
+      }
+
+      const message = data.choices[0].message;
+      const content = message?.content || '';
+
+      // Parse tool_calls for parity with local model action blocks
+      const toolCalls = this.parseToolCalls(message?.tool_calls);
+
+      return {
+        response: content,
+        model: data.model || model,
+        toolCalls,
+        usage: data.usage,
+      };
+    } catch (error) {
+      console.error('[OpenRouterService] Error:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Parse OpenAI-style tool_calls into our ToolCall format
+   */
+  private parseToolCalls(toolCalls: any[]): ToolCall[] | undefined {
+    if (!toolCalls || !Array.isArray(toolCalls) || toolCalls.length === 0) {
+      return undefined;
+    }
+
+    return toolCalls.map((tc, index) => ({
+      id: tc.id || `tool-${Date.now()}-${index}`,
+      name: tc.function?.name || '',
+      args: this.safeParseArgs(tc.function?.arguments),
+    }));
+  }
+
+  /**
+   * Safely parse function arguments
+   */
+  private safeParseArgs(args: string): Record<string, any> {
+    if (!args) return {};
+    try {
+      return JSON.parse(args);
+    } catch {
+      return { raw: args };
+    }
+  }
+
+  /**
+   * Stream a chat request via OpenRouter (SSE, OpenAI-compatible format).
+   * Yields text chunks as they arrive, same interface as ollamaService.streamChatResponse.
+   */
+  async *streamChat(
+    messages: Array<{ role: string; content: string }>,
+    options?: ChatOptions
+  ): AsyncGenerator<string, void, unknown> {
+    if (!this.apiKey) {
+      throw new Error('OpenRouter API key not configured');
+    }
+
+    const model = options?.model || this.model;
+    const requestBody: Record<string, unknown> = {
+      model,
+      messages,
+      stream: true,
+    };
+    if (options?.maxTokens) requestBody.max_tokens = options.maxTokens;
+    requestBody.temperature = options?.temperature ?? MODELS.CLOUD_SAMPLING.temperature;
+    requestBody.top_p = MODELS.CLOUD_SAMPLING.top_p;
+    // Pass tools for native function calling when provided.
+    // OpenRouter supports OpenAI-compatible tool calling for most models.
+    // For models that don't support tools, we fall back to action block parsing.
+    if (options?.tools && options.tools.length > 0) {
+      requestBody.tools = options.tools;
+      requestBody.tool_choice = 'auto';
+    }
+
+    console.log('[OpenRouterService] Streaming request to model:', model);
+    console.log(
+      '[OpenRouterService] API key present:',
+      !!this.apiKey,
+      '| key length:',
+      this.apiKey?.length ?? 0,
+      '| key prefix:',
+      this.apiKey?.substring(0, 10) ?? 'N/A'
+    );
+
+    const response = await fetch(`${this.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': 'https://github.com/GunnarsNotebook',
+        'X-Title': 'Gunnars Notebook',
+      },
+      body: JSON.stringify(requestBody),
+    });
+
+    if (!response.ok) {
+      const error = await response.text();
+      throw new Error(`OpenRouter API error: ${response.status} - ${error}`);
+    }
+
+    if (!response.body) {
+      throw new Error('OpenRouter: no response body');
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    // Accumulate native tool_calls across streaming chunks
+    const toolCallAccumulator: Record<number, { id: string; name: string; argsBuffer: string }> =
+      {};
+    let hasToolCalls = false;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed === 'data: [DONE]') continue;
+          if (!trimmed.startsWith('data: ')) continue;
+
+          try {
+            const json = JSON.parse(trimmed.slice(6));
+            if (json.error) {
+              throw new Error(`OpenRouter API error: ${JSON.stringify(json.error)}`);
+            }
+            const delta = json.choices?.[0]?.delta;
+            const finishReason = json.choices?.[0]?.finish_reason;
+            // Debug: log non-trivial deltas
+            if (delta && (delta.tool_calls || finishReason)) {
+              console.log(
+                '[OpenRouterService] SSE delta:',
+                JSON.stringify({ delta, finishReason })
+              );
+            }
+            // OpenRouter signals in-stream model errors via finish_reason: "error"
+            if (finishReason === 'error') {
+              const errDetail =
+                json.choices?.[0]?.message?.content || json.choices?.[0]?.error || 'unknown';
+              throw new Error(
+                `OpenRouter model error (finish_reason=error): ${JSON.stringify(errDetail)}`
+              );
+            }
+            // Yield any text content
+            if (delta?.content) yield delta.content;
+            // Accumulate tool_calls (native function calling)
+            if (delta?.tool_calls) {
+              hasToolCalls = true;
+              for (const tc of delta.tool_calls) {
+                const idx = tc.index ?? 0;
+                if (!toolCallAccumulator[idx]) {
+                  toolCallAccumulator[idx] = { id: tc.id || '', name: '', argsBuffer: '' };
+                }
+                if (tc.id) toolCallAccumulator[idx].id = tc.id;
+                if (tc.function?.name) toolCallAccumulator[idx].name = tc.function.name;
+                if (tc.function?.arguments)
+                  toolCallAccumulator[idx].argsBuffer += tc.function.arguments;
+              }
+            }
+          } catch (e) {
+            if (e instanceof Error && e.message.startsWith('OpenRouter API error:')) {
+              throw e;
+            }
+            console.warn('[OpenRouterService] Failed to parse SSE line:', trimmed.slice(0, 100));
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    // After stream ends, emit accumulated tool_calls as native sentinel token.
+    // agentController reads __NATIVE_TOOL_CALLS__:[json] and dispatches tools directly.
+    console.log(
+      '[OpenRouterService] Stream ended. hasToolCalls:',
+      hasToolCalls,
+      'accumulator:',
+      JSON.stringify(toolCallAccumulator)
+    );
+    if (hasToolCalls) {
+      const entries = Object.entries(toolCallAccumulator).sort(([a], [b]) => Number(a) - Number(b));
+      const nativeToolCalls: Array<{ function: { name: string; arguments: string } }> = [];
+      for (const [, tc] of entries) {
+        if (tc.name) {
+          nativeToolCalls.push({
+            function: {
+              name: tc.name,
+              arguments: tc.argsBuffer || '{}',
+            },
+          });
+        }
+      }
+      if (nativeToolCalls.length > 0) {
+        const { encodeNativeToolCalls } = await import('./toolSchemas');
+        yield encodeNativeToolCalls(nativeToolCalls);
+      }
+    }
+  }
+
+  /**
+   * Convert tool calls to action block format for unified execution
+   * This provides parity with local model action blocks
+   */
+  toolCallsToActionBlocks(toolCalls: ToolCall[]): string {
+    return toolCalls
+      .map(
+        (tc) => `
+\`\`\`action
+{"tool": "${tc.name}", "args": ${JSON.stringify(tc.args)}}
+\`\`\``
+      )
+      .join('\n');
+  }
+}
+
+export const openRouterService = new OpenRouterService();

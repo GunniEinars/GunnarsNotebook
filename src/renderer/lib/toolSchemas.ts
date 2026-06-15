@@ -1,0 +1,1068 @@
+/**
+ * Native Tool Schemas — OpenAI-compatible function definitions
+ *
+ * Used for native tool calling across all AI providers:
+ *   - Ollama  → passed as `tools` array in /api/chat body
+ *   - OpenRouter → passed as `tools` in chat/completions request
+ *   - Gemini  → converted to `functionDeclarations` format
+ *
+ * These replace the text-based ```action block``` format for structured
+ * tool dispatch. The model receives these schemas and returns structured
+ * `tool_calls` instead of free-form action blocks.
+ *
+ * SENTINEL: When the model returns tool calls, streamChatResponse yields a
+ * special final token: `__NATIVE_TOOL_CALLS__:[json]`
+ * agentController detects this sentinel and dispatches the tool calls.
+ */
+
+export interface ToolSchema {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: {
+      type: 'object';
+      properties: Record<string, unknown>;
+      required?: string[];
+    };
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SENTINEL PROTOCOL
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Prefix used to pass native tool_calls through the string-based stream. */
+export const NATIVE_TOOL_CALLS_SENTINEL = '__NATIVE_TOOL_CALLS__:';
+
+/**
+ * Encode Ollama-style tool_calls array as a sentinel token.
+ */
+export function encodeNativeToolCalls(toolCalls: unknown[]): string {
+  return `${NATIVE_TOOL_CALLS_SENTINEL}${JSON.stringify(toolCalls)}`;
+}
+
+/**
+ * Check if a stream token is a native tool calls sentinel.
+ */
+export function isNativeToolCallsSentinel(token: string): boolean {
+  return token.startsWith(NATIVE_TOOL_CALLS_SENTINEL);
+}
+
+/**
+ * Decode Ollama-style tool_calls from a sentinel token.
+ * Returns empty array on parse error.
+ */
+export function decodeNativeToolCalls(
+  token: string
+): Array<{ function: { name: string; arguments: string } }> {
+  try {
+    const json = token.slice(NATIVE_TOOL_CALLS_SENTINEL.length);
+    return JSON.parse(json) as Array<{ function: { name: string; arguments: string } }>;
+  } catch {
+    console.warn('[toolSchemas] Failed to decode native tool calls sentinel');
+    return [];
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TOOL SCHEMAS
+// ─────────────────────────────────────────────────────────────────────────────
+
+const CHAT_TOOLS: ToolSchema[] = [
+  // ── Projects ──────────────────────────────────────────────────────────────
+  {
+    type: 'function',
+    function: {
+      name: 'create_project',
+      description: 'Create a new project',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Project name (only the name, no extra words)' },
+          type: {
+            type: 'string',
+            enum: ['construction', 'software', 'general', 'research', 'design'],
+            description: 'Project type',
+          },
+          status: {
+            type: 'string',
+            enum: ['active', 'planning', 'on_hold', 'completed'],
+            description: 'Project status',
+          },
+          description: { type: 'string', description: 'Optional project description' },
+          createNotebook: {
+            type: 'boolean',
+            description: 'Set true to also create a knowledge base notebook for this project',
+          },
+        },
+        required: ['name'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_project',
+      description: 'Update an existing project',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Project ID' },
+          name: { type: 'string', description: 'New project name' },
+          description: { type: 'string', description: 'New description' },
+          status: {
+            type: 'string',
+            enum: ['active', 'planning', 'on_hold', 'completed'],
+          },
+        },
+        required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_projects',
+      description: 'List all projects',
+      parameters: {
+        type: 'object',
+        properties: {
+          status: {
+            type: 'string',
+            enum: ['active', 'planning', 'on_hold', 'completed'],
+            description: 'Filter by status (optional)',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_project',
+      description: 'Delete a project (requires user confirmation)',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Project ID' },
+          name: { type: 'string', description: 'Project name (for confirmation display)' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'link_notebook_to_project',
+      description: 'Link a new knowledge base notebook to an EXISTING project',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectName: { type: 'string', description: 'Name of the existing project' },
+        },
+        required: ['projectName'],
+      },
+    },
+  },
+
+  // ── Tasks ──────────────────────────────────────────────────────────────────
+  {
+    type: 'function',
+    function: {
+      name: 'create_task',
+      description: 'Create a new task',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Task title (only the name, preserve all spaces)' },
+          description: { type: 'string', description: 'Task description' },
+          priority: {
+            type: 'string',
+            enum: ['urgent', 'high', 'medium', 'low'],
+            description: 'Task priority',
+          },
+          status: {
+            type: 'string',
+            enum: ['todo', 'in-progress', 'review', 'blocked', 'done'],
+            description: 'Task status',
+          },
+          dueDate: { type: 'string', description: 'Due date in YYYY-MM-DD format' },
+          projectId: { type: 'string', description: 'Project ID or name to associate with' },
+          estimatedHours: { type: 'number', description: 'Estimated hours to complete' },
+        },
+        required: ['title'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_task',
+      description: 'Update an existing task',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Task ID' },
+          title: { type: 'string', description: 'New title' },
+          description: { type: 'string', description: 'New description' },
+          priority: {
+            type: 'string',
+            enum: ['urgent', 'high', 'medium', 'low'],
+          },
+          status: {
+            type: 'string',
+            enum: ['todo', 'in-progress', 'review', 'blocked', 'done'],
+          },
+          dueDate: { type: 'string', description: 'New due date in YYYY-MM-DD format' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_tasks',
+      description: 'List tasks, optionally filtered by project, status, or priority',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Filter by project ID or name' },
+          status: {
+            type: 'string',
+            enum: ['todo', 'in-progress', 'review', 'blocked', 'done'],
+          },
+          priority: {
+            type: 'string',
+            enum: ['urgent', 'high', 'medium', 'low'],
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_task',
+      description: 'Delete a task (requires user confirmation)',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Task ID' },
+          title: { type: 'string', description: 'Task title (for confirmation display)' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+
+  // ── Events ─────────────────────────────────────────────────────────────────
+  {
+    type: 'function',
+    function: {
+      name: 'create_event',
+      description: 'Create a calendar event or meeting',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Event title' },
+          description: { type: 'string', description: 'Event description' },
+          startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
+          startTime: {
+            type: 'string',
+            description:
+              'Start time in HH:MM 24-hour format. ALWAYS include. Default "09:00" if not specified.',
+          },
+          endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
+          endTime: { type: 'string', description: 'End time in HH:MM 24-hour format' },
+          projectId: { type: 'string', description: 'Project ID or name to associate with' },
+          type: {
+            type: 'string',
+            enum: ['meeting', 'deadline', 'milestone', 'reminder', 'other'],
+          },
+        },
+        required: ['title', 'startDate', 'startTime'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_event',
+      description: 'Update an existing calendar event',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Event ID' },
+          title: { type: 'string', description: 'New title' },
+          description: { type: 'string', description: 'New description' },
+          startDate: { type: 'string', description: 'New start date in YYYY-MM-DD format' },
+          startTime: { type: 'string', description: 'New start time in HH:MM format' },
+          endDate: { type: 'string', description: 'New end date in YYYY-MM-DD format' },
+          endTime: { type: 'string', description: 'New end time in HH:MM format' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_events',
+      description: 'List calendar events in a date range',
+      parameters: {
+        type: 'object',
+        properties: {
+          startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
+          endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_event',
+      description: 'Delete a calendar event (requires user confirmation)',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Event ID' },
+          title: { type: 'string', description: 'Event title (for confirmation display)' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+
+  // ── Notes ──────────────────────────────────────────────────────────────────
+  {
+    type: 'function',
+    function: {
+      name: 'create_note',
+      description: 'Create a note or document',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Note title (only the name, preserve spaces)' },
+          content: { type: 'string', description: 'Note content (markdown supported)' },
+          projectId: { type: 'string', description: 'Project ID or name to associate with' },
+        },
+        required: ['title', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_note',
+      description: 'Update an existing note',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Note ID' },
+          title: { type: 'string', description: 'New title' },
+          content: { type: 'string', description: 'New content' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_notes',
+      description: 'List notes, optionally filtered by project',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Filter by project ID or name' },
+          limit: { type: 'number', description: 'Maximum number of notes to return' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_notes',
+      description: 'Search notes by keyword',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Search query' },
+          projectId: { type: 'string', description: 'Limit search to a specific project' },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_note',
+      description: 'Delete a note (requires user confirmation)',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Note ID' },
+          title: { type: 'string', description: 'Note title (for confirmation display)' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+
+  // ── Search ─────────────────────────────────────────────────────────────────
+  {
+    type: 'function',
+    function: {
+      name: 'global_search',
+      description: 'Search across all projects, tasks, notes, and events',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Search query' },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'web_search',
+      description: 'Search the web via DuckDuckGo for current events, prices, or external info',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Search query' },
+        },
+        required: ['query'],
+      },
+    },
+  },
+
+  // ── Analytics / Dashboard ──────────────────────────────────────────────────
+  {
+    type: 'function',
+    function: {
+      name: 'get_dashboard_insights',
+      description: 'Generate AI insights about the portfolio — risks, patterns, strategic analysis',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'summarize_project',
+      description: 'Generate an AI summary of a project including status, tasks, and risks',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Project ID' },
+        },
+        required: ['projectId'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_project_context',
+      description: 'Get full context for a project (tasks, notes, events)',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Project ID' },
+        },
+        required: ['projectId'],
+      },
+    },
+  },
+
+  // ── Project Folder / System File Operations ────────────────────────────────
+  {
+    type: 'function',
+    function: {
+      name: 'folder_list',
+      description:
+        'List files and subdirectories in a project folder. Leave the path empty to list the project\'s attached folder automatically. Use this to explore the attached project folder, browse subdirectories, or check what files exist before reading or writing them.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: {
+            type: 'string',
+            description:
+              'Absolute directory path to list. Leave empty to list the project\'s attached folder automatically.',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'folder_read_file',
+      description:
+        'Read the content of a file from the project folder. Returns the file content as text. Use this to read documents, code, configs, or any text-based file in the attached folder.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: {
+            type: 'string',
+            description:
+              'Absolute file path to read. Combine the project attachedFolder with the file name, e.g. "C:/Projects/MyProject/notes.txt".',
+          },
+        },
+        required: ['path'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'folder_write_file',
+      description:
+        'Write content to a file in the project folder. Creates the file if it does not exist, or overwrites it if it does. Parent directories are created automatically. Use this to create documents, save reports, write code, or update config files.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: {
+            type: 'string',
+            description:
+              'Absolute file path to write. Combine the project attachedFolder with the file name.',
+          },
+          content: {
+            type: 'string',
+            description: 'The text content to write to the file.',
+          },
+        },
+        required: ['path', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'folder_create_directory',
+      description:
+        'Create a directory (and any parent directories) in the project folder. Use this to organize files into subdirectories before writing files.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: {
+            type: 'string',
+            description: 'Absolute directory path to create.',
+          },
+        },
+        required: ['path'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'folder_delete',
+      description:
+        'Delete a file or directory from the project folder. USE WITH CAUTION - this is permanent and cannot be undone. Always confirm with the user before deleting.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: {
+            type: 'string',
+            description: 'Absolute path of the file or directory to delete.',
+          },
+        },
+        required: ['path'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'folder_file_exists',
+      description:
+        'Check if a file or directory exists at a given path. Returns existence status, whether it is a directory, and file size. Use this before reading or writing to avoid errors.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: {
+            type: 'string',
+            description: 'Absolute path to check for existence.',
+          },
+        },
+        required: ['path'],
+      },
+    },
+  },
+
+  // ── Output / Display ───────────────────────────────────────────────────────
+  {
+    type: 'function',
+    function: {
+      name: 'show_result',
+      description:
+        'Display formatted markdown output in the Results panel (for analyses, reports, structured documents)',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Result title' },
+          content: { type: 'string', description: 'Full markdown content to display' },
+        },
+        required: ['title', 'content'],
+      },
+    },
+  },
+
+  // ── Daily Plan ────────────────────────────────────────────────────────────
+  {
+    type: 'function',
+    function: {
+      name: 'whats_next',
+      description: "Build today's action plan — overdue items, due today, in-progress, upcoming events. Call when user asks what to do today, what's next, or to plan their day.",
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+
+  // ── Construction PM Registers ─────────────────────────────────────────────
+  {
+    type: 'function',
+    function: {
+      name: 'create_transmittal',
+      description: 'Log a document transmittal — a formal package of drawings, specs, BOQs, or other documents sent to a party (client, contractor, consultant). Creates a record in the Transmittal Register.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Transmittal title / subject (e.g. "Structural drawings for approval")' },
+          refNo: { type: 'string', description: 'Transmittal reference number (e.g. "TX-004")' },
+          revision: { type: 'string', description: 'Document revision (e.g. "A", "B", "Rev 2")' },
+          type: { type: 'string', description: 'Type of transmittal (e.g. "For Approval", "For Information", "For Construction")' },
+          sentTo: { type: 'string', description: 'Recipient name(s) and company, comma-separated' },
+          sentDate: { type: 'string', description: 'Date sent (YYYY-MM-DD)' },
+          status: { type: 'string', enum: ['draft', 'sent', 'under_review', 'approved', 'rejected'], description: 'Current status' },
+          description: { type: 'string', description: 'Additional notes or description' },
+          projectId: { type: 'string', description: 'Project ID (use if known)' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup (use instead of projectId when ID unknown)' },
+        },
+        required: ['title'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_transmittal',
+      description: 'Update an existing transmittal record (status, revision, response, etc.)',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Transmittal note ID' },
+          status: { type: 'string', enum: ['draft', 'sent', 'under_review', 'approved', 'rejected'] },
+          sentDate: { type: 'string', description: 'Date sent (YYYY-MM-DD)' },
+          sentTo: { type: 'string', description: 'Updated recipient' },
+          revision: { type: 'string', description: 'Updated revision' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_rfi',
+      description: 'Log a Request for Information (RFI) — a formal question raised to the client, architect, or engineer requiring a written response. Creates a record in the RFI Register.',
+      parameters: {
+        type: 'object',
+        properties: {
+          subject: { type: 'string', description: 'RFI subject / title — the question in brief' },
+          question: { type: 'string', description: 'Full question text' },
+          rfiNo: { type: 'string', description: 'RFI number (e.g. "RFI-012")' },
+          specRef: { type: 'string', description: 'Specification section or drawing reference' },
+          raisedBy: { type: 'string', description: 'Person raising the RFI' },
+          sentTo: { type: 'string', description: 'Recipient (architect, engineer, client)' },
+          responseDue: { type: 'string', description: 'Response due date (YYYY-MM-DD)' },
+          priority: { type: 'string', enum: ['low', 'medium', 'high', 'urgent'], description: 'Priority level' },
+          costImpact: { type: 'boolean', description: 'Whether there is a potential cost impact' },
+          projectId: { type: 'string', description: 'Project ID (use if known)' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+        },
+        required: ['subject'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_rfi',
+      description: 'Record an RFI response, update status, or close an RFI',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'RFI ID' },
+          status: { type: 'string', enum: ['draft', 'open', 'answered', 'closed', 'cancelled'] },
+          response: { type: 'string', description: 'Written response received' },
+          costImpact: { type: 'boolean' },
+          costNote: { type: 'string', description: 'Cost impact notes' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_rfis',
+      description: 'List RFIs for a project, optionally filtered by status',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Project ID to filter by' },
+          status: { type: 'string', description: 'Filter by status (open, answered, closed)' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_risk',
+      description: 'Log a project risk in the Risk Register with likelihood, impact, and mitigation plan',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Risk title / short description' },
+          description: { type: 'string', description: 'Detailed risk description and potential consequences' },
+          category: { type: 'string', description: 'Risk category (e.g. "Programme", "Cost", "Safety", "Design", "Procurement", "Regulatory", "Weather", "Subcontractor")' },
+          likelihood: { type: 'number', description: 'Likelihood score 1–5 (1=rare, 5=almost certain)' },
+          impact: { type: 'number', description: 'Impact score 1–5 (1=negligible, 5=catastrophic)' },
+          status: { type: 'string', enum: ['open', 'mitigated', 'closed', 'accepted'], description: 'Risk status' },
+          mitigation: { type: 'string', description: 'Mitigation or contingency plan' },
+          owner: { type: 'string', description: 'Person responsible for managing this risk' },
+          projectId: { type: 'string', description: 'Project ID' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+        },
+        required: ['title'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_risk',
+      description: 'Update a risk record (status, mitigation, scores)',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Risk ID' },
+          status: { type: 'string', enum: ['open', 'mitigated', 'closed', 'accepted'] },
+          mitigation: { type: 'string' },
+          likelihood: { type: 'number' },
+          impact: { type: 'number' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_risks',
+      description: 'List risks for a project',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string' },
+          status: { type: 'string', description: 'Filter by status' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_submittal',
+      description: 'Log a submittal in the Submittal Register — shop drawings, product data, samples, mock-ups, or other items submitted for review and approval',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Submittal title / description' },
+          submittalNumber: { type: 'string', description: 'Submittal number (e.g. "SUB-023")' },
+          revision: { type: 'string', description: 'Revision code (default: A)' },
+          submittalType: { type: 'string', enum: ['shop_drawing', 'product_data', 'sample', 'mock_up', 'certificate', 'other'], description: 'Type of submittal' },
+          status: { type: 'string', enum: ['draft', 'submitted', 'under_review', 'approved', 'approved_as_noted', 'rejected', 'resubmit'], description: 'Current status' },
+          submittedBy: { type: 'string', description: 'Submitting party (contractor, subcontractor)' },
+          submittedTo: { type: 'string', description: 'Reviewing party (architect, engineer, client)' },
+          dueDate: { type: 'string', description: 'Review due date (YYYY-MM-DD)' },
+          description: { type: 'string', description: 'Additional notes or scope' },
+          projectId: { type: 'string', description: 'Project ID' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+        },
+        required: ['title'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_submittal',
+      description: 'Update a submittal record (status, review comments, revision)',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Submittal ID' },
+          status: { type: 'string', enum: ['draft', 'submitted', 'under_review', 'approved', 'approved_as_noted', 'rejected', 'resubmit'] },
+          reviewComments: { type: 'string', description: 'Review comments from the reviewer' },
+          revision: { type: 'string' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_submittals',
+      description: 'List submittals for a project',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string' },
+          status: { type: 'string', description: 'Filter by status' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_contacts',
+      description: 'List all contractor and consultant contacts. Use to answer questions like "who works with us at Ístak" or "show me all contacts for this project".',
+      parameters: {
+        type: 'object',
+        properties: {
+          company: { type: 'string', description: 'Filter by company name (partial match)' },
+          role: { type: 'string', description: 'Filter by role (e.g. contractor, consultant, reviewer)' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_change_order',
+      description: 'Log a Change Order (CO) or Variation Order — a formal instruction to change the scope, cost, or programme of the contract',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Change order title / brief description of scope change' },
+          coNumber: { type: 'string', description: 'Change order number (e.g. "CO-007")' },
+          description: { type: 'string', description: 'Full description of the scope change' },
+          coType: { type: 'string', description: 'Type (e.g. "Variation", "Instruction", "Daywork", "Provisional Sum")' },
+          status: { type: 'string', enum: ['draft', 'submitted', 'under_review', 'approved', 'rejected', 'cancelled'] },
+          raisedBy: { type: 'string', description: 'Who raised the change order' },
+          submittedTo: { type: 'string', description: 'Who it was submitted to for approval' },
+          costImpact: { type: 'number', description: 'Cost impact in project currency (positive = addition, negative = omission). MUST be a number. If unknown, omit this field entirely — never pass a string.' },
+          scheduleImpactDays: { type: 'number', description: 'Programme impact in calendar days. MUST be a number. If unknown, omit this field entirely — never pass a string.' },
+          contractRef: { type: 'string', description: 'Contract clause or reference' },
+          projectId: { type: 'string', description: 'Project ID' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+        },
+        required: ['title'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_change_order',
+      description: 'Update a change order (status, cost, schedule impact)',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Change order ID' },
+          status: { type: 'string', enum: ['draft', 'submitted', 'under_review', 'approved', 'rejected', 'cancelled'] },
+          costImpact: { type: 'number' },
+          scheduleImpactDays: { type: 'number' },
+          notes: { type: 'string' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_change_orders',
+      description: 'List change orders for a project',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string' },
+          status: { type: 'string', description: 'Filter by status' },
+        },
+      },
+    },
+  },
+
+  // ── Autonomous Agent Tools ─────────────────────────────────────────────────
+  {
+    type: 'function',
+    function: {
+      name: 'autonomous_add_goal',
+      description:
+        'Add a goal for the autonomous agent to work on. The agent will observe the project and take actions to achieve the goal.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: {
+            type: 'string',
+            description: 'Project ID to associate the goal with (or "global" for all projects)',
+          },
+          description: {
+            type: 'string',
+            description: 'Description of the goal the agent should work towards',
+          },
+        },
+        required: ['description'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'autonomous_list_goals',
+      description: 'List all active goals for the autonomous agent',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'autonomous_complete_goal',
+      description: 'Mark an autonomous agent goal as completed',
+      parameters: {
+        type: 'object',
+        properties: {
+          goalId: { type: 'string', description: 'The goal ID to mark as completed' },
+        },
+        required: ['goalId'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'autonomous_enable',
+      description:
+        'Enable or disable the autonomous agent. When enabled, the agent observes projects and takes actions to achieve its goals autonomously.',
+      parameters: {
+        type: 'object',
+        properties: {
+          enabled: {
+            type: 'boolean',
+            description: 'Set true to enable the autonomous agent, false to disable it',
+          },
+        },
+        required: ['enabled'],
+      },
+    },
+  },
+];
+
+/**
+ * Get the complete list of tool schemas for the CHAT path.
+ * These are passed to cloud providers (OpenRouter, Gemini) which handle
+ * large tool contexts without latency penalty.
+ */
+export function getChatTools(): ToolSchema[] {
+  return CHAT_TOOLS;
+}
+
+/**
+ * Slim tool set for local Ollama inference.
+ *
+ * CPU-based 4B models pay a heavy prefill cost for each tool schema
+ * (~80 tokens each, O(n²) attention). Limiting to the 10 most-used
+ * tools keeps the tool-schema overhead ≈900 tokens instead of ~1600,
+ * cutting prefill time from ~80s → ~35s on a typical 8-core CPU.
+ *
+ * Less-frequent tools (list_*, web_search, summarize, etc.) are handled
+ * via DirectCRUD fast-paths or action-block fallback when not in this set.
+ */
+const LOCAL_TOOL_NAMES = new Set([
+  // Tasks
+  'create_task',
+  'update_task',
+  'delete_task',
+  'list_tasks',
+  // Events
+  'create_event',
+  'update_event',
+  'delete_event',
+  'list_events',
+  // Notes
+  'create_note',
+  'update_note',
+  'delete_note',
+  'list_notes',
+  'search_notes',
+  // Projects
+  'create_project',
+  'list_projects',
+  'create_project_from_documents',
+  'scaffold_project_comprehensive',
+  'refine_scaffold',
+  // Search / utility
+  'global_search',
+  'show_result',
+  'folder_list',
+  'folder_read_file',
+  'whats_next',
+  // Construction PM registers
+  'create_transmittal',
+  'update_transmittal',
+  'create_rfi',
+  'update_rfi',
+  'list_rfis',
+  'create_risk',
+  'update_risk',
+  'list_risks',
+  'create_submittal',
+  'update_submittal',
+  'list_submittals',
+  'create_change_order',
+  'update_change_order',
+  'list_change_orders',
+  'list_contacts',
+]);
+
+export function getLocalChatTools(): ToolSchema[] {
+  return CHAT_TOOLS.filter((t) => LOCAL_TOOL_NAMES.has(t.function.name));
+}
+
+/**
+ * Convert OpenAI-compatible tool schemas to Gemini's functionDeclarations format.
+ * Gemini wraps each function in a `functionDeclarations` array inside a `tools` object.
+ */
+export function toGeminiFunctionDeclarations(tools: ToolSchema[]): Array<{
+  functionDeclarations: Array<{ name: string; description: string; parameters: unknown }>;
+}> {
+  return [
+    {
+      functionDeclarations: tools.map((t) => ({
+        name: t.function.name,
+        description: t.function.description,
+        parameters: t.function.parameters,
+      })),
+    },
+  ];
+}

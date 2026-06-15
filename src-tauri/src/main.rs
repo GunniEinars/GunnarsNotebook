@@ -1,0 +1,582 @@
+﻿// Gunnars Notebook - Tauri Backend
+// Full-stack application with Ollama AI backend
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod api_server;
+mod cache;
+mod commands;
+mod constants;
+mod database;
+mod encryption;
+mod health_monitor;
+mod inference_backend;
+mod ingest_worker;
+mod llama_client;
+mod llama_server_manager;
+mod ollama_client;
+mod openrouter_client;
+mod reminders;
+mod telegram_bot;
+
+use crate::encryption::initialize as init_encryption;
+use crate::health_monitor::start_health_monitor;
+use crate::reminders::ReminderManager;
+
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::PathBuf;
+use tauri::Manager;
+
+/// Get the log file content
+#[tauri::command]
+fn get_log_content() -> Result<String, String> {
+    let app_id = get_app_identifier();
+    let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
+    let log_file = PathBuf::from(app_data).join(app_id).join("logs").join("app.log");
+    
+    std::fs::read_to_string(&log_file)
+        .map_err(|e| format!("Could not read log file: {}", e))
+}
+
+/// Write a log message - to console in dev, to file in production
+fn log_msg(message: &str) {
+    // In debug mode, print to console
+    if cfg!(debug_assertions) {
+        println!("{}", message);
+    }
+    
+    // Always write to log file
+    let app_id = get_app_identifier();
+    let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
+    let log_dir = PathBuf::from(app_data).join(app_id).join("logs");
+    std::fs::create_dir_all(&log_dir).ok();
+    
+    let log_file = log_dir.join("app.log");
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_file)
+    {
+        let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+        writeln!(file, "[{}] {}", timestamp, message).ok();
+    }
+}
+
+/// Get the app identifier based on build mode
+/// Dev builds use a separate identifier to isolate dev data from production
+fn get_app_identifier() -> &'static str {
+    if cfg!(debug_assertions) {
+        "com.gunnar.notebook-dev"
+    } else {
+        "com.gunnar.notebook"
+    }
+}
+
+/// Get the data directory path based on environment
+/// Dev: %APPDATA%/com.gunnar.notebook-dev/
+/// Prod: %APPDATA%/com.gunnar.notebook/
+fn get_data_dir() -> PathBuf {
+    let app_id = get_app_identifier();
+    let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
+    let data_dir = PathBuf::from(app_data).join(app_id);
+
+    if cfg!(debug_assertions) {
+        log_msg("[Tauri] Running in DEV mode - using dev data directory");
+        log_msg(&format!("[Tauri] Dev app ID: {}", app_id));
+    } else {
+        log_msg("[Tauri] Running in PRODUCTION mode");
+    }
+
+    data_dir
+}
+
+fn main() {
+    // Enhanced startup logging
+    log_msg("=== Gunnars Notebook Starting ===");
+    log_msg(&format!("Version: {}", env!("CARGO_PKG_VERSION")));
+    log_msg(&format!("App identifier: {}", get_app_identifier()));
+    log_msg(&format!("Data directory: {:?}", get_data_dir()));
+    
+    // Set up panic hook for better crash diagnostics
+    std::panic::set_hook(Box::new(|panic_info| {
+        let msg = if let Some(s) = panic_info.payload().downcast_ref::<&str>() {
+            s.to_string()
+        } else if let Some(s) = panic_info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "Unknown panic".to_string()
+        };
+        
+        let location = if let Some(loc) = panic_info.location() {
+            format!("{}:{}:{}", loc.file(), loc.line(), loc.column())
+        } else {
+            "unknown location".to_string()
+        };
+        
+        log_msg(&format!("[PANIC] {} at {}", msg, location));
+        eprintln!("[PANIC] {} at {}", msg, location);
+    }));
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_shell::init())
+        .manage(ReminderManager::new())
+        .setup(|app| {
+            // Initialize encryption module for API key protection
+            init_encryption();
+            
+            // Start health monitoring for Ollama and database
+            start_health_monitor();
+            
+            // Use environment-aware data directory (dev vs prod)
+            let data_dir = get_data_dir();
+            
+            std::fs::create_dir_all(&data_dir).ok();
+
+            // Initialize database
+            let db_path = data_dir.join("database").join("gunnars.db");
+            std::fs::create_dir_all(db_path.parent().unwrap()).ok();
+
+            database::init_database(&db_path.to_string_lossy())
+                .expect("Failed to initialize database");
+
+            log_msg(&format!("[Tauri] Database initialized at: {:?}", db_path));
+
+            // Check Ollama status and warm up the default model
+            log_msg("[Tauri] Checking Ollama status...");
+            match ollama_client::check_installation() {
+                Ok(true) => {
+                    log_msg("[Tauri] Ollama is running and ready");
+
+// Pre-warm the main model in the background (non-blocking)
+                     // This loads the model into memory and keeps it resident with keep_alive=-1
+                     // Ensures subsequent requests have fast TTF (<1s) instead of 30-40s cold load
+                     tauri::async_runtime::spawn(async {
+                         let warm_result = commands::warm_model(&crate::constants::default_foreground_model()).await;
+                        if warm_result.is_err() {
+                            println!("[Tauri] Note: Background model warmup failed, but app continues");
+                        }
+                    });
+                }
+                Ok(false) => {
+                    log_msg("[Tauri] Ollama is not running - AI features will be limited");
+                    log_msg("[Tauri] To enable AI features:");
+                    log_msg("[Tauri]   1. Start Ollama: ollama serve");
+                    log_msg("[Tauri]   2. Pull model: ollama pull qwen3:4b-instruct-2507-q4_K_M");
+                }
+                Err(e) => {
+                    log_msg(&format!("[Tauri] Warning: Could not check Ollama status: {}", e));
+                }
+            }
+
+            // Start llama-server if AI_BACKEND is "llamacpp"
+            if crate::constants::AI_BACKEND == "llamacpp" {
+                log_msg("[Tauri] AI backend is llama.cpp — starting llama-server");
+                log_msg(&format!("[Tauri]   exe: {:?}", crate::constants::llama_server_exe()));
+                log_msg(&format!("[Tauri]   model: {:?}", crate::constants::default_gguf_model_path()));
+                tauri::async_runtime::spawn(async move {
+                    match llama_server_manager::ensure_llama_server_started().await {
+                        Ok(_) => {
+                            println!("[Tauri] llama-server started and healthy");
+                        }
+                        Err(e) => {
+                            eprintln!("[Tauri] Failed to start llama-server: {}", e);
+                            eprintln!("[Tauri] Text AI features may not work. Check llama-server logs.");
+                        }
+                    }
+                });
+            }
+
+            log_msg(&format!("[Tauri] App initialized. Data dir: {:?}", data_dir));
+
+            // Explicitly show the main window and ensure it has focus
+            if let Some(window) = app.get_webview_window("main") {
+                window.show().ok();
+                window.set_focus().ok();
+            }
+
+            // Start the OpenAI-compatible API server on localhost:9001
+            // This allows ZeroClaw and other local tools to use Gunnars Notebook as AI backend.
+            // Use tauri::async_runtime::spawn — setup() is synchronous, tokio reactor isn't active yet
+            let app_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                api_server::start(app_handle).await;
+            });
+            log_msg("[Tauri] API server starting on http://127.0.0.1:9001");
+
+            // Reset any jobs that were left in 'running' state from a previous session.
+            // These are orphaned — the ingest thread was killed when the app closed and
+            // they will never complete. Mark them as 'queued' so they retry this session.
+            {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as i64;
+                let _ = database::execute(
+                    "UPDATE ingest_jobs SET status = 'queued', error = NULL, updated_at = ?1 WHERE status = 'running'",
+                    &[&now_ms],
+                );
+                log_msg("[Tauri] Orphaned ingest jobs reset to queued");
+            }
+
+            // Start the ingest worker for CEO + Librarian architecture
+            // This handles background PDF OCR, image vision analysis, and embedding generation
+            let app_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                ingest_worker::start_worker(app_handle).await;
+            });
+            log_msg("[Tauri] Ingest worker started for background processing");
+
+            // Start Telegram bot if a token is stored in user_preferences
+            let data_dir_for_telegram = data_dir.clone();
+            tauri::async_runtime::spawn(async move {
+                telegram_bot::auto_start_if_configured(data_dir_for_telegram).await;
+            });
+            log_msg("[Tauri] Telegram bot checking for stored configuration...");
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            // Project commands
+            commands::project_create,
+            commands::project_list,
+            commands::project_get,
+            commands::project_update,
+            commands::project_delete,
+            commands::project_summarize,
+            commands::project_link_knowledge_base,
+            commands::project_unlink_knowledge_base,
+            commands::project_get_linked_knowledge_bases,
+            // Task commands
+            commands::task_create,
+            commands::task_list,
+            commands::task_get,
+            commands::task_update,
+            commands::task_delete,
+            commands::task_move,
+            commands::task_store_attachments,
+            commands::task_delete_attachment,
+            commands::task_open_attachment,
+            // Note commands
+            commands::note_create,
+            commands::note_list,
+            commands::note_get,
+            commands::note_update,
+            commands::note_delete,
+            commands::note_search,
+            // Calendar commands
+            commands::event_create,
+            commands::event_list,
+            commands::event_get,
+            commands::event_update,
+            commands::event_delete,
+            // Settings commands
+            commands::settings_get,
+            commands::settings_update,
+            commands::ai_get_project_context,
+            commands::ai_ollama_request,
+            commands::ai_chat,
+            commands::ollama_health_check,
+            commands::llamacpp_health_check,
+            commands::api_health_check,
+            // Search commands
+            commands::search_global,
+            // File commands
+            commands::file_analyze,
+            commands::file_read,
+            commands::file_save,
+            // Database commands (low-level)
+            commands::db_query,
+            commands::db_execute,
+            // System commands
+            commands::get_app_info,
+            commands::open_external_url,
+            // Embedding generation and persistence commands (HP-1)
+            commands::generate_embeddings,
+            commands::embedding_upsert_batch,
+            commands::embedding_get_by_source,
+            commands::embedding_get_all,
+            commands::embedding_delete_by_source,
+            commands::embedding_clear_all,
+            commands::embedding_track_access,
+            // Note embedding incremental update (Phase 6B)
+            commands::note_update_embedding,
+            // Conversation persistence commands (HP-4)
+            commands::conversation_save,
+            commands::conversation_load,
+            commands::conversation_list,
+            commands::conversation_delete,
+            // Project brief persistence
+            commands::project_brief_save,
+            commands::project_brief_load,
+            // AI streaming command (HP-2)
+            commands::ai_stream_chat,
+            // Ollama Cloud streaming — talks directly to Ollama (not llama-server)
+            commands::ollama_cloud_stream_chat,
+            // Backup/Export commands
+            commands::export_backup,
+            commands::import_backup,
+            // Knowledge Base commands
+            commands::knowledgebase_create,
+            commands::knowledgebase_list,
+            commands::knowledgebase_update,
+            commands::knowledgebase_list_documents,
+            commands::knowledgebase_add_document,
+            commands::knowledgebase_update_document,
+            commands::knowledgebase_upload_file,
+            commands::knowledgebase_delete,
+            commands::knowledgebase_delete_document,
+            commands::knowledgebase_query,
+            commands::knowledgebase_generate_document,
+            // Time Tracking commands (Phase 1.2)
+            commands::time_entry_create,
+            commands::time_entry_list,
+            commands::time_entry_update,
+            commands::time_entry_delete,
+            commands::time_summary,
+            // Dialog commands
+            commands::dialog_open_file,
+            commands::dialog_parse_and_upload_file,
+            // User preferences
+            commands::user_preferences_get,
+            commands::user_preferences_save,
+            // Ref tree cache (document structural analysis)
+            commands::ref_tree_save,
+            commands::ref_tree_load,
+            commands::ref_tree_delete,
+            commands::knowledgebase_get_document_content,
+            // Background job system (navigation-resilient extractions)
+            commands::job_create,
+            commands::job_get,
+            commands::job_list,
+            // AI telemetry (Phase 6)
+            commands::ai_telemetry_append,
+            commands::ai_telemetry_stats,
+            // CEO + Librarian Architecture (Phase 1-2)
+            // Asset management
+            commands::asset_create,
+            commands::asset_get,
+            commands::asset_list,
+            commands::asset_update_status,
+            commands::asset_delete,
+            // Ingest job management
+            commands::ingest_job_create,
+            commands::ingest_job_get,
+            commands::ingest_job_list,
+            commands::ingest_job_cancel,
+            commands::get_job_diagnostics,
+            // Doc notes (Notebook memory)
+            commands::doc_notes_get,
+            commands::doc_notes_save,
+            commands::doc_notes_delete,
+            // Search pre-processed content
+            commands::chunk_search,
+            commands::knowledgebase_semantic_search,
+            // Telegram Bot commands
+            commands::telegram_get_status,
+            commands::telegram_test_token,
+            commands::telegram_start,
+            commands::telegram_stop,
+            commands::telegram_send_push,
+            commands::telegram_send_approval_request,
+            commands::telegram_drain_approval_results,
+            // Reminder commands (24-hour window compliant)
+            reminders::create_reminder,
+            reminders::get_user_reminders,
+            reminders::cancel_reminder,
+            reminders::can_send_to_user,
+            reminders::record_user_message,
+            reminders::get_due_reminders,
+            reminders::mark_reminder_sent,
+            reminders::get_all_pending_reminders,
+            reminders::cleanup_reminders,
+            // Finance Row commands (Project Control)
+            commands::finance_row_create,
+            commands::finance_row_list,
+            commands::finance_row_get,
+            commands::finance_row_update,
+            commands::finance_row_delete,
+            commands::finance_row_get_summary,
+            // Deliverable commands (Afurðir Production)
+            commands::deliverable_create,
+            commands::deliverable_list,
+            commands::deliverable_get,
+            commands::deliverable_update,
+            commands::deliverable_delete,
+            commands::deliverable_get_summary,
+            // Risk Register commands
+            commands::risk_create,
+            commands::risk_list,
+            commands::risk_update,
+            commands::risk_delete,
+            // Submittal Register commands
+            commands::submittal_create,
+            commands::submittal_list,
+            commands::submittal_update,
+            commands::submittal_delete,
+            // Contact Registry commands (schema v17)
+            commands::contact_create,
+            commands::contact_list,
+            commands::contact_get,
+            commands::contact_update,
+            commands::contact_delete,
+            commands::contact_extract_from_registers,
+            // RFI (Request for Information) commands
+            commands::rfi_create,
+            commands::rfi_list,
+            commands::get_rfi_list,
+            commands::rfi_get,
+            commands::rfi_update,
+            commands::rfi_delete,
+            // Transmittal Register commands (schema v18 — proper table)
+            commands::transmittal_create,
+            commands::transmittal_list,
+            commands::transmittal_get,
+            commands::transmittal_update,
+            commands::transmittal_delete,
+            // Change Order commands
+            commands::co_list,
+            commands::co_get,
+            commands::co_create,
+            commands::co_update,
+            commands::co_delete,
+            // Cost Estimate commands
+            commands::cost_estimate_create,
+            commands::cost_estimate_list,
+            commands::cost_estimate_get,
+            commands::cost_estimate_update,
+            commands::cost_estimate_delete,
+            commands::cost_estimate_save_to_notebook,
+            // Analytics commands
+            commands::analytics_create,
+            commands::analytics_list,
+            commands::analytics_get,
+            commands::analytics_calculate_variance,
+            // Performance metrics commands
+            commands::performance_metric_create,
+            commands::performance_metric_list,
+            commands::performance_metric_analytics,
+            commands::performance_metric_health_check,
+            // AI Performance monitoring commands
+            commands::ai_performance_create,
+            commands::ai_performance_list,
+            commands::ai_performance_analytics,
+            commands::available_models_list,
+            commands::model_health_check,
+            // Utility commands
+            commands::web_search,
+            commands::project_export_doc,
+            // Trace commands (for diagnosing renderer freeze)
+            commands::trace_write,
+            commands::trace_dump,
+            commands::trace_clear,
+            // Meeting Intelligence commands
+            commands::meeting_intelligence_save,
+            commands::meeting_intelligence_load,
+            // File system commands
+            commands::fs_read,
+            commands::fs_write,
+            commands::fs_list,
+            commands::fs_delete,
+            // Folder picker and system file operations
+            commands::dialog_open_folder,
+            commands::system_fs_read,
+            commands::system_fs_read_text,
+            commands::system_fs_write,
+            commands::system_fs_write_text,
+            commands::system_fs_list,
+            commands::system_fs_delete,
+            commands::system_fs_mkdir,
+            commands::system_fs_exists,
+            // Log viewer command
+            get_log_content,
+            // AI Operations Log commands (Phase 1)
+            commands::ai_op_log_append,
+            commands::ai_op_log_list,
+            commands::ai_op_log_get_recent,
+            commands::ai_op_log_undo,
+            // Scaffold Session commands (Multi-Doc Synthesis Pipeline)
+            commands::scaffold_create_session,
+            commands::scaffold_get_session,
+            commands::scaffold_list_sessions,
+            commands::scaffold_update_session,
+            commands::scaffold_discard_session,
+            commands::scaffold_save_template,
+            commands::scaffold_list_templates,
+            // Autonomous Agent action log (SQLite persistence)
+            commands::agent_log_add,
+            commands::agent_log_list,
+            commands::agent_log_clear,
+            // Autonomous Agent approval queue (SQLite persistence)
+            commands::agent_approval_save,
+            commands::agent_approval_list,
+            commands::agent_approval_delete,
+            // Agent feedback / learning loop
+            commands::agent_feedback_add,
+            commands::agent_feedback_list,
+            // Agent Questions (Atlas asks user)
+            commands::agent_question_save,
+            commands::agent_question_list_pending,
+            commands::agent_question_answer,
+            commands::agent_question_list_answered,
+            commands::agent_question_mark_executed,
+            // Workflow Rules (custom automation rules)
+            commands::rule_create,
+            commands::rule_list,
+            commands::rule_update,
+            commands::rule_delete,
+            commands::rule_toggle,
+            commands::rule_record_trigger,
+            // File content extraction (base64 path — for web drag-and-drop without native path)
+            commands::extract_file_content_base64,
+            // Discipline hours tracking (Tímayfirlit)
+            commands::discipline_list,
+            commands::discipline_create,
+            commands::discipline_update,
+            commands::discipline_delete,
+            commands::discipline_monthly_plan_list,
+            commands::discipline_monthly_plan_upsert,
+            commands::discipline_monthly_actuals_list,
+            commands::discipline_monthly_actuals_upsert,
+            commands::discipline_monthly_actuals_delete,
+            commands::discipline_get_summary,
+            commands::project_health_history_record,
+            commands::project_health_history_get,
+            commands::ai_text_chat_blocking,
+        ])
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Focused(true) => {
+                // Window regained focus - check model health after potential sleep/wake
+                log_msg("[Tauri] Window focused - checking model health after potential sleep/wake");
+                let _app_handle = window.app_handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let healthy = health_monitor::check_ollama_health().await;
+                    if !healthy {
+log_msg("[Tauri] Model health check failed after focus - attempting re-warm");
+                         // Try to warm the model again
+                         let _ = commands::warm_model(&crate::constants::default_foreground_model()).await;
+                    }
+                });
+            }
+            _ => {}
+        })
+        .build(tauri::generate_context!())
+        .unwrap_or_else(|e| {
+            log_msg(&format!("[Tauri] FATAL: Failed to build application: {}", e));
+            eprintln!("[Tauri] FATAL: Failed to build application: {}", e);
+            std::process::exit(1);
+        })
+        .run(|_app_handle, event| match event {
+            tauri::RunEvent::Exit => {
+                log_msg("[Tauri] Application exiting...");
+                // Shutdown llama-server if running (sync-safe)
+                llama_server_manager::shutdown_llama_server();
+                // Database connection will be closed automatically
+                // Ollama runs as external service, no cleanup needed
+                // API server stops when app process exits
+            }
+            _ => (),
+        });
+}

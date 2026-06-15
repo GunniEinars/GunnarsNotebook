@@ -1,0 +1,111 @@
+/**
+ * Typed IPC facade — the SAFE way to call Tauri commands.
+ *
+ * WHY THIS EXISTS
+ * ---------------
+ * `tauriAdapter.invoke()` decides how to wrap arguments by *string-matching the
+ * command name* (`_create` → `{ data }`, `_update` → `{ id, data }`, …). Because
+ * call payloads are typed `any`, getting the shape wrong fails **only at runtime**
+ * and is invisible to the compiler — and is often swallowed by a `.catch()`.
+ * That heuristic has caused a string of silent bugs (e.g. flat update payloads
+ * losing their `data` wrapper, `rule_create` needing a `rule` arg, a wrong
+ * `project_brief:get` channel).
+ *
+ * This module is the single, typed entry point for the entity CRUD commands.
+ * Each function constructs the exact arg shape the Rust command expects, so a
+ * caller cannot get it wrong. Internally it still routes through `tauriAdapter`
+ * (so behaviour for the established shapes is identical) — the value is that the
+ * shaping now lives in ONE audited place with types, instead of at 200+ call sites.
+ *
+ * PREFER `ipc.*` over `tauriAdapter.invoke(...)` for all new code.
+ *
+ * Convention (matches the Rust command signatures):
+ *   - create:  Rust `fn x_create(data)`        → invoke(ch, { data })
+ *   - update:  Rust `fn x_update(id, data)`    → invoke(ch, { id, data })
+ *   - get:     Rust `fn x_get(id)`             → invoke(ch, { id })
+ *   - delete:  Rust `fn x_delete(id)`          → invoke(ch, { id })
+ *   - list:    Rust `fn x_list(project_id?)`   → invoke(ch, { projectId })  (adapter maps → project_id)
+ */
+
+import { tauriAdapter } from './tauriAdapter';
+import type {
+  Project, Task, Note, Rfi, ProjectRisk, ChangeOrder,
+  ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase,
+} from './bindings';
+
+type Dict = Record<string, unknown>;
+
+// ── Shared shape builders (one audited place for each operation kind) ──────────
+const create = <T = any>(channel: string, data: Dict) => tauriAdapter.invoke<T>(channel, { data });
+const update = <T = any>(channel: string, id: string, data: Dict) =>
+  tauriAdapter.invoke<T>(channel, { id, data });
+const getOne = <T = any>(channel: string, id: string) => tauriAdapter.invoke<T>(channel, { id });
+const remove = (channel: string, id: string) => tauriAdapter.invoke<void>(channel, { id });
+const list = <T = any>(channel: string, projectId?: string) =>
+  tauriAdapter.invoke<T>(channel, projectId ? { projectId } : {});
+
+/**
+ * Build the standard 5-op CRUD surface for a register/entity, typed to its wire type W.
+ * - Returns default to W (override the generic if a caller wants `any`).
+ * - create/update payloads are checked as `Partial<W>`, catching field-name typos at
+ *   the call site against the Rust-generated source of truth.
+ */
+function crud<W>(base: string) {
+  return {
+    list: <T = W[]>(projectId?: string) => list<T>(`${base}:list`, projectId),
+    get: <T = W>(id: string) => getOne<T>(`${base}:get`, id),
+    create: <T = W>(data: Partial<W>) => create<T>(`${base}:create`, data as Dict),
+    update: <T = W>(id: string, data: Partial<W>) => update<T>(`${base}:update`, id, data as Dict),
+    delete: (id: string) => remove(`${base}:delete`, id),
+  };
+}
+
+export const ipc = {
+  project: crud<Project>('project'),
+  task: crud<Task>('task'),
+  note: crud<Note>('note'),
+  rfi: crud<Rfi>('rfi'),
+  risk: crud<ProjectRisk>('risk'),
+  co: crud<ChangeOrder>('co'),
+  submittal: crud<ProjectSubmittal>('submittal'),
+  transmittal: crud<Transmittal>('transmittal'),
+  contact: crud<ProjectContact>('contact'),
+
+  // Time entries: the create/update payload uses `hours` (the Rust side derives
+  // durationMinutes), so the input shape differs from the TimeEntry return type —
+  // kept as a loose Dict rather than Partial<TimeEntry>.
+  timeEntry: {
+    list: <T = any>(filter?: Dict) => tauriAdapter.invoke<T>('timeEntry:list', filter ?? {}),
+    create: <T = any>(data: Dict) => create<T>('timeEntry:create', data),
+    update: <T = any>(id: string, data: Dict) => update<T>('timeEntry:update', id, data),
+    delete: (id: string) => remove('timeEntry:delete', id),
+  },
+
+  knowledgebase: {
+    list: <T = KnowledgeBase[]>() => tauriAdapter.invoke<T>('knowledgebase:list', undefined),
+    create: (data: Partial<KnowledgeBase>) => create<KnowledgeBase>('knowledgebase:create', data as Dict),
+    update: (id: string, data: Partial<KnowledgeBase>) =>
+      update<KnowledgeBase>('knowledgebase:update', id, data as Dict),
+    delete: (id: string) => remove('knowledgebase:delete', id),
+  },
+
+  // Workflow rules — Rust `rule_create(rule)` / `rule_update(rule)` take a `rule`
+  // arg, NOT `data` (the adapter has a matching create-exception).
+  rule: {
+    list: <T = any>() => tauriAdapter.invoke<T>('rule:list', undefined),
+    create: (rule: Dict) => tauriAdapter.invoke<void>('rule:create', { rule }),
+    update: (rule: Dict) => tauriAdapter.invoke<void>('rule:update', { rule }),
+    toggle: (id: string, enabled: boolean) =>
+      tauriAdapter.invoke<void>('rule:toggle', { id, enabled }),
+    recordTrigger: (id: string, timestamp: number) =>
+      tauriAdapter.invoke<void>('rule:record_trigger', { id, timestamp }),
+    delete: (id: string) => remove('rule:delete', id),
+  },
+
+  // Living project brief — Rust `project_brief_load(project_id)` / `project_brief_save(data)`.
+  projectBrief: {
+    load: <T = any>(projectId: string) =>
+      tauriAdapter.invoke<T>('project_brief_load', { projectId }),
+    save: (data: Dict) => tauriAdapter.invoke<void>('project_brief_save', { data }),
+  },
+};

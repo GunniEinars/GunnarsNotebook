@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Gunnars Notebook</title>
+    <link rel="icon" type="image/x-icon" href="/icon.ico" />
+    <link rel="stylesheet" href="src/renderer/styles/loading.css" />
+  </head>
+  <body>
+    <div id="root">
+      <div class="app-loading" style="display: flex; justify-content: center; align-items: center; height: 100vh; font-family: sans-serif; background: #0f172a; color: white; flex-direction: column;">
+        <div style="font-size: 24px; margin-bottom: 10px;">Gunnars Notebook</div>
+        <div style="color: #94a3b8;">Initializing workspace...</div>
+        <div id="debug-info" style="margin-top: 20px; font-size: 12px; color: #475569;">Checking environment...</div>
+      </div>
+    </div>
+    <script>
+      // Dev-only diagnostic to detect loading issues (production builds skip this)
+      if (typeof __DEV__ === 'undefined' || __DEV__) {
+        setTimeout(() => {
+          const root = document.getElementById('root');
+          if (root && root.innerHTML.includes('Initializing workspace...')) {
+            document.getElementById('debug-info').innerHTML = 'Frontend load taking longer than expected...';
+            console.warn('[Diagnostic] App still in loading state after 5s');
+          }
+        }, 5000);
+
+        window.addEventListener('error', (e) => {
+          const debug = document.getElementById('debug-info');
+          if (debug) debug.innerHTML = 'Error: ' + e.message;
+          debug.style.color = '#ef4444';
+        });
+      }
+    </script>
+    <script type="module" src="src/renderer/main.tsx"></script>
+  </body>
+</html>
