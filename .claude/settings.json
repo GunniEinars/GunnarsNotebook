@@ -54,7 +54,12 @@
       "Bash(sed -n 13,55p /c/Users/goe/Build/GunnarsNotebook/src/renderer/components/notebook/JobProgressPanel.tsx)",
       "Bash(sed -n 1,22p /c/Users/goe/Build/GunnarsNotebook/src/renderer/components/notebook/AssetStatusBadge.tsx)",
       "Bash(sed -n 30,45p /c/Users/goe/Build/GunnarsNotebook/src/renderer/lib/docNotesCache.ts)",
-      "Bash(sed -n 1,12p /c/Users/goe/Build/GunnarsNotebook/src/renderer/components/notebook/JobProgressPanel.tsx)"
+      "Bash(sed -n 1,12p /c/Users/goe/Build/GunnarsNotebook/src/renderer/components/notebook/JobProgressPanel.tsx)",
+      "Bash(sed -i 's/| Database | SQLite via Tauri plugins — schema v18 |/| Database | SQLite via Tauri plugins — schema v19 |/' /c/Users/goe/Build/GunnarsNotebook/CLAUDE.md)",
+      "Bash(sed -i 's/## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.12.7/## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.13.0/' /c/Users/goe/Build/GunnarsNotebook/CLAUDE.md)",
+      "Bash(sed -i 's#| Email Intelligence | `notes.metadata.type = '\\\\''email_intel'\\\\''` | `/emails` | notes-based |#| Email Intelligence | SQLite `email_intel` table \\(v19\\) | `/emails` | `emailIntel:create/list/get/update/delete`; migrated from notes on boot |#' /c/Users/goe/Build/GunnarsNotebook/CLAUDE.md)",
+      "Bash(sed -i 's/### Database Schema \\(v18\\)/### Database Schema \\(v19\\)/' /c/Users/goe/Build/GunnarsNotebook/CLAUDE.md)",
+      "Bash(sed -i 's/\\\\*\\\\*PRAGMA user_version = 18\\\\*\\\\*/**PRAGMA user_version = 19**/' /c/Users/goe/Build/GunnarsNotebook/CLAUDE.md)"
     ],
     "additionalDirectories": [
       "\\tmp",

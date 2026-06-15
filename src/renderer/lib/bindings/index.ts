@@ -12,6 +12,7 @@ export type { CostEstimate } from './CostEstimate';
 export type { Deliverable } from './Deliverable';
 export type { DeliverableSummary } from './DeliverableSummary';
 export type { DocNotes } from './DocNotes';
+export type { EmailIntel } from './EmailIntel';
 export type { FinanceRow } from './FinanceRow';
 export type { FinanceRowSummary } from './FinanceRowSummary';
 export type { IngestJobView } from './IngestJobView';

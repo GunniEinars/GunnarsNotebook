@@ -52,7 +52,7 @@
 |-------|-----------|
 | Frontend | React 18 (TypeScript), Tailwind CSS, Framer Motion, Zustand |
 | Desktop shell | Tauri v2 (Rust) — **NEVER Electron** |
-| Database | SQLite via Tauri plugins — schema v18 |
+| Database | SQLite via Tauri plugins — schema v19 |
 | Build | Vite (frontend), Tauri CLI |
 | Charts | Recharts |
 | UI primitives | Shadcn UI + Radix |
@@ -85,7 +85,7 @@
 
 ---
 
-## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.12.7
+## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.13.0
 
 Engineering project management app for **Verkís hf.** (Icelandic engineering consultancy). Optimized for Icelandic-language content and ÍST 35:2018 construction contract workflows.
 
@@ -98,7 +98,7 @@ Engineering project management app for **Verkís hf.** (Icelandic engineering co
 | Transmittal Register | SQLite `transmittals` table (v18) | `/transmittals` | `transmittal:create/list/get/update/delete`; migrated from notes on boot |
 | Risk Register | SQLite `project_risks` | `/risks` | `risk:list/create/update/delete` |
 | Submittal Register | SQLite `project_submittals` | `/submittals` | `submittal:list/create/update/delete`; full CRUD UI + project tab |
-| Email Intelligence | `notes.metadata.type = 'email_intel'` | `/emails` | notes-based |
+| Email Intelligence | SQLite `email_intel` table (v19) | `/emails` | `emailIntel:create/list/get/update/delete`; migrated from notes on boot |
 | Photo Documentation | localStorage meta + `photos/<projectId>/` disk | project "Photos" tab | mode-aware AI analysis; chains to Risk/Task/Cost |
 | Tímayfirlit (Hours) | `project_disciplines` + monthly tables | finance tab | schema v14 |
 | Contact Registry | SQLite `project_contacts` (v17) | `/contacts` | `contact:create/list/get/update/delete/extractFromRegisters`; auto-extracted from RFI/CO/Submittal sent_to fields |
@@ -115,16 +115,17 @@ Engineering project management app for **Verkís hf.** (Icelandic engineering co
 - **Multi-action:** urgency > 9 → 2 actions/cycle; steps 2+ bypass inter-step rate limit (fixed bug where second action always blocked)
 - **Intelligence injections:** 7-day health trend, portfolio overload detection, meeting action items from last 14 days
 
-### Database Schema (v18)
-**PRAGMA user_version = 18**
+### Database Schema (v19)
+**PRAGMA user_version = 19**
 
-Key tables: `projects` (+ `project_nr`), `tasks`, `notes`, `events`, `rfis`, `change_orders`, `project_risks`, `project_submittals`, `project_disciplines`, `discipline_monthly_plan`, `discipline_monthly_actuals`, `agent_action_log` (trimmed to 1000 rows), `agent_approvals`, `agent_questions`, `agent_feedback`, `workflow_rules`, `document_embeddings`, `project_health_history` (v16), `project_contacts` (v17), `transmittals` (v18)
+Key tables: `projects` (+ `project_nr`), `tasks`, `notes`, `events`, `rfis`, `change_orders`, `project_risks`, `project_submittals`, `project_disciplines`, `discipline_monthly_plan`, `discipline_monthly_actuals`, `agent_action_log` (trimmed to 1000 rows), `agent_approvals`, `agent_questions`, `agent_feedback`, `workflow_rules`, `document_embeddings`, `project_health_history` (v16), `project_contacts` (v17), `transmittals` (v18), `email_intel` (v19)
 
 Recent migrations:
 - v15 = `projects.project_nr`
 - v16 = `project_health_history` (daily health snapshots, UNIQUE(project_id, recorded_date))
 - v17 = `project_contacts` (name, company, email, phone, role, notes, projects JSON, source)
 - v18 = `transmittals` proper table + SQL migration from notes on boot
+- v19 = `email_intel` proper table + idempotent SQL backfill from notes on boot (Phase 3). Migration SQL extracted to `EMAIL_INTEL_V19_MIGRATION` const + unit-tested. **NOTE: `cargo test` regenerates raw `lib/bindings/` (with `bigint`) — always run `npm run gen:bindings` after, never `cargo test` alone, to re-apply the `bigint`→`number`/JsonValue post-processing.**
 
 Migration rules:
 - All migrations use `CREATE TABLE IF NOT EXISTS`

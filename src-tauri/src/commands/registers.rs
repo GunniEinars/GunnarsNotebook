@@ -1108,6 +1108,179 @@ pub fn co_delete(id: String) -> Result<(), String> {
 }
 
 // ============================================================================
+// EMAIL INTELLIGENCE COMMANDS (schema v19 — proper table, migrated from notes)
+// ============================================================================
+
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct EmailIntel {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: Option<String>,
+    #[serde(rename = "senderName")]
+    pub sender_name: String,
+    #[serde(rename = "senderEmail")]
+    pub sender_email: String,
+    #[serde(rename = "senderCompany")]
+    pub sender_company: String,
+    pub subject: String,
+    #[serde(rename = "emailDate")]
+    pub email_date: Option<i64>,
+    #[serde(rename = "rawText")]
+    pub raw_text: String,
+    pub summary: String,
+    pub urgency: String,
+    pub status: String,
+    /// Parsed array of suggested actions (stored as JSON TEXT in the DB).
+    #[serde(rename = "suggestedActions")]
+    pub suggested_actions: Vec<serde_json::Value>,
+    /// Parsed array of linked items (stored as JSON TEXT in the DB).
+    #[serde(rename = "linkedItems")]
+    pub linked_items: Vec<serde_json::Value>,
+    #[serde(rename = "createdAt")]
+    pub created_at: i64,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+fn map_email_intel_row(row: &rusqlite::Row) -> rusqlite::Result<EmailIntel> {
+    Ok(EmailIntel {
+        id: row.get("id")?,
+        project_id: row.get::<_, Option<String>>("project_id").unwrap_or(None),
+        sender_name: row.get::<_, String>("sender_name").unwrap_or_default(),
+        sender_email: row.get::<_, String>("sender_email").unwrap_or_default(),
+        sender_company: row.get::<_, String>("sender_company").unwrap_or_default(),
+        subject: row.get::<_, String>("subject").unwrap_or_default(),
+        email_date: row.get::<_, Option<i64>>("email_date").unwrap_or(None),
+        raw_text: row.get::<_, String>("raw_text").unwrap_or_default(),
+        summary: row.get::<_, String>("summary").unwrap_or_default(),
+        urgency: row.get::<_, String>("urgency").unwrap_or_else(|_| "routine".to_string()),
+        status: row.get::<_, String>("status").unwrap_or_else(|_| "new".to_string()),
+        suggested_actions: serde_json::from_str(
+            &row.get::<_, String>("suggested_actions").unwrap_or_else(|_| "[]".to_string())
+        ).unwrap_or_default(),
+        linked_items: serde_json::from_str(
+            &row.get::<_, String>("linked_items").unwrap_or_else(|_| "[]".to_string())
+        ).unwrap_or_default(),
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+#[command]
+pub fn email_intel_create(data: serde_json::Value) -> Result<EmailIntel, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = data.get("id").and_then(|v| v.as_str()).map(|s| s.to_string())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+
+    let project_id = data.get("projectId").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let sender_name = data.get("senderName").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let sender_email = data.get("senderEmail").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let sender_company = data.get("senderCompany").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let subject = data.get("subject").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let email_date = data.get("emailDate").and_then(|v| v.as_i64());
+    let raw_text = data.get("rawText").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let summary = data.get("summary").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let urgency = data.get("urgency").and_then(|v| v.as_str()).unwrap_or("routine").to_string();
+    let status = data.get("status").and_then(|v| v.as_str()).unwrap_or("new").to_string();
+    let suggested_str = serde_json::to_string(
+        &data.get("suggestedActions").cloned().unwrap_or_else(|| serde_json::json!([]))
+    ).unwrap_or_else(|_| "[]".to_string());
+    let linked_str = serde_json::to_string(
+        &data.get("linkedItems").cloned().unwrap_or_else(|| serde_json::json!([]))
+    ).unwrap_or_else(|_| "[]".to_string());
+
+    database::execute(
+        "INSERT INTO email_intel (id, project_id, sender_name, sender_email, sender_company, subject, email_date, raw_text, summary, urgency, status, suggested_actions, linked_items, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        &[
+            &id, &project_id, &sender_name, &sender_email, &sender_company, &subject,
+            &email_date, &raw_text, &summary, &urgency, &status, &suggested_str, &linked_str,
+            &now, &now,
+        ]
+    ).map_err(|e| e.to_string())?;
+
+    email_intel_get(id)?.ok_or("Email intel not found after create".to_string())
+}
+
+#[command]
+pub fn email_intel_list(project_id: Option<String>) -> Result<Vec<EmailIntel>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let sql = match &project_id {
+        Some(_) => "SELECT * FROM email_intel WHERE project_id = ?1 ORDER BY updated_at DESC",
+        None => "SELECT * FROM email_intel ORDER BY updated_at DESC",
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let rows = if let Some(pid) = project_id {
+        stmt.query_map([pid], map_email_intel_row)
+    } else {
+        stmt.query_map([], map_email_intel_row)
+    }.map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn email_intel_get(id: String) -> Result<Option<EmailIntel>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let mut stmt = conn.prepare("SELECT * FROM email_intel WHERE id = ?1").map_err(|e| e.to_string())?;
+    match stmt.query_row([&id], map_email_intel_row) {
+        Ok(e) => Ok(Some(e)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+pub fn email_intel_update(id: String, data: serde_json::Value) -> Result<EmailIntel, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let current = email_intel_get(id.clone())?.ok_or("Email intel not found")?;
+
+    // project_id: explicit key (incl. null) updates; absent keeps current
+    let project_id = if data.get("projectId").is_some() {
+        data.get("projectId").and_then(|v| v.as_str()).map(|s| s.to_string())
+    } else {
+        current.project_id.clone()
+    };
+    let sender_name = data.get("senderName").and_then(|v| v.as_str()).unwrap_or(&current.sender_name).to_string();
+    let sender_email = data.get("senderEmail").and_then(|v| v.as_str()).unwrap_or(&current.sender_email).to_string();
+    let sender_company = data.get("senderCompany").and_then(|v| v.as_str()).unwrap_or(&current.sender_company).to_string();
+    let subject = data.get("subject").and_then(|v| v.as_str()).unwrap_or(&current.subject).to_string();
+    let email_date = data.get("emailDate").and_then(|v| v.as_i64()).or(current.email_date);
+    let raw_text = data.get("rawText").and_then(|v| v.as_str()).unwrap_or(&current.raw_text).to_string();
+    let summary = data.get("summary").and_then(|v| v.as_str()).unwrap_or(&current.summary).to_string();
+    let urgency = data.get("urgency").and_then(|v| v.as_str()).unwrap_or(&current.urgency).to_string();
+    let status = data.get("status").and_then(|v| v.as_str()).unwrap_or(&current.status).to_string();
+    let suggested_str = serde_json::to_string(
+        &data.get("suggestedActions").cloned().unwrap_or_else(|| serde_json::json!(current.suggested_actions))
+    ).unwrap_or_else(|_| "[]".to_string());
+    let linked_str = serde_json::to_string(
+        &data.get("linkedItems").cloned().unwrap_or_else(|| serde_json::json!(current.linked_items))
+    ).unwrap_or_else(|_| "[]".to_string());
+
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let rows = conn.execute(
+        "UPDATE email_intel SET project_id=?1, sender_name=?2, sender_email=?3, sender_company=?4, subject=?5, email_date=?6, raw_text=?7, summary=?8, urgency=?9, status=?10, suggested_actions=?11, linked_items=?12, updated_at=?13 WHERE id=?14",
+        rusqlite::params![
+            project_id, sender_name, sender_email, sender_company, subject, email_date,
+            raw_text, summary, urgency, status, suggested_str, linked_str, now, id
+        ]
+    ).map_err(|e| e.to_string())?;
+    if rows == 0 {
+        return Err("Email intel update failed: no rows affected".to_string());
+    }
+    drop(guard); // release mutex before re-acquiring in email_intel_get
+    email_intel_get(id)?.ok_or("Email intel not found after update".to_string())
+}
+
+#[command]
+pub fn email_intel_delete(id: String) -> Result<(), String> {
+    database::execute("DELETE FROM email_intel WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ============================================================================
 // CEO + LIBRARIAN + FIELD WORKERS ARCHITECTURE
 // Upload-time preprocessing pipeline commands
 // ============================================================================

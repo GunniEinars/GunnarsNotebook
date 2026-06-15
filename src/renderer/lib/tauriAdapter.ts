@@ -148,6 +148,13 @@ const channelMap: Record<string, string> = {
   'transmittal:update': 'transmittal_update',
   'transmittal:delete': 'transmittal_delete',
 
+  // Email Intelligence (schema v19 — proper table, migrated from notes)
+  'emailIntel:create': 'email_intel_create',
+  'emailIntel:list': 'email_intel_list',
+  'emailIntel:get': 'email_intel_get',
+  'emailIntel:update': 'email_intel_update',
+  'emailIntel:delete': 'email_intel_delete',
+
   // Risk Register
   'risk:create': 'risk_create',
   'risk:list': 'risk_list',

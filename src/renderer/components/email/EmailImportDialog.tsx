@@ -24,7 +24,7 @@ import { describeImagesForChat } from '../../lib/visionInput';
 import { detectLanguage } from '../../lib/catchup/languageDetector';
 import type { Project } from '@/shared/types';
 import type { EmailSuggestedAction } from './types';
-import { EMAIL_INTEL_TYPE } from './types';
+import { ipc } from '../../lib/ipc';
 
 interface EmailImportDialogProps {
   open: boolean;
@@ -393,7 +393,6 @@ export function EmailImportDialog({
     setSaving(true);
 
     try {
-      const project = projects.find((p) => p.id === selectedProjectId);
       const actions: EmailSuggestedAction[] = (analysis.suggestedActions || []).map((a, i) => ({
         id: `action-${Date.now()}-${i}`,
         type: a.type,
@@ -412,24 +411,19 @@ export function EmailImportDialog({
         ? new Date(analysis.emailDate).getTime()
         : null;
 
-      await tauriAdapter.invoke('note:create', {
-        title: noteTitle,
-        content: rawText + capturedImageContext,
+      await ipc.emailIntel.create({
         projectId: selectedProjectId === 'none' ? null : selectedProjectId,
-        metadata: {
-          type: EMAIL_INTEL_TYPE,
-          projectName: project?.name || null,
-          senderName: analysis.senderName,
-          senderEmail: analysis.senderEmail,
-          senderCompany: analysis.senderCompany,
-          subject: analysis.subject,
-          emailDate: resolvedDate,
-          summary: analysis.summary,
-          urgency: analysis.urgency,
-          status: 'new',
-          suggestedActions: JSON.stringify(actions),
-          linkedItems: '[]',
-        },
+        senderName: analysis.senderName,
+        senderEmail: analysis.senderEmail,
+        senderCompany: analysis.senderCompany,
+        subject: analysis.subject || noteTitle,
+        emailDate: resolvedDate,
+        rawText: rawText + capturedImageContext,
+        summary: analysis.summary,
+        urgency: analysis.urgency,
+        status: 'new',
+        suggestedActions: actions,
+        linkedItems: [],
       });
 
       toast.success('Email imported', `"${noteTitle}" saved to Email Register`);

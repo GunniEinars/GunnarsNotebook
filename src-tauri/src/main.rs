@@ -436,6 +436,12 @@ fn main() {
             commands::transmittal_get,
             commands::transmittal_update,
             commands::transmittal_delete,
+            // Email Intelligence commands (schema v19 — proper table)
+            commands::email_intel_create,
+            commands::email_intel_list,
+            commands::email_intel_get,
+            commands::email_intel_update,
+            commands::email_intel_delete,
             // Change Order commands
             commands::co_list,
             commands::co_get,

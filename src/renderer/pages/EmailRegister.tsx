@@ -5,7 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Badge } from '../components/ui/badge';
 import { EmailCard } from '../components/email/EmailCard';
 import { EmailImportDialog } from '../components/email/EmailImportDialog';
-import { noteToEmailIntel } from '../components/email/types';
+import { ipc } from '../lib/ipc';
 import type { EmailIntel, EmailUrgency, EmailStatus } from '../components/email/types';
 import type { Project } from '@/shared/types';
 import { tauriAdapter } from '../lib/tauriAdapter';
@@ -137,21 +137,14 @@ export function EmailRegister({ lockedProjectId }: EmailRegisterProps) {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [noteList, projectList] = await Promise.all([
-        tauriAdapter.invoke<any[]>('note:list', lockedProjectId ? { projectId: lockedProjectId } : {}),
+      const [emailList, projectList] = await Promise.all([
+        ipc.emailIntel.list<EmailIntel[]>(lockedProjectId || undefined),
         lockedProjectId ? Promise.resolve([]) : tauriAdapter.invoke<Project[]>('project:list', undefined),
       ]);
 
-      const emailNotes = (noteList || []).filter(
-        (n) => {
-          const meta = typeof n.metadata === 'string'
-            ? (() => { try { return JSON.parse(n.metadata); } catch { return {}; } })()
-            : (n.metadata || {});
-          return meta?.type === 'email_intel';
-        }
-      );
-      const parsed = emailNotes
-        .map(noteToEmailIntel)
+      const projMap = new Map((projectList || []).map((p) => [p.id, p.name]));
+      const parsed = (emailList || [])
+        .map((e) => ({ ...e, projectName: e.projectId ? (projMap.get(e.projectId) ?? null) : null }))
         .sort((a, b) => b.createdAt - a.createdAt);
 
       setEmails(parsed);
@@ -211,7 +204,7 @@ export function EmailRegister({ lockedProjectId }: EmailRegisterProps) {
     if (selectedIds.size === 0) return;
     setBulkDeleting(true);
     try {
-      await Promise.all([...selectedIds].map((id) => tauriAdapter.invoke('note:delete', { id })));
+      await Promise.all([...selectedIds].map((id) => ipc.emailIntel.delete(id)));
       toast.success(`Deleted ${selectedIds.size} email${selectedIds.size !== 1 ? 's' : ''}`);
       setSelectedIds(new Set());
       loadData();

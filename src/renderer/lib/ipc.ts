@@ -30,7 +30,7 @@
 import { tauriAdapter } from './tauriAdapter';
 import type {
   Project, Task, Note, Rfi, ProjectRisk, ChangeOrder,
-  ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase,
+  ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel,
 } from './bindings';
 
 type Dict = Record<string, unknown>;
@@ -70,6 +70,7 @@ export const ipc = {
   submittal: crud<ProjectSubmittal>('submittal'),
   transmittal: crud<Transmittal>('transmittal'),
   contact: crud<ProjectContact>('contact'),
+  emailIntel: crud<EmailIntel>('emailIntel'),
 
   // Time entries: the create/update payload uses `hours` (the Rust side derives
   // durationMinutes), so the input shape differs from the TimeEntry return type —

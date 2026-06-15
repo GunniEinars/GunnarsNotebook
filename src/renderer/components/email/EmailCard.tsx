@@ -21,7 +21,7 @@ import {
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { CreateEventDialog } from '../calendar/CreateEventDialog';
 import type { EmailIntel, EmailSuggestedAction, EmailLinkedItem, EmailStatus } from './types';
-import { updateEmailIntelMeta, EMAIL_INTEL_TYPE } from './types';
+import { updateEmailIntel } from './types';
 import { ChainSuggestionBanner } from '../registers/ChainSuggestionBanner';
 import { getEmailChainSuggestions } from '../../lib/registerChainService';
 
@@ -103,25 +103,10 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
   const statusCfg = STATUS_CONFIG[email.status];
   const UrgencyIcon = urgencyCfg.icon;
 
-  const currentMeta = {
-    type: EMAIL_INTEL_TYPE,
-    projectName: email.projectName,
-    senderName: email.senderName,
-    senderEmail: email.senderEmail,
-    senderCompany: email.senderCompany,
-    subject: email.subject,
-    emailDate: email.emailDate,
-    summary: email.summary,
-    urgency: email.urgency,
-    status: email.status,
-    suggestedActions: JSON.stringify(email.suggestedActions),
-    linkedItems: JSON.stringify(email.linkedItems),
-  };
-
   const setStatus = async (status: EmailStatus) => {
     setUpdatingStatus(true);
     try {
-      await updateEmailIntelMeta(email.id, { status }, currentMeta);
+      await updateEmailIntel(email.id, { status });
       onUpdated();
     } catch {
       toast.error('Update failed', 'Could not update status');
@@ -229,10 +214,9 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
       const allDone = updatedActions.every((a) => a.executed);
       const newStatus: EmailStatus = allDone ? 'resolved' : 'action_pending';
 
-      await updateEmailIntelMeta(
+      await updateEmailIntel(
         email.id,
         { suggestedActions: updatedActions, linkedItems: updatedLinked, status: newStatus },
-        currentMeta
       );
       onUpdated();
     } catch (err: any) {
@@ -254,10 +238,9 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
     const allDone = updatedActions.every((a) => a.executed);
     const newStatus: EmailStatus = allDone ? 'resolved' : 'action_pending';
     try {
-      await updateEmailIntelMeta(
+      await updateEmailIntel(
         email.id,
         { suggestedActions: updatedActions, linkedItems: updatedLinked, status: newStatus },
-        currentMeta
       );
       onUpdated();
     } catch {

@@ -16,6 +16,53 @@ static DB_READ: Lazy<Mutex<Option<Connection>>> = Lazy::new(|| Mutex::new(None))
 // Track the DB path so we can open the read connection lazily
 static DB_PATH: Lazy<Mutex<String>> = Lazy::new(|| Mutex::new(String::new()));
 
+// Schema v19: email_intel proper table + idempotent backfill from notes
+// (metadata.type='email_intel'). Extracted as a const so the migration test below
+// exercises the EXACT same SQL — no drift between the migration and its verification.
+pub(crate) const EMAIL_INTEL_V19_MIGRATION: &str = "CREATE TABLE IF NOT EXISTS email_intel (
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    sender_name TEXT NOT NULL DEFAULT '',
+    sender_email TEXT NOT NULL DEFAULT '',
+    sender_company TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL DEFAULT '',
+    email_date INTEGER,
+    raw_text TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    urgency TEXT NOT NULL DEFAULT 'routine',
+    status TEXT NOT NULL DEFAULT 'new',
+    suggested_actions TEXT NOT NULL DEFAULT '[]',
+    linked_items TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_email_intel_project ON email_intel(project_id);
+CREATE INDEX IF NOT EXISTS idx_email_intel_status ON email_intel(status);
+-- Migrate existing email intelligence from notes (metadata.type='email_intel').
+-- Additive: source notes are NOT deleted. json_extract returns the inner JSON
+-- text for the (stringified) suggestedActions/linkedItems arrays.
+INSERT OR IGNORE INTO email_intel
+    (id, project_id, sender_name, sender_email, sender_company, subject, email_date, raw_text, summary, urgency, status, suggested_actions, linked_items, created_at, updated_at)
+SELECT
+    n.id,
+    n.project_id,
+    COALESCE(json_extract(n.metadata, '$.senderName'), ''),
+    COALESCE(json_extract(n.metadata, '$.senderEmail'), ''),
+    COALESCE(json_extract(n.metadata, '$.senderCompany'), ''),
+    COALESCE(json_extract(n.metadata, '$.subject'), n.title, ''),
+    json_extract(n.metadata, '$.emailDate'),
+    COALESCE(n.content, ''),
+    COALESCE(json_extract(n.metadata, '$.summary'), ''),
+    COALESCE(json_extract(n.metadata, '$.urgency'), 'routine'),
+    COALESCE(json_extract(n.metadata, '$.status'), 'new'),
+    COALESCE(json_extract(n.metadata, '$.suggestedActions'), '[]'),
+    COALESCE(json_extract(n.metadata, '$.linkedItems'), '[]'),
+    n.created_at,
+    n.updated_at
+FROM notes n
+WHERE n.metadata IS NOT NULL
+  AND json_extract(n.metadata, '$.type') = 'email_intel';";
+
 pub fn init_database(db_path: &str) -> Result<()> {
     let conn = Connection::open(db_path)?;
 
@@ -1386,6 +1433,23 @@ fn run_migrations(conn: &Connection) -> Result<()> {
         }
     }
 
+    // ── v19: proper email_intel table — migrated from notes metadata JSON ─────────
+    if schema_version < 19 {
+        let r = conn
+            .execute_batch(&format!("{}
+PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
+        match r {
+            Ok(_) => println!("[Database] Schema v19 migration complete (email_intel table + data migration from notes)"),
+            Err(e) => {
+                let s = e.to_string();
+                if !s.contains("already exists") {
+                    eprintln!("[Database] Schema v19 warning (non-fatal): {}", s);
+                }
+                let _ = conn.execute_batch("PRAGMA user_version = 19;");
+            }
+        }
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).
@@ -1638,4 +1702,70 @@ fn json_to_rusqlite_params(params: &[serde_json::Value]) -> Vec<Box<dyn rusqlite
             _ => Box::new(v.to_string()) as Box<dyn rusqlite::ToSql>,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod email_intel_migration_tests {
+    use super::EMAIL_INTEL_V19_MIGRATION;
+    use rusqlite::Connection;
+
+    /// Proves the v19 backfill copies email-intel notes into the email_intel table
+    /// with the correct field mapping, against the real SQLite engine (json1).
+    #[test]
+    fn v19_backfills_email_intel_from_notes() {
+        let conn = Connection::open_in_memory().unwrap();
+        // FK enforcement off — the table has REFERENCES projects(id), absent from this
+        // isolated test DB (production has projects). We're testing the backfill field
+        // mapping, not foreign keys.
+        conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        // Minimal notes table (the columns the migration reads).
+        conn.execute_batch(
+            "CREATE TABLE notes (id TEXT, project_id TEXT, title TEXT, content TEXT, metadata TEXT, created_at INTEGER, updated_at INTEGER);"
+        ).unwrap();
+        // One email_intel note (suggestedActions/linkedItems stored as JSON strings,
+        // matching how the frontend persisted them pre-v19) + one unrelated note.
+        conn.execute(
+            "INSERT INTO notes VALUES ('e1','p1','Subject line','raw email body', ?1, 100, 200)",
+            [r#"{"type":"email_intel","senderName":"Alice","senderEmail":"a@x.com","senderCompany":"ACME","summary":"sum","urgency":"urgent","status":"noted","suggestedActions":"[{\"id\":\"a1\",\"type\":\"task\"}]","linkedItems":"[]","emailDate":12345}"#],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO notes VALUES ('n1','p1','Plain note','body', '{\"type\":\"plain\"}', 1, 2)",
+            [],
+        ).unwrap();
+
+        // Run the EXACT migration SQL the app runs.
+        conn.execute_batch(EMAIL_INTEL_V19_MIGRATION).unwrap();
+
+        // Only only the email_intel note migrated (the plain note did not).
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM email_intel", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "only the email_intel note should migrate");
+
+        let (sender, company, urgency, status, subject, raw, email_date, suggested): (
+            String, String, String, String, String, String, Option<i64>, String,
+        ) = conn
+            .query_row(
+                "SELECT sender_name, sender_company, urgency, status, subject, raw_text, email_date, suggested_actions FROM email_intel WHERE id='e1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
+            )
+            .unwrap();
+        assert_eq!(sender, "Alice");
+        assert_eq!(company, "ACME");
+        assert_eq!(urgency, "urgent");
+        assert_eq!(status, "noted");
+        assert_eq!(subject, "Subject line");
+        assert_eq!(raw, "raw email body");
+        assert_eq!(email_date, Some(12345));
+        // suggestedActions preserved as a JSON array (parable by the Rust read layer).
+        assert_eq!(suggested, r#"[{"id":"a1","type":"task"}]"#);
+
+        // Idempotent: re-running must not duplicate (INSERT OR IGNORE on id PK).
+        conn.execute_batch(EMAIL_INTEL_V19_MIGRATION).unwrap();
+        let count2: i64 = conn
+            .query_row("SELECT COUNT(*) FROM email_intel", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count2, 1, "re-running the migration must be idempotent");
+    }
 }
