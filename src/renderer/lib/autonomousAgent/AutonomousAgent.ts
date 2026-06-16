@@ -477,9 +477,22 @@ class AutonomousAgent {
         const projectMeta = await tauriAdapter.invoke<{ metadata?: unknown }>('project:get', projectId).catch(() => null);
         const autopilotEnabled = (projectMeta?.metadata as Record<string, unknown> | null)?.autopilot === true;
 
-        // Execute each step in the plan (multi-action plans have > 1 step)
+        // Dedup identical steps within a single plan. The planner occasionally
+        // emits the same action twice (e.g. two update_task steps on the same
+        // task). Without this, a high-urgency 2-action cycle would execute AND
+        // log the same write twice — the "two of everything at the same minute"
+        // the action history showed. Multi-action is for two DIFFERENT actions.
+        const seenStepSigs = new Set<string>();
+        const uniqueSteps = plan.steps.filter((s) => {
+          const sig = `${s.toolName}|${s.relatedTaskId ?? ''}|${JSON.stringify(s.args ?? {})}`;
+          if (seenStepSigs.has(sig)) return false;
+          seenStepSigs.add(sig);
+          return true;
+        });
+
+        // Execute each unique step in the plan (multi-action plans have > 1 step)
         let rateLimitHit = false;
-        for (const planStep of plan.steps) {
+        for (const planStep of uniqueSteps) {
           if (actionsThisCycle >= maxActionsThisCycle) break;
 
           const singleStepPlan = { ...plan, steps: [planStep] };
@@ -505,7 +518,7 @@ class AutonomousAgent {
             // Record when Atlas last acted on this project — used to suppress
             // self-triggered reactive cycles (Atlas change → DATA_CHANGED_EVENT → re-plan).
             this.lastAtlasActionByProject.set(projectId, Date.now());
-            appLog('[AutonomousAgent]', `Action ${actionsThisCycle}/${maxActionsThisCycle} complete (step ${plan.steps.indexOf(planStep) + 1}/${plan.steps.length})`);
+            appLog('[AutonomousAgent]', `Action ${actionsThisCycle}/${maxActionsThisCycle} complete (step ${uniqueSteps.indexOf(planStep) + 1}/${uniqueSteps.length})`);
             // Extract memory from this decision (fire-and-forget, never blocks)
             extractMemory(singleStepPlan, projectId, observation.projectName).catch((err) => {
               console.warn('[AutonomousAgent] Memory extraction failed (non-critical):', err);

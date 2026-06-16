@@ -98,8 +98,12 @@ export function reportResult(
   // Update in-memory cache
   _cache = [logEntry, ..._cache].slice(0, MAX_CACHE_ENTRIES);
 
-  // Persist to SQLite (fire-and-forget)
-  void tauriAdapter.invoke('agent_log_add', logEntry).catch(() => {
+  // Persist to SQLite (fire-and-forget).
+  // Rust `agent_log_add(entry: AgentLogEntryInput)` takes a single `entry` arg —
+  // the payload MUST be wrapped as { entry }, NOT spread flat (a flat payload
+  // fails Tauri deserialization silently, so nothing ever persists → the action
+  // log resets to empty on every relaunch).
+  void tauriAdapter.invoke('agent_log_add', { entry: logEntry }).catch(() => {
     // Fallback: keep localStorage as backup
     try {
       localStorage.setItem(STORAGE_KEYS.actionLog, JSON.stringify(_cache));

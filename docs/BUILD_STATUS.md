@@ -1,7 +1,7 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-06-15
-**Version:** 3.13.2
+**Build Date:** 2026-06-16
+**Version:** 3.13.3
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
 **Status:** ✅ TypeScript 0 errors · `cargo test` 60 passed · Vite build clean
 
@@ -11,7 +11,7 @@
 
 | Artifact       | Path                                                                                                               |
 |----------------|--------------------------------------------------------------------------------------------------------------------|
-| NSIS Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.13.2_x64-setup.exe`              |
+| NSIS Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.13.3_x64-setup.exe`              |
 | Executable     | `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe`                                            |
 
 ---
@@ -70,6 +70,15 @@ ar = "ar"
 ---
 
 ## Changelog
+
+### v3.13.3 — 2026-06-16
+
+**Fix: Atlas action log never persisted (Yesterday always blank) + duplicate same-minute actions**
+
+Verified: `tsc` 0 · Vite build clean. Diagnosed against the live DB (`agent_action_log` had **0 rows** despite the UI showing today's actions).
+
+- **Persistence bug (root cause of "Yesterday: No actions taken")** — `reportingLayer.ts` called `tauriAdapter.invoke('agent_log_add', logEntry)`, spreading the entry's fields flat. The Rust command is `agent_log_add(entry: AgentLogEntryInput)` — it needs a single `entry` arg. Tauri couldn't deserialize the flat payload, the call threw, and the `.catch()` swallowed it → **nothing was ever written to SQLite**. Because `agent_log_list` then succeeded (returning the empty table), the localStorage fallback in `_loadFromSQLite` was never consulted either. Net: the action log reset to empty on every relaunch, so only the current in-memory session ever showed and "Yesterday" was permanently blank. Fix: wrap the payload as `{ entry: logEntry }` (the IPC arg-shape class of bug — see `ipc-arg-shape-fragility`). This was NOT caused by reinstalling; the DB (and emails/memories/meetings) always persisted correctly — only the agent log write was broken.
+- **Duplicate same-minute actions** — `AutonomousAgent` multi-action cycles (urgency > 9 → 2 actions) execute every step in `plan.steps`. When the planner emitted the same action twice (e.g. two `update_task` steps on the same task), both ran and both were logged → "two of everything at the same minute". Fix: dedup `plan.steps` by `toolName|relatedTaskId|args` signature before the execution loop, so an identical action runs/logs at most once per cycle. (Distinct cycles acting on the same task across different minutes is still legitimate.)
 
 ### v3.13.2 — 2026-06-15
 
