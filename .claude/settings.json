@@ -59,7 +59,14 @@
       "Bash(sed -i 's/## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.12.7/## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.13.0/' /c/Users/goe/Build/GunnarsNotebook/CLAUDE.md)",
       "Bash(sed -i 's#| Email Intelligence | `notes.metadata.type = '\\\\''email_intel'\\\\''` | `/emails` | notes-based |#| Email Intelligence | SQLite `email_intel` table \\(v19\\) | `/emails` | `emailIntel:create/list/get/update/delete`; migrated from notes on boot |#' /c/Users/goe/Build/GunnarsNotebook/CLAUDE.md)",
       "Bash(sed -i 's/### Database Schema \\(v18\\)/### Database Schema \\(v19\\)/' /c/Users/goe/Build/GunnarsNotebook/CLAUDE.md)",
-      "Bash(sed -i 's/\\\\*\\\\*PRAGMA user_version = 18\\\\*\\\\*/**PRAGMA user_version = 19**/' /c/Users/goe/Build/GunnarsNotebook/CLAUDE.md)"
+      "Bash(sed -i 's/\\\\*\\\\*PRAGMA user_version = 18\\\\*\\\\*/**PRAGMA user_version = 19**/' /c/Users/goe/Build/GunnarsNotebook/CLAUDE.md)",
+      "Bash(awk 'NR>=1283' /c/Users/goe/Build/GunnarsNotebook/src-tauri/src/commands/registers.rs)",
+      "Bash(git add *)",
+      "Bash(git rev-list *)",
+      "Bash(git checkout *)",
+      "Bash(git merge *)",
+      "Bash(/c/Users/goe/msys64/mingw64/bin/sqlite3.exe 'C:\\\\tmp\\\\dbsnap\\\\gunnars.db' 'SELECT '\\\\''all_notes'\\\\'' k, COUNT\\(*\\) n FROM notes *)",
+      "Bash(/c/Users/goe/msys64/mingw64/bin/sqlite3.exe 'C:\\\\tmp\\\\dbsnap\\\\gunnars.db' 'SELECT '\\\\''document_embeddings'\\\\'', COUNT\\(*\\) FROM document_embeddings UNION ALL SELECT '\\\\''question_embeddings'\\\\'', COUNT\\(*\\) FROM question_embeddings UNION ALL SELECT '\\\\''chunk_embeddings'\\\\'', COUNT\\(*\\) FROM chunk_embeddings;')"
     ],
     "additionalDirectories": [
       "\\tmp",
