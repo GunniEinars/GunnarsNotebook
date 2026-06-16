@@ -1,9 +1,9 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-06-16
-**Version:** 3.13.3
+**Version:** 3.13.4
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo test` 60 passed · Vite build clean
+**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
 
 ---
 
@@ -11,7 +11,7 @@
 
 | Artifact       | Path                                                                                                               |
 |----------------|--------------------------------------------------------------------------------------------------------------------|
-| NSIS Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.13.3_x64-setup.exe`              |
+| NSIS Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.13.4_x64-setup.exe`              |
 | Executable     | `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe`                                            |
 
 ---
@@ -70,6 +70,16 @@ ar = "ar"
 ---
 
 ## Changelog
+
+### v3.13.4 — 2026-06-16
+
+**Fix: Atlas Telegram pushes silently dropped after app restart**
+
+Verified: `cargo check` 0 errors. Diagnosed against the live DB (bot token present, so configured; the failure was the proactive-push target).
+
+- **Root cause** — `telegram_bot.rs` kept the proactive-push target (`LAST_KNOWN_CHAT_ID`) **in memory only**. It's set when the bot *receives* a message and reset to `0` on every app launch. `send_proactive_push` returns `false` (silently) when it's `0`. So after any restart, until the user re-messaged the bot, `send_telegram_message` couldn't deliver. (The bot is configured and auto-starts polling — only the push target was lost.)
+- **Fix** — persist the chat_id to `user_preferences` (`telegramChatId`) whenever it changes in `handle_message`, and restore it into `LAST_KNOWN_CHAT_ID` in `start()` (covers both auto-start on boot and manual start from Settings). Proactive pushes now survive restarts with no need to re-message the bot.
+- **Hardening** — `send_proactive_push` now retries as **plain text** if the HTML-formatted send fails, so a stray `<`/`&` in an Atlas message (HTTP 400 from Telegram's HTML parser) can no longer silently drop a notification.
 
 ### v3.13.3 — 2026-06-16
 

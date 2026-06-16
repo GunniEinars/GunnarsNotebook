@@ -262,6 +262,18 @@ pub async fn start(token: String, data_dir: PathBuf) -> Result<String, String> {
         });
     }
 
+    // Restore the last-known chat_id from prefs so proactive pushes work
+    // immediately after a restart (before the user re-messages the bot).
+    let persisted_chat_id = read_chat_id_from_db();
+    if persisted_chat_id != 0 {
+        if let Ok(mut id) = LAST_KNOWN_CHAT_ID.lock() {
+            if *id == 0 {
+                *id = persisted_chat_id;
+                println!("[TelegramBot] Restored chat_id from prefs for proactive push");
+            }
+        }
+    }
+
     // Spawn polling loop
     let token_clone = token.clone();
     let running_clone = running.clone();
@@ -561,9 +573,20 @@ async fn process_message(
         None => return,
     };
 
-    // Persist chat_id for proactive push notifications
-    if let Ok(mut last_id) = LAST_KNOWN_CHAT_ID.lock() {
-        *last_id = chat_id;
+    // Remember chat_id for proactive push notifications. Persist to the DB so it
+    // survives app restarts — otherwise the in-memory id resets to 0 on every
+    // launch and Atlas can't push until the user re-messages the bot.
+    let chat_changed = {
+        let mut last_id = LAST_KNOWN_CHAT_ID.lock().unwrap();
+        if *last_id != chat_id {
+            *last_id = chat_id;
+            true
+        } else {
+            false
+        }
+    };
+    if chat_changed {
+        persist_chat_id(chat_id);
     }
 
     // Allowlist check first — blocks all message types equally
@@ -1867,12 +1890,31 @@ pub async fn send_proactive_push(token: &str, text: &str) -> bool {
         .build()
         .unwrap_or_default();
     let url = format!("{}{}/sendMessage", TELEGRAM_API_BASE, token);
-    client
+
+    // First attempt: HTML formatting.
+    let html_ok = client
         .post(&url)
         .json(&serde_json::json!({
             "chat_id": chat_id,
             "text": text,
             "parse_mode": "HTML",
+        }))
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false);
+    if html_ok {
+        return true;
+    }
+
+    // Fallback: plain text. A stray '<' or '&' in the message breaks Telegram's
+    // HTML parser (HTTP 400) and would otherwise silently drop the notification.
+    println!("[TelegramBot] Proactive push HTML send failed — retrying as plain text");
+    client
+        .post(&url)
+        .json(&serde_json::json!({
+            "chat_id": chat_id,
+            "text": text,
         }))
         .send()
         .await
@@ -1909,6 +1951,40 @@ fn read_bot_token_from_db() -> Option<String> {
 fn read_allowlist_from_db() -> Option<String> {
     let prefs = read_prefs_json()?;
     prefs["telegramAllowlist"].as_str().map(|s| s.to_string())
+}
+
+/// Read the persisted chat_id (0 if none). Used to restore the proactive-push
+/// target across app restarts.
+fn read_chat_id_from_db() -> i64 {
+    read_prefs_json()
+        .and_then(|p| p["telegramChatId"].as_i64())
+        .unwrap_or(0)
+}
+
+/// Persist the chat_id into the `main` prefs JSON so proactive pushes survive
+/// restarts. Best-effort — never panics, never blocks the polling loop.
+fn persist_chat_id(chat_id: i64) {
+    let guard = crate::database::get_connection();
+    let conn = match guard.as_ref() {
+        Some(c) => c,
+        None => return,
+    };
+    let existing: String = conn
+        .query_row(
+            "SELECT value FROM user_preferences WHERE key = 'main'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or_else(|_| "{}".to_string());
+    let mut prefs: serde_json::Value =
+        serde_json::from_str(&existing).unwrap_or_else(|_| serde_json::json!({}));
+    prefs["telegramChatId"] = serde_json::json!(chat_id);
+    if let Ok(json_str) = serde_json::to_string(&prefs) {
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO user_preferences (key, value) VALUES ('main', ?1)",
+            rusqlite::params![json_str],
+        );
+    }
 }
 
 fn read_prefs_json() -> Option<serde_json::Value> {
