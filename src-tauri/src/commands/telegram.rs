@@ -57,6 +57,15 @@ pub fn telegram_stop() -> Result<(), String> {
     Ok(())
 }
 
+/// Returns the current proactive-push target so the UI can show whether — and to
+/// whom — Atlas alerts can be delivered: { chatId: number, username: string|null }.
+/// chatId 0 means no one has messaged the bot yet (nothing to push to).
+#[command]
+pub fn telegram_get_push_target() -> serde_json::Value {
+    let (chat_id, username) = crate::telegram_bot::get_push_target();
+    serde_json::json!({ "chatId": chat_id, "username": username })
+}
+
 /// Send a proactive push notification via the running Telegram bot.
 /// Requires that the bot has received at least one message (to know the chat_id).
 #[command]

@@ -210,6 +210,7 @@ const channelMap: Record<string, string> = {
   'telegram:start': 'telegram_start',
   'telegram:stop': 'telegram_stop',
   'telegram:sendPush': 'telegram_send_push',
+  'telegram:getPushTarget': 'telegram_get_push_target',
   'telegram:sendApprovalRequest': 'telegram_send_approval_request',
   'telegram:drainApprovalResults': 'telegram_drain_approval_results',
 

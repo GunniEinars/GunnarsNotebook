@@ -1,7 +1,7 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-06-16
-**Version:** 3.13.4
+**Version:** 3.13.5
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
 **Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
 
@@ -11,7 +11,7 @@
 
 | Artifact       | Path                                                                                                               |
 |----------------|--------------------------------------------------------------------------------------------------------------------|
-| NSIS Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.13.4_x64-setup.exe`              |
+| NSIS Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.13.5_x64-setup.exe`              |
 | Executable     | `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe`                                            |
 
 ---
@@ -70,6 +70,15 @@ ar = "ar"
 ---
 
 ## Changelog
+
+### v3.13.5 — 2026-06-16
+
+**Clarity: Telegram "Allowed senders" relabel + live Alert-delivery status in Settings**
+
+Verified: `tsc` 0 · `cargo check` 0. Follow-up to v3.13.4 — makes the inbound-allowlist vs outbound-delivery distinction visible instead of confusing.
+
+- **Backend** — `handle_message` now also persists the sender's `@username` (`telegramChatUsername`) alongside the chat_id. New `telegram_get_push_target` command returns `{ chatId, username }` (registered + `telegram:getPushTarget` channel) so the UI can show whether — and to whom — Atlas alerts can be delivered. `persist_chat_id` → `persist_push_target(chat_id, username)`.
+- **Settings UI** — the "Allowlist" section is relabelled **"Allowed senders"** with text clarifying it's an *incoming* access filter only. A new **Alert delivery** panel shows: a green "Atlas can send alerts to @you" when a chat_id is captured, or an amber "send your bot a message once" prompt when not; a per-entry status list (Receives alerts / Can message the bot / **Bot — can't receive alerts** for usernames ending in "bot", per Telegram's bot-username rule, which covers `@ChatAOGBot`); and a one-line explanation of the message-the-bot-first requirement. Includes a refresh button to re-check after messaging the bot.
 
 ### v3.13.4 — 2026-06-16
 

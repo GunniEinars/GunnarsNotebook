@@ -575,19 +575,17 @@ async fn process_message(
 
     // Remember chat_id for proactive push notifications. Persist to the DB so it
     // survives app restarts — otherwise the in-memory id resets to 0 on every
-    // launch and Atlas can't push until the user re-messages the bot.
-    let chat_changed = {
+    // launch and Atlas can't push until the user re-messages the bot. We also
+    // store the sender's @username so Settings can show WHO alerts reach.
+    {
         let mut last_id = LAST_KNOWN_CHAT_ID.lock().unwrap();
-        if *last_id != chat_id {
-            *last_id = chat_id;
-            true
-        } else {
-            false
-        }
-    };
-    if chat_changed {
-        persist_chat_id(chat_id);
+        *last_id = chat_id;
     }
+    let from_username = message["from"]["username"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    persist_push_target(chat_id, from_username.as_deref());
 
     // Allowlist check first — blocks all message types equally
     if !is_sender_allowed(message) {
@@ -1961,9 +1959,26 @@ fn read_chat_id_from_db() -> i64 {
         .unwrap_or(0)
 }
 
-/// Persist the chat_id into the `main` prefs JSON so proactive pushes survive
-/// restarts. Best-effort — never panics, never blocks the polling loop.
-fn persist_chat_id(chat_id: i64) {
+/// The current proactive-push target: (chat_id, @username). chat_id 0 = none yet.
+/// Read from prefs (kept in sync on every inbound message). Exposed for Settings
+/// so the UI can show whether — and to whom — Atlas alerts can be delivered.
+pub fn get_push_target() -> (i64, Option<String>) {
+    match read_prefs_json() {
+        Some(p) => (
+            p["telegramChatId"].as_i64().unwrap_or(0),
+            p["telegramChatUsername"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string()),
+        ),
+        None => (0, None),
+    }
+}
+
+/// Persist the proactive-push target (chat_id + optional @username) into the
+/// `main` prefs JSON so it survives restarts. Best-effort — never panics, never
+/// blocks the polling loop.
+fn persist_push_target(chat_id: i64, username: Option<&str>) {
     let guard = crate::database::get_connection();
     let conn = match guard.as_ref() {
         Some(c) => c,
@@ -1979,6 +1994,9 @@ fn persist_chat_id(chat_id: i64) {
     let mut prefs: serde_json::Value =
         serde_json::from_str(&existing).unwrap_or_else(|_| serde_json::json!({}));
     prefs["telegramChatId"] = serde_json::json!(chat_id);
+    if let Some(u) = username {
+        prefs["telegramChatUsername"] = serde_json::json!(u);
+    }
     if let Ok(json_str) = serde_json::to_string(&prefs) {
         let _ = conn.execute(
             "INSERT OR REPLACE INTO user_preferences (key, value) VALUES ('main', ?1)",

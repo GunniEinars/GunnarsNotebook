@@ -23,6 +23,7 @@ import {
   Server,
   RefreshCw,
   AlertCircle,
+  CheckCircle2,
   Cpu,
   Zap,
   MessageSquare,
@@ -236,6 +237,11 @@ export function Settings() {
   }>({ running: false, username: null });
   const [telegramTesting, setTelegramTesting] = useState(false);
   const [telegramConnecting, setTelegramConnecting] = useState(false);
+  // Who Atlas alerts can actually reach. chatId 0 = nobody has messaged the bot yet.
+  const [telegramPushTarget, setTelegramPushTarget] = useState<{
+    chatId: number;
+    username: string | null;
+  } | null>(null);
 
   // ── AI performance stats (last 7 days — from ai_performance table, all modes) ─
   const [telemetryStats, setTelemetryStats] = useState<{
@@ -312,11 +318,13 @@ export function Settings() {
     setAiDraft({ ...aiSettingsStore });
     const interval = setInterval(() => refreshInfrastructure(), 30000);
 
-    // Poll Telegram bot status every 30 seconds (status changes rarely; 3s caused Ollama contention)
+    // Poll Telegram bot status + push target every 30s (status changes rarely; 3s caused Ollama contention)
     const telegramInterval = setInterval(async () => {
       try {
         const status = await tauriAdapter.invoke<any>('telegram:getStatus', undefined);
         if (status) setTelegramBotStatus(status);
+        const target = await tauriAdapter.invoke<any>('telegram:getPushTarget', undefined);
+        if (target) setTelegramPushTarget(target);
       } catch {
         /* ignore */
       }
@@ -325,6 +333,12 @@ export function Settings() {
     tauriAdapter
       .invoke<any>('telegram:getStatus', undefined)
       .then((s: any) => s && setTelegramBotStatus(s))
+      .catch(() => {
+        /* ignore */
+      });
+    tauriAdapter
+      .invoke<any>('telegram:getPushTarget', undefined)
+      .then((t: any) => t && setTelegramPushTarget(t))
       .catch(() => {
         /* ignore */
       });
@@ -1992,10 +2006,10 @@ export function Settings() {
               )}
             </div>
 
-            {/* Allowlist */}
+            {/* Allowed senders (inbound access control) */}
             <div className="space-y-2 border-t pt-4">
               <Label htmlFor="telegram-allowlist" className="text-xs font-medium">
-                Allowlist
+                Allowed senders
               </Label>
               <Textarea
                 id="telegram-allowlist"
@@ -2005,8 +2019,10 @@ export function Settings() {
                 onChange={(e) => setTelegramAllowlist(e.target.value)}
               />
               <p className="text-[11px] text-muted-foreground leading-snug">
-                One Telegram @username or numeric chat ID per line. Leave empty to allow all senders
-                — recommended only for private bots.
+                Controls <strong>who may message this bot</strong> — one Telegram @username or
+                numeric chat ID per line. This is an <strong>incoming</strong> access filter only;
+                it does not by itself let Atlas send you alerts (see delivery below). Leave empty to
+                allow all senders — recommended only for private bots.
               </p>
               <div className="flex justify-end">
                 <Button
@@ -2020,6 +2036,105 @@ export function Settings() {
                   {savingAllowlist ? 'Saving…' : 'Save Allowlist'}
                 </Button>
               </div>
+
+              {/* Alert delivery status — where Atlas pushes actually go */}
+              {(() => {
+                const reachable = !!telegramPushTarget && telegramPushTarget.chatId !== 0;
+                const targetUser = telegramPushTarget?.username
+                  ? `@${telegramPushTarget.username}`
+                  : null;
+                const entries = telegramAllowlist
+                  .split('\n')
+                  .map((l) => l.trim())
+                  .filter(Boolean);
+
+                // Classify each allowlist entry for the per-row badge.
+                const classify = (entry: string): { label: string; tone: 'ok' | 'warn' | 'muted' } => {
+                  const isAt = entry.startsWith('@');
+                  const name = entry.replace(/^@/, '').toLowerCase();
+                  // Telegram requires bot usernames to end in "bot" — bots can't receive pushes.
+                  if (isAt && name.endsWith('bot')) {
+                    return { label: "Bot — can't receive alerts", tone: 'muted' };
+                  }
+                  const matches =
+                    reachable &&
+                    ((isAt && !!telegramPushTarget!.username &&
+                      telegramPushTarget!.username.toLowerCase() === name) ||
+                      (!isAt && String(telegramPushTarget!.chatId) === entry));
+                  if (matches) return { label: 'Receives Atlas alerts', tone: 'ok' };
+                  return { label: 'Can message the bot', tone: 'muted' };
+                };
+
+                return (
+                  <div className="mt-3 rounded-lg border border-border/60 bg-muted/30 p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Alert delivery
+                      </p>
+                      <button
+                        type="button"
+                        className="text-muted-foreground/60 hover:text-foreground transition-colors"
+                        title="Re-check delivery status"
+                        onClick={() =>
+                          tauriAdapter
+                            .invoke<any>('telegram:getPushTarget', undefined)
+                            .then((t: any) => t && setTelegramPushTarget(t))
+                            .catch(() => {})
+                        }
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                      </button>
+                    </div>
+
+                    {reachable ? (
+                      <div className="flex items-start gap-2 text-xs text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                        <span>
+                          Atlas can send alerts to {targetUser ? <strong>{targetUser}</strong> : 'your chat'}.
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-400">
+                        <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                        <span>
+                          Atlas can't send alerts yet. Open Telegram and send your bot any message
+                          — you only need to do this once, and it's remembered across restarts.
+                        </span>
+                      </div>
+                    )}
+
+                    {entries.length > 0 && (
+                      <div className="space-y-1 pt-1">
+                        {entries.map((entry) => {
+                          const c = classify(entry);
+                          return (
+                            <div key={entry} className="flex items-center justify-between gap-2">
+                              <code className="text-[11px] bg-muted px-1 rounded truncate">{entry}</code>
+                              <span
+                                className={`text-[10px] shrink-0 flex items-center gap-1 ${
+                                  c.tone === 'ok'
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : c.tone === 'warn'
+                                      ? 'text-amber-600 dark:text-amber-400'
+                                      : 'text-muted-foreground'
+                                }`}
+                              >
+                                {c.tone === 'ok' && <CheckCircle2 className="h-3 w-3" />}
+                                {c.label}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <p className="text-[10px] text-muted-foreground/70 leading-snug pt-0.5">
+                      Telegram only lets a bot message someone who has messaged it first, so alerts go
+                      to whoever last messaged the bot. Other bots (names ending in “bot”) can't receive alerts.
+                    </p>
+                  </div>
+                );
+              })()}
             </div>
           </CardContent>
         </Card>

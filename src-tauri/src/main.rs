@@ -380,6 +380,7 @@ fn main() {
             commands::telegram_start,
             commands::telegram_stop,
             commands::telegram_send_push,
+            commands::telegram_get_push_target,
             commands::telegram_send_approval_request,
             commands::telegram_drain_approval_results,
             // Reminder commands (24-hour window compliant)
