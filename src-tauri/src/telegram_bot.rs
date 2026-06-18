@@ -1302,6 +1302,19 @@ async fn handle_text(client: &reqwest::Client, token: &str, chat_id: i64, text: 
         // No pending question — fall through to normal AI handling
     }
 
+    // Informational/read request ("give me an update on X", "status of Y") → answer with
+    // REAL data from the DB and send it back, instead of letting the capture-oriented
+    // notebook assistant dump a synthesized update into a note you can't see remotely.
+    if is_status_request(text) {
+        send_typing_action(client, token, chat_id).await;
+        let reply = match extract_known_project_name(text) {
+            Some(name) => build_project_status_text(&name),
+            None => build_catchup_text(), // no specific project named → portfolio overview
+        };
+        send_message(client, token, chat_id, &reply).await;
+        return;
+    }
+
     // Send initial typing indicator
     send_typing_action(client, token, chat_id).await;
 
@@ -1451,9 +1464,9 @@ async fn handle_text(client: &reqwest::Client, token: &str, chat_id: i64, text: 
 fn build_catchup_text() -> String {
     use crate::database;
 
-    let now_ts = chrono::Utc::now().timestamp_millis();
-    let now_secs = now_ts / 1000;
-    let three_days_secs = now_secs + 3 * 24 * 3600;
+    // due_date is stored in milliseconds (see commands/entities.rs), so compare in ms.
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let three_days_ms = now_ms + 3 * 24 * 3600 * 1000;
 
     let guard = database::get_connection();
     let conn = match guard.as_ref() {
@@ -1469,7 +1482,7 @@ fn build_catchup_text() -> String {
          AND status NOT IN ('done', 'completed', 'cancelled') \
          ORDER BY due_date ASC LIMIT 10"
     ).and_then(|mut stmt| {
-        stmt.query(rusqlite::params![now_secs]).map(|rows| {
+        stmt.query(rusqlite::params![now_ms]).map(|rows| {
             let mut r = rows;
             while let Ok(Some(row)) = r.next() {
                 let title: String = row.get(0).unwrap_or_default();
@@ -1488,7 +1501,7 @@ fn build_catchup_text() -> String {
          AND status NOT IN ('done', 'completed', 'cancelled') \
          ORDER BY due_date ASC LIMIT 10"
     ).and_then(|mut stmt| {
-        stmt.query(rusqlite::params![now_secs, three_days_secs]).map(|rows| {
+        stmt.query(rusqlite::params![now_ms, three_days_ms]).map(|rows| {
             let mut r = rows;
             while let Ok(Some(row)) = r.next() {
                 let title: String = row.get(0).unwrap_or_default();
@@ -1517,7 +1530,7 @@ fn build_catchup_text() -> String {
     if !overdue.is_empty() {
         parts.push(format!("\n🔴 *Overdue ({})*", overdue.len()));
         for (title, priority, due) in &overdue {
-            let days_overdue = (now_secs - due) / 86400;
+            let days_overdue = (now_ms - due) / 86_400_000;
             let priority_emoji = match priority.as_str() {
                 "urgent" => "🔥",
                 "high" => "🔴",
@@ -1530,7 +1543,7 @@ fn build_catchup_text() -> String {
     if !upcoming.is_empty() {
         parts.push(format!("\n⏰ *Due within 3 days ({})*", upcoming.len()));
         for (title, priority, due) in &upcoming {
-            let days_left = (*due - now_secs) / 86400;
+            let days_left = (*due - now_ms) / 86_400_000;
             let priority_emoji = match priority.as_str() {
                 "urgent" => "🔥",
                 "high" => "🔴",
@@ -1551,22 +1564,268 @@ fn build_catchup_text() -> String {
     parts.join("\n")
 }
 
+
+/// List active project names — used when /status has no argument or no project matched.
+fn build_projects_list_text() -> String {
+    use crate::database;
+    let guard = database::get_connection();
+    let conn = match guard.as_ref() {
+        Some(c) => c,
+        None => return "⚠️ Database not initialized.".to_string(),
+    };
+    let mut names: Vec<String> = Vec::new();
+    let _ = conn
+        .prepare("SELECT name FROM projects WHERE status IS NULL OR status != 'archived' ORDER BY updated_at DESC LIMIT 25")
+        .and_then(|mut stmt| {
+            stmt.query([]).map(|mut rows| {
+                while let Ok(Some(row)) = rows.next() {
+                    names.push(row.get(0).unwrap_or_default());
+                }
+            })
+        });
+    if names.is_empty() {
+        return "No projects yet.".to_string();
+    }
+    let list = names
+        .iter()
+        .map(|n| format!("• {}", n))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("📁 *Your projects* — send `/status <name>`:\n{}", list)
+}
+
+/// Build a real status summary for ONE project (resolved by fuzzy name) from the DB.
+/// Returns formatted text suitable for a Telegram reply — a genuine read, no AI, so it
+/// works out-of-office (the content comes back in the message, not into a hidden note).
+fn build_project_status_text(query_name: &str) -> String {
+    use crate::database;
+    let q = query_name.trim();
+    if q.is_empty() {
+        return build_projects_list_text();
+    }
+    // due_date is stored in milliseconds (see commands/entities.rs), so compare in ms.
+    let now_ms = chrono::Utc::now().timestamp_millis();
+
+    let guard = database::get_connection();
+    let conn = match guard.as_ref() {
+        Some(c) => c,
+        None => return "⚠️ Database not initialized.".to_string(),
+    };
+
+    // Resolve by exact (case-insensitive) name first, then partial match; prefer the
+    // exact hit, then the shortest name (closest match).
+    let like = format!("%{}%", q.to_lowercase());
+    let project: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT id, name, COALESCE(status,'') FROM projects \
+             WHERE LOWER(name) = LOWER(?1) OR LOWER(name) LIKE ?2 \
+             ORDER BY (LOWER(name) = LOWER(?1)) DESC, LENGTH(name) ASC LIMIT 1",
+            rusqlite::params![q, like],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .ok();
+
+    let (pid, pname, pstatus) = match project {
+        Some(p) => p,
+        None => {
+            return format!(
+                "🔍 No project matching \"{}\".\n\n{}",
+                q,
+                build_projects_list_text()
+            )
+        }
+    };
+
+    let open_tasks: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM tasks WHERE project_id = ?1 AND status NOT IN ('done','completed','cancelled')",
+            rusqlite::params![pid],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let overdue_tasks: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM tasks WHERE project_id = ?1 AND due_date IS NOT NULL AND due_date > 0 AND due_date < ?2 AND status NOT IN ('done','completed','cancelled')",
+            rusqlite::params![pid, now_ms],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+
+    let mut top_tasks: Vec<(String, String, i64)> = Vec::new();
+    let _ = conn
+        .prepare(
+            "SELECT title, COALESCE(priority,''), COALESCE(due_date,0) FROM tasks \
+             WHERE project_id = ?1 AND status NOT IN ('done','completed','cancelled') \
+             ORDER BY (due_date IS NULL OR due_date = 0), due_date ASC LIMIT 5",
+        )
+        .and_then(|mut stmt| {
+            stmt.query(rusqlite::params![pid]).map(|mut rows| {
+                while let Ok(Some(row)) = rows.next() {
+                    top_tasks.push((
+                        row.get(0).unwrap_or_default(),
+                        row.get(1).unwrap_or_default(),
+                        row.get(2).unwrap_or_default(),
+                    ));
+                }
+            })
+        });
+
+    let open_rfis: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM rfis WHERE project_id = ?1 AND status NOT IN ('answered','closed')",
+            rusqlite::params![pid],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let open_risks: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM project_risks WHERE project_id = ?1 AND status = 'open'",
+            rusqlite::params![pid],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let crit_risks: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM project_risks WHERE project_id = ?1 AND status = 'open' AND risk_score >= 15",
+            rusqlite::params![pid],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+
+    let mut parts: Vec<String> = Vec::new();
+    parts.push(format!(
+        "📊 *{}*{}",
+        pname,
+        if pstatus.is_empty() {
+            String::new()
+        } else {
+            format!(" — {}", pstatus)
+        }
+    ));
+    parts.push(format!(
+        "\n📋 {} open task(s){}",
+        open_tasks,
+        if overdue_tasks > 0 {
+            format!(", 🔴 {} overdue", overdue_tasks)
+        } else {
+            String::new()
+        }
+    ));
+    if open_rfis > 0 {
+        parts.push(format!("❓ {} open RFI(s)", open_rfis));
+    }
+    if open_risks > 0 {
+        parts.push(format!(
+            "⚠️ {} open risk(s){}",
+            open_risks,
+            if crit_risks > 0 {
+                format!(", {} critical", crit_risks)
+            } else {
+                String::new()
+            }
+        ));
+    }
+    if !top_tasks.is_empty() {
+        parts.push("\n*Top open tasks:*".to_string());
+        for (title, priority, due) in &top_tasks {
+            let emoji = match priority.as_str() {
+                "urgent" => "🔥",
+                "high" => "🔴",
+                _ => "•",
+            };
+            let due_note = if *due > 0 {
+                let days = (*due - now_ms) / 86_400_000;
+                if days < 0 {
+                    format!(" ({}d overdue)", -days)
+                } else if days == 0 {
+                    " (due today)".to_string()
+                } else {
+                    format!(" ({}d)", days)
+                }
+            } else {
+                String::new()
+            };
+            parts.push(format!("{} {}{}", emoji, title, due_note));
+        }
+    }
+    if open_tasks == 0 && open_rfis == 0 && open_risks == 0 {
+        parts.push("\n✅ Nothing open — this project is quiet.".to_string());
+    }
+    parts.join("\n")
+}
+
+/// True when a free-text message is asking for a status/update (a READ), not a capture.
+/// Kept specific to avoid hijacking genuine "update task X" capture requests.
+fn is_status_request(text: &str) -> bool {
+    let t = text.to_lowercase();
+    const NEEDLES: &[&str] = &[
+        "status of", "status on", "status for", "what's the status", "whats the status",
+        "give me an update", "give me a status", "an update on", "update me on", "update on the",
+        "progress on", "how is the", "how's the", "how are things", "where are we",
+        "project update", "summary of", "summarise", "summarize",
+        // Icelandic
+        "hvernig gengur", "staðan", "staða ", "staða á", "yfirlit", "samantekt",
+    ];
+    NEEDLES.iter().any(|n| t.contains(n))
+}
+
+/// Scan the message for any known project NAME (case-insensitive substring) and return
+/// the longest match — lets "give me an update on Skagafjörður" resolve to that project.
+fn extract_known_project_name(text: &str) -> Option<String> {
+    use crate::database;
+    let lower = text.to_lowercase();
+    let guard = database::get_connection();
+    let conn = guard.as_ref()?;
+    let mut best: Option<String> = None;
+    let _ = conn
+        .prepare("SELECT name FROM projects WHERE name IS NOT NULL AND name != ''")
+        .and_then(|mut stmt| {
+            stmt.query([]).map(|mut rows| {
+                while let Ok(Some(row)) = rows.next() {
+                    let name: String = row.get(0).unwrap_or_default();
+                    if name.len() >= 3 && lower.contains(&name.to_lowercase()) {
+                        if best.as_ref().map(|b| name.len() > b.len()).unwrap_or(true) {
+                            best = Some(name);
+                        }
+                    }
+                }
+            })
+        });
+    best
+}
 async fn handle_command(client: &reqwest::Client, token: &str, chat_id: i64, text: &str) {
     println!("[TelegramBot] Handling command: {}", text);
-    
-    match text {
+
+    // Split "/cmd rest of line" → command word + argument (commands like /status take a name).
+    let cmd = text.split_whitespace().next().unwrap_or("").to_lowercase();
+    let arg = text.splitn(2, char::is_whitespace).nth(1).unwrap_or("").trim();
+
+    match cmd.as_str() {
         "/start" | "/help" => {
             let help_text = "🤖 *GunnarsNotebook Bot*\n\n\
                              Available commands:\n\
+                             /status <project> - Live status of a project (tasks, RFIs, risks)\n\
+                             /projects - List your projects\n\
                              /catchup - View overdue tasks and upcoming deadlines\n\
                              /tasks - List your recent open tasks\n\
                              /help - Show this help message\n\n\
                              You can also:\n\
-                             • Send text to chat with AI about your projects\n\
+                             • Ask \"give me an update on <project>\" to get its status back\n\
+                             • Send text to chat with AI / capture tasks, events, notes\n\
                              • Send \"analyze this\" + text to extract tasks/events/notes\n\
                              • Send photos with \"note this\" to create visual notes\n\
                              • Send documents (PDF, DOCX) to ingest into your Notebook";
             send_message(client, token, chat_id, help_text).await;
+        }
+        "/status" => {
+            send_typing_action(client, token, chat_id).await;
+            let status_text = build_project_status_text(arg);
+            send_message(client, token, chat_id, &status_text).await;
+        }
+        "/projects" => {
+            send_typing_action(client, token, chat_id).await;
+            let list = build_projects_list_text();
+            send_message(client, token, chat_id, &list).await;
         }
         "/catchup" | "/tasks" => {
             send_typing_action(client, token, chat_id).await;

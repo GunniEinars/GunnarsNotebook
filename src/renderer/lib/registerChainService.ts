@@ -335,6 +335,75 @@ function parseAmount(raw?: string): number {
   return isNaN(n) ? 0 : Math.round(n);
 }
 
+/**
+ * Evaluate chain suggestions for a procurement package + its bidders.
+ * Turns the tender lifecycle into action:
+ *   - bid validity expired/expiring → Risk (commercial/schedule exposure)
+ *   - recommended winner but not yet contracted → Task (contract + letters of regret)
+ */
+export function getProcurementChainSuggestions(pkg: any, bidders: any[]): ChainSuggestion[] {
+  const suggestions: ChainSuggestion[] = [];
+  const now = Date.now();
+  const DAY = 86_400_000;
+  const active = (bidders || []).filter(
+    (b) => !['No Bid', 'Non-Winning', 'Disqualified'].includes(b.status),
+  );
+
+  // Rule 1: worst bid validity ≤14d (or expired) → log a commercial risk
+  let worst: { b: any; days: number } | null = null;
+  for (const b of active) {
+    if (b.originalBidValidity == null) continue;
+    const days = Math.floor((b.originalBidValidity - now) / DAY);
+    if (days <= 14 && (worst === null || days < worst.days)) worst = { b, days };
+  }
+  if (worst) {
+    const expired = worst.days < 0;
+    const until = new Date(worst.b.originalBidValidity).toLocaleDateString('en-GB');
+    suggestions.push({
+      id: `proc_risk_${pkg.id}`,
+      action: 'create_risk',
+      title: expired ? 'Log Bid Expiry Risk' : 'Log Bid Validity Risk',
+      description: expired
+        ? `${worst.b.companyName}'s bid validity for "${pkg.name}" has expired — the package may need re-tendering.`
+        : `${worst.b.companyName}'s bid for "${pkg.name}" expires in ${worst.days} day${worst.days === 1 ? '' : 's'} — secure an extension or award before then.`,
+      urgency: expired ? 'immediate' : 'suggested',
+      prefill: {
+        title: `Bid validity — ${pkg.name}`,
+        description: expired
+          ? `${worst.b.companyName}'s bid for procurement package "${pkg.name}" (${pkg.packageNo || ''}) expired on ${until}. Re-tender or seek a fresh bid.`
+          : `${worst.b.companyName}'s bid for procurement package "${pkg.name}" (${pkg.packageNo || ''}) is valid only until ${until} (${worst.days}d). Secure a validity extension or complete the award.`,
+        category: 'commercial',
+        likelihood: expired ? 5 : 4,
+        impact: 4,
+        status: 'open',
+        projectId: pkg.projectId,
+      },
+    });
+  }
+
+  // Rule 2: recommended winner present but package not yet contracted → follow-up task
+  const winner = active.find((b) => b.status === 'Winning');
+  if ((winner || pkg.awardDate) && !['Contract', 'Complete'].includes(pkg.status)) {
+    suggestions.push({
+      id: `proc_award_${pkg.id}`,
+      action: 'create_task',
+      title: 'Prepare Contract & Letters of Regret',
+      description: `"${pkg.name}" has a recommended winner — prepare the contract and issue letters of regret to non-winning bidders.`,
+      urgency: 'suggested',
+      prefill: {
+        title: `Award follow-up: ${pkg.name}`,
+        description: `Procurement package "${pkg.name}" (${pkg.packageNo || ''})${winner ? ` — recommended bidder: ${winner.companyName}` : ''}.\n\n- Prepare and execute the contract.\n- Issue letters of regret to non-winning bidders.`,
+        priority: 'high',
+        status: 'todo',
+        projectId: pkg.projectId,
+        tags: ['Procurement', 'Contract'],
+      },
+    });
+  }
+
+  return suggestions;
+}
+
 // ── Chain action executor ─────────────────────────────────────────────────────
 
 /**

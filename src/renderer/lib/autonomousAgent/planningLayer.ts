@@ -111,6 +111,9 @@ Key arg hints per tool:
 - create_change_order: projectId, title; optional: costImpact, scheduleImpactDays (requires approval)
 - create_risk: projectId, title, likelihood (1-5), impact (1-5); optional: category, mitigation, owner (requires approval)
 - create_submittal: projectId, title, submittalType; optional: dueDate, submittedBy (requires approval)
+- create_procurement_package: projectId, name; optional: packageNo, category, respLead, status, bidCloseDate (requires approval)
+- add_bidder: packageId, companyName; optional: status, bidAmount, bidSubmittedDate, originalBidValidity
+- update_bidder: id; then any fields (status, bidSubmittedDate, originalBidValidity, …)
 - send_telegram_message: message (use ONLY for critical escalations)
 - web_search: query | search_knowledge: query; optional: projectId
 - list_tasks/list_notes/list_events/get_project_context/summarize_project/folder_list/folder_read_file: projectId
@@ -139,6 +142,27 @@ No action:
 
 CRITICAL: Return ONLY the JSON. No markdown fences. No explanation outside the JSON.`;
 
+// ── Engine routing ───────────────────────────────────────────────────────────
+
+/**
+ * Whether the autonomous Atlas loop should use cloud, honouring the dedicated
+ * `autonomousAgentEngine` setting — INDEPENDENT of the chat/notebook provider.
+ *   'local'   → never cloud (run free on local qwen3:4b)
+ *   'cloud'   → cloud when configured (planViaCloud still falls back to local on error)
+ *   'inherit' → legacy behaviour: follow the chat provider
+ * Shared by generatePlan() and the loop's ollama-busy guard so both agree on the engine.
+ */
+export function autonomousUsesCloud(): boolean {
+  const { aiProvider, autonomousAgentEngine } = useAiSettingsStore.getState() as {
+    aiProvider: string;
+    autonomousAgentEngine?: 'local' | 'cloud' | 'inherit';
+  };
+  const engine = autonomousAgentEngine ?? 'local';
+  if (engine === 'local') return false;
+  if (engine === 'cloud') return isAnyCloudConfigured();
+  return (aiProvider === 'openrouter' || aiProvider === 'hybrid') && isAnyCloudConfigured();
+}
+
 // ── Public API ─────────────────────────────────────────────────────────────────
 
 /**
@@ -162,8 +186,7 @@ export async function generatePlan(
     return null;
   }
 
-  const { aiProvider } = useAiSettingsStore.getState() as { aiProvider: string };
-  const useCloud = (aiProvider === 'openrouter' || aiProvider === 'hybrid') && isAnyCloudConfigured();
+  const useCloud = autonomousUsesCloud();
 
   // Determine how many actions to request based on urgency
   const score = urgencyScore ?? observation.urgencyScore ?? 0;
@@ -433,6 +456,21 @@ function buildUserPrompt(
       `  Critical/high safety concerns: ${obs.photoSummary?.criticalSafetyCount ?? 0} | ` +
       `Flagged: ${obs.photoSummary?.flaggedCount ?? 0}\n` +
       `  → If safety concerns are unaddressed, consider create_risk (category: safety) or send_telegram_message to alert the PM.`
+    );
+  }
+
+  // ── Procurement (tendering): bid validity is contract-critical ─────────────
+  const proc = obs.procurementSummary;
+  if (proc && proc.packageCount > 0 && (proc.bidsExpired > 0 || proc.bidsExpiringSoon > 0 || proc.packagesAtRisk > 0 || proc.overdueQueries > 0)) {
+    const signalLines = (proc.topSignals || []).map((s) => `  • ${s}`).join('\n');
+    sections.push(
+      `\nPROCUREMENT (ÚTBOÐ):\n` +
+      `  Packages: ${proc.packageCount} | At risk: ${proc.packagesAtRisk} | ` +
+      `Bids expired: ${proc.bidsExpired} | Expiring ≤14d: ${proc.bidsExpiringSoon} | Overdue queries: ${proc.overdueQueries}\n` +
+      (signalLines ? `${signalLines}\n` : '') +
+      `  → An EXPIRED bid validity is irrecoverable (the package may need re-tendering): send_telegram_message to alert the PM immediately.\n` +
+      `  → For a bid EXPIRING ≤14d: send_telegram_message or update_bidder once an extension is confirmed. ` +
+      `For an overdue bidder query, alert the PM. Do NOT create a note for these — act on the register.`
     );
   }
 

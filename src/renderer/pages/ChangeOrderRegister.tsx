@@ -56,6 +56,13 @@ const STATUS_CONFIG: Record<CoStatus, { label: string; color: string; icon: Reac
   withdrawn:    { label: 'Withdrawn',    color: 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400',     icon: RotateCcw },
 };
 
+// Safe accessor — a change order whose status isn't in STATUS_CONFIG (legacy/dirty data)
+// must not crash the page; fall back to a neutral chip showing the raw status string.
+function statusCfg(status: string): { label: string; color: string; icon: React.ComponentType<any> } {
+  return STATUS_CONFIG[status as CoStatus]
+    ?? { label: status || 'Unknown', color: 'bg-muted text-muted-foreground border-border', icon: STATUS_CONFIG.draft.icon };
+}
+
 const TYPE_LABELS: Record<CoType, string> = {
   addition:     'Addition',
   omission:     'Omission',
@@ -95,7 +102,7 @@ function exportCOsToCSV(cos: ChangeOrder[]): boolean {
     'Date Raised', 'Date Required', 'Date Approved', 'Cost Impact', 'Schedule Impact (days)',
     'Contract Ref', 'Linked RFI', 'Project'];
   const rows = cos.map(c => [
-    c.coNumber, c.title, TYPE_LABELS[c.coType], STATUS_CONFIG[c.status].label,
+    c.coNumber, c.title, TYPE_LABELS[c.coType], statusCfg(c.status).label,
     c.raisedBy, c.submittedTo,
     c.dateRaised ? new Date(c.dateRaised).toLocaleDateString('en-GB') : '',
     c.dateRequired ? new Date(c.dateRequired).toLocaleDateString('en-GB') : '',
@@ -144,7 +151,7 @@ function printCORegister(cos: ChangeOrder[], projectName = 'All Projects'): bool
       <td style="font-weight:700;font-family:monospace;color:#0f172a;white-space:nowrap">${c.coNumber || '—'}</td>
       <td style="font-weight:600;color:#0f172a">${c.title}</td>
       <td><span style="padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${typeColor[c.coType]}18;color:${typeColor[c.coType]};border:1px solid ${typeColor[c.coType]}40">${TYPE_LABELS[c.coType]}</span></td>
-      <td><span style="padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[c.status]};color:${statusColor[c.status]};border:1px solid ${statusColor[c.status]}40">${STATUS_CONFIG[c.status].label}</span></td>
+      <td><span style="padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[c.status]};color:${statusColor[c.status]};border:1px solid ${statusColor[c.status]}40">${statusCfg(c.status).label}</span></td>
       <td style="color:#475569;font-size:8.5pt">${c.raisedBy || '—'}</td>
       <td style="color:#475569;font-size:8.5pt">${c.submittedTo || '—'}</td>
       <td style="color:#64748b;white-space:nowrap;font-size:8.5pt">${fmtDate(c.dateRaised)}</td>
@@ -163,7 +170,7 @@ function printCORegister(cos: ChangeOrder[], projectName = 'All Projects'): bool
           <span class="detail-subject">${c.title}</span>
           <span style="margin-left:auto;display:flex;gap:6px;align-items:center">
             <span style="padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${typeColor[c.coType]}18;color:${typeColor[c.coType]};border:1px solid ${typeColor[c.coType]}40">${TYPE_LABELS[c.coType]}</span>
-            <span style="padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[c.status]};color:${statusColor[c.status]};border:1px solid ${statusColor[c.status]}40">${STATUS_CONFIG[c.status].label}</span>
+            <span style="padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[c.status]};color:${statusColor[c.status]};border:1px solid ${statusColor[c.status]}40">${statusCfg(c.status).label}</span>
           </span>
         </div>
         <div class="detail-meta">
@@ -492,7 +499,7 @@ function Field({ label, value, block }: { label: string; value?: string | number
 
 function CoDetailDialog({ co, onClose, onEdit }: { co: ChangeOrder | null; onClose: () => void; onEdit: (c: ChangeOrder) => void }) {
   if (!co) return null;
-  const sc = STATUS_CONFIG[co.status];
+  const sc = statusCfg(co.status);
   const StatusIcon = sc.icon;
   return (
     <Dialog open={!!co} onOpenChange={(v) => !v && onClose()}>
@@ -814,7 +821,7 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
             <tbody>
               <AnimatePresence initial={false}>
                 {filtered.map(c => {
-                  const sc = STATUS_CONFIG[c.status];
+                  const sc = statusCfg(c.status);
                   const StatusIcon = sc.icon;
                   const costColor = c.costImpact > 0 ? 'text-red-600 dark:text-red-400' : c.costImpact < 0 ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground';
                   return (

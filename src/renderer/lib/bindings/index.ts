@@ -26,6 +26,8 @@ export type { MeetingMinutes } from './MeetingMinutes';
 export type { ModelHealth } from './ModelHealth';
 export type { Note } from './Note';
 export type { PerformanceMetric } from './PerformanceMetric';
+export type { ProcurementBidder } from './ProcurementBidder';
+export type { ProcurementPackage } from './ProcurementPackage';
 export type { Project } from './Project';
 export type { ProjectContact } from './ProjectContact';
 export type { ProjectRisk } from './ProjectRisk';

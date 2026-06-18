@@ -313,8 +313,6 @@ fn main() {
             commands::project_brief_load,
             // AI streaming command (HP-2)
             commands::ai_stream_chat,
-            // Ollama Cloud streaming — talks directly to Ollama (not llama-server)
-            commands::ollama_cloud_stream_chat,
             // Backup/Export commands
             commands::export_backup,
             commands::import_backup,
@@ -417,6 +415,17 @@ fn main() {
             commands::submittal_list,
             commands::submittal_update,
             commands::submittal_delete,
+            // Procurement (tendering) register commands (schema v22)
+            commands::procurement_package_create,
+            commands::procurement_package_list,
+            commands::procurement_package_get,
+            commands::procurement_package_update,
+            commands::procurement_package_delete,
+            commands::procurement_bidder_create,
+            commands::procurement_bidder_list,
+            commands::procurement_bidder_get,
+            commands::procurement_bidder_update,
+            commands::procurement_bidder_delete,
             // Contact Registry commands (schema v17)
             commands::contact_create,
             commands::contact_list,

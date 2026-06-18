@@ -52,7 +52,7 @@
 |-------|-----------|
 | Frontend | React 18 (TypeScript), Tailwind CSS, Framer Motion, Zustand |
 | Desktop shell | Tauri v2 (Rust) — **NEVER Electron** |
-| Database | SQLite via Tauri plugins — schema v21 |
+| Database | SQLite via Tauri plugins — schema v22 |
 | Build | Vite (frontend), Tauri CLI |
 | Charts | Recharts |
 | UI primitives | Shadcn UI + Radix |
@@ -60,7 +60,7 @@
 ### AI Configuration (CURRENT — cloud-primary)
 | Role | Model | Backend | Notes |
 |------|-------|---------|-------|
-| Primary text (cloud) | `google/gemini-2.5-flash-lite` | OpenRouter | Default mode |
+| Primary text (cloud) | `google/gemini-3.1-flash-lite` (OpenRouter) / `gemini-3.1-flash-lite` (Gemini direct) | OpenRouter / Google direct | Default mode. **2.5 line was retired by OpenRouter (now 3.x) — `cloudProviderFactory` + `api_server` auto-migrate saved `2.5-flash-lite→3.1-flash-lite`, `2.5-flash→3.5-flash`.** |
 | Primary text (local) | `qwen3:4b-instruct-2507-q4_K_M` | **llama.cpp / llama-server port 8080** | keep_alive=-1; `AI_BACKEND="llamacpp"` |
 | Vision | `qwen3-vl:4b-instruct` | Ollama port 11434 | keep_alive=600s |
 | OCR | `maternion/LightOnOCR-2:1b` | Ollama port 11434 | keep_alive=120s |
@@ -70,6 +70,10 @@
 
 **Routing:** `aiProvider === 'openrouter'` → cloud; `'ollama'` → local; `'hybrid'` → task-dependent.
 `think: false` must be injected for any model starting with `qwen3` or `gemma4`.
+
+**Cloud providers (v3.15.1):** OpenRouter, Gemini Direct, or a custom OpenAI-compatible endpoint. **Ollama Cloud was removed** — it routed `:cloud` models through llama-server (→ 120s timeouts) and required the user to install/discover/maintain models manually. `cloudProvider` union = `'openrouter' | 'gemini' | 'openai-compatible'`; store migration v20 maps any saved `'ollama'` → `'openrouter'`. NOTE: `aiProvider === 'ollama'` (the fully-local stack) is UNRELATED and stays.
+
+**Atlas loop engine (v3.15.1):** `autonomousAgentEngine` (`'local' | 'cloud' | 'inherit'`, default **`'local'`**) selects the engine for the autonomous observe→plan loop INDEPENDENT of chat. Default runs the frequent background loop on local qwen3:4b (zero cloud-quota burn) while interactive chat/notebook keeps using the configured cloud provider. Resolved via `autonomousUsesCloud()` in `planningLayer.ts` (used by both `generatePlan` and the loop's ollama-busy guard). `'cloud'` auto-falls back to local on failure.
 
 ### Critical Build Rules (Windows GNU)
 - **Toolchain:** Always use MSYS2 MingW64 — `x86_64-pc-windows-gnu` target.
@@ -85,7 +89,7 @@
 
 ---
 
-## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.13.2
+## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.15.1
 
 Engineering project management app for **Verkís hf.** (Icelandic engineering consultancy). Optimized for Icelandic-language content and ÍST 35:2018 construction contract workflows.
 
@@ -98,6 +102,7 @@ Engineering project management app for **Verkís hf.** (Icelandic engineering co
 | Transmittal Register | SQLite `transmittals` table (v18) | `/transmittals` | `transmittal:create/list/get/update/delete`; migrated from notes on boot |
 | Risk Register | SQLite `project_risks` | `/risks` | `risk:list/create/update/delete` |
 | Submittal Register | SQLite `project_submittals` | `/submittals` | `submittal:list/create/update/delete`; full CRUD UI + project tab |
+| Procurement (Útboð) | SQLite `procurement_packages` + `procurement_bidders` (v22) | `/procurement` | `procurementPackage:*` + `procurementBidder:*`; two-level tender register (package→bidders), LIVE traffic-light risk computed in `lib/procurement/`, Atlas-driven bid-validity alerts; project tab |
 | Email Intelligence | SQLite `email_intel` table (v19) | `/emails` | `emailIntel:create/list/get/update/delete`; migrated from notes on boot |
 | Meeting Minutes (Fundargerð) | SQLite `meeting_minutes` table (v21) | calendar / project intel | `meetingMinutes:create/list/get/update/delete`; full FS-013-05 data in `data` JSON, migrated from notes on boot |
 | Photo Documentation | localStorage meta + `photos/<projectId>/` disk | project "Photos" tab | mode-aware AI analysis; chains to Risk/Task/Cost |
@@ -116,10 +121,10 @@ Engineering project management app for **Verkís hf.** (Icelandic engineering co
 - **Multi-action:** urgency > 9 → 2 actions/cycle; steps 2+ bypass inter-step rate limit (fixed bug where second action always blocked)
 - **Intelligence injections:** 7-day health trend, portfolio overload detection, meeting action items from last 14 days
 
-### Database Schema (v21)
-**PRAGMA user_version = 21**
+### Database Schema (v22)
+**PRAGMA user_version = 22**
 
-Key tables: `projects` (+ `project_nr`), `tasks`, `notes`, `events`, `rfis`, `change_orders`, `project_risks`, `project_submittals`, `project_disciplines`, `discipline_monthly_plan`, `discipline_monthly_actuals`, `agent_action_log` (trimmed to 1000 rows), `agent_approvals`, `agent_questions`, `agent_feedback`, `workflow_rules`, `document_embeddings`, `project_health_history` (v16), `project_contacts` (v17), `transmittals` (v18), `email_intel` (v19), `atlas_memory` (v20), `meeting_minutes` (v21)
+Key tables: `projects` (+ `project_nr`), `tasks`, `notes`, `events`, `rfis`, `change_orders`, `project_risks`, `project_submittals`, `project_disciplines`, `discipline_monthly_plan`, `discipline_monthly_actuals`, `agent_action_log` (trimmed to 1000 rows), `agent_approvals`, `agent_questions`, `agent_feedback`, `workflow_rules`, `document_embeddings`, `project_health_history` (v16), `project_contacts` (v17), `transmittals` (v18), `email_intel` (v19), `atlas_memory` (v20), `meeting_minutes` (v21), `procurement_packages` + `procurement_bidders` (v22)
 
 Recent migrations:
 - v15 = `projects.project_nr`
@@ -129,6 +134,7 @@ Recent migrations:
 - v19 = `email_intel` proper table + idempotent SQL backfill from notes on boot (Phase 3). Migration SQL extracted to `EMAIL_INTEL_V19_MIGRATION` const + unit-tested.
 - v20 = `atlas_memory` proper table + idempotent SQL backfill from notes (`metadata.type='atlas_memory'`) on boot (Phase 3). Flattened columns (source/category/confidence/last_accessed/access_count/tags JSON) mapped back into a nested `metadata` object by the command layer; frontend `atlasMemory.ts` derives its types from the ts-rs `AtlasMemory`/`AtlasMemoryMeta` wire types. Migration SQL extracted to `ATLAS_MEMORY_V20_MIGRATION` const + unit-tested.
 - v21 = `meeting_minutes` proper table + idempotent SQL backfill from notes (`metadata.subtype='meeting_minutes'` — discriminator is `subtype`, NOT `type`) on boot (Phase 3, last notes→table migration). The full Verkís FS-013-05 `MeetingMinutesData` object (nested attendees[]/items[]) is preserved verbatim in the `data` JSON column; scalar fields (meeting_title/meeting_no/meeting_date/language) are flattened out for queryability. `meetingMinutes:*` IPC + `ipc.meetingMinutes` facade; `meetingMinutesTypes.ts` `recordToMeeting()` coerces a record's `data` back into `MeetingMinutesData`. Consumers migrated: Calendar, CalendarIntelPanel, MeetingIntelligence, MeetingMinutesDialog, observationLayer (also fixed a latent bug there — it read `meta.type`/`meta.actionItems` which never matched; now reads the table + `data.items`). Migration SQL extracted to `MEETING_MINUTES_V21_MIGRATION` const + unit-tested. **NOTE: `cargo test` regenerates raw `lib/bindings/` (with `bigint`) — always run `npm run gen:bindings` after, never `cargo test` alone, to re-apply the `bigint`→`number`/JsonValue post-processing.**
+- v22 = **Procurement (tendering / Útboð) register** — two brand-new proper tables (NOT notes-based, no backfill): `procurement_packages` (the tender work package, FK→projects, ON DELETE CASCADE) + `procurement_bidders` (companies invited, FK→packages). Scalar columns hold everything queryable / traffic-light-relevant (bid dates, `original_bid_validity`, status, value); the `data` JSON column holds nested detail (per-bidder milestones, queries[], clarifications[], package addenda[]) — same split as meeting_minutes. Reshaped from the standalone **ProcureTrack** .NET/SQL-Server multi-user app into a single-user GN register; the .NET API + workspace-JSON sync layer were discarded, only the domain model + tested traffic-light logic were kept. Traffic-light risk is **computed in TS at read time** (`lib/procurement/trafficLight.ts`), never stored. IPC: `procurementPackage:*` + `procurementBidder:*` (bidder list filters by `packageId` OR `projectId`); `ipc.procurement.{package,bidder}` facade. **Atlas-driven**: observationLayer adds `procurementSummary` (expired bid ×5 / expiring ≤14d ×3 / overdue query ×2 urgency), planningLayer injects a PROCUREMENT section, tools `create_procurement_package` (approval-gated) / `add_bidder` / `update_bidder` / `list_procurement`. Dashboard `RegisterSummaryRow` pill. `DataChangedDetail` type `'procurement'`. Migration SQL = `PROCUREMENT_V22_MIGRATION` const + unit-tested. The original 3-version ProcureTrack source lives at `C:\Users\goe\Build\ProcureTrack\`.
 
 Migration rules:
 - All migrations use `CREATE TABLE IF NOT EXISTS`
@@ -306,7 +312,8 @@ Every button or user-triggered action must satisfy all three:
 | `src-tauri/src/commands/` | All IPC command handlers — **split (v3.12.6) into 8 domain modules**: `entities` (project/task/note/event), `registers` (rfi/risk/co/submittal/transmittal/contact), `finance`, `knowledge` (KB/embedding/RAG/scaffold), `ai`, `system` (file/fs/backup/export), `settings`, `telegram`. `mod.rs` holds shared types + flat `pub use` re-exports. Add new commands to the matching domain module. |
 | `src-tauri/src/database.rs` | Schema migrations v1–v18 |
 | `src-tauri/src/main.rs` | `generate_handler![]` — must register every new command |
-| `src-tauri/src/telegram_bot.rs` | Bot polling, two-way approval callbacks, TELEGRAM_APPROVAL_RESULTS queue |
+| `src-tauri/src/telegram_bot.rs` | Bot polling, two-way approval callbacks, TELEGRAM_APPROVAL_RESULTS queue. **Read path (v3.15):** `/status <project>` + `/projects` + natural-language status detection (`is_status_request`/`extract_known_project_name`) → `build_project_status_text` (DB read → text, no AI) so out-of-office queries return content, not a hidden note. The notebook-assistant path (`api_server.rs /v1/notebook/chat`) is capture-only (create tools); its confirmations now echo created item titles. |
+| `src/renderer/components/ai/AiStatusDots.tsx` | Header AI status dots. Cloud dot uses `runCloudModelTest()` (real minimal generation vs configured model, 5-min cached) — NOT the key-only `ping()` — so it matches the Settings Connection Status panel (a dead model id now shows RED in both). |
 | `docs/APP_STATUS.md` | Feature matrix, current version, schema history |
 | `docs/BUILD_STATUS.md` | Build changelog, artifacts, build commands |
 | `docs/BUILD_STATUS.md` | Build changelog, artifacts, build commands |

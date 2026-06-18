@@ -141,6 +141,58 @@ FROM notes n
 WHERE n.metadata IS NOT NULL
   AND json_extract(n.metadata, '$.subtype') = 'meeting_minutes';";
 
+// Schema v22: procurement (tendering) register — proper tables, NOT notes-based.
+// Two tables model the tender lifecycle:
+//   procurement_packages — the tender work package (links to an existing GN project).
+//   procurement_bidders  — companies invited to bid on a package.
+// Scalar columns hold everything queryable / traffic-light-relevant (bid dates, validity,
+// status, value); the `data` JSON TEXT column holds the deep nested detail (per-bidder
+// milestone sub-dates, queries[], clarifications[], package addenda[] + config) — the same
+// pragmatic split used by meeting_minutes (v21). Traffic-light status is COMPUTED in TS at
+// read time, never stored. Additive: no migration from notes (this is a brand-new domain).
+pub(crate) const PROCUREMENT_V22_MIGRATION: &str = "CREATE TABLE IF NOT EXISTS procurement_packages (
+  id TEXT PRIMARY KEY,
+  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  package_no TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'general',
+  resp_lead TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'Planning',
+  estimated_value REAL,
+  currency TEXT NOT NULL DEFAULT 'ISK',
+  description TEXT NOT NULL DEFAULT '',
+  bid_invitation_date INTEGER,
+  bid_close_date INTEGER,
+  extension_date INTEGER,
+  standstill_date INTEGER,
+  award_date INTEGER,
+  data TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_proc_pkg_project ON procurement_packages(project_id);
+CREATE TABLE IF NOT EXISTS procurement_bidders (
+  id TEXT PRIMARY KEY,
+  package_id TEXT REFERENCES procurement_packages(id) ON DELETE CASCADE,
+  project_id TEXT,
+  company_name TEXT NOT NULL DEFAULT '',
+  contact_id TEXT,
+  contact_person TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'Invited',
+  bid_amount REAL,
+  currency TEXT NOT NULL DEFAULT 'ISK',
+  bid_submitted_date INTEGER,
+  original_bid_validity INTEGER,
+  notes TEXT NOT NULL DEFAULT '',
+  data TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_proc_bidder_package ON procurement_bidders(package_id);
+CREATE INDEX IF NOT EXISTS idx_proc_bidder_project ON procurement_bidders(project_id);";
+
 pub fn init_database(db_path: &str) -> Result<()> {
     let conn = Connection::open(db_path)?;
 
@@ -1559,6 +1611,22 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
             }
         }
     }
+    // // v22: procurement (tendering) register — two proper tables, brand-new domain
+    if schema_version < 22 {
+        let r = conn
+            .execute_batch(&format!("{}\nPRAGMA user_version = 22;", PROCUREMENT_V22_MIGRATION));
+        match r {
+            Ok(_) => println!("[Database] Schema v22 migration complete (procurement_packages + procurement_bidders)"),
+            Err(e) => {
+                let s = e.to_string();
+                if !s.contains("already exists") {
+                    eprintln!("[Database] Schema v22 warning (non-fatal): {}", s);
+                }
+                let _ = conn.execute_batch("PRAGMA user_version = 22;");
+            }
+        }
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).
@@ -1992,5 +2060,53 @@ mod meeting_minutes_migration_tests {
             .query_row("SELECT COUNT(*) FROM meeting_minutes", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count2, 1, "re-running the migration must be idempotent");
+    }
+}
+
+#[cfg(test)]
+mod procurement_migration_tests {
+    use super::PROCUREMENT_V22_MIGRATION;
+    use rusqlite::Connection;
+
+    /// Proves the v22 migration creates both procurement tables with the expected
+    /// columns and is idempotent. No backfill (brand-new domain) — schema-only test.
+    #[test]
+    fn v22_creates_procurement_tables() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        conn.execute_batch(PROCUREMENT_V22_MIGRATION).unwrap();
+
+        // Insert a package + bidder round-trips the key columns (incl. JSON data blob).
+        conn.execute(
+            "INSERT INTO procurement_packages (id, project_id, package_no, name, category, resp_lead, status, estimated_value, currency, description, bid_close_date, data, created_at, updated_at)
+             VALUES ('pk1','p1','02-02','Borehole Pumps','WATER','Sindri','Bidding', 1000000.0, 'ISK', '', 1750000000000, ?1, 100, 100)",
+            [r#"{"addenda":[{"number":1,"title":"Addendum 01"}],"config":{"queryCount":4}}"#],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO procurement_bidders (id, package_id, project_id, company_name, status, bid_amount, original_bid_validity, data, created_at, updated_at)
+             VALUES ('b1','pk1','p1','BEST Transformers','Submitted', 980000.0, 1760000000000, ?1, 100, 100)",
+            [r#"{"queries":[{"index":1,"receivedDate":1750000000000}]}"#],
+        ).unwrap();
+
+        let pkg_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM procurement_packages", [], |r| r.get(0))
+            .unwrap();
+        let bidder_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM procurement_bidders WHERE package_id='pk1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pkg_count, 1);
+        assert_eq!(bidder_count, 1);
+
+        let validity: i64 = conn
+            .query_row("SELECT original_bid_validity FROM procurement_bidders WHERE id='b1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(validity, 1760000000000);
+
+        // Idempotent re-run (CREATE TABLE IF NOT EXISTS).
+        conn.execute_batch(PROCUREMENT_V22_MIGRATION).unwrap();
+        let pkg_count2: i64 = conn
+            .query_row("SELECT COUNT(*) FROM procurement_packages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pkg_count2, 1, "re-running the migration must be idempotent");
     }
 }

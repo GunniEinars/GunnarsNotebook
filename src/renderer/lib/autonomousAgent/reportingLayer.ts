@@ -18,8 +18,34 @@ import { appLog } from '../../store/useLogStore';
 
 const MAX_CACHE_ENTRIES = 200;
 
+// Two reports of the *same* action (same project + tool + target + arg summary)
+// within this window are treated as one. The autonomous loop can occasionally
+// report a write twice — a reactive cycle racing the scheduled tick, or a 2-action
+// plan whose steps differ only trivially — which showed as "two of everything at the
+// same minute". The within-plan dedup (AutonomousAgent.uniqueSteps) only covers a
+// single plan; this is the path-agnostic backstop at the single recording chokepoint.
+const DEDUP_WINDOW_MS = 120_000;
+
 // In-memory log — populated from SQLite on first load, updated on every write
 let _cache: AgentActionLogEntry[] = [];
+
+/** Collapse duplicate actions (same project/tool/target/args within DEDUP_WINDOW_MS). */
+function dedupeActions(entries: AgentActionLogEntry[]): AgentActionLogEntry[] {
+  const kept: AgentActionLogEntry[] = [];
+  for (const e of entries) {
+    const dup = kept.some(
+      (k) =>
+        k.projectId === e.projectId &&
+        k.toolName === e.toolName &&
+        (k.relatedTaskId ?? '') === (e.relatedTaskId ?? '') &&
+        k.argsSummary === e.argsSummary &&
+        k.result === e.result &&
+        Math.abs(k.timestamp - e.timestamp) < DEDUP_WINDOW_MS,
+    );
+    if (!dup) kept.push(e);
+  }
+  return kept;
+}
 
 // Bootstrap cache from SQLite (fire-and-forget on module init)
 void _loadFromSQLite();
@@ -31,13 +57,15 @@ async function _loadFromSQLite(): Promise<void> {
       { limit: MAX_CACHE_ENTRIES }
     );
     if (Array.isArray(rows)) {
-      _cache = rows;
+      // Dedupe on load so pre-existing duplicates (logged before the recording-layer
+      // guard existed) don't keep inflating today's count / the briefing card.
+      _cache = dedupeActions(rows);
     }
   } catch {
     // SQLite not ready yet (first launch before schema v4) — fall back to localStorage
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.actionLog);
-      if (raw) _cache = JSON.parse(raw) as AgentActionLogEntry[];
+      if (raw) _cache = dedupeActions(JSON.parse(raw) as AgentActionLogEntry[]);
     } catch {
       _cache = [];
     }
@@ -62,18 +90,39 @@ export function reportResult(
   // which covers update_task, create_note, create_task via [id:xxx] extraction
   const relatedTaskId = step.relatedTaskId;
 
+  const argsSummary = summarizeArgs(step.args);
+  const resultStatus: AgentActionLogEntry['result'] =
+    result.success ? 'success'
+    : result.metadata?.requiresApproval ? 'approval_needed'
+    : result.metadata?.skipped ? 'skipped'
+    : 'failed';
+
+  // Recording-layer dedup backstop: if the identical action was already recorded
+  // within DEDUP_WINDOW_MS, drop this one entirely (no event, no cache, no SQLite).
+  const now = Date.now();
+  const isDuplicate = _cache.some(
+    (e) =>
+      e.projectId === projectId &&
+      e.toolName === step.toolName &&
+      (e.relatedTaskId ?? '') === (relatedTaskId ?? '') &&
+      e.argsSummary === argsSummary &&
+      e.result === resultStatus &&
+      now - e.timestamp < DEDUP_WINDOW_MS,
+  );
+  if (isDuplicate) {
+    appLog('[ReportingLayer]', `Skipped duplicate action (${step.toolName}, ${relatedTaskId ?? 'n/a'}) within ${DEDUP_WINDOW_MS / 1000}s`);
+    return;
+  }
+
   const logEntry: AgentActionLogEntry = {
-    id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-    timestamp: Date.now(),
+    id: `log_${now}_${Math.random().toString(36).slice(2, 8)}`,
+    timestamp: now,
     projectId,
     projectName,
     goalId: plan.goalId,
     toolName: step.toolName,
-    argsSummary: summarizeArgs(step.args),
-    result: result.success ? 'success'
-      : result.metadata?.requiresApproval ? 'approval_needed'
-      : result.metadata?.skipped ? 'skipped'
-      : 'failed',
+    argsSummary,
+    result: resultStatus,
     resultSummary: result.content.substring(0, 200),
     relatedTaskId,
     reasoning: plan.reasoning?.substring(0, 400) ?? '',

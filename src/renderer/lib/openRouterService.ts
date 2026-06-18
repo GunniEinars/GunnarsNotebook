@@ -175,7 +175,7 @@ export function createOpenRouterTools(): OpenRouterTool[] {
 
 class OpenRouterService {
   private apiKey: string | null = null;
-  private model: string = 'google/gemini-2.5-flash-lite'; // Default cloud model (better free tier quotas)
+  private model: string = 'google/gemini-3.1-flash-lite'; // Default cloud model (cheapest current Gemini on OpenRouter; 2.5 line retired)
   private baseUrl = 'https://openrouter.ai/api/v1';
 
   setApiKey(key: string) {

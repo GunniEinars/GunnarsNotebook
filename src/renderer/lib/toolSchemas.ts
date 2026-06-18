@@ -841,6 +841,87 @@ const CHAT_TOOLS: ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'create_procurement_package',
+      description: 'Create a procurement (tender / útboð) package — a work package put out to bid. Links to a project; bidders are added separately with add_bidder.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Package name (e.g. "Borehole Pumps")' },
+          packageNo: { type: 'string', description: 'Package number (e.g. "02-02")' },
+          category: { type: 'string', description: 'Discipline/category (e.g. Water, Power, Oxygen)' },
+          respLead: { type: 'string', description: 'Responsible lead' },
+          status: { type: 'string', enum: ['Planning', 'Pre-Bid', 'Bidding', 'Evaluation', 'Award', 'Contract', 'Complete', 'On Hold', 'Cancelled'], description: 'Package status' },
+          estimatedValue: { type: 'number', description: 'Estimated package value' },
+          currency: { type: 'string', description: 'Currency (default ISK)' },
+          bidInvitationDate: { type: 'string', description: 'Bid invitation date (YYYY-MM-DD)' },
+          bidCloseDate: { type: 'string', description: 'Bid close date (YYYY-MM-DD)' },
+          description: { type: 'string', description: 'Scope / notes' },
+          projectId: { type: 'string', description: 'Project ID' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+        },
+        required: ['name'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'add_bidder',
+      description: 'Add a bidder (invited company) to a procurement package. Set originalBidValidity so Atlas can watch for bid-validity expiry.',
+      parameters: {
+        type: 'object',
+        properties: {
+          packageId: { type: 'string', description: 'Procurement package ID' },
+          companyName: { type: 'string', description: 'Bidding company name' },
+          contactPerson: { type: 'string', description: 'Contact person' },
+          email: { type: 'string' },
+          phone: { type: 'string' },
+          status: { type: 'string', enum: ['Invited', 'Confirmed', 'No Bid', 'Submitted', 'Under Evaluation', 'Shortlisted', 'Winning', 'Non-Winning', 'Disqualified'] },
+          bidAmount: { type: 'number', description: 'Submitted bid amount' },
+          currency: { type: 'string' },
+          bidSubmittedDate: { type: 'string', description: 'Date bid was submitted (YYYY-MM-DD)' },
+          originalBidValidity: { type: 'string', description: 'Date the bid is valid until (YYYY-MM-DD)' },
+          notes: { type: 'string' },
+        },
+        required: ['packageId', 'companyName'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_bidder',
+      description: 'Update a bidder record — status, bid amount, submission/validity dates, or notes (e.g. after a validity extension is confirmed).',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Bidder ID' },
+          status: { type: 'string', enum: ['Invited', 'Confirmed', 'No Bid', 'Submitted', 'Under Evaluation', 'Shortlisted', 'Winning', 'Non-Winning', 'Disqualified'] },
+          bidAmount: { type: 'number' },
+          bidSubmittedDate: { type: 'string', description: 'YYYY-MM-DD' },
+          originalBidValidity: { type: 'string', description: 'YYYY-MM-DD' },
+          notes: { type: 'string' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_procurement',
+      description: 'List procurement (tender) packages and their bidder counts for a project (or all projects).',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'list_contacts',
       description: 'List all contractor and consultant contacts. Use to answer questions like "who works with us at Ístak" or "show me all contacts for this project".',
       parameters: {

@@ -25,14 +25,13 @@
  */
 
 import { observeProject, observeAllProjects, detectPortfolioPatterns, detectPortfolioOverload } from './observationLayer';
-import { generatePlan } from './planningLayer';
+import { generatePlan, autonomousUsesCloud } from './planningLayer';
 import { executePlan, resetSessionCount, canExecuteNow } from './executionLayer';
 import { reportResult, generateAgentDailyDigest, digestAlreadySentToday } from './reportingLayer';
 import { getAnsweredQuestions, markQuestionExecuted, saveQuestion } from './agentQuestionService';
 import { extractMemory } from '../atlasMemory';
 import { eventBus } from '../eventBus';
 import { ollamaService } from '../ollamaService';
-import { isAnyCloudConfigured } from '../cloudProviderFactory';
 import { DATA_CHANGED_EVENT } from '../toolExecutor';
 import type { AgentGoal, AgentLoopState, AgentPlan } from './types';
 import { STORAGE_KEYS } from './types';
@@ -266,8 +265,8 @@ class AutonomousAgent {
 
     if (!canExecuteNow()) return;
 
-    const { aiProvider } = useAiSettingsStore.getState() as { aiProvider: string };
-    const cloudMode = (aiProvider === 'openrouter' || aiProvider === 'hybrid') && isAnyCloudConfigured();
+    // Engine for the loop is governed by autonomousAgentEngine (independent of chat).
+    const cloudMode = autonomousUsesCloud();
 
     if (!cloudMode && ollamaService.isQueueBusy) {
       appLog('[AutonomousAgent]', 'Ollama busy — skipping cycle');
@@ -484,7 +483,14 @@ class AutonomousAgent {
         // the action history showed. Multi-action is for two DIFFERENT actions.
         const seenStepSigs = new Set<string>();
         const uniqueSteps = plan.steps.filter((s) => {
-          const sig = `${s.toolName}|${s.relatedTaskId ?? ''}|${JSON.stringify(s.args ?? {})}`;
+          // Two `update_*` steps targeting the SAME record within one cycle are always
+          // redundant (the second write just overwrites the first) — collapse them on
+          // target alone, ignoring trivial arg differences. Other tools keep the full
+          // arg signature so two genuinely different creates aren't lost.
+          const targetsSameRecord = s.toolName.startsWith('update_') && !!s.relatedTaskId;
+          const sig = targetsSameRecord
+            ? `${s.toolName}|${s.relatedTaskId}`
+            : `${s.toolName}|${s.relatedTaskId ?? ''}|${JSON.stringify(s.args ?? {})}`;
           if (seenStepSigs.has(sig)) return false;
           seenStepSigs.add(sig);
           return true;

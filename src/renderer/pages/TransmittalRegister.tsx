@@ -104,6 +104,13 @@ const STATUS_CONFIG: Record<TransmittalStatus, { label: string; color: string; i
   cancelled:    { label: 'Cancelled',    color: 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400',     icon: X },
 };
 
+// Safe accessor — a transmittal whose status isn't in STATUS_CONFIG (legacy/dirty data)
+// must NOT crash the page. Falls back to a neutral chip showing the raw status string.
+function statusCfg(status: string): { label: string; color: string; icon: React.ComponentType<any> } {
+  return STATUS_CONFIG[status as TransmittalStatus]
+    ?? { label: status || 'Unknown', color: 'bg-muted text-muted-foreground border-border', icon: FileText };
+}
+
 const TYPE_LABELS: Record<TransmittalType, string> = {
   drawings:      'Drawing Package',
   cost_proposal: 'Cost Proposal',
@@ -131,7 +138,7 @@ function exportTransmittalsToCSV(transmittals: Transmittal[]): boolean {
   const rows = transmittals.map(t => [
     t.refNo, t.title, t.revision, TYPE_LABELS[t.type], String(t.sentTo ?? ''),
     t.sentDate ? new Date(t.sentDate).toLocaleDateString('en-GB') : '',
-    STATUS_CONFIG[t.status].label, t.projectName || t.projectId, t.linkedRfiId || '',
+    statusCfg(t.status).label, t.projectName || t.projectId, t.linkedRfiId || '',
     String(t.drawings?.length || 0), t.description,
   ]);
   return downloadCSV(headers, rows, `transmittal-register-${new Date().toISOString().slice(0, 10)}.csv`);
@@ -183,7 +190,7 @@ function printTransmittalsReport(transmittals: Transmittal[], projectName = 'All
         <span style="display:inline-block;padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;
           background:${statusBg[t.status]};color:${statusColors[t.status]};
           border:1px solid ${statusColors[t.status]}40">
-          ${STATUS_CONFIG[t.status].label}
+          ${statusCfg(t.status).label}
         </span>
       </td>
       <td style="text-align:center;color:${t.drawings.length > 0 ? '#3b82f6' : '#94a3b8'};font-weight:${t.drawings.length > 0 ? '700' : '400'}">
@@ -330,7 +337,7 @@ function printTransmittal(t: Transmittal) {
     <h1>${t.title}</h1>
     <table border="1" cellpadding="4" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:12px">
       <tr><th>Ref No.</th><td>${t.refNo || '—'}</td><th>Revision</th><td>${t.revision}</td><th>Type</th><td>${TYPE_LABELS[t.type]}</td></tr>
-      <tr><th>Sent To</th><td>${t.sentTo || '—'}</td><th>Date Sent</th><td>${t.sentDate ? new Date(t.sentDate).toLocaleDateString() : '—'}</td><th>Status</th><td>${STATUS_CONFIG[t.status].label}</td></tr>
+      <tr><th>Sent To</th><td>${t.sentTo || '—'}</td><th>Date Sent</th><td>${t.sentDate ? new Date(t.sentDate).toLocaleDateString() : '—'}</td><th>Status</th><td>${statusCfg(t.status).label}</td></tr>
       ${t.linkedRfiId ? `<tr><th>Linked RFI</th><td colspan="5">${t.linkedRfiId}</td></tr>` : ''}
     </table>
     ${t.description ? `<p>${t.description}</p>` : ''}
@@ -616,7 +623,7 @@ interface TransmittalDetailProps {
 
 function TransmittalDetailDialog({ transmittal: t, onClose, onEdit, onPrint }: TransmittalDetailProps) {
   if (!t) return null;
-  const sc = STATUS_CONFIG[t.status];
+  const sc = statusCfg(t.status);
   const StatusIcon = sc.icon;
   const fmtDate = (ms: number | null) => ms ? new Date(ms).toLocaleDateString() : '—';
   return (
@@ -1016,7 +1023,7 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
             <tbody>
               <AnimatePresence initial={false}>
                 {filtered.map((t) => {
-                  const sc = STATUS_CONFIG[t.status];
+                  const sc = statusCfg(t.status);
                   const StatusIcon = sc.icon;
                   const hasDrawings = t.type === 'drawings' && t.drawings && t.drawings.length > 0;
                   return (

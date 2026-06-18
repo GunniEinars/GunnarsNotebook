@@ -1,9 +1,19 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-06-16
-**Version:** 3.13.5
+**Build Date:** 2026-06-18
+**Version:** 3.15.1
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
+**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · migration test passed · Vite build clean
+
+---
+
+## v3.15.1 (2026-06-18) — Atlas loop engine split + Ollama Cloud removal + Telegram overdue fix
+
+- **Atlas loop engine setting** (`autonomousAgentEngine`, store v20, default `local`): runs the autonomous observe→plan loop on local qwen3:4b independent of the chat provider, so the frequent background loop stops burning cloud free-tier quota. `autonomousUsesCloud()` in `planningLayer.ts` is the single lever (also drives the loop's ollama-busy guard in `AutonomousAgent.ts`); `cloud` mode auto-falls back to local. UI: Settings → Autonomous Agent → "Background loop engine" (Local / Cloud / Follow chat).
+- **Ollama Cloud fully removed**: deleted `OllamaAdapter` + Ollama health cache (`cloudProviderFactory.ts`), `ollamaCloudModel` store field (migration v20 → `openrouter`), Settings dropdown option + model UI + save/load handling, agentController routing (`useOllamaCloud`), `ollama_cloud_stream_chat` (ai.rs + main.rs handler + tauriAdapter channel). cloudProvider union → `'openrouter' | 'gemini' | 'openai-compatible'`. The local stack (`aiProvider='ollama'`) is unchanged. (Inert `ollama_cloud_model` DB column left in place — harmless, avoids fragile positional-index surgery in settings.rs.)
+- **Telegram ms/seconds fix** (`telegram_bot.rs`): `build_catchup_text` (pre-existing) and `build_project_status_text` (new) compared ms `due_date` against `now_secs` → overdue/upcoming never matched; fixed to `now_ms` + `/86_400_000`.
+- **Settings save path**: stale `gemini-2.5-flash-lite` fallback aligned to `gemini-3.1-flash-lite` + 2.x→3.x auto-heal (matches `initCloudServicesFromDB`).
+- Verified: `npx tsc --noEmit` 0 errors · `cargo check` 0 errors.
 
 ---
 
@@ -11,8 +21,68 @@
 
 | Artifact       | Path                                                                                                               |
 |----------------|--------------------------------------------------------------------------------------------------------------------|
-| NSIS Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.13.5_x64-setup.exe`              |
+| NSIS Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.15.1_x64-setup.exe`              |
 | Executable     | `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe`                                            |
+
+---
+
+## v3.15.0 (2026-06-18) — Cloud model fix · Telegram read path · honest AI status
+
+**Cloud AI restored (external model deprecation, NOT a procurement regression).** Verified against OpenRouter's live catalog: the Gemini **2.5** line was retired (catalog is on **3.x**), so the configured `google/gemini-2.5-flash-lite` returned "model not found" → cloud mode failed. Google direct retired it too (the Settings "Test Model" returned "Not responding" with a valid key).
+- Defaults updated → **`google/gemini-3.1-flash-lite`** (OpenRouter) / **`gemini-3.1-flash-lite`** (Gemini direct); `gemini-3.5-flash` as the more-capable option.
+- **Auto-heal migration** in `cloudProviderFactory.ts` (frontend) AND `api_server.rs` (the Telegram/AOG cloud path): saved `2.5-flash-lite→3.1-flash-lite`, `2.5-flash→3.5-flash` (substring-safe ordering). Existing users with the dead id are corrected on next launch without touching Settings. Settings Gemini-direct dropdown refreshed to 3.x ids. No AI code, CSP, or adapters were touched by the procurement work — confirmed by diff + the CSP still allowing the cloud domains.
+
+**Telegram read path (out-of-office answers, not hidden notes).** The notebook-assistant Telegram path is capture-only (create task/note/event, no read tools), so "give me a project update" dumped a synthesized note and replied "completed" — useless remotely.
+- `telegram_bot.rs`: `build_project_status_text` / `build_projects_list_text` (DB read → formatted text, no AI); new `/status <project>` + `/projects` commands; `is_status_request` + `extract_known_project_name` route natural-language status/update queries (EN + IS) to a real status reply instead of the capture assistant.
+- `api_server.rs`: notebook-assistant confirmations now **echo created item titles** (`✅ Note created: "…"`) even when the model adds its own sentence — so capture actions tell you what was saved.
+
+**Honest AI status indicator.** `AiStatusDots.tsx` cloud dot used a key-only `ping()` (`GET /models`) that passes even with a dead model id → header showed green while Settings showed "Not responding." Now it uses the shared **`runCloudModelTest()`** (a real minimal generation vs the configured model, 5-min cached) — the same signal as the Settings Connection Status panel — so a broken cloud model shows RED in both, and the tooltip distinguishes "Not responding — check model/key" from "Not configured."
+
+Bundles everything since 3.14.0: Procurement (Útboð) register, Transmittals/RFI/CO status-crash hardening, Atlas action-log dedup, and the 2.2 MB→634 KB entry-bundle split.
+
+---
+
+## v3.14.3 (2026-06-18) — Performance: bundle split + Atlas cycle trim
+
+**Entry bundle cut from 2,222 KB → 634 KB (−72%)**, eliminating the Vite ">500 KB chunk" warning and sharply reducing cold-start parse time.
+
+- **Lazy-load all route pages** (`App.tsx`): the 8 remaining eager pages — Dashboard, Projects, **ProjectDetail** (367 KB, the biggest — 18 tabs + every register embed), Tasks, Calendar, Notes, **Notebook** (145 KB, rich-text editor), Settings — now `lazy()` like the other routes, behind a single `<Suspense>` around `<Routes>`. Only the shell (Layout/providers/Router) is eager. Verified no stray static imports pull them back into the entry.
+- **manualChunks refinement** (`vite.config.ts`): `recharts` split into its own `vendor-charts` (433 KB, async — Dashboard charts were already `lazy()` so it streams in after first paint, off the entry critical path); `react-markdown` isolated into `vendor-markdown`. `vendor-ui` now only the shell-eager `framer-motion` + `lucide-react`.
+- **Atlas observation trim** (`observationLayer.ts`): procurement observation is now cheap-first — one package-list query per project; the bidder query + the `lib/procurement` dynamic import + traffic-light maths run **only when the project actually has tender packages**. Projects with no procurement cost a single empty list read per cycle (was 2 calls + a module import).
+
+Measured via `npx vite build`: entry `index-*.js` 634 KB (was 2,222 KB); per-route chunks now separate (Dashboard 83 KB, ProjectDetail 367 KB, Notebook 145 KB, Settings 64 KB, Tasks 57 KB). Runtime startup/memory not instrumented (requires the running app) — bundle reduction measured directly from the build output.
+
+---
+
+## v3.14.2 (2026-06-18) — Atlas action-log duplicate fix ("two of everything at the same minute")
+
+The briefing card kept showing every Atlas action twice at the same minute (inflating "Today" counts). The v3.13.3 dedup only collapsed identical steps *within a single plan* (`AutonomousAgent.uniqueSteps`); it did nothing for the same action arriving via two paths (a reactive cycle racing the scheduled tick, or a 2-action plan whose steps differed only trivially in args), and `reportResult` had no dedup of its own.
+
+- **Recording-layer backstop** (`reportingLayer.ts`): `reportResult` now drops an action that matches a recent one (same project + tool + target + arg-summary + result) within a 120 s window — no event, no cache, no SQLite. Path-agnostic, at the single recording chokepoint.
+- **Cache dedup on load**: `_loadFromSQLite` runs `dedupeActions()` so pre-existing duplicates already in SQLite stop inflating the live count/card (and the AI planning history that reads `_cache`).
+- **Execution-layer tightening** (`AutonomousAgent.ts`): the within-plan dedup now collapses two `update_*` steps targeting the *same record* on target alone (ignoring trivial arg differences), preventing the wasted double-write at the source.
+
+Note: "Yesterday — No actions taken" is correct when Atlas logged nothing that day (app closed / day off); the v3.11.23 read-timing fix is intact and reads the log reactively.
+
+---
+
+## v3.14.1 (2026-06-18) — Hotfix: register pages crash on unknown status
+
+Fixed a **pre-existing latent crash** ("Cannot read properties of undefined (reading 'icon')") on register pages. `STATUS_CONFIG[item.status]` was accessed without a fallback, so any record whose `status` string isn't one of the known config keys (legacy data carried over by the v18 transmittal backfill, which copies `metadata.status` verbatim) crashed the whole page on render. Added a `statusCfg()` safe accessor that returns a neutral chip showing the raw status string instead of throwing. Hardened all unguarded sites in **TransmittalRegister**, **RfiLog**, and **ChangeOrderRegister** (Submittal already had a `|| STATUS_CONFIG.draft` guard; Risk/Email/Procurement unaffected). Not related to the v3.14.0 procurement feature or the v22 migration — surfaced independently by legacy data.
+
+---
+
+## v3.14.0 (2026-06-18) — Procurement (Útboð) register — tendering / bid management
+
+New feature register, reshaped from the standalone **ProcureTrack** app into a native, single-user, Atlas-driven GN register. **Discarded** ProcureTrack's entire .NET/EF-Core/SQL-Server backend + multi-user workspace-JSON sync; **kept** only the domain model + the tested traffic-light logic, rebuilt local-first on SQLite/Rust IPC.
+
+- **Schema v22** — two new proper tables (NOT notes-based, no backfill): `procurement_packages` (FK→projects `ON DELETE CASCADE`) + `procurement_bidders` (FK→packages). Scalar columns hold queryable/traffic-light fields (`original_bid_validity`, bid dates, status, value); nested detail (milestones, queries[], clarifications[], addenda[]) in a `data` JSON column. `PROCUREMENT_V22_MIGRATION` const + unit test (`v22_creates_procurement_tables`).
+- **Rust** — 10 commands (`procurement_package_*` / `procurement_bidder_*`) in `registers.rs`, registered in `main.rs`; ts-rs `ProcurementPackage`/`ProcurementBidder` wire types.
+- **Typed boundary** — hand-written bindings + `ipc.procurement.{package,bidder}` facade + `procurementPackage:*`/`procurementBidder:*` channel map + `packageId→package_id` arg mapping.
+- **Domain logic** — `lib/procurement/` (trafficLight, calculations, dateUtils, types); risk computed at read time, never stored.
+- **UI** — `/procurement` route (Gavel nav) + per-project tab; two-level table (packages → expandable bidders); `PackageDetailDialog` with `AddendaManager` + `BidderItemsManager` (queries Q1…Qn + clarifications) + Contacts linking in `BidderForm`; CSV + iframe print.
+- **Atlas** — observation `procurementSummary` (urgency: expired bid ×5 / expiring ≤14d ×3 / overdue query ×2); planning-prompt PROCUREMENT section; tools `create_procurement_package` (approval-gated), `add_bidder`, `update_bidder`, `list_procurement` (whitelist + schemas + executor + validator + ROUTE_REGISTRY); chain rules `getProcurementChainSuggestions` (bid-expiry→Risk, award→contract Task) rendered via `ChainSuggestionBanner`; dashboard `RegisterSummaryRow` pill; `DataChangedDetail` type `'procurement'`.
+- **Verify** — `cargo check` 0 errors, `procurement_migration_tests` passed, `tsc --noEmit` 0 errors, bindings intact (no `bigint`), bug-class grep sweep clean.
 
 ---
 

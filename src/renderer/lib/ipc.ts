@@ -31,7 +31,7 @@ import { tauriAdapter } from './tauriAdapter';
 import type {
   Project, Task, Note, Rfi, ProjectRisk, ChangeOrder,
   ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory,
-  MeetingMinutes,
+  MeetingMinutes, ProcurementPackage, ProcurementBidder,
 } from './bindings';
 
 type Dict = Record<string, unknown>;
@@ -74,6 +74,23 @@ export const ipc = {
   emailIntel: crud<EmailIntel>('emailIntel'),
   atlasMemory: crud<AtlasMemory>('atlasMemory'),
   meetingMinutes: crud<MeetingMinutes>('meetingMinutes'),
+
+  // Procurement (tendering) register (schema v22). Packages use the standard CRUD
+  // (list by projectId); bidders filter by packageId (or projectId) so they get a
+  // bespoke `list` instead of the generic project-scoped one.
+  procurement: {
+    package: crud<ProcurementPackage>('procurementPackage'),
+    bidder: {
+      list: <T = ProcurementBidder[]>(filter?: { packageId?: string; projectId?: string }) =>
+        tauriAdapter.invoke<T>('procurementBidder:list', filter ?? {}),
+      get: <T = ProcurementBidder>(id: string) => getOne<T>('procurementBidder:get', id),
+      create: <T = ProcurementBidder>(data: Partial<ProcurementBidder>) =>
+        create<T>('procurementBidder:create', data as Dict),
+      update: <T = ProcurementBidder>(id: string, data: Partial<ProcurementBidder>) =>
+        update<T>('procurementBidder:update', id, data as Dict),
+      delete: (id: string) => remove('procurementBidder:delete', id),
+    },
+  },
 
   // Time entries: the create/update payload uses `hours` (the Rust side derives
   // durationMinutes), so the input shape differs from the TimeEntry return type —

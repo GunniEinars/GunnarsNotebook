@@ -66,7 +66,22 @@
       "Bash(git checkout *)",
       "Bash(git merge *)",
       "Bash(/c/Users/goe/msys64/mingw64/bin/sqlite3.exe 'C:\\\\tmp\\\\dbsnap\\\\gunnars.db' 'SELECT '\\\\''all_notes'\\\\'' k, COUNT\\(*\\) n FROM notes *)",
-      "Bash(/c/Users/goe/msys64/mingw64/bin/sqlite3.exe 'C:\\\\tmp\\\\dbsnap\\\\gunnars.db' 'SELECT '\\\\''document_embeddings'\\\\'', COUNT\\(*\\) FROM document_embeddings UNION ALL SELECT '\\\\''question_embeddings'\\\\'', COUNT\\(*\\) FROM question_embeddings UNION ALL SELECT '\\\\''chunk_embeddings'\\\\'', COUNT\\(*\\) FROM chunk_embeddings;')"
+      "Bash(/c/Users/goe/msys64/mingw64/bin/sqlite3.exe 'C:\\\\tmp\\\\dbsnap\\\\gunnars.db' 'SELECT '\\\\''document_embeddings'\\\\'', COUNT\\(*\\) FROM document_embeddings UNION ALL SELECT '\\\\''question_embeddings'\\\\'', COUNT\\(*\\) FROM question_embeddings UNION ALL SELECT '\\\\''chunk_embeddings'\\\\'', COUNT\\(*\\) FROM chunk_embeddings;')",
+      "Read(//c/c/Users/goe/Build/GunnarsNotebook/src-tauri/src/**)",
+      "Read(//c/c/Users/goe/Build/GunnarsNotebook/src-tauri/src/commands/**)",
+      "Bash(cd \"/c/Users/goe/Build/GunnarsNotebook\" && echo \"===ipc.ts submittal/transmittal facade===\" && grep -nE 'submittal|transmittal|tauriAdapter.invoke|export const ipc|risk:' src/renderer/lib/ipc.ts | head -40 && echo \"===ipc.ts size===\" && wc -l src/renderer/lib/ipc.ts)",
+      "Read(//c/c/Users/goe/Build/GunnarsNotebook/src/renderer/lib/**)",
+      "Bash(cd \"/c/Users/goe/Build/GunnarsNotebook\" && echo \"===register pages===\" && ls src/renderer/pages/ | grep -iE 'register|risk|submittal|transmittal|rfi|contact' && echo \"===shared types deriving from wire===\" && grep -rnE \"extends Omit<|Wire|from './bindings'|from '../lib/bindings'\" src/renderer/shared/types/*.ts 2>/dev/null | head -20; echo \"===where register types live===\" && grep -rlnE \"SubmittalWire|ProjectSubmittal\" src/renderer --include=*.ts --include=*.tsx | head)",
+      "Read(//c/c/Users/goe/Build/GunnarsNotebook/src/renderer/**)",
+      "Bash(cd \"/c/Users/goe/Build/GunnarsNotebook\" && grep -nE '^version' src-tauri/Cargo.toml | head -1; grep -nE '\"version\"' src-tauri/tauri.conf.json | head -1)",
+      "Read(//c/c/Users/goe/Build/GunnarsNotebook/src-tauri/**)",
+      "Bash(cp CLAUDE.md AGENTS.md)",
+      "Bash(cp CLAUDE.md GEMINI.md)",
+      "Read(//c/c/Users/goe/Build/GunnarsNotebook/**)",
+      "Bash(awk '{print $5, $9}')",
+      "WebFetch(domain:openrouter.ai)",
+      "Bash(awk '/^async fn handle_command\\\\\\(/ && !done {while\\(\\(getline line < \"/c/tmp/tg_status.rs\"\\)>0\\) print line; done=1} {print}' telegram_bot.rs)",
+      "Bash(mv telegram_bot.rs.tmp telegram_bot.rs)"
     ],
     "additionalDirectories": [
       "\\tmp",

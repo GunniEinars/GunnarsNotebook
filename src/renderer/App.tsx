@@ -1,14 +1,17 @@
 ﻿import { useEffect, lazy, Suspense } from 'react';
 import { HashRouter as Router, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { Layout } from './components/layout/Layout';
-import { Dashboard } from './pages/Dashboard';
-import { Projects } from './pages/Projects';
-import { ProjectDetail } from './pages/ProjectDetail';
-import { Tasks } from './pages/Tasks';
-import { Calendar } from './pages/Calendar';
-import { Notes } from './pages/Notes';
-import { Notebook } from './pages/Notebook';
-import { Settings } from './pages/Settings';
+// All route pages are lazy-loaded so the entry bundle stays small (fast cold start).
+// The shell (Layout/providers/Router) is the only eager UI; each page + its heavy
+// deps (rich-text editor, charts, finance, register embeds) loads on first navigation.
+const Dashboard = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.Dashboard })));
+const Projects = lazy(() => import('./pages/Projects').then((m) => ({ default: m.Projects })));
+const ProjectDetail = lazy(() => import('./pages/ProjectDetail').then((m) => ({ default: m.ProjectDetail })));
+const Tasks = lazy(() => import('./pages/Tasks').then((m) => ({ default: m.Tasks })));
+const Calendar = lazy(() => import('./pages/Calendar').then((m) => ({ default: m.Calendar })));
+const Notes = lazy(() => import('./pages/Notes').then((m) => ({ default: m.Notes })));
+const Notebook = lazy(() => import('./pages/Notebook').then((m) => ({ default: m.Notebook })));
+const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })));
 // Lazy-loaded pages and heavy components
 const CatchUp = lazy(() => import('./pages/CatchUp').then((m) => ({ default: m.CatchUp })));
 const TransmittalRegister = lazy(() => import('./pages/TransmittalRegister').then((m) => ({ default: m.TransmittalRegister })));
@@ -16,6 +19,7 @@ const RfiLog = lazy(() => import('./pages/RfiLog').then((m) => ({ default: m.Rfi
 const ChangeOrderRegister = lazy(() => import('./pages/ChangeOrderRegister').then((m) => ({ default: m.ChangeOrderRegister })));
 const RiskRegister = lazy(() => import('./pages/RiskRegister').then((m) => ({ default: m.RiskRegister })));
 const SubmittalRegister = lazy(() => import('./pages/SubmittalRegister').then((m) => ({ default: m.SubmittalRegister })));
+const ProcurementRegister = lazy(() => import('./pages/ProcurementRegister').then((m) => ({ default: m.ProcurementRegister })));
 const Playbooks = lazy(() => import('./pages/Playbooks'));
 const EmailRegister = lazy(() => import('./pages/EmailRegister').then((m) => ({ default: m.EmailRegister })));
 const AtlasActivity = lazy(() => import('./pages/AtlasActivity'));
@@ -232,6 +236,7 @@ function App() {
             <NavigationListener>
               <CommandPalette />
               <Layout>
+                <Suspense fallback={<PageLoader />}>
                 <Routes>
                   <Route path="/" element={<Dashboard />} />
                   <Route path="/projects" element={<Projects />} />
@@ -253,6 +258,7 @@ function App() {
                   <Route path="/change-orders" element={<Suspense fallback={<PageLoader />}><ChangeOrderRegister /></Suspense>} />
                   <Route path="/risks" element={<Suspense fallback={<PageLoader />}><RiskRegister /></Suspense>} />
                   <Route path="/submittals" element={<Suspense fallback={<PageLoader />}><SubmittalRegister /></Suspense>} />
+                  <Route path="/procurement" element={<Suspense fallback={<PageLoader />}><ProcurementRegister /></Suspense>} />
                   <Route path="/playbooks" element={<Suspense fallback={<PageLoader />}><Playbooks /></Suspense>} />
                   <Route path="/activity" element={<Suspense fallback={<PageLoader />}><AtlasActivity /></Suspense>} />
                   <Route path="/memory" element={<Suspense fallback={<PageLoader />}><MemoryVault /></Suspense>} />
@@ -263,6 +269,7 @@ function App() {
                   <Route path="/settings" element={<Settings />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
+                </Suspense>
               </Layout>
             </NavigationListener>
           </Router>

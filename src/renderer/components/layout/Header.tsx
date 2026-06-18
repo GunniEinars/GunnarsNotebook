@@ -15,6 +15,7 @@ import {
   Mail,
   Users,
   BarChart3,
+  Gavel,
 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { NavLink } from 'react-router-dom';
@@ -33,6 +34,7 @@ const navigation = [
   { name: 'RFI Log', href: '/rfis', icon: ClipboardList },
   { name: 'Change Orders', href: '/change-orders', icon: DollarSign },
   { name: 'Risk Register', href: '/risks', icon: Shield },
+  { name: 'Procurement', href: '/procurement', icon: Gavel },
   { name: 'Emails', href: '/emails', icon: Mail },
   { name: 'Contacts', href: '/contacts', icon: Users },
   { name: 'Capacity', href: '/capacity', icon: BarChart3 },

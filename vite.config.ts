@@ -23,7 +23,13 @@ export default defineConfig(({ command }) => ({
       output: {
         manualChunks: {
           'vendor-react': ['react', 'react-dom', 'react-router-dom'],
-          'vendor-ui': ['framer-motion', 'lucide-react', 'recharts'],
+          // Shell-level UI primitives — used eagerly by Layout/Header everywhere.
+          'vendor-ui': ['framer-motion', 'lucide-react'],
+          // Charts ride only with chart-bearing pages (all lazy now) — keep recharts
+          // out of vendor-ui so it isn't pulled into startup by the shell's framer/lucide.
+          'vendor-charts': ['recharts'],
+          // Markdown rendering (notebook/AI output) — isolate the remark/rehype graph.
+          'vendor-markdown': ['react-markdown'],
           'vendor-pdf': ['pdfjs-dist'],
           // Heavy document-processing libs (import/export flows only) — peeled out
           // of the main app chunk so they no longer bloat first paint.

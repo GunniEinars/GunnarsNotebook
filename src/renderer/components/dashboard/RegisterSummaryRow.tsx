@@ -16,9 +16,11 @@ import {
   ShieldAlert,
   Package,
   Send,
+  Gavel,
 } from 'lucide-react';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
+import { toProcPackage, toProcBidder, calculateProcurementKPIs } from '../../lib/procurement';
 
 interface RegisterCounts {
   rfisOpen: number;
@@ -29,6 +31,9 @@ interface RegisterCounts {
   submittalsOverdue: number;
   submittalsPending: number;
   transmittalsStale: number;
+  procPackages: number;
+  procAtRisk: number;
+  procExpiring: number;
 }
 
 const OPEN_RFI_STATUSES = new Set(['draft', 'submitted', 'under_review']);
@@ -40,12 +45,14 @@ async function fetchCounts(): Promise<RegisterCounts> {
   const now = Date.now();
   const staleThreshold = now - STALE_MS;
 
-  const [rfis, cos, risks, submittals, transmittals] = await Promise.all([
+  const [rfis, cos, risks, submittals, transmittals, procPkgs, procBids] = await Promise.all([
     tauriAdapter.invoke<any[]>('rfi:list', {}).catch(() => []),
     tauriAdapter.invoke<any[]>('co:list', {}).catch(() => []),
     tauriAdapter.invoke<any[]>('risk:list', {}).catch(() => []),
     tauriAdapter.invoke<any[]>('submittal:list', {}).catch(() => []),
     tauriAdapter.invoke<any[]>('transmittal:list', {}).catch(() => []),
+    tauriAdapter.invoke<any[]>('procurementPackage:list', {}).catch(() => []),
+    tauriAdapter.invoke<any[]>('procurementBidder:list', {}).catch(() => []),
   ]);
 
   const rfisOpen    = (rfis || []).filter((r: any) => OPEN_RFI_STATUSES.has(r.status)).length;
@@ -72,12 +79,18 @@ async function fetchCounts(): Promise<RegisterCounts> {
     t.status === 'sent' && t.sentDate && t.sentDate < staleThreshold
   ).length;
 
+  const procPackagesList = (procPkgs || []).map((p) => toProcPackage(p));
+  const procKpis = calculateProcurementKPIs(procPackagesList, (procBids || []).map(toProcBidder));
+
   return {
     rfisOpen, rfisOverdue,
     cosOpen,
     risksOpen, risksCritical,
     submittalsPending, submittalsOverdue,
     transmittalsStale,
+    procPackages: procKpis.totalPackages,
+    procAtRisk: procKpis.packagesAtRisk,
+    procExpiring: procKpis.bidsExpiringIn14Days,
   };
 }
 
@@ -106,7 +119,7 @@ export function RegisterSummaryRow() {
 
   if (!counts) return null;
 
-  const total = counts.rfisOpen + counts.cosOpen + counts.risksOpen + counts.submittalsPending + counts.transmittalsStale;
+  const total = counts.rfisOpen + counts.cosOpen + counts.risksOpen + counts.submittalsPending + counts.transmittalsStale + counts.procPackages;
   if (total === 0) return null;
 
   return (
@@ -177,6 +190,24 @@ export function RegisterSummaryRow() {
         >
           <Send className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
           <span className="text-foreground/80 group-hover:text-foreground">{counts.transmittalsStale} Stale Transmittal{counts.transmittalsStale !== 1 ? 's' : ''}</span>
+        </button>
+      )}
+
+      {/* Procurement (tendering) */}
+      {counts.procPackages > 0 && (
+        <button
+          onClick={() => navigate('/procurement')}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border bg-card hover:bg-muted/60 transition-colors text-xs font-medium group"
+          title="Tender packages — at-risk packages and bids expiring within 14 days"
+        >
+          <Gavel className={`h-3.5 w-3.5 shrink-0 ${counts.procAtRisk > 0 ? 'text-red-500' : 'text-indigo-400'}`} />
+          <span className="text-foreground/80 group-hover:text-foreground">{counts.procPackages} Package{counts.procPackages !== 1 ? 's' : ''}</span>
+          {counts.procAtRisk > 0 && (
+            <span className="ml-0.5 text-red-500 font-semibold">· {counts.procAtRisk} at risk</span>
+          )}
+          {counts.procAtRisk === 0 && counts.procExpiring > 0 && (
+            <span className="ml-0.5 text-amber-500 font-semibold">· {counts.procExpiring} expiring</span>
+          )}
         </button>
       )}
     </div>

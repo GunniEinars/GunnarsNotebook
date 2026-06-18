@@ -28,15 +28,10 @@ export interface AiSettings {
    * Cloud provider selection (used when aiProvider is 'hybrid' or 'openrouter').
    * 'openrouter'       = route through OpenRouter (default, backward compatible)
    * 'gemini'           = route directly to Google Gemini API
-   * 'ollama'           = use Ollama Cloud models (e.g., minimax-m2.7:cloud) via native Ollama API
    * 'openai-compatible' = custom OpenAI-compatible endpoint (LM Studio, Groq, vLLM, etc.)
+   * (Ollama Cloud was removed in v3.15.1 — see cloudProviderFactory.)
    */
-  cloudProvider: 'openrouter' | 'gemini' | 'ollama' | 'openai-compatible';
-
-  /**
-   * Selected Ollama Cloud model (used when cloudProvider is 'ollama').
-   */
-  ollamaCloudModel: string;
+  cloudProvider: 'openrouter' | 'gemini' | 'openai-compatible';
 
   /** Base URL for custom OpenAI-compatible endpoint (e.g. http://localhost:1234/v1 or https://api.openai.com/v1) */
   customEndpointUrl: string;
@@ -111,12 +106,21 @@ export interface AiSettings {
   autonomousActionsPerDay: number;
   /** Minutes of user inactivity before the autonomous agent resumes from auto-pause (default: 2). */
   autonomousAutoResumeMinutes: number;
+
+  /**
+   * Which engine runs the autonomous Atlas background loop, INDEPENDENT of the
+   * chat/notebook provider. Lets you keep cloud-quality interactive chat while the
+   * frequent background loop runs free on the local model (saves cloud free-tier quota).
+   * 'local'   = always local qwen3:4b (recommended — zero cloud cost, fast, fine for the decide-and-route loop)
+   * 'cloud'   = always the configured cloud provider (best prose quality; uses quota; auto-falls back to local on failure)
+   * 'inherit' = follow the chat provider (legacy behaviour — loop uses cloud whenever chat does)
+   */
+  autonomousAgentEngine: 'local' | 'cloud' | 'inherit';
 }
 
 export const AI_SETTINGS_DEFAULTS: AiSettings = {
   aiProvider: 'ollama',
   cloudProvider: 'openrouter', // Default to OpenRouter for backward compatibility
-  ollamaCloudModel: 'minimax-m2.7:cloud', // Default Ollama Cloud model
   customEndpointUrl: '',
   customEndpointApiKey: '',
   customEndpointModel: 'gpt-4o',
@@ -137,6 +141,7 @@ export const AI_SETTINGS_DEFAULTS: AiSettings = {
   autonomousActionsPerHour: 2, // Conservative default
   autonomousActionsPerDay: 50, // Matches RATE_LIMITS.maxPerDay
   autonomousAutoResumeMinutes: 2, // 2 minutes of inactivity → resume
+  autonomousAgentEngine: 'local', // Run the frequent background loop on local qwen3:4b → no cloud quota burn
 };
 
 interface AiSettingsStore extends AiSettings {
@@ -153,7 +158,7 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
     }),
     {
       name: 'gunnars-ai-settings',
-      version: 18, // v18: Add custom OpenAI-compatible endpoint fields
+      version: 20, // v20: Remove Ollama Cloud provider (migrate to OpenRouter)
       migrate: (persistedState: any, version: number) => {
         const state = { ...AI_SETTINGS_DEFAULTS, ...persistedState };
 
@@ -272,6 +277,27 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
             state.customEndpointModel = 'gpt-4o';
             console.log('[AiSettings] Migrated to v18: custom OpenAI-compatible endpoint fields');
           }
+        }
+
+        // v19: Split the autonomous loop's engine from the chat provider. Default to
+        // 'local' so the frequent background loop stops burning cloud free-tier quota;
+        // interactive chat/notebook keeps using whatever cloud provider is configured.
+        if (version < 19) {
+          if (state.autonomousAgentEngine === undefined) {
+            state.autonomousAgentEngine = 'local';
+            console.log('[AiSettings] Migrated to v19: autonomousAgentEngine defaults to local (saves cloud quota)');
+          }
+        }
+
+        // v20: Ollama Cloud removed as a provider. Migrate any saved 'ollama' cloud
+        // provider back to OpenRouter and drop the obsolete model field so the user
+        // isn't stuck pointing at a provider that no longer exists.
+        if (version < 20) {
+          if (state.cloudProvider === 'ollama') {
+            state.cloudProvider = 'openrouter';
+            console.log('[AiSettings] Migrated to v20: cloudProvider ollama → openrouter (Ollama Cloud removed)');
+          }
+          delete state.ollamaCloudModel;
         }
 
         return state;

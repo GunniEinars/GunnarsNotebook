@@ -58,7 +58,7 @@ import { useLogStore, type LogLevel } from '../store/useLogStore';
 
 export type SimpleAIProvider = 'ollama' | 'openrouter' | 'hybrid';
 
-export type CloudProvider = 'openrouter' | 'gemini' | 'ollama' | 'openai-compatible';
+export type CloudProvider = 'openrouter' | 'gemini' | 'openai-compatible';
 
 // ─── Model tier descriptions shown in the UI ──────────────────────────────────
 const TIER_INFO = [
@@ -95,18 +95,14 @@ export function Settings() {
   const [aiProvider, setAiProvider] = useState<SimpleAIProvider>('ollama');
   const [cloudProvider, setCloudProvider] = useState<CloudProvider>('openrouter');
   const [openRouterApiKey, setOpenRouterApiKey] = useState('');
-  const [openRouterModel, setOpenRouterModel] = useState<string>('google/gemini-2.5-flash-lite');
+  const [openRouterModel, setOpenRouterModel] = useState<string>('google/gemini-3.1-flash-lite');
   // Separate Gemini Direct credentials
   const [geminiApiKey, setGeminiApiKey] = useState('');
-  const [geminiModel, setGeminiModel] = useState<string>('gemini-2.5-flash-lite');
-  // Ollama Cloud model (no API key needed)
-  const [ollamaCloudModel, setOllamaCloudModel] = useState<string>('');
+  const [geminiModel, setGeminiModel] = useState<string>('gemini-3.1-flash-lite');
   // Custom OpenAI-compatible endpoint
   const [customEndpointUrl, setCustomEndpointUrl] = useState<string>('');
   const [customEndpointApiKey, setCustomEndpointApiKey] = useState<string>('');
   const [customEndpointModel, setCustomEndpointModel] = useState<string>('gpt-4o');
-  const [availableOllamaModels, setAvailableOllamaModels] = useState<string[]>([]);
-  const [fetchingModels, setFetchingModels] = useState(false);
   // OpenRouter model browser
   const [availableOpenRouterModels, setAvailableOpenRouterModels] = useState<{id: string; name: string}[]>([]);
   const [fetchingOpenRouterModels, setFetchingOpenRouterModels] = useState(false);
@@ -129,35 +125,6 @@ export function Settings() {
   const [savingAllowlist, setSavingAllowlist] = useState(false);
   const [apiServerOnline, setApiServerOnline] = useState<boolean | null>(null); // null = checking
 
-  // Fetch available Ollama models for cloud selection.
-  // MUST use Tauri IPC (not direct fetch) — WebView CORS blocks http://localhost:11434 in production builds.
-  // Accept `savedModel` to avoid stale-closure issues: when called from loadSettings() the React
-  // state for ollamaCloudModel hasn't re-rendered yet, so the closure still sees ''.
-  const fetchOllamaModels = async (savedModel?: string) => {
-    setFetchingModels(true);
-    try {
-      const data = await tauriAdapter.invoke<any>('ollama_health_check');
-      if (!data) throw new Error('Ollama not reachable on port 11434');
-      // Show ALL locally installed models — user may want any of them for the cloud slot
-      const models = (data.models || [])
-        .map((m: any) => m.name || m.model)
-        .filter((m: any): m is string => typeof m === 'string' && m.length > 0);
-      setAvailableOllamaModels(models);
-      if (models.length === 0) {
-        toast.info('No models found', 'Run: ollama pull <model> to add models');
-      }
-      // Auto-select only when no model is saved yet
-      const currentModel = savedModel ?? ollamaCloudModel;
-      if (!currentModel && models.length > 0) {
-        setOllamaCloudModel(models[0]);
-      }
-    } catch (e: any) {
-      console.warn('[Settings] Failed to fetch Ollama models:', e);
-      toast.error('Ollama unreachable', e?.message || 'Could not connect to Ollama on port 11434');
-    } finally {
-      setFetchingModels(false);
-    }
-  };
 
   const fetchOpenRouterModels = async () => {
     if (!openRouterApiKey) {
@@ -390,13 +357,10 @@ export function Settings() {
         setCloudProvider(storedCloudProvider || 'openrouter');
 
         setOpenRouterApiKey(settings.openRouterApiKey || '');
-        setOpenRouterModel(settings.openRouterModel || 'google/gemini-2.5-flash-lite');
+        setOpenRouterModel(settings.openRouterModel || 'google/gemini-3.1-flash-lite');
         // Load Gemini Direct credentials
         setGeminiApiKey(settings.geminiApiKey || '');
-        setGeminiModel(settings.geminiModel || 'gemini-2.5-flash-lite');
-        // Load Ollama Cloud model — capture value before calling fetchOllamaModels
-        const savedOllamaCloudModel = settings.ollamaCloudModel || '';
-        setOllamaCloudModel(savedOllamaCloudModel);
+        setGeminiModel(settings.geminiModel || 'gemini-3.1-flash-lite');
         // Load custom OpenAI-compatible endpoint settings from Zustand (not Rust DB)
         setCustomEndpointUrl(aiSettingsStore.customEndpointUrl || '');
         setCustomEndpointApiKey(aiSettingsStore.customEndpointApiKey || '');
@@ -434,11 +398,6 @@ export function Settings() {
           });
         })
         .catch(() => { /* non-critical */ });
-
-      // Fetch available Ollama Cloud models — pass savedOllamaCloudModel to prevent
-      // stale-closure from treating a just-loaded model as empty and overriding it.
-      const ollamaCloudSavedModel = settings?.ollamaCloudModel || '';
-      fetchOllamaModels(ollamaCloudSavedModel);
     } catch (error) {
       console.error('Failed to load settings:', error);
     }
@@ -547,11 +506,6 @@ export function Settings() {
             return;
           }
         }
-        if (cloudProvider === 'ollama' && !ollamaCloudModel) {
-          toast.error('Missing model', 'Please select an Ollama Cloud model.');
-          setSaving(false);
-          return;
-        }
       }
 
       // 1. Save general settings to Rust DB (now AFTER validation)
@@ -572,7 +526,6 @@ export function Settings() {
         openRouterModel,
         geminiApiKey, // New: separate Gemini key
         geminiModel, // New: separate Gemini model
-        ollamaCloudModel, // Ollama Cloud model
         foregroundModel: aiDraft.foregroundModel, // Persist main model selection to DB
         theme: themeState as 'light' | 'dark' | 'system',
         defaultProjectType: defaultProjectType as any,
@@ -585,13 +538,12 @@ export function Settings() {
       updateAppTheme(themeState as 'light' | 'dark' | 'system');
 
       // 3. Commit AI settings to Zustand store (persisted to localStorage)
-      // ollamaCloudModel and custom endpoint fields are separate local state — must be explicitly
-      // included here otherwise Zustand retains stale values and reverts on next mount/restart.
+      // Custom endpoint fields are separate local state — must be explicitly included
+      // here otherwise Zustand retains stale values and reverts on next mount/restart.
       aiSettingsStore.updateSettings({
         ...aiDraft,
         aiProvider,
         cloudProvider,
-        ollamaCloudModel,
         customEndpointUrl,
         customEndpointApiKey,
         customEndpointModel,
@@ -602,25 +554,24 @@ export function Settings() {
       {
         const { geminiService } = await import('../lib/geminiService');
         const { openRouterService } = await import('../lib/openRouterService');
-        const { setCachedCloudProvider, getCloudServiceSync } =
+        const { setCachedCloudProvider } =
           await import('../lib/cloudProviderFactory');
 
         if (geminiApiKey) {
           geminiService.setApiKey(geminiApiKey);
-          const resolvedGeminiModel = (geminiModel || 'gemini-2.5-flash-lite')
-            .replace('gemini-2.5-flash-preview-05-20', 'gemini-2.5-flash-lite')
-            .replace('gemini-2.5-flash-lite-preview-06-17', 'gemini-2.5-flash-lite');
+          // Auto-heal retired Gemini 2.x ids → current 3.x (matches initCloudServicesFromDB).
+          const resolvedGeminiModel = (geminiModel || 'gemini-3.1-flash-lite')
+            .replace('gemini-2.5-flash-preview-05-20', 'gemini-3.1-flash-lite')
+            .replace('gemini-2.5-flash-lite-preview-06-17', 'gemini-3.1-flash-lite')
+            .replace('gemini-2.5-flash-lite', 'gemini-3.1-flash-lite')
+            .replace('gemini-2.5-flash', 'gemini-3.5-flash');
           geminiService.setModel(resolvedGeminiModel);
         }
         if (openRouterApiKey) {
           openRouterService.setApiKey(openRouterApiKey);
-          openRouterService.setModel(openRouterModel || 'google/gemini-2.5-flash-lite');
+          openRouterService.setModel(openRouterModel || 'google/gemini-3.1-flash-lite');
         }
-        setCachedCloudProvider(cloudProvider as 'openrouter' | 'gemini' | 'ollama' | 'openai-compatible');
-        if (cloudProvider === 'ollama' && ollamaCloudModel) {
-          const cloudSvc = getCloudServiceSync();
-          cloudSvc.setModel(ollamaCloudModel);
-        }
+        setCachedCloudProvider(cloudProvider as 'openrouter' | 'gemini' | 'openai-compatible');
       }
 
       toast.success('Settings saved', 'All preferences updated');
@@ -963,12 +914,6 @@ export function Settings() {
                           <span>Google Gemini Direct</span>
                         </div>
                       </SelectItem>
-                      <SelectItem value="ollama">
-                        <div className="flex items-center gap-2">
-                          <Server className="h-4 w-4" />
-                          <span>Ollama Cloud</span>
-                        </div>
-                      </SelectItem>
                       <SelectItem value="openai-compatible">
                         <div className="flex items-center gap-2">
                           <Link2 className="h-4 w-4" />
@@ -982,16 +927,13 @@ export function Settings() {
                       ? 'Routes through OpenRouter proxy with unified billing.'
                       : cloudProvider === 'gemini'
                         ? 'Direct access to Google Gemini API - requires separate API key.'
-                        : cloudProvider === 'openai-compatible'
-                          ? 'Any server that speaks the OpenAI /v1/chat/completions API (LM Studio, Groq, vLLM, llama.cpp, LocalAI, Azure OpenAI, etc.).'
-                          : 'Uses Ollama Cloud models (e.g., minimax-m2.7:cloud) - no API key needed.'}
+                        : 'Any server that speaks the OpenAI /v1/chat/completions API (LM Studio, Groq, vLLM, llama.cpp, LocalAI, Azure OpenAI, etc.).'}
                   </p>
                 </div>
               )}
 
-              {/* ── Cloud model config (shown for openrouter AND hybrid, but NOT for ollama) ──── */}
-              {(aiProvider === 'openrouter' || aiProvider === 'hybrid') &&
-                cloudProvider !== 'ollama' && (
+              {/* ── Cloud model config (shown for openrouter AND hybrid) ──── */}
+              {(aiProvider === 'openrouter' || aiProvider === 'hybrid') && (
                   <div className="grid gap-3 p-3 rounded-lg bg-primary/5 border border-primary/20 max-w-sm">
                     <div>
                       <Label htmlFor="orApiKey" className="text-xs mb-1 block">
@@ -1024,13 +966,12 @@ export function Settings() {
                             </SelectTrigger>
                             <SelectContent>
                               {[
-                                { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite (free)' },
-                                { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (free)' },
-                                { id: 'gemini-2.0-flash-lite', label: 'Gemini 2.0 Flash Lite (free)' },
-                                { id: 'gemini-1.5-flash', label: 'Gemini 1.5 Flash (free)' },
-                                { id: 'gemini-1.5-flash-8b', label: 'Gemini 1.5 Flash 8B (free)' },
-                                { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (paid)' },
-                                { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (paid)' },
+                                { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite (free tier)' },
+                                { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash' },
+                                { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (preview)' },
+                                { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite (legacy)' },
+                                { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (legacy)' },
+                                { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (legacy)' },
                               ].map((m) => (
                                 <SelectItem key={m.id} value={m.id} className="text-xs">{m.label}</SelectItem>
                               ))}
@@ -1069,7 +1010,7 @@ export function Settings() {
                           <Input
                             value={openRouterModel}
                             onChange={(e) => setOpenRouterModel(e.target.value)}
-                            placeholder="e.g. google/gemini-2.5-flash-lite"
+                            placeholder="e.g. google/gemini-3.1-flash-lite"
                             className="h-8 text-xs font-mono"
                           />
                           <Button
@@ -1122,52 +1063,6 @@ export function Settings() {
                     </div>
                   </div>
                 )}
-
-              {/* ── Ollama Cloud model config (shown when cloudProvider === 'ollama') ──── */}
-              {cloudProvider === 'ollama' && (
-                <div className="grid gap-3 p-3 rounded-lg bg-primary/5 border border-primary/20 max-w-sm">
-                  <div>
-                    <Label className="text-xs mb-1 block">Ollama Cloud Model</Label>
-                    <Select
-                      value={ollamaCloudModel}
-                      onValueChange={(value) => {
-                        setOllamaCloudModel(value);
-                      }}
-                    >
-                      <SelectTrigger className="h-8 text-xs">
-                        <SelectValue placeholder="Select a model" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {availableOllamaModels.length > 0 ? (
-                          availableOllamaModels.map((model) => (
-                            <SelectItem key={model} value={model} className="text-xs">
-                              {model}
-                            </SelectItem>
-                          ))
-                        ) : (
-                          <div className="p-2 text-xs text-muted-foreground">
-                            {fetchingModels
-                              ? 'Fetching models...'
-                              : 'No cloud models found — pull one with: ollama pull minimax-m2.7:cloud'}
-                          </div>
-                        )}
-                      </SelectContent>
-                    </Select>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => fetchOllamaModels()}
-                      disabled={fetchingModels}
-                      className="mt-2 h-7 text-[11px]"
-                    >
-                      <RefreshCw
-                        className={`h-3 w-3 mr-1 ${fetchingModels ? 'animate-spin' : ''}`}
-                      />
-                      {fetchingModels ? 'Fetching...' : 'Refresh Models'}
-                    </Button>
-                  </div>
-                </div>
-              )}
 
               {/* ── Custom OpenAI-compatible endpoint config ──── */}
               {cloudProvider === 'openai-compatible' && (
@@ -1486,6 +1381,53 @@ export function Settings() {
                 onChange={(v) => patchAiDraft({ autonomousAutoResumeMinutes: v })}
                 defaultValue={AI_SETTINGS_DEFAULTS.autonomousAutoResumeMinutes}
               />
+            </div>
+
+            {/* Engine for the background loop — independent of the chat provider */}
+            <div className="mt-5 pt-4 border-t">
+              <div className="text-sm font-medium mb-1">Background loop engine</div>
+              <div className="text-xs text-muted-foreground mb-3">
+                Which model runs the frequent Atlas observe→plan loop. Keep this on Local so the
+                background loop never touches your cloud free-tier — interactive chat &amp; notebook
+                analysis still use your configured cloud provider.
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                {[
+                  {
+                    value: 'local' as const,
+                    label: '💻 Local',
+                    desc: 'Runs on local qwen3:4b. Free, fast, no quota. Recommended — the loop is a decide-and-route task and content actions are still approval-gated.',
+                    color: 'border-green-500/50 bg-green-500/5',
+                  },
+                  {
+                    value: 'cloud' as const,
+                    label: '☁️ Cloud',
+                    desc: 'Runs on your configured cloud provider. Best prose quality but uses quota every cycle. Falls back to local on failure.',
+                    color: 'border-blue-500/50 bg-blue-500/5',
+                  },
+                  {
+                    value: 'inherit' as const,
+                    label: '🔗 Follow chat',
+                    desc: 'Legacy: the loop uses cloud whenever chat does. Will consume cloud quota in cloud mode.',
+                    color: 'border-amber-500/50 bg-amber-500/5',
+                  },
+                ].map((option) => (
+                  <button
+                    key={option.value}
+                    onClick={() => patchAiDraft({ autonomousAgentEngine: option.value })}
+                    className={`p-3 rounded-lg border-2 text-left transition-all ${
+                      (aiDraft.autonomousAgentEngine || 'local') === option.value
+                        ? `${option.color} ring-2 ring-primary/30`
+                        : 'border-border hover:border-muted-foreground/30'
+                    }`}
+                  >
+                    <div className="font-medium text-sm mb-1">{option.label}</div>
+                    <div className="text-[10px] text-muted-foreground leading-tight">
+                      {option.desc}
+                    </div>
+                  </button>
+                ))}
+              </div>
             </div>
           </CardContent>
         </Card>

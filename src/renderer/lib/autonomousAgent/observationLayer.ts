@@ -88,6 +88,7 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
     healthScore:    100,
     riskSummary:    { openCount: 0, criticalCount: 0, highCount: 0 },
     submittalSummary: { pendingReviewCount: 0, overdueCount: 0 },
+    procurementSummary: { packageCount: 0, packagesAtRisk: 0, bidsExpiringSoon: 0, bidsExpired: 0, overdueQueries: 0, topSignals: [] },
   };
 
   // ── Project metadata ────────────────────────────────────────────────────────
@@ -337,6 +338,33 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
     // Submittal table may not exist yet — not an error
   }
 
+  // ── Procurement (tendering) — bid validity is the key risk signal ──────────
+  // Cheap-first: one package-list query. Only when a project actually HAS tender
+  // packages do we pay for the bidder query + the procurement module import + the
+  // traffic-light maths. Projects with no procurement cost just one empty list read.
+  try {
+    const pkgsRaw = await tauriAdapter.invoke<any[]>('procurementPackage:list', { projectId }).catch(() => []);
+    if (pkgsRaw && pkgsRaw.length > 0) {
+      const { toProcPackage, toProcBidder, calculateProcurementKPIs, collectProcurementRiskSignals } =
+        await import('../procurement');
+      const bidsRaw = await tauriAdapter.invoke<any[]>('procurementBidder:list', { projectId }).catch(() => []);
+      const pkgs = pkgsRaw.map((p) => toProcPackage(p));
+      const bids = (bidsRaw || []).map(toProcBidder);
+      const kpis = calculateProcurementKPIs(pkgs, bids);
+      const signals = collectProcurementRiskSignals(pkgs, bids);
+      observation.procurementSummary = {
+        packageCount: kpis.totalPackages,
+        packagesAtRisk: kpis.packagesAtRisk,
+        bidsExpiringSoon: kpis.bidsExpiringIn14Days,
+        bidsExpired: kpis.bidsExpired,
+        overdueQueries: kpis.overdueQueries,
+        topSignals: signals.slice(0, 5).map((s) => s.message),
+      };
+    }
+  } catch {
+    // Procurement tables may not exist yet — not an error
+  }
+
   // ── Site photos (safety/quality documentation) ─────────────────────────────
   try {
     const { listPhotos } = await import('../photoDocumentationService');
@@ -365,12 +393,18 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
   const photoUrgency =
     (observation.photoSummary?.criticalSafetyCount ?? 0) * 5 +
     (observation.photoSummary?.flaggedCount ?? 0) * 2;
+  // Procurement: expired bid validity ×5 (irrecoverable — must re-tender), expiring ≤14d ×3,
+  // overdue bidder query ×2. Mirrors the contract-critical weighting of RFIs/risks.
+  const procurementUrgency =
+    (observation.procurementSummary?.bidsExpired ?? 0) * 5 +
+    (observation.procurementSummary?.bidsExpiringSoon ?? 0) * 3 +
+    (observation.procurementSummary?.overdueQueries ?? 0) * 2;
   observation.urgencyScore =
     observation.taskSummary.overdue * 3 +
     observation.stalledItems * 1 +
     observation.deadlineSummary.upcoming7d * 2 +
     observation.rfiSummary.overdueCount * 4 +
-    financeUrgency + riskUrgency + submittalUrgency + photoUrgency;
+    financeUrgency + riskUrgency + submittalUrgency + photoUrgency + procurementUrgency;
 
   observation.healthScore = calculateHealthScore(observation);
 

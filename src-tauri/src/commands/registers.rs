@@ -1577,3 +1577,345 @@ pub fn meeting_minutes_delete(id: String) -> Result<(), String> {
 // CEO + LIBRARIAN + FIELD WORKERS ARCHITECTURE
 // Upload-time preprocessing pipeline commands
 // ============================================================================
+
+// ============================================================================
+// PROCUREMENT (TENDERING) REGISTER COMMANDS  — schema v22
+// ----------------------------------------------------------------------------
+// Tender lifecycle: procurement_packages (the work package, linked to a GN project)
+// + procurement_bidders (companies invited to bid). Scalar columns hold everything
+// queryable / traffic-light-relevant; the `data` JSON column holds nested detail
+// (milestone sub-dates, queries[], clarifications[], addenda[]). Traffic-light status
+// is computed in the frontend at read time — never stored.
+// ============================================================================
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct ProcurementPackage {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "packageNo")]
+    pub package_no: String,
+    pub name: String,
+    pub category: String,
+    #[serde(rename = "respLead")]
+    pub resp_lead: String,
+    pub status: String,
+    #[serde(rename = "estimatedValue")]
+    pub estimated_value: Option<f64>,
+    pub currency: String,
+    pub description: String,
+    #[serde(rename = "bidInvitationDate")]
+    pub bid_invitation_date: Option<i64>,
+    #[serde(rename = "bidCloseDate")]
+    pub bid_close_date: Option<i64>,
+    #[serde(rename = "extensionDate")]
+    pub extension_date: Option<i64>,
+    #[serde(rename = "standstillDate")]
+    pub standstill_date: Option<i64>,
+    #[serde(rename = "awardDate")]
+    pub award_date: Option<i64>,
+    pub data: serde_json::Value,
+    #[serde(rename = "createdAt")]
+    pub created_at: i64,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+fn json_data(row: &rusqlite::Row, idx: &str) -> serde_json::Value {
+    serde_json::from_str(&row.get::<_, String>(idx).unwrap_or_else(|_| "{}".to_string()))
+        .unwrap_or_else(|_| serde_json::json!({}))
+}
+
+fn map_proc_package_row(row: &rusqlite::Row) -> rusqlite::Result<ProcurementPackage> {
+    Ok(ProcurementPackage {
+        id: row.get("id")?,
+        project_id: row.get::<_, Option<String>>("project_id").unwrap_or(None).unwrap_or_default(),
+        package_no: row.get::<_, String>("package_no").unwrap_or_default(),
+        name: row.get::<_, String>("name").unwrap_or_default(),
+        category: row.get::<_, String>("category").unwrap_or_else(|_| "general".to_string()),
+        resp_lead: row.get::<_, String>("resp_lead").unwrap_or_default(),
+        status: row.get::<_, String>("status").unwrap_or_else(|_| "Planning".to_string()),
+        estimated_value: row.get::<_, Option<f64>>("estimated_value").unwrap_or(None),
+        currency: row.get::<_, String>("currency").unwrap_or_else(|_| "ISK".to_string()),
+        description: row.get::<_, String>("description").unwrap_or_default(),
+        bid_invitation_date: row.get::<_, Option<i64>>("bid_invitation_date").unwrap_or(None),
+        bid_close_date: row.get::<_, Option<i64>>("bid_close_date").unwrap_or(None),
+        extension_date: row.get::<_, Option<i64>>("extension_date").unwrap_or(None),
+        standstill_date: row.get::<_, Option<i64>>("standstill_date").unwrap_or(None),
+        award_date: row.get::<_, Option<i64>>("award_date").unwrap_or(None),
+        data: json_data(row, "data"),
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+/// Read an i64 ms-timestamp from a json field. Returns Some(None) when the key is
+/// present-but-null (explicit clear), Some(Some(v)) for a value, None when absent.
+fn opt_i64_field(data: &serde_json::Value, key: &str) -> Option<Option<i64>> {
+    data.get(key).map(|v| v.as_i64())
+}
+fn opt_f64_field(data: &serde_json::Value, key: &str) -> Option<Option<f64>> {
+    data.get(key).map(|v| v.as_f64())
+}
+
+#[command]
+pub fn procurement_package_create(data: serde_json::Value) -> Result<ProcurementPackage, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = data.get("id").and_then(|v| v.as_str()).map(|s| s.to_string())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let blob = data.get("data").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let blob_str = serde_json::to_string(&blob).unwrap_or_else(|_| "{}".to_string());
+    database::execute(
+        "INSERT INTO procurement_packages (id, project_id, package_no, name, category, resp_lead, status, estimated_value, currency, description, bid_invitation_date, bid_close_date, extension_date, standstill_date, award_date, data, created_at, updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
+        rusqlite::params![
+            id,
+            data.get("projectId").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("packageNo").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("category").and_then(|v| v.as_str()).unwrap_or("general"),
+            data.get("respLead").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("status").and_then(|v| v.as_str()).unwrap_or("Planning"),
+            data.get("estimatedValue").and_then(|v| v.as_f64()),
+            data.get("currency").and_then(|v| v.as_str()).unwrap_or("ISK"),
+            data.get("description").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("bidInvitationDate").and_then(|v| v.as_i64()),
+            data.get("bidCloseDate").and_then(|v| v.as_i64()),
+            data.get("extensionDate").and_then(|v| v.as_i64()),
+            data.get("standstillDate").and_then(|v| v.as_i64()),
+            data.get("awardDate").and_then(|v| v.as_i64()),
+            blob_str, now, now
+        ],
+    ).map_err(|e| e.to_string())?;
+    procurement_package_get(id)?.ok_or("Package not found after create".to_string())
+}
+
+#[command]
+pub fn procurement_package_list(project_id: Option<String>) -> Result<Vec<ProcurementPackage>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let sql = match &project_id {
+        Some(_) => "SELECT * FROM procurement_packages WHERE project_id = ?1 ORDER BY package_no, created_at DESC",
+        None => "SELECT * FROM procurement_packages ORDER BY created_at DESC",
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let rows = if let Some(pid) = project_id {
+        stmt.query_map([pid], map_proc_package_row)
+    } else {
+        stmt.query_map([], map_proc_package_row)
+    }.map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn procurement_package_get(id: String) -> Result<Option<ProcurementPackage>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let mut stmt = conn.prepare("SELECT * FROM procurement_packages WHERE id = ?1").map_err(|e| e.to_string())?;
+    match stmt.query_row([&id], map_proc_package_row) {
+        Ok(p) => Ok(Some(p)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+pub fn procurement_package_update(id: String, data: serde_json::Value) -> Result<ProcurementPackage, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let current = procurement_package_get(id.clone())?.ok_or("Package not found")?;
+    let blob = data.get("data").cloned().unwrap_or_else(|| current.data.clone());
+    let blob_str = serde_json::to_string(&blob).unwrap_or_else(|_| "{}".to_string());
+
+    // Nullable fields: present-but-null clears, absent keeps current (proper clear pattern).
+    let estimated_value = opt_f64_field(&data, "estimatedValue").unwrap_or(current.estimated_value);
+    let bid_invitation_date = opt_i64_field(&data, "bidInvitationDate").unwrap_or(current.bid_invitation_date);
+    let bid_close_date = opt_i64_field(&data, "bidCloseDate").unwrap_or(current.bid_close_date);
+    let extension_date = opt_i64_field(&data, "extensionDate").unwrap_or(current.extension_date);
+    let standstill_date = opt_i64_field(&data, "standstillDate").unwrap_or(current.standstill_date);
+    let award_date = opt_i64_field(&data, "awardDate").unwrap_or(current.award_date);
+
+    let rows = database::execute(
+        "UPDATE procurement_packages SET package_no=?1, name=?2, category=?3, resp_lead=?4, status=?5, estimated_value=?6, currency=?7, description=?8, bid_invitation_date=?9, bid_close_date=?10, extension_date=?11, standstill_date=?12, award_date=?13, data=?14, updated_at=?15 WHERE id=?16",
+        rusqlite::params![
+            data.get("packageNo").and_then(|v| v.as_str()).unwrap_or(&current.package_no),
+            data.get("name").and_then(|v| v.as_str()).unwrap_or(&current.name),
+            data.get("category").and_then(|v| v.as_str()).unwrap_or(&current.category),
+            data.get("respLead").and_then(|v| v.as_str()).unwrap_or(&current.resp_lead),
+            data.get("status").and_then(|v| v.as_str()).unwrap_or(&current.status),
+            estimated_value,
+            data.get("currency").and_then(|v| v.as_str()).unwrap_or(&current.currency),
+            data.get("description").and_then(|v| v.as_str()).unwrap_or(&current.description),
+            bid_invitation_date, bid_close_date, extension_date, standstill_date, award_date,
+            blob_str, now, id
+        ],
+    ).map_err(|e| e.to_string())?;
+    if rows == 0 { return Err("Package update failed: no rows affected".to_string()); }
+    procurement_package_get(id)?.ok_or("Package not found after update".to_string())
+}
+
+#[command]
+pub fn procurement_package_delete(id: String) -> Result<(), String> {
+    // ON DELETE CASCADE removes the package's bidders too.
+    database::execute("DELETE FROM procurement_packages WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// -- Bidders -------------------------------------------------------------------
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct ProcurementBidder {
+    pub id: String,
+    #[serde(rename = "packageId")]
+    pub package_id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "companyName")]
+    pub company_name: String,
+    #[serde(rename = "contactId")]
+    pub contact_id: Option<String>,
+    #[serde(rename = "contactPerson")]
+    pub contact_person: String,
+    pub email: String,
+    pub phone: String,
+    pub status: String,
+    #[serde(rename = "bidAmount")]
+    pub bid_amount: Option<f64>,
+    pub currency: String,
+    #[serde(rename = "bidSubmittedDate")]
+    pub bid_submitted_date: Option<i64>,
+    #[serde(rename = "originalBidValidity")]
+    pub original_bid_validity: Option<i64>,
+    pub notes: String,
+    pub data: serde_json::Value,
+    #[serde(rename = "createdAt")]
+    pub created_at: i64,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+fn map_proc_bidder_row(row: &rusqlite::Row) -> rusqlite::Result<ProcurementBidder> {
+    Ok(ProcurementBidder {
+        id: row.get("id")?,
+        package_id: row.get::<_, Option<String>>("package_id").unwrap_or(None).unwrap_or_default(),
+        project_id: row.get::<_, Option<String>>("project_id").unwrap_or(None).unwrap_or_default(),
+        company_name: row.get::<_, String>("company_name").unwrap_or_default(),
+        contact_id: row.get::<_, Option<String>>("contact_id").unwrap_or(None),
+        contact_person: row.get::<_, String>("contact_person").unwrap_or_default(),
+        email: row.get::<_, String>("email").unwrap_or_default(),
+        phone: row.get::<_, String>("phone").unwrap_or_default(),
+        status: row.get::<_, String>("status").unwrap_or_else(|_| "Invited".to_string()),
+        bid_amount: row.get::<_, Option<f64>>("bid_amount").unwrap_or(None),
+        currency: row.get::<_, String>("currency").unwrap_or_else(|_| "ISK".to_string()),
+        bid_submitted_date: row.get::<_, Option<i64>>("bid_submitted_date").unwrap_or(None),
+        original_bid_validity: row.get::<_, Option<i64>>("original_bid_validity").unwrap_or(None),
+        notes: row.get::<_, String>("notes").unwrap_or_default(),
+        data: json_data(row, "data"),
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+#[command]
+pub fn procurement_bidder_create(data: serde_json::Value) -> Result<ProcurementBidder, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = data.get("id").and_then(|v| v.as_str()).map(|s| s.to_string())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let blob = data.get("data").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let blob_str = serde_json::to_string(&blob).unwrap_or_else(|_| "{}".to_string());
+    database::execute(
+        "INSERT INTO procurement_bidders (id, package_id, project_id, company_name, contact_id, contact_person, email, phone, status, bid_amount, currency, bid_submitted_date, original_bid_validity, notes, data, created_at, updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+        rusqlite::params![
+            id,
+            data.get("packageId").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("projectId").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("companyName").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("contactId").and_then(|v| v.as_str()),
+            data.get("contactPerson").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("email").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("phone").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("status").and_then(|v| v.as_str()).unwrap_or("Invited"),
+            data.get("bidAmount").and_then(|v| v.as_f64()),
+            data.get("currency").and_then(|v| v.as_str()).unwrap_or("ISK"),
+            data.get("bidSubmittedDate").and_then(|v| v.as_i64()),
+            data.get("originalBidValidity").and_then(|v| v.as_i64()),
+            data.get("notes").and_then(|v| v.as_str()).unwrap_or(""),
+            blob_str, now, now
+        ],
+    ).map_err(|e| e.to_string())?;
+    procurement_bidder_get(id)?.ok_or("Bidder not found after create".to_string())
+}
+
+#[command]
+pub fn procurement_bidder_list(package_id: Option<String>, project_id: Option<String>) -> Result<Vec<ProcurementBidder>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    if let Some(pkg) = package_id {
+        let mut stmt = conn.prepare("SELECT * FROM procurement_bidders WHERE package_id = ?1 ORDER BY created_at").map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([pkg], map_proc_bidder_row).map_err(|e| e.to_string())?;
+        return rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string());
+    }
+    if let Some(pid) = project_id {
+        let mut stmt = conn.prepare("SELECT * FROM procurement_bidders WHERE project_id = ?1 ORDER BY created_at").map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([pid], map_proc_bidder_row).map_err(|e| e.to_string())?;
+        return rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string());
+    }
+    let mut stmt = conn.prepare("SELECT * FROM procurement_bidders ORDER BY created_at").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], map_proc_bidder_row).map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn procurement_bidder_get(id: String) -> Result<Option<ProcurementBidder>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let mut stmt = conn.prepare("SELECT * FROM procurement_bidders WHERE id = ?1").map_err(|e| e.to_string())?;
+    match stmt.query_row([&id], map_proc_bidder_row) {
+        Ok(b) => Ok(Some(b)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+pub fn procurement_bidder_update(id: String, data: serde_json::Value) -> Result<ProcurementBidder, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let current = procurement_bidder_get(id.clone())?.ok_or("Bidder not found")?;
+    let blob = data.get("data").cloned().unwrap_or_else(|| current.data.clone());
+    let blob_str = serde_json::to_string(&blob).unwrap_or_else(|_| "{}".to_string());
+
+    // contactId: present-but-null clears, absent keeps current.
+    let contact_id = if data.get("contactId").is_some() {
+        data.get("contactId").and_then(|v| v.as_str()).map(|s| s.to_string())
+    } else { current.contact_id.clone() };
+    let bid_amount = opt_f64_field(&data, "bidAmount").unwrap_or(current.bid_amount);
+    let bid_submitted_date = opt_i64_field(&data, "bidSubmittedDate").unwrap_or(current.bid_submitted_date);
+    let original_bid_validity = opt_i64_field(&data, "originalBidValidity").unwrap_or(current.original_bid_validity);
+
+    let rows = database::execute(
+        "UPDATE procurement_bidders SET company_name=?1, contact_id=?2, contact_person=?3, email=?4, phone=?5, status=?6, bid_amount=?7, currency=?8, bid_submitted_date=?9, original_bid_validity=?10, notes=?11, data=?12, updated_at=?13 WHERE id=?14",
+        rusqlite::params![
+            data.get("companyName").and_then(|v| v.as_str()).unwrap_or(&current.company_name),
+            contact_id,
+            data.get("contactPerson").and_then(|v| v.as_str()).unwrap_or(&current.contact_person),
+            data.get("email").and_then(|v| v.as_str()).unwrap_or(&current.email),
+            data.get("phone").and_then(|v| v.as_str()).unwrap_or(&current.phone),
+            data.get("status").and_then(|v| v.as_str()).unwrap_or(&current.status),
+            bid_amount,
+            data.get("currency").and_then(|v| v.as_str()).unwrap_or(&current.currency),
+            bid_submitted_date, original_bid_validity,
+            data.get("notes").and_then(|v| v.as_str()).unwrap_or(&current.notes),
+            blob_str, now, id
+        ],
+    ).map_err(|e| e.to_string())?;
+    if rows == 0 { return Err("Bidder update failed: no rows affected".to_string()); }
+    procurement_bidder_get(id)?.ok_or("Bidder not found after update".to_string())
+}
+
+#[command]
+pub fn procurement_bidder_delete(id: String) -> Result<(), String> {
+    database::execute("DELETE FROM procurement_bidders WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
+    Ok(())
+}

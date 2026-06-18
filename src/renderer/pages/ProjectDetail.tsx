@@ -16,6 +16,7 @@ import { RFITracker } from '../components/project/RFITracker';
 import { ChangeOrderRegister } from './ChangeOrderRegister';
 import { RiskRegister } from './RiskRegister';
 import { SubmittalRegister } from './SubmittalRegister';
+import { ProcurementRegister } from './ProcurementRegister';
 import { TransmittalRegister } from './TransmittalRegister';
 import { PhotoDocumentation } from '../components/project/PhotoDocumentation';
 import { TimeTracker } from '../components/project/TimeTracker';
@@ -69,6 +70,7 @@ import {
   ToggleRight,
   Mail,
   FileCheck,
+  Gavel,
 } from 'lucide-react';
 import { ScaffoldReviewModal } from '../components/project/ScaffoldReviewModal';
 import { createAndExtractSession, listSessions, type ScaffoldSession } from '../lib/scaffoldSessionService';
@@ -584,6 +586,10 @@ export function ProjectDetail() {
             <FileCheck className="h-4 w-4" />
             Submittals
           </TabsTrigger>
+          <TabsTrigger value="procurement" className="gap-2">
+            <Gavel className="h-4 w-4" />
+            Procurement
+          </TabsTrigger>
           <TabsTrigger value="emails" className="gap-2">
             <Mail className="h-4 w-4" />
             Emails
@@ -947,6 +953,10 @@ export function ProjectDetail() {
 
         <TabsContent value="submittals" className="space-y-4">
           <SubmittalRegister projectId={project.id} />
+        </TabsContent>
+
+        <TabsContent value="procurement" className="space-y-4">
+          <ProcurementRegister projectId={project.id} />
         </TabsContent>
 
         <TabsContent value="transmittals" className="space-y-4">

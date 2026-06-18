@@ -181,6 +181,18 @@ const channelMap: Record<string, string> = {
   'submittal:update': 'submittal_update',
   'submittal:delete': 'submittal_delete',
 
+  // Procurement (tendering) register (schema v22)
+  'procurementPackage:create': 'procurement_package_create',
+  'procurementPackage:list': 'procurement_package_list',
+  'procurementPackage:get': 'procurement_package_get',
+  'procurementPackage:update': 'procurement_package_update',
+  'procurementPackage:delete': 'procurement_package_delete',
+  'procurementBidder:create': 'procurement_bidder_create',
+  'procurementBidder:list': 'procurement_bidder_list',
+  'procurementBidder:get': 'procurement_bidder_get',
+  'procurementBidder:update': 'procurement_bidder_update',
+  'procurementBidder:delete': 'procurement_bidder_delete',
+
   // Contact Registry (schema v17)
   'contact:create': 'contact_create',
   'contact:list': 'contact_list',
@@ -243,7 +255,6 @@ const channelMap: Record<string, string> = {
   ref_tree_delete: 'ref_tree_delete',
   'ai:ollama_request': 'ai_ollama_request',
   ai_stream_chat: 'ai_stream_chat', // Streaming command (no colon - direct name)
-  ollama_cloud_stream_chat: 'ollama_cloud_stream_chat', // Ollama Cloud streaming (native Ollama API)
   'log:getContent': 'get_log_content', // Log viewer
 
   // RFI (Request For Information) system
@@ -439,6 +450,7 @@ async function tauriInvoke<T>(channel: string, data?: unknown): Promise<T> {
           args = dataObj;
           // Map camelCase to snake_case for specific keys
           if (args.projectId) args.project_id = args.projectId;
+          if (args.packageId) args.package_id = args.packageId;
           if (args.taskId) args.task_id = args.taskId;
           if (args.knowledgeBaseId) args.knowledge_base_id = args.knowledgeBaseId;
           if (args.docId) args.doc_id = args.docId;

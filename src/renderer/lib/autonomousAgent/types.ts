@@ -135,6 +135,17 @@ export interface AgentObservation {
     criticalSafetyCount: number; // photos whose AI analysis found high/critical safety concerns
   };
 
+  /** Procurement (tendering) health */
+  procurementSummary?: {
+    packageCount: number;
+    packagesAtRisk: number;      // package traffic-light = red
+    bidsExpiringSoon: number;    // active bids with validity ≤ 14 days
+    bidsExpired: number;         // active bids with validity in the past
+    overdueQueries: number;      // bidder queries unanswered > 3 days
+    /** human-readable top signals for the planning prompt */
+    topSignals: string[];
+  };
+
   /** Urgency score — used to prioritise which project to process first */
   urgencyScore: number;
 
@@ -261,12 +272,17 @@ export const AUTONOMOUS_TOOL_WHITELIST = new Set([
   'create_change_order',
   'create_risk',
   'create_submittal',
+  'create_procurement_package',
   // PM-specific updates (no approval needed — updating existing records)
   'update_rfi',
   'update_risk',
   'update_submittal',
   'update_change_order',
   'update_transmittal',
+  // Procurement bidder ops (no approval — low-stakes, like updating a record)
+  'add_bidder',
+  'update_bidder',
+  'list_procurement',
   // PM-specific reads (no approval needed)
   'list_rfis',
   'list_rfi',
@@ -293,6 +309,7 @@ export const APPROVAL_REQUIRED_TOOLS = new Set([
   'create_change_order',
   'create_risk',
   'create_submittal',
+  'create_procurement_package',
 ]);
 
 // ── Persistence Keys ────────────────────────────────────────────────────────

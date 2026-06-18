@@ -56,48 +56,32 @@ export function getCachedCloudTestResult(): 'ok' | 'fail' | null {
   return _cloudTestCache.result;
 }
 
-// ── Ollama Health Cache ────────────────────────────────────────────────────────
-// Provides a cached health check for OllamaAdapter.isConfigured() so it doesn't
-// block the UI with a synchronous network call. TTL = 30 seconds.
-
-interface OllamaHealthState {
-  healthy: boolean;
-  timestamp: number | null;
-  checking: boolean;
-}
-
-const ollamaHealthCache: OllamaHealthState = {
-  healthy: true, // Optimistic default — assume healthy until proven otherwise
-  timestamp: null,
-  checking: false,
-};
-
-async function checkOllamaHealth(): Promise<void> {
-  if (ollamaHealthCache.checking) return; // Prevent concurrent checks
-  ollamaHealthCache.checking = true;
+/**
+ * Authoritative cloud health check — a minimal REAL generation against the CONFIGURED
+ * model (same as the Settings "Test Model"), cached. Use this (not ping()) for status
+ * UI: a dead/renamed model id passes a key+connectivity ping but fails here, so this is
+ * what keeps the header status dots in sync with the Settings Connection Status panel.
+ * Returns null when no cloud provider is configured. Cached for CLOUD_TEST_CACHE_TTL.
+ */
+export async function runCloudModelTest(): Promise<'ok' | 'fail' | null> {
+  const svc = getCloudServiceSync();
+  if (!svc?.isConfigured?.()) return null;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
-    const data = await invoke('ollama_health_check');
-    ollamaHealthCache.healthy = !!data;
-    ollamaHealthCache.timestamp = Date.now();
+    const reply = await svc.chat('Say OK', undefined, { maxTokens: 10 });
+    const result: 'ok' | 'fail' = reply?.response?.trim() ? 'ok' : 'fail';
+    setCachedCloudTestResult(result);
+    return result;
   } catch {
-    ollamaHealthCache.healthy = false;
-    ollamaHealthCache.timestamp = Date.now();
-  } finally {
-    ollamaHealthCache.checking = false;
+    setCachedCloudTestResult('fail');
+    return 'fail';
   }
 }
 
-/** Force-refresh the Ollama health cache (e.g., when user selects Ollama Cloud in Settings) */
-export async function refreshOllamaCloudHealth(): Promise<boolean> {
-  await checkOllamaHealth();
-  return ollamaHealthCache.healthy;
-}
-
-/** Get the current cached Ollama health status */
-export function getOllamaCloudHealthStatus(): { healthy: boolean; lastChecked: number | null } {
-  return { healthy: ollamaHealthCache.healthy, lastChecked: ollamaHealthCache.timestamp };
-}
+// Ollama Cloud was removed as a cloud provider (v3.15.1). After the llama.cpp
+// migration it routed :cloud models through llama-server and timed out; it also
+// required the user to install/discover/maintain models manually. Cloud = OpenRouter,
+// Gemini Direct, or a custom OpenAI-compatible endpoint. Local stack (aiProvider
+// 'ollama' for vision/OCR/embeddings + llama.cpp for text) is unaffected.
 
 /**
  * Unified Cloud Service interface
@@ -140,7 +124,7 @@ export interface CloudService {
   /**
    * Get the provider name for logging
    */
-  getProviderName(): 'openrouter' | 'gemini' | 'ollama' | 'openai-compatible';
+  getProviderName(): 'openrouter' | 'gemini' | 'openai-compatible';
 
   /**
    * Lightweight connectivity check — actually pings the provider endpoint.
@@ -188,7 +172,6 @@ export function getCloudService(): CloudService {
   const { cloudProvider } = useAiSettingsStore.getState();
 
   if (cloudProvider === 'gemini') return new GeminiAdapter();
-  if (cloudProvider === 'ollama') return new OllamaAdapter();
   if (cloudProvider === 'openai-compatible') return new OpenAICompatibleAdapter();
   return new OpenRouterAdapter();
 }
@@ -197,9 +180,9 @@ export function getCloudService(): CloudService {
  * Get cloud service synchronously (without React) - uses last known value
  * Useful for non-React contexts
  */
-let cachedCloudProvider: 'openrouter' | 'gemini' | 'ollama' | 'openai-compatible' = 'openrouter';
+let cachedCloudProvider: 'openrouter' | 'gemini' | 'openai-compatible' = 'openrouter';
 
-export function setCachedCloudProvider(provider: 'openrouter' | 'gemini' | 'ollama' | 'openai-compatible'): void {
+export function setCachedCloudProvider(provider: 'openrouter' | 'gemini' | 'openai-compatible'): void {
   cachedCloudProvider = provider;
 }
 
@@ -207,245 +190,10 @@ export function getCloudServiceSync(): CloudService {
   if (cachedCloudProvider === 'gemini') {
     return new GeminiAdapter();
   }
-  if (cachedCloudProvider === 'ollama') {
-    return new OllamaAdapter();
-  }
   if (cachedCloudProvider === 'openai-compatible') {
     return new OpenAICompatibleAdapter();
   }
   return new OpenRouterAdapter();
-}
-
-/**
- * Ollama Cloud Adapter — uses native Ollama API for cloud models
- *
- * Routes through the `ollama_cloud_stream_chat` Tauri command which talks
- * directly to Ollama at localhost:11434 (NOT through llama-server).
- * This correctly supports Ollama cloud models like `minimax-m2.7:cloud`.
- */
-class OllamaAdapter implements CloudService {
-  private currentModel: string = '';
-
-  private resolveModel(override?: string): string {
-    if (override) return override;
-    if (this.currentModel) return this.currentModel;
-    return useAiSettingsStore.getState().ollamaCloudModel || 'minimax-m2.7:cloud';
-  }
-
-  chat(prompt: string, systemPrompt?: string, _options?: CloudChatOptions): Promise<CloudResponse> {
-    const model = this.resolveModel(_options?.model);
-    const messages = this.buildMessages(prompt, systemPrompt);
-
-    return trackAiPerformance(
-      'ollama',
-      model,
-      'chat',
-      async () => {
-        const chunks: string[] = [];
-        const iter = this.streamChat(messages, {
-          maxTokens: _options?.maxTokens || 2000,
-        });
-        for await (const chunk of iter) {
-          chunks.push(chunk);
-        }
-        const responseText = chunks.join('');
-        return { response: responseText, model };
-      },
-      (result) => Math.ceil((result?.response?.length || 0) / 4) || 0
-    );
-  }
-
-  async *streamChat(
-    messages: Array<{ role: string; content: string }>,
-    options?: CloudChatOptions
-  ): AsyncGenerator<string, void, unknown> {
-    const model = this.resolveModel(options?.model);
-
-    try {
-      const streamId = `oc_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
-      const tokenQueue: string[] = [];
-      let tokenCallback: ((token: string) => void) | null = null;
-      let isDone = false;
-      let streamError: Error | null = null;
-
-      // Listen for Tauri events — same event names as ai_stream_chat
-      const unlistenToken = await tauriAdapter.listen(
-        'ai-stream-token',
-        (event: any) => {
-          if (event.payload.streamId === streamId) {
-            const tok: string = event.payload.token ?? '';
-            if (tok) {
-              tokenQueue.push(tok);
-            }
-            if (tokenCallback) {
-              tokenCallback(tok);
-              tokenCallback = null;
-            }
-          }
-        }
-      );
-
-      const unlistenDone = await tauriAdapter.listen(
-        'ai-stream-done',
-        (event: any) => {
-          if (event.payload.streamId === streamId) {
-            isDone = true;
-            if (tokenCallback) {
-              tokenCallback('');
-              tokenCallback = null;
-            }
-          }
-        }
-      );
-
-      const unlistenError = await tauriAdapter.listen(
-        'ai-stream-error',
-        (event: any) => {
-          if (event.payload.streamId === streamId) {
-            isDone = true;
-            streamError = new Error(event.payload.error);
-            if (tokenCallback) {
-              tokenCallback('');
-              tokenCallback = null;
-            }
-          }
-        }
-      );
-
-      // Start the stream via Tauri IPC — uses ollama_cloud_stream_chat
-      // which talks directly to Ollama at localhost:11434 (NOT llama-server)
-      tauriAdapter
-        .invoke('ollama_cloud_stream_chat', {
-          model,
-          messages,
-          streamId,
-          numPredict: options?.maxTokens || 2000,
-          temperature: 0.7,
-        })
-        .catch((err: any) => {
-          isDone = true;
-          streamError = err;
-          if (tokenCallback) {
-            tokenCallback('');
-            tokenCallback = null;
-          }
-        });
-
-      let responseText = '';
-
-      try {
-        const STREAM_TIMEOUT = 600000; // 10 min hard limit
-        const LOAD_TIMEOUT = 120000; // 120s for first token (cloud models need time)
-        const TOKEN_TIMEOUT = 30000; // 30s between tokens
-        const startTime = Date.now();
-        let firstTokenArrived = false;
-        let lastTokenTime = Date.now();
-
-        while (!isDone || tokenQueue.length > 0) {
-          const now = Date.now();
-          if (now - startTime > STREAM_TIMEOUT) break;
-          if (!firstTokenArrived && now - lastTokenTime > LOAD_TIMEOUT) break;
-          if (firstTokenArrived && now - lastTokenTime > TOKEN_TIMEOUT) break;
-          if (streamError) throw streamError;
-
-          if (tokenQueue.length > 0) {
-            const tok = tokenQueue.shift()!;
-            if (tok) {
-              firstTokenArrived = true;
-              lastTokenTime = Date.now();
-              responseText += tok;
-              yield tok;
-            }
-          } else if (!isDone) {
-            await new Promise<void>((resolve) => {
-              tokenCallback = () => resolve();
-              setTimeout(resolve, 100);
-            });
-          }
-        }
-      } finally {
-        unlistenToken();
-        unlistenDone();
-        unlistenError();
-
-        // Record performance
-        if (responseText) {
-          trackAiPerformance(
-            'ollama',
-            model,
-            'stream_chat',
-            async () => ({ response: responseText, model }),
-            () => Math.ceil(responseText.length / 4)
-          ).catch(console.warn);
-        }
-      }
-    } catch (error) {
-      trackAiPerformance(
-        'ollama',
-        model,
-        'stream_chat',
-        async () => {
-          throw error;
-        },
-        undefined,
-        undefined
-      ).catch(console.warn);
-      throw error;
-    }
-  }
-
-  isConfigured(): boolean {
-    // Ollama Cloud doesn't need an API key, but does need Ollama running.
-    // Use cached health status with 30s TTL to avoid blocking the UI.
-    // On first call or after TTL expiry, optimistically return true and
-    // trigger an async health check that updates the cache.
-    const now = Date.now();
-    if (ollamaHealthCache.timestamp && now - ollamaHealthCache.timestamp < 30000) {
-      return ollamaHealthCache.healthy;
-    }
-    // Trigger async health check (non-blocking)
-    checkOllamaHealth();
-    // Return last known state, or true if we haven't checked yet
-    return ollamaHealthCache.healthy;
-  }
-
-  async ping(): Promise<boolean> {
-    // Ollama cloud = local Ollama, reuse the IPC health check
-    try {
-      await tauriAdapter.invoke<any>('ollama_health_check');
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  getModel(): string {
-    return this.resolveModel();
-  }
-
-  setApiKey(_key: string): void {
-    // No API key needed for Ollama Cloud
-  }
-
-  setModel(model: string): void {
-    this.currentModel = model;
-  }
-
-  getProviderName(): 'ollama' {
-    return 'ollama';
-  }
-
-  private buildMessages(
-    prompt: string,
-    systemPrompt?: string
-  ): Array<{ role: string; content: string }> {
-    const messages: Array<{ role: string; content: string }> = [];
-    if (systemPrompt) {
-      messages.push({ role: 'system', content: systemPrompt });
-    }
-    messages.push({ role: 'user', content: prompt });
-    return messages;
-  }
 }
 
 /**
@@ -859,14 +607,20 @@ export async function initCloudServicesFromDB(): Promise<void> {
       openRouterService.setApiKey(settings.openRouterApiKey);
     }
     if (settings.openRouterModel) {
-      const OR_DEFAULT = 'google/gemini-2.5-flash-lite';
+      const OR_DEFAULT = 'google/gemini-3.1-flash-lite';
       const correctedORModel = (settings.openRouterModel as string)
         .replace('arcee-ai/arcee-trinity-large-preview:free', OR_DEFAULT)
         .replace('arcee-ai/trinity-large-preview:free', OR_DEFAULT)
         .replace('arcee-ai/arcee-trinity-mini:free', OR_DEFAULT)
         .replace('arcee-ai/trinity-mini:free', OR_DEFAULT)
         .replace('nousresearch/hermes-3-llama-3.1-405b:free', OR_DEFAULT)
-        .replace('google/gemini-flash-2.0', OR_DEFAULT);
+        .replace('google/gemini-flash-2.0', OR_DEFAULT)
+        // OpenRouter retired the Gemini 2.5 line (moved to 3.x) — auto-heal saved
+        // dead ids so cloud mode keeps working without the user re-picking a model.
+        // flash-lite replacement MUST precede the flash one (substring) to avoid
+        // mangling "...flash-lite" into "...3.5-flash-lite".
+        .replace('google/gemini-2.5-flash-lite', 'google/gemini-3.1-flash-lite')
+        .replace('google/gemini-2.5-flash', 'google/gemini-3.5-flash');
       openRouterService.setModel(correctedORModel);
     }
 
@@ -875,20 +629,29 @@ export async function initCloudServicesFromDB(): Promise<void> {
       geminiService.setApiKey(settings.geminiApiKey);
     }
     if (settings.geminiModel) {
+      // Current free-tier-friendly default. Google retired/superseded the 2.x/1.5
+      // preview line with Gemini 3.x; migrate any saved old id up to the current
+      // flash-lite so direct-Gemini free-tier mode keeps working and stays current.
+      // ORDER MATTERS: replace more-specific suffixes before their substrings, and
+      // flash-lite before flash (flash is a substring of flash-lite).
+      const GEM_DEFAULT = 'gemini-3.1-flash-lite';
       const migratedGeminiModel = (settings.geminiModel as string)
-        // Upgrade old preview/exp models → gemini-2.5-flash-lite (current free-tier default)
-        .replace('gemini-2.5-flash-preview-05-20', 'gemini-2.5-flash-lite')
-        .replace('gemini-2.5-flash-lite-preview-06-17', 'gemini-2.5-flash-lite')
-        .replace('gemini-2.0-flash-exp', 'gemini-2.5-flash-lite')
-        .replace('gemini-2.0-flash-001', 'gemini-2.5-flash-lite')
-        .replace('gemini-1.5-flash-8b', 'gemini-2.5-flash-lite')
-        .replace('gemini-1.5-flash', 'gemini-2.5-flash-lite');
+        .replace('gemini-2.5-flash-preview-05-20', GEM_DEFAULT)
+        .replace('gemini-2.5-flash-lite-preview-06-17', GEM_DEFAULT)
+        .replace('gemini-2.0-flash-exp', GEM_DEFAULT)
+        .replace('gemini-2.0-flash-001', GEM_DEFAULT)
+        .replace('gemini-2.0-flash-lite', GEM_DEFAULT)
+        .replace('gemini-2.0-flash', GEM_DEFAULT)
+        .replace('gemini-1.5-flash-8b', GEM_DEFAULT)
+        .replace('gemini-1.5-flash', GEM_DEFAULT)
+        .replace('gemini-2.5-flash-lite', GEM_DEFAULT)
+        .replace('gemini-2.5-flash', 'gemini-3.5-flash');
       geminiService.setModel(migratedGeminiModel);
     }
 
     // --- Cached provider ---
     if (settings.cloudProvider) {
-      setCachedCloudProvider(settings.cloudProvider as 'openrouter' | 'gemini' | 'ollama' | 'openai-compatible');
+      setCachedCloudProvider(settings.cloudProvider as 'openrouter' | 'gemini' | 'openai-compatible');
     }
 
     console.log(
@@ -906,7 +669,6 @@ export async function initCloudServicesFromDB(): Promise<void> {
  */
 export function isAnyCloudConfigured(): boolean {
   const { cloudProvider } = useAiSettingsStore.getState();
-  if (cloudProvider === 'ollama') return true; // Ollama needs no API key
   if (cloudProvider === 'openai-compatible') return new OpenAICompatibleAdapter().isConfigured();
   return openRouterService.isConfigured() || geminiService.isConfigured();
 }

@@ -172,7 +172,7 @@ export function createGeminiTools(): GeminiTool[] {
 
 class GeminiService {
   private apiKey: string | null = null;
-  private model: string = 'gemini-2.5-flash-lite'; // Default: better free tier quotas
+  private model: string = 'gemini-3.1-flash-lite'; // Default: current free-tier-friendly flash-lite (2.5 line is previous-gen)
   private baseUrl = 'https://generativelanguage.googleapis.com/v1beta';
 
   setApiKey(key: string) {

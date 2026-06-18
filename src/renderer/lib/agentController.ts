@@ -451,6 +451,12 @@ const ROUTE_REGISTRY: Record<string, RouteConfig> = {
   UPDATE_SUBMITTAL: { tool: 'update_submittal', isWrite: true },
   LIST_SUBMITTALS: { tool: 'list_submittals' },
 
+  // ── Construction: Procurement (tendering) ──────────────────────────────────
+  CREATE_PROCUREMENT_PACKAGE: { tool: 'create_procurement_package', isWrite: true },
+  ADD_BIDDER: { tool: 'add_bidder', isWrite: true },
+  UPDATE_BIDDER: { tool: 'update_bidder', isWrite: true },
+  LIST_PROCUREMENT: { tool: 'list_procurement' },
+
   // ── Construction: Transmittals ─────────────────────────────────────────────
   LIST_TRANSMITTALS: { tool: 'list_transmittals' },
 
@@ -683,13 +689,11 @@ export class AgentController {
   private setupModeChangeListener() {
     let previousProvider = useAiSettingsStore.getState().aiProvider;
     let previousCloudProvider = useAiSettingsStore.getState().cloudProvider;
-    let previousOllamaCloudModel = useAiSettingsStore.getState().ollamaCloudModel;
 
-    // Track aiProvider, cloudProvider, and ollamaCloudModel changes
+    // Track aiProvider + cloudProvider changes
     useAiSettingsStore.subscribe((state) => {
       const newProvider = state.aiProvider;
       const newCloudProvider = state.cloudProvider;
-      const newOllamaCloudModel = state.ollamaCloudModel;
 
       if (previousProvider && newProvider !== previousProvider) {
         console.log(
@@ -702,25 +706,11 @@ export class AgentController {
         console.log(
           `[AgentController] Cloud provider changed: ${previousCloudProvider} -> ${newCloudProvider}, updating cloud service`
         );
-        setCachedCloudProvider(newCloudProvider as 'openrouter' | 'gemini' | 'ollama');
-      }
-
-      // Apply ollamaCloudModel change immediately so it takes effect without restart
-      if (
-        newCloudProvider === 'ollama' &&
-        newOllamaCloudModel &&
-        newOllamaCloudModel !== previousOllamaCloudModel
-      ) {
-        const cloudSvc = getCloudService();
-        cloudSvc.setModel(newOllamaCloudModel);
-        console.log(
-          `[AgentController] Ollama Cloud model updated: ${previousOllamaCloudModel} -> ${newOllamaCloudModel}`
-        );
+        setCachedCloudProvider(newCloudProvider);
       }
 
       previousProvider = newProvider;
       previousCloudProvider = newCloudProvider;
-      previousOllamaCloudModel = newOllamaCloudModel;
     });
   }
 
@@ -745,7 +735,7 @@ export class AgentController {
       console.log('[AgentController] Initializing with Ollama backend');
 
       // Initialize cloud provider from settings
-      const { cloudProvider, ollamaCloudModel } = useAiSettingsStore.getState();
+      const { cloudProvider } = useAiSettingsStore.getState();
       setCachedCloudProvider(cloudProvider);
       console.log('[AgentController] Cloud provider set to:', cloudProvider);
 
@@ -753,13 +743,6 @@ export class AgentController {
       // This is the authoritative init path — it runs regardless of which page is open
       // so Gemini/OpenRouter work in Notebook even if ChatInterface was never mounted.
       await initCloudServicesFromDB();
-
-      // Set the Ollama Cloud model if applicable
-      if (cloudProvider === 'ollama' && ollamaCloudModel) {
-        const cloudSvc = getCloudService();
-        cloudSvc.setModel(ollamaCloudModel);
-        console.log('[AgentController] Ollama Cloud model set to:', ollamaCloudModel);
-      }
 
       // Check Ollama health
       const health = await ollamaService.checkHealth();
@@ -1161,17 +1144,10 @@ export class AgentController {
     console.log(`[AgentController] Using policy: ${policy.mode} (useCloud=${useCloud})`);
 
     // Get cloud provider setting
-    const { cloudProvider } = useAiSettingsStore.getState();
-
-    // Handle Ollama Cloud specially — it uses native Ollama streaming (not llama-server)
-    const useOllamaCloud =
-      cloudProvider === 'ollama' && (aiProvider === 'openrouter' || aiProvider === 'hybrid');
-
     // Compute cloud service based on provider setting
     const cloudService = getCloudService();
-    // For Ollama Cloud, treat as configured (no API key needed)
-    const useCloudConfigured = useOllamaCloud || cloudService.isConfigured();
-    const providerName = useOllamaCloud ? 'ollama' : cloudService.getProviderName();
+    const useCloudConfigured = cloudService.isConfigured();
+    const providerName = cloudService.getProviderName();
 
     // Compute legacy variables for downstream code that references them
     const forceOpenRouter = aiProvider === 'openrouter' && useCloudConfigured;
@@ -1503,8 +1479,8 @@ export class AgentController {
         const name =
           providerName === 'gemini'
             ? 'Google Gemini'
-            : providerName === 'ollama'
-              ? 'Ollama Cloud'
+            : providerName === 'openai-compatible'
+              ? 'Custom Endpoint'
               : 'OpenRouter';
         const model = cloudService.getModel();
         // Translate common API errors to human-readable messages
@@ -4120,6 +4096,11 @@ User's original request: "${message}"`;
       'update_change_order',
       'delete_change_order',
       'list_change_orders',
+      // Procurement (tendering) register
+      'create_procurement_package',
+      'add_bidder',
+      'update_bidder',
+      'list_procurement',
       'list_contacts',
       'send_telegram_message',
     ];

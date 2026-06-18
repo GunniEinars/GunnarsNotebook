@@ -21,7 +21,7 @@ import { NAVIGATE_EVENT, DATA_CHANGED_EVENT } from './constants';
 export { DATA_CHANGED_EVENT };
 
 export interface DataChangedDetail {
-  type: 'project' | 'task' | 'event' | 'note' | 'rfi' | 'change_order' | 'risk' | 'submittal' | 'transmittal' | 'email_intel' | 'meeting_minutes' | 'all' | 'folder';
+  type: 'project' | 'task' | 'event' | 'note' | 'rfi' | 'change_order' | 'risk' | 'submittal' | 'transmittal' | 'email_intel' | 'meeting_minutes' | 'procurement' | 'all' | 'folder';
   action: 'create' | 'update' | 'delete' | 'write';
   id?: string;
   /** Project the changed entity belongs to — used by the autonomous agent for targeted reactive cycles */
@@ -2742,6 +2742,93 @@ Generate the intelligence report.`;
           await tauriAdapter.invoke<any>('submittal:delete', { id: delSubId });
           emitDataChanged({ type: 'submittal', action: 'delete', id: delSubId });
           return { content: `Deleted submittal ${delSubId}.` };
+        }
+
+        // ── PROCUREMENT (TENDERING) TOOLS ───────────────────────────────────────
+        case 'create_procurement_package': {
+          const { projectId: pkgProjId, _projectName: pkgProjName, name: pkgName, packageNo,
+            category: pkgCat, respLead, status: pkgStatus, estimatedValue, currency: pkgCcy,
+            description: pkgDesc, bidInvitationDate, bidCloseDate } = toolCall.args;
+          if (!pkgName) return { content: 'Error: name is required.' };
+          let resolvedPkgProjId = pkgProjId;
+          if (!resolvedPkgProjId && pkgProjName) {
+            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+            const needle = String(pkgProjName).trim().toLowerCase();
+            resolvedPkgProjId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
+              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
+          }
+          if (!resolvedPkgProjId) return { content: 'Error: could not find project. Provide projectId directly.' };
+          const pkg = await tauriAdapter.invoke<any>('procurementPackage:create', {
+            data: {
+              projectId: resolvedPkgProjId,
+              name: pkgName,
+              packageNo: packageNo || '',
+              category: pkgCat || 'general',
+              respLead: respLead || '',
+              status: pkgStatus || 'Planning',
+              estimatedValue: estimatedValue != null ? Number(estimatedValue) : null,
+              currency: pkgCcy || 'ISK',
+              description: pkgDesc || '',
+              bidInvitationDate: bidInvitationDate ? new Date(bidInvitationDate).getTime() : null,
+              bidCloseDate: bidCloseDate ? new Date(bidCloseDate).getTime() : null,
+            },
+          });
+          if (pkg) emitDataChanged({ type: 'procurement', action: 'create', id: pkg.id, projectId: resolvedPkgProjId });
+          return { content: `Created procurement package "${pkgName}"${packageNo ? ` (${packageNo})` : ''}.` };
+        }
+
+        case 'add_bidder': {
+          const { packageId: bidPkgId, companyName, contactPerson, email: bidEmail, phone: bidPhone,
+            status: bidStatus, bidAmount, currency: bidCcy, bidSubmittedDate, originalBidValidity, notes: bidNotes } = toolCall.args;
+          if (!bidPkgId) return { content: 'Error: packageId is required.' };
+          if (!companyName) return { content: 'Error: companyName is required.' };
+          const pkg = await tauriAdapter.invoke<any>('procurementPackage:get', { id: bidPkgId });
+          if (!pkg) return { content: 'Error: package not found. Provide a valid packageId.' };
+          const bidder = await tauriAdapter.invoke<any>('procurementBidder:create', {
+            data: {
+              packageId: bidPkgId,
+              projectId: pkg.projectId,
+              companyName,
+              contactPerson: contactPerson || '',
+              email: bidEmail || '',
+              phone: bidPhone || '',
+              status: bidStatus || 'Invited',
+              bidAmount: bidAmount != null ? Number(bidAmount) : null,
+              currency: bidCcy || 'ISK',
+              bidSubmittedDate: bidSubmittedDate ? new Date(bidSubmittedDate).getTime() : null,
+              originalBidValidity: originalBidValidity ? new Date(originalBidValidity).getTime() : null,
+              notes: bidNotes || '',
+            },
+          });
+          if (bidder) emitDataChanged({ type: 'procurement', action: 'create', id: bidder.id, projectId: pkg.projectId });
+          return { content: `Added bidder "${companyName}" to package "${pkg.name}".` };
+        }
+
+        case 'update_bidder': {
+          const { id: upBidId, status: upBidSt, bidAmount: upBidAmt, bidSubmittedDate: upBidSub,
+            originalBidValidity: upBidVal, notes: upBidNotes } = toolCall.args;
+          if (!upBidId) return { content: 'Error: id is required.' };
+          const upBidData: Record<string, any> = {};
+          if (upBidSt !== undefined) upBidData.status = upBidSt;
+          if (upBidAmt !== undefined) upBidData.bidAmount = upBidAmt != null ? Number(upBidAmt) : null;
+          if (upBidSub !== undefined) upBidData.bidSubmittedDate = upBidSub ? new Date(upBidSub).getTime() : null;
+          if (upBidVal !== undefined) upBidData.originalBidValidity = upBidVal ? new Date(upBidVal).getTime() : null;
+          if (upBidNotes !== undefined) upBidData.notes = upBidNotes;
+          const updated = await tauriAdapter.invoke<any>('procurementBidder:update', { id: upBidId, data: upBidData });
+          emitDataChanged({ type: 'procurement', action: 'update', id: upBidId, projectId: updated?.projectId });
+          return { content: `Updated bidder ${upBidId}.` };
+        }
+
+        case 'list_procurement': {
+          const { projectId: lpProjId } = toolCall.args;
+          const pkgs = (await tauriAdapter.invoke<any[]>('procurementPackage:list', lpProjId ? { projectId: lpProjId } : {})) || [];
+          if (pkgs.length === 0) return { content: 'No procurement packages found.' };
+          const bids = (await tauriAdapter.invoke<any[]>('procurementBidder:list', lpProjId ? { projectId: lpProjId } : {})) || [];
+          const lines = pkgs.map((p: any) => {
+            const n = bids.filter((b: any) => b.packageId === p.id).length;
+            return `- ${p.packageNo ? p.packageNo + ' ' : ''}${p.name} [${p.status}] — ${n} bidder(s) (ID: ${p.id})`;
+          });
+          return { content: `Found ${pkgs.length} procurement package(s):\n${lines.join('\n')}` };
         }
 
         // ── TIME ENTRY TOOLS ────────────────────────────────────────────────────

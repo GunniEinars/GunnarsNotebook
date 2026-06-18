@@ -778,33 +778,50 @@ async fn handle_notebook_chat_completions(
         clean_reply.push_str(&error_notice);
     }
 
-    // If clean_reply is empty (model returned only action blocks) and actions ran,
-    // build a confirmation summary so the user gets real feedback, not a vague fallback.
-    if clean_reply.trim().is_empty() && !action_results.is_empty() {
-        let summaries: Vec<String> = action_results.iter().filter_map(|r| {
-            let tool = r.get("tool")?.as_str()?;
-            let result = r.get("result")?;
-            match tool {
-                "create_task" => {
-                    let title = result.get("title")?.as_str()?;
-                    Some(format!("✅ Task created: \"{}\"", title))
+    // When actions CREATED records, make the reply name them — even if the model already
+    // added a sentence (its sentence is often vague, e.g. "I've completed your request",
+    // which is useless out-of-office on Telegram). This guarantees the user sees WHAT was
+    // captured. Dedupe: skip a line whose title the model already mentioned.
+    if !action_results.is_empty() {
+        let created: Vec<(&str, String)> = action_results
+            .iter()
+            .filter_map(|r| {
+                let tool = r.get("tool")?.as_str()?;
+                let result = r.get("result")?;
+                let label = match tool {
+                    "create_task" => "Task",
+                    "create_event" => "Event",
+                    "create_note" => "Note",
+                    "create_project" => "Project",
+                    _ => return None, // updates/deletes/etc. don't need a "created" line
+                };
+                let title = result
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .or_else(|| result.get("name").and_then(|v| v.as_str()))
+                    .unwrap_or("")
+                    .to_string();
+                Some((label, title))
+            })
+            .collect();
+
+        let lines: Vec<String> = created
+            .iter()
+            .filter(|(_, title)| title.is_empty() || !clean_reply.contains(title.as_str()))
+            .map(|(label, title)| {
+                if title.is_empty() {
+                    format!("✅ {} created", label)
+                } else {
+                    format!("✅ {} created: \"{}\"", label, title)
                 }
-                "create_event" => {
-                    let title = result.get("title")?.as_str()?;
-                    Some(format!("✅ Event created: \"{}\"", title))
-                }
-                "create_note" => {
-                    let title = result.get("title")?.as_str().unwrap_or("note");
-                    Some(format!("✅ Note created: \"{}\"", title))
-                }
-                "create_project" => {
-                    let name = result.get("name")?.as_str()?;
-                    Some(format!("✅ Project created: \"{}\"", name))
-                }
-                t => Some(format!("✅ {} done", t)),
-            }
-        }).collect();
-        clean_reply = summaries.join("\n");
+            })
+            .collect();
+
+        if clean_reply.trim().is_empty() {
+            clean_reply = lines.join("\n");
+        } else if !lines.is_empty() {
+            clean_reply = format!("{}\n\n{}", clean_reply.trim(), lines.join("\n"));
+        }
     }
 
     // Build OpenAI-compatible response
@@ -1493,9 +1510,13 @@ async fn call_ai_chat(
         if ai_provider == "openrouter" || ai_provider == "hybrid" {
             if let Some(key) = settings.open_router_api_key.as_ref() {
                 if !key.is_empty() {
-                    let model = settings.open_router_model
-                        .as_deref()
-                        .unwrap_or("google/gemini-2.5-flash-lite");
+                    // OpenRouter retired the Gemini 2.5 line — auto-heal saved dead ids
+                    // (and the unset default) to the current 3.x equivalents.
+                    let model = match settings.open_router_model.as_deref() {
+                        None | Some("google/gemini-2.5-flash-lite") => "google/gemini-3.1-flash-lite",
+                        Some("google/gemini-2.5-flash") => "google/gemini-3.5-flash",
+                        Some(m) => m,
+                    };
                     return crate::commands::call_openrouter_chat(&messages_with_language, key, model).await;
                 }
             }

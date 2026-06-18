@@ -7,7 +7,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { tauriAdapter } from '../../lib/tauriAdapter';
-import { getCloudServiceSync, getCachedCloudTestResult } from '../../lib/cloudProviderFactory';
+import { getCloudServiceSync, getCachedCloudTestResult, runCloudModelTest } from '../../lib/cloudProviderFactory';
 
 type DotState = 'ok' | 'error' | 'checking';
 
@@ -43,10 +43,9 @@ export function AiStatusDots() {
     const cloudConfigured = svc?.isConfigured() ?? false;
     const cloudProvider = cloudConfigured ? svc.getProviderName() : undefined;
 
-    const [localResult, ollamaResult, cloudPingResult] = await Promise.allSettled([
+    const [localResult, ollamaResult] = await Promise.allSettled([
       tauriAdapter.invoke<any>('ai:llamacppHealth'),
       tauriAdapter.invoke<any>('ollama_health_check'),
-      cloudConfigured ? svc.ping() : Promise.resolve(false),
     ]);
 
     const localOk = localResult.status === 'fulfilled' && localResult.value?.healthy === true;
@@ -54,12 +53,15 @@ export function AiStatusDots() {
     // ollama_health_check has no .healthy — a fulfilled call means Ollama is reachable
     const embeddingsOk = ollamaResult.status === 'fulfilled';
 
-    // Prefer the cached full-model test result (written by Settings.testCloudModel)
-    // over the lightweight ping. This keeps the header dots in sync with the
-    // Connection Status panel in Settings.
-    const cachedResult = getCachedCloudTestResult();
-    const pingOk = cloudPingResult.status === 'fulfilled' && cloudPingResult.value === true;
-    const cloudOk = cloudConfigured && (cachedResult !== null ? cachedResult === 'ok' : pingOk);
+    // Cloud: use the SAME authoritative real-model test as the Settings Connection Status
+    // panel (a dead/renamed model id passes a key-only ping but must show RED here).
+    // Prefer the fresh shared cache; only run a real test when it's stale/absent. With the
+    // 5-min cache that's at most one tiny generation per 5 min when cloud is configured.
+    let cloudResult: 'ok' | 'fail' | null = cloudConfigured ? getCachedCloudTestResult() : null;
+    if (cloudConfigured && cloudResult === null) {
+      cloudResult = await runCloudModelTest();
+    }
+    const cloudOk = cloudResult === 'ok';
 
     setStatus({
       local: localOk ? 'ok' : 'error',
@@ -82,7 +84,13 @@ export function AiStatusDots() {
 
   const tooltip = [
     `Local AI: ${status.local === 'ok' ? 'Online' : status.local === 'checking' ? 'Checking…' : 'Offline'}${status.localModel ? ` (${status.localModel})` : ''}`,
-    `Cloud AI: ${status.cloud === 'ok' ? 'Configured' : 'Not configured'}${status.cloudProvider ? ` (${status.cloudProvider})` : ''}`,
+    `Cloud AI: ${
+      status.cloud === 'checking'
+        ? 'Checking…'
+        : status.cloudProvider
+          ? `${status.cloud === 'ok' ? 'Responding' : 'Not responding — check model/key'} (${status.cloudProvider})`
+          : 'Not configured'
+    }`,
     `Embeddings: ${status.embeddings === 'ok' ? 'Online' : status.embeddings === 'checking' ? 'Checking…' : 'Offline'}`,
     '',
     'Click to open Settings',

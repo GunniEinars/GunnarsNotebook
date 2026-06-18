@@ -77,6 +77,13 @@ const STATUS_CONFIG: Record<RfiStatus, { label: string; color: string; icon: Rea
   rejected:     { label: 'Rejected',     color: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300',           icon: XCircle },
 };
 
+// Safe accessor — an RFI whose status isn't in STATUS_CONFIG (legacy/dirty data) must
+// not crash the page; fall back to a neutral chip showing the raw status string.
+function statusCfg(status: string): { label: string; color: string; icon: React.ComponentType<any> } {
+  return STATUS_CONFIG[status as RfiStatus]
+    ?? { label: status || 'Unknown', color: 'bg-muted text-muted-foreground border-border', icon: STATUS_CONFIG.draft.icon };
+}
+
 const PRIORITY_COLOR: Record<RfiPriority, string> = {
   low:      'text-green-600',
   medium:   'text-yellow-600',
@@ -116,7 +123,7 @@ function backendToRfi(r: any, projects: Project[]): Rfi {
 function exportRfisToCSV(rfis: Rfi[]): boolean {
   const headers = ['RFI No.', 'Subject', 'Status', 'Priority', 'Raised By', 'Sent To', 'Date Raised', 'Response Due', 'Cost Impact', 'Project', 'Question', 'Response'];
   const rows = rfis.map(r => [
-    r.rfiNo, r.subject, STATUS_CONFIG[r.status].label, r.priority,
+    r.rfiNo, r.subject, statusCfg(r.status).label, r.priority,
     r.raisedBy, r.sentTo,
     r.dateRaised ? new Date(r.dateRaised).toLocaleDateString('en-GB') : '',
     r.responseDue ? new Date(r.responseDue).toLocaleDateString('en-GB') : '',
@@ -156,7 +163,7 @@ function printRfiRegister(rfis: Rfi[], projectName = 'All Projects'): boolean {
     return `<tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'}${overdue ? ';border-left:3px solid #ef4444' : ''}">
       <td style="font-weight:700;font-family:monospace;color:#0f172a;white-space:nowrap">${r.rfiNo || '—'}</td>
       <td style="font-weight:600;color:#0f172a">${r.subject}</td>
-      <td><span style="display:inline-block;padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[r.status]};color:${statusColor[r.status]};border:1px solid ${statusColor[r.status]}40">${STATUS_CONFIG[r.status].label}</span></td>
+      <td><span style="display:inline-block;padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[r.status]};color:${statusColor[r.status]};border:1px solid ${statusColor[r.status]}40">${statusCfg(r.status).label}</span></td>
       <td style="font-weight:700;color:${priorityColor[r.priority]}">${r.priority.charAt(0).toUpperCase() + r.priority.slice(1)}</td>
       <td style="color:#475569;font-size:8.5pt">${r.raisedBy || '—'}</td>
       <td style="color:#475569;font-size:8.5pt">${r.sentTo || '—'}</td>
@@ -175,7 +182,7 @@ function printRfiRegister(rfis: Rfi[], projectName = 'All Projects'): boolean {
           <span class="detail-ref">${r.rfiNo || '—'}</span>
           <span class="detail-subject">${r.subject}</span>
           <span style="margin-left:auto;display:flex;gap:6px;align-items:center">
-            <span style="padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[r.status]};color:${statusColor[r.status]};border:1px solid ${statusColor[r.status]}40">${STATUS_CONFIG[r.status].label}</span>
+            <span style="padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[r.status]};color:${statusColor[r.status]};border:1px solid ${statusColor[r.status]}40">${statusCfg(r.status).label}</span>
             <span style="font-weight:700;color:${priorityColor[r.priority]};font-size:8pt">${r.priority.toUpperCase()}</span>
           </span>
         </div>
@@ -273,7 +280,7 @@ ${detailSections ? `
 }
 
 function printRfi(r: Rfi) {
-  const sc = STATUS_CONFIG[r.status];
+  const sc = statusCfg(r.status);
   const badgeColors: Record<RfiStatus, string> = {
     draft: '#94a3b8', submitted: '#3b82f6', under_review: '#f59e0b',
     answered: '#22c55e', closed: '#6b7280', rejected: '#ef4444',
@@ -530,7 +537,7 @@ function Field({ label, value, block }: { label: string; value?: string | number
 
 function RfiDetailDialog({ rfi, onClose, onEdit }: { rfi: Rfi | null; onClose: () => void; onEdit: (r: Rfi) => void }) {
   if (!rfi) return null;
-  const sc = STATUS_CONFIG[rfi.status];
+  const sc = statusCfg(rfi.status);
   const isOverdue = rfi.responseDue && rfi.responseDue < Date.now() && !['answered', 'closed'].includes(rfi.status);
   return (
     <Dialog open={!!rfi} onOpenChange={(v) => !v && onClose()}>
@@ -948,7 +955,7 @@ export function RfiLog() {
             <tbody>
               <AnimatePresence initial={false}>
                 {filtered.map((r) => {
-                  const sc = STATUS_CONFIG[r.status];
+                  const sc = statusCfg(r.status);
                   const StatusIcon = sc.icon;
                   const isOverdue = r.responseDue && r.responseDue < Date.now() && !['answered','closed'].includes(r.status);
                   return (
