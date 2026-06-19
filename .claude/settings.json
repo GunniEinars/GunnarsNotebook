@@ -81,7 +81,22 @@
       "Bash(awk '{print $5, $9}')",
       "WebFetch(domain:openrouter.ai)",
       "Bash(awk '/^async fn handle_command\\\\\\(/ && !done {while\\(\\(getline line < \"/c/tmp/tg_status.rs\"\\)>0\\) print line; done=1} {print}' telegram_bot.rs)",
-      "Bash(mv telegram_bot.rs.tmp telegram_bot.rs)"
+      "Bash(mv telegram_bot.rs.tmp telegram_bot.rs)",
+      "Bash(git commit *)",
+      "Read(//tmp/**)",
+      "Bash(git -c core.pager=cat diff --stat HEAD)",
+      "Bash(git -c core.pager=cat diff --cached --stat HEAD)",
+      "Bash(git -c core.pager=cat diff --cached --name-status)",
+      "Bash(git tag *)",
+      "Bash(git -c core.pager=cat log --oneline -1)",
+      "Bash(git -c core.pager=cat branch)",
+      "Bash(git -c core.pager=cat status -s)",
+      "Bash(git -c core.pager=cat log --oneline --graph --all -15)",
+      "Bash(git branch *)",
+      "Bash(git -c core.pager=cat log --oneline -1 main)",
+      "Bash(git -c core.pager=cat branch -vv)",
+      "Bash(git -c core.pager=cat tag --list \"v3.*\")",
+      "Bash(git -c core.pager=cat log --oneline -3)"
     ],
     "additionalDirectories": [
       "\\tmp",
