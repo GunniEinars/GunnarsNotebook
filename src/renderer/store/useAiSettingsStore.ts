@@ -52,7 +52,7 @@ export interface AiSettings {
   /** @deprecated Use foregroundModel directly. */
   unifiedModel?: string;
 
-  /** Context window size (tokens). FIXED at 8192 — never change this! */
+  /** Context window size (tokens). FIXED at MODELS.DEFAULT_NUM_CTX (16384) — never change mid-session (prevents KV cache reallocation). */
   numCtx: number;
 
   /** Max output tokens for standard chat. */
@@ -133,7 +133,7 @@ export const AI_SETTINGS_DEFAULTS: AiSettings = {
   keepRecentMessages: 4,
   backgroundAgentsEnabled: true,
   idleThresholdMinutes: 2,
-  localContextChars: 8000, // qwen3.5:9b: optimized for 8K chars to leverage larger context window
+  localContextChars: 8000, // local qwen3:4b conversation budget (chars); slider range 2000–8000
   aiTrustLevel: 'supervised' as const, // Default: AI can create/update, deletes need confirmation
   morningBriefEnabled: true, // Phase 8C: Show morning brief on Dashboard by default
   morningBriefAiSynthesis: false, // Risk 2: AI synthesis off by default (adds latency)
@@ -143,6 +143,49 @@ export const AI_SETTINGS_DEFAULTS: AiSettings = {
   autonomousAutoResumeMinutes: 2, // 2 minutes of inactivity → resume
   autonomousAgentEngine: 'local', // Run the frequent background loop on local qwen3:4b → no cloud quota burn
 };
+
+/**
+ * Returns mode-appropriate defaults for a given provider + loop engine.
+ *
+ * Token limits follow the CHAT model (local = lean, cloud = spacious).
+ * Rate limits follow the LOOP engine (local = free → generous, cloud = paid → conservative).
+ */
+export function computeAdaptiveDefaults(
+  aiProvider: string,
+  autonomousAgentEngine: 'local' | 'cloud' | 'inherit'
+): Pick<
+  AiSettings,
+  | 'chatNumPredict'
+  | 'deepNumPredict'
+  | 'toolNumPredict'
+  | 'autonomousActionsPerHour'
+  | 'autonomousActionsPerDay'
+> {
+  const isLocalChat = aiProvider === 'ollama';
+
+  // Resolve effective loop cost: 'inherit' mirrors the chat provider
+  const effectiveEngine =
+    autonomousAgentEngine === 'inherit'
+      ? isLocalChat
+        ? 'local'
+        : 'cloud'
+      : autonomousAgentEngine;
+  const isLocalLoop = effectiveEngine === 'local';
+
+  // NOTE: localContextChars is intentionally NOT adapted here — it is the LOCAL
+  // model's conversation budget (consumed only by getLocalPolicy()) and is
+  // irrelevant in cloud mode. It has one fixed sensible default.
+  return {
+    // Output token limits: local model is slow/small → keep outputs lean.
+    // Cloud can afford large outputs (faster, bigger, smarter — more room).
+    chatNumPredict: isLocalChat ? 1024 : 3072,
+    deepNumPredict: isLocalChat ? 2048 : 6144,
+    toolNumPredict: isLocalChat ? 256 : 512,
+    // Rate limits: local loop is free → be generous; cloud → cost-conscious
+    autonomousActionsPerHour: isLocalLoop ? 4 : 2,
+    autonomousActionsPerDay: isLocalLoop ? 100 : 30,
+  };
+}
 
 interface AiSettingsStore extends AiSettings {
   updateSettings: (patch: Partial<AiSettings>) => void;

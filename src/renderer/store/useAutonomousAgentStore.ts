@@ -68,6 +68,9 @@ interface AutonomousAgentState {
   setSessionOverride: (text: string | null) => void;
   /** Update the current loop interval displayed in the UI */
   setCurrentInterval: (ms: number) => void;
+  /** Last urgency score computed by the observation layer */
+  lastUrgencyScore: number;
+  setLastUrgencyScore: (score: number) => void;
 }
 
 export const useAutonomousAgentStore = create<AutonomousAgentState>((set, get) => ({
@@ -82,6 +85,7 @@ export const useAutonomousAgentStore = create<AutonomousAgentState>((set, get) =
   errorState: { hasError: false, message: null, since: null },
   sessionOverride: null,
   currentIntervalMs: 60_000,
+  lastUrgencyScore: 0,
 
   // Actions
   addGoal: (projectId, description) => {
@@ -182,6 +186,7 @@ export const useAutonomousAgentStore = create<AutonomousAgentState>((set, get) =
   },
 
   setCurrentInterval: (ms) => set({ currentIntervalMs: ms }),
+  setLastUrgencyScore: (score) => set({ lastUrgencyScore: score }),
 }));
 
 // ── Fix C: Bootstrap approvals from SQLite on module init ─────────────────────

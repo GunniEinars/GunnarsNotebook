@@ -76,9 +76,9 @@ export async function executePlan(
     }
   }
 
-  // Session limit
-  sessionActionCount++;
-  if (sessionActionCount > MAX_PER_SESSION) {
+  // Session limit (checked here without incrementing — the increment happens in
+  // _executeStep so that blocked/pending-approval actions don't burn the counter).
+  if (sessionActionCount >= MAX_PER_SESSION) {
     appWarn('[ExecutionLayer]', `Session action limit reached (${MAX_PER_SESSION})`);
     return { success: false, content: `Session action limit reached (${MAX_PER_SESSION})` };
   }
@@ -171,6 +171,9 @@ async function _executeStep(plan: AgentPlan, projectId: string): Promise<StepRes
   const step = plan.steps[0];
   step.status = 'running';
   lastExecutionTime = Date.now();
+  // A real execution attempt is happening now — count it against the session guard
+  // here (not at queue time) so blocked/pending-approval actions never inflate it.
+  sessionActionCount++;
   // Daily count is incremented only for real writes — not for skipped/blocked results
 
   try {

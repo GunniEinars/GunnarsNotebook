@@ -1,9 +1,31 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-06-18
-**Version:** 3.15.1
+**Build Date:** 2026-06-19
+**Version:** 3.16.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · migration test passed · Vite build clean
+**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
+
+---
+
+## v3.16.0 (2026-06-19) — Mode-adaptive AI settings + deep audit fixes (4 silent bugs) + dead-code removal
+
+**Mode-adaptive AI settings (new feature).** Switching AI provider or Atlas loop engine in Settings now auto-tunes the performance + rate limits to the chosen mode, instead of leaving stale manual values the user had to know to change.
+- `computeAdaptiveDefaults(provider, engine)` (`useAiSettingsStore.ts`): **local chat** → lean output budgets (chat 1024 / deep 2048 / tool 256 tokens); **cloud/hybrid** → spacious (3072 / 6144 / 512) since cloud is faster, bigger, smarter and needs the room. **Local loop** (free) → 4 actions/hr, 100/day; **cloud loop** (paid) → 2/hr, 30/day. Applied on the provider dropdown + loop-engine button (with a toast); `localContextChars` is intentionally NOT provider-adapted (it's a local-only budget consumed by `getLocalPolicy()`).
+- **Dashboard Atlas panel** (`AutonomousAgentPanel.tsx`): the cryptic "checks every 180min" now reads "<urgency> · scan every Xmin" with a colour-coded urgency word (quiet/low/moderate/elevated/critical) so users understand the loop speeds up automatically under load. New `lastUrgencyScore` in `useAutonomousAgentStore`, set each cycle in `AutonomousAgent.scheduleNextTick`.
+
+**Audit fixes — 4 silent bugs (no error shown, feature just didn't work):**
+1. **Dead dashboard feature restored** — `scaffold_list_sessions` was the only `*_list` command with a required (non-`Option`) `project_id`. The dashboard "Scaffold sessions awaiting review" + AI scaffold-context call it with `{}` → Tauri rejected the missing arg → silent `.catch(()=>[])` → always empty. Fixed to `Option<String>` (filters when given, returns all when omitted), matching every other list command.
+2. **Atlas tool gate** — `isValidToolName()` (filters ALL parsed chat tool calls) was missing 10 tools that are BOTH advertised in the live `toolSchemas.ts` catalog AND implemented in `toolExecutor`: `folder_*` (read/write/list/create_directory/delete/file_exists) + `autonomous_*` (enable/add_goal/complete_goal/list_goals). The model called them → silently dropped → nothing ran. Added all 10; the invariant **advertised ⊆ gate ⊆ implemented** now holds.
+3. **Session-count inflation** (`executionLayer.ts`) — `sessionActionCount++` ran before the daily/sandbox/approval gates, so approval-required + blocked actions burned the session counter without executing (and `executeApprovedAction` bypassed the guard). Moved the increment into `_executeStep` (the single real-execution path), matching the already-correct `lastExecutionTime`/daily-count gating.
+4. **Context-budget consistency** — `localContextChars` had 4 conflicting defaults (store 8000 / slider-max 6000 / readers 4500); the documented 8000 could never be set. Unified to 8000 (slider 2000–8000, all readers 8000). Corrected stale `num_ctx` docs/UI that claimed "8192" — runtime is actually `MODELS.DEFAULT_NUM_CTX` = **16384** (docs only; runtime unchanged).
+
+**Dead-code removal:**
+- Deleted `src/renderer/lib/aiTools.ts` (~1,520 lines: `aiTools`/`ollamaTools`/`AI_SYSTEM_PROMPT`) — **zero importers** repo-wide; `toolSchemas.ts` is the live tool catalog. Verified dead via exhaustive static + dynamic-import + barrel sweep.
+- Removed 2 vestigial gate entries (`create_knowledgebase`, `link_knowledgebase`) — advertised nowhere, no executor case; KB/notebook creation is UI-driven.
+
+**Audit verification (no fix needed):** full IPC cross-check — all 199 frontend invokes resolve to registered Rust handlers (0 lost connections); DATA_CHANGED listeners balanced 23/23; all settings have live consumers; RFI/submittal overdue math correct (`responseDue`/`dueDate` are `number` ms in wire types); Ollama Cloud removal clean.
+
+Verified: `npx tsc --noEmit` 0 errors · `cargo check` 0 errors.
 
 ---
 
@@ -21,7 +43,7 @@
 
 | Artifact       | Path                                                                                                               |
 |----------------|--------------------------------------------------------------------------------------------------------------------|
-| NSIS Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.15.1_x64-setup.exe`              |
+| NSIS Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.16.0_x64-setup.exe`              |
 | Executable     | `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe`                                            |
 
 ---

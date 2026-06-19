@@ -2268,34 +2268,59 @@ pub fn scaffold_get_session(session_id: String) -> Result<serde_json::Value, Str
     Ok(result)
 }
 
-/// List scaffold sessions for a project
+/// List scaffold sessions. When `project_id` is provided, filters to that project;
+/// when omitted (None), returns ALL sessions across projects (used by the dashboard
+/// "awaiting review" surfacing + AI scaffold context). Matches the Option<String>
+/// pattern of the other *_list commands so a `{}` invoke does not error.
 #[tauri::command]
-pub fn scaffold_list_sessions(project_id: String) -> Result<Vec<serde_json::Value>, String> {
+pub fn scaffold_list_sessions(project_id: Option<String>) -> Result<Vec<serde_json::Value>, String> {
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
 
-    let mut stmt = conn
-        .prepare("SELECT id, project_id, kb_ids, status, extraction_json, created_items, pending_items, template_id, created_at, updated_at FROM scaffold_sessions WHERE project_id = ?1 ORDER BY created_at DESC")
-        .map_err(|e| format!("Failed to prepare: {}", e))?;
+    // Shared row → json mapper (keeps the two query branches identical).
+    let map_row = |row: &rusqlite::Row| -> rusqlite::Result<serde_json::Value> {
+        Ok(serde_json::json!({
+            "id": row.get::<_, String>(0)?,
+            "project_id": row.get::<_, String>(1)?,
+            "kb_ids": row.get::<_, String>(2)?,
+            "status": row.get::<_, String>(3)?,
+            "extraction_json": row.get::<_, String>(4)?,
+            "created_items": row.get::<_, String>(5)?,
+            "pending_items": row.get::<_, String>(6)?,
+            "template_id": row.get::<_, Option<String>>(7)?,
+            "created_at": row.get::<_, i64>(8)?,
+            "updated_at": row.get::<_, i64>(9)?,
+        }))
+    };
 
-    let result = stmt
-        .query_map(rusqlite::params![project_id], |row| {
-            Ok(serde_json::json!({
-                "id": row.get::<_, String>(0)?,
-                "project_id": row.get::<_, String>(1)?,
-                "kb_ids": row.get::<_, String>(2)?,
-                "status": row.get::<_, String>(3)?,
-                "extraction_json": row.get::<_, String>(4)?,
-                "created_items": row.get::<_, String>(5)?,
-                "pending_items": row.get::<_, String>(6)?,
-                "template_id": row.get::<_, Option<String>>(7)?,
-                "created_at": row.get::<_, i64>(8)?,
-                "updated_at": row.get::<_, i64>(9)?,
-            }))
-        })
-        .map_err(|e| format!("Failed to query: {}", e))?
-        .filter_map(|r| r.ok())
-        .collect();
+    let cols = "id, project_id, kb_ids, status, extraction_json, created_items, pending_items, template_id, created_at, updated_at";
+
+    let result: Vec<serde_json::Value> = match project_id {
+        Some(pid) => {
+            let mut stmt = conn
+                .prepare(&format!("SELECT {} FROM scaffold_sessions WHERE project_id = ?1 ORDER BY created_at DESC", cols))
+                .map_err(|e| format!("Failed to prepare: {}", e))?;
+            // Bind to a local so `stmt` outlives the borrowed MappedRows iterator
+            // (returning the chain inline drops stmt while still borrowed — E0597).
+            let rows: Vec<serde_json::Value> = stmt
+                .query_map(rusqlite::params![pid], map_row)
+                .map_err(|e| format!("Failed to query: {}", e))?
+                .filter_map(|r| r.ok())
+                .collect();
+            rows
+        }
+        None => {
+            let mut stmt = conn
+                .prepare(&format!("SELECT {} FROM scaffold_sessions ORDER BY created_at DESC", cols))
+                .map_err(|e| format!("Failed to prepare: {}", e))?;
+            let rows: Vec<serde_json::Value> = stmt
+                .query_map(rusqlite::params![], map_row)
+                .map_err(|e| format!("Failed to query: {}", e))?
+                .filter_map(|r| r.ok())
+                .collect();
+            rows
+        }
+    };
 
     Ok(result)
 }

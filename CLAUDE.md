@@ -89,7 +89,7 @@
 
 ---
 
-## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.15.1
+## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.16.0
 
 Engineering project management app for **Verkís hf.** (Icelandic engineering consultancy). Optimized for Icelandic-language content and ÍST 35:2018 construction contract workflows.
 

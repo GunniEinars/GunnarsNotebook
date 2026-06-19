@@ -3,7 +3,7 @@
  *
  * Model Architecture (CPU-first, single-brain, 32GB RAM):
  * - Main:       qwen3:4b-instruct — ALL non-vision, non-embedding work
- *               keep_alive=-1 (always resident), num_ctx=8192 (fixed)
+ *               keep_alive=-1 (always resident), num_ctx=16384 (fixed)
  *               ~80 tok/s prefill; TTF floor 120s on cold CPU
  * - Vision:     qwen3-vl:4b-instruct — image Q&A, diagrams, OCR fallback
  *               keep_alive=600s (10 min TTL)
@@ -96,7 +96,7 @@ export type ModelTier = 'tool' | 'chat' | 'vision' | 'ocr' | 'embedding';
 // ============================================================================
 
 // FIXED: Never change num_ctx mid-session. Prevents KV cache reallocation.
-const STANDARD_NUM_CTX = MODELS.DEFAULT_NUM_CTX; // 8192
+const STANDARD_NUM_CTX = MODELS.DEFAULT_NUM_CTX; // 16384
 
 // Generation limits — read from settings store at request time so
 // changes in Settings UI take effect without a restart.

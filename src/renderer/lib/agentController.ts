@@ -4051,9 +4051,8 @@ User's original request: "${message}"`;
       'summarize_project',
       'get_project_context',
       'analyze_and_create_tasks',
-      // Knowledge base
-      'create_knowledgebase',
-      'link_knowledgebase',
+      // Knowledge base (no create_knowledgebase/link_knowledgebase agent tool —
+      // KB/notebook creation is UI-driven; the agent only links/queries existing ones)
       'link_knowledge_base_to_project',
       'unlink_knowledge_base_from_project',
       'list_knowledge_bases',
@@ -4103,6 +4102,18 @@ User's original request: "${message}"`;
       'list_procurement',
       'list_contacts',
       'send_telegram_message',
+      // Folder / file-system tools (advertised in toolSchemas + implemented in toolExecutor)
+      'folder_read_file',
+      'folder_write_file',
+      'folder_list',
+      'folder_create_directory',
+      'folder_delete',
+      'folder_file_exists',
+      // Autonomous-agent control tools (advertised in toolSchemas + implemented in toolExecutor)
+      'autonomous_enable',
+      'autonomous_add_goal',
+      'autonomous_complete_goal',
+      'autonomous_list_goals',
     ];
     return validTools.includes(name);
   }

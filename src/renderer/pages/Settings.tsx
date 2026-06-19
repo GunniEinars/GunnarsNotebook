@@ -50,6 +50,7 @@ import { useToast } from '../components/ui/toast';
 import {
   useAiSettingsStore,
   AI_SETTINGS_DEFAULTS,
+  computeAdaptiveDefaults,
   type AiSettings,
 } from '../store/useAiSettingsStore';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -850,7 +851,20 @@ export function Settings() {
                 <Label>AI Provider</Label>
                 <Select
                   value={aiProvider}
-                  onValueChange={(v) => setAiProvider(v as SimpleAIProvider)}
+                  onValueChange={(v) => {
+                    const newProvider = v as SimpleAIProvider;
+                    setAiProvider(newProvider);
+                    const adaptive = computeAdaptiveDefaults(newProvider, aiDraft.autonomousAgentEngine || 'local');
+                    patchAiDraft({
+                      chatNumPredict: adaptive.chatNumPredict,
+                      deepNumPredict: adaptive.deepNumPredict,
+                      toolNumPredict: adaptive.toolNumPredict,
+                      autonomousActionsPerHour: adaptive.autonomousActionsPerHour,
+                      autonomousActionsPerDay: adaptive.autonomousActionsPerDay,
+                    });
+                    const label = newProvider === 'ollama' ? 'local' : newProvider === 'hybrid' ? 'hybrid' : 'cloud';
+                    toast.success(`Optimized for ${label} mode`, 'Token limits and Atlas rate caps adjusted. Review below and save to apply.');
+                  }}
                 >
                   <SelectTrigger>
                     <SelectValue />
@@ -1144,13 +1158,26 @@ export function Settings() {
         {/* ── PERFORMANCE ────────────────────────────────────────────────────── */}
         <Card>
           <CardHeader>
-            <div className="flex items-center gap-2">
-              <Zap className="h-5 w-5 text-primary" />
-              <CardTitle>Performance</CardTitle>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Zap className="h-5 w-5 text-primary" />
+                <CardTitle>Performance</CardTitle>
+              </div>
+              <Badge
+                variant="outline"
+                className={`text-[10px] ${
+                  aiProvider === 'ollama'
+                    ? 'border-green-500/50 text-green-400'
+                    : aiProvider === 'hybrid'
+                      ? 'border-amber-500/50 text-amber-400'
+                      : 'border-blue-500/50 text-blue-400'
+                }`}
+              >
+                {aiProvider === 'ollama' ? '💻 local mode' : aiProvider === 'hybrid' ? '⚡ hybrid mode' : '☁️ cloud mode'}
+              </Badge>
             </div>
             <CardDescription>
-              Token output limits for each AI mode. Context window is fixed at 8192 tokens. Lower
-              output limits = faster responses.
+              Token output limits auto-adjusted for your AI provider. Change provider above to reconfigure, or tune manually.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -1160,15 +1187,15 @@ export function Settings() {
                 <div className="flex items-center justify-between mb-2">
                   <Label className="text-sm">Local Context Budget</Label>
                   <Badge variant="outline" className="text-xs">
-                    {aiDraft.localContextChars || 4500} chars
+                    {aiDraft.localContextChars || 8000} chars
                   </Badge>
                 </div>
                 <input
                   type="range"
                   min={2000}
-                  max={6000}
+                  max={8000}
                   step={500}
-                  value={aiDraft.localContextChars || 4500}
+                  value={aiDraft.localContextChars || 8000}
                   onChange={(e) => patchAiDraft({ localContextChars: Number(e.target.value) })}
                   className="w-full mb-2"
                 />
@@ -1179,7 +1206,7 @@ export function Settings() {
               </div>
             )}
             <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-              {/* numCtx is fixed at 8192 — not user-configurable (prevents KV cache reallocation) */}
+              {/* numCtx is fixed at MODELS.DEFAULT_NUM_CTX (16384) — not user-configurable (prevents KV cache reallocation) */}
               <NumericField
                 label="Chat max output (tokens)"
                 description="Foreground model — max tokens for standard chat responses."
@@ -1350,10 +1377,23 @@ export function Settings() {
                 />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-x-6 gap-y-4 mt-4">
+            <div className="flex items-center gap-2 mt-4 mb-1">
+              <p className="text-[11px] text-muted-foreground">
+                Rate limits auto-configured for{' '}
+                <span className={
+                  (aiDraft.autonomousAgentEngine || 'local') === 'local'
+                    ? 'text-green-400'
+                    : 'text-blue-400'
+                }>
+                  {(aiDraft.autonomousAgentEngine || 'local') === 'local' ? 'local loop (free — generous limits)' : 'cloud loop (paid — conservative limits)'}
+                </span>
+                . Change loop engine below to reconfigure.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-4">
               <NumericField
                 label="Actions per hour"
-                description="Max autonomous actions per hour (1-10). Default: 2"
+                description="Max autonomous actions per hour (1-10)."
                 value={aiDraft.autonomousActionsPerHour}
                 min={1}
                 max={10}
@@ -1363,7 +1403,7 @@ export function Settings() {
               />
               <NumericField
                 label="Actions per day"
-                description="Max autonomous actions per day (10-100). Default: 50"
+                description="Max autonomous actions per day (10-100)."
                 value={aiDraft.autonomousActionsPerDay}
                 min={10}
                 max={100}
@@ -1414,7 +1454,14 @@ export function Settings() {
                 ].map((option) => (
                   <button
                     key={option.value}
-                    onClick={() => patchAiDraft({ autonomousAgentEngine: option.value })}
+                    onClick={() => {
+                      patchAiDraft({ autonomousAgentEngine: option.value });
+                      const adaptive = computeAdaptiveDefaults(aiProvider, option.value);
+                      patchAiDraft({
+                        autonomousActionsPerHour: adaptive.autonomousActionsPerHour,
+                        autonomousActionsPerDay: adaptive.autonomousActionsPerDay,
+                      });
+                    }}
                     className={`p-3 rounded-lg border-2 text-left transition-all ${
                       (aiDraft.autonomousAgentEngine || 'local') === option.value
                         ? `${option.color} ring-2 ring-primary/30`

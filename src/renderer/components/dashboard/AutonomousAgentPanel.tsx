@@ -89,6 +89,14 @@ function formatCountdown(seconds: number): string {
   return s > 0 ? `${m}m ${s}s` : `${m}m`;
 }
 
+function urgencyLabel(score: number): { text: string; color: string } {
+  if (score === 0) return { text: 'quiet',    color: 'text-slate-400' };
+  if (score < 5)   return { text: 'low',      color: 'text-emerald-400' };
+  if (score < 10)  return { text: 'moderate', color: 'text-amber-400' };
+  if (score < 15)  return { text: 'elevated', color: 'text-orange-400' };
+  return               { text: 'critical',  color: 'text-red-400' };
+}
+
 export function AutonomousAgentPanel() {
   const toast = useToast();
   const {
@@ -102,6 +110,7 @@ export function AutonomousAgentPanel() {
     sessionOverride,
     actionLog,
     currentIntervalMs,
+    lastUrgencyScore,
     toggleEnabled,
     removeGoal,
     completeGoal,
@@ -353,9 +362,15 @@ export function AutonomousAgentPanel() {
                 <p className="text-xs text-muted-foreground">
                   {activeGoalList.length} goal{activeGoalList.length !== 1 ? 's' : ''} · {dailyActionCount}/{autonomousActionsPerDay} today
                   {rateSecs > 0 && <span className="text-amber-400/70"> · next in {formatCountdown(rateSecs)}</span>}
-                  {loopState !== 'stopped' && currentIntervalMs > 0 && (
-                    <span className="text-slate-500"> · checks every {currentIntervalMs >= 60_000 ? `${Math.round(currentIntervalMs / 60_000)}min` : `${Math.round(currentIntervalMs / 1_000)}s`}</span>
-                  )}
+                  {loopState !== 'stopped' && currentIntervalMs > 0 && (() => {
+                    const { text: uText, color: uColor } = urgencyLabel(lastUrgencyScore);
+                    const intervalStr = currentIntervalMs >= 60_000
+                      ? `${Math.round(currentIntervalMs / 60_000)}min`
+                      : `${Math.round(currentIntervalMs / 1_000)}s`;
+                    return (
+                      <> · <span className={uColor}>{uText}</span><span className="text-slate-500"> · scan every {intervalStr}</span></>
+                    );
+                  })()}
                 </p>
                 {!isExpanded && actionLog.length > 0 && (
                   <p className="text-[11px] text-muted-foreground/60 truncate max-w-[340px]">

@@ -376,10 +376,10 @@ export function getModePolicy(aiProvider: string, isCloudExecution: boolean = fa
 function readLocalContextChars(): number {
   try {
     const raw = localStorage.getItem('gunnars-ai-settings');
-    if (!raw) return 4500;
-    return (JSON.parse(raw)?.state?.localContextChars as number) || 4500;
+    if (!raw) return 8000;
+    return (JSON.parse(raw)?.state?.localContextChars as number) || 8000;
   } catch {
-    return 4500;
+    return 8000;
   }
 }
 

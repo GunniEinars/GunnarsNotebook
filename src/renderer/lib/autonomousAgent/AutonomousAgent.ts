@@ -254,7 +254,9 @@ class AutonomousAgent {
     if (this.loopIntervalId) clearTimeout(this.loopIntervalId);
     this.loopIntervalId = setTimeout(() => void this.tickInterval(), delay);
     try {
-      useAutonomousAgentStore.getState().setCurrentInterval?.(delay);
+      const agentStore = useAutonomousAgentStore.getState();
+      agentStore.setCurrentInterval?.(delay);
+      agentStore.setLastUrgencyScore?.(this.lastUrgencyScore);
     } catch { /* store may not be ready */ }
   }
 
