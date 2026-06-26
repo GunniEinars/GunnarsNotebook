@@ -96,7 +96,12 @@
       "Bash(git -c core.pager=cat log --oneline -1 main)",
       "Bash(git -c core.pager=cat branch -vv)",
       "Bash(git -c core.pager=cat tag --list \"v3.*\")",
-      "Bash(git -c core.pager=cat log --oneline -3)"
+      "Bash(git -c core.pager=cat log --oneline -3)",
+      "Bash(gh auth *)",
+      "Bash(git grep *)",
+      "Bash(\"/c/Users/goe/AppData/Local/Microsoft/WindowsApps/winget.exe\" install *)",
+      "Bash(git credential *)",
+      "Bash(git --no-pager diff --stat .claude/settings.json)"
     ],
     "additionalDirectories": [
       "\\tmp",
