@@ -87,6 +87,14 @@
 - **NEVER** test AI features in the browser (`localhost:5173`) — it lacks backend access.
 - **ALWAYS** use `npm run dev:tauri` or `npm run dev:tauri:rust` for the native Tauri window.
 
+### Source Control & Backup (GitHub)
+- **Remote:** `origin` → `https://github.com/GunniEinars/GunnarsNotebook.git` — **PRIVATE** repo (proprietary Verkís hf. code; never make public). Default branch `main`. Set up 2026-06-26.
+- **Auth:** Git Credential Manager (`credential.helper=manager`, account `GunniEinars`). No tokens are stored in the repo.
+- **Auto-backup:** a local `.git/hooks/post-commit` hook auto-pushes the current branch to `origin` after **every** commit (prints `[auto-push] OK …`). The hook is machine-local (not tracked) — it does NOT travel with clones; re-create it on a new machine.
+- **Commit discipline:** commit in small, verifiable increments; every commit is a backup. End commit messages with the `Co-Authored-By: Claude …` trailer.
+- **Secret hygiene:** real API keys / Telegram tokens live in SQLite (`*.db`, git-ignored) and `.env*` (git-ignored) — NEVER hardcode them in tracked source. `.gitignore` already excludes `.env*`, `*.db`, `src-tauri/target/`, and build artifacts; keep it that way before any push.
+- **`gh` CLI:** not installed system-wide (MSI needs admin/UAC). For one-off GitHub API ops use a portable `gh` or `winget install GitHub.cli` from an admin terminal. Day-to-day push/pull only needs plain `git` + the credential manager.
+
 ---
 
 ## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.16.0

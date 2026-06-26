@@ -7,6 +7,17 @@
 
 ---
 
+## Ops (2026-06-26) — GitHub backup wired up
+
+- **Private GitHub repo created:** `origin` → `https://github.com/GunniEinars/GunnarsNotebook.git` (PRIVATE — proprietary Verkís hf. code). Default branch `main`; `release/v3.16.0` also pushed. Full history + all 651 tracked files backed up.
+- **Auth:** Git Credential Manager (`credential.helper=manager`, GitHub account `GunniEinars`). No tokens in the repo.
+- **Auto-backup hook:** local `.git/hooks/post-commit` pushes the current branch to `origin` after every commit (`[auto-push] OK …`). Machine-local, not tracked — re-create on any new clone.
+- **Secret audit before first push:** scanned all tracked files — only placeholder/doc strings matched key patterns, no real secrets. `.gitignore` confirmed to exclude `.env*`, `*.db`, `src-tauri/target/`, and build artifacts.
+- **`gh` CLI:** not installed system-wide (MSI needs admin/UAC); a portable copy was used for one-off repo creation. Routine push/pull needs only plain `git` + the credential manager.
+- See **CLAUDE.md → §4 "Source Control & Backup (GitHub)"** for the standing rules.
+
+---
+
 ## v3.16.0 (2026-06-19) — Mode-adaptive AI settings + deep audit fixes (4 silent bugs) + dead-code removal
 
 **Mode-adaptive AI settings (new feature).** Switching AI provider or Atlas loop engine in Settings now auto-tunes the performance + rate limits to the chosen mode, instead of leaving stale manual values the user had to know to change.
