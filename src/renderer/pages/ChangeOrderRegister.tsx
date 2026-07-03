@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Plus, Edit2, Trash2, Filter, X, Download, Printer,
   CheckCircle2, Clock, FileText, AlertTriangle, XCircle, RotateCcw,
-  DollarSign, Link2, CalendarDays, Square, CheckSquare2, Sparkles, FileCheck,
+  DollarSign, Link2, CalendarDays, Square, CheckSquare2, Sparkles, FileCheck, FileDown,
 } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -22,6 +22,7 @@ import {
 import { tauriAdapter } from '../lib/tauriAdapter';
 import { emitDataChanged, DATA_CHANGED_EVENT, DataChangedDetail } from '../lib/toolExecutor';
 import { buildChangeNotificationHtml } from '../components/changeorder/ChangeNotificationPrint';
+import { exportChangeNotificationDocx } from '../components/changeorder/ChangeNotificationDocx';
 import { ChangeNotificationDialog } from '../components/changeorder/ChangeNotificationDialog';
 import { ChainSuggestionBanner } from '../components/registers/ChainSuggestionBanner';
 import { getChangeOrderChainSuggestions } from '../lib/registerChainService';
@@ -575,6 +576,7 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
   const [tilkynningEditId, setTilkynningEditId] = useState<string | null>(null);
   const [tilkynningEditData, setTilkynningEditData] = useState<ChangeNotificationData | null>(null);
   const [tilkynningEditProjectId, setTilkynningEditProjectId] = useState<string | null>(null);
+  const [tilkynningEditStatus, setTilkynningEditStatus] = useState<CoStatus | null>(null);
   const [projectFilter, setProjectFilter] = useState(fixedProjectId || 'all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -660,7 +662,20 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
       setTilkynningEditId(c.id);
       setTilkynningEditData(d);
       setTilkynningEditProjectId(c.projectId);
+      setTilkynningEditStatus(c.status);
       setTilkynningOpen(true);
+    }
+  };
+
+  const exportTilkynningWord = async (c: ChangeOrder) => {
+    const d = parseTilkynning(c.notes);
+    if (!d) return;
+    try {
+      await exportChangeNotificationDocx(d);
+      toast.success('Word skjal sótt');
+    } catch (err: any) {
+      console.error('[ChangeOrderRegister] Word export failed:', err);
+      toast.error('Word útflutningur mistókst');
     }
   };
 
@@ -703,7 +718,7 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
           }} disabled={filtered.length === 0}>
             <Download className="h-3.5 w-3.5" />CSV
           </Button>
-          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { setTilkynningEditId(null); setTilkynningEditData(null); setTilkynningEditProjectId(null); setTilkynningOpen(true); }}>
+          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { setTilkynningEditId(null); setTilkynningEditData(null); setTilkynningEditProjectId(null); setTilkynningEditStatus(null); setTilkynningOpen(true); }}>
             <Sparkles className="h-4 w-4" />Tilkynning
           </Button>
           <Button onClick={() => { setEditing(null); setFormOpen(true); }} size="sm" className="gap-1.5">
@@ -887,6 +902,14 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
                               <Printer className="h-3.5 w-3.5" />
                             </Button>
                           )}
+                          {isTilkynning(c.notes) && (
+                            <Button variant="ghost" size="icon" className="h-6 w-6" title="Sækja sem Word skjal" onClick={(e) => {
+                              e.stopPropagation();
+                              exportTilkynningWord(c);
+                            }}>
+                              <FileDown className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
                           <Button variant="ghost" size="icon" className="h-6 w-6" onClick={(e) => { e.stopPropagation(); if (isTilkynning(c.notes)) { openTilkynningEdit(c); } else { setEditing(c); setFormOpen(true); } }}>
                             <Edit2 className="h-3.5 w-3.5" />
                           </Button>
@@ -911,12 +934,13 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
 
       <ChangeNotificationDialog
         open={tilkynningOpen}
-        onOpenChange={(v) => { setTilkynningOpen(v); if (!v) { setTilkynningEditId(null); setTilkynningEditData(null); setTilkynningEditProjectId(null); } }}
+        onOpenChange={(v) => { setTilkynningOpen(v); if (!v) { setTilkynningEditId(null); setTilkynningEditData(null); setTilkynningEditProjectId(null); setTilkynningEditStatus(null); } }}
         projects={projects}
         defaultProjectId={tilkynningEditProjectId || defaultProjectId}
         onSaved={load}
         editingId={tilkynningEditId || undefined}
         initialData={tilkynningEditData || undefined}
+        initialStatus={tilkynningEditStatus || undefined}
       />
 
       <ConfirmDialog

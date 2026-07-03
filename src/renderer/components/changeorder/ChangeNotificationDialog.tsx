@@ -7,7 +7,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import { Sparkles, Plus, Trash2, Printer, Loader2, FileCheck, Globe } from 'lucide-react';
+import { Sparkles, Plus, Trash2, Printer, Loader2, FileCheck, Globe, FileText } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
@@ -27,6 +27,7 @@ import { MODELS } from '../../lib/models';
 import { printHtmlReport } from '../../lib/exportUtils';
 import { detectLanguage } from '../../lib/catchup/languageDetector';
 import { buildChangeNotificationHtml } from './ChangeNotificationPrint';
+import { exportChangeNotificationDocx } from './ChangeNotificationDocx';
 import {
   newEmptyData,
   computeTotals,
@@ -38,6 +39,18 @@ import {
   type TilkynningLanguage,
 } from './changeNotificationTypes';
 import type { Project } from '@/shared/types';
+import type { CoStatus } from '../../pages/ChangeOrderRegister';
+
+// Tilkynning records live in the change_orders table, so they carry the same
+// status enum as manual change orders. Icelandic labels for the form select.
+const STATUS_LABELS: Record<CoStatus, string> = {
+  draft: 'Drög',
+  submitted: 'Sent',
+  under_review: 'Í yfirferð',
+  approved: 'Samþykkt',
+  rejected: 'Hafnað',
+  withdrawn: 'Afturkallað',
+};
 
 // ── AI helpers ─────────────────────────────────────────────────────────────────
 
@@ -305,17 +318,20 @@ interface Props {
   onSaved: () => void;
   editingId?: string;
   initialData?: ChangeNotificationData;
+  initialStatus?: CoStatus;
 }
 
 type Step = 'paste' | 'form';
 
-export function ChangeNotificationDialog({ open, onOpenChange, projects, defaultProjectId, onSaved, editingId, initialData }: Props) {
+export function ChangeNotificationDialog({ open, onOpenChange, projects, defaultProjectId, onSaved, editingId, initialData, initialStatus }: Props) {
   const toast = useToast();
   const [step, setStep] = useState<Step>('paste');
   const [pasteText, setPasteText] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [exportingWord, setExportingWord] = useState(false);
+  const [status, setStatus] = useState<CoStatus>('submitted');
   const [data, setData] = useState<ChangeNotificationData>(newEmptyData());
 
   // Reset on open
@@ -325,9 +341,11 @@ export function ChangeNotificationDialog({ open, onOpenChange, projects, default
         setStep('form');
         setSelectedProjectId(defaultProjectId || projects[0]?.id || '');
         setData(initialData);
+        setStatus(initialStatus || 'submitted');
       } else {
         setStep('paste');
         setPasteText('');
+        setStatus('submitted');
         const pid = defaultProjectId || projects[0]?.id || '';
         setSelectedProjectId(pid);
         // Pre-populate project number and name from the linked project
@@ -340,7 +358,7 @@ export function ChangeNotificationDialog({ open, onOpenChange, projects, default
         setData(empty);
       }
     }
-  }, [open, defaultProjectId, projects, editingId, initialData]);
+  }, [open, defaultProjectId, projects, editingId, initialData, initialStatus]);
 
   // ── Field update helpers ───────────────────────────────────────────────────
 
@@ -414,7 +432,7 @@ export function ChangeNotificationDialog({ open, onOpenChange, projects, default
         title: data.heitiBreytingar,
         description: data.lysingBreytingar,
         coType: 'variation' as const,
-        status: 'submitted' as const,
+        status,
         raisedBy: data.verkefnisstjoriVerkis,
         submittedTo: data.verkkaupi,
         dateRaised: data.dagsetning ? new Date(data.dagsetning).getTime() : Date.now(),
@@ -457,6 +475,21 @@ export function ChangeNotificationDialog({ open, onOpenChange, projects, default
     } catch (err: any) {
       console.error('[ChangeNotificationDialog] print error:', err);
       toast.error(`Prent mistókst: ${err.message}`);
+    }
+  };
+
+  // ── Word export ─────────────────────────────────────────────────────────────
+
+  const handleExportWord = async () => {
+    setExportingWord(true);
+    try {
+      await exportChangeNotificationDocx(data);
+      toast.success('Word skjal sótt');
+    } catch (err: any) {
+      console.error('[ChangeNotificationDialog] Word export error:', err);
+      toast.error(`Word útflutningur mistókst: ${err?.message ?? err}`);
+    } finally {
+      setExportingWord(false);
     }
   };
 
@@ -641,6 +674,17 @@ export function ChangeNotificationDialog({ open, onOpenChange, projects, default
                       <SelectItem value="Framvindu">Framvindu</SelectItem>
                       <SelectItem value="Þóknun og framvindu">Þóknun og framvindu</SelectItem>
                       <SelectItem value="Annað">Annað</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="grid gap-1.5">
+                  <Label>Staða</Label>
+                  <Select value={status} onValueChange={v => setStatus(v as CoStatus)}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {(Object.keys(STATUS_LABELS) as CoStatus[]).map(s => (
+                        <SelectItem key={s} value={s}>{STATUS_LABELS[s]}</SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
@@ -839,6 +883,10 @@ export function ChangeNotificationDialog({ open, onOpenChange, projects, default
           )}
             <Button type="button" variant="outline" onClick={handlePrint} className="gap-1.5">
               <Printer className="h-4 w-4" />Prenta
+            </Button>
+            <Button type="button" variant="outline" onClick={handleExportWord} disabled={exportingWord} className="gap-1.5">
+              {exportingWord ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
+              {exportingWord ? 'Sæki…' : 'Word'}
             </Button>
             <Button type="button" onClick={handleSave} disabled={saving || !selectedProjectId || !data.heitiBreytingar.trim()} className="gap-1.5">
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileCheck className="h-4 w-4" />}
