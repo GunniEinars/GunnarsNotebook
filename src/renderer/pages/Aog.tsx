@@ -4,8 +4,9 @@ import remarkGfm from 'remark-gfm';
 import { Button } from '../components/ui/button';
 import { Textarea } from '../components/ui/textarea';
 import { Badge } from '../components/ui/badge';
-import { Send, Loader2, Trash2, Terminal } from 'lucide-react';
+import { Send, Loader2, Trash2, Terminal, RefreshCw } from 'lucide-react';
 import { cn } from '@/shared/utils/cn';
+import { tauriAdapter } from '../lib/tauriAdapter';
 
 interface AogMessage {
   id: string;
@@ -25,22 +26,51 @@ const QUICK_ACTIONS = [
 ];
 
 const AOG_URL = 'http://127.0.0.1:9001/v1/chat/completions';
+const HEALTH_CHECK_INTERVAL_MS = 15_000;
 
 export function Aog() {
   const [messages, setMessages] = useState<AogMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [aogOnline, setAogOnline] = useState<boolean | null>(null);
+  const [checking, setChecking] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const healthTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Check if AOG (GunnarsNotebook API) is online
-  useEffect(() => {
-    fetch('http://127.0.0.1:9001/health', { signal: AbortSignal.timeout(2000) })
-      .then(() => setAogOnline(true))
-      .catch(() => setAogOnline(false));
+  // Health check: prefer the Rust backend (bypasses CORS entirely),
+  // fall back to browser fetch when Tauri is unavailable.
+  const checkHealth = useCallback(async () => {
+    setChecking(true);
+    try {
+      // Primary: Tauri IPC — not subject to CORS, same path Settings uses
+      await tauriAdapter.invoke('api:healthCheck', undefined);
+      setAogOnline(true);
+    } catch {
+      // Fallback: browser fetch (works now that api_server.rs sends CORS headers,
+      // but still useful if someone opens the page in an external browser)
+      try {
+        const res = await fetch('http://127.0.0.1:9001/health', {
+          signal: AbortSignal.timeout(3000),
+        });
+        setAogOnline(res.ok);
+      } catch {
+        setAogOnline(false);
+      }
+    } finally {
+      setChecking(false);
+    }
   }, []);
+
+  // Initial check + periodic re-check every 15 s
+  useEffect(() => {
+    checkHealth();
+    healthTimerRef.current = setInterval(checkHealth, HEALTH_CHECK_INTERVAL_MS);
+    return () => {
+      if (healthTimerRef.current) clearInterval(healthTimerRef.current);
+    };
+  }, [checkHealth]);
 
   // Auto-scroll to bottom on new messages
   useEffect(() => {
@@ -163,13 +193,16 @@ export function Aog() {
           <Badge
             variant="outline"
             className={cn(
-              'text-xs',
-              aogOnline === true && 'border-green-500 text-green-600',
-              aogOnline === false && 'border-red-400 text-red-500',
+              'text-xs cursor-pointer select-none transition-colors',
+              aogOnline === true && 'border-green-500 text-green-600 hover:bg-green-500/10',
+              aogOnline === false && 'border-red-400 text-red-500 hover:bg-red-400/10',
               aogOnline === null && 'border-muted text-muted-foreground'
             )}
+            onClick={checking ? undefined : checkHealth}
+            title={checking ? 'Checking…' : 'Click to re-check API status'}
           >
-            {aogOnline === true ? '● Online' : aogOnline === false ? '● Offline' : '● Checking…'}
+            <RefreshCw className={cn('h-2.5 w-2.5 mr-1', checking && 'animate-spin')} />
+            {aogOnline === true ? 'Online' : aogOnline === false ? 'Offline' : 'Checking…'}
           </Badge>
           {messages.length > 0 && (
             <Button variant="ghost" size="icon" onClick={handleClear} title="Clear conversation">
@@ -280,7 +313,7 @@ export function Aog() {
       {aogOnline === false && (
         <div className="px-4 py-2 bg-destructive/10 border-t border-destructive/20 flex-shrink-0">
           <p className="text-xs text-destructive text-center">
-            GunnarsNotebook API is not running. Start the app or check that ZeroClaw is connected.
+            GunnarsNotebook API is not running. Make sure the app is open — it serves port 9001.
           </p>
         </div>
       )}
@@ -314,7 +347,7 @@ export function Aog() {
         <div className="flex items-center gap-2 mt-1.5">
           <Terminal className="h-3 w-3 text-muted-foreground" />
           <p className="text-[10px] text-muted-foreground">
-            AOG uses Gemini 2.5 Flash-Lite · For tool execution (calendar, files, scripts) use Telegram @ChatAOGBot
+            Powered by local AI · For tool execution (calendar, files, scripts) use Telegram @ChatAOGBot
           </p>
         </div>
       </div>

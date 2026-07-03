@@ -17,11 +17,12 @@
  */
 use axum::{
     extract::Json,
-    http::StatusCode,
+    http::{Method, StatusCode},
     response::IntoResponse,
     routing::{get, post},
     Router,
 };
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -2021,6 +2022,21 @@ pub async fn start(app: tauri::AppHandle) {
         .layer(axum::middleware::from_fn(api_auth_middleware));
 
     let app = public_routes.merge(protected_routes);
+
+    // CORS: allow all origins so the AOG page (WebView2) and browser
+    // dev tools can reach the API. Without this, the browser blocks fetch()
+    // to 127.0.0.1:9001 because the server sends no Access-Control-Allow-Origin.
+    // Safe because the server binds to 127.0.0.1 only — no remote access.
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::any())
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::OPTIONS,
+        ])
+        .allow_headers(tower_http::cors::Any);
+
+    let app = app.layer(cors);
 
     let addr = "127.0.0.1:9001";
 

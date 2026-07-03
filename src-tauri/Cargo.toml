@@ -1,6 +1,6 @@
 [package]
 name = "gunnars-notebook"
-version = "3.16.2"
+version = "3.16.3"
 edition = "2021"
 
 [build-dependencies]
@@ -29,6 +29,7 @@ async-trait = "0.1"
 rand = "0.8"
 axum = "0.7"
 tower = { version = "0.4", features = ["util"] }
+tower-http = { version = "0.5", features = ["cors"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-shell = "2"
