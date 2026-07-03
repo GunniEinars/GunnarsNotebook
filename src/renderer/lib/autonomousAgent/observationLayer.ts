@@ -23,6 +23,7 @@ function calculateHealthScore(obs: AgentObservation): number {
   score -= Math.min((obs.riskSummary?.criticalCount ?? 0) * 10, 20);
   score -= Math.min((obs.riskSummary?.highCount ?? 0) * 3, 12);
   score -= Math.min((obs.submittalSummary?.overdueCount ?? 0) * 4, 16);
+  score -= Math.min((obs.changeOrderSummary?.stalePendingCount ?? 0) * 2, 8);
   if (obs.financeHealth?.overrun) score -= 10;
   if (!obs.briefSummary.hasBrief) score -= 5;
   const total = obs.taskSummary.total;
@@ -88,6 +89,7 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
     healthScore:    100,
     riskSummary:    { openCount: 0, criticalCount: 0, highCount: 0 },
     submittalSummary: { pendingReviewCount: 0, overdueCount: 0 },
+    changeOrderSummary: { pendingCount: 0, stalePendingCount: 0, pendingCostImpact: 0, topPending: [] },
     procurementSummary: { packageCount: 0, packagesAtRisk: 0, bidsExpiringSoon: 0, bidsExpired: 0, overdueQueries: 0, topSignals: [] },
   };
 
@@ -338,6 +340,38 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
     // Submittal table may not exist yet — not an error
   }
 
+  // ── Change Orders / Tilkynningar (contract variations awaiting client) ──────
+  // Money awaiting a client decision. A submitted CO/Tilkynning that sits for weeks
+  // is unconfirmed revenue + open scope — exactly what a PM assistant should chase.
+  try {
+    const cos: any[] = await tauriAdapter.invoke<any[]>('co:list', { projectId }).catch(() => []) || [];
+    const pending = cos.filter((c) => c.status === 'submitted' || c.status === 'under_review');
+    const STALE_CO_DAYS = 14;
+    const isTilk = (c: any): boolean => {
+      try { return JSON.parse(c.notes || '{}').subtype === 'tilkynning'; } catch { return false; }
+    };
+    const withWait = pending.map((c) => {
+      const daysWaiting = c.dateRaised ? Math.ceil((now - c.dateRaised) / DAY_MS) : 0;
+      const num = c.coNumber ? String(c.coNumber) : '';
+      const title = c.title || '(untitled)';
+      return {
+        id: c.id,
+        label: num ? `${num} — ${title}` : title,
+        costImpact: typeof c.costImpact === 'number' ? c.costImpact : 0,
+        daysWaiting,
+        isTilkynning: isTilk(c),
+      };
+    });
+    observation.changeOrderSummary = {
+      pendingCount: pending.length,
+      stalePendingCount: withWait.filter((c) => c.daysWaiting > STALE_CO_DAYS).length,
+      pendingCostImpact: withWait.reduce((sum, c) => sum + c.costImpact, 0),
+      topPending: withWait.sort((a, b) => b.daysWaiting - a.daysWaiting).slice(0, 5),
+    };
+  } catch {
+    // change_orders table may not exist yet — not an error
+  }
+
   // ── Procurement (tendering) — bid validity is the key risk signal ──────────
   // Cheap-first: one package-list query. Only when a project actually HAS tender
   // packages do we pay for the bidder query + the procurement module import + the
@@ -399,12 +433,15 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
     (observation.procurementSummary?.bidsExpired ?? 0) * 5 +
     (observation.procurementSummary?.bidsExpiringSoon ?? 0) * 3 +
     (observation.procurementSummary?.overdueQueries ?? 0) * 2;
+  // Change orders: a variation awaiting a client decision >14d is unconfirmed
+  // revenue/scope — worth a follow-up nudge (×2, same weight as an overdue submittal).
+  const changeOrderUrgency = (observation.changeOrderSummary?.stalePendingCount ?? 0) * 2;
   observation.urgencyScore =
     observation.taskSummary.overdue * 3 +
     observation.stalledItems * 1 +
     observation.deadlineSummary.upcoming7d * 2 +
     observation.rfiSummary.overdueCount * 4 +
-    financeUrgency + riskUrgency + submittalUrgency + photoUrgency + procurementUrgency;
+    financeUrgency + riskUrgency + submittalUrgency + photoUrgency + procurementUrgency + changeOrderUrgency;
 
   observation.healthScore = calculateHealthScore(observation);
 

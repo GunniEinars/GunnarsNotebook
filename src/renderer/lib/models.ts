@@ -282,7 +282,9 @@ export const LOCAL_POLICY: ModePolicy = {
 };
 
 /**
- * CLOUD MODE POLICY — google/gemini-2.5-flash-lite via OpenRouter
+ * CLOUD MODE POLICY — default google/gemini-3.1-flash-lite (OpenRouter) or
+ * gemini-3.1-flash-lite (Gemini Direct). The exact id is user-configurable and
+ * auto-migrated from retired 2.x/1.5 ids in cloudProviderFactory.initCloudServicesFromDB.
  *
  * Capabilities:
  * - GPU-accelerated, fast prefill

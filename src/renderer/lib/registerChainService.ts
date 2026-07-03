@@ -204,6 +204,36 @@ export function getEmailChainSuggestions(email: any): ChainSuggestion[] {
 export function getChangeOrderChainSuggestions(co: any): ChainSuggestion[] {
   const suggestions: ChainSuggestion[] = [];
 
+  // Rule: CO/Tilkynning pending a client decision > 14 days → chase the client.
+  // An unconfirmed variation is unbilled revenue + open scope. Turns "it's just
+  // sitting there" into a concrete, dated follow-up task the PM can action.
+  const isPendingClient = co.status === 'submitted' || co.status === 'under_review';
+  if (isPendingClient && co.dateRaised) {
+    const daysWaiting = Math.floor((Date.now() - co.dateRaised) / 86_400_000);
+    if (daysWaiting >= 14) {
+      const ref = co.coNumber || `#${String(co.id).slice(0, 6)}`;
+      const valueStr = typeof co.costImpact === 'number' && co.costImpact !== 0
+        ? ` (${co.costImpact > 0 ? '+' : ''}${Number(co.costImpact).toLocaleString()} ISK)`
+        : '';
+      suggestions.push({
+        id: `co_followup_${co.id}`,
+        action: 'create_task',
+        title: 'Chase client for sign-off',
+        description: `Awaiting a client decision for ${daysWaiting} days${valueStr}. Create a dated follow-up task — unconfirmed variations are revenue + scope risk.`,
+        urgency: daysWaiting >= 30 ? 'immediate' : 'suggested',
+        prefill: {
+          title: `CO ${ref} follow-up — chase client sign-off`,
+          description: `Follow up with the client on Change Order "${co.title}"${valueStr}, submitted ${daysWaiting} days ago with no decision.\n\nConfirm approval status and the expected sign-off date.`,
+          priority: daysWaiting >= 30 ? 'high' : 'medium',
+          status: 'todo',
+          projectId: co.projectId,
+          dueDate: Date.now() + 3 * 86_400_000, // nudge: due in 3 days
+          tags: ['Change Order', 'Follow-up'],
+        },
+      });
+    }
+  }
+
   // Rule: CO approved → log in Tímayfirlit note
   if (co.status === 'approved' || co.status === 'issued') {
     suggestions.push({

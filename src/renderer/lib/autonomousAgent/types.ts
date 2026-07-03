@@ -129,6 +129,18 @@ export interface AgentObservation {
     overdueCount: number;       // dueDate < now, not in terminal status
   };
 
+  /**
+   * Change Order / Tilkynning health — contract variations awaiting client decision.
+   * From `change_orders` table via `co:list`. Tilkynningar (change notifications) live
+   * in the same table and are included, flagged via isTilkynning.
+   */
+  changeOrderSummary?: {
+    pendingCount: number;       // status submitted or under_review (awaiting client decision)
+    stalePendingCount: number;  // pending and raised > 14 days ago with no decision
+    pendingCostImpact: number;  // sum of costImpact across pending COs (unconfirmed revenue/scope)
+    topPending: Array<{ id: string; label: string; costImpact: number; daysWaiting: number; isTilkynning: boolean }>;
+  };
+
   /** Site photo documentation health */
   photoSummary?: {
     flaggedCount: number;        // photos manually flagged

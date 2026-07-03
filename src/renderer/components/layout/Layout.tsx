@@ -1,61 +1,20 @@
 import { ReactNode, useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Header } from './Header';
-import {
-  X,
-  Bot,
-  Menu,
-  LayoutDashboard,
-  FolderKanban,
-  CheckSquare,
-  Calendar,
-  StickyNote,
-  BookOpen,
-  Settings,
-  Zap,
-  Package,
-  ClipboardList,
-  DollarSign,
-  Shield,
-  Workflow,
-  Activity,
-  Brain,
-  Mail,
-  Terminal,
-  FileCheck,
-  Users,
-} from 'lucide-react';
+import { X, Bot, Menu } from 'lucide-react';
 import { ChatInterface } from '../ai/ChatInterface';
 import { Button } from '../ui/button';
 import { cn } from '@/shared/utils/cn';
 import { NavLink } from 'react-router-dom';
 import { useAgentNotifications } from '../../lib/autonomousAgent/useAgentNotifications';
+import { NAV_ITEMS } from './navItems';
 
 interface LayoutProps {
   children: ReactNode;
 }
 
-const navigation = [
-  { name: 'Dashboard', href: '/', icon: LayoutDashboard },
-  { name: 'Projects', href: '/projects', icon: FolderKanban },
-  { name: 'Tasks', href: '/tasks', icon: CheckSquare },
-  { name: 'Calendar', href: '/calendar', icon: Calendar },
-  { name: 'Notes', href: '/notes', icon: StickyNote },
-  { name: 'Notebook', href: '/notebook', icon: BookOpen },
-  { name: 'Transmittals', href: '/transmittals', icon: Package },
-  { name: 'RFI Log', href: '/rfis', icon: ClipboardList },
-  { name: 'Change Orders', href: '/change-orders', icon: DollarSign },
-  { name: 'Risk Register', href: '/risks', icon: Shield },
-  { name: 'Submittals', href: '/submittals', icon: FileCheck },
-  { name: 'Automations', href: '/playbooks', icon: Workflow },
-  { name: 'Activity', href: '/activity', icon: Activity },
-  { name: 'Memory', href: '/memory', icon: Brain },
-  { name: 'Emails', href: '/emails', icon: Mail },
-  { name: 'Capacity', href: '/capacity', icon: Users },
-  { name: 'Catch-Up', href: '/catchup', icon: Zap },
-  { name: 'AOG Assistant', href: '/aog', icon: Terminal },
-  { name: 'Settings', href: '/settings', icon: Settings },
-];
+// Shared with the desktop Header via navItems.ts — one list, no drift.
+const navigation = NAV_ITEMS;
 
 function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(false);

@@ -412,6 +412,25 @@ function buildUserPrompt(
     );
   }
 
+  // ── Change Orders / Tilkynningar (money awaiting a client decision) ─────────
+  if (obs.changeOrderSummary && obs.changeOrderSummary.pendingCount > 0) {
+    const cs = obs.changeOrderSummary;
+    const fmtIsk = (n: number) => `${n < 0 ? '−' : ''}${Math.abs(Math.round(n)).toLocaleString('is-IS')} kr.`;
+    const staleLabel = cs.stalePendingCount > 0 ? ` — ${cs.stalePendingCount} awaiting client >14d` : '';
+    const coLines = cs.topPending
+      .map((c) => `  • ${c.label}${c.isTilkynning ? ' [Tilkynning]' : ''}: ${fmtIsk(c.costImpact)}, ${c.daysWaiting}d awaiting client`)
+      .join('\n');
+    sections.push(
+      `\nCHANGE ORDERS (contract variations — money awaiting a client decision):\n` +
+      `  ${cs.pendingCount} pending client response${staleLabel}` +
+      (cs.pendingCostImpact !== 0 ? `, total value ${fmtIsk(cs.pendingCostImpact)}` : '') + `\n` +
+      (coLines ? `${coLines}\n` : '') +
+      `  → A change order/Tilkynning sitting >14d with no client decision is unconfirmed revenue + open scope. ` +
+      `Consider send_telegram_message to prompt the PM to chase the client for sign-off. ` +
+      `Do NOT create a note or a duplicate change order — act on the register / alert the PM.`
+    );
+  }
+
   // ── Task health summary ───────────────────────────────────────────────────
   sections.push(
     `\nTASK HEALTH:\n` +

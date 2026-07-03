@@ -1,9 +1,38 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-06-19
-**Version:** 3.16.0
+**Build Date:** 2026-07-03
+**Version:** 3.16.2
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
 **Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
+
+---
+
+## v3.16.2 (2026-07-03) — Deep architecture audit: 2 "missed connection" fixes + nav single-source-of-truth
+
+Full audit of the AI/model flow, IPC boundary, tool invariant, data-sync, Atlas pipeline, schema, and navigation. **Verified healthy:** IPC boundary (264 registered commands, every frontend channel resolves — 0 dead calls), tool invariant `advertised(toolSchemas) ⊆ gate(isValidToolName) ⊆ impl(toolExecutor)` (the `autonomous_*`/`scaffold_*` tools are handled via `if (toolCall.name===…)` blocks, not `case` labels — don't misflag), field-name bug class still **0** live hits, no WebView2 traps, schema consistent at **v22**. Two real bugs found + fixed:
+
+**1. Atlas was blind to the Change Order register (money).** `AutonomousAgent` REACTED to `change_order` DATA_CHANGED events and COULD create COs, but `observationLayer` never READ them — so a submitted Tilkynning/CO worth millions sitting unapproved was invisible to urgency, health, and the planning prompt (asymmetry: told it can create + reacts to changes, but observes nothing).
+- `types.ts` — added `changeOrderSummary` to `AgentObservation` (pendingCount / stalePendingCount / pendingCostImpact / topPending with isTilkynning flag).
+- `observationLayer.ts` — populate via `co:list {projectId}` (pending = submitted/under_review; stale = raised >14d; Tilkynning detected from `notes` JSON). Factored `stalePendingCount` into `urgencyScore` (×2, same weight as an overdue submittal) and `healthScore` (−2 each, cap −8). CO `dateRaised` is ms.
+- `planningLayer.ts` — injects a **CHANGE ORDERS** section (pending count, stale count, total value, top items) with guidance to `send_telegram_message` chasing client sign-off, not create a dup note/CO.
+- `reportingLayer.ts` — morning brief "Priority Items" now surfaces a 💰 line for COs awaiting client sign-off >14d.
+- `registerChainService.ts` — **CO detail chain rule**: a CO/Tilkynning pending a client decision ≥14d suggests a dated "chase client for sign-off" follow-up task (`create_task`, due +3d), rendered by the existing `ChainSuggestionBanner` in the CO detail dialog. Dedups by title prefix.
+
+**2. Desktop/mobile navigation had drifted — built pages were unreachable.** Two hand-maintained nav arrays: `components/layout/Header.tsx` (desktop icon rail) and `components/layout/Layout.tsx` (mobile hamburger). Desktop was MISSING Submittals / Automations(/playbooks) / Activity / Memory(/memory) / AOG; mobile was MISSING Procurement / Contacts. On a desktop app the Submittal Register, Memory Vault, Playbooks etc. were effectively unreachable.
+- New **`components/layout/navItems.ts`** = single source of truth (`NAV_ITEMS`, with `group: 'primary'|'secondary'|'pinned'`), imported by BOTH Header and Layout. Add/remove nav items THERE only. Invariant: every href needs an App.tsx `<Route>`.
+- Desktop `Header` now renders `PRIMARY_NAV_ITEMS` inline (core registers), tucks `SECONDARY_NAV_ITEMS` (Emails/Contacts/Capacity/Catch-Up/Automations/Activity/Memory/AOG) into a **"More" dropdown** (Radix DropdownMenu; highlighted when a secondary route is active), and pins Settings at the far end. Mobile `Layout` renders all items flat in the drawer.
+
+**3. Cosmetic:** `models.ts` `CLOUD_POLICY` docstring corrected from the retired `gemini-2.5-flash-lite` to the current 3.1 default.
+
+Verified: `tsc --noEmit` 0 errors + `vite build` clean. Version bumped 3.16.1 → **3.16.2**.
+
+---
+
+## v3.16.1 (2026-07-03) — Tilkynning: editable status + fully-editable Word (.docx) export
+
+**Editable Tilkynning status.** The `ChangeNotificationDialog` hardcoded `status='submitted'` on save, and Edit opened the Tilkynning form (which had no status field), so every Tilkynning was stuck on "Submitted". Added a **Staða** select (6 statuses) in the dialog's Yfirlit section, plumbed via a new `initialStatus?: CoStatus` prop from `ChangeOrderRegister` (`tilkynningEditStatus` state, set in `openTilkynningEdit`). Status lives ONLY in the authoritative `change_orders.status` column (drives register chips/filters/summary).
+
+**Tilkynning → Word (.docx).** New `components/changeorder/ChangeNotificationDocx.ts` — a browser port (JSZip) of the proven hand-authored OOXML generator at `C:\Users\goe\Build\Formatting\Format M-Hús\generator\`. Produces a fully editable, self-calculating Word doc matching the print/PDF: real `<w:tbl>` tables (right-click insert/delete rows), real formula fields (line cost `=B{row}*C{row}`, `Alls án VSK` = bookmarked `=SUM(ABOVE)`, VAT/total = `=allsanvsk*<factor>` derived from `vskProsenta`), `<w:updateFields/>` so Word offers recalc (Ctrl+A F9), repeating header row, is-IS language, embedded Verkís logo PNG (text-wordmark fallback if the asset can't be read). GOTCHA: `settings.xml` sets `decimalSymbol="."` so the HOURS column must be a plain number (a grouped `1.200` would misparse in `SUM(ABOVE)`); money cells keep `.` grouping because SUM/`=B*C` operate on numeric field results. "Word" button in the dialog footer + a per-row FileDown icon in the register. `jszip` promoted from transitive → direct dependency. Validated: well-formed OOXML + correct formula/bookmark/logo counts + correct totals, re-parsed with `mammoth`.
 
 ---
 

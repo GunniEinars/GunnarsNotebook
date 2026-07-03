@@ -97,7 +97,7 @@
 
 ---
 
-## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.16.0
+## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.16.2
 
 Engineering project management app for **Verkís hf.** (Icelandic engineering consultancy). Optimized for Icelandic-language content and ÍST 35:2018 construction contract workflows.
 
@@ -315,10 +315,12 @@ Every button or user-triggered action must satisfy all three:
 | `src/renderer/pages/ContactsRegister.tsx` | Contact registry CRUD + project linking |
 | `src/renderer/pages/TransmittalRegister.tsx` | Transmittal register (schema v18 proper table) |
 | `src/renderer/components/project/FinanceTracker.tsx` | Tímayfirlit — Verkhlutar/Samningsáætlun/Framvinda |
-| `src/renderer/components/changeorder/ChangeNotificationDialog.tsx` | Tilkynning create + edit |
+| `src/renderer/components/changeorder/ChangeNotificationDialog.tsx` | Tilkynning create + edit (Staða status select, IS/EN, cost table) |
+| `src/renderer/components/changeorder/ChangeNotificationDocx.ts` | Tilkynning → fully-editable Word (.docx) export (JSZip OOXML port, live formula fields, embedded logo). Hours col must be a plain number (settings `decimalSymbol="."`). |
+| `src/renderer/components/layout/navItems.ts` | **Single source of truth for nav** (`NAV_ITEMS`, group primary/secondary/pinned). Imported by BOTH `Header.tsx` (desktop rail + "More" menu) and `Layout.tsx` (mobile drawer) — add/remove nav items HERE only; every href needs an App.tsx route. |
 | `src/renderer/components/dashboard/AutonomousAgentPanel.tsx` | Atlas approval panel, edit-before-approve, Telegram polling |
 | `src-tauri/src/commands/` | All IPC command handlers — **split (v3.12.6) into 8 domain modules**: `entities` (project/task/note/event), `registers` (rfi/risk/co/submittal/transmittal/contact), `finance`, `knowledge` (KB/embedding/RAG/scaffold), `ai`, `system` (file/fs/backup/export), `settings`, `telegram`. `mod.rs` holds shared types + flat `pub use` re-exports. Add new commands to the matching domain module. |
-| `src-tauri/src/database.rs` | Schema migrations v1–v18 |
+| `src-tauri/src/database.rs` | Schema migrations v1–v22 |
 | `src-tauri/src/main.rs` | `generate_handler![]` — must register every new command |
 | `src-tauri/src/telegram_bot.rs` | Bot polling, two-way approval callbacks, TELEGRAM_APPROVAL_RESULTS queue. **Read path (v3.15):** `/status <project>` + `/projects` + natural-language status detection (`is_status_request`/`extract_known_project_name`) → `build_project_status_text` (DB read → text, no AI) so out-of-office queries return content, not a hidden note. The notebook-assistant path (`api_server.rs /v1/notebook/chat`) is capture-only (create tools); its confirmations now echo created item titles. |
 | `src/renderer/components/ai/AiStatusDots.tsx` | Header AI status dots. Cloud dot uses `runCloudModelTest()` (real minimal generation vs configured model, 5-min cached) — NOT the key-only `ping()` — so it matches the Settings Connection Status panel (a dead model id now shows RED in both). |

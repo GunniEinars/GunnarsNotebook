@@ -1,46 +1,21 @@
-import {
-  Bot,
-  LayoutDashboard,
-  FolderKanban,
-  CheckSquare,
-  Calendar,
-  StickyNote,
-  BookOpen,
-  Settings,
-  Zap,
-  Package,
-  ClipboardList,
-  DollarSign,
-  Shield,
-  Mail,
-  Users,
-  BarChart3,
-  Gavel,
-} from 'lucide-react';
+import { Bot, MoreHorizontal } from 'lucide-react';
 import { Button } from '../ui/button';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { cn } from '@/shared/utils/cn';
 import { AiActionsPanel } from '../ai/AiActionsPanel';
 import { AiStatusDots } from '../ai/AiStatusDots';
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from '../ui/dropdown-menu';
+import { PRIMARY_NAV_ITEMS, SECONDARY_NAV_ITEMS, PINNED_NAV_ITEMS } from './navItems';
 
-const navigation = [
-  { name: 'Dashboard', href: '/', icon: LayoutDashboard },
-  { name: 'Projects', href: '/projects', icon: FolderKanban },
-  { name: 'Tasks', href: '/tasks', icon: CheckSquare },
-  { name: 'Calendar', href: '/calendar', icon: Calendar },
-  { name: 'Notes', href: '/notes', icon: StickyNote },
-  { name: 'Notebook', href: '/notebook', icon: BookOpen },
-  { name: 'Transmittals', href: '/transmittals', icon: Package },
-  { name: 'RFI Log', href: '/rfis', icon: ClipboardList },
-  { name: 'Change Orders', href: '/change-orders', icon: DollarSign },
-  { name: 'Risk Register', href: '/risks', icon: Shield },
-  { name: 'Procurement', href: '/procurement', icon: Gavel },
-  { name: 'Emails', href: '/emails', icon: Mail },
-  { name: 'Contacts', href: '/contacts', icon: Users },
-  { name: 'Capacity', href: '/capacity', icon: BarChart3 },
-  { name: 'Catch-Up', href: '/catchup', icon: Zap },
-  { name: 'Settings', href: '/settings', icon: Settings },
-];
+const railLinkClass = ({ isActive }: { isActive: boolean }) =>
+  isActive
+    ? 'inline-flex items-center justify-center p-2 rounded bg-primary text-white outline-none focus:outline-none focus-visible:outline-none'
+    : 'inline-flex items-center justify-center p-2 text-gray-400 hover:text-gray-200 outline-none focus:outline-none focus-visible:outline-none';
 
 export function Header({
   onToggleChat,
@@ -51,22 +26,61 @@ export function Header({
   isChatOpen?: boolean;
   children?: React.ReactNode;
 }) {
+  const location = useLocation();
+  // Highlight the "More" button when the active route lives inside the dropdown.
+  const isSecondaryActive = SECONDARY_NAV_ITEMS.some((i) => location.pathname === i.href);
+
   return (
     <header className="flex h-16 items-center justify-between border-b bg-card/95 backdrop-blur-sm px-6 drag-region shrink-0">
-      <nav aria-label="Main navigation" className="border-transparent">
+      <nav aria-label="Main navigation" className="border-transparent min-w-0 overflow-x-auto [&::-webkit-scrollbar]:hidden">
         <ul role="list" className="flex items-center gap-2 border-transparent">
-          {navigation.map((item) => (
+          {PRIMARY_NAV_ITEMS.map((item) => (
             <li key={item.name}>
-              <NavLink
-                to={item.href}
-                title={item.name}
-                aria-label={item.name}
-                className={({ isActive }) =>
-                  isActive
-                    ? 'inline-flex items-center justify-center p-2 rounded bg-primary text-white outline-none focus:outline-none focus-visible:outline-none'
-                    : 'inline-flex items-center justify-center p-2 text-gray-400 hover:text-gray-200 outline-none focus:outline-none focus-visible:outline-none'
-                }
-              >
+              <NavLink to={item.href} title={item.name} aria-label={item.name} className={railLinkClass}>
+                <item.icon className="h-5 w-5" aria-hidden="true" />
+              </NavLink>
+            </li>
+          ))}
+
+          {/* More — long-tail tools tucked into a dropdown to keep the rail clean */}
+          {SECONDARY_NAV_ITEMS.length > 0 && (
+            <li>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    title="More"
+                    aria-label="More navigation"
+                    className={cn(
+                      'inline-flex items-center justify-center p-2 rounded outline-none focus:outline-none focus-visible:outline-none',
+                      isSecondaryActive ? 'bg-primary text-white' : 'text-gray-400 hover:text-gray-200'
+                    )}
+                  >
+                    <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-52">
+                  {SECONDARY_NAV_ITEMS.map((item) => (
+                    <DropdownMenuItem key={item.name} asChild>
+                      <NavLink
+                        to={item.href}
+                        className={({ isActive }) =>
+                          cn('flex items-center gap-2 cursor-pointer', isActive && 'bg-accent text-accent-foreground')
+                        }
+                      >
+                        <item.icon className="h-4 w-4" aria-hidden="true" />
+                        <span>{item.name}</span>
+                      </NavLink>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </li>
+          )}
+
+          {/* Pinned (Settings) — always visible at the far end of the rail */}
+          {PINNED_NAV_ITEMS.map((item) => (
+            <li key={item.name}>
+              <NavLink to={item.href} title={item.name} aria-label={item.name} className={railLinkClass}>
                 <item.icon className="h-5 w-5" aria-hidden="true" />
               </NavLink>
             </li>

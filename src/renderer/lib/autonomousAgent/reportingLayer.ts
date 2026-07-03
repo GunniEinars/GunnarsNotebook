@@ -374,9 +374,10 @@ export async function generateAgentDailyDigest(
     const activeProjects = projects.filter((p) => p.status === 'active').slice(0, 10);
 
     for (const proj of activeProjects) {
-      const [rfis, risks] = await Promise.all([
+      const [rfis, risks, cos] = await Promise.all([
         tauriAdapter.invoke<any[]>('rfi:list', { projectId: proj.id }).catch(() => []),
         tauriAdapter.invoke<any[]>('risk:list', { projectId: proj.id }).catch(() => []),
+        tauriAdapter.invoke<any[]>('co:list', { projectId: proj.id }).catch(() => []),
       ]);
 
       // Overdue RFIs > 14 days
@@ -394,6 +395,19 @@ export async function generateAgentDailyDigest(
       );
       for (const r of unmit.slice(0, 1)) {
         priorityLines.push(`  🔴 Critical risk (score ${r.riskScore}) — ${proj.name}: "${r.title?.slice(0, 50)}" — no mitigation logged`);
+      }
+
+      // Change orders / Tilkynningar awaiting a client decision > 14 days (money at stake)
+      const stalePendingCo = (cos || []).filter((c: any) =>
+        (c.status === 'submitted' || c.status === 'under_review') &&
+        c.dateRaised && (now - c.dateRaised) > 14 * 86_400_000
+      );
+      for (const c of stalePendingCo.slice(0, 1)) {
+        const days = Math.floor((now - c.dateRaised) / 86_400_000);
+        const val = typeof c.costImpact === 'number' && c.costImpact !== 0
+          ? ` (${c.costImpact < 0 ? '−' : ''}${Math.abs(Math.round(c.costImpact)).toLocaleString('is-IS')} kr.)`
+          : '';
+        priorityLines.push(`  💰 Change order ${c.coNumber || ''} "${(c.title || '').slice(0, 50)}"${val} — ${proj.name} — ${days}d awaiting client sign-off`);
       }
     }
   } catch {
