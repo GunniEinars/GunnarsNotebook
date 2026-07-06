@@ -9,6 +9,8 @@ export type { BackgroundJob } from './BackgroundJob';
 export type { CalendarEvent } from './CalendarEvent';
 export type { ChangeOrder } from './ChangeOrder';
 export type { ChunkResult } from './ChunkResult';
+export type { CoordinationInterface } from './CoordinationInterface';
+export type { CoordinationMilestone } from './CoordinationMilestone';
 export type { CostAnalytics } from './CostAnalytics';
 export type { CostEstimate } from './CostEstimate';
 export type { Deliverable } from './Deliverable';

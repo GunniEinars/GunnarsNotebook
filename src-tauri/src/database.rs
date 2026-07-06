@@ -193,6 +193,49 @@ CREATE TABLE IF NOT EXISTS procurement_bidders (
 CREATE INDEX IF NOT EXISTS idx_proc_bidder_package ON procurement_bidders(package_id);
 CREATE INDEX IF NOT EXISTS idx_proc_bidder_project ON procurement_bidders(project_id);";
 
+// Schema v23: design coordination (Samræming) register — proper tables, NOT notes-based.
+// Two tables model multi-discipline design coordination:
+//   coordination_milestones  — the phase gate (Frumhönnun/Forhönnun/Verkhönnun/Útboðsgögn…).
+//   coordination_interfaces  — a cross-discipline handoff/dependency ("Burður → Lagnir: L2
+//                              slab penetrations before the Verkhönnun gate").
+// Discipline links (provider/consumer) are SOFT ids into project_disciplines PLUS a
+// denormalized label, so a handoff stays readable even if a discipline row is renamed or
+// removed. Traffic-light (RAG) status is COMPUTED in TS at read time, never stored (same as
+// procurement v22). Additive brand-new domain — no backfill from notes.
+pub(crate) const COORDINATION_V23_MIGRATION: &str = "CREATE TABLE IF NOT EXISTS coordination_milestones (
+  id TEXT PRIMARY KEY,
+  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL DEFAULT '',
+  sequence INTEGER NOT NULL DEFAULT 0,
+  target_date INTEGER,
+  status TEXT NOT NULL DEFAULT 'upcoming',
+  description TEXT NOT NULL DEFAULT '',
+  data TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_coord_ms_project ON coordination_milestones(project_id);
+CREATE TABLE IF NOT EXISTS coordination_interfaces (
+  id TEXT PRIMARY KEY,
+  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  milestone_id TEXT REFERENCES coordination_milestones(id) ON DELETE SET NULL,
+  provider_discipline_id TEXT,
+  consumer_discipline_id TEXT,
+  provider_label TEXT NOT NULL DEFAULT '',
+  consumer_label TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'not_started',
+  criticality INTEGER NOT NULL DEFAULT 3,
+  needed_by INTEGER,
+  owner TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  data TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_coord_if_project ON coordination_interfaces(project_id);
+CREATE INDEX IF NOT EXISTS idx_coord_if_milestone ON coordination_interfaces(milestone_id);";
+
 pub fn init_database(db_path: &str) -> Result<()> {
     let conn = Connection::open(db_path)?;
 
@@ -1626,6 +1669,21 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
             }
         }
     }
+    // v23: design coordination (Samræming) register — two proper tables, brand-new domain
+    if schema_version < 23 {
+        let r = conn
+            .execute_batch(&format!("{}\nPRAGMA user_version = 23;", COORDINATION_V23_MIGRATION));
+        match r {
+            Ok(_) => println!("[Database] Schema v23 migration complete (coordination_milestones + coordination_interfaces)"),
+            Err(e) => {
+                let s = e.to_string();
+                if !s.contains("already exists") {
+                    eprintln!("[Database] Schema v23 warning (non-fatal): {}", s);
+                }
+                let _ = conn.execute_batch("PRAGMA user_version = 23;");
+            }
+        }
+    }
 
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
@@ -2108,5 +2166,53 @@ mod procurement_migration_tests {
             .query_row("SELECT COUNT(*) FROM procurement_packages", [], |r| r.get(0))
             .unwrap();
         assert_eq!(pkg_count2, 1, "re-running the migration must be idempotent");
+    }
+}
+
+#[cfg(test)]
+mod coordination_migration_tests {
+    use super::COORDINATION_V23_MIGRATION;
+    use rusqlite::Connection;
+
+    /// Proves the v23 migration creates both coordination tables with the expected
+    /// columns and is idempotent. Brand-new domain — schema-only test, no backfill.
+    #[test]
+    fn v23_creates_coordination_tables() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        conn.execute_batch(COORDINATION_V23_MIGRATION).unwrap();
+
+        // A gate + an interface round-trip the key columns (incl. JSON data blob).
+        conn.execute(
+            "INSERT INTO coordination_milestones (id, project_id, name, sequence, target_date, status, data, created_at, updated_at)
+             VALUES ('ms1','p1','Verkhönnun', 3, 1760000000000, 'active', ?1, 100, 100)",
+            [r#"{"strictGate":true,"requiredDisciplines":["Burður","Lagnir"]}"#],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO coordination_interfaces (id, project_id, milestone_id, provider_label, consumer_label, title, status, criticality, needed_by, data, created_at, updated_at)
+             VALUES ('if1','p1','ms1','Burður','Lagnir','L2 slab penetrations','blocked', 5, 1759000000000, ?1, 100, 100)",
+            [r#"{"log":[{"at":100,"note":"awaiting structural sign-off"}]}"#],
+        ).unwrap();
+
+        let ms_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM coordination_milestones", [], |r| r.get(0))
+            .unwrap();
+        let if_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM coordination_interfaces WHERE milestone_id='ms1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(ms_count, 1);
+        assert_eq!(if_count, 1);
+
+        let crit: i64 = conn
+            .query_row("SELECT criticality FROM coordination_interfaces WHERE id='if1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(crit, 5);
+
+        // Idempotent re-run (CREATE TABLE IF NOT EXISTS).
+        conn.execute_batch(COORDINATION_V23_MIGRATION).unwrap();
+        let ms_count2: i64 = conn
+            .query_row("SELECT COUNT(*) FROM coordination_milestones", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(ms_count2, 1, "re-running the migration must be idempotent");
     }
 }

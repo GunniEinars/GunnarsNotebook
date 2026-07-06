@@ -32,6 +32,7 @@ import type {
   Project, Task, Note, Rfi, ProjectRisk, ChangeOrder,
   ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory,
   MeetingMinutes, ProcurementPackage, ProcurementBidder,
+  CoordinationMilestone, CoordinationInterface,
 } from './bindings';
 
 type Dict = Record<string, unknown>;
@@ -89,6 +90,23 @@ export const ipc = {
       update: <T = ProcurementBidder>(id: string, data: Partial<ProcurementBidder>) =>
         update<T>('procurementBidder:update', id, data as Dict),
       delete: (id: string) => remove('procurementBidder:delete', id),
+    },
+  },
+
+  // Design coordination (Samræming) register (schema v23). Milestones/gates use the
+  // standard project-scoped CRUD; interfaces (handoffs) filter by projectId AND/OR
+  // milestoneId, so they get a bespoke `list` like procurement bidders.
+  coordination: {
+    milestone: crud<CoordinationMilestone>('coordinationMilestone'),
+    interface: {
+      list: <T = CoordinationInterface[]>(filter?: { projectId?: string; milestoneId?: string }) =>
+        tauriAdapter.invoke<T>('coordinationInterface:list', filter ?? {}),
+      get: <T = CoordinationInterface>(id: string) => getOne<T>('coordinationInterface:get', id),
+      create: <T = CoordinationInterface>(data: Partial<CoordinationInterface>) =>
+        create<T>('coordinationInterface:create', data as Dict),
+      update: <T = CoordinationInterface>(id: string, data: Partial<CoordinationInterface>) =>
+        update<T>('coordinationInterface:update', id, data as Dict),
+      delete: (id: string) => remove('coordinationInterface:delete', id),
     },
   },
 

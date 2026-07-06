@@ -17,6 +17,7 @@ import { ChangeOrderRegister } from './ChangeOrderRegister';
 import { RiskRegister } from './RiskRegister';
 import { SubmittalRegister } from './SubmittalRegister';
 import { ProcurementRegister } from './ProcurementRegister';
+import CoordinationRegister from './CoordinationRegister';
 import { TransmittalRegister } from './TransmittalRegister';
 import { PhotoDocumentation } from '../components/project/PhotoDocumentation';
 import { TimeTracker } from '../components/project/TimeTracker';
@@ -71,6 +72,7 @@ import {
   Mail,
   FileCheck,
   Gavel,
+  GitMerge,
 } from 'lucide-react';
 import { ScaffoldReviewModal } from '../components/project/ScaffoldReviewModal';
 import { createAndExtractSession, listSessions, type ScaffoldSession } from '../lib/scaffoldSessionService';
@@ -590,6 +592,10 @@ export function ProjectDetail() {
             <Gavel className="h-4 w-4" />
             Procurement
           </TabsTrigger>
+          <TabsTrigger value="coordination" className="gap-2">
+            <GitMerge className="h-4 w-4" />
+            Samræming
+          </TabsTrigger>
           <TabsTrigger value="emails" className="gap-2">
             <Mail className="h-4 w-4" />
             Emails
@@ -957,6 +963,10 @@ export function ProjectDetail() {
 
         <TabsContent value="procurement" className="space-y-4">
           <ProcurementRegister projectId={project.id} />
+        </TabsContent>
+
+        <TabsContent value="coordination" className="space-y-4">
+          <CoordinationRegister fixedProjectId={project.id} />
         </TabsContent>
 
         <TabsContent value="transmittals" className="space-y-4">

@@ -11,6 +11,7 @@ import {
   Shield,
   FileCheck,
   Gavel,
+  GitMerge,
   Mail,
   Users,
   BarChart3,
@@ -65,6 +66,7 @@ export const NAV_ITEMS: NavItem[] = [
   { name: 'Risk Register', href: '/risks', icon: Shield, group: 'primary' },
   { name: 'Submittals', href: '/submittals', icon: FileCheck, group: 'primary' },
   { name: 'Procurement', href: '/procurement', icon: Gavel, group: 'primary' },
+  { name: 'Samræming', href: '/coordination', icon: GitMerge, group: 'primary' },
   // Long-tail tools → desktop "More" dropdown (still first-class on mobile)
   { name: 'Emails', href: '/emails', icon: Mail, group: 'secondary' },
   { name: 'Contacts', href: '/contacts', icon: Users, group: 'secondary' },

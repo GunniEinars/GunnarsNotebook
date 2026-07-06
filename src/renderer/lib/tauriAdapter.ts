@@ -193,6 +193,18 @@ const channelMap: Record<string, string> = {
   'procurementBidder:update': 'procurement_bidder_update',
   'procurementBidder:delete': 'procurement_bidder_delete',
 
+  // Design coordination (Samræming) register (schema v23)
+  'coordinationMilestone:create': 'coordination_milestone_create',
+  'coordinationMilestone:list': 'coordination_milestone_list',
+  'coordinationMilestone:get': 'coordination_milestone_get',
+  'coordinationMilestone:update': 'coordination_milestone_update',
+  'coordinationMilestone:delete': 'coordination_milestone_delete',
+  'coordinationInterface:create': 'coordination_interface_create',
+  'coordinationInterface:list': 'coordination_interface_list',
+  'coordinationInterface:get': 'coordination_interface_get',
+  'coordinationInterface:update': 'coordination_interface_update',
+  'coordinationInterface:delete': 'coordination_interface_delete',
+
   // Contact Registry (schema v17)
   'contact:create': 'contact_create',
   'contact:list': 'contact_list',

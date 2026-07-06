@@ -1919,3 +1919,299 @@ pub fn procurement_bidder_delete(id: String) -> Result<(), String> {
     database::execute("DELETE FROM procurement_bidders WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
     Ok(())
 }
+
+// ============================================================================
+// DESIGN COORDINATION (SAMRÆMING) REGISTER COMMANDS  — schema v23
+// ----------------------------------------------------------------------------
+// Multi-discipline design coordination: coordination_milestones (phase gates) +
+// coordination_interfaces (cross-discipline handoffs). Discipline links are SOFT
+// ids into project_disciplines PLUS a denormalized label. Traffic-light (RAG) is
+// computed in the frontend at read time — never stored (same as procurement v22).
+// ============================================================================
+
+/// Read an Option<String> from a json field. Some(None) = present-but-null (clear),
+/// Some(Some(v)) = value, None = absent (keep current). Mirrors opt_i64_field.
+fn opt_str_field(data: &serde_json::Value, key: &str) -> Option<Option<String>> {
+    data.get(key).map(|v| v.as_str().map(|s| s.to_string()))
+}
+
+// -- Milestones (gates) --------------------------------------------------------
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct CoordinationMilestone {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub name: String,
+    pub sequence: i64,
+    #[serde(rename = "targetDate")]
+    pub target_date: Option<i64>,
+    pub status: String,
+    pub description: String,
+    pub data: serde_json::Value,
+    #[serde(rename = "createdAt")]
+    pub created_at: i64,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+fn map_coord_milestone_row(row: &rusqlite::Row) -> rusqlite::Result<CoordinationMilestone> {
+    Ok(CoordinationMilestone {
+        id: row.get("id")?,
+        project_id: row.get::<_, Option<String>>("project_id").unwrap_or(None).unwrap_or_default(),
+        name: row.get::<_, String>("name").unwrap_or_default(),
+        sequence: row.get::<_, i64>("sequence").unwrap_or(0),
+        target_date: row.get::<_, Option<i64>>("target_date").unwrap_or(None),
+        status: row.get::<_, String>("status").unwrap_or_else(|_| "upcoming".to_string()),
+        description: row.get::<_, String>("description").unwrap_or_default(),
+        data: json_data(row, "data"),
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+#[command]
+pub fn coordination_milestone_create(data: serde_json::Value) -> Result<CoordinationMilestone, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = data.get("id").and_then(|v| v.as_str()).map(|s| s.to_string())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let blob = data.get("data").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let blob_str = serde_json::to_string(&blob).unwrap_or_else(|_| "{}".to_string());
+    database::execute(
+        "INSERT INTO coordination_milestones (id, project_id, name, sequence, target_date, status, description, data, created_at, updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        rusqlite::params![
+            id,
+            data.get("projectId").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("sequence").and_then(|v| v.as_i64()).unwrap_or(0),
+            data.get("targetDate").and_then(|v| v.as_i64()),
+            data.get("status").and_then(|v| v.as_str()).unwrap_or("upcoming"),
+            data.get("description").and_then(|v| v.as_str()).unwrap_or(""),
+            blob_str, now, now
+        ],
+    ).map_err(|e| e.to_string())?;
+    coordination_milestone_get(id)?.ok_or("Milestone not found after create".to_string())
+}
+
+#[command]
+pub fn coordination_milestone_list(project_id: Option<String>) -> Result<Vec<CoordinationMilestone>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let sql = match &project_id {
+        Some(_) => "SELECT * FROM coordination_milestones WHERE project_id = ?1 ORDER BY sequence, target_date, created_at",
+        None => "SELECT * FROM coordination_milestones ORDER BY sequence, created_at",
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let rows = if let Some(pid) = project_id {
+        stmt.query_map([pid], map_coord_milestone_row)
+    } else {
+        stmt.query_map([], map_coord_milestone_row)
+    }.map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn coordination_milestone_get(id: String) -> Result<Option<CoordinationMilestone>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let mut stmt = conn.prepare("SELECT * FROM coordination_milestones WHERE id = ?1").map_err(|e| e.to_string())?;
+    match stmt.query_row([&id], map_coord_milestone_row) {
+        Ok(m) => Ok(Some(m)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+pub fn coordination_milestone_update(id: String, data: serde_json::Value) -> Result<CoordinationMilestone, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let current = coordination_milestone_get(id.clone())?.ok_or("Milestone not found")?;
+    let blob = data.get("data").cloned().unwrap_or_else(|| current.data.clone());
+    let blob_str = serde_json::to_string(&blob).unwrap_or_else(|_| "{}".to_string());
+    let target_date = opt_i64_field(&data, "targetDate").unwrap_or(current.target_date);
+
+    let rows = database::execute(
+        "UPDATE coordination_milestones SET name=?1, sequence=?2, target_date=?3, status=?4, description=?5, data=?6, updated_at=?7 WHERE id=?8",
+        rusqlite::params![
+            data.get("name").and_then(|v| v.as_str()).unwrap_or(&current.name),
+            data.get("sequence").and_then(|v| v.as_i64()).unwrap_or(current.sequence),
+            target_date,
+            data.get("status").and_then(|v| v.as_str()).unwrap_or(&current.status),
+            data.get("description").and_then(|v| v.as_str()).unwrap_or(&current.description),
+            blob_str, now, id
+        ],
+    ).map_err(|e| e.to_string())?;
+    if rows == 0 { return Err("Milestone update failed: no rows affected".to_string()); }
+    coordination_milestone_get(id)?.ok_or("Milestone not found after update".to_string())
+}
+
+#[command]
+pub fn coordination_milestone_delete(id: String) -> Result<(), String> {
+    // ON DELETE SET NULL detaches interfaces (they survive as unassigned handoffs).
+    database::execute("DELETE FROM coordination_milestones WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// -- Interfaces (cross-discipline handoffs) ------------------------------------
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct CoordinationInterface {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "milestoneId")]
+    pub milestone_id: Option<String>,
+    #[serde(rename = "providerDisciplineId")]
+    pub provider_discipline_id: Option<String>,
+    #[serde(rename = "consumerDisciplineId")]
+    pub consumer_discipline_id: Option<String>,
+    #[serde(rename = "providerLabel")]
+    pub provider_label: String,
+    #[serde(rename = "consumerLabel")]
+    pub consumer_label: String,
+    pub title: String,
+    pub status: String,
+    pub criticality: i64,
+    #[serde(rename = "neededBy")]
+    pub needed_by: Option<i64>,
+    pub owner: String,
+    pub notes: String,
+    pub data: serde_json::Value,
+    #[serde(rename = "createdAt")]
+    pub created_at: i64,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+fn map_coord_interface_row(row: &rusqlite::Row) -> rusqlite::Result<CoordinationInterface> {
+    Ok(CoordinationInterface {
+        id: row.get("id")?,
+        project_id: row.get::<_, Option<String>>("project_id").unwrap_or(None).unwrap_or_default(),
+        milestone_id: row.get::<_, Option<String>>("milestone_id").unwrap_or(None),
+        provider_discipline_id: row.get::<_, Option<String>>("provider_discipline_id").unwrap_or(None),
+        consumer_discipline_id: row.get::<_, Option<String>>("consumer_discipline_id").unwrap_or(None),
+        provider_label: row.get::<_, String>("provider_label").unwrap_or_default(),
+        consumer_label: row.get::<_, String>("consumer_label").unwrap_or_default(),
+        title: row.get::<_, String>("title").unwrap_or_default(),
+        status: row.get::<_, String>("status").unwrap_or_else(|_| "not_started".to_string()),
+        criticality: row.get::<_, i64>("criticality").unwrap_or(3),
+        needed_by: row.get::<_, Option<i64>>("needed_by").unwrap_or(None),
+        owner: row.get::<_, String>("owner").unwrap_or_default(),
+        notes: row.get::<_, String>("notes").unwrap_or_default(),
+        data: json_data(row, "data"),
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+#[command]
+pub fn coordination_interface_create(data: serde_json::Value) -> Result<CoordinationInterface, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = data.get("id").and_then(|v| v.as_str()).map(|s| s.to_string())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let blob = data.get("data").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let blob_str = serde_json::to_string(&blob).unwrap_or_else(|_| "{}".to_string());
+    database::execute(
+        "INSERT INTO coordination_interfaces (id, project_id, milestone_id, provider_discipline_id, consumer_discipline_id, provider_label, consumer_label, title, status, criticality, needed_by, owner, notes, data, created_at, updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+        rusqlite::params![
+            id,
+            data.get("projectId").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("milestoneId").and_then(|v| v.as_str()),
+            data.get("providerDisciplineId").and_then(|v| v.as_str()),
+            data.get("consumerDisciplineId").and_then(|v| v.as_str()),
+            data.get("providerLabel").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("consumerLabel").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("status").and_then(|v| v.as_str()).unwrap_or("not_started"),
+            data.get("criticality").and_then(|v| v.as_i64()).unwrap_or(3),
+            data.get("neededBy").and_then(|v| v.as_i64()),
+            data.get("owner").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("notes").and_then(|v| v.as_str()).unwrap_or(""),
+            blob_str, now, now
+        ],
+    ).map_err(|e| e.to_string())?;
+    coordination_interface_get(id)?.ok_or("Interface not found after create".to_string())
+}
+
+#[command]
+pub fn coordination_interface_list(project_id: Option<String>, milestone_id: Option<String>) -> Result<Vec<CoordinationInterface>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    const ORDER: &str = " ORDER BY criticality DESC, needed_by IS NULL, needed_by ASC, created_at DESC";
+    match (project_id, milestone_id) {
+        (Some(pid), Some(mid)) => {
+            let mut stmt = conn.prepare(&format!("SELECT * FROM coordination_interfaces WHERE project_id=?1 AND milestone_id=?2{}", ORDER)).map_err(|e| e.to_string())?;
+            let rows = stmt.query_map(params![pid, mid], map_coord_interface_row).map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        }
+        (Some(pid), None) => {
+            let mut stmt = conn.prepare(&format!("SELECT * FROM coordination_interfaces WHERE project_id=?1{}", ORDER)).map_err(|e| e.to_string())?;
+            let rows = stmt.query_map([pid], map_coord_interface_row).map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        }
+        (None, Some(mid)) => {
+            let mut stmt = conn.prepare(&format!("SELECT * FROM coordination_interfaces WHERE milestone_id=?1{}", ORDER)).map_err(|e| e.to_string())?;
+            let rows = stmt.query_map([mid], map_coord_interface_row).map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        }
+        (None, None) => {
+            let mut stmt = conn.prepare(&format!("SELECT * FROM coordination_interfaces{}", ORDER)).map_err(|e| e.to_string())?;
+            let rows = stmt.query_map([], map_coord_interface_row).map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        }
+    }
+}
+
+#[command]
+pub fn coordination_interface_get(id: String) -> Result<Option<CoordinationInterface>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let mut stmt = conn.prepare("SELECT * FROM coordination_interfaces WHERE id = ?1").map_err(|e| e.to_string())?;
+    match stmt.query_row([&id], map_coord_interface_row) {
+        Ok(i) => Ok(Some(i)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+pub fn coordination_interface_update(id: String, data: serde_json::Value) -> Result<CoordinationInterface, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let current = coordination_interface_get(id.clone())?.ok_or("Interface not found")?;
+    let blob = data.get("data").cloned().unwrap_or_else(|| current.data.clone());
+    let blob_str = serde_json::to_string(&blob).unwrap_or_else(|_| "{}".to_string());
+
+    // Nullable fields: present-but-null clears, absent keeps current.
+    let milestone_id = opt_str_field(&data, "milestoneId").unwrap_or(current.milestone_id.clone());
+    let provider_discipline_id = opt_str_field(&data, "providerDisciplineId").unwrap_or(current.provider_discipline_id.clone());
+    let consumer_discipline_id = opt_str_field(&data, "consumerDisciplineId").unwrap_or(current.consumer_discipline_id.clone());
+    let needed_by = opt_i64_field(&data, "neededBy").unwrap_or(current.needed_by);
+
+    let rows = database::execute(
+        "UPDATE coordination_interfaces SET milestone_id=?1, provider_discipline_id=?2, consumer_discipline_id=?3, provider_label=?4, consumer_label=?5, title=?6, status=?7, criticality=?8, needed_by=?9, owner=?10, notes=?11, data=?12, updated_at=?13 WHERE id=?14",
+        rusqlite::params![
+            milestone_id, provider_discipline_id, consumer_discipline_id,
+            data.get("providerLabel").and_then(|v| v.as_str()).unwrap_or(&current.provider_label),
+            data.get("consumerLabel").and_then(|v| v.as_str()).unwrap_or(&current.consumer_label),
+            data.get("title").and_then(|v| v.as_str()).unwrap_or(&current.title),
+            data.get("status").and_then(|v| v.as_str()).unwrap_or(&current.status),
+            data.get("criticality").and_then(|v| v.as_i64()).unwrap_or(current.criticality),
+            needed_by,
+            data.get("owner").and_then(|v| v.as_str()).unwrap_or(&current.owner),
+            data.get("notes").and_then(|v| v.as_str()).unwrap_or(&current.notes),
+            blob_str, now, id
+        ],
+    ).map_err(|e| e.to_string())?;
+    if rows == 0 { return Err("Interface update failed: no rows affected".to_string()); }
+    coordination_interface_get(id)?.ok_or("Interface not found after update".to_string())
+}
+
+#[command]
+pub fn coordination_interface_delete(id: String) -> Result<(), String> {
+    database::execute("DELETE FROM coordination_interfaces WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
+    Ok(())
+}

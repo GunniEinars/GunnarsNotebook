@@ -426,6 +426,17 @@ fn main() {
             commands::procurement_bidder_get,
             commands::procurement_bidder_update,
             commands::procurement_bidder_delete,
+            // Design coordination (Samræming) register commands (schema v23)
+            commands::coordination_milestone_create,
+            commands::coordination_milestone_list,
+            commands::coordination_milestone_get,
+            commands::coordination_milestone_update,
+            commands::coordination_milestone_delete,
+            commands::coordination_interface_create,
+            commands::coordination_interface_list,
+            commands::coordination_interface_get,
+            commands::coordination_interface_update,
+            commands::coordination_interface_delete,
             // Contact Registry commands (schema v17)
             commands::contact_create,
             commands::contact_list,

@@ -20,6 +20,7 @@ const ChangeOrderRegister = lazy(() => import('./pages/ChangeOrderRegister').the
 const RiskRegister = lazy(() => import('./pages/RiskRegister').then((m) => ({ default: m.RiskRegister })));
 const SubmittalRegister = lazy(() => import('./pages/SubmittalRegister').then((m) => ({ default: m.SubmittalRegister })));
 const ProcurementRegister = lazy(() => import('./pages/ProcurementRegister').then((m) => ({ default: m.ProcurementRegister })));
+const CoordinationRegister = lazy(() => import('./pages/CoordinationRegister'));
 const Playbooks = lazy(() => import('./pages/Playbooks'));
 const EmailRegister = lazy(() => import('./pages/EmailRegister').then((m) => ({ default: m.EmailRegister })));
 const AtlasActivity = lazy(() => import('./pages/AtlasActivity'));
@@ -259,6 +260,7 @@ function App() {
                   <Route path="/risks" element={<Suspense fallback={<PageLoader />}><RiskRegister /></Suspense>} />
                   <Route path="/submittals" element={<Suspense fallback={<PageLoader />}><SubmittalRegister /></Suspense>} />
                   <Route path="/procurement" element={<Suspense fallback={<PageLoader />}><ProcurementRegister /></Suspense>} />
+                  <Route path="/coordination" element={<Suspense fallback={<PageLoader />}><CoordinationRegister /></Suspense>} />
                   <Route path="/playbooks" element={<Suspense fallback={<PageLoader />}><Playbooks /></Suspense>} />
                   <Route path="/activity" element={<Suspense fallback={<PageLoader />}><AtlasActivity /></Suspense>} />
                   <Route path="/memory" element={<Suspense fallback={<PageLoader />}><MemoryVault /></Suspense>} />
