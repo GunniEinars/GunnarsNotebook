@@ -1,9 +1,23 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-07-03
-**Version:** 3.16.2
+**Version:** 3.16.3
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
 **Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
+
+---
+
+## v3.16.3 (2026-07-03) — AOG page: CORS unblock + reliable health badge + stale label
+
+The AOG "Master Conductor" chat page (`/aog`, `pages/Aog.tsx`) permanently showed **Offline** even when the GunnarsNotebook API (`api_server.rs` on `127.0.0.1:9001`) was up. Root cause + fixes:
+
+**1. CORS was missing on the API server.** `api_server.rs` sent no `Access-Control-Allow-Origin`, so any browser/WebView2 cross-origin `fetch()` to `/health` or `/v1/chat/completions` was blocked (the `fetch` throws → page marks itself Offline; the chat POST would fail identically). Settings → Integrations showed "Online" only because it checks via the Rust backend (`api_health_check`, a loopback reqwest — not subject to CORS). Fix: added `tower-http = { version = "0.5", features = ["cors"] }` and a `CorsLayer` (`AllowOrigin::any()` + GET/POST/OPTIONS + `Any` headers) applied as the **outermost** layer (`app.layer(cors)`), so preflight `OPTIONS` is answered before the auth middleware. Permissive CORS is safe here — the server binds `127.0.0.1` only (no remote reachability); ZeroClaw is a server-side client so CORS never affected it.
+
+**2. Unreliable Offline badge.** The check was a one-shot browser `fetch` on mount (no re-check, no refresh, CORS-blocked). Fix (`Aog.tsx`): primary check now uses the Tauri IPC path `api:healthCheck` → `api_health_check` (same as Settings, bypasses CORS; correctly returns `Err` on connect-failure/non-2xx so the badge can't be falsely green), with a browser-`fetch` fallback for non-Tauri/external-browser use (now works thanks to #1). Added a 15s periodic re-check (`setInterval` + cleanup) and a click-to-refresh badge with a `RefreshCw` spinner. Offline notice corrected to "Make sure the app is open — it serves port 9001" (was the misleading "check that ZeroClaw is connected").
+
+**3. Stale model label.** Footer said "AOG uses Gemini 2.5 Flash-Lite" (a retired model; the AOG endpoint actually routes through local qwen3:4b via llama-server) → "Powered by local AI".
+
+Architecture clarified for future work: **AOG online requires the GunnarsNotebook desktop app to be running** — it hosts the 9001 API via `api_server::start` (`main.rs`). ZeroClaw (started by `Start AOG.vbs` → `zeroclaw.exe daemon`) is a *separate consumer* of that API (Telegram/scheduler), not the API provider. Version bumped 3.16.2 → **3.16.3**. Verified: `tsc` 0 errors + full Tauri GNU release build clean (installer rebuilt from committed source).
 
 ---
 
