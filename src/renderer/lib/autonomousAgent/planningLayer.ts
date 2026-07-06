@@ -46,7 +46,7 @@ RULES:
 - NEVER delete anything. NEVER use tools not in the list above.
 - Check the AGENT HISTORY section — do NOT repeat actions already taken recently.
 - If nothing new is needed, output: {"action":"none","reasoning":"<why>"}
-- send_telegram_message: use ONLY for genuinely critical alerts (budget overrun >20%, critical overdue milestone). Args: {message: "text"}
+- send_telegram_message: use ONLY for genuinely critical alerts (budget overrun >20%, critical overdue milestone). Args: {message, project, reason}. The "message" MUST be a COMPLETE, human-readable sentence (Icelandic or English) that names the project, states the concrete problem, and says why it matters NOW. NEVER send a fragment, a half-sentence, code, or anything vague — a broken alert will be rejected. If you cannot write a clear, useful alert, do NOT call this tool.
 
 PATTERN RECOGNITION:
 - If >3 RFIs from same spec section or subject area → flag as systemic design gap in reasoning
@@ -114,7 +114,7 @@ Key arg hints per tool:
 - create_procurement_package: projectId, name; optional: packageNo, category, respLead, status, bidCloseDate (requires approval)
 - add_bidder: packageId, companyName; optional: status, bidAmount, bidSubmittedDate, originalBidValidity
 - update_bidder: id; then any fields (status, bidSubmittedDate, originalBidValidity, …)
-- send_telegram_message: message (use ONLY for critical escalations)
+- send_telegram_message: message, project, reason (use ONLY for critical escalations; message must be a complete, understandable sentence — no fragments)
 - web_search: query | search_knowledge: query; optional: projectId
 - list_tasks/list_notes/list_events/get_project_context/summarize_project/folder_list/folder_read_file: projectId
 

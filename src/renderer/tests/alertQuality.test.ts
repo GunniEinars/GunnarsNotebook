@@ -1,0 +1,82 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import {
+  validateAlertMessage,
+  composeAlert,
+  isDuplicateAlert,
+  rememberAlert,
+  __resetAlertDedup,
+} from '../lib/autonomousAgent/alertQuality';
+
+describe('validateAlertMessage', () => {
+  it('rejects the exact reported bug — truncated, dangling Icelandic', () => {
+    // The real message the user received on Telegram, cut off at "til a".
+    const bug = 'Kallaðu á kláruðu kóða fyrir aðrar breytingar til a';
+    const r = validateAlertMessage(bug);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toMatch(/truncat/i);
+  });
+
+  it('rejects empty and whitespace-only', () => {
+    expect(validateAlertMessage('').ok).toBe(false);
+    expect(validateAlertMessage('    ').ok).toBe(false);
+  });
+
+  it('rejects too-short / too-few-words alerts', () => {
+    expect(validateAlertMessage('Overrun!').ok).toBe(false);
+    expect(validateAlertMessage('Budget over budget').ok).toBe(false);
+  });
+
+  it('accepts a complete, useful alert', () => {
+    const good =
+      'Verkefni Harbour Bridge er 27% yfir kostnaðaráætlun — hafðu samband við verkkaupa strax.';
+    const r = validateAlertMessage(good);
+    expect(r.ok).toBe(true);
+  });
+
+  it('accepts an English alert ending in an emoji', () => {
+    const r = validateAlertMessage('RFI-014 on Skarfabakki has been overdue for 21 days 🚨');
+    expect(r.ok).toBe(true);
+  });
+
+  it('does not reject a complete sentence that merely ends without a period', () => {
+    const r = validateAlertMessage('Client sign-off on CO-3 is now 10 days overdue and blocking work');
+    expect(r.ok).toBe(true);
+  });
+});
+
+describe('composeAlert', () => {
+  it('always prefixes an understandable "why am I getting this" header', () => {
+    const out = composeAlert('Budget is 27% over.', 'Harbour Bridge');
+    expect(out.startsWith('⚠️ Atlas alert — Harbour Bridge')).toBe(true);
+    expect(out).toContain('Budget is 27% over.');
+  });
+
+  it('does not duplicate the reason when the message already states it', () => {
+    const out = composeAlert('Budget is 27% over.', 'X', 'Budget is 27% over');
+    expect(out.match(/Budget is 27% over/gi)?.length).toBe(1);
+  });
+});
+
+describe('dedup window', () => {
+  beforeEach(() => __resetAlertDedup());
+
+  it('suppresses an identical repeat but allows the first send', () => {
+    const msg = composeAlert('Budget on X is 27% over — call the client.', 'X');
+    expect(isDuplicateAlert(msg)).toBe(false);
+    rememberAlert(msg);
+    expect(isDuplicateAlert(msg)).toBe(true);
+  });
+
+  it('suppresses a near-identical reworded repeat', () => {
+    const a = composeAlert('Budget on Project X is 27% over the approved figure now.', 'X');
+    rememberAlert(a);
+    const b = composeAlert('Budget on Project X is 27% over the approved figure today.', 'X');
+    expect(isDuplicateAlert(b)).toBe(true);
+  });
+
+  it('allows a genuinely different alert', () => {
+    rememberAlert(composeAlert('Budget on X is 27% over.', 'X'));
+    const other = composeAlert('RFI-9 on Y is 30 days overdue and blocking steel.', 'Y');
+    expect(isDuplicateAlert(other)).toBe(false);
+  });
+});

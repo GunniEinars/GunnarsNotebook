@@ -13,6 +13,12 @@ import { useNotebookResultStore } from '../store/useNotebookResultStore';
 import { searchService } from './searchService';
 import { entityResolver } from './entityResolver';
 import { recordAiCreation } from '../store/useAiAuditStore';
+import {
+  validateAlertMessage,
+  composeAlert,
+  isDuplicateAlert,
+  rememberAlert,
+} from './autonomousAgent/alertQuality';
 
 // Custom event to signal data changes for UI refresh
 import { NAVIGATE_EVENT, DATA_CHANGED_EVENT } from './constants';
@@ -21,7 +27,7 @@ import { NAVIGATE_EVENT, DATA_CHANGED_EVENT } from './constants';
 export { DATA_CHANGED_EVENT };
 
 export interface DataChangedDetail {
-  type: 'project' | 'task' | 'event' | 'note' | 'rfi' | 'change_order' | 'risk' | 'submittal' | 'transmittal' | 'email_intel' | 'meeting_minutes' | 'procurement' | 'all' | 'folder';
+  type: 'project' | 'task' | 'event' | 'note' | 'rfi' | 'change_order' | 'risk' | 'submittal' | 'transmittal' | 'email_intel' | 'meeting_minutes' | 'procurement' | 'coordination' | 'all' | 'folder';
   action: 'create' | 'update' | 'delete' | 'write';
   id?: string;
   /** Project the changed entity belongs to — used by the autonomous agent for targeted reactive cycles */
@@ -1694,11 +1700,39 @@ export class ToolExecutor {
         }
 
         case 'send_telegram_message': {
-          const msg = toolCall.args.message || toolCall.args.text;
-          if (!msg) return { content: 'Error: message is required.' };
-          const sent = await tauriAdapter.invoke<boolean>('telegram:sendPush', { text: msg });
+          const raw = (toolCall.args.message || toolCall.args.text || '') as string;
+
+          // Quality gate — a small local model authors this text; never let a
+          // garbled or half-finished alert reach the user's phone.
+          const check = validateAlertMessage(raw);
+          if (!check.ok) {
+            return {
+              content:
+                `Telegram alert BLOCKED — ${check.reason}. Do NOT resend the same text. ` +
+                `Only alert the user when you can write a COMPLETE, understandable sentence that names ` +
+                `the project, the concrete problem, and why it matters right now. If you cannot, output {"action":"none"}.`,
+            };
+          }
+
+          const text = composeAlert(
+            check.text,
+            toolCall.args.project as string | undefined,
+            toolCall.args.reason as string | undefined
+          );
+
+          // Suppress repeats — Atlas re-observes on every loop and used to re-send
+          // the identical alert each cycle.
+          if (isDuplicateAlert(text)) {
+            return {
+              content:
+                'Telegram alert SUPPRESSED — an identical/near-identical alert was already sent to the user recently. Do not repeat it; take a different action or output {"action":"none"}.',
+            };
+          }
+
+          const sent = await tauriAdapter.invoke<boolean>('telegram:sendPush', { text });
           if (sent) {
-            return { content: `Telegram notification sent: "${msg}"` };
+            rememberAlert(text);
+            return { content: `Telegram notification sent: "${text}"` };
           }
           return {
             content:
