@@ -569,6 +569,7 @@ class AutonomousAgent {
       const reactiveTypes = [
         'task', 'project', 'event', 'note',
         'rfi', 'risk', 'change_order', 'submittal', 'transmittal', 'email_intel', 'meeting_minutes',
+        'coordination',
         'all',
       ];
       if (!reactiveTypes.includes(detail.type)) return;

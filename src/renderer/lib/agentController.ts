@@ -457,6 +457,12 @@ const ROUTE_REGISTRY: Record<string, RouteConfig> = {
   UPDATE_BIDDER: { tool: 'update_bidder', isWrite: true },
   LIST_PROCUREMENT: { tool: 'list_procurement' },
 
+  // ── Construction: Design coordination (Samræming) ──────────────────────────
+  CREATE_COORDINATION_MILESTONE: { tool: 'create_coordination_milestone', isWrite: true },
+  CREATE_INTERFACE: { tool: 'create_interface', isWrite: true },
+  UPDATE_INTERFACE: { tool: 'update_interface', isWrite: true },
+  LIST_COORDINATION: { tool: 'list_coordination' },
+
   // ── Construction: Transmittals ─────────────────────────────────────────────
   LIST_TRANSMITTALS: { tool: 'list_transmittals' },
 
@@ -4100,6 +4106,11 @@ User's original request: "${message}"`;
       'add_bidder',
       'update_bidder',
       'list_procurement',
+      // Design coordination (Samræming) register
+      'create_coordination_milestone',
+      'create_interface',
+      'update_interface',
+      'list_coordination',
       'list_contacts',
       'send_telegram_message',
       // Folder / file-system tools (advertised in toolSchemas + implemented in toolExecutor)

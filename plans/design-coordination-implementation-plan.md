@@ -197,10 +197,14 @@ create/edit dialogs + one-click "Staðlað net" seeder), ProjectDetail "Samræmi
 print sheet (with blank %/blockers markup columns) + CSV. Tests: 12 RAG + 1 migration, all green; `tsc` 0 errors.
 Built + installer produced. **NOT yet committed.**
 
-**Phase B — Atlas ownership:**
-observation `coordinationSummary` + urgency, planning COORDINATION section, tools + approval gate + ROUTE_REGISTRY,
-chains (blocked→Risk, overdue→Task, milestone-slip→Risk), Telegram escalation, reactive subscription, dashboard pill.
-Done when: Atlas flags a blocked handoff to Telegram and proposes a Risk.
+**Phase B — Atlas ownership: ✅ DONE (v3.17.1, 2026-07-06)**
+observationLayer `coordinationSummary` (blocked/overdue/dueSoon/gateAtRisk/nextGate) + urgency (blocked ×4, overdue ×4,
+gate-at-risk ×3, due-soon ×1); planningLayer COORDINATION section + tool arg-hints + whitelist; 4 tools
+(`list_coordination`, `update_interface`, `create_interface`, `create_coordination_milestone` [approval-gated]) across
+toolSchemas + toolExecutor + agentController ROUTE_REGISTRY + isValidToolName + APPROVAL_REQUIRED_TOOLS; chains
+(`getCoordinationChainSuggestions`: blocked→Risk, overdue→Task) wired into the register row as an inline "→ Risk/Task"
+action; reactive subscription (`'coordination'` in reactiveTypes); dashboard `RegisterSummaryRow` Samræming pill.
+Telegram escalation rides the existing v3.16.5 alert-quality gate. 5 chain tests + tsc 0 errors. Built. **NOT yet committed.**
 
 **Phase C — Readiness dashboard:**
 `coordination_readiness` table + daily snapshot (health-history pattern), discipline×milestone heatmap, handoff timeline,

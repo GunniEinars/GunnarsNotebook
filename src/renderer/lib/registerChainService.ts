@@ -434,6 +434,61 @@ export function getProcurementChainSuggestions(pkg: any, bidders: any[]): ChainS
   return suggestions;
 }
 
+/**
+ * Design coordination (Samræming) chains: a BLOCKED cross-discipline handoff stalls
+ * another discipline → log a schedule risk; an OVERDUE handoff → a chase task.
+ * `gate` (optional) supplies the fallback due date + gate name.
+ */
+export function getCoordinationChainSuggestions(iface: any, gate?: any): ChainSuggestion[] {
+  const suggestions: ChainSuggestion[] = [];
+  const now = Date.now();
+  const DAY = 86_400_000;
+  const label = `${iface.providerLabel} → ${iface.consumerLabel}`;
+  const due = iface.neededBy ?? gate?.targetDate ?? null;
+  const daysOver = due != null ? Math.floor((now - due) / DAY) : null;
+  const delivered = iface.status === 'provided' || iface.status === 'accepted';
+
+  // Rule 1: BLOCKED handoff → log a schedule risk (the consumer discipline is stalled)
+  if (iface.status === 'blocked') {
+    suggestions.push({
+      id: `coord_risk_${iface.id}`,
+      action: 'create_risk',
+      title: 'Log Coordination Blocker Risk',
+      description: `${label} "${iface.title}" is blocked — ${iface.consumerLabel} cannot progress until ${iface.providerLabel} delivers.`,
+      urgency: 'immediate',
+      prefill: {
+        title: `Coordination blocked: ${iface.title}`,
+        description: `Cross-discipline handoff ${label} ("${iface.title}") is blocked${gate ? ` before the ${gate.name} gate` : ''}. ${iface.consumerLabel} is stalled waiting on ${iface.providerLabel}. Resolve or escalate to avoid schedule impact.`,
+        category: 'schedule',
+        likelihood: 4,
+        impact: iface.criticality >= 4 ? 4 : 3,
+        status: 'open',
+        projectId: iface.projectId,
+      },
+    });
+  }
+  // Rule 2: OVERDUE handoff (past due, not delivered, not blocked) → chase task
+  else if (daysOver != null && daysOver > 0 && !delivered) {
+    suggestions.push({
+      id: `coord_task_${iface.id}`,
+      action: 'create_task',
+      title: 'Chase Overdue Handoff',
+      description: `${label} "${iface.title}" is ${daysOver} day${daysOver === 1 ? '' : 's'} overdue — chase ${iface.providerLabel}.`,
+      urgency: daysOver > 7 ? 'immediate' : 'suggested',
+      prefill: {
+        title: `Chase handoff: ${iface.title}`,
+        description: `${label} ("${iface.title}") is ${daysOver}d overdue${gate ? ` for the ${gate.name} gate` : ''}. Chase ${iface.providerLabel} for delivery to ${iface.consumerLabel}.`,
+        priority: iface.criticality >= 4 ? 'high' : 'medium',
+        status: 'todo',
+        projectId: iface.projectId,
+        tags: ['Samræming'],
+      },
+    });
+  }
+
+  return suggestions;
+}
+
 // ── Chain action executor ─────────────────────────────────────────────────────
 
 /**

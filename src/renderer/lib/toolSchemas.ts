@@ -922,6 +922,83 @@ const CHAT_TOOLS: ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'list_coordination',
+      description: 'List design-coordination (Samræming) cross-discipline interfaces/handoffs and their gates for a project. Use to see who owes what to whom before a design gate.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Project ID' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_interface',
+      description: 'Update a cross-discipline coordination interface (handoff) — the main way Atlas advances or clears a handoff. Set status to "blocked" when a discipline is waiting, "provided"/"accepted" when delivered.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Interface ID' },
+          status: { type: 'string', enum: ['not_started', 'in_progress', 'provided', 'accepted', 'blocked'], description: 'Handoff status' },
+          neededBy: { type: 'string', description: 'Date the handoff is needed by (YYYY-MM-DD)' },
+          owner: { type: 'string', description: 'Responsible person' },
+          notes: { type: 'string', description: 'Update note (e.g. from a standup)' },
+          criticality: { type: 'number', description: 'Criticality 1-5' },
+          milestoneId: { type: 'string', description: 'Gate this handoff belongs to' },
+          title: { type: 'string' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_interface',
+      description: 'Create a cross-discipline coordination interface (a handoff/dependency between two design disciplines, e.g. Burður → Lagnir). Use when a new dependency surfaces (e.g. from a standup or an RFI).',
+      parameters: {
+        type: 'object',
+        properties: {
+          providerLabel: { type: 'string', description: 'Discipline that must deliver (e.g. "Burður")' },
+          consumerLabel: { type: 'string', description: 'Discipline that needs it (e.g. "Lagnir")' },
+          title: { type: 'string', description: 'What is handed over (e.g. "Göt og hulsur í plötum")' },
+          milestoneId: { type: 'string', description: 'Gate this handoff is due before' },
+          status: { type: 'string', enum: ['not_started', 'in_progress', 'provided', 'accepted', 'blocked'] },
+          criticality: { type: 'number', description: 'Criticality 1-5 (default 3)' },
+          neededBy: { type: 'string', description: 'Needed-by date (YYYY-MM-DD)' },
+          owner: { type: 'string' },
+          notes: { type: 'string' },
+          projectId: { type: 'string', description: 'Project ID' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+        },
+        required: ['providerLabel', 'consumerLabel', 'title'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_coordination_milestone',
+      description: 'Create a design-coordination gate (Verkís phase, e.g. Verkhönnun). Requires approval. Interfaces are attached to gates so their readiness can be judged.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Gate name (e.g. "Verkhönnun")' },
+          sequence: { type: 'number', description: 'Gate order' },
+          targetDate: { type: 'string', description: 'Gate date (YYYY-MM-DD)' },
+          status: { type: 'string', enum: ['upcoming', 'active', 'passed', 'closed'] },
+          projectId: { type: 'string', description: 'Project ID' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+        },
+        required: ['name'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'list_contacts',
       description: 'List all contractor and consultant contacts. Use to answer questions like "who works with us at Ístak" or "show me all contacts for this project".',
       parameters: {

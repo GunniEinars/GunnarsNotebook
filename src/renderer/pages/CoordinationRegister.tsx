@@ -12,7 +12,7 @@
 
 import { useState, useEffect, useCallback, Fragment } from 'react';
 import {
-  Plus, Edit2, Trash2, Download, Printer, GitMerge, Flag, Sparkles, CheckCircle2, ArrowRight,
+  Plus, Edit2, Trash2, Download, Printer, GitMerge, Flag, Sparkles, CheckCircle2, ArrowRight, Link2,
 } from 'lucide-react';
 import { downloadCSV, printHtmlReport } from '../lib/exportUtils';
 import { Button } from '../components/ui/button';
@@ -26,6 +26,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { ipc } from '../lib/ipc';
 import { emitDataChanged, DATA_CHANGED_EVENT, DataChangedDetail } from '../lib/toolExecutor';
+import { getCoordinationChainSuggestions, executeChainAction, type ChainSuggestion } from '../lib/registerChainService';
 import type { Project } from '@/shared/types';
 import {
   toCoordMilestone, toCoordInterface,
@@ -379,6 +380,15 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
     } catch (e) { toast.error(`Mistókst: ${e}`); }
   };
 
+  // Chain a blocked/overdue interface into a Risk / Task (registerChainService).
+  const applyChain = async (sugg: ChainSuggestion) => {
+    try {
+      const res = await executeChainAction(sugg);
+      emitDataChanged({ type: sugg.action === 'create_risk' ? 'risk' : 'task', action: 'create', id: res.id, projectId: sugg.prefill?.projectId });
+      toast.success(res.message);
+    } catch (e) { toast.error(`Mistókst: ${e}`); }
+  };
+
   // ── Gate CRUD ──
   const createGate = async (data: Partial<CoordMilestone>) => {
     try {
@@ -624,6 +634,9 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
             <tbody>
               {filteredInterfaces.map(i => {
                 const rag = ragFor(i);
+                const chain = getCoordinationChainSuggestions(
+                  i, i.milestoneId ? milestones.find(g => g.id === i.milestoneId) : undefined,
+                )[0];
                 return (
                   <Fragment key={i.id}>
                     <tr className="border-t hover:bg-muted/30">
@@ -641,6 +654,15 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
                       <td className="px-3 py-2 text-muted-foreground">{i.owner || '—'}</td>
                       <td className="px-3 py-2">
                         <div className="flex items-center gap-1 justify-end">
+                          {chain && (
+                            <button
+                              onClick={() => applyChain(chain)}
+                              title={chain.title}
+                              className={chain.action === 'create_risk' ? 'text-red-600 hover:text-red-700' : 'text-amber-600 hover:text-amber-700'}
+                            >
+                              <Link2 className="h-4 w-4" />
+                            </button>
+                          )}
                           <button onClick={() => { setEditingIf(i); setIfFormOpen(true); }} className="text-muted-foreground hover:text-foreground"><Edit2 className="h-4 w-4" /></button>
                           <button onClick={() => setDeletingIf(i)} className="text-muted-foreground hover:text-red-600"><Trash2 className="h-4 w-4" /></button>
                         </div>

@@ -158,6 +158,18 @@ export interface AgentObservation {
     topSignals: string[];
   };
 
+  /** Design coordination (Samræming) health — cross-discipline handoffs vs gates */
+  coordinationSummary?: {
+    interfaceCount: number;
+    blockedCount: number;        // interfaces status=blocked (RED, hard dependency)
+    overdueCount: number;        // interfaces past needed-by/gate date, not delivered (RED)
+    dueSoonCount: number;        // interfaces due ≤ 7 days, not delivered (YELLOW)
+    gateAtRiskCount: number;     // upcoming/active gates rolling up to a RED
+    nextGate?: { name: string; daysUntil: number | null } | null;
+    /** human-readable top signals for the planning prompt */
+    topSignals: string[];
+  };
+
   /** Urgency score — used to prioritise which project to process first */
   urgencyScore: number;
 
@@ -295,6 +307,12 @@ export const AUTONOMOUS_TOOL_WHITELIST = new Set([
   'add_bidder',
   'update_bidder',
   'list_procurement',
+  // Design coordination (Samræming): create_coordination_milestone is approval-gated;
+  // create/update_interface + list are low-stakes handoff bookkeeping.
+  'create_coordination_milestone',
+  'create_interface',
+  'update_interface',
+  'list_coordination',
   // PM-specific reads (no approval needed)
   'list_rfis',
   'list_rfi',
@@ -322,6 +340,7 @@ export const APPROVAL_REQUIRED_TOOLS = new Set([
   'create_risk',
   'create_submittal',
   'create_procurement_package',
+  'create_coordination_milestone',
 ]);
 
 // ── Persistence Keys ────────────────────────────────────────────────────────

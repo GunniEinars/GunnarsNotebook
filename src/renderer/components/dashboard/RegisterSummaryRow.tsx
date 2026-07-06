@@ -17,10 +17,12 @@ import {
   Package,
   Send,
   Gavel,
+  GitMerge,
 } from 'lucide-react';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
 import { toProcPackage, toProcBidder, calculateProcurementKPIs } from '../../lib/procurement';
+import { toCoordInterface, toCoordMilestone, calculateInterfaceTrafficLight } from '../../lib/coordination';
 
 interface RegisterCounts {
   rfisOpen: number;
@@ -34,6 +36,8 @@ interface RegisterCounts {
   procPackages: number;
   procAtRisk: number;
   procExpiring: number;
+  coordInterfaces: number;
+  coordAtRisk: number; // interfaces computing to RED (blocked or overdue)
 }
 
 const OPEN_RFI_STATUSES = new Set(['draft', 'submitted', 'under_review']);
@@ -45,7 +49,7 @@ async function fetchCounts(): Promise<RegisterCounts> {
   const now = Date.now();
   const staleThreshold = now - STALE_MS;
 
-  const [rfis, cos, risks, submittals, transmittals, procPkgs, procBids] = await Promise.all([
+  const [rfis, cos, risks, submittals, transmittals, procPkgs, procBids, coordIfs, coordMs] = await Promise.all([
     tauriAdapter.invoke<any[]>('rfi:list', {}).catch(() => []),
     tauriAdapter.invoke<any[]>('co:list', {}).catch(() => []),
     tauriAdapter.invoke<any[]>('risk:list', {}).catch(() => []),
@@ -53,6 +57,8 @@ async function fetchCounts(): Promise<RegisterCounts> {
     tauriAdapter.invoke<any[]>('transmittal:list', {}).catch(() => []),
     tauriAdapter.invoke<any[]>('procurementPackage:list', {}).catch(() => []),
     tauriAdapter.invoke<any[]>('procurementBidder:list', {}).catch(() => []),
+    tauriAdapter.invoke<any[]>('coordinationInterface:list', {}).catch(() => []),
+    tauriAdapter.invoke<any[]>('coordinationMilestone:list', {}).catch(() => []),
   ]);
 
   const rfisOpen    = (rfis || []).filter((r: any) => OPEN_RFI_STATUSES.has(r.status)).length;
@@ -82,6 +88,12 @@ async function fetchCounts(): Promise<RegisterCounts> {
   const procPackagesList = (procPkgs || []).map((p) => toProcPackage(p));
   const procKpis = calculateProcurementKPIs(procPackagesList, (procBids || []).map(toProcBidder));
 
+  const coordGateById = new Map((coordMs || []).map(toCoordMilestone).map((g: any) => [g.id, g]));
+  const coordIfaces = (coordIfs || []).map((i: any) => toCoordInterface(i));
+  const coordAtRisk = coordIfaces.filter((i: any) =>
+    calculateInterfaceTrafficLight(i, i.milestoneId ? coordGateById.get(i.milestoneId) : null).status === 'red'
+  ).length;
+
   return {
     rfisOpen, rfisOverdue,
     cosOpen,
@@ -91,6 +103,8 @@ async function fetchCounts(): Promise<RegisterCounts> {
     procPackages: procKpis.totalPackages,
     procAtRisk: procKpis.packagesAtRisk,
     procExpiring: procKpis.bidsExpiringIn14Days,
+    coordInterfaces: coordIfaces.length,
+    coordAtRisk,
   };
 }
 
@@ -119,7 +133,7 @@ export function RegisterSummaryRow() {
 
   if (!counts) return null;
 
-  const total = counts.rfisOpen + counts.cosOpen + counts.risksOpen + counts.submittalsPending + counts.transmittalsStale + counts.procPackages;
+  const total = counts.rfisOpen + counts.cosOpen + counts.risksOpen + counts.submittalsPending + counts.transmittalsStale + counts.procPackages + counts.coordInterfaces;
   if (total === 0) return null;
 
   return (
@@ -207,6 +221,21 @@ export function RegisterSummaryRow() {
           )}
           {counts.procAtRisk === 0 && counts.procExpiring > 0 && (
             <span className="ml-0.5 text-amber-500 font-semibold">· {counts.procExpiring} expiring</span>
+          )}
+        </button>
+      )}
+
+      {/* Design coordination (Samræming) */}
+      {counts.coordInterfaces > 0 && (
+        <button
+          onClick={() => navigate('/coordination')}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border bg-card hover:bg-muted/60 transition-colors text-xs font-medium group"
+          title="Þverfagleg samræming — tengingar sem eru stopp eða á eftir áætlun"
+        >
+          <GitMerge className={`h-3.5 w-3.5 shrink-0 ${counts.coordAtRisk > 0 ? 'text-red-500' : 'text-indigo-400'}`} />
+          <span className="text-foreground/80 group-hover:text-foreground">{counts.coordInterfaces} Samræming</span>
+          {counts.coordAtRisk > 0 && (
+            <span className="ml-0.5 text-red-500 font-semibold">· {counts.coordAtRisk} í hættu</span>
           )}
         </button>
       )}

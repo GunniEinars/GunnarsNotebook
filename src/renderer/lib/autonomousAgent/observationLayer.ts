@@ -91,6 +91,7 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
     submittalSummary: { pendingReviewCount: 0, overdueCount: 0 },
     changeOrderSummary: { pendingCount: 0, stalePendingCount: 0, pendingCostImpact: 0, topPending: [] },
     procurementSummary: { packageCount: 0, packagesAtRisk: 0, bidsExpiringSoon: 0, bidsExpired: 0, overdueQueries: 0, topSignals: [] },
+    coordinationSummary: { interfaceCount: 0, blockedCount: 0, overdueCount: 0, dueSoonCount: 0, gateAtRiskCount: 0, nextGate: null, topSignals: [] },
   };
 
   // ── Project metadata ────────────────────────────────────────────────────────
@@ -399,6 +400,46 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
     // Procurement tables may not exist yet — not an error
   }
 
+  // ── Design coordination (Samræming) — blocked/overdue handoffs are the signal ──
+  // Cheap-first: one interface-list query. Only when a project HAS interfaces do we
+  // pay for the milestone list + traffic-light maths.
+  try {
+    const ifsRaw = await tauriAdapter.invoke<any[]>('coordinationInterface:list', { projectId }).catch(() => []);
+    if (ifsRaw && ifsRaw.length > 0) {
+      const { toCoordInterface, toCoordMilestone, calculateInterfaceTrafficLight, calculateGateTrafficLight, daysUntil } =
+        await import('../coordination');
+      const msRaw = await tauriAdapter.invoke<any[]>('coordinationMilestone:list', { projectId }).catch(() => []);
+      const gates = (msRaw || []).map(toCoordMilestone);
+      const gateById = new Map(gates.map((g: any) => [g.id, g]));
+      const ifaces = ifsRaw.map((i) => toCoordInterface(i, i.milestoneId ? gateById.get(i.milestoneId)?.name : undefined));
+
+      let blocked = 0, overdue = 0, dueSoon = 0;
+      const signals: string[] = [];
+      for (const i of ifaces) {
+        const rag = calculateInterfaceTrafficLight(i, i.milestoneId ? gateById.get(i.milestoneId) : null);
+        if (i.status === 'blocked') { blocked++; signals.push(`STOPP: ${i.providerLabel}→${i.consumerLabel} "${i.title}"`); }
+        else if (rag.status === 'red') { overdue++; signals.push(`Á eftir: ${i.providerLabel}→${i.consumerLabel} "${i.title}" (${rag.reason})`); }
+        else if (rag.status === 'yellow') { dueSoon++; }
+      }
+      const openGates = gates.filter((g: any) => g.status !== 'passed' && g.status !== 'closed');
+      const gateAtRisk = openGates.filter((g: any) =>
+        calculateGateTrafficLight(g, ifaces.filter((i: any) => i.milestoneId === g.id)).status === 'red').length;
+      const next = openGates.filter((g: any) => g.targetDate).sort((a: any, b: any) => a.targetDate - b.targetDate)[0];
+
+      observation.coordinationSummary = {
+        interfaceCount: ifaces.length,
+        blockedCount: blocked,
+        overdueCount: overdue,
+        dueSoonCount: dueSoon,
+        gateAtRiskCount: gateAtRisk,
+        nextGate: next ? { name: next.name, daysUntil: daysUntil(next.targetDate) } : null,
+        topSignals: signals.slice(0, 5),
+      };
+    }
+  } catch {
+    // Coordination tables may not exist yet — not an error
+  }
+
   // ── Site photos (safety/quality documentation) ─────────────────────────────
   try {
     const { listPhotos } = await import('../photoDocumentationService');
@@ -436,12 +477,19 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
   // Change orders: a variation awaiting a client decision >14d is unconfirmed
   // revenue/scope — worth a follow-up nudge (×2, same weight as an overdue submittal).
   const changeOrderUrgency = (observation.changeOrderSummary?.stalePendingCount ?? 0) * 2;
+  // Coordination: a blocked/overdue cross-discipline handoff stalls another discipline
+  // (contract-critical, like an overdue RFI) ×4; a gate at risk ×3; due-soon handoff ×1.
+  const coordinationUrgency =
+    (observation.coordinationSummary?.blockedCount ?? 0) * 4 +
+    (observation.coordinationSummary?.overdueCount ?? 0) * 4 +
+    (observation.coordinationSummary?.gateAtRiskCount ?? 0) * 3 +
+    (observation.coordinationSummary?.dueSoonCount ?? 0) * 1;
   observation.urgencyScore =
     observation.taskSummary.overdue * 3 +
     observation.stalledItems * 1 +
     observation.deadlineSummary.upcoming7d * 2 +
     observation.rfiSummary.overdueCount * 4 +
-    financeUrgency + riskUrgency + submittalUrgency + photoUrgency + procurementUrgency + changeOrderUrgency;
+    financeUrgency + riskUrgency + submittalUrgency + photoUrgency + procurementUrgency + changeOrderUrgency + coordinationUrgency;
 
   observation.healthScore = calculateHealthScore(observation);
 

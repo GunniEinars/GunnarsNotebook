@@ -114,6 +114,10 @@ Key arg hints per tool:
 - create_procurement_package: projectId, name; optional: packageNo, category, respLead, status, bidCloseDate (requires approval)
 - add_bidder: packageId, companyName; optional: status, bidAmount, bidSubmittedDate, originalBidValidity
 - update_bidder: id; then any fields (status, bidSubmittedDate, originalBidValidity, …)
+- list_coordination: projectId (read cross-discipline handoffs + design gates)
+- update_interface: id; then any fields (status: not_started|in_progress|provided|accepted|blocked, neededBy, owner, notes) — the main tool for advancing/clearing a handoff
+- create_interface: projectId, providerLabel, consumerLabel, title; optional: milestoneId, status, criticality (1-5), neededBy
+- create_coordination_milestone: projectId, name; optional: sequence, targetDate, status (requires approval)
 - send_telegram_message: message, project, reason (use ONLY for critical escalations; message must be a complete, understandable sentence — no fragments)
 - web_search: query | search_knowledge: query; optional: projectId
 - list_tasks/list_notes/list_events/get_project_context/summarize_project/folder_list/folder_read_file: projectId
@@ -490,6 +494,23 @@ function buildUserPrompt(
       `  → An EXPIRED bid validity is irrecoverable (the package may need re-tendering): send_telegram_message to alert the PM immediately.\n` +
       `  → For a bid EXPIRING ≤14d: send_telegram_message or update_bidder once an extension is confirmed. ` +
       `For an overdue bidder query, alert the PM. Do NOT create a note for these — act on the register.`
+    );
+  }
+
+  // ── Design coordination (Samræming): a blocked handoff stalls another discipline ──
+  const coord = obs.coordinationSummary;
+  if (coord && coord.interfaceCount > 0 && (coord.blockedCount > 0 || coord.overdueCount > 0 || coord.gateAtRiskCount > 0)) {
+    const signalLines = (coord.topSignals || []).map((s) => `  • ${s}`).join('\n');
+    const gateLine = coord.nextGate
+      ? `Next gate: ${coord.nextGate.name}${coord.nextGate.daysUntil != null ? ` (${coord.nextGate.daysUntil}d)` : ''} | `
+      : '';
+    sections.push(
+      `\nCOORDINATION (SAMRÆMING):\n` +
+      `  ${gateLine}Interfaces: ${coord.interfaceCount} | Blocked: ${coord.blockedCount} | Overdue: ${coord.overdueCount} | Gates at risk: ${coord.gateAtRiskCount}\n` +
+      (signalLines ? `${signalLines}\n` : '') +
+      `  → A BLOCKED or OVERDUE cross-discipline handoff stalls another discipline: use update_interface to advance/clear it, ` +
+      `create_risk if it threatens the schedule, or send_telegram_message to alert the PM. ` +
+      `If a gate is at risk, escalate. Do NOT create a note for these — act on the coordination register.`
     );
   }
 

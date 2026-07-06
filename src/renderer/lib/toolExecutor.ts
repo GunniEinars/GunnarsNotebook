@@ -2865,6 +2865,85 @@ Generate the intelligence report.`;
           return { content: `Found ${pkgs.length} procurement package(s):\n${lines.join('\n')}` };
         }
 
+        // ── DESIGN COORDINATION (SAMRÆMING) TOOLS ───────────────────────────────
+        case 'create_coordination_milestone': {
+          const { projectId: cmProjId, _projectName: cmProjName, name: cmName,
+            sequence: cmSeq, targetDate: cmDate, status: cmStatus } = toolCall.args;
+          if (!cmName) return { content: 'Error: name is required.' };
+          let resolvedCmProjId = cmProjId;
+          if (!resolvedCmProjId && cmProjName) {
+            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+            const needle = String(cmProjName).trim().toLowerCase();
+            resolvedCmProjId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
+              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
+          }
+          if (!resolvedCmProjId) return { content: 'Error: could not find project. Provide projectId directly.' };
+          const gate = await ipc.coordination.milestone.create({
+            projectId: resolvedCmProjId,
+            name: cmName,
+            sequence: cmSeq != null ? Number(cmSeq) : 0,
+            targetDate: cmDate ? new Date(cmDate).getTime() : null,
+            status: cmStatus || 'upcoming',
+          });
+          if (gate) emitDataChanged({ type: 'coordination', action: 'create', id: gate.id, projectId: resolvedCmProjId });
+          return { content: `Created coordination gate "${cmName}".` };
+        }
+
+        case 'create_interface': {
+          const { projectId: ciProjId, _projectName: ciProjName, providerLabel, consumerLabel,
+            title: ciTitle, milestoneId: ciMsId, status: ciStatus, criticality: ciCrit,
+            neededBy: ciNeeded, owner: ciOwner, notes: ciNotes } = toolCall.args;
+          if (!providerLabel || !consumerLabel) return { content: 'Error: providerLabel and consumerLabel are required.' };
+          if (!ciTitle) return { content: 'Error: title is required.' };
+          let resolvedCiProjId = ciProjId;
+          if (!resolvedCiProjId && ciProjName) {
+            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+            const needle = String(ciProjName).trim().toLowerCase();
+            resolvedCiProjId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
+              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
+          }
+          if (!resolvedCiProjId) return { content: 'Error: could not find project. Provide projectId directly.' };
+          const iface = await ipc.coordination.interface.create({
+            projectId: resolvedCiProjId,
+            providerLabel, consumerLabel, title: ciTitle,
+            milestoneId: ciMsId || null,
+            status: ciStatus || 'not_started',
+            criticality: ciCrit != null ? Number(ciCrit) : 3,
+            neededBy: ciNeeded ? new Date(ciNeeded).getTime() : null,
+            owner: ciOwner || '', notes: ciNotes || '',
+          });
+          if (iface) emitDataChanged({ type: 'coordination', action: 'create', id: iface.id, projectId: resolvedCiProjId });
+          return { content: `Created coordination interface "${providerLabel} → ${consumerLabel}: ${ciTitle}".` };
+        }
+
+        case 'update_interface': {
+          const { id: uiId, status: uiStatus, neededBy: uiNeeded, owner: uiOwner,
+            notes: uiNotes, criticality: uiCrit, milestoneId: uiMsId, title: uiTitle } = toolCall.args;
+          if (!uiId) return { content: 'Error: id is required.' };
+          const uiData: Record<string, any> = {};
+          if (uiStatus !== undefined) uiData.status = uiStatus;
+          if (uiNeeded !== undefined) uiData.neededBy = uiNeeded ? new Date(uiNeeded).getTime() : null;
+          if (uiOwner !== undefined) uiData.owner = uiOwner;
+          if (uiNotes !== undefined) uiData.notes = uiNotes;
+          if (uiCrit !== undefined) uiData.criticality = uiCrit != null ? Number(uiCrit) : 3;
+          if (uiMsId !== undefined) uiData.milestoneId = uiMsId || null;
+          if (uiTitle !== undefined) uiData.title = uiTitle;
+          const updatedIf = await ipc.coordination.interface.update(uiId, uiData);
+          emitDataChanged({ type: 'coordination', action: 'update', id: uiId, projectId: updatedIf?.projectId });
+          return { content: `Updated coordination interface ${uiId}${uiStatus ? ` → ${uiStatus}` : ''}.` };
+        }
+
+        case 'list_coordination': {
+          const { projectId: lcProjId } = toolCall.args;
+          const ifaces = (await ipc.coordination.interface.list(lcProjId ? { projectId: lcProjId } : undefined)) || [];
+          if (ifaces.length === 0) return { content: 'No coordination interfaces found.' };
+          const gates = (await ipc.coordination.milestone.list(lcProjId)) || [];
+          const gateName = new Map((gates as any[]).map((g: any) => [g.id, g.name]));
+          const lines = (ifaces as any[]).map((i: any) =>
+            `- ${i.providerLabel} → ${i.consumerLabel}: ${i.title} [${i.status}]${i.milestoneId ? ` @ ${gateName.get(i.milestoneId) || '—'}` : ''} (ID: ${i.id})`);
+          return { content: `Found ${ifaces.length} coordination interface(s) across ${gates.length} gate(s):\n${lines.join('\n')}` };
+        }
+
         // ── TIME ENTRY TOOLS ────────────────────────────────────────────────────
         case 'list_time_entries': {
           const { projectId, taskId } = toolCall.args;
