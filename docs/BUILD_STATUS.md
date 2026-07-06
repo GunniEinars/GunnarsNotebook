@@ -1,9 +1,21 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-07-03
-**Version:** 3.16.3
+**Version:** 3.16.4
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
 **Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
+
+---
+
+## v3.16.4 (2026-07-03) — CORS scoped to local origins + audit sweep (stale model refs)
+
+**CORS hardening.** v3.16.3 opened the 9001 API with `AllowOrigin::any()` (`Access-Control-Allow-Origin: *`), which also exposed the (mostly unauthenticated) local endpoints — `/v1/dashboard`, `/v1/tasks`, `/v1/notes`, … — to *any* website the user visits while the app is running. Replaced `any()` with an `AllowOrigin::predicate(is_local_origin)` that allows only local origins (host `tauri.localhost` / `localhost` / `127.0.0.1` / `[::1]` / `*.localhost`, any scheme/port). The AOG page (WebView origin `http://tauri.localhost`) and dev/localhost keep working; arbitrary internet origins are now rejected. The badge's primary path is IPC (`api_health_check`) which needs no CORS at all, so this only gates browser callers.
+
+**Full re-audit — verified healthy** (re-ran after this session's changes): IPC boundary (every invoked channel resolves — 0 dead calls), tool invariant `advertised ⊆ gate ⊆ impl`, field-name bug class still 0 (all hits are defended `?? ` fallbacks or the adapter's intentional snake_case aliasing), no WebView2 traps, AI routing (local/cloud/hybrid) coherent, AI health dots wired (llama-server 8080 · Ollama 11434 · cloud model test), nav invariant (every `NAV_ITEMS` href routable; only `/projects/:id` excluded).
+
+**Stale model references fixed** (main model switched qwen3.5:9b → qwen3:4b at v13 but a few refs lingered): (1) `ChatInterface.tsx` error help text told users to `ollama pull qwen3.5:9b` — wrong model AND wrong backend (local text is llama-server :8080, not Ollama) → now names llama-server :8080 / qwen3:4b + Ollama :11434 for vision/embeddings; (2) `modelLabels` main entry was `qwen3.5:9b` so chat messages showed the raw model id → added the real `qwen3:4b-instruct-2507-q4_K_M` label; (3) `tokenManager` `MODEL_CONTEXT_LIMITS`/`MODEL_OUTPUT_LIMITS` (live — used by `contextCompressor`) lacked the real model id, so it fell back to a 4096 budget instead of the true 16384 window → added `qwen3:4b-instruct-2507-q4_K_M` → 16384/2048.
+
+Version bumped 3.16.3 → **3.16.4**. Verified: `tsc` 0 errors + full Tauri GNU release build clean.
 
 ---
 

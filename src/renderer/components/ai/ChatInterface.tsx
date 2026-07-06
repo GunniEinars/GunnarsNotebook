@@ -48,7 +48,8 @@ interface Message {
 
 const modelLabels: Record<string, string> = {
   // Main model (single-brain)
-  'qwen3.5:9b': 'Qwen3.5 9B (Main)',
+  'qwen3:4b-instruct-2507-q4_K_M': 'Qwen3 4B (Main)',
+  'qwen3:4b': 'Qwen3 4B (Main)',
 
   // Vision model (image/OCR tasks only)
   'qwen3-vl:4b-instruct': 'Qwen3-VL 4B (Vision)',
@@ -554,7 +555,7 @@ export function ChatInterface() {
         role: 'assistant',
         content: `Sorry, I encountered an error: ${errorContent}\n\nPlease check:\n${
           aiProvider === 'ollama'
-            ? '• Ollama service is running locally (Port 11434)\n• Main model is installed:\n  Run: ollama pull qwen3.5:9b'
+            ? '• The local text model (llama-server) is running on port 8080 with qwen3:4b loaded\n• Ollama is running on port 11434 (vision · embeddings)'
             : '• Your OpenRouter API key is configured in Settings\n• You have credits in your OpenRouter account'
         }`,
         timestamp: new Date(),

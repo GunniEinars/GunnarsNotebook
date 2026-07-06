@@ -40,13 +40,14 @@ const TOKEN_RATIOS: Record<string, number> = {
 
 // Model-specific context windows (in tokens)
 const MODEL_CONTEXT_LIMITS: Record<string, number> = {
-  // Current unified model (foreground — always resident)
-  'qwen3.5:9b': 32768,
+  // Current unified model (foreground — always resident). Fixed 16384 window
+  // (MODELS.DEFAULT_NUM_CTX) — the app never reallocates the KV cache mid-session.
+  'qwen3:4b-instruct-2507-q4_K_M': 16384,
+  'qwen3:4b': 16384,
   // Vision ingest model
   'qwen3-vl:4b-instruct': 8192,
   'nomic-embed-text:latest': 8192,
   'nomic-embed-text': 8192,
-  'qwen3:4b': 8192,
   'qwen3-vl:4b': 8192,
   // Legacy models (for backwards compatibility)
   'llama3.2:3b': 8192,
@@ -58,11 +59,11 @@ const MODEL_CONTEXT_LIMITS: Record<string, number> = {
 
 const MODEL_OUTPUT_LIMITS: Record<string, number> = {
   // Current unified model (foreground — always resident)
-  'qwen3.5:9b': 4096,
+  'qwen3:4b-instruct-2507-q4_K_M': 2048,
+  'qwen3:4b': 2048,
   // Vision ingest model
   'qwen3-vl:4b-instruct': 2048,
   'nomic-embed-text:latest': 512,
-  'qwen3:4b': 2048,
   'qwen3-vl:4b': 2048,
   'nomic-embed-text': 512,
   // Legacy models (for backwards compatibility)

@@ -1825,7 +1825,8 @@ async fn handle_dashboard() -> impl IntoResponse {
 
     // Step C: build projects JSON (pure Rust, no DB calls)
     let projects: Vec<serde_json::Value> = raw_projects.into_iter().map(|(id, name, status, end_date, meta_str)| {
-        let meta: serde_json::Value = serde_json::from_str(&meta_str).unwrap_or(serde_json::json!({}));
+        // Parsed for validation/forward-compat; not currently surfaced in the dashboard JSON.
+        let _meta: serde_json::Value = serde_json::from_str(&meta_str).unwrap_or(serde_json::json!({}));
         let overdue_count = *overdue_counts.get(&id).unwrap_or(&0);
         let mut health: i64 = 100 - (overdue_count * 10);
         if let Some(end) = end_date {
@@ -1994,6 +1995,22 @@ async fn handle_dashboard() -> impl IntoResponse {
 
 // ── Server startup ────────────────────────────────────────────────────────────
 
+/// True only for origins served from the local machine: the Tauri WebView
+/// (`http://tauri.localhost`), the Vite dev server (`http://localhost:*`), and
+/// anything on `localhost` / `127.0.0.1` / `*.localhost`. Used by the CORS layer
+/// so arbitrary internet origins can't reach the local API from a user's browser.
+fn is_local_origin(origin: &str) -> bool {
+    // origin looks like "http://tauri.localhost" or "http://localhost:1420"
+    let after_scheme = origin.split_once("://").map(|(_, r)| r).unwrap_or(origin);
+    let host = after_scheme.split('/').next().unwrap_or(after_scheme); // strip path
+    let host = host.split(':').next().unwrap_or(host); // strip port
+    host == "localhost"
+        || host == "127.0.0.1"
+        || host == "[::1]"
+        || host == "tauri.localhost"
+        || host.ends_with(".localhost")
+}
+
 pub async fn start(app: tauri::AppHandle) {
     set_app_handle(app.clone());
     let _app = Arc::new(app);
@@ -2023,12 +2040,17 @@ pub async fn start(app: tauri::AppHandle) {
 
     let app = public_routes.merge(protected_routes);
 
-    // CORS: allow all origins so the AOG page (WebView2) and browser
-    // dev tools can reach the API. Without this, the browser blocks fetch()
-    // to 127.0.0.1:9001 because the server sends no Access-Control-Allow-Origin.
-    // Safe because the server binds to 127.0.0.1 only — no remote access.
+    // CORS: allow ONLY local origins — the Tauri WebView (http://tauri.localhost),
+    // the dev server (http://localhost:*), and anything served from localhost/127.0.0.1.
+    // This unblocks the AOG page's browser fetch()/preflight while NOT exposing the
+    // (mostly unauthenticated) local API to arbitrary internet origins: a malicious
+    // site the user visits while the app is open must not be able to read /v1/dashboard
+    // or POST /v1/tasks against 127.0.0.1:9001. The badge's primary path is IPC
+    // (api_health_check) which needs no CORS at all; this only gates browser callers.
     let cors = CorsLayer::new()
-        .allow_origin(AllowOrigin::any())
+        .allow_origin(AllowOrigin::predicate(|origin: &axum::http::HeaderValue, _parts| {
+            origin.to_str().map(is_local_origin).unwrap_or(false)
+        }))
         .allow_methods([
             Method::GET,
             Method::POST,

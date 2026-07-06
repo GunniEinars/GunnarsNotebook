@@ -1,9 +1,11 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.16.3
+**Version:** 3.16.4
 **Last Updated:** 2026-07-03
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
 **Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
+
+> **v3.16.4 (2026-07-03) — CORS scoped to local origins + audit sweep.** Tightened the v3.16.3 CORS: `AllowOrigin::any()` (which also exposed the unauthenticated local endpoints like `/v1/dashboard`, `/v1/tasks` to any website the user visits) → an `AllowOrigin::predicate` that permits only local origins (`tauri.localhost` / `localhost` / `127.0.0.1` / `*.localhost`). The AOG page and dev keep working; internet origins are blocked. Full re-audit verified the plumbing healthy (IPC boundary, tool invariant, field-names, AI routing/health, nav invariant). Also fixed lingering stale `qwen3.5:9b` model references (main model is `qwen3:4b`): a wrong "ollama pull" help message (local text runs on llama-server :8080, not Ollama), a dead chat display-label (chat showed the raw model id), and `tokenManager` context/output limits (live via `contextCompressor`) that fell back to a 4096 budget instead of the real 16384 window. See `BUILD_STATUS.md` → v3.16.4.
 
 > **v3.16.3 (2026-07-03) — AOG page: CORS unblock + reliable health badge.** The AOG "Master Conductor" chat page (`/aog`) showed a permanent **Offline** badge even when the GunnarsNotebook API (`127.0.0.1:9001`, served by `api_server.rs` inside the app) was up. Root cause: the API sent **no CORS headers**, so the page's browser `fetch` to `/health` (and its chat POST) was blocked — Settings showed "Online" only because it checks via the Rust backend (not subject to CORS). Fixes: (1) added a `tower-http` `CorsLayer` (`AllowOrigin::any()` + GET/POST/OPTIONS, applied as the outermost layer so preflight is answered before auth) — safe because the server binds `127.0.0.1` only; (2) the badge now checks via the Tauri IPC path `api:healthCheck` (bypasses CORS, matches Settings; the command correctly errors when the server is down so it can't be falsely green), with a browser-fetch fallback, a 15s periodic re-check, and a click-to-refresh spinner; (3) corrected the stale "Gemini 2.5 Flash-Lite" footer → "Powered by local AI" (the AOG endpoint routes through local qwen3:4b). Note: **AOG online requires the GunnarsNotebook app to be running** — ZeroClaw (`Start AOG.vbs`) is a separate *consumer* of the 9001 API, not its provider. See `BUILD_STATUS.md` → v3.16.3.
 
