@@ -1,9 +1,11 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.17.4
+**Version:** 3.17.5
 **Last Updated:** 2026-07-07
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean · test suite 261/261
+**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean · test suite 261/261 + coordination e2e · live-boot verified
+
+> **v3.17.5 (2026-07-07) — Live-app verification + `GUNNARS_DB_PATH` at boot.** Verified the app end-to-end on a real boot: `/health` database-healthy + Ollama reachable, `/v1/dashboard` serving, and the full migration chain v1→v24 running clean on a fresh DB. Added a Rust integration test that drives the real `coordination_*` command fns against on-disk SQLite (round-trip incl. readiness-upsert idempotency + gate-delete-detach — PASS). Fixed `main.rs` to honor `GUNNARS_DB_PATH` at boot (was reconnect-only), enabling isolated testing; default unchanged. See `BUILD_STATUS.md` → v3.17.5.
 
 > **v3.17.4 (2026-07-07) — Full-app audit.** Systematic whole-app sweep found no production defects — verified `tsc` 0 · `cargo check` 0 · tool invariant (advertised⊆gate⊆impl) · IPC boundary (all 205 invoke channels resolve, 0 dead calls) · handler registration · nav↔route · no WebView2 anti-patterns. Fixed 14 **stale unit tests** that were failing against correct code (playbook store `Map`→`Record` refactor; catchup local budget `4000`→`8000`). Suite now 261/261 green; no production source changed. See `BUILD_STATUS.md` → v3.17.4.
 

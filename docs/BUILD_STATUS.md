@@ -1,9 +1,19 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-07-07
-**Version:** 3.17.4
+**Version:** 3.17.5
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
 **Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
+
+---
+
+## v3.17.5 (2026-07-07) — Live-app verification + `GUNNARS_DB_PATH` honored at boot
+
+**Live end-to-end verification** of the coordination feature and the app as a whole: (1) a new Rust integration test (`coordination_command_e2e::coordination_full_round_trip` in `commands/registers.rs`) drives the REAL `coordination_*` command functions — the same fns the IPC layer calls — against an on-disk SQLite booted via `init_database`: create gate → create interface (blocked, linked) → list filtered by project+milestone → update to accepted → readiness upsert idempotency (same day = same row, overwritten %) → gate-delete detaches (SET NULL) the handoff. PASS. (2) Launched the built binary and confirmed a clean boot: `/health` reports `database healthy` + Ollama reachable, `/v1/dashboard` serves correctly, and on a **fresh** database the full migration chain runs **v1 → v24** ("Migrations completed") with no errors or panics.
+
+**Fix — `GUNNARS_DB_PATH` now honored at boot** (`main.rs`). Previously the boot path hardcoded `<app_data>/database/gunnars.db` and only the *reconnect* path consulted `GUNNARS_DB_PATH`, so the two disagreed and the app could not be pointed at an isolated database for testing. Boot now uses `GUNNARS_DB_PATH` when set (non-empty), else the app-data default — matching the reconnect path. Enables safe isolated testing (verified: launching with the env var opens the temp DB and `/v1/dashboard` returns an empty portfolio) and gives power users a DB-location override. Default behaviour unchanged when the var is unset.
+
+No production behaviour change for normal use. `tsc` 0 · `cargo check` 0 · suite 261/261 + coordination e2e green. Built + installer.
 
 ---
 

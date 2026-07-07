@@ -135,8 +135,13 @@ fn main() {
             
             std::fs::create_dir_all(&data_dir).ok();
 
-            // Initialize database
-            let db_path = data_dir.join("database").join("gunnars.db");
+            // Initialize database. GUNNARS_DB_PATH overrides the default location — used
+            // for isolated testing (and by power users). The reconnect path already honors
+            // this env var; honor it at boot too so the two paths agree.
+            let db_path = match std::env::var("GUNNARS_DB_PATH") {
+                Ok(p) if !p.trim().is_empty() => std::path::PathBuf::from(p),
+                _ => data_dir.join("database").join("gunnars.db"),
+            };
             std::fs::create_dir_all(db_path.parent().unwrap()).ok();
 
             database::init_database(&db_path.to_string_lossy())

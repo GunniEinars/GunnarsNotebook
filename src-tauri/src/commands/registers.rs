@@ -2304,3 +2304,66 @@ pub fn coordination_readiness_list(project_id: Option<String>) -> Result<Vec<Coo
     }.map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod coordination_command_e2e {
+    use super::*;
+    use crate::database;
+
+    /// Drives the REAL coordination command functions (the same fns the IPC layer calls)
+    /// against an on-disk SQLite booted via `init_database` — end-to-end proof of the
+    /// production command layer, not just the migration SQL. Run serially:
+    ///   cargo test coordination_full_round_trip -- --test-threads=1
+    #[test]
+    fn coordination_full_round_trip() {
+        let path_buf = std::env::temp_dir().join(format!("gn_coord_e2e_{}.db", std::process::id()));
+        let path = path_buf.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        database::init_database(path).expect("init db");
+
+        // FK target: a project row.
+        {
+            let guard = database::get_connection();
+            let conn = guard.as_ref().unwrap();
+            conn.execute(
+                "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES ('p1','Test','active',0,0)",
+                [],
+            ).ok();
+        }
+
+        // Gate → interface (blocked) → list by project+gate → update → accepted.
+        let gate = coordination_milestone_create(serde_json::json!({
+            "projectId":"p1","name":"Verkhönnun","sequence":3,"status":"active"
+        })).expect("create gate");
+        let iface = coordination_interface_create(serde_json::json!({
+            "projectId":"p1","milestoneId":gate.id,"providerLabel":"Burður","consumerLabel":"Lagnir",
+            "title":"Göt í plötum","status":"blocked","criticality":5
+        })).expect("create iface");
+        assert_eq!(iface.provider_label, "Burður");
+        assert_eq!(iface.milestone_id.as_deref(), Some(gate.id.as_str()));
+
+        let by_ms = coordination_interface_list(Some("p1".into()), Some(gate.id.clone())).unwrap();
+        assert_eq!(by_ms.len(), 1, "interface list filters by project+milestone");
+
+        let upd = coordination_interface_update(iface.id.clone(), serde_json::json!({"status":"accepted"})).unwrap();
+        assert_eq!(upd.status, "accepted", "update advances the handoff");
+
+        // Readiness upsert is idempotent within a day (same row, overwritten percent).
+        let r1 = coordination_readiness_upsert(serde_json::json!({
+            "projectId":"p1","disciplineLabel":"Burður","milestoneId":gate.id,"percent":40,"recordedDate":"2026-07-07"
+        })).unwrap();
+        let r2 = coordination_readiness_upsert(serde_json::json!({
+            "projectId":"p1","disciplineLabel":"Burður","milestoneId":gate.id,"percent":75,"recordedDate":"2026-07-07"
+        })).unwrap();
+        assert_eq!(r1.id, r2.id, "same discipline/gate/day upserts the same row");
+        assert_eq!(r2.percent, 75.0, "upsert overwrites the percent");
+        assert_eq!(coordination_readiness_list(Some("p1".into())).unwrap().len(), 1);
+
+        // Deleting the gate detaches (SET NULL) the interface but keeps it.
+        coordination_milestone_delete(gate.id.clone()).unwrap();
+        let after = coordination_interface_get(iface.id.clone()).unwrap().expect("iface survives gate delete");
+        assert_eq!(after.milestone_id, None, "gate delete detaches, not deletes, the handoff");
+
+        let _ = std::fs::remove_file(path);
+    }
+}
