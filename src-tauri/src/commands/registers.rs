@@ -2215,3 +2215,92 @@ pub fn coordination_interface_delete(id: String) -> Result<(), String> {
     database::execute("DELETE FROM coordination_interfaces WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
     Ok(())
 }
+
+// -- Readiness (per-discipline per-gate self-report, schema v24) ----------------
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct CoordinationReadiness {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "disciplineLabel")]
+    pub discipline_label: String,
+    #[serde(rename = "milestoneId")]
+    pub milestone_id: String,
+    pub percent: f64,
+    pub status: String,
+    pub blockers: String,
+    #[serde(rename = "recordedDate")]
+    pub recorded_date: String,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+fn map_coord_readiness_row(row: &rusqlite::Row) -> rusqlite::Result<CoordinationReadiness> {
+    Ok(CoordinationReadiness {
+        id: row.get("id")?,
+        project_id: row.get::<_, Option<String>>("project_id").unwrap_or(None).unwrap_or_default(),
+        discipline_label: row.get::<_, String>("discipline_label").unwrap_or_default(),
+        milestone_id: row.get::<_, Option<String>>("milestone_id").unwrap_or(None).unwrap_or_default(),
+        percent: row.get::<_, f64>("percent").unwrap_or(0.0),
+        status: row.get::<_, String>("status").unwrap_or_else(|_| "on_track".to_string()),
+        blockers: row.get::<_, String>("blockers").unwrap_or_default(),
+        recorded_date: row.get::<_, String>("recorded_date").unwrap_or_default(),
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+/// Upsert one discipline's readiness for a gate on a given day. Idempotent within a
+/// day (UNIQUE key), one row per day for the trend. Defaults recordedDate to today.
+#[command]
+pub fn coordination_readiness_upsert(data: serde_json::Value) -> Result<CoordinationReadiness, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let recorded_date = data.get("recordedDate").and_then(|v| v.as_str()).map(|s| s.to_string())
+        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
+    let project_id = data.get("projectId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let discipline_label = data.get("disciplineLabel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let milestone_id = data.get("milestoneId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if project_id.is_empty() || discipline_label.is_empty() || milestone_id.is_empty() {
+        return Err("projectId, disciplineLabel and milestoneId are required".to_string());
+    }
+    let id = data.get("id").and_then(|v| v.as_str()).map(|s| s.to_string())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    database::execute(
+        "INSERT INTO coordination_readiness (id, project_id, discipline_label, milestone_id, percent, status, blockers, recorded_date, updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+         ON CONFLICT(project_id, discipline_label, milestone_id, recorded_date)
+         DO UPDATE SET percent=excluded.percent, status=excluded.status, blockers=excluded.blockers, updated_at=excluded.updated_at",
+        rusqlite::params![
+            id, project_id, discipline_label, milestone_id,
+            data.get("percent").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            data.get("status").and_then(|v| v.as_str()).unwrap_or("on_track"),
+            data.get("blockers").and_then(|v| v.as_str()).unwrap_or(""),
+            recorded_date, now
+        ],
+    ).map_err(|e| e.to_string())?;
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let mut stmt = conn.prepare(
+        "SELECT * FROM coordination_readiness WHERE project_id=?1 AND discipline_label=?2 AND milestone_id=?3 AND recorded_date=?4"
+    ).map_err(|e| e.to_string())?;
+    stmt.query_row(rusqlite::params![project_id, discipline_label, milestone_id, recorded_date], map_coord_readiness_row)
+        .map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn coordination_readiness_list(project_id: Option<String>) -> Result<Vec<CoordinationReadiness>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let sql = match &project_id {
+        Some(_) => "SELECT * FROM coordination_readiness WHERE project_id = ?1 ORDER BY recorded_date DESC, discipline_label",
+        None => "SELECT * FROM coordination_readiness ORDER BY recorded_date DESC, discipline_label",
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let rows = if let Some(pid) = project_id {
+        stmt.query_map([pid], map_coord_readiness_row)
+    } else {
+        stmt.query_map([], map_coord_readiness_row)
+    }.map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}

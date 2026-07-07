@@ -9,6 +9,7 @@
 import type {
   CoordinationMilestone as MilestoneWire,
   CoordinationInterface as InterfaceWire,
+  CoordinationReadiness as ReadinessWire,
 } from '../bindings';
 
 export type TrafficLight = 'red' | 'yellow' | 'green';
@@ -20,6 +21,15 @@ export type InterfaceStatus = (typeof INTERFACE_STATUSES)[number];
 
 export const MILESTONE_STATUSES = ['upcoming', 'active', 'passed', 'closed'] as const;
 export type MilestoneStatus = (typeof MILESTONE_STATUSES)[number];
+
+export const READINESS_STATUSES = ['on_track', 'at_risk', 'behind'] as const;
+export type ReadinessStatus = (typeof READINESS_STATUSES)[number];
+
+export const READINESS_STATUS_LABEL: Record<ReadinessStatus, string> = {
+  on_track: 'Á áætlun',
+  at_risk: 'Í hættu',
+  behind: 'Á eftir',
+};
 
 /** Icelandic-first labels for the UI. */
 export const INTERFACE_STATUS_LABEL: Record<InterfaceStatus, string> = {
@@ -81,3 +91,6 @@ export function toCoordMilestone(w: MilestoneWire): CoordMilestone {
 export function toCoordInterface(w: InterfaceWire, milestoneName?: string): CoordInterface {
   return { ...w, data: (w.data as InterfaceData) ?? {}, milestoneName };
 }
+
+/** Readiness row (per-discipline per-gate self-report). Straight passthrough of the wire type. */
+export type CoordReadiness = ReadinessWire;

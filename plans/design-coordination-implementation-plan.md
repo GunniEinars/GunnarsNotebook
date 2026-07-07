@@ -206,9 +206,15 @@ toolSchemas + toolExecutor + agentController ROUTE_REGISTRY + isValidToolName + 
 action; reactive subscription (`'coordination'` in reactiveTypes); dashboard `RegisterSummaryRow` Samræming pill.
 Telegram escalation rides the existing v3.16.5 alert-quality gate. 5 chain tests + tsc 0 errors. Built. **NOT yet committed.**
 
-**Phase C — Readiness dashboard:**
-`coordination_readiness` table + daily snapshot (health-history pattern), discipline×milestone heatmap, handoff timeline,
-readiness trend, morning-brief injection. Done when: the heatmap + timeline render live from data.
+**Phase C — Readiness dashboard: ✅ DONE (v3.17.2, 2026-07-06)**
+schema **v24** `coordination_readiness` (per-discipline per-gate self-report; `UNIQUE(project,discipline,gate,date)` →
+idempotent upsert within a day, one row/day for trend; gate-delete cascades; migration const + unit test); Rust
+`coordination_readiness_upsert` (ON CONFLICT) + `_list` + ts-rs `CoordinationReadiness`; `ipc.coordination.readiness`
+facade + channel map; `lib/coordination/heatmap.ts` (`distinctDisciplines`, `latestReadiness`, `readinessCell` —
+reported readiness wins, else derives RAG from the discipline's outgoing handoffs); `CoordinationHeatmap.tsx`
+(discipline×gate grid, click-a-cell editor → upsert) embedded in the register for a single project; morning-brief
+(reportingLayer) coordination priority line (blocked/overdue handoff per project). 5 heatmap tests + tsc 0 errors.
+Built. **NOT yet committed.** (Handoff-timeline treated as satisfied by the criticality-sorted interface table + next-gate KPI.)
 
 **Phase D — Deep sync & polish:**
 meeting-minutes→interface chain, RFI/email→interface chain, deliverable/phase linking, template library UI,

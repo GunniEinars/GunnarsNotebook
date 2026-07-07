@@ -32,7 +32,7 @@ import type {
   Project, Task, Note, Rfi, ProjectRisk, ChangeOrder,
   ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory,
   MeetingMinutes, ProcurementPackage, ProcurementBidder,
-  CoordinationMilestone, CoordinationInterface,
+  CoordinationMilestone, CoordinationInterface, CoordinationReadiness,
 } from './bindings';
 
 type Dict = Record<string, unknown>;
@@ -107,6 +107,14 @@ export const ipc = {
       update: <T = CoordinationInterface>(id: string, data: Partial<CoordinationInterface>) =>
         update<T>('coordinationInterface:update', id, data as Dict),
       delete: (id: string) => remove('coordinationInterface:delete', id),
+    },
+    // Readiness: per-discipline per-gate self-report. Upsert is idempotent within a day
+    // (Rust ON CONFLICT); list returns all dated snapshots for the trend.
+    readiness: {
+      list: <T = CoordinationReadiness[]>(projectId?: string) =>
+        tauriAdapter.invoke<T>('coordinationReadiness:list', projectId ? { projectId } : {}),
+      upsert: <T = CoordinationReadiness>(data: Partial<CoordinationReadiness>) =>
+        create<T>('coordinationReadiness:upsert', data as Dict),
     },
   },
 

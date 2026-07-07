@@ -33,9 +33,10 @@ import {
   calculateInterfaceTrafficLight, calculateGateTrafficLight, canCloseGate,
   INTERFACE_STATUSES, INTERFACE_STATUS_LABEL, MILESTONE_STATUSES, MILESTONE_STATUS_LABEL,
   TRAFFIC_LIGHT_CLASS, DEFAULT_GATE_TEMPLATE, STANDARD_BUILDING_INTERFACES, STANDARD_DISCIPLINES,
-  type CoordMilestone, type CoordInterface, type TrafficLight,
+  type CoordMilestone, type CoordInterface, type CoordReadiness, type TrafficLight,
   type InterfaceStatus, type MilestoneStatus,
 } from '../lib/coordination';
+import { CoordinationHeatmap } from '../components/coordination/CoordinationHeatmap';
 
 const TL_DOT: Record<TrafficLight, string> = { red: 'bg-red-500', yellow: 'bg-amber-500', green: 'bg-green-500' };
 const fmtDate = (ms?: number | null) => (ms ? new Date(ms).toLocaleDateString('en-GB') : '—');
@@ -271,6 +272,7 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
   const toast = useToast();
   const [milestones, setMilestones] = useState<CoordMilestone[]>([]);
   const [interfaces, setInterfaces] = useState<CoordInterface[]>([]);
+  const [readiness, setReadiness] = useState<CoordReadiness[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -289,14 +291,16 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
-      const [ms, ifs, projs] = await Promise.all([
+      const [ms, ifs, projs, rd] = await Promise.all([
         ipc.coordination.milestone.list(fixedProjectId),
         ipc.coordination.interface.list(fixedProjectId ? { projectId: fixedProjectId } : undefined),
         ipc.project.list<Project[]>(),
+        ipc.coordination.readiness.list(fixedProjectId),
       ]);
       setMilestones((ms || []).map(toCoordMilestone));
       const gateName = new Map((ms || []).map(g => [g.id, g.name] as const));
       setInterfaces((ifs || []).map(i => toCoordInterface(i, i.milestoneId ? gateName.get(i.milestoneId) : undefined)));
+      setReadiness(rd || []);
       setProjects(projs || []);
     } catch { toast.error('Mistókst að hlaða samræmingargögn'); }
     finally { setLoading(false); }
@@ -582,6 +586,17 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
         </Select>
         <Input placeholder="Leita…" value={search} onChange={e => setSearch(e.target.value)} className="w-56" />
       </div>
+
+      {/* Readiness heatmap (single project only — disciplines & gates are project-scoped) */}
+      {activeProjectId && (
+        <CoordinationHeatmap
+          projectId={activeProjectId}
+          gates={visibleGates}
+          interfaces={interfaces.filter(i => i.projectId === activeProjectId)}
+          readiness={readiness.filter(r => r.projectId === activeProjectId)}
+          onChanged={loadData}
+        />
+      )}
 
       {/* Gates row */}
       {visibleGates.length > 0 && (

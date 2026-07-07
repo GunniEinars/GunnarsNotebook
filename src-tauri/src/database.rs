@@ -236,6 +236,26 @@ CREATE TABLE IF NOT EXISTS coordination_interfaces (
 CREATE INDEX IF NOT EXISTS idx_coord_if_project ON coordination_interfaces(project_id);
 CREATE INDEX IF NOT EXISTS idx_coord_if_milestone ON coordination_interfaces(milestone_id);";
 
+// Schema v24: coordination readiness — per-discipline per-gate self-reported % (the PM's
+// weekly-standup snapshot), powering the discipline×gate heatmap + readiness trend.
+// UNIQUE(project, discipline, gate, date) makes the upsert idempotent within a day while
+// accumulating one row per day for the trend (health-history pattern). Gate delete cascades
+// (readiness is meaningless without its gate).
+pub(crate) const COORDINATION_READINESS_V24_MIGRATION: &str = "CREATE TABLE IF NOT EXISTS coordination_readiness (
+  id TEXT PRIMARY KEY,
+  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  discipline_label TEXT NOT NULL DEFAULT '',
+  milestone_id TEXT REFERENCES coordination_milestones(id) ON DELETE CASCADE,
+  percent REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'on_track',
+  blockers TEXT NOT NULL DEFAULT '',
+  recorded_date TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL,
+  UNIQUE(project_id, discipline_label, milestone_id, recorded_date)
+);
+CREATE INDEX IF NOT EXISTS idx_coord_ready_project ON coordination_readiness(project_id);
+CREATE INDEX IF NOT EXISTS idx_coord_ready_milestone ON coordination_readiness(milestone_id);";
+
 pub fn init_database(db_path: &str) -> Result<()> {
     let conn = Connection::open(db_path)?;
 
@@ -1684,6 +1704,21 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
             }
         }
     }
+    // v24: coordination readiness — per-discipline per-gate self-report snapshot
+    if schema_version < 24 {
+        let r = conn
+            .execute_batch(&format!("{}\nPRAGMA user_version = 24;", COORDINATION_READINESS_V24_MIGRATION));
+        match r {
+            Ok(_) => println!("[Database] Schema v24 migration complete (coordination_readiness)"),
+            Err(e) => {
+                let s = e.to_string();
+                if !s.contains("already exists") {
+                    eprintln!("[Database] Schema v24 warning (non-fatal): {}", s);
+                }
+                let _ = conn.execute_batch("PRAGMA user_version = 24;");
+            }
+        }
+    }
 
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
@@ -2214,5 +2249,49 @@ mod coordination_migration_tests {
             .query_row("SELECT COUNT(*) FROM coordination_milestones", [], |r| r.get(0))
             .unwrap();
         assert_eq!(ms_count2, 1, "re-running the migration must be idempotent");
+    }
+}
+
+#[cfg(test)]
+mod coordination_readiness_migration_tests {
+    use super::{COORDINATION_V23_MIGRATION, COORDINATION_READINESS_V24_MIGRATION};
+    use rusqlite::Connection;
+
+    /// Proves the v24 readiness table is created and that the UNIQUE(project, discipline,
+    /// gate, date) constraint makes the upsert idempotent within a day.
+    #[test]
+    fn v24_readiness_table_upserts_per_day() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        conn.execute_batch(COORDINATION_V23_MIGRATION).unwrap();
+        conn.execute_batch(COORDINATION_READINESS_V24_MIGRATION).unwrap();
+
+        let insert = "INSERT INTO coordination_readiness (id, project_id, discipline_label, milestone_id, percent, status, blockers, recorded_date, updated_at)
+             VALUES (?1,'p1','Burður','ms1',?2,'on_track','','2026-07-06',100)
+             ON CONFLICT(project_id, discipline_label, milestone_id, recorded_date)
+             DO UPDATE SET percent=excluded.percent, updated_at=excluded.updated_at";
+        conn.execute(insert, rusqlite::params!["r1", 40.0]).unwrap();
+        // Same discipline/gate/day → upsert overwrites, does not duplicate.
+        conn.execute(insert, rusqlite::params!["r2", 75.0]).unwrap();
+
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM coordination_readiness", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "same discipline/gate/day must upsert, not duplicate");
+        let pct: f64 = conn
+            .query_row("SELECT percent FROM coordination_readiness", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pct, 75.0, "upsert must overwrite the percent");
+
+        // A new day is a new snapshot row (trend).
+        conn.execute(
+            "INSERT INTO coordination_readiness (id, project_id, discipline_label, milestone_id, percent, status, blockers, recorded_date, updated_at)
+             VALUES ('r3','p1','Burður','ms1',80.0,'on_track','','2026-07-13',100)",
+            [],
+        ).unwrap();
+        let count2: i64 = conn
+            .query_row("SELECT COUNT(*) FROM coordination_readiness", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count2, 2, "a new recorded_date is a new snapshot row");
     }
 }

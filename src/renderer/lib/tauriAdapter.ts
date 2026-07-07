@@ -204,6 +204,8 @@ const channelMap: Record<string, string> = {
   'coordinationInterface:get': 'coordination_interface_get',
   'coordinationInterface:update': 'coordination_interface_update',
   'coordinationInterface:delete': 'coordination_interface_delete',
+  'coordinationReadiness:upsert': 'coordination_readiness_upsert',
+  'coordinationReadiness:list': 'coordination_readiness_list',
 
   // Contact Registry (schema v17)
   'contact:create': 'contact_create',

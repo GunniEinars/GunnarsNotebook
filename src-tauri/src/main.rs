@@ -437,6 +437,8 @@ fn main() {
             commands::coordination_interface_get,
             commands::coordination_interface_update,
             commands::coordination_interface_delete,
+            commands::coordination_readiness_upsert,
+            commands::coordination_readiness_list,
             // Contact Registry commands (schema v17)
             commands::contact_create,
             commands::contact_list,

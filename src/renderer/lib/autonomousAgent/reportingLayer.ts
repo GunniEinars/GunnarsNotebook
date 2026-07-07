@@ -409,6 +409,28 @@ export async function generateAgentDailyDigest(
           : '';
         priorityLines.push(`  💰 Change order ${c.coNumber || ''} "${(c.title || '').slice(0, 50)}"${val} — ${proj.name} — ${days}d awaiting client sign-off`);
       }
+
+      // Coordination: a blocked/overdue cross-discipline handoff stalls another discipline
+      try {
+        const ifs = await tauriAdapter.invoke<any[]>('coordinationInterface:list', { projectId: proj.id }).catch(() => []);
+        if (ifs && ifs.length > 0) {
+          const { toCoordInterface, toCoordMilestone, calculateInterfaceTrafficLight } = await import('../coordination');
+          const ms = await tauriAdapter.invoke<any[]>('coordinationMilestone:list', { projectId: proj.id }).catch(() => []);
+          const gateById = new Map((ms || []).map(toCoordMilestone).map((g: any) => [g.id, g]));
+          const ifaces = ifs.map((i: any) => toCoordInterface(i));
+          const blocked = ifaces.filter((i: any) => i.status === 'blocked');
+          const overdue = ifaces.filter((i: any) =>
+            i.status !== 'blocked' &&
+            calculateInterfaceTrafficLight(i, i.milestoneId ? gateById.get(i.milestoneId) : null).status === 'red');
+          const worst = blocked[0] || overdue[0];
+          if (worst) {
+            const extra = blocked.length + overdue.length - 1;
+            priorityLines.push(`  🔗 Samræming — ${proj.name}: ${worst.providerLabel}→${worst.consumerLabel} "${(worst.title || '').slice(0, 40)}" ${worst.status === 'blocked' ? 'STOPP' : 'á eftir áætlun'}${extra > 0 ? ` (+${extra} fleiri)` : ''}`);
+          }
+        }
+      } catch {
+        // coordination tables may not exist — non-fatal
+      }
     }
   } catch {
     // non-fatal

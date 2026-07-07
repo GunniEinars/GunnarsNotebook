@@ -11,6 +11,7 @@ export type { ChangeOrder } from './ChangeOrder';
 export type { ChunkResult } from './ChunkResult';
 export type { CoordinationInterface } from './CoordinationInterface';
 export type { CoordinationMilestone } from './CoordinationMilestone';
+export type { CoordinationReadiness } from './CoordinationReadiness';
 export type { CostAnalytics } from './CostAnalytics';
 export type { CostEstimate } from './CostEstimate';
 export type { Deliverable } from './Deliverable';
