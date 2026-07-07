@@ -1427,16 +1427,18 @@ export function Settings() {
             <div className="mt-5 pt-4 border-t">
               <div className="text-sm font-medium mb-1">Background loop engine</div>
               <div className="text-xs text-muted-foreground mb-3">
-                Which model runs the frequent Atlas observe→plan loop. Keep this on Local so the
-                background loop never touches your cloud free-tier — interactive chat &amp; notebook
-                analysis still use your configured cloud provider.
+                Which model runs the frequent Atlas observe→plan loop. On <strong>Local</strong> it is a
+                hybrid: routine low-urgency cycles run free on-device, and only high-urgency cycles escalate
+                to your cloud provider — cloud-quality judgment &amp; alerts exactly when stakes are real,
+                zero cloud cost the rest of the time. Interactive chat &amp; notebook analysis always use
+                your configured cloud provider.
               </div>
               <div className="grid grid-cols-3 gap-3">
                 {[
                   {
                     value: 'local' as const,
-                    label: '💻 Local',
-                    desc: 'Runs on local qwen3:4b. Free, fast, no quota. Recommended — the loop is a decide-and-route task and content actions are still approval-gated.',
+                    label: '💻 Local (hybrid)',
+                    desc: 'Recommended. Routine cycles run free on local qwen3:4b; high-urgency cycles escalate to cloud for better judgment + a reliable alert. Content actions stay approval-gated.',
                     color: 'border-green-500/50 bg-green-500/5',
                   },
                   {
@@ -1475,6 +1477,22 @@ export function Settings() {
                   </button>
                 ))}
               </div>
+
+              {/* Hybrid escalation threshold — only relevant in Local (hybrid) mode */}
+              {(aiDraft.autonomousAgentEngine || 'local') === 'local' && (
+                <div className="mt-4 pt-4 border-t">
+                  <NumericField
+                    label="Cloud escalation threshold (urgency)"
+                    description="A loop cycle escalates to your cloud provider when its urgency score reaches this value. Lower = more eager to use cloud (more proactive, more quota); higher = stingier. 99 ≈ pure local. Needs a cloud provider configured. Default 10 (the high-urgency band that also unlocks 2 actions/cycle)."
+                    value={aiDraft.autonomousCloudUrgencyThreshold ?? AI_SETTINGS_DEFAULTS.autonomousCloudUrgencyThreshold}
+                    min={1}
+                    max={99}
+                    step={1}
+                    onChange={(v) => patchAiDraft({ autonomousCloudUrgencyThreshold: v })}
+                    defaultValue={AI_SETTINGS_DEFAULTS.autonomousCloudUrgencyThreshold}
+                  />
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>

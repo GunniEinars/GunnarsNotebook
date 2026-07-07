@@ -7,14 +7,29 @@
  * every cycle. This module makes an alert prove it is complete, understandable,
  * and not a repeat before it is allowed to reach the user's phone.
  *
- * Pure/stateless validation (`validateAlertMessage`, `composeAlert`) + a small
- * in-memory dedup window (`isDuplicateAlert`/`rememberAlert`) scoped to the
- * renderer session. No persistence needed — the goal is to stop the model
- * spamming identical alerts within a short window.
+ * v3.17.6 — hardened after a NEW class slipped through: grammatically-complete
+ * but semantically-empty *looping word salad* ("Kallaðu á kláruðu kóða fyrir
+ * aðrar breytingar til að kalla fram á kóða fyrir aðrar breytingar"). It was long
+ * enough, had >5 words, and did not end on a dangling connective, so the original
+ * checks passed it. Two additions close the gap:
+ *   1. `hasExcessiveRepetition` — language-agnostic loop detector (a repeated
+ *      3-word sequence, or very low lexical diversity). Real prose never repeats
+ *      an exact trigram; garbled model output does.
+ *   2. The dedup window now PERSISTS to localStorage, so an app restart no longer
+ *      re-opens the spam window (the same junk had been re-sent across sessions).
+ *
+ * The user's directive is explicit: an unreliable alert must send NOTHING rather
+ * than noise. When in doubt this gate rejects.
  */
 
 const MIN_CHARS = 25;
 const MIN_WORDS = 5;
+
+// A repeated exact N-word sequence is the fingerprint of looping model junk.
+const REPEAT_NGRAM = 3;
+// Below this unique/total word ratio (for longer messages) the text is padding.
+const MIN_LEXICAL_DIVERSITY = 0.5;
+const DIVERSITY_MIN_WORDS = 10;
 
 // A complete sentence ends on one of these (incl. Icelandic quotes + ellipsis + emoji handled separately).
 const TERMINAL_PUNCT = /[.!?)\]"'”’…]$/u;
@@ -38,6 +53,41 @@ function endsWithEmoji(s: string): boolean {
   return /\p{Extended_Pictographic}$/u.test(s);
 }
 
+/** Lowercased word tokens (Unicode letters/numbers), for language-agnostic analysis. */
+function wordTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+/**
+ * True when the message is looping/padded rather than saying something.
+ * Signals (either is enough):
+ *   • the same exact 3-word sequence appears twice (e.g. "kóða fyrir aðrar …
+ *     kóða fyrir aðrar") — normal prose effectively never does this;
+ *   • lexical diversity (unique/total words) collapses on a long message.
+ * Deliberately language-agnostic so it works on Icelandic and English alike.
+ */
+export function hasExcessiveRepetition(text: string): boolean {
+  const words = wordTokens(text);
+  if (words.length < REPEAT_NGRAM * 2) return false;
+
+  const seen = new Set<string>();
+  for (let i = 0; i + REPEAT_NGRAM <= words.length; i++) {
+    const gram = words.slice(i, i + REPEAT_NGRAM).join(' ');
+    if (seen.has(gram)) return true;
+    seen.add(gram);
+  }
+
+  if (words.length >= DIVERSITY_MIN_WORDS) {
+    const uniqueRatio = new Set(words).size / words.length;
+    if (uniqueRatio < MIN_LEXICAL_DIVERSITY) return true;
+  }
+
+  return false;
+}
+
 /**
  * Validate a model-authored alert. Rejects empty, too-short, single-word, and
  * truncated/dangling messages. Returns the normalised text on success.
@@ -57,6 +107,9 @@ export function validateAlertMessage(input: string): AlertCheck {
   const lastWord = words[words.length - 1].toLowerCase().replace(/[^\p{L}]/gu, '');
   if (!complete && DANGLING_WORDS.has(lastWord))
     return { ok: false, reason: 'message appears truncated / cut off mid-sentence' };
+
+  if (hasExcessiveRepetition(text))
+    return { ok: false, reason: 'message is repetitive / looping word-salad, not a real statement' };
 
   return { ok: true, text };
 }
@@ -81,7 +134,37 @@ export function composeAlert(message: string, project?: string, reason?: string)
 
 const DEDUP_WINDOW_MS = 6 * 60 * 60 * 1000; // 6h — covers several loop cycles
 const NEAR_DUP_THRESHOLD = 0.85; // Jaccard token overlap
+const DEDUP_STORAGE_KEY = 'atlas_alert_dedup_v1';
+
 const sentAlerts: { fp: string; tokens: Set<string>; at: number }[] = [];
+
+// Rehydrate the window from localStorage so a relaunch does not re-open the spam
+// window (the reported junk had been re-sent across days/sessions). Best-effort:
+// unavailable/blocked storage (SSR, tests without jsdom) simply starts empty.
+(function hydrateDedup(): void {
+  try {
+    const raw = globalThis.localStorage?.getItem(DEDUP_STORAGE_KEY);
+    if (!raw) return;
+    const now = Date.now();
+    const rows = JSON.parse(raw) as { fp: string; at: number }[];
+    for (const r of rows) {
+      if (r && typeof r.fp === 'string' && typeof r.at === 'number' && now - r.at <= DEDUP_WINDOW_MS) {
+        sentAlerts.push({ fp: r.fp, tokens: tokenize(r.fp), at: r.at });
+      }
+    }
+  } catch {
+    /* non-critical */
+  }
+})();
+
+function persistDedup(): void {
+  try {
+    const rows = sentAlerts.map(({ fp, at }) => ({ fp, at }));
+    globalThis.localStorage?.setItem(DEDUP_STORAGE_KEY, JSON.stringify(rows));
+  } catch {
+    /* non-critical */
+  }
+}
 
 function fingerprint(text: string): string {
   return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -114,10 +197,13 @@ export function isDuplicateAlert(text: string): boolean {
 /** Record a successfully sent alert so future repeats are suppressed. */
 export function rememberAlert(text: string): void {
   const fp = fingerprint(text);
+  prune(Date.now());
   sentAlerts.push({ fp, tokens: tokenize(fp), at: Date.now() });
+  persistDedup();
 }
 
 /** Test-only: clear the dedup window. */
 export function __resetAlertDedup(): void {
   sentAlerts.length = 0;
+  persistDedup();
 }

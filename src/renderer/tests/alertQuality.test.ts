@@ -4,6 +4,7 @@ import {
   composeAlert,
   isDuplicateAlert,
   rememberAlert,
+  hasExcessiveRepetition,
   __resetAlertDedup,
 } from '../lib/autonomousAgent/alertQuality';
 
@@ -41,6 +42,31 @@ describe('validateAlertMessage', () => {
   it('does not reject a complete sentence that merely ends without a period', () => {
     const r = validateAlertMessage('Client sign-off on CO-3 is now 10 days overdue and blocking work');
     expect(r.ok).toBe(true);
+  });
+
+  it('rejects the NEW gibberish class — grammatically-complete looping word-salad', () => {
+    // The exact junk that reached the user's phone on 2026-07-07 (passed the old gate).
+    const bug =
+      'Kallaðu á kláruðu kóða fyrir aðrar breytingar til að kalla fram á kóða fyrir aðrar breytingar';
+    const r = validateAlertMessage(bug);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toMatch(/repetit|looping|salad/i);
+  });
+});
+
+describe('hasExcessiveRepetition', () => {
+  it('flags a repeated 3-word sequence', () => {
+    expect(hasExcessiveRepetition('code for other changes to code for other changes')).toBe(true);
+  });
+
+  it('does not flag normal prose', () => {
+    expect(
+      hasExcessiveRepetition('Harbour Bridge budget is 27% over the approved figure — call the client today.')
+    ).toBe(false);
+  });
+
+  it('ignores short messages', () => {
+    expect(hasExcessiveRepetition('budget over budget')).toBe(false);
   });
 });
 

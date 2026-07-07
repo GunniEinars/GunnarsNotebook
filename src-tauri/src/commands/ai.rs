@@ -217,6 +217,286 @@ pub async fn api_health_check() -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "status": "ok", "port": 9001 }))
 }
 
+// ============================================================================
+// ZEROCLAW / AOG GATEWAY BRIDGE
+// ----------------------------------------------------------------------------
+// The AOG page is a desktop cockpit for the local ZeroClaw "Autonomous Operator
+// Gateway" daemon — the machine operator (scripts, shell, browser automation),
+// distinct from Atlas (the notebook/PM brain). ZeroClaw exposes a local HTTP
+// gateway on 127.0.0.1:42617 with pairing-token auth. We proxy to its /webhook
+// endpoint (POST {"message"} → {"response","model"}) from Rust so the WebView is
+// never subject to CORS/CSP and never handles the token. ZeroClaw itself OTP-gates
+// destructive actions (shell/file_write/browser) server-side.
+// ============================================================================
+
+/// Resolve the ZeroClaw gateway base URL.
+/// Priority: env override (`ZEROCLAW_GATEWAY_URL`) → `~/.zeroclaw/config.toml`
+/// `[gateway]` host/port → default `http://127.0.0.1:42617`.
+///
+/// NOTE: the gateway's `paired_tokens` in config.toml are SHA-256 HASHES, not the
+/// raw bearer — the raw token is only issued at pair time. So we do NOT read a token
+/// here; we self-pair (see `auto_pair`) and cache the resulting token instead.
+fn resolve_gateway_base() -> String {
+    if let Some(u) = std::env::var("ZEROCLAW_GATEWAY_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    {
+        return u.trim_end_matches('/').to_string();
+    }
+
+    let mut host = "127.0.0.1".to_string();
+    let mut port: u32 = 42617;
+    if let Some(home) = dirs::home_dir() {
+        let cfg = home.join(".zeroclaw").join("config.toml");
+        if let Ok(text) = std::fs::read_to_string(&cfg) {
+            let mut in_gateway = false;
+            for line in text.lines() {
+                let t = line.trim();
+                if t.starts_with('#') {
+                    continue;
+                }
+                if t.starts_with('[') {
+                    in_gateway = t == "[gateway]";
+                    continue;
+                }
+                if !in_gateway {
+                    continue;
+                }
+                if t.starts_with("host") {
+                    if let Some(v) = first_quoted(t) {
+                        host = v;
+                    }
+                } else if t.starts_with("port") {
+                    if let Some(v) = t.split('=').nth(1) {
+                        if let Ok(p) = v.trim().parse::<u32>() {
+                            port = p;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    format!("http://{}:{}", host, port)
+}
+
+/// Extract the first double-quoted substring from a line (e.g. `host = "127.0.0.1"`).
+fn first_quoted(s: &str) -> Option<String> {
+    let start = s.find('"')?;
+    let rest = &s[start + 1..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+/// X-Session-Id must be `[A-Za-z0-9-_.]{1,128}` (ZeroClaw rejects otherwise).
+fn sanitize_session_id(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .take(128)
+        .collect()
+}
+
+/// Where the app caches the ZeroClaw bearer token it obtained by self-pairing.
+fn gateway_token_file(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|d| d.join("zeroclaw_gateway.token"))
+}
+
+/// Load a usable bearer token: explicit env override wins, else the cached token
+/// from a prior self-pair. `None` means we must pair.
+fn load_gateway_token(app: &tauri::AppHandle) -> Option<String> {
+    if let Some(t) = std::env::var("ZEROCLAW_GATEWAY_TOKEN")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Some(t.trim().to_string());
+    }
+    let f = gateway_token_file(app)?;
+    std::fs::read_to_string(f)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn save_gateway_token(app: &tauri::AppHandle, token: &str) {
+    if let Some(f) = gateway_token_file(app) {
+        if let Some(dir) = f.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(f, token);
+    }
+}
+
+/// Self-pair with the local ZeroClaw gateway: generate a one-time pairing code via
+/// the localhost-only admin route, then exchange it for a bearer token. Requires no
+/// user interaction because both calls originate from 127.0.0.1 on the same machine.
+async fn auto_pair(client: &reqwest::Client, base: &str) -> Result<String, String> {
+    let code_resp = client
+        .post(format!("{}/admin/paircode/new", base))
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach ZeroClaw to pair ({}). Is the AOG daemon running?", e))?;
+    let code_json: serde_json::Value = code_resp
+        .json()
+        .await
+        .map_err(|e| format!("ZeroClaw pairing-code response was not JSON: {}", e))?;
+    let code = code_json
+        .get("pairing_code")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if code.is_empty() {
+        return Err("ZeroClaw returned no pairing code — pairing may be disabled on the gateway.".to_string());
+    }
+
+    let pair_resp = client
+        .post(format!("{}/pair", base))
+        .header("X-Pairing-Code", code)
+        .send()
+        .await
+        .map_err(|e| format!("ZeroClaw /pair request failed: {}", e))?;
+    let pair_json: serde_json::Value = pair_resp
+        .json()
+        .await
+        .map_err(|e| format!("ZeroClaw /pair response was not JSON: {}", e))?;
+    match pair_json.get("token").and_then(|v| v.as_str()) {
+        Some(t) if !t.is_empty() => Ok(t.to_string()),
+        _ => Err(format!(
+            "ZeroClaw pairing failed: {}",
+            pair_json
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("no token returned")
+        )),
+    }
+}
+
+/// POST one message to the gateway `/webhook`; returns (status, body).
+async fn gateway_webhook_call(
+    client: &reqwest::Client,
+    base: &str,
+    message: &str,
+    session_id: Option<&str>,
+    token: Option<&str>,
+) -> Result<(u16, String), String> {
+    let url = format!("{}/webhook", base);
+    let mut req = client
+        .post(&url)
+        .json(&serde_json::json!({ "message": message }));
+    if let Some(t) = token {
+        req = req.bearer_auth(t);
+    }
+    if let Some(sid) = session_id {
+        req = req.header("X-Session-Id", sid);
+    }
+    let resp = req.send().await.map_err(|e| {
+        format!(
+            "Could not reach ZeroClaw gateway at {} — is the AOG daemon running? ({})",
+            url, e
+        )
+    })?;
+    let status = resp.status().as_u16();
+    let body = resp.text().await.unwrap_or_default();
+    Ok((status, body))
+}
+
+/// Health probe for the ZeroClaw gateway (GET /health, no auth). Used by the
+/// AOG page status badge.
+#[command]
+pub async fn zeroclaw_gateway_health() -> Result<serde_json::Value, String> {
+    let base = resolve_gateway_base();
+    let url = format!("{}/health", base);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
+    let response = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("ZeroClaw gateway offline: {}", e))?;
+    if !response.status().is_success() {
+        return Err(format!("ZeroClaw gateway returned: {}", response.status()));
+    }
+    Ok(serde_json::json!({ "status": "ok", "url": base }))
+}
+
+/// Send one message to the ZeroClaw agent and return its reply. Runs the FULL agent
+/// turn server-side (keyword routes, shell, browser, tools) — hence the generous
+/// timeout. Self-pairs on first use and transparently re-pairs if the cached token
+/// was revoked (401), so the user never handles a token.
+#[command]
+pub async fn zeroclaw_gateway_chat(
+    app: tauri::AppHandle,
+    data: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let message = data
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if message.is_empty() {
+        return Err("Empty message".to_string());
+    }
+    let session_id = data
+        .get("sessionId")
+        .or_else(|| data.get("session_id"))
+        .and_then(|v| v.as_str())
+        .map(sanitize_session_id)
+        .filter(|s| !s.is_empty());
+
+    let base = resolve_gateway_base();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(180))
+        .build()
+        .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
+
+    // Ensure we hold a token (pair on first ever use).
+    let mut token = load_gateway_token(&app);
+    if token.is_none() {
+        let t = auto_pair(&client, &base).await?;
+        save_gateway_token(&app, &t);
+        token = Some(t);
+    }
+
+    let (mut status, mut body) =
+        gateway_webhook_call(&client, &base, &message, session_id.as_deref(), token.as_deref()).await?;
+
+    // Cached token stale/revoked → re-pair once and retry.
+    if status == 401 {
+        let t = auto_pair(&client, &base).await?;
+        save_gateway_token(&app, &t);
+        let retry =
+            gateway_webhook_call(&client, &base, &message, session_id.as_deref(), Some(&t)).await?;
+        status = retry.0;
+        body = retry.1;
+    }
+
+    if !(200..300).contains(&status) {
+        let msg = serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
+            .unwrap_or_else(|| body.clone());
+        return Err(format!("ZeroClaw gateway {}: {}", status, msg));
+    }
+
+    let json: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| format!("Unexpected gateway response: {} — {}", e, body))?;
+    let reply = json
+        .get("response")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let model = json
+        .get("model")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    Ok(serde_json::json!({ "response": reply, "model": model }))
+}
+
 #[command]
 pub async fn ai_chat(data: serde_json::Value) -> Result<serde_json::Value, String> {
     let prompt = data.get("prompt").and_then(|v| v.as_str()).unwrap_or("");

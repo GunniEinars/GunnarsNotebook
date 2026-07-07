@@ -1,9 +1,11 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.17.5
+**Version:** 3.17.6
 **Last Updated:** 2026-07-07
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean · test suite 261/261 + coordination e2e · native WebView2 e2e harness PASS (`npm run test:e2e:tauri`)
+**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean · test suite 273/273 + coordination e2e · native WebView2 e2e harness PASS (`npm run test:e2e:tauri`)
+
+> **v3.17.6 (2026-07-07) — Atlas reliability fixes + AOG→ZeroClaw cockpit + hybrid loop engine.** From live-daemon evidence: (1) **Alert reliability** — new `hasExcessiveRepetition()` in `alertQuality.ts` blocks grammatically-complete looping word-salad the old gate missed; dedup window now persists to localStorage (no re-spam across restarts). (2) **Action log truth** — `executionLayer` was recording error-returning tool calls as `success`; now classifies real success/failure. (3) **Malformed tool calls** — qwen3:4b copied the prompt placeholder `{"key":"value"}` literally; fixed placeholders + `normalizeToolArgs()` unwrap + alt id keys on `update_risk`/`update_change_order`. (4) **AOG page → real ZeroClaw cockpit (Option A)** — Rust auto-pairing proxy (`zeroclaw_gateway_chat/health`) to the ZeroClaw gateway `:42617/webhook` (self-pairs via localhost `admin/paircode/new`→`pair`; config `paired_tokens` are hashes); honest "Machine Operator" copy, false Outlook/notebook claims removed, arm/confirm gate; **verified live** (paircode→pair→webhook→pong). (5) **Hybrid loop engine** — `autonomousAgentEngine:'local'` now escalates a cycle to cloud when urgency ≥ `autonomousCloudUrgencyThreshold` (default 10, Settings-configurable, store v21) via `autonomousUsesCloudForUrgency()`. (6) Nav: Submittals→More, Emails→primary. See `BUILD_STATUS.md` → v3.17.6.
 
 > **v3.17.5 (2026-07-07) — Live-app verification + `GUNNARS_DB_PATH` at boot.** Verified the app end-to-end on a real boot: `/health` database-healthy + Ollama reachable, `/v1/dashboard` serving, and the full migration chain v1→v24 running clean on a fresh DB. Added a Rust integration test that drives the real `coordination_*` command fns against on-disk SQLite (round-trip incl. readiness-upsert idempotency + gate-delete-detach — PASS). Fixed `main.rs` to honor `GUNNARS_DB_PATH` at boot (was reconnect-only), enabling isolated testing; default unchanged. See `BUILD_STATUS.md` → v3.17.5.
 

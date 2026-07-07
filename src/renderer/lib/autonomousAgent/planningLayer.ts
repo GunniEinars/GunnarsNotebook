@@ -59,14 +59,14 @@ ABSOLUTE RULE — NO REMINDER TASKS:
 - To act on an existing task, use update_task with the [id:xxx] shown — bump priority, update description, or change status.
 - Creating a new task as a "reminder" for something that already exists is a BUG. It creates noise and duplicates.
 
-SINGLE ACTION OUTPUT:
-{"action":"execute","reasoning":"<1-2 sentences>","tool":"<name>","args":{"key":"value"},"priority":<1-5>}
+SINGLE ACTION OUTPUT (in "args", use the REAL argument names for the tool — never the literal words "key"/"value"):
+{"action":"execute","reasoning":"<1-2 sentences>","tool":"update_task","args":{"id":"<task-uuid>","status":"in-progress","priority":1},"priority":1}
 
 MULTIPLE ACTIONS (only when MAX_ACTIONS>1 and urgency is high — return a JSON array):
-[{"action":"execute","reasoning":"<why>","tool":"<name>","args":{...},"priority":1},{"action":"execute","reasoning":"<why>","tool":"<name>","args":{...},"priority":2}]
+[{"action":"execute","reasoning":"<why>","tool":"update_task","args":{"id":"<task-uuid>","priority":1},"priority":1},{"action":"execute","reasoning":"<why>","tool":"update_risk","args":{"id":"<risk-uuid>","status":"mitigating"},"priority":2}]
 
 ASK USER (when >70% confident but need confirmation):
-{"action":"ask","reasoning":"<why>","question":"<clear yes/no question>","tool":"<proposed tool>","args":{"key":"value"}}
+{"action":"ask","reasoning":"<why>","question":"<clear yes/no question>","tool":"create_risk","args":{"title":"<risk title>","likelihood":3,"impact":4}}
 
 NO ACTION:
 {"action":"none","reasoning":"<explanation>"}
@@ -132,14 +132,14 @@ Key arg hints per tool:
 
 ## Output Format — return ONLY JSON, no other text
 
-Single action:
-{"action":"execute","reasoning":"specific 1-2 sentence explanation referencing actual task/RFI name","tool":"tool_name","args":{"key":"value"},"priority":1}
+Single action (in "args" use the tool's REAL argument names — e.g. id/status/priority — never the literal words "key"/"value"):
+{"action":"execute","reasoning":"specific 1-2 sentence explanation referencing actual task/RFI name","tool":"update_task","args":{"id":"<task-uuid>","status":"in-progress","priority":1},"priority":1}
 
 Multiple actions (when MAX_ACTIONS > 1):
-[{"action":"execute","reasoning":"...","tool":"tool1","args":{...},"priority":1},{"action":"execute","reasoning":"...","tool":"tool2","args":{...},"priority":2}]
+[{"action":"execute","reasoning":"...","tool":"update_task","args":{"id":"<task-uuid>","priority":1},"priority":1},{"action":"execute","reasoning":"...","tool":"update_rfi","args":{"id":"<rfi-uuid>","status":"answered"},"priority":2}]
 
 Ask user (>70% confident but significant action):
-{"action":"ask","reasoning":"why confirmation needed","question":"Clear yes/no e.g. Should I create a Critical risk for X?","tool":"proposed_tool","args":{"key":"value"}}
+{"action":"ask","reasoning":"why confirmation needed","question":"Clear yes/no e.g. Should I create a Critical risk for X?","tool":"create_risk","args":{"title":"<risk title>","likelihood":3,"impact":4}}
 
 No action:
 {"action":"none","reasoning":"specific reason"}
@@ -149,12 +149,11 @@ CRITICAL: Return ONLY the JSON. No markdown fences. No explanation outside the J
 // ── Engine routing ───────────────────────────────────────────────────────────
 
 /**
- * Whether the autonomous Atlas loop should use cloud, honouring the dedicated
- * `autonomousAgentEngine` setting — INDEPENDENT of the chat/notebook provider.
- *   'local'   → never cloud (run free on local qwen3:4b)
+ * BASE engine resolution, IGNORING per-cycle urgency. Used by the loop's
+ * pre-observation ollama-busy guard, which cannot yet know this cycle's urgency.
+ *   'local'   → local (the hybrid cloud-escalation is decided later, per-cycle, in generatePlan)
  *   'cloud'   → cloud when configured (planViaCloud still falls back to local on error)
  *   'inherit' → legacy behaviour: follow the chat provider
- * Shared by generatePlan() and the loop's ollama-busy guard so both agree on the engine.
  */
 export function autonomousUsesCloud(): boolean {
   const { aiProvider, autonomousAgentEngine } = useAiSettingsStore.getState() as {
@@ -165,6 +164,31 @@ export function autonomousUsesCloud(): boolean {
   if (engine === 'local') return false;
   if (engine === 'cloud') return isAnyCloudConfigured();
   return (aiProvider === 'openrouter' || aiProvider === 'hybrid') && isAnyCloudConfigured();
+}
+
+/**
+ * PER-CYCLE engine resolution used by generatePlan — adds the urgency-gated HYBRID.
+ * When the engine is 'local', a cycle whose urgency ≥ `autonomousCloudUrgencyThreshold`
+ * escalates its ENTIRE plan step (decision + reasoning + any alert) to the cloud model,
+ * so judgment and messaging are cloud-quality exactly when stakes are real — while routine
+ * low-urgency cycles stay free on local. 'cloud'/'inherit' are urgency-independent (as before).
+ * Cloud is only ever chosen when a provider is actually configured; otherwise stays local.
+ */
+export function autonomousUsesCloudForUrgency(urgencyScore: number): boolean {
+  const { aiProvider, autonomousAgentEngine, autonomousCloudUrgencyThreshold } =
+    useAiSettingsStore.getState() as {
+      aiProvider: string;
+      autonomousAgentEngine?: 'local' | 'cloud' | 'inherit';
+      autonomousCloudUrgencyThreshold?: number;
+    };
+  const engine = autonomousAgentEngine ?? 'local';
+  if (engine === 'cloud') return isAnyCloudConfigured();
+  if (engine === 'inherit')
+    return (aiProvider === 'openrouter' || aiProvider === 'hybrid') && isAnyCloudConfigured();
+  // engine === 'local' → urgency-gated hybrid escalation
+  const threshold =
+    typeof autonomousCloudUrgencyThreshold === 'number' ? autonomousCloudUrgencyThreshold : 10;
+  return urgencyScore >= threshold && isAnyCloudConfigured();
 }
 
 // ── Public API ─────────────────────────────────────────────────────────────────
@@ -190,11 +214,11 @@ export async function generatePlan(
     return null;
   }
 
-  const useCloud = autonomousUsesCloud();
-
-  // Determine how many actions to request based on urgency
+  // Cycle urgency drives BOTH how many actions we allow AND (in hybrid 'local' mode)
+  // whether this cycle escalates to the cloud model. Resolve it first.
   const score = urgencyScore ?? observation.urgencyScore ?? 0;
   const maxActions = score > 12 ? 3 : score >= 9 ? 2 : 1;
+  const useCloud = autonomousUsesCloudForUrgency(score);
 
   const agentHistory = getRecentHistoryForProject(observation.projectId, 14, 20);
   const recentFeedback = await getRecentFeedback(20);
@@ -216,7 +240,7 @@ export async function generatePlan(
       rawContent = await planViaLocal(userPrompt);
     }
 
-    appLog('[PlanningLayer]', `Plan response (${useCloud ? 'cloud' : 'local'}, maxActions=${maxActions}): ${rawContent.slice(0, 120)}…`);
+    appLog('[PlanningLayer]', `Plan response (${useCloud ? 'cloud' : 'local'}, urgency=${score}, maxActions=${maxActions}): ${rawContent.slice(0, 120)}…`);
 
     const plan = parsePlanResponse(rawContent, activeGoals[0].id, observation.projectId);
 
@@ -632,7 +656,7 @@ function parsePlanResponse(content: string, goalId: string, projectId: string): 
           if (entry.action === 'none' || !entry.tool) continue;
 
           const toolName = String(entry.tool);
-          const args: Record<string, unknown> = (entry.args as Record<string, unknown>) || {};
+          const args = normalizeToolArgs((entry.args as Record<string, unknown>) || {});
           if (!args.projectId) args.projectId = projectId;
 
           const priority = typeof entry.priority === 'number'
@@ -682,7 +706,7 @@ function parsePlanResponse(content: string, goalId: string, projectId: string): 
     // Handle ask action — Atlas wants user confirmation before acting
     if (parsed.action === 'ask') {
       const toolName: string = parsed.tool || '';
-      const args: Record<string, unknown> = parsed.args || {};
+      const args = normalizeToolArgs(parsed.args || {});
       if (!args.projectId) args.projectId = projectId;
 
       const step: AgentStep = {
@@ -703,7 +727,7 @@ function parsePlanResponse(content: string, goalId: string, projectId: string): 
     }
 
     const toolName: string = parsed.tool || '';
-    const args: Record<string, unknown> = parsed.args || {};
+    const args = normalizeToolArgs(parsed.args || {});
     const priority: number = typeof parsed.priority === 'number'
       ? Math.min(5, Math.max(1, parsed.priority)) : 3;
 
@@ -740,6 +764,28 @@ function parsePlanResponse(content: string, goalId: string, projectId: string): 
     appWarn('[PlanningLayer]', 'JSON parse error', { preview: jsonStr.slice(0, 200) });
     return null;
   }
+}
+
+/**
+ * Repair a malformed args object before it becomes a tool call.
+ * A weak local model copies the prompt's "{key:value}" placeholder LITERALLY,
+ * emitting `{"key":"risk_id","value":"<id>"}` instead of `{"risk_id":"<id>"}`.
+ * When args is exactly that shape, rebuild it into the intended single named arg
+ * so the downstream tool sees a real argument instead of failing on a missing id.
+ */
+function normalizeToolArgs(args: Record<string, unknown>): Record<string, unknown> {
+  if (!args || typeof args !== 'object') return {};
+  const keys = Object.keys(args);
+  if (
+    keys.length === 2 &&
+    Object.prototype.hasOwnProperty.call(args, 'key') &&
+    Object.prototype.hasOwnProperty.call(args, 'value') &&
+    typeof args.key === 'string' &&
+    args.key.length > 0
+  ) {
+    return { [args.key]: args.value };
+  }
+  return args;
 }
 
 function extractFirstJsonArray(text: string): string | null {

@@ -1,9 +1,29 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-07-07
-**Version:** 3.17.5
+**Version:** 3.17.6
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
+**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean · tests 273/273
+
+---
+
+## v3.17.6 (2026-07-07) — Atlas reliability fixes + AOG→ZeroClaw cockpit + hybrid loop engine
+
+User-reported, from live daemon data: a garbled Atlas Telegram alert, "duplicated" action-log rows, and a useless self-contradicting AOG page.
+
+**1. Atlas alert reliability (`autonomousAgent/alertQuality.ts`).** The v3.16.5 gate missed a NEW class: grammatically-complete but **looping word-salad** ("Kallaðu á kláruðu kóða fyrir aðrar breytingar til að kalla fram á kóða fyrir aðrar breytingar") — long enough, >5 words, no dangling connective, so it passed. Added `hasExcessiveRepetition()` (rejects a repeated exact 3-word sequence OR collapsed lexical diversity; language-agnostic → catches Icelandic). Dedup window now **persists to localStorage** (`atlas_alert_dedup_v1`) so an app restart no longer re-opens the spam window (the junk had re-sent across days). `send_telegram_message` now returns `metadata:{skipped:true}` on block/dedup (no false "sent" toast, not logged as success) and `{isError:true}` on push failure.
+
+**2. Action log told the truth (`autonomousAgent/executionLayer.ts`).** `_executeStep` set `success: !isSkipped`, so a handler returning an error string WITHOUT throwing (e.g. `update_risk` → "Error: id is required.") was logged `result:'success'` — 6+ such rows found in the live DB. Now `success = !isSkipped && !isError`, where `isError = metadata.isError || isErrorContent(content)` (Error/Failed/Could not/Unable to prefixes). Failed autonomous actions now show as **failed**.
+
+**3. Malformed tool calls repaired (`autonomousAgent/planningLayer.ts` + `toolExecutor.ts`).** qwen3:4b copied the planning-prompt placeholder `args":{"key":"value"}` LITERALLY → `{"key":"risk_id","value":"<projectId>"}`, so `update_risk` failed every cycle. Fixed the prompt placeholders to realistic examples, added `normalizeToolArgs()` at the parse chokepoint (unwraps an exact `{key,value}` object into `{[key]:value}`; applied to all three parse paths), and hardened `update_risk`/`update_change_order` to accept alternate id keys.
+
+**4. AOG page → real ZeroClaw cockpit (Option A).** The `/aog` page previously POSTed to the app's own `api_server.rs` `/v1/chat/completions` (a neutral prompt that *refuses* all notebook actions) while advertising calendar/email/project quick-actions and a false "reads your Outlook" claim — it could do none of them. Rebuilt as a desktop cockpit for the local **ZeroClaw** machine-operator agent (scripts/shell/browser), distinct from Atlas. New Rust commands `zeroclaw_gateway_chat` + `zeroclaw_gateway_health` (`commands/ai.rs`, registered in `main.rs`) proxy to ZeroClaw's gateway on `127.0.0.1:42617` `/webhook` (`{"message"}→{"response","model"}`, runs the full agent turn server-side). **Self-pairing:** the gateway's config `paired_tokens` are SHA-256 hashes, so the app pairs itself via the localhost-only `POST /admin/paircode/new` → `POST /pair` (header `X-Pairing-Code`) → caches the `zc_…` token at `app_config_dir/zeroclaw_gateway.token`, re-pairs on 401. Routed through Rust → no CORS/CSP, token never touches the WebView. `Aog.tsx` rewritten: honest "Machine Operator" identity, false Outlook/notebook claims removed, an **arm/confirm gate** (nothing sends until the user enables machine control for the session), machine-oriented quick actions; ZeroClaw's own OTP still gates destructive shell/file/browser ops. **Verified live** end-to-end against the running daemon (paircode → pair → webhook → `pong`).
+
+**5. Hybrid loop engine — urgency-gated cloud escalation (`planningLayer.ts` + `useAiSettingsStore` v21).** `autonomousAgentEngine: 'local'` is now a **hybrid**: routine low-urgency cycles run free on qwen3:4b, but a cycle whose urgency ≥ new `autonomousCloudUrgencyThreshold` (default 10, configurable in Settings, 99≈pure local) escalates its whole plan step to cloud — cloud-quality judgment + reliable alert exactly when stakes are real, only when a cloud provider is configured. New per-cycle resolver `autonomousUsesCloudForUrgency(score)` (used by `generatePlan`); `autonomousUsesCloud()` kept as the urgency-independent BASE for the loop's pre-observation ollama-busy guard. Settings → Background loop engine explains it + exposes the threshold slider.
+
+**6. Nav.** Submittals → "More" drawer; Emails → primary rail (`navItems.ts`, single source of truth).
+
+**Verify:** `tsc` 0 · `cargo check` 0 · unit suite **273/273** (added 15: alert repetition + gibberish + 8 hybrid-engine resolution) · ZeroClaw integration verified live.
 
 ---
 

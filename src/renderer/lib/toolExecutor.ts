@@ -1706,11 +1706,14 @@ export class ToolExecutor {
           // garbled or half-finished alert reach the user's phone.
           const check = validateAlertMessage(raw);
           if (!check.ok) {
+            // Intentional non-send: classify as skipped so it is NOT logged as a
+            // successful action and never surfaces a "sent" toast to the user.
             return {
               content:
                 `Telegram alert BLOCKED — ${check.reason}. Do NOT resend the same text. ` +
                 `Only alert the user when you can write a COMPLETE, understandable sentence that names ` +
                 `the project, the concrete problem, and why it matters right now. If you cannot, output {"action":"none"}.`,
+              metadata: { skipped: true, reason: 'alert_blocked' },
             };
           }
 
@@ -1726,6 +1729,7 @@ export class ToolExecutor {
             return {
               content:
                 'Telegram alert SUPPRESSED — an identical/near-identical alert was already sent to the user recently. Do not repeat it; take a different action or output {"action":"none"}.',
+              metadata: { skipped: true, reason: 'alert_duplicate' },
             };
           }
 
@@ -1737,6 +1741,7 @@ export class ToolExecutor {
           return {
             content:
               'Telegram push failed — bot not configured or no chat history yet. Ask the user to send the bot a message first.',
+            metadata: { isError: true },
           };
         }
 
@@ -2650,8 +2655,9 @@ Generate the intelligence report.`;
         }
 
         case 'update_change_order': {
-          const { id: coId, status: coUpdStatus, costImpact: coUpdCost, dateApproved: coUpdApproved, ...coUpdRest } = toolCall.args;
-          if (!coId) return { content: 'Error: id is required.' };
+          const { id: coIdRaw, co_id: coIdSnake, coId: coIdCamel, status: coUpdStatus, costImpact: coUpdCost, dateApproved: coUpdApproved, ...coUpdRest } = toolCall.args as Record<string, any>;
+          const coId = coIdRaw ?? coIdSnake ?? coIdCamel;
+          if (!coId) return { content: 'Error: change order id is required (pass "id").' };
           const updates: Record<string, any> = {};
           if (coUpdStatus) updates.status = coUpdStatus;
           if (coUpdCost !== undefined) updates.costImpact = typeof coUpdCost === 'number' ? coUpdCost : (parseFloat(String(coUpdCost)) || 0);
@@ -2697,8 +2703,11 @@ Generate the intelligence report.`;
         }
 
         case 'update_risk': {
-          const { id: rId, status: rSt, mitigation: rMit, likelihood: rLh, impact: rIm } = toolCall.args;
-          if (!rId) return { content: 'Error: id is required.' };
+          const a = toolCall.args as Record<string, any>;
+          // Accept alternate id keys the model sometimes emits (risk_id / riskId).
+          const rId = a.id ?? a.risk_id ?? a.riskId;
+          const { status: rSt, mitigation: rMit, likelihood: rLh, impact: rIm } = a;
+          if (!rId) return { content: 'Error: risk id is required (pass "id").' };
           const updates: Record<string, any> = {};
           if (rSt !== undefined) updates.status = rSt;
           if (rMit !== undefined) updates.mitigation = rMit;

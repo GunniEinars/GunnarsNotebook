@@ -111,11 +111,22 @@ export interface AiSettings {
    * Which engine runs the autonomous Atlas background loop, INDEPENDENT of the
    * chat/notebook provider. Lets you keep cloud-quality interactive chat while the
    * frequent background loop runs free on the local model (saves cloud free-tier quota).
-   * 'local'   = always local qwen3:4b (recommended — zero cloud cost, fast, fine for the decide-and-route loop)
+   * 'local'   = urgency-gated HYBRID (recommended): routine low-urgency cycles run free on local qwen3:4b;
+   *             a cycle whose urgency ≥ `autonomousCloudUrgencyThreshold` escalates the WHOLE plan step to
+   *             cloud (better judgment + a reliable alert), but only when a cloud provider is configured.
    * 'cloud'   = always the configured cloud provider (best prose quality; uses quota; auto-falls back to local on failure)
    * 'inherit' = follow the chat provider (legacy behaviour — loop uses cloud whenever chat does)
    */
   autonomousAgentEngine: 'local' | 'cloud' | 'inherit';
+
+  /**
+   * Hybrid escalation threshold (only meaningful when `autonomousAgentEngine === 'local'`).
+   * A loop cycle whose computed urgency score is ≥ this value escalates that cycle's planning to
+   * the cloud model. Lower = more eager to spend cloud (more cloud cycles); higher = stingier
+   * (a very high value like 99 effectively disables escalation → pure local). Default 10 matches the
+   * existing "high-urgency" band (the same threshold that already unlocks 2 actions/cycle).
+   */
+  autonomousCloudUrgencyThreshold: number;
 }
 
 export const AI_SETTINGS_DEFAULTS: AiSettings = {
@@ -141,7 +152,8 @@ export const AI_SETTINGS_DEFAULTS: AiSettings = {
   autonomousActionsPerHour: 2, // Conservative default
   autonomousActionsPerDay: 50, // Matches RATE_LIMITS.maxPerDay
   autonomousAutoResumeMinutes: 2, // 2 minutes of inactivity → resume
-  autonomousAgentEngine: 'local', // Run the frequent background loop on local qwen3:4b → no cloud quota burn
+  autonomousAgentEngine: 'local', // Urgency-gated hybrid: routine cycles local, high-stakes cycles escalate to cloud
+  autonomousCloudUrgencyThreshold: 10, // Escalate to cloud when a cycle's urgency ≥ 10 (the existing high-urgency band)
 };
 
 /**
@@ -201,7 +213,7 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
     }),
     {
       name: 'gunnars-ai-settings',
-      version: 20, // v20: Remove Ollama Cloud provider (migrate to OpenRouter)
+      version: 21, // v21: Add autonomousCloudUrgencyThreshold (urgency-gated hybrid loop engine)
       migrate: (persistedState: any, version: number) => {
         const state = { ...AI_SETTINGS_DEFAULTS, ...persistedState };
 
@@ -341,6 +353,15 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
             console.log('[AiSettings] Migrated to v20: cloudProvider ollama → openrouter (Ollama Cloud removed)');
           }
           delete state.ollamaCloudModel;
+        }
+
+        // v21: Urgency-gated hybrid loop engine. Give existing installs the default
+        // threshold so 'local' now escalates high-stakes cycles to cloud automatically.
+        if (version < 21) {
+          if (typeof state.autonomousCloudUrgencyThreshold !== 'number') {
+            state.autonomousCloudUrgencyThreshold = 10;
+            console.log('[AiSettings] Migrated to v21: autonomousCloudUrgencyThreshold defaults to 10 (hybrid loop)');
+          }
         }
 
         return state;

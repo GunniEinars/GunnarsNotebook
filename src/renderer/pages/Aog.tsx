@@ -4,9 +4,11 @@ import remarkGfm from 'remark-gfm';
 import { Button } from '../components/ui/button';
 import { Textarea } from '../components/ui/textarea';
 import { Badge } from '../components/ui/badge';
-import { Send, Loader2, Trash2, Terminal, RefreshCw } from 'lucide-react';
+import { Send, Loader2, Trash2, Terminal, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { cn } from '@/shared/utils/cn';
 import { tauriAdapter } from '../lib/tauriAdapter';
+import { useToast } from '../components/ui/toast';
+import { ConfirmDialog } from '../components/ui/confirm-dialog';
 
 interface AogMessage {
   id: string;
@@ -16,48 +18,50 @@ interface AogMessage {
   error?: boolean;
 }
 
+// AOG is a desktop cockpit for the local ZeroClaw agent (the MACHINE operator:
+// scripts, shell, browser automation) — distinct from Atlas (the notebook/PM
+// brain). These quick actions map to real ZeroClaw skills, not notebook CRUD.
 const QUICK_ACTIONS = [
   { label: '🌅 Good morning', prompt: 'Good morning' },
-  { label: '📋 Project status', prompt: 'Check my project status and any Atlas flags' },
-  { label: '📧 Check inbox', prompt: 'Any important emails in the last 24 hours?' },
-  { label: '📅 My schedule', prompt: "What's on my calendar today and tomorrow?" },
+  { label: '📊 Weekly report', prompt: 'Give me the weekly report' },
   { label: '🔍 Web search', prompt: '' },
-  { label: '📦 Meeting pack', prompt: '' },
+  { label: '🖥️ System status', prompt: 'Give me a short status of this machine' },
 ];
 
-const AOG_URL = 'http://127.0.0.1:9001/v1/chat/completions';
+// Health/session id are resolved through the Rust bridge (no direct fetch → no
+// CORS/CSP, and the pairing token never touches the WebView).
 const HEALTH_CHECK_INTERVAL_MS = 15_000;
 
+function newSessionId(): string {
+  const raw =
+    (globalThis.crypto?.randomUUID?.() ?? `s-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  return `aog-${raw}`.replace(/[^A-Za-z0-9\-_.]/g, '').slice(0, 128);
+}
+
 export function Aog() {
+  const toast = useToast();
   const [messages, setMessages] = useState<AogMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [aogOnline, setAogOnline] = useState<boolean | null>(null);
   const [checking, setChecking] = useState(false);
+  // Run-confirmation gate — nothing is sent to the live machine agent until the
+  // user explicitly arms it for this session. Resets on every app launch.
+  const [armed, setArmed] = useState(false);
+  const [confirmArm, setConfirmArm] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const cancelledRef = useRef(false);
+  const sessionIdRef = useRef<string>(newSessionId());
   const healthTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Health check: prefer the Rust backend (bypasses CORS entirely),
-  // fall back to browser fetch when Tauri is unavailable.
   const checkHealth = useCallback(async () => {
     setChecking(true);
     try {
-      // Primary: Tauri IPC — not subject to CORS, same path Settings uses
-      await tauriAdapter.invoke('api:healthCheck', undefined);
+      await tauriAdapter.invoke('zeroclaw:gatewayHealth', undefined);
       setAogOnline(true);
     } catch {
-      // Fallback: browser fetch (works now that api_server.rs sends CORS headers,
-      // but still useful if someone opens the page in an external browser)
-      try {
-        const res = await fetch('http://127.0.0.1:9001/health', {
-          signal: AbortSignal.timeout(3000),
-        });
-        setAogOnline(res.ok);
-      } catch {
-        setAogOnline(false);
-      }
+      setAogOnline(false);
     } finally {
       setChecking(false);
     }
@@ -77,76 +81,65 @@ export function Aog() {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  const sendMessage = useCallback(async (text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed || loading) return;
-
-    const userMsg: AogMessage = {
-      id: `u-${Date.now()}`,
-      role: 'user',
-      content: trimmed,
-      timestamp: new Date(),
-    };
-
-    setMessages((prev) => [...prev, userMsg]);
-    setInput('');
-    setLoading(true);
-
-    // Build conversation history for context (last 20 messages)
-    const historyToSend = [...messages.slice(-18), userMsg].map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
-
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    try {
-      const response = await fetch(AOG_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: 'gunnars-notebook',
-          messages: historyToSend,
-        }),
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        throw new Error(`API error: ${response.status} ${response.statusText}`);
+  const sendMessage = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed || loading) return;
+      if (!armed) {
+        toast.warning('Machine control is off', 'Enable it first — messages here run real commands on your PC.');
+        return;
       }
 
-      const data = await response.json();
-      const content = data?.choices?.[0]?.message?.content ?? 'No response received.';
+      const userMsg: AogMessage = {
+        id: `u-${Date.now()}`,
+        role: 'user',
+        content: trimmed,
+        timestamp: new Date(),
+      };
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a-${Date.now()}`,
-          role: 'assistant',
-          content,
-          timestamp: new Date(),
-        },
-      ]);
-    } catch (err: any) {
-      if (err.name === 'AbortError') return;
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `err-${Date.now()}`,
-          role: 'assistant',
-          content: `Connection error: ${err.message}\n\nMake sure GunnarsNotebook is running.`,
-          timestamp: new Date(),
-          error: true,
-        },
-      ]);
-      setAogOnline(false);
-    } finally {
-      setLoading(false);
-      abortRef.current = null;
-      textareaRef.current?.focus();
-    }
-  }, [messages, loading]);
+      setMessages((prev) => [...prev, userMsg]);
+      setInput('');
+      setLoading(true);
+      cancelledRef.current = false;
+
+      try {
+        const data = await tauriAdapter.invoke<{ response: string; model: string }>(
+          'zeroclaw:gatewayChat',
+          { data: { message: trimmed, sessionId: sessionIdRef.current } }
+        );
+
+        if (cancelledRef.current) return;
+        const content = data?.response?.trim() || 'Done.';
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            content,
+            timestamp: new Date(),
+          },
+        ]);
+      } catch (err: any) {
+        if (cancelledRef.current) return;
+        setAogOnline(false);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            role: 'assistant',
+            content: `${err?.message || String(err)}`,
+            timestamp: new Date(),
+            error: true,
+          },
+        ]);
+      } finally {
+        setLoading(false);
+        textareaRef.current?.focus();
+      }
+    },
+    [messages, loading, armed, toast]
+  );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -161,19 +154,19 @@ export function Aog() {
     } else if (action.label.includes('Web search')) {
       setInput('Search the web for: ');
       textareaRef.current?.focus();
-    } else if (action.label.includes('Meeting pack')) {
-      setInput('Prepare a meeting pack for: ');
-      textareaRef.current?.focus();
     }
   };
 
   const handleStop = () => {
-    abortRef.current?.abort();
+    // The agent turn runs server-side and cannot be truly aborted; stop showing
+    // the spinner and discard whatever comes back.
+    cancelledRef.current = true;
     setLoading(false);
   };
 
   const handleClear = () => {
     setMessages([]);
+    sessionIdRef.current = newSessionId();
   };
 
   return (
@@ -185,8 +178,10 @@ export function Aog() {
             🦀
           </div>
           <div>
-            <h1 className="text-sm font-semibold text-foreground">AOG — Master Conductor</h1>
-            <p className="text-xs text-muted-foreground">Laptop assistant · Calendar · Email · Projects</p>
+            <h1 className="text-sm font-semibold text-foreground">AOG — Machine Operator</h1>
+            <p className="text-xs text-muted-foreground">
+              Local ZeroClaw agent · runs scripts, web &amp; shell on this PC
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -199,7 +194,7 @@ export function Aog() {
               aogOnline === null && 'border-muted text-muted-foreground'
             )}
             onClick={checking ? undefined : checkHealth}
-            title={checking ? 'Checking…' : 'Click to re-check API status'}
+            title={checking ? 'Checking…' : 'Click to re-check ZeroClaw status'}
           >
             <RefreshCw className={cn('h-2.5 w-2.5 mr-1', checking && 'animate-spin')} />
             {aogOnline === true ? 'Online' : aogOnline === false ? 'Offline' : 'Checking…'}
@@ -212,13 +207,41 @@ export function Aog() {
         </div>
       </div>
 
+      {/* Machine-control arm gate */}
+      <div
+        className={cn(
+          'flex items-center justify-between gap-3 px-4 py-2 border-b flex-shrink-0 text-xs',
+          armed
+            ? 'bg-green-500/10 border-green-500/20 text-green-700 dark:text-green-400'
+            : 'bg-amber-500/10 border-amber-500/20 text-amber-700 dark:text-amber-400'
+        )}
+      >
+        <div className="flex items-center gap-2">
+          {armed ? <ShieldCheck className="h-3.5 w-3.5" /> : <ShieldAlert className="h-3.5 w-3.5" />}
+          <span>
+            {armed
+              ? 'Machine control is ON — messages run real commands on this computer.'
+              : 'Machine control is OFF. Messages here can run real commands on your computer.'}
+          </span>
+        </div>
+        {armed ? (
+          <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={() => setArmed(false)}>
+            Disable
+          </Button>
+        ) : (
+          <Button variant="outline" size="sm" className="h-6 text-xs" onClick={() => setConfirmArm(true)}>
+            Enable for this session
+          </Button>
+        )}
+      </div>
+
       {/* Quick Actions */}
       <div className="flex flex-wrap gap-2 px-4 py-2 border-b border-border bg-card/50 flex-shrink-0">
         {QUICK_ACTIONS.map((action) => (
           <button
             key={action.label}
             onClick={() => handleQuickAction(action)}
-            disabled={loading}
+            disabled={loading || !armed}
             className="text-xs px-3 py-1.5 rounded-full border border-border bg-background hover:bg-accent hover:text-accent-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {action.label}
@@ -232,12 +255,12 @@ export function Aog() {
           <div className="flex flex-col items-center justify-center h-full text-center gap-4 py-16">
             <div className="text-5xl">🦀</div>
             <div>
-              <p className="text-base font-medium text-foreground">AOG is ready.</p>
+              <p className="text-base font-medium text-foreground">AOG is your machine operator.</p>
               <p className="text-sm text-muted-foreground mt-1">
-                Say "Good morning" for your daily brief, or ask anything.
+                Runs scripts, searches the web, and automates the browser on this PC — via the local ZeroClaw agent.
               </p>
               <p className="text-xs text-muted-foreground mt-2">
-                Tip: AOG reads your Outlook calendar, email, and project status.
+                For project data (RFIs, risks, tasks, calendar) use Atlas or @GunnarsNotebookBot instead.
               </p>
             </div>
           </div>
@@ -295,7 +318,7 @@ export function Aog() {
             </div>
             <div className="bg-muted rounded-2xl rounded-bl-sm px-4 py-3 flex items-center gap-2">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-              <span className="text-xs text-muted-foreground">Thinking…</span>
+              <span className="text-xs text-muted-foreground">Working…</span>
               <button
                 onClick={handleStop}
                 className="text-xs text-muted-foreground hover:text-foreground ml-2 underline underline-offset-2"
@@ -313,7 +336,7 @@ export function Aog() {
       {aogOnline === false && (
         <div className="px-4 py-2 bg-destructive/10 border-t border-destructive/20 flex-shrink-0">
           <p className="text-xs text-destructive text-center">
-            GunnarsNotebook API is not running. Make sure the app is open — it serves port 9001.
+            ZeroClaw (AOG) daemon is not reachable. Start it via “Start AOG” — it listens on port 42617.
           </p>
         </div>
       )}
@@ -326,31 +349,40 @@ export function Aog() {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Message AOG… (Enter to send, Shift+Enter for new line)"
+            placeholder={armed ? 'Message AOG… (Enter to send, Shift+Enter for new line)' : 'Enable machine control to start…'}
             className="resize-none min-h-[44px] max-h-[140px] text-sm"
             rows={1}
-            disabled={loading}
+            disabled={loading || !armed}
           />
           <Button
             onClick={() => sendMessage(input)}
-            disabled={loading || !input.trim()}
+            disabled={loading || !armed || !input.trim()}
             size="icon"
             className="flex-shrink-0 h-10 w-10"
           >
-            {loading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Send className="h-4 w-4" />
-            )}
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
           </Button>
         </div>
         <div className="flex items-center gap-2 mt-1.5">
           <Terminal className="h-3 w-3 text-muted-foreground" />
           <p className="text-[10px] text-muted-foreground">
-            Powered by local AI · For tool execution (calendar, files, scripts) use Telegram @ChatAOGBot
+            Local ZeroClaw agent · destructive actions (shell, file write, browser) require OTP confirmation via Telegram
           </p>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmArm}
+        onOpenChange={setConfirmArm}
+        title="Enable machine control?"
+        description="Messages you send here are executed on this computer by the local ZeroClaw agent — running scripts, shell commands and browser automation. Destructive actions still require a separate OTP confirmation via Telegram. Enable for this session?"
+        confirmText="Enable"
+        onConfirm={() => {
+          setArmed(true);
+          setConfirmArm(false);
+          textareaRef.current?.focus();
+        }}
+      />
     </div>
   );
 }

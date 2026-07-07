@@ -64,11 +64,11 @@ export const NAV_ITEMS: NavItem[] = [
   { name: 'RFI Log', href: '/rfis', icon: ClipboardList, group: 'primary' },
   { name: 'Change Orders', href: '/change-orders', icon: DollarSign, group: 'primary' },
   { name: 'Risk Register', href: '/risks', icon: Shield, group: 'primary' },
-  { name: 'Submittals', href: '/submittals', icon: FileCheck, group: 'primary' },
+  { name: 'Emails', href: '/emails', icon: Mail, group: 'primary' },
   { name: 'Procurement', href: '/procurement', icon: Gavel, group: 'primary' },
   { name: 'Samræming', href: '/coordination', icon: GitMerge, group: 'primary' },
   // Long-tail tools → desktop "More" dropdown (still first-class on mobile)
-  { name: 'Emails', href: '/emails', icon: Mail, group: 'secondary' },
+  { name: 'Submittals', href: '/submittals', icon: FileCheck, group: 'secondary' },
   { name: 'Contacts', href: '/contacts', icon: Users, group: 'secondary' },
   { name: 'Capacity', href: '/capacity', icon: BarChart3, group: 'secondary' },
   { name: 'Catch-Up', href: '/catchup', icon: Zap, group: 'secondary' },

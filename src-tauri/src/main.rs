@@ -286,6 +286,8 @@ fn main() {
             commands::ollama_health_check,
             commands::llamacpp_health_check,
             commands::api_health_check,
+            commands::zeroclaw_gateway_health,
+            commands::zeroclaw_gateway_chat,
             // Search commands
             commands::search_global,
             // File commands

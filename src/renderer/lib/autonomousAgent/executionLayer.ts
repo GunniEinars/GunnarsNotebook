@@ -41,6 +41,27 @@ function getMaxPerDay(): number {
 const MAX_PER_SESSION = 100;
 
 /**
+ * A tool handler reported failure via its returned content (without throwing).
+ * Handlers in toolExecutor consistently prefix failures with "Error"/"Failed"/
+ * "Could not"/"Unable to"; success messages start with a verb ("Created", "Updated",
+ * "Deleted", "Telegram notification sent", …). This lets the action log record the
+ * real outcome instead of blanket-marking every non-throw as success.
+ */
+function isErrorContent(content: string): boolean {
+  if (!content) return false;
+  const s = content.trimStart().toLowerCase();
+  return (
+    s.startsWith('error') ||
+    s.startsWith('failed') ||
+    s.startsWith('execution failed') ||
+    s.startsWith('could not') ||
+    s.startsWith('unable to') ||
+    s.startsWith('✗') ||
+    s.startsWith('⚠')
+  );
+}
+
+/**
  * Execute a plan (single step) via toolExecutor.
  * Enforces rate limits and approval gates.
  * @param autopilot - when true, approval gates are bypassed for this project
@@ -190,22 +211,31 @@ async function _executeStep(plan: AgentPlan, projectId: string): Promise<StepRes
     );
 
     const isSkipped = result.metadata?.skipped === true;
+    // A tool handler can return an error WITHOUT throwing (e.g. update_risk with a
+    // missing id returns `{ content: 'Error: id is required.' }`). Those must NOT be
+    // recorded as successful actions — that made the action log lie ("success" rows
+    // whose summary read "Error: …"). Detect failure from an explicit isError flag
+    // or the handlers' consistent "Error:/Failed" content convention.
+    const isError = result.metadata?.isError === true || isErrorContent(result.content);
+    const isFailure = isError && !isSkipped;
 
     if (!isSkipped) {
-      // Only real writes count against the daily quota
+      // Real attempts count against the daily quota — successes AND handler-reported
+      // failures (matching the thrown-error path below), so a repeatedly-failing action
+      // can't retry every cycle unbounded. Only intentional skips are free.
       incrementDailyActionCount();
     }
 
-    step.status = 'completed';
+    step.status = isFailure ? 'failed' : 'completed';
     step.result = {
       // skipped = success:false so the reportingLayer can classify it as 'skipped'
-      // rather than 'success', without showing it as a red 'failed' entry
-      success: !isSkipped,
+      // rather than 'success'; a handler-reported error = failed (not success).
+      success: !isSkipped && !isFailure,
       content: result.content || 'Action completed',
       metadata: result.metadata,
     };
 
-    appLog('[ExecutionLayer]', `Executed ${step.toolName}: ${isSkipped ? 'skipped' : 'success'}`);
+    appLog('[ExecutionLayer]', `Executed ${step.toolName}: ${isSkipped ? 'skipped' : isFailure ? 'failed' : 'success'}`);
     return step.result;
   } catch (err) {
     incrementDailyActionCount(); // failures do count
