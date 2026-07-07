@@ -1,9 +1,11 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.17.3
+**Version:** 3.17.4
 **Last Updated:** 2026-07-07
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
+**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean · test suite 261/261
+
+> **v3.17.4 (2026-07-07) — Full-app audit.** Systematic whole-app sweep found no production defects — verified `tsc` 0 · `cargo check` 0 · tool invariant (advertised⊆gate⊆impl) · IPC boundary (all 205 invoke channels resolve, 0 dead calls) · handler registration · nav↔route · no WebView2 anti-patterns. Fixed 14 **stale unit tests** that were failing against correct code (playbook store `Map`→`Record` refactor; catchup local budget `4000`→`8000`). Suite now 261/261 green; no production source changed. See `BUILD_STATUS.md` → v3.17.4.
 
 > **v3.17.0–3.17.3 (2026-07-06/07) — NEW Design Coordination (Samræming) register — keep multi-discipline design teams in sync (schema v23 + v24).** A native, Atlas-driven register that tracks **cross-discipline handoffs** (a managed dependency like "Burður → Lagnir: göt í plötum before the Verkhönnun gate") hung off **Verkís phase gates**, so no discipline is blindsided by another's progress. **Standup-driven — deliberately NO ACC/Autodesk API.** Four phases: **v3.17.0 (A)** foundation — schema v23 (`coordination_milestones` + `coordination_interfaces`, soft discipline links + denormalized labels), 10 Rust CRUD commands + ts-rs bindings, `ipc.coordination` facade, `lib/coordination/` RAG engine (`trafficLight.ts`, `canCloseGate` soft + per-project strict toggle) + Verkís gate/húsbygging seed templates, `/coordination` page + Samræming project tab + nav + A3 markup print/CSV. **v3.17.1 (B)** Atlas ownership — `coordinationSummary` (blocked/overdue ×4, gate-at-risk ×3 urgency), planning COORDINATION section, 4 tools (`list_coordination`/`update_interface`/`create_interface`/`create_coordination_milestone` [approval-gated]), chains (blocked→Risk, overdue→Task), `'coordination'` reactive type, dashboard pill; Telegram escalation via the v3.16.5 gate. **v3.17.2 (C)** readiness — schema v24 `coordination_readiness` (per-discipline per-gate self-report, idempotent daily upsert), **discipline×gate readiness heatmap**, morning-brief line. **v3.17.3 (D)** deep sync + docs — standup **meeting action-item → interface** suggestions (`suggestInterfacesFromMeetings` + panel + planning hint), full docs sweep. 40 coordination unit tests. Plan: `plans/design-coordination-implementation-plan.md`. See `BUILD_STATUS.md` → v3.17.x.
 

@@ -1,9 +1,17 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-07-07
-**Version:** 3.17.3
+**Version:** 3.17.4
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
 **Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
+
+---
+
+## v3.17.4 (2026-07-07) — Full-app audit: fixed 14 stale tests (suite green)
+
+Systematic whole-app audit — no app-code defects found; the app compiles and runs correctly. Verified clean: `tsc --noEmit` 0 errors, `cargo check` 0 errors/warnings, tool invariant `advertised ⊆ gate ⊆ impl` holds, IPC boundary (all 205 distinct invoke channels resolve to registered `#[command]`s — 0 dead calls), Rust handler registration (every `#[command]` in `generate_handler!`), nav↔route invariant (every `NAV_ITEMS` href routable), and no WebView2 anti-patterns (no `window.open/alert/confirm/prompt`, no Radix `SelectItem value=""`, no direct localhost `fetch` except the intentional AOG browser-fallback behind the IPC health check, no `ConfirmDialog onCancel`).
+
+**Fixed — 14 stale unit tests** that lagged intended code changes and were failing (masking real regressions): (1) `playbook.test.ts` + `playbook-integration.test.ts` — the `usePlaybookStore` `activeExecutions` was refactored `Map`→`Record<string, …>` (object access everywhere), but the tests still called `.get(id)`/`.size` → converted to `[id]` / `Object.keys(...).length`; (2) `catchup.test.ts` — `LOCAL_CATCHUP_POLICY.maxInputChars` was unified to `8000` at v3.16.0 but the test still asserted `4000` (and its truncation input was sized for 4000) → updated to 8000 / 9000-char input. Suite now **261/261 green**. No production source changed.
 
 ---
 

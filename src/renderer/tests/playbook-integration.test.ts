@@ -182,7 +182,7 @@ describe('Meeting Minutes Playbook Integration', () => {
 
       expect(executionId).toBeDefined();
 
-      const execution = usePlaybookStore.getState().activeExecutions.get(executionId);
+      const execution = usePlaybookStore.getState().activeExecutions[executionId];
       expect(execution).toBeDefined();
       expect(execution?.status).toBe('running');
       expect(execution?.context.noteId).toBe('note-123');
@@ -366,7 +366,7 @@ describe('Overdue Chase Playbook Integration', () => {
 
       expect(executionId).toBeDefined();
 
-      const execution = usePlaybookStore.getState().activeExecutions.get(executionId);
+      const execution = usePlaybookStore.getState().activeExecutions[executionId];
       expect(execution?.status).toBe('running');
       expect(execution?.context.projectId).toBe('proj-789');
       expect(execution?.context.trigger).toBe('manual');
@@ -415,13 +415,13 @@ describe('Playbook Execution State Machine', () => {
       .getState()
       .startExecution('test-execution', { projectId: 'test-123' });
 
-    let execution = usePlaybookStore.getState().activeExecutions.get(execId);
+    let execution = usePlaybookStore.getState().activeExecutions[execId];
     expect(execution?.status).toBe('running');
     expect(usePlaybookStore.getState().isExecuting).toBe(true);
 
     usePlaybookStore.getState().updateExecutionStatus(execId, 'completed');
 
-    execution = usePlaybookStore.getState().activeExecutions.get(execId);
+    execution = usePlaybookStore.getState().activeExecutions[execId];
     expect(execution?.status).toBe('completed');
     expect(usePlaybookStore.getState().isExecuting).toBe(false);
   });
@@ -461,7 +461,7 @@ describe('Playbook Execution State Machine', () => {
     const execId = usePlaybookStore.getState().startExecution('test-cancel', {});
     usePlaybookStore.getState().cancelExecution(execId);
 
-    const execution = usePlaybookStore.getState().activeExecutions.get(execId);
+    const execution = usePlaybookStore.getState().activeExecutions[execId];
     expect(execution?.status).toBe('cancelled');
     expect(usePlaybookStore.getState().isExecuting).toBe(false);
   });
@@ -501,7 +501,7 @@ describe('Playbook Execution State Machine', () => {
     const execId = usePlaybookStore.getState().startExecution('test-fail', {});
     usePlaybookStore.getState().updateExecutionStatus(execId, 'failed');
 
-    const execution = usePlaybookStore.getState().activeExecutions.get(execId);
+    const execution = usePlaybookStore.getState().activeExecutions[execId];
     expect(execution?.status).toBe('failed');
     expect(usePlaybookStore.getState().isExecuting).toBe(false);
   });
@@ -554,7 +554,7 @@ describe('Playbook Execution State Machine', () => {
 
     const execId = usePlaybookStore.getState().startExecution('test-steps', {});
 
-    let execution = usePlaybookStore.getState().activeExecutions.get(execId);
+    let execution = usePlaybookStore.getState().activeExecutions[execId];
     expect(execution?.currentStepIndex).toBe(0);
     expect(usePlaybookStore.getState().currentStepName).toBe('First Step');
 
@@ -564,7 +564,7 @@ describe('Playbook Execution State Machine', () => {
       timestamp: new Date().toISOString(),
     });
 
-    execution = usePlaybookStore.getState().activeExecutions.get(execId);
+    execution = usePlaybookStore.getState().activeExecutions[execId];
     expect(execution?.currentStepIndex).toBe(1);
   });
 });

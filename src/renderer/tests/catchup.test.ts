@@ -84,7 +84,7 @@ describe('CatchUp Routing', () => {
 
   describe('LOCAL_CATCHUP_POLICY', () => {
     it('should have correct limits for local mode', () => {
-      expect(LOCAL_CATCHUP_POLICY.maxInputChars).toBe(4000);
+      expect(LOCAL_CATCHUP_POLICY.maxInputChars).toBe(8000);
       expect(LOCAL_CATCHUP_POLICY.maxActions).toBe(10);
       expect(LOCAL_CATCHUP_POLICY.extractionMode).toBe('prioritized');
       expect(LOCAL_CATCHUP_POLICY.continuationSupported).toBe(false);
@@ -104,14 +104,14 @@ describe('CatchUp Routing', () => {
     it('should truncate input exceeding maxInputChars', async () => {
       const handler = new LocalCatchUpHandler();
 
-      // Create input that's longer than 4000 chars
-      const longContent = 'x'.repeat(5000);
+      // Create input that's longer than the 8000-char local budget
+      const longContent = 'x'.repeat(9000);
       const input = { content: longContent };
 
       const result = await handler.execute(input);
 
       expect(result.truncated).toBe(true);
-      expect(result.truncationReason).toContain('4000');
+      expect(result.truncationReason).toContain('8000');
     });
 
     it('should extract items from response', async () => {

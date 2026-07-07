@@ -456,7 +456,7 @@ describe('PlaybookStore', () => {
         currentStepIndex: 2,
       });
 
-      const execution = usePlaybookStore.getState().activeExecutions.get(executionId);
+      const execution = usePlaybookStore.getState().activeExecutions[executionId];
       expect(execution?.currentStepIndex).toBe(2);
     });
 
@@ -472,7 +472,7 @@ describe('PlaybookStore', () => {
       });
 
       const executionId = usePlaybookStore.getState().startExecution('test-playbook', {});
-      const initialExecution = usePlaybookStore.getState().activeExecutions.get(executionId);
+      const initialExecution = usePlaybookStore.getState().activeExecutions[executionId];
       const initialTime = initialExecution?.updatedAt;
 
       // Small delay to ensure different timestamp
@@ -481,7 +481,7 @@ describe('PlaybookStore', () => {
 
       usePlaybookStore.getState().updateExecution(executionId, { currentStepIndex: 1 });
 
-      const updatedExecution = usePlaybookStore.getState().activeExecutions.get(executionId);
+      const updatedExecution = usePlaybookStore.getState().activeExecutions[executionId];
       expect(updatedExecution?.updatedAt).not.toBe(initialTime);
 
       vi.useRealTimers();
@@ -504,7 +504,7 @@ describe('PlaybookStore', () => {
 
       usePlaybookStore.getState().updateExecutionStatus(executionId, 'completed');
 
-      const execution = usePlaybookStore.getState().activeExecutions.get(executionId);
+      const execution = usePlaybookStore.getState().activeExecutions[executionId];
       expect(execution?.status).toBe('completed');
     });
 
@@ -541,7 +541,7 @@ describe('PlaybookStore', () => {
       const executionId = usePlaybookStore.getState().startExecution('test-playbook', {});
       usePlaybookStore.getState().cancelExecution(executionId);
 
-      const execution = usePlaybookStore.getState().activeExecutions.get(executionId);
+      const execution = usePlaybookStore.getState().activeExecutions[executionId];
       expect(execution?.status).toBe('cancelled');
     });
   });
@@ -575,7 +575,7 @@ describe('PlaybookStore', () => {
         timestamp: new Date().toISOString(),
       });
 
-      const execution = usePlaybookStore.getState().activeExecutions.get(executionId);
+      const execution = usePlaybookStore.getState().activeExecutions[executionId];
       expect(execution?.results.length).toBe(1);
       expect(execution?.results[0].stepId).toBe('step1');
     });
@@ -1212,7 +1212,7 @@ describe('Playbook Engine Edge Cases', () => {
       usePlaybookStore.getState().updateExecution('nonexistent', { currentStepIndex: 1 });
 
       // No error expected - the function should handle this gracefully
-      expect(usePlaybookStore.getState().activeExecutions.size).toBe(0);
+      expect(Object.keys(usePlaybookStore.getState().activeExecutions).length).toBe(0);
     });
 
     it('should handle addStepResult for non-existent execution', () => {
@@ -1223,7 +1223,7 @@ describe('Playbook Engine Edge Cases', () => {
       });
 
       // No error expected - the function should handle this gracefully
-      expect(usePlaybookStore.getState().activeExecutions.size).toBe(0);
+      expect(Object.keys(usePlaybookStore.getState().activeExecutions).length).toBe(0);
     });
 
     it('should handle getPlaybook for non-existent playbook', () => {
@@ -1280,7 +1280,7 @@ describe('Playbook Engine Edge Cases', () => {
         timestamp: new Date().toISOString(),
       });
 
-      const execution = usePlaybookStore.getState().activeExecutions.get(executionId);
+      const execution = usePlaybookStore.getState().activeExecutions[executionId];
       expect(execution?.results.length).toBe(1);
       expect(execution?.results[0].status).toBe('completed');
     });

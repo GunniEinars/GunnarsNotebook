@@ -2,7 +2,7 @@
   "$schema": "https://tauri.app/v2/schema/tauri.schema.json",
   "identifier": "com.gunnar.notebook",
   "productName": "Gunnars Notebook",
-  "version": "3.17.3",
+  "version": "3.17.4",
   "build": {
     "beforeBuildCommand": "npm run build",
     "beforeDevCommand": "npm run dev:vite",
