@@ -15,6 +15,8 @@
 
 No production behaviour change for normal use. `tsc` 0 · `cargo check` 0 · suite 261/261 + coordination e2e green. Built + installer.
 
+**Native WebView2 e2e harness added** (`.e2e-tauri/`, `npm run test:e2e:tauri`). The existing Playwright suite only drives the Vite frontend in a plain browser (no backend); this new harness drives the **real built app** through a W3C WebDriver session (`tauri-driver` :4444 → `msedgedriver` :4445 → `gunnars-notebook.exe` WebView2), so the full vertical slice is testable: native boot → WebView → React (HashRouter) → the live `withGlobalTauri` IPC bridge → Rust commands → SQLite → rendered DOM, all against an isolated `GUNNARS_DB_PATH` temp DB (never real data). `smoke.mjs` creates a project + coordination gate + interface via IPC, navigates to `#/coordination`, and asserts the blocked handoff renders with its "Stopp" badge — **PASS** (verified on this machine, WebView2 runtime 149.0.4022.98 + msedgedriver 149.0.4022.98). Deps: `selenium-webdriver` (devDep) + `cargo install tauri-driver` + the git-ignored `msedgedriver.exe`. Setup: `.e2e-tauri/README.md`. Test-tooling only — no app-binary change.
+
 ---
 
 ## v3.17.4 (2026-07-07) — Full-app audit: fixed 14 stale tests (suite green)

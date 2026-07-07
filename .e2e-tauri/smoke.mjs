@@ -1,0 +1,157 @@
+/**
+ * Native (WebView2) end-to-end smoke test for Gunnars Notebook.
+ *
+ * Drives the REAL built app through a W3C WebDriver session:
+ *   tauri-driver (:4444)  ->  msedgedriver (:4445)  ->  gunnars-notebook.exe (WebView2)
+ *
+ * It exercises the full vertical slice — native boot -> WebView -> React (HashRouter) ->
+ * the live Tauri IPC bridge -> Rust commands -> SQLite -> back to a rendered DOM — against
+ * an ISOLATED temp database (GUNNARS_DB_PATH), so it never touches real data.
+ *
+ * Flow: boot -> create project + coordination gate + interface via IPC -> navigate to
+ * #/coordination -> assert the created handoff renders in the table.
+ *
+ * Prereqs (see README.md): `cargo install tauri-driver --locked` and a matching
+ * `msedgedriver.exe` under .e2e-tauri/driver/ (must match the WebView2 runtime major version).
+ *
+ * Run: npm run test:e2e:tauri
+ */
+
+import { spawn, execSync } from 'node:child_process';
+import { existsSync, rmSync, mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import os from 'node:os';
+import seleniumPkg from 'selenium-webdriver';
+
+const { Builder, Capabilities, By, until } = seleniumPkg;
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = join(HERE, '..');
+
+// ── Resolve the pieces ────────────────────────────────────────────────────────
+const MSEDGEDRIVER = join(HERE, 'driver', 'msedgedriver.exe');
+const APP_EXE = join(REPO, 'src-tauri', 'target', 'x86_64-pc-windows-gnu', 'release', 'gunnars-notebook.exe');
+const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH
+  || join(os.homedir(), '.cargo', 'bin', 'tauri-driver.exe');
+const TEMP_DB = join(os.tmpdir(), `gn_e2e_smoke_${process.pid}.db`);
+
+const TD_PORT = 4444;
+const NATIVE_PORT = 4445;
+
+function preflight() {
+  const missing = [];
+  if (!existsSync(MSEDGEDRIVER)) missing.push(`msedgedriver: ${MSEDGEDRIVER} (see README)`);
+  if (!existsSync(APP_EXE)) missing.push(`app exe: ${APP_EXE} (run build.ps1 first)`);
+  if (!existsSync(TAURI_DRIVER)) missing.push(`tauri-driver: ${TAURI_DRIVER} (cargo install tauri-driver --locked)`);
+  if (missing.length) {
+    console.error('[e2e] Missing prerequisites:\n  - ' + missing.join('\n  - '));
+    process.exit(2);
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Call a Rust command through the live global Tauri bridge (withGlobalTauri=true).
+async function invoke(driver, cmd, args) {
+  const res = await driver.executeAsyncScript(
+    `const cb = arguments[arguments.length - 1];
+     const t = window.__TAURI__;
+     const inv = (t && t.core && t.core.invoke) || (t && t.invoke) ||
+                 (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke);
+     if (!inv) { cb({ __e2e_error: 'no Tauri invoke bridge on window' }); return; }
+     Promise.resolve(inv(arguments[0], arguments[1]))
+       .then((r) => cb({ ok: r }))
+       .catch((e) => cb({ __e2e_error: String(e) }));`,
+    cmd, args,
+  );
+  if (res && res.__e2e_error) throw new Error(`invoke(${cmd}) failed: ${res.__e2e_error}`);
+  return res.ok;
+}
+
+async function main() {
+  preflight();
+  for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) { try { rmSync(f); } catch {} }
+
+  console.log('[e2e] starting tauri-driver …');
+  const td = spawn(TAURI_DRIVER, [
+    '--port', String(TD_PORT),
+    '--native-port', String(NATIVE_PORT),
+    '--native-driver', MSEDGEDRIVER,
+  ], {
+    // The app is a grandchild (tauri-driver -> msedgedriver -> app) and inherits this env,
+    // so the isolated DB path reaches the app process.
+    env: { ...process.env, GUNNARS_DB_PATH: TEMP_DB },
+    stdio: ['ignore', 'inherit', 'inherit'],
+  });
+  td.on('exit', (code) => { if (code) console.error(`[e2e] tauri-driver exited early: ${code}`); });
+  await sleep(2500); // let tauri-driver + native driver come up
+
+  const caps = new Capabilities();
+  caps.set('tauri:options', { application: APP_EXE });
+  caps.setBrowserName('wry');
+
+  let driver;
+  let failed = false;
+  try {
+    console.log('[e2e] launching app + WebDriver session …');
+    driver = await new Builder()
+      .withCapabilities(caps)
+      .usingServer(`http://127.0.0.1:${TD_PORT}`)
+      .build();
+
+    // Wait for React to actually render into #root.
+    console.log('[e2e] waiting for the UI to mount …');
+    await driver.wait(async () => {
+      try {
+        return await driver.executeScript(
+          "const r = document.getElementById('root'); return !!r && r.innerText.trim().length > 0;",
+        );
+      } catch { return false; }
+    }, 60000, 'app UI did not mount within 60s');
+    console.log('[e2e] UI mounted ✓');
+
+    // ── Write path through the live IPC bridge ──
+    console.log('[e2e] creating project + coordination gate + interface via IPC …');
+    const project = await invoke(driver, 'project_create', { data: { name: 'E2E Smoke Project', status: 'active' } });
+    if (!project?.id) throw new Error('project_create returned no id');
+    const gate = await invoke(driver, 'coordination_milestone_create', {
+      data: { projectId: project.id, name: 'Verkhönnun', sequence: 3, status: 'active' },
+    });
+    const iface = await invoke(driver, 'coordination_interface_create', {
+      data: {
+        projectId: project.id, milestoneId: gate.id,
+        providerLabel: 'Burður', consumerLabel: 'Lagnir',
+        title: 'E2E Handoff — göt í plötum', status: 'blocked', criticality: 5,
+      },
+    });
+    console.log(`[e2e] created project=${project.id.slice(0, 8)} gate=${gate.id.slice(0, 8)} iface=${iface.id.slice(0, 8)} ✓`);
+
+    // ── Read + render path through the real UI ──
+    console.log('[e2e] navigating to #/coordination and asserting the handoff renders …');
+    await driver.executeScript("window.location.hash = '#/coordination';");
+    // The register re-reads on mount; assert the created handoff title appears in the DOM.
+    await driver.wait(
+      until.elementLocated(By.xpath("//*[contains(normalize-space(.), 'E2E Handoff')]")),
+      20000,
+      'coordination interface did not render in the UI',
+    );
+    // And the RAG for a blocked handoff should read as "Stopp".
+    const stopp = await driver.findElements(By.xpath("//*[contains(text(), 'Stopp')]"));
+    console.log(`[e2e] handoff rendered ✓ (blocked/Stopp badge present: ${stopp.length > 0})`);
+
+    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render verified end-to-end.');
+  } catch (err) {
+    failed = true;
+    console.error('\n[e2e] ❌ SMOKE TEST FAILED:', err?.message || err);
+  } finally {
+    try { if (driver) await driver.quit(); } catch {}
+    try { td.kill(); } catch {}
+    // best-effort: msedgedriver / app may linger; kill stragglers by image name is avoided
+    // (could hit the user's real app) — tauri-driver.kill() + driver.quit() handle the tree.
+    for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) { try { rmSync(f); } catch {} }
+  }
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });

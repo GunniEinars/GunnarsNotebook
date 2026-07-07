@@ -86,6 +86,8 @@
 ### Development Workflow
 - **NEVER** test AI features in the browser (`localhost:5173`) — it lacks backend access.
 - **ALWAYS** use `npm run dev:tauri` or `npm run dev:tauri:rust` for the native Tauri window.
+- **DB path override:** `GUNNARS_DB_PATH` env var points the app at a specific SQLite file (honored at boot AND on reconnect). Use it for isolated testing — never run tests against the real DB at `%APPDATA%/com.gunnar.notebook/database/gunnars.db`.
+- **Testing tiers:** `npm run test` (vitest unit — 261 + coordination e2e), `npm run test:e2e` (Playwright — Vite frontend only, NO backend), and **`npm run test:e2e:tauri`** (native WebView2 WebDriver harness in `.e2e-tauri/` — the REAL app end-to-end: boot → IPC → Rust → SQLite → DOM, against an isolated `GUNNARS_DB_PATH` temp DB). The Tauri harness needs `cargo install tauri-driver` + a `msedgedriver.exe` matching the WebView2 runtime major version under `.e2e-tauri/driver/` (see `.e2e-tauri/README.md`).
 
 ### Source Control & Backup (GitHub)
 - **Remote:** `origin` → `https://github.com/GunniEinars/GunnarsNotebook.git` — **PRIVATE** repo (proprietary Verkís hf. code; never make public). Default branch `main`. Set up 2026-06-26.
@@ -331,6 +333,7 @@ Every button or user-triggered action must satisfy all three:
 | `src-tauri/src/main.rs` | `generate_handler![]` — must register every new command |
 | `src-tauri/src/telegram_bot.rs` | Bot polling, two-way approval callbacks, TELEGRAM_APPROVAL_RESULTS queue. **Read path (v3.15):** `/status <project>` + `/projects` + natural-language status detection (`is_status_request`/`extract_known_project_name`) → `build_project_status_text` (DB read → text, no AI) so out-of-office queries return content, not a hidden note. The notebook-assistant path (`api_server.rs /v1/notebook/chat`) is capture-only (create tools); its confirmations now echo created item titles. |
 | `src/renderer/components/ai/AiStatusDots.tsx` | Header AI status dots. Cloud dot uses `runCloudModelTest()` (real minimal generation vs configured model, 5-min cached) — NOT the key-only `ping()` — so it matches the Settings Connection Status panel (a dead model id now shows RED in both). |
+| `.e2e-tauri/smoke.mjs` | **Native WebView2 end-to-end harness** (`npm run test:e2e:tauri`). Spawns `tauri-driver`→`msedgedriver`→the built exe; drives the real app (boot → live Tauri IPC → Rust → SQLite → DOM) against an isolated `GUNNARS_DB_PATH` temp DB. Setup in `.e2e-tauri/README.md`. |
 | `docs/APP_STATUS.md` | Feature matrix, current version, schema history |
 | `docs/BUILD_STATUS.md` | Build changelog, artifacts, build commands |
 | `docs/BUILD_STATUS.md` | Build changelog, artifacts, build commands |
