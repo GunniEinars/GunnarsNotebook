@@ -12,7 +12,7 @@
 
 import { useState, useEffect, useCallback, Fragment } from 'react';
 import {
-  Plus, Edit2, Trash2, Download, Printer, GitMerge, Flag, Sparkles, CheckCircle2, ArrowRight, Link2,
+  Plus, Edit2, Trash2, Download, Printer, GitMerge, Flag, Sparkles, CheckCircle2, ArrowRight, Link2, X,
 } from 'lucide-react';
 import { downloadCSV, printHtmlReport } from '../lib/exportUtils';
 import { Button } from '../components/ui/button';
@@ -33,8 +33,9 @@ import {
   calculateInterfaceTrafficLight, calculateGateTrafficLight, canCloseGate,
   INTERFACE_STATUSES, INTERFACE_STATUS_LABEL, MILESTONE_STATUSES, MILESTONE_STATUS_LABEL,
   TRAFFIC_LIGHT_CLASS, DEFAULT_GATE_TEMPLATE, STANDARD_BUILDING_INTERFACES, STANDARD_DISCIPLINES,
+  suggestInterfacesFromMeetings, meetingRecordToSync,
   type CoordMilestone, type CoordInterface, type CoordReadiness, type TrafficLight,
-  type InterfaceStatus, type MilestoneStatus,
+  type InterfaceStatus, type MilestoneStatus, type MeetingInterfaceSuggestion,
 } from '../lib/coordination';
 import { CoordinationHeatmap } from '../components/coordination/CoordinationHeatmap';
 
@@ -273,6 +274,8 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
   const [milestones, setMilestones] = useState<CoordMilestone[]>([]);
   const [interfaces, setInterfaces] = useState<CoordInterface[]>([]);
   const [readiness, setReadiness] = useState<CoordReadiness[]>([]);
+  const [meetings, setMeetings] = useState<any[]>([]);
+  const [dismissedSuggestions, setDismissedSuggestions] = useState<Set<string>>(new Set());
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -291,16 +294,18 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
-      const [ms, ifs, projs, rd] = await Promise.all([
+      const [ms, ifs, projs, rd, mtgs] = await Promise.all([
         ipc.coordination.milestone.list(fixedProjectId),
         ipc.coordination.interface.list(fixedProjectId ? { projectId: fixedProjectId } : undefined),
         ipc.project.list<Project[]>(),
         ipc.coordination.readiness.list(fixedProjectId),
+        ipc.meetingMinutes.list(fixedProjectId).catch(() => []),
       ]);
       setMilestones((ms || []).map(toCoordMilestone));
       const gateName = new Map((ms || []).map(g => [g.id, g.name] as const));
       setInterfaces((ifs || []).map(i => toCoordInterface(i, i.milestoneId ? gateName.get(i.milestoneId) : undefined)));
       setReadiness(rd || []);
+      setMeetings((mtgs as any[]) || []);
       setProjects(projs || []);
     } catch { toast.error('Mistókst að hlaða samræmingargögn'); }
     finally { setLoading(false); }
@@ -353,6 +358,15 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
     .filter(g => g.status !== 'passed' && g.status !== 'closed' && g.targetDate)
     .sort((a, b) => (a.targetDate! - b.targetDate!))[0];
 
+  // Deep-sync: interfaces suggested from this project's standup action items (Phase D).
+  const meetingIfaceSuggestions: MeetingInterfaceSuggestion[] = activeProjectId
+    ? suggestInterfacesFromMeetings(
+        meetings.filter((m: any) => m.projectId === activeProjectId).map(meetingRecordToSync),
+        disciplineSuggestions,
+        interfaces.filter(i => i.projectId === activeProjectId),
+      ).filter(s => !dismissedSuggestions.has(s.key))
+    : [];
+
   // ── Interface CRUD ──
   const createInterface = async (data: Partial<CoordInterface>) => {
     try {
@@ -392,6 +406,23 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
       toast.success(res.message);
     } catch (e) { toast.error(`Mistókst: ${e}`); }
   };
+
+  // Create an interface from a meeting-derived suggestion (assigned to the next open gate).
+  const createFromSuggestion = async (s: MeetingInterfaceSuggestion) => {
+    if (!activeProjectId) return;
+    try {
+      const r = await ipc.coordination.interface.create({
+        projectId: activeProjectId,
+        providerLabel: s.provider, consumerLabel: s.consumer, title: s.title,
+        milestoneId: nextGate?.id ?? null,
+        status: 'not_started', criticality: 3,
+      });
+      emitDataChanged({ type: 'coordination', action: 'create', id: r.id, projectId: activeProjectId });
+      toast.success(`Tenging búin til: ${s.provider} → ${s.consumer}`);
+      loadData();
+    } catch (e) { toast.error(`Mistókst: ${e}`); }
+  };
+  const dismissSuggestion = (key: string) => setDismissedSuggestions(prev => new Set(prev).add(key));
 
   // ── Gate CRUD ──
   const createGate = async (data: Partial<CoordMilestone>) => {
@@ -565,6 +596,30 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
         <div className="rounded-lg border p-3"><div className="text-2xl font-semibold text-amber-600">{yellowCount}</div><div className="text-xs text-muted-foreground">Í hættu</div></div>
         <div className="rounded-lg border p-3"><div className="text-sm font-semibold truncate">{nextGate ? nextGate.name : '—'}</div><div className="text-xs text-muted-foreground">Næsta hlið {nextGate?.targetDate ? `· ${fmtDate(nextGate.targetDate)}` : ''}</div></div>
       </div>
+
+      {/* Deep-sync: interfaces suggested from standup action items */}
+      {meetingIfaceSuggestions.length > 0 && (
+        <div className="mb-5 rounded-lg border border-indigo-200 dark:border-indigo-900 bg-indigo-50/50 dark:bg-indigo-950/20 p-3">
+          <div className="flex items-center gap-2 mb-2 text-sm font-medium text-indigo-700 dark:text-indigo-300">
+            <Sparkles className="h-4 w-4" /> Tillögur úr fundargerðum ({meetingIfaceSuggestions.length})
+          </div>
+          <div className="space-y-1.5">
+            {meetingIfaceSuggestions.map(s => (
+              <div key={s.key} className="flex items-center gap-2 text-sm">
+                <span className="font-medium whitespace-nowrap">{s.provider} → {s.consumer}</span>
+                <span className="text-muted-foreground truncate flex-1">{s.title}</span>
+                <span className="text-xs text-muted-foreground whitespace-nowrap hidden md:inline">{s.meetingTitle}</span>
+                <Button size="sm" variant="outline" className="h-7 gap-1" onClick={() => createFromSuggestion(s)}>
+                  <Plus className="h-3 w-3" />Búa til
+                </Button>
+                <button onClick={() => dismissSuggestion(s.key)} title="Hafna" className="text-muted-foreground hover:text-red-600">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-2 mb-4">

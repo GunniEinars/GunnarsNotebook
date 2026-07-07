@@ -1,9 +1,35 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-07-03
-**Version:** 3.16.4
+**Build Date:** 2026-07-07
+**Version:** 3.17.3
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
 **Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean
+
+---
+
+## v3.17.0–v3.17.3 (2026-07-06/07) — NEW Design Coordination (Samræming) register (schema v23 + v24)
+
+A native, Atlas-driven register to keep multi-discipline design teams (Burður / Lagnir / Rafmagn / Loftræsting / Arkitekt) in sync across milestone gates. The core object is the **cross-discipline interface** — a managed handoff ("Burður → Lagnir: göt í plötum before the Verkhönnun gate") hung off **Verkís phase gates** (Frumhönnun → Forhönnun → Verkhönnun → Útboðsgögn). **Standup-driven — deliberately NO ACC/Autodesk API** (a broken token refresh would be the opposite of bulletproof; the interface register is the real missing piece regardless of data source). RAG is computed in TS at read time, never stored (procurement v22 pattern). Built in four independently-shippable phases. Full plan: `plans/design-coordination-implementation-plan.md`.
+
+**Phase A — foundation (v3.17.0).** Schema **v23**: `coordination_milestones` (gates, FK→projects CASCADE) + `coordination_interfaces` (handoffs; discipline links are SOFT ids into `project_disciplines` + denormalized `provider_label`/`consumer_label` so a handoff stays readable if a discipline changes; `milestone_id` FK ON DELETE SET NULL so deleting a gate detaches, not deletes, its handoffs). 10 Rust CRUD commands (`coordination_milestone_*` + `coordination_interface_*`, interface list filters by projectId AND/OR milestoneId) + ts-rs bindings; `ipc.coordination` facade + channel map. `lib/coordination/`: `trafficLight.ts` (blocked→red, overdue→red, ≤7d→yellow; gate rollup; `canCloseGate` soft-default + per-project `data.strictGate` hard-block), `interfaceTemplates.ts` (4 Verkís gates + standard húsbygging matrix), `types.ts` (derive from bindings). `CoordinationRegister.tsx` (`/coordination` + `fixedProjectId` project-tab embed): gates row + interface table with live RAG + create/edit dialogs + one-click "Staðlað net" seeder; A3 markup print sheet + CSV. Nav `Samræming` (single-source `navItems.ts`), App route, ProjectDetail tab.
+
+**Phase B — Atlas ownership (v3.17.1).** observationLayer `coordinationSummary` (blocked/overdue/dueSoon/gateAtRisk/nextGate) with urgency weighting (blocked & overdue handoff ×4 — contract-critical like an RFI; gate-at-risk ×3; due-soon ×1). planningLayer COORDINATION section + tool arg-hints; whitelist extended. 4 tools (`list_coordination`, `update_interface`, `create_interface`, `create_coordination_milestone` [approval-gated]) across `toolSchemas` + `toolExecutor` (via `ipc.coordination`) + `agentController` ROUTE_REGISTRY + `isValidToolName` + `APPROVAL_REQUIRED_TOOLS`. Chains: `getCoordinationChainSuggestions` (blocked→Risk, overdue→Task) surfaced as an inline row action. `'coordination'` added to `AutonomousAgent` reactiveTypes; `RegisterSummaryRow` Samræming pill. Telegram escalation rides the v3.16.5 alert-quality gate.
+
+**Phase C — readiness heatmap (v3.17.2).** Schema **v24** `coordination_readiness` (per-discipline per-gate self-report: percent/status/blockers/recorded_date; `UNIQUE(project,discipline,gate,date)` → `coordination_readiness_upsert` ON CONFLICT is idempotent within a day, one row/day for the trend; gate delete cascades). `lib/coordination/heatmap.ts` `readinessCell` — the PM's latest self-report wins, else a RAG is DERIVED from the discipline's outgoing handoffs so the grid is never blank. `CoordinationHeatmap.tsx` discipline×gate grid embedded in the register (single project); click a cell to record % / status / blockers. Morning brief (reportingLayer) gains a Samræming line for the worst blocked/overdue handoff per active project.
+
+**Phase D — deep sync + docs (v3.17.3).** `suggestInterfacesFromMeetings` (`meetingSync.ts`) scans standup action items (v21 `meeting_minutes.data.items[]`) for text mentioning two known disciplines and proposes a cross-discipline interface — surfaced as a "Tillögur úr fundargerðum" panel in the register (one-click create, assigned to the next gate) plus a planning-prompt hint so Atlas does the same. Full docs sweep (CLAUDE.md/AGENTS.md/GEMINI.md schema v22→v24 + coordination register/migrations/key-files/chains, APP_STATUS.md, BUILD_STATUS.md). "Handoff timeline" from the plan treated as satisfied by the criticality-sorted interface table + next-gate KPI (a separate widget would be redundant).
+
+**Tests:** 40 coordination unit tests (traffic-light 12, chains 5, heatmap 5, meeting-sync 5, migrations v23/v24) + the v3.16.5 alert-quality suite (11). All green; `tsc --noEmit` 0 errors at every phase. Each phase built + NSIS installer produced.
+
+---
+
+## v3.16.5 (2026-07-06) — Atlas Telegram alerts: quality gate + de-dup
+
+**Symptom.** The user received garbled, cut-off Telegram messages from Atlas ("Kallaðu á kláruðu kóða fyrir aðrar breytingar til a"), repeated verbatim every observe loop (09:10 / 09:20 / 09:58).
+
+**Root cause.** The `send_telegram_message` tool let the small local model (qwen3:4b) author the alert text freeform with **no validation**, and there was **no outbound de-dup** — so a hallucinated, token-truncated string got sent, and each loop re-sent the identical junk.
+
+**Fix.** New `src/renderer/lib/autonomousAgent/alertQuality.ts`: (1) `validateAlertMessage` rejects empty / <25 chars / <5 words / **truncated** (ends on a dangling connective like `til`/`að`/`og`/`to`/`for` with no terminal punctuation — the exact bug signature); (2) `composeAlert` prepends `⚠️ Atlas alert — <project>` so the user always knows why they're being messaged; (3) `isDuplicateAlert`/`rememberAlert` — 6h session-scoped dedup (exact fingerprint + Jaccard ≥0.85). Wired into the `send_telegram_message` handler in `toolExecutor.ts` (blocks + returns corrective feedback to the model); `planningLayer` prompt tightened to demand a complete `{message, project, reason}`. Only the model-authored tool path needed this — the digest / rule-engine / confirmation pushes are deterministic templates. 11 unit tests including the literal bug string. `tsc` 0 errors; built.
 
 ---
 

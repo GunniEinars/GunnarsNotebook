@@ -216,10 +216,17 @@ reported readiness wins, else derives RAG from the discipline's outgoing handoff
 (reportingLayer) coordination priority line (blocked/overdue handoff per project). 5 heatmap tests + tsc 0 errors.
 Built. **NOT yet committed.** (Handoff-timeline treated as satisfied by the criticality-sorted interface table + next-gate KPI.)
 
-**Phase D — Deep sync & polish:**
-meeting-minutes→interface chain, RFI/email→interface chain, deliverable/phase linking, template library UI,
-docs (APP_STATUS, BUILD_STATUS, CLAUDE.md/AGENTS/GEMINI mirror, memory topic file). Done when: a standup action item
-can become an interface update with one click and Atlas keeps it in sync.
+**Phase D — Deep sync & polish: ✅ DONE (v3.17.3, 2026-07-07)**
+`suggestInterfacesFromMeetings` (`lib/coordination/meetingSync.ts`) scans standup action items (v21
+`meeting_minutes.data.items[]`) for text mentioning two known disciplines → proposes a cross-discipline interface,
+surfaced as the "Tillögur úr fundargerðum" panel in `CoordinationRegister` (one-click create → next gate) + a
+planning-prompt hint so Atlas does the same. Full docs sweep: CLAUDE.md / AGENTS.md / GEMINI.md (schema v22→v24,
+coordination register + migrations v23/v24 + key files + chains + Atlas tools/approval/alert-gate), APP_STATUS.md,
+BUILD_STATUS.md. 5 meeting-sync tests; tsc 0 errors; built.
+**Deferred (intentional):** RFI/email→interface chain and deliverable/phase linking — speculative direction-detection
+that risks noise; the meeting-sync path already covers "standup is the data source." Handoff-timeline = interface table + next-gate KPI.
+
+**FEATURE COMPLETE (v3.17.3).** All four phases shipped, built, committed to `release/v3.16.0`. 40 coordination unit tests.
 
 ---
 

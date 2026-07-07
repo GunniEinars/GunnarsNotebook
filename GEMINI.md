@@ -52,7 +52,7 @@
 |-------|-----------|
 | Frontend | React 18 (TypeScript), Tailwind CSS, Framer Motion, Zustand |
 | Desktop shell | Tauri v2 (Rust) — **NEVER Electron** |
-| Database | SQLite via Tauri plugins — schema v22 |
+| Database | SQLite via Tauri plugins — schema v24 |
 | Build | Vite (frontend), Tauri CLI |
 | Charts | Recharts |
 | UI primitives | Shadcn UI + Radix |
@@ -97,7 +97,7 @@
 
 ---
 
-## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.16.4
+## 5. PROJECT CONTEXT — GUNNARS NOTEBOOK v3.17.3
 
 Engineering project management app for **Verkís hf.** (Icelandic engineering consultancy). Optimized for Icelandic-language content and ÍST 35:2018 construction contract workflows.
 
@@ -111,28 +111,29 @@ Engineering project management app for **Verkís hf.** (Icelandic engineering co
 | Risk Register | SQLite `project_risks` | `/risks` | `risk:list/create/update/delete` |
 | Submittal Register | SQLite `project_submittals` | `/submittals` | `submittal:list/create/update/delete`; full CRUD UI + project tab |
 | Procurement (Útboð) | SQLite `procurement_packages` + `procurement_bidders` (v22) | `/procurement` | `procurementPackage:*` + `procurementBidder:*`; two-level tender register (package→bidders), LIVE traffic-light risk computed in `lib/procurement/`, Atlas-driven bid-validity alerts; project tab |
+| Design Coordination (Samræming) | SQLite `coordination_milestones` + `coordination_interfaces` (v23) + `coordination_readiness` (v24) | `/coordination` | `coordinationMilestone:*` + `coordinationInterface:*` + `coordinationReadiness:{upsert,list}`; cross-discipline handoffs (Burður↔Lagnir↔Rafmagn…) hung off Verkís phase gates; LIVE RAG computed in `lib/coordination/`; discipline×gate readiness heatmap; Atlas-driven blocked/overdue-handoff escalation; standup-driven (NO ACC API); project "Samræming" tab |
 | Email Intelligence | SQLite `email_intel` table (v19) | `/emails` | `emailIntel:create/list/get/update/delete`; migrated from notes on boot |
 | Meeting Minutes (Fundargerð) | SQLite `meeting_minutes` table (v21) | calendar / project intel | `meetingMinutes:create/list/get/update/delete`; full FS-013-05 data in `data` JSON, migrated from notes on boot |
 | Photo Documentation | localStorage meta + `photos/<projectId>/` disk | project "Photos" tab | mode-aware AI analysis; chains to Risk/Task/Cost |
 | Tímayfirlit (Hours) | `project_disciplines` + monthly tables | finance tab | schema v14 |
 | Contact Registry | SQLite `project_contacts` (v17) | `/contacts` | `contact:create/list/get/update/delete/extractFromRegisters`; auto-extracted from RFI/CO/Submittal sent_to fields |
 
-**Inter-register chains** (`registerChainService.ts`): RFI→CO (with full prefill: costImpact number, specRef, dates, full question+response), RFI overdue→Risk, Risk→Task, CO→Budget note, Email→RFI, Photo safety→Risk / quality→Task / receipt→Cost. Rendered via `ChainSuggestionBanner` in detail views (dedup checks for CO, risk, task, note). Atlas planning prompt includes chain hints.
+**Inter-register chains** (`registerChainService.ts`): RFI→CO (with full prefill: costImpact number, specRef, dates, full question+response), RFI overdue→Risk, Risk→Task, CO→Budget note, Email→RFI, Photo safety→Risk / quality→Task / receipt→Cost, Coordination blocked-handoff→Risk / overdue-handoff→Task (`getCoordinationChainSuggestions`, inline row action). Meeting action items mentioning two disciplines → suggested `create_interface` (`suggestInterfacesFromMeetings`, "Tillögur úr fundargerðum" panel). Rendered via `ChainSuggestionBanner` in detail views (dedup checks for CO, risk, task, note). Atlas planning prompt includes chain hints.
 
 ### Atlas Autonomous Agent
 - **Loop:** observe → plan → execute (dynamic interval 3h–35min based on urgency)
-- **Tools:** all PM register tools + `send_telegram_message` + `web_search` + `list_contacts`
-- **Approval gate:** `create_rfi`, `create_transmittal`, `create_change_order`, `create_risk`, `create_submittal` require approval. Approval alerts sent to Telegram with ✅/❌ inline keyboard.
+- **Tools:** all PM register tools + coordination tools (`list_coordination`, `update_interface`, `create_interface`, `create_coordination_milestone`) + `send_telegram_message` + `web_search` + `list_contacts`
+- **Approval gate:** `create_rfi`, `create_transmittal`, `create_change_order`, `create_risk`, `create_submittal`, `create_procurement_package`, `create_coordination_milestone` require approval. Approval alerts sent to Telegram with ✅/❌ inline keyboard. **Outbound Telegram alerts pass a quality gate (`alertQuality.ts`): validates against truncated/short/garbled text + 6h dedup + `⚠️ Atlas alert — <project>` header — never a raw model fragment.**
 - **Memory:** extracts decisions to the `atlas_memory` table (v20) via `atlasMemory:create/list/get/update/delete`, injects top-5 into planning prompt. UI at `/memory` (MemoryVault). Service layer = `atlasMemory.ts` (multi-layer spam guards).
 - **Fallback:** cloud failure → local; TTF timeout → consent dialog or auto-fallback
 - **Self-trigger suppression:** 90s cooldown after each action prevents Atlas from re-observing its own data changes
 - **Multi-action:** urgency > 9 → 2 actions/cycle; steps 2+ bypass inter-step rate limit (fixed bug where second action always blocked)
-- **Intelligence injections:** 7-day health trend, portfolio overload detection, meeting action items from last 14 days
+- **Intelligence injections:** 7-day health trend, portfolio overload detection, meeting action items from last 14 days, coordination summary (blocked/overdue handoffs, gate-at-risk, next gate — urgency: blocked & overdue handoff ×4, gate-at-risk ×3)
 
-### Database Schema (v22)
-**PRAGMA user_version = 22**
+### Database Schema (v24)
+**PRAGMA user_version = 24**
 
-Key tables: `projects` (+ `project_nr`), `tasks`, `notes`, `events`, `rfis`, `change_orders`, `project_risks`, `project_submittals`, `project_disciplines`, `discipline_monthly_plan`, `discipline_monthly_actuals`, `agent_action_log` (trimmed to 1000 rows), `agent_approvals`, `agent_questions`, `agent_feedback`, `workflow_rules`, `document_embeddings`, `project_health_history` (v16), `project_contacts` (v17), `transmittals` (v18), `email_intel` (v19), `atlas_memory` (v20), `meeting_minutes` (v21), `procurement_packages` + `procurement_bidders` (v22)
+Key tables: `projects` (+ `project_nr`), `tasks`, `notes`, `events`, `rfis`, `change_orders`, `project_risks`, `project_submittals`, `project_disciplines`, `discipline_monthly_plan`, `discipline_monthly_actuals`, `agent_action_log` (trimmed to 1000 rows), `agent_approvals`, `agent_questions`, `agent_feedback`, `workflow_rules`, `document_embeddings`, `project_health_history` (v16), `project_contacts` (v17), `transmittals` (v18), `email_intel` (v19), `atlas_memory` (v20), `meeting_minutes` (v21), `procurement_packages` + `procurement_bidders` (v22), `coordination_milestones` + `coordination_interfaces` (v23), `coordination_readiness` (v24)
 
 Recent migrations:
 - v15 = `projects.project_nr`
@@ -143,6 +144,8 @@ Recent migrations:
 - v20 = `atlas_memory` proper table + idempotent SQL backfill from notes (`metadata.type='atlas_memory'`) on boot (Phase 3). Flattened columns (source/category/confidence/last_accessed/access_count/tags JSON) mapped back into a nested `metadata` object by the command layer; frontend `atlasMemory.ts` derives its types from the ts-rs `AtlasMemory`/`AtlasMemoryMeta` wire types. Migration SQL extracted to `ATLAS_MEMORY_V20_MIGRATION` const + unit-tested.
 - v21 = `meeting_minutes` proper table + idempotent SQL backfill from notes (`metadata.subtype='meeting_minutes'` — discriminator is `subtype`, NOT `type`) on boot (Phase 3, last notes→table migration). The full Verkís FS-013-05 `MeetingMinutesData` object (nested attendees[]/items[]) is preserved verbatim in the `data` JSON column; scalar fields (meeting_title/meeting_no/meeting_date/language) are flattened out for queryability. `meetingMinutes:*` IPC + `ipc.meetingMinutes` facade; `meetingMinutesTypes.ts` `recordToMeeting()` coerces a record's `data` back into `MeetingMinutesData`. Consumers migrated: Calendar, CalendarIntelPanel, MeetingIntelligence, MeetingMinutesDialog, observationLayer (also fixed a latent bug there — it read `meta.type`/`meta.actionItems` which never matched; now reads the table + `data.items`). Migration SQL extracted to `MEETING_MINUTES_V21_MIGRATION` const + unit-tested. **NOTE: `cargo test` regenerates raw `lib/bindings/` (with `bigint`) — always run `npm run gen:bindings` after, never `cargo test` alone, to re-apply the `bigint`→`number`/JsonValue post-processing.**
 - v22 = **Procurement (tendering / Útboð) register** — two brand-new proper tables (NOT notes-based, no backfill): `procurement_packages` (the tender work package, FK→projects, ON DELETE CASCADE) + `procurement_bidders` (companies invited, FK→packages). Scalar columns hold everything queryable / traffic-light-relevant (bid dates, `original_bid_validity`, status, value); the `data` JSON column holds nested detail (per-bidder milestones, queries[], clarifications[], package addenda[]) — same split as meeting_minutes. Reshaped from the standalone **ProcureTrack** .NET/SQL-Server multi-user app into a single-user GN register; the .NET API + workspace-JSON sync layer were discarded, only the domain model + tested traffic-light logic were kept. Traffic-light risk is **computed in TS at read time** (`lib/procurement/trafficLight.ts`), never stored. IPC: `procurementPackage:*` + `procurementBidder:*` (bidder list filters by `packageId` OR `projectId`); `ipc.procurement.{package,bidder}` facade. **Atlas-driven**: observationLayer adds `procurementSummary` (expired bid ×5 / expiring ≤14d ×3 / overdue query ×2 urgency), planningLayer injects a PROCUREMENT section, tools `create_procurement_package` (approval-gated) / `add_bidder` / `update_bidder` / `list_procurement`. Dashboard `RegisterSummaryRow` pill. `DataChangedDetail` type `'procurement'`. Migration SQL = `PROCUREMENT_V22_MIGRATION` const + unit-tested. The original 3-version ProcureTrack source lives at `C:\Users\goe\Build\ProcureTrack\`.
+- v23 = **Design Coordination (Samræming) register** — two brand-new proper tables (NOT notes-based): `coordination_milestones` (Verkís phase gate: Frumhönnun→Forhönnun→Verkhönnun→Útboðsgögn, FK→projects CASCADE) + `coordination_interfaces` (a cross-discipline handoff, e.g. "Burður → Lagnir: göt í plötum before Verkhönnun"). Discipline links are SOFT ids into `project_disciplines` PLUS a denormalized `provider_label`/`consumer_label` (handoff stays readable if a discipline changes); `milestone_id` FK ON DELETE SET NULL (deleting a gate detaches, not deletes, its handoffs). RAG **computed in TS at read time** (`lib/coordination/trafficLight.ts`): interface blocked→red, overdue→red, ≤7d→yellow; gate rollup; `canCloseGate` soft-default + per-project `data.strictGate` hard-block. Seed = `interfaceTemplates.ts` (4 Verkís gates + standard húsbygging matrix), one-click "Staðlað net". IPC `coordinationMilestone:*` + `coordinationInterface:*` (interface list filters by `projectId` AND/OR `milestoneId`); `ipc.coordination` facade. **Atlas-driven** (Phase B): observationLayer `coordinationSummary` (blocked/overdue ×4, gate-at-risk ×3, due-soon ×1 urgency), planningLayer COORDINATION section, tools `list_coordination` / `update_interface` / `create_interface` / `create_coordination_milestone` (approval-gated), chains (blocked→Risk, overdue→Task), `'coordination'` reactive type, `RegisterSummaryRow` pill, morning-brief line. **Standup-driven — NO ACC API by design.** Migration SQL = `COORDINATION_V23_MIGRATION` const + unit-tested. Plan: `plans/design-coordination-implementation-plan.md`.
+- v24 = **Coordination readiness** (Phase C) — `coordination_readiness` (per-discipline per-gate self-report: `percent`/`status`/`blockers`/`recorded_date`, FK gate ON DELETE CASCADE). `UNIQUE(project_id, discipline_label, milestone_id, recorded_date)` makes `coordination_readiness_upsert` (ON CONFLICT DO UPDATE) idempotent within a day while keeping one row per day for the trend (health-history pattern). Powers the **discipline×gate readiness heatmap** (`lib/coordination/heatmap.ts` `readinessCell` — the PM's latest self-report wins, else a RAG is DERIVED from the discipline's outgoing handoffs so the grid is never blank; `CoordinationHeatmap.tsx`, click a cell to record %). IPC `coordinationReadiness:{upsert,list}`; `ipc.coordination.readiness`. Deep-sync (Phase D): `suggestInterfacesFromMeetings` turns standup action items mentioning two disciplines into suggested interfaces. Migration SQL = `COORDINATION_READINESS_V24_MIGRATION` const + unit-tested.
 
 Migration rules:
 - All migrations use `CREATE TABLE IF NOT EXISTS`
@@ -307,11 +310,15 @@ Every button or user-triggered action must satisfy all three:
 | `src/renderer/lib/autonomousAgent/planningLayer.ts` | Cloud+local prompts, tool list, health trend injection |
 | `src/renderer/lib/autonomousAgent/executionLayer.ts` | Rate limiting, approval gate, `isWithinCycle` multi-action fix |
 | `src/renderer/lib/autonomousAgent/AutonomousAgent.ts` | Loop, self-trigger suppression, reactive subscriptions |
-| `src/renderer/lib/autonomousAgent/reportingLayer.ts` | Action log (1000-row limit), daily digest / morning brief |
+| `src/renderer/lib/autonomousAgent/reportingLayer.ts` | Action log (1000-row limit), daily digest / morning brief (incl. coordination line) |
+| `src/renderer/lib/autonomousAgent/alertQuality.ts` | **Outbound Telegram alert gate** — `validateAlertMessage` (rejects truncated/short/garbled) + `composeAlert` (header) + 6h `isDuplicateAlert` dedup. Wired into `send_telegram_message` in `toolExecutor.ts`. |
 | `src/renderer/lib/atlasMemory.ts` | Memory extraction, loading, prompt formatting |
-| `src/renderer/lib/registerChainService.ts` | Chain rules: RFI→CO (rich prefill), Risk→Task, Email→RFI, Photo→* |
+| `src/renderer/lib/registerChainService.ts` | Chain rules: RFI→CO (rich prefill), Risk→Task, Email→RFI, Photo→*, Coordination blocked→Risk / overdue→Task (`getCoordinationChainSuggestions`) |
+| `src/renderer/lib/coordination/` | Design-coordination domain: `trafficLight.ts` (RAG + `canCloseGate`), `heatmap.ts` (`readinessCell` derivation), `interfaceTemplates.ts` (Verkís gates + húsbygging matrix), `meetingSync.ts` (standup→interface), `types.ts` (derive from bindings). Barrel = `index.ts`. |
+| `src/renderer/pages/CoordinationRegister.tsx` | Samræming register (schema v23/v24): gates + interface table + heatmap + "Staðlað net" seeder + meeting-suggestions panel. Default export; `fixedProjectId` prop embeds it in the project tab. |
+| `src/renderer/components/coordination/CoordinationHeatmap.tsx` | Discipline×gate readiness grid; click a cell to upsert today's `coordination_readiness` snapshot. |
 | `src/renderer/store/useAiSettingsStore.ts` | Zustand v18 — AI provider, models, keys, migrations |
-| `src/renderer/pages/ProjectDetail.tsx` | 18 project tabs, all register embeds |
+| `src/renderer/pages/ProjectDetail.tsx` | 19 project tabs, all register embeds (incl. Samræming) |
 | `src/renderer/pages/ContactsRegister.tsx` | Contact registry CRUD + project linking |
 | `src/renderer/pages/TransmittalRegister.tsx` | Transmittal register (schema v18 proper table) |
 | `src/renderer/components/project/FinanceTracker.tsx` | Tímayfirlit — Verkhlutar/Samningsáætlun/Framvinda |
@@ -320,7 +327,7 @@ Every button or user-triggered action must satisfy all three:
 | `src/renderer/components/layout/navItems.ts` | **Single source of truth for nav** (`NAV_ITEMS`, group primary/secondary/pinned). Imported by BOTH `Header.tsx` (desktop rail + "More" menu) and `Layout.tsx` (mobile drawer) — add/remove nav items HERE only; every href needs an App.tsx route. |
 | `src/renderer/components/dashboard/AutonomousAgentPanel.tsx` | Atlas approval panel, edit-before-approve, Telegram polling |
 | `src-tauri/src/commands/` | All IPC command handlers — **split (v3.12.6) into 8 domain modules**: `entities` (project/task/note/event), `registers` (rfi/risk/co/submittal/transmittal/contact), `finance`, `knowledge` (KB/embedding/RAG/scaffold), `ai`, `system` (file/fs/backup/export), `settings`, `telegram`. `mod.rs` holds shared types + flat `pub use` re-exports. Add new commands to the matching domain module. |
-| `src-tauri/src/database.rs` | Schema migrations v1–v22 |
+| `src-tauri/src/database.rs` | Schema migrations v1–v24 |
 | `src-tauri/src/main.rs` | `generate_handler![]` — must register every new command |
 | `src-tauri/src/telegram_bot.rs` | Bot polling, two-way approval callbacks, TELEGRAM_APPROVAL_RESULTS queue. **Read path (v3.15):** `/status <project>` + `/projects` + natural-language status detection (`is_status_request`/`extract_known_project_name`) → `build_project_status_text` (DB read → text, no AI) so out-of-office queries return content, not a hidden note. The notebook-assistant path (`api_server.rs /v1/notebook/chat`) is capture-only (create tools); its confirmations now echo created item titles. |
 | `src/renderer/components/ai/AiStatusDots.tsx` | Header AI status dots. Cloud dot uses `runCloudModelTest()` (real minimal generation vs configured model, 5-min cached) — NOT the key-only `ping()` — so it matches the Settings Connection Status panel (a dead model id now shows RED in both). |

@@ -541,7 +541,9 @@ function buildUserPrompt(
     sections.push(
       `\nINCOMPLETE MEETING ACTION ITEMS${meetingLabel} (${items.length} not yet done):\n${lines}\n` +
       `  → For each item: use update_task[id:xxx] if a matching task exists, or create_task if none exists yet. ` +
-      `Do NOT create a separate note — the meeting minutes already record these.`
+      `Do NOT create a separate note — the meeting minutes already record these.\n` +
+      `  → If an item describes a dependency between TWO design disciplines (e.g. Burður → Lagnir, Rafmagn ↔ Loftræsting), ` +
+      `use create_interface to record the cross-discipline handoff so it is tracked to a gate.`
     );
   }
 
