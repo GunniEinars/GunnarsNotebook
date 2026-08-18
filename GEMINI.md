@@ -35,10 +35,13 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
 - **Use the Grep/Glob tools** — they respect `.gitignore`. Bash `grep -r` / `find` / `du` do **not**.
 - If you must use Bash, **scope the path** (`grep -rn x src/renderer/lib`), never the repo root.
 - **Files over 1,500 lines: never read whole.** Grep for the symbol, then read that range.
-  Worst offenders: `agentController.ts` (4402), `toolExecutor.ts` (3943), `knowledge.rs` (3379),
-  `telegram_bot.rs` (2420), `registers.rs` (2369), `Settings.tsx` (2320), `database.rs` (2297),
-  `finance.rs` (2184), `api_server.rs` (2100), `CatchUp.tsx` (2035), `entities.rs` (1958),
-  `settings.rs` (1843), `ollamaService.ts` (1769), `ai.rs` (1647), `ingest_worker.rs` (1639).
+  The 17 offenders — regenerate this list with
+  `find src src-tauri/src -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.rs' \) | xargs wc -l | awk '$1>1500'`:
+  `agentController.ts` (4402), `toolExecutor.ts` (3943), `knowledge.rs` (3379), `telegram_bot.rs` (2420),
+  `registers.rs` (2369), `Settings.tsx` (2320), `database.rs` (2297), `finance.rs` (2184),
+  `api_server.rs` (2100), `CatchUp.tsx` (2035), `entities.rs` (1958), `EnhancedChatPanel.tsx` (1948),
+  `settings.rs` (1843), `ollamaService.ts` (1769), `ai.rs` (1647), `ingest_worker.rs` (1639),
+  `Notebook.tsx` (1533).
 - `docs/BUILD_STATUS.md` is **134 KB** and `docs/APP_STATUS.md` is **41 KB** — grep them, never `cat`.
   Both lag the code; trust the source and this file over them.
 - Start narrow, widen only if needed. But when correctness requires the whole file, read the whole
