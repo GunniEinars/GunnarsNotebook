@@ -27,6 +27,9 @@
  *                Recommended: temp=0.7, top_p=0.8, top_k=20, repeat_penalty=1.0.
  *                Thinking is ON in the Qwen3.5 chat template — llama-server is launched with
  *                `--reasoning off` to suppress it. See src-tauri/src/constants.rs.
+ *   DEPTH: prefill degrades gently with context — pp512 35.4, pp2048 32.4, pp4096 28.3.
+ *                Deep context is NOT the bottleneck; the one-time cold prefill of a large
+ *                fixed prefix is. tg128 stays 9.95 regardless.
  *   REAL TURNS (llama-server, 824-token agent prompt + 6 tools, measured end-to-end):
  *                cold prefix ~40s; warm prefix (system+tools cached) ~11.5s per tool call.
  *                Prefix caching is doing most of the work — keep system prompts STABLE.

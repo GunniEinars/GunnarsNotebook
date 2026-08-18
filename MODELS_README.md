@@ -25,6 +25,7 @@ document — see the AI configuration table in `CLAUDE.md`.
 |---|---|
 | Model | `Qwen3.5-4B` (dense, 32 layers, hybrid Gated-DeltaNet + full attention) |
 | Quantization | **Q4_K_M** — measured 34.5 tok/s prefill / 10.0 gen, vs Q5_K_M 19.5 / 6.8 |
+| Prefill vs depth | pp512 35.4, pp2048 32.4, pp4096 28.3 — deep context is not the bottleneck |
 | GGUF source | [`unsloth/Qwen3.5-4B-GGUF`](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) |
 | App model id | `qwen3.5:4b` (`MODELS.foreground`) |
 | Served by | `llama-server` on `127.0.0.1:8080` |
