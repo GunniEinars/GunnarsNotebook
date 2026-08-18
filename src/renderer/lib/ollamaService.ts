@@ -929,36 +929,37 @@ export class OllamaService {
     const startTime = Date.now();
     console.log(`[OllamaService] Warming up foreground model: ${model}...`);
 
-    // Sync Ollama's currently loaded model into our tracker
-    await this.requestQueue.checkLoadedModel();
-    const alreadyLoaded = this.requestQueue.currentModel;
-    console.log(`[OllamaService] Current loaded model: ${alreadyLoaded || 'none'}`);
-
-    // Check if the EXACT foreground model is already loaded.
-    // Do NOT use prefix/includes — qwen3.5:9b also starts with 'qwen3' and would
-    // cause a false-positive, leaving the 9b in RAM and skipping the 4b warmup.
-    if (alreadyLoaded === model) {
-      // Model is already resident — no warmup needed.
-      // We do NOT ping here: pinging while Ollama is busy (background agent, active stream)
-      // causes the ping to fail with a connection error, falsely triggering a reload warmup
-      // that races against in-flight requests. warmupModelDirect itself validates the model
-      // (it awaits a real /api/chat response), so an extra ping is redundant anyway.
-      console.log(
-        `[OllamaService] ${model} already loaded (${Date.now() - startTime}ms) — skipping warmup`
+    // The foreground model is served by llama-server, NOT Ollama (see AI_BACKEND in
+    // constants.rs). Ollama has never held this GGUF, so the previous path — /api/ps
+    // to compare loaded models, then POST /api/chat — asked Ollama for a model it does
+    // not have, 404'd on every startup, and logged "CRITICAL: AI features will NOT
+    // work" while the app was in fact perfectly healthy.
+    //
+    // Route the warmup through the same backend-aware path real text requests use.
+    // ai_text_chat_blocking resolves the backend via BackendRouter, so this stays
+    // correct if AI_BACKEND is ever switched back to Ollama.
+    try {
+      await this.backendAwareTextChat(
+        [{ role: 'user', content: MODELS.WARMUP.prompt }],
+        model,
+        MODELS.WARMUP.maxTokens,
+        0
       );
+      console.log(
+        `[OllamaService] Foreground model warm via backend router (${Date.now() - startTime}ms)`
+      );
+      // Mirror the existing warmupModelDirect pattern for the queue's model tracker.
+      (this.requestQueue as any)._currentModel = model;
       return true;
+    } catch (err) {
+      // Non-fatal: llama-server loads the GGUF at process start and keeps it resident,
+      // so a failed warmup costs first-request latency, not function.
+      console.warn(
+        `[OllamaService] Foreground model warmup failed after ${Date.now() - startTime}ms:`,
+        err
+      );
+      return false;
     }
-
-    // Warmup the foreground model (qwen3.5:9b loads in ~20s).
-    // warmupModelDirect awaits a real /api/chat response — if it returns, the model works.
-    console.log(`[OllamaService] Loading foreground model (${model} — ~10-15s on first run)...`);
-    const warmupResult = await this.warmupModelDirect(model);
-
-    const totalTime = Date.now() - startTime;
-    console.log(
-      `[OllamaService] Foreground model warmup completed: ${warmupResult ? 'SUCCESS' : 'FAILED'} (${totalTime}ms)`
-    );
-    return warmupResult;
   }
 
   /**
