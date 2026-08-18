@@ -40,7 +40,7 @@ export const modelMemoryManager = {
     getRecommendations(): string[] {
         return [
             'Consider unloading unused models to free memory',
-            'qwen3:4b is lightweight and suitable for most tasks',
+            'qwen3.5:4b is lightweight and suitable for most tasks',
         ];
     },
 

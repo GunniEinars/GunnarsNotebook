@@ -1,7 +1,7 @@
 /**
  * Agent Initialization - Registers and starts all AI agents
  *
- * Model Stack (Unified qwen3:4b-instruct-2507-q4_K_M):
+ * Model Stack (Unified qwen3.5:4b):
  * - Single 4B model for CPU-optimized inference (single-brain architecture)
  * - Fixed num_ctx=8192 (never changes to prevent KV reallocation)
  * - keep_alive=-1 (model stays resident indefinitely)

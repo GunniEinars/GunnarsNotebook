@@ -76,6 +76,18 @@ export interface AiSettings {
   /** Minutes of user inactivity required before background agents may submit jobs. */
   idleThresholdMinutes: number;
 
+  // ── Local Reasoning ─────────────────────────────────────────────────────────
+  /**
+   * Let the local model produce a `<think>` block before answering (llama.cpp only).
+   *
+   * llama-server is launched with `--reasoning off`; this sends
+   * `chat_template_kwargs: {enable_thinking: true}` per request, so toggling it takes
+   * effect immediately with no server restart. Costs 500-2000 extra tokens generated at
+   * ~10 tok/s before the first visible word, so it is OFF by default and applies to
+   * interactive chat only — tools, agents and the Atlas loop always stay non-thinking.
+   */
+  localThinking: boolean;
+
   // ── Context Configuration ────────────────────────────────────────────────────
   /** Local mode context budget in characters (for qwen3.5:9b model). Default: 8000 */
   localContextChars: number;
@@ -135,7 +147,7 @@ export const AI_SETTINGS_DEFAULTS: AiSettings = {
   customEndpointUrl: '',
   customEndpointApiKey: '',
   customEndpointModel: 'gpt-4o',
-  foregroundModel: MODELS.foreground, // qwen3.5:9b
+  foregroundModel: MODELS.foreground, // qwen3.5:4b
   numCtx: MODELS.DEFAULT_NUM_CTX, // 16384 - FIXED
   chatNumPredict: MODELS.LIMITS.chat.num_predict, // 2000
   toolNumPredict: MODELS.LIMITS.tool.num_predict, // 350
@@ -144,6 +156,7 @@ export const AI_SETTINGS_DEFAULTS: AiSettings = {
   keepRecentMessages: 4,
   backgroundAgentsEnabled: true,
   idleThresholdMinutes: 2,
+  localThinking: false, // local `<think>` block off by default — see AiSettings.localThinking
   localContextChars: 8000, // local qwen3:4b conversation budget (chars); slider range 2000–8000
   aiTrustLevel: 'supervised' as const, // Default: AI can create/update, deletes need confirmation
   morningBriefEnabled: true, // Phase 8C: Show morning brief on Dashboard by default
@@ -213,7 +226,7 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
     }),
     {
       name: 'gunnars-ai-settings',
-      version: 21, // v21: Add autonomousCloudUrgencyThreshold (urgency-gated hybrid loop engine)
+      version: 22, // v22: Main brain qwen3:4b → qwen3.5:4b (generation upgrade)
       migrate: (persistedState: any, version: number) => {
         const state = { ...AI_SETTINGS_DEFAULTS, ...persistedState };
 
@@ -361,6 +374,20 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
           if (typeof state.autonomousCloudUrgencyThreshold !== 'number') {
             state.autonomousCloudUrgencyThreshold = 10;
             console.log('[AiSettings] Migrated to v21: autonomousCloudUrgencyThreshold defaults to 10 (hybrid loop)');
+          }
+        }
+
+        // v22: Main brain qwen3:4b-instruct-2507-q4_K_M → qwen3.5:4b. Same size class,
+        // so the CPU-speed reason that forced the v13 rollback off qwen3.5:9b does not
+        // apply — this is a generation upgrade, not a parameter-count upgrade.
+        // The foreground model is fixed — any stored value that differs is overwritten.
+        if (version < 22) {
+          if (state.foregroundModel !== MODELS.foreground) {
+            const prev = state.foregroundModel;
+            state.foregroundModel = MODELS.foreground;
+            console.log(
+              `[AiSettings] Migrated to v22: foreground model ${prev} → ${MODELS.foreground}`
+            );
           }
         }
 

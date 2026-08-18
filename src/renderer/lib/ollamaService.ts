@@ -104,6 +104,13 @@ const STANDARD_NUM_CTX = MODELS.DEFAULT_NUM_CTX; // 16384
 function CHAT_NUM_PREDICT(): number {
   return useAiSettingsStore.getState()?.chatNumPredict ?? MODELS.LIMITS.chat.num_predict;
 }
+// Whether the local model may emit a `<think>` block before answering.
+// Read per request so the Settings toggle applies without a restart. Interactive chat
+// only — tool/agent/background paths never opt in (a think block at ~10 tok/s would
+// stall the Atlas loop). See AiSettings.localThinking.
+function LOCAL_THINKING(): boolean {
+  return useAiSettingsStore.getState()?.localThinking ?? false;
+}
 function TOOL_NUM_PREDICT(): number {
   return useAiSettingsStore.getState()?.toolNumPredict ?? MODELS.LIMITS.tool.num_predict;
 }
@@ -1352,6 +1359,20 @@ export class OllamaService {
         }
       );
 
+      // Reasoning ("thinking") deltas. llama-server returns the think block in
+      // `reasoning_content`, so it arrives on its own event and never enters the answer
+      // text. We only touch lastTokenTime: a think block can run 30-60s before the first
+      // answer token, and without this the watchdog below would read that as a stalled
+      // stream and trip the cloud fallback mid-thought.
+      const unlistenReasoning = await tauriAdapter.listen(
+        'ai-stream-reasoning',
+        (event: any) => {
+          if (event.payload.streamId === streamId) {
+            lastTokenTime = Date.now();
+          }
+        }
+      );
+
       const unlistenError = await tauriAdapter.listen(
         'ai-stream-error',
         (event: any) => {
@@ -1367,15 +1388,19 @@ export class OllamaService {
         }
       );
 
-      // Apply suppression and start stream
-      const messagesToSend = this.suppressThinking(messages, model);
+      // Thinking is opt-in per request (Settings → localThinking). When it is ON we must
+      // NOT also inject `/no_think` — the two instructions contradict each other and the
+      // model would keep answering flat. Rust mirrors this gate before it sends
+      // chat_template_kwargs.enable_thinking to llama-server.
+      const thinking = LOCAL_THINKING();
+      const messagesToSend = thinking ? messages : this.suppressThinking(messages, model);
 
       tauriAdapter
         .invoke('ai_stream_chat', {
           model,
           messages: messagesToSend,
           streamId,
-          think: this.needsThinkFalse(model) ? false : undefined,
+          think: this.needsThinkFalse(model) ? thinking : undefined,
           numPredict: numPredict ?? CHAT_NUM_PREDICT(),
           keepAlive: getModelKeepAlive(model),
           temperature: MODELS.LIMITS.chat.temperature, // 0.7
@@ -1494,6 +1519,7 @@ export class OllamaService {
         unlistenToken();
         unlistenDone();
         unlistenError();
+        unlistenReasoning();
 
         // Log final metrics
         const totalDuration = Date.now() - startTime;

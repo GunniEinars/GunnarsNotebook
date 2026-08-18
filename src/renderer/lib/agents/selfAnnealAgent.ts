@@ -27,7 +27,7 @@ const SELF_ANNEAL_CONFIG: AgentConfig = {
 };
 
 const REQUIRED_MODELS = [
-  'qwen3:4b-instruct-2507-q4_K_M', // Unified model — benchmarked 8.93/10 on 32GB CPU
+  'qwen3.5:4b', // Unified model — 37.1 tok/s prefill / 10.4 tok/s gen on 32GB CPU
   'nomic-embed-text', // Embeddings for RAG
 ];
 

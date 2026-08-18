@@ -64,7 +64,7 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
 | Role | Model | Backend |
 |---|---|---|
 | Primary text (cloud) | `google/gemini-3.1-flash-lite` (OpenRouter) / `gemini-3.1-flash-lite` (Gemini direct) | OpenRouter / Google |
-| Primary text (local) | `qwen3:4b-instruct-2507-q4_K_M` | **llama.cpp / llama-server :8080** |
+| Primary text (local) | `qwen3.5:4b` (Qwen3.5-4B Q4_K_M GGUF) | **llama.cpp / llama-server :8080** |
 | Vision | `qwen3-vl:4b-instruct` | Ollama :11434 (keep_alive 600s) |
 | OCR | `maternion/LightOnOCR-2:1b` | Ollama :11434 (keep_alive 120s) |
 | Embeddings | `nomic-embed-text:latest` | Ollama :11434 (keep_alive 60s) |
@@ -75,6 +75,24 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
   (`constants.rs`). `top_p`/`top_k`/`stop` are ignored on llama.cpp — only temp + max_tokens + tools.
 - **Routing:** `aiProvider === 'openrouter'` → cloud; `'ollama'` → local; `'hybrid'` → task-dependent.
 - `think: false` must be injected for any model starting with `qwen3` or `gemma4`.
+- **Local reasoning mode:** Qwen3.5 enables thinking in its own chat template. llama-server launches
+  with `--reasoning off` (`constants::reasoning_mode()`; override `GNN_REASONING=on`) — a think block
+  is unaffordable at CPU generation speeds. Settings → AI → Performance exposes a per-request toggle
+  (`AiSettings.localThinking`, default off) that sends `chat_template_kwargs: {enable_thinking: true}`
+  — no restart, **interactive chat only**; tools/agents/Atlas stay non-thinking.
+- **A think block must be capped or it will not terminate.** `--reasoning-budget 512`
+  (`constants::reasoning_budget()`, override `GNN_REASONING_BUDGET`) is the only thing that bounds
+  it — the per-request `reasoning_budget` JSON field is silently ignored. Uncapped, one RFI date
+  question ran 2,600+ reasoning tokens / 5 min without answering. Capped it takes ~67s and gets the
+  answer *right* where the fast path got it wrong. Reasoning streams on `delta.reasoning_content`
+  (never `delta.content`) → re-emitted as the `ai-stream-reasoning` event to keep the stall watchdog
+  alive.
+- **`--threads` is tuned, not `get_physical()`.** On this 2P+8E+2LP-E CPU, all 12 cores measured 13%
+  slower prefill / 17% slower generation than 8. `optimal_thread_count()` uses ⅔ of physical cores;
+  re-run `llama-bench -t 4,6,8,10,12` before changing it. Override: `GNN_LLAMA_THREADS`.
+- **Never pass `--chat-template` to llama-server.** `--jinja` (on by default) uses the GGUF's own
+  template, which is what drives Qwen3.5 tool-call formatting; forcing `chatml` silently breaks tool
+  calling. Launch args have one source of truth: `build_server_command()` in `llama_server_manager.rs`.
 - **Cloud providers:** `cloudProvider` union = `'openrouter' | 'gemini' | 'openai-compatible'`.
   Ollama Cloud was removed; store migration v20 maps saved `'ollama'` → `'openrouter'`. Note
   `aiProvider === 'ollama'` (the fully-local stack) is unrelated and stays. Gemini 2.5 was retired
@@ -82,7 +100,7 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
   and `2.5-flash`→`3.5-flash`.
 - **Atlas loop engine:** `autonomousAgentEngine` (`'local' | 'cloud' | 'inherit'`, default `'local'`)
   picks the engine for the autonomous loop independently of chat. `'local'` is an **urgency-gated
-  hybrid** — routine cycles run free on qwen3:4b, but a cycle with urgency ≥
+  hybrid** — routine cycles run free on qwen3.5:4b, but a cycle with urgency ≥
   `autonomousCloudUrgencyThreshold` (default 10) escalates its whole plan step to cloud. Two
   resolvers in `planningLayer.ts`: `autonomousUsesCloud()` (base, urgency-independent) and
   `autonomousUsesCloudForUrgency(score)` (per-cycle).

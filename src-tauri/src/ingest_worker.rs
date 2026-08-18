@@ -511,7 +511,7 @@ async fn process_pdf(app_handle: &AppHandle, job: &IngestJob) -> Result<(), Stri
     }
 
     // Step 6: Synthetic question generation — improves RAG recall (non-critical background)
-    // Generates 5 questions per chunk using qwen3:4b, embeds and stores them.
+    // Generates 5 questions per chunk using the main model, embeds and stores them.
     // If this fails, the asset remains searchable via chunk embeddings alone.
     update_job_step(app_handle, job, 90, "Building retrieval index")?;
     generate_and_store_questions(&job.asset_id, &chunks).await;
@@ -1365,7 +1365,7 @@ fn store_embedding(asset_id: &str, chunk_index: i32, embedding: &[f32]) -> Resul
 
 // ============================================================================
 // SYNTHETIC QUESTION GENERATION
-// Generates 5 retrieval-focused questions per chunk using qwen3:4b.
+// Generates 5 retrieval-focused questions per chunk using the main model.
 // Questions are embedded and stored in chunk_questions + question_embeddings.
 // This dramatically improves RAG recall by bridging the query-form vs answer-form gap.
 // The operation is non-critical: errors are logged but never fail the ingest job.

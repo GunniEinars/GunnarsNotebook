@@ -166,10 +166,13 @@ fn main() {
                     });
                 }
                 Ok(false) => {
-                    log_msg("[Tauri] Ollama is not running - AI features will be limited");
-                    log_msg("[Tauri] To enable AI features:");
+                    // Ollama serves ONLY vision, OCR and embeddings — the main text model
+                    // runs on llama-server (see AI_BACKEND). Do not tell the user to pull
+                    // the main model here; it is a GGUF, not an Ollama tag.
+                    log_msg("[Tauri] Ollama is not running - vision, OCR and embeddings will be unavailable");
+                    log_msg("[Tauri] To enable them:");
                     log_msg("[Tauri]   1. Start Ollama: ollama serve");
-                    log_msg("[Tauri]   2. Pull model: ollama pull qwen3:4b-instruct-2507-q4_K_M");
+                    log_msg("[Tauri]   2. Pull specialists: ollama pull qwen3-vl:4b-instruct && ollama pull nomic-embed-text:latest");
                 }
                 Err(e) => {
                     log_msg(&format!("[Tauri] Warning: Could not check Ollama status: {}", e));

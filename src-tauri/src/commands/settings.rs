@@ -856,7 +856,7 @@ async fn process_job_background(app: tauri::AppHandle, job_id: String, input_jso
         .and_then(|m| m.as_array())
         .cloned()
         .unwrap_or_default();
-    // Unified model: qwen3.5:9b
+    // Unified model: qwen3.5:4b (see constants::default_foreground_model)
     let model = input
         .get("model")
         .and_then(|v| v.as_str())
@@ -1027,7 +1027,7 @@ pub async fn ai_text_chat_blocking(
     max_tokens: Option<i32>,
     temperature: Option<f32>,
 ) -> Result<serde_json::Value, String> {
-    let model = model.unwrap_or_else(|| "qwen3:4b-instruct-2507-q4_K_M".to_string());
+    let model = model.unwrap_or_else(|| crate::constants::default_foreground_model());
 
     let router = crate::inference_backend::get_backend_router();
     let backend = router.get_backend(crate::constants::AI_BACKEND);
@@ -1195,7 +1195,7 @@ pub(crate) fn parse_action_blocks_rust(content: &str) -> Vec<serde_json::Value> 
         }
     }
 
-    // Parse all fenced formats — qwen3.5:9b may use ```json or plain ``` instead of ```action
+    // Parse all fenced formats — qwen3.5:4b may use ```json or plain ``` instead of ```action
     parse_fenced(content, "```action", &mut blocks);
     parse_fenced(content, "```json", &mut blocks);
     // Plain ``` fences only if they contain {"tool" to avoid false positives

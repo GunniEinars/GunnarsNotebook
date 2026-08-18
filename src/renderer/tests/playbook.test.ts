@@ -26,7 +26,7 @@ vi.mock('../lib/ollamaService', () => ({
     chat: vi.fn().mockResolvedValue({ content: 'Test response' }),
     checkHealth: vi
       .fn()
-      .mockResolvedValue({ healthy: true, modelLoaded: true, availableModels: ['qwen3:4b'] }),
+      .mockResolvedValue({ healthy: true, modelLoaded: true, availableModels: ['qwen3.5:4b'] }),
     isConfigured: vi.fn().mockReturnValue(true),
   },
 }));

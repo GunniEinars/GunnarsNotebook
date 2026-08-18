@@ -2,7 +2,7 @@
  * Agent Controller — Single-Brain AI Architecture
  *
  * MODEL ROLES:
- *   main   qwen3:4b-instruct-2507-q4_K_M  — one always-live brain: chat, tools, doc analysis, synthesis
+ *   main   qwen3.5:4b                     — one always-live brain: chat, tools, doc analysis, synthesis
  *   cloud  google/gemini-2.5-flash-lite   — TTF fallback / hybrid doc analysis
  *
  * ROUTING:

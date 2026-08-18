@@ -1205,6 +1205,28 @@ export function Settings() {
                 </p>
               </div>
             )}
+
+            {/* ── Local Thinking (llama.cpp only) ─────────────────────────────── */}
+            {(aiProvider === 'ollama' || aiProvider === 'hybrid') && (
+              <div className="mb-6 flex items-start justify-between gap-4 p-3 rounded-lg bg-primary/5 border border-primary/20">
+                <div className="min-w-0">
+                  <Label className="text-sm">Local extended thinking</Label>
+                  <p className="text-[10px] text-muted-foreground mt-1 leading-relaxed">
+                    Lets the local model reason in a hidden <code>&lt;think&gt;</code> block before it
+                    answers. Measurably better on multi-step and date/number questions — in testing it
+                    fixed an overdue-days calculation the fast path got wrong. The cost is real: the
+                    reasoning is generated at ~9 tok/s before the first visible word, so a hard
+                    question takes about a minute instead of a few seconds. The block is capped so it
+                    cannot run away. Chat only — tools, agents and the Atlas loop always stay
+                    non-thinking. Takes effect on the next message, no restart.
+                  </p>
+                </div>
+                <Switch
+                  checked={aiDraft.localThinking}
+                  onCheckedChange={(v) => patchAiDraft({ localThinking: v })}
+                />
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-x-6 gap-y-4">
               {/* numCtx is fixed at MODELS.DEFAULT_NUM_CTX (16384) — not user-configurable (prevents KV cache reallocation) */}
               <NumericField
@@ -1506,7 +1528,7 @@ export function Settings() {
             </div>
             <CardDescription>
               When a conversation grows long, older messages are compressed into a structured memory
-              note by the foreground model (Qwen3 4B) — covering working context, decisions, and
+              note by the foreground model (Qwen3.5 4B) — covering working context, decisions, and
               open items.
             </CardDescription>
           </CardHeader>

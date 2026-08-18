@@ -2,7 +2,7 @@
  * Model Configuration — Single-Brain Architecture
  *
  * MODEL ROLES:
- *   main        qwen3:4b-instruct-2507-q4_K_M   — one always-live brain for ALL non-vision/non-embedding work
+ *   main        qwen3.5:4b   — one always-live brain for ALL non-vision/non-embedding work
  *   vision      qwen3-vl:4b-instruct            — image Q&A, diagrams, photo analysis
  *   ocr         maternion/LightOnOCR-2:1b       — document text extraction (ingest_worker)
  *   embedding   nomic-embed-text:latest          — RAG / semantic search
@@ -14,11 +14,24 @@
  *   - Fixed num_ctx=16384 across all models — prevents KV cache reallocation.
  *     16384 gives sufficient room for 2-PDF notebook analysis without cloud fallback.
  *
- * PREFILL SPEEDS (CPU, approximate — observed in production on 32GB CPU, no GPU):
- *   qwen3:4b-instruct-2507-q4_K_M → ~80 tok/s prefill (4B params), ~5-10s cold load
- *                Benchmarked 8.93/10; TTF 0.7-6s warm, 10-15s cold. Best CPU-only model.
- *                Recommended: temp=0.7, top_p=0.8, top_k=20, repeat_penalty=1.0, stop=[<|im_start|>,<|im_end|>]
- *                Thinking OFF by default; think:false sent for safety.
+ * PREFILL SPEEDS (CPU — llama-bench pp512/tg128, Core Ultra 7 255U, single-channel DDR5-5600):
+ *   qwen3.5:4b (Q4_K_M) → 34.5 tok/s prefill, 10.0 tok/s generation, ~3s cold load.
+ *                Measured at --threads 8, which is the tuned value: this is a 2P+8E+2LP-E
+ *                part, and using all 12 physical cores dropped it to 26.7/7.5. See
+ *                optimal_thread_count() in llama_server_manager.rs for the full sweep.
+ *                A 15W laptop part throttles under sustained load — a turn measured right
+ *                after 40 min of benchmarking fell to 19.7/3.1, so treat these as
+ *                unthrottled figures and keep TTF budgets conservative.
+ *                Q5_K_M was measured too and rejected: 19.5/6.8 (-43% prefill) for a
+ *                marginal quality gain.
+ *                Recommended: temp=0.7, top_p=0.8, top_k=20, repeat_penalty=1.0.
+ *                Thinking is ON in the Qwen3.5 chat template — llama-server is launched with
+ *                `--reasoning off` to suppress it. See src-tauri/src/constants.rs.
+ *   REAL TURNS (llama-server, 824-token agent prompt + 6 tools, measured end-to-end):
+ *                cold prefix ~40s; warm prefix (system+tools cached) ~11.5s per tool call.
+ *                Prefix caching is doing most of the work — keep system prompts STABLE.
+ *   Previous main model qwen3:4b-instruct-2507 measured 46.2 / 12.9 on the same bench; the
+ *   ~25% cost buys a full model generation (notably much stronger Icelandic).
  *   qwen3-vl   → ~50 tok/s prefill   (via ingest_worker Rust path)
  *   LightOCR   → ~200 tok/s prefill  (tiny 1B model, near-instant)
  */
@@ -30,14 +43,14 @@ export const MODELS = {
   // ── PRIMARY MODEL ───────────────────────────────────────────────────────────
 
   /**
-   * MAIN MODEL — qwen3:4b-instruct-2507-q4_K_M
+   * MAIN MODEL — qwen3.5:4b
    * Handles: ALL non-vision, non-embedding intelligence.
    *   chat, tool calls, CRUD, routing, summaries, catch-up, notebook Q&A,
    *   document analysis, synthesis, dashboard intelligence, history compression.
    * Always resident (keep_alive=-1). The single always-live assistant brain.
-   * Benchmarked 8.93/10 on 32GB CPU; TTF 0.7-6s warm. Best local-only choice.
+   * Measured 34.5 tok/s prefill / 10.0 tok/s generation (Q4_K_M, --threads 8) on 32GB CPU, no GPU.
    */
-  foreground: 'qwen3:4b-instruct-2507-q4_K_M' as const,
+  foreground: 'qwen3.5:4b' as const,
 
   /**
    * VISION MODEL — qwen3-vl:4b-instruct
@@ -63,24 +76,24 @@ export const MODELS = {
   // ── ALIASES ─────────────────────────────────────────────────────────────────
   // All text-reasoning aliases resolve to the single main model.
 
-  default: 'qwen3:4b-instruct-2507-q4_K_M' as const,
-  chat: 'qwen3:4b-instruct-2507-q4_K_M' as const,
-  tool: 'qwen3:4b-instruct-2507-q4_K_M' as const,
-  analysis: 'qwen3:4b-instruct-2507-q4_K_M' as const, // single model handles this now
-  heavy: 'qwen3:4b-instruct-2507-q4_K_M' as const, // legacy alias → main model
-  primary: 'qwen3:4b-instruct-2507-q4_K_M' as const,
-  medium: 'qwen3:4b-instruct-2507-q4_K_M' as const,
-  standard: 'qwen3:4b-instruct-2507-q4_K_M' as const,
-  router: 'qwen3:4b-instruct-2507-q4_K_M' as const,
-  fast: 'qwen3:4b-instruct-2507-q4_K_M' as const,
-  worker: 'qwen3:4b-instruct-2507-q4_K_M' as const,
+  default: 'qwen3.5:4b' as const,
+  chat: 'qwen3.5:4b' as const,
+  tool: 'qwen3.5:4b' as const,
+  analysis: 'qwen3.5:4b' as const, // single model handles this now
+  heavy: 'qwen3.5:4b' as const, // legacy alias → main model
+  primary: 'qwen3.5:4b' as const,
+  medium: 'qwen3.5:4b' as const,
+  standard: 'qwen3.5:4b' as const,
+  router: 'qwen3.5:4b' as const,
+  fast: 'qwen3.5:4b' as const,
+  worker: 'qwen3.5:4b' as const,
   tesseractOcr: 'maternion/LightOnOCR-2:1b' as const,
 
   // ── PER-MODEL KEEP_ALIVE (seconds) ─────────────────────────────────────────
   // -1 = indefinite residency. Positive = TTL in seconds after last use.
 
   KEEP_ALIVE_BY_MODEL: {
-    'qwen3:4b-instruct-2507-q4_K_M': -1, // main: always resident
+    'qwen3.5:4b': -1, // main: always resident
     'qwen3-vl:4b-instruct': 600, // vision: 10 min TTL
     'maternion/LightOnOCR-2:1b': 120, // ocr: 2 min TTL (tiny, fast reload)
     'nomic-embed-text:latest': 60, // embedding: 60s TTL (keeps warm for multi-doc ingestion)
@@ -121,8 +134,8 @@ export const MODELS = {
     // Keyword-windowing: number of chars around a matching paragraph (specific queries only)
     windowChars: 1500,
     // TTF floor for local doc analysis — larger context needs more prefill time on CPU
-    // qwen3:4b at 80 tok/s: 2-PDF context ~4000 tokens (docs + instructions + history)
-    // → ~50s prefill + 15s buffer = 65s. But with map-reduce staged analysis, each
+    // qwen3.5:4b at ~30 tok/s: 2-PDF context ~4000 tokens (docs + instructions + history)
+    // → ~133s prefill + 15s buffer. But with map-reduce staged analysis, each
     // individual stage is smaller. 300s floor covers worst-case single-pass + think block.
     ttfFloorMs: 300_000, // 300s floor — 5 min to handle multi-doc + conversation history + think blocks
   } as const,
@@ -141,17 +154,17 @@ export const MODELS = {
   } as const,
 
   // ── GENERATION LIMITS by mode ────────────────────────────────────────────
-  // qwen3:4b-instruct-2507-q4_K_M HuggingFace recommended params:
+  // qwen3.5:4b HuggingFace recommended params:
   //   temperature=0.7, top_p=0.8, top_k=20, repeat_penalty=1.0 (disabled), min_p=0
   //   stop=["<|im_start|>","<|im_end|>"] — prevents runaway generation past EOS
   // tool tier stays at 0.2 — routing/classification must be deterministic.
   LIMITS: {
     chat: {
       num_predict: 2000,
-      temperature: 0.7, // HF recommended for qwen3:4b (was 1.0 for qwen3.5:9b)
+      temperature: 0.7, // Qwen3.5 non-thinking recommended
       top_p: 0.8, // HF recommended (was 0.95)
       top_k: 20, // HF recommended ✓
-      repeat_penalty: 1.0, // disabled — qwen3:4b doesn't benefit from penalty
+      repeat_penalty: 1.0, // disabled — Qwen3.5 recommends presence_penalty instead
       stop: ['<|im_start|>', '<|im_end|>'] as string[],
     },
     tool: {
@@ -184,14 +197,16 @@ export const MODELS = {
   } as const,
 
   // ── TTF TIMEOUT PROFILE ───────────────────────────────────────────────────
-  // qwen3:4b-instruct-2507-q4_K_M on CPU (32GB RAM, no GPU): ~80 tok/s prefill observed.
-  // Benchmarked TTF: 0.7-6s warm, 10-15s cold load.
+  // qwen3.5:4b Q4_K_M on CPU (32GB, single-channel DDR5, no GPU): 34.5 tok/s prefill measured.
+  // Cold load ~3s. Uses a conservative 30 tok/s to absorb thermal throttling.
   // Token estimate conservatively double-counts system prompt to avoid premature fallback.
   // Formula: max(floorMs, ceil(tokens/prefillTokPerSec)*1000 + bufferMs)
-  // Example: 1500 tokens → max(45s, ceil(1500/80)s + 15s) = max(45s, 34s) = 45s.
+  // Example: 1500 tokens → max(45s, ceil(1500/30)s + 15s) = max(45s, 65s) = 65s.
   // Doc analysis: separate 90s floor applied in agentController when isHeavyTier=true.
   TTF: {
-    prefillTokPerSec: 80.0, // Observed: ~80 tok/s on 32GB CPU (qwen3:4b 4B params)
+    prefillTokPerSec: 30.0, // Measured qwen3.5:4b Q4_K_M: 34.5 unthrottled, 19.7 when hot.
+    // 30 is deliberately conservative — a low value LENGTHENS the timeout, so a throttled
+    // machine does not trip a premature fallback. ttfEma.ts calibrates the floor from reality.
     bufferMs: 15_000, // 15s buffer — covers cold load ~5-10s + output ramp-up
     floorMs: 45_000, // 45s absolute floor for chat requests
   } as const,
@@ -244,13 +259,13 @@ export interface ModePolicy {
 }
 
 /**
- * LOCAL MODE POLICY — qwen3:4b-instruct-2507-q4_K_M on CPU
+ * LOCAL MODE POLICY — qwen3.5:4b on CPU
  *
- * Benchmarked 8.93/10 on 32GB CPU; 4B params, ~80 tok/s prefill.
- * Observed performance:
- * - Prefill: ~80 tok/s actual (warm), ~80 tok/s (cold — fast to load)
- * - Typical TTF: 0.7-6s warm, 10-15s cold load
- * - Context window: 32K tokens (we use 16384 for notebook analysis)
+ * Measured with llama-bench (Q4_K_M, Core Ultra 7 255U, single-channel DDR5-5600):
+ * - Prefill: 34.5 tok/s unthrottled, ~20 tok/s when thermally throttled
+ * - Generation: 10.0 tok/s unthrottled, ~3 tok/s worst-case throttled
+ * - Cold load: ~3s (mmap, warm page cache)
+ * - Context window: 262K native (we use 16384 — see DEFAULT_NUM_CTX)
  */
 
 // ===== LOCAL MODE PROFILES =====
@@ -390,7 +405,7 @@ export function getLocalPolicy(): ModePolicy {
     const budget = readLocalContextChars();
 
     // Use adaptive TTF floor calibrated from real measurements (via EMA in ttfEma.ts).
-    // qwen3:4b in app: ~80 tok/s; typical TTF 0.7-6s warm, 10-15s cold.
+    // qwen3.5:4b in app: ~34.5 tok/s prefill unthrottled, ~20 when hot; cold load ~3s.
     let adaptiveFloor = 45_000; // 45s default floor — conservative until EMA has enough data
     try {
       adaptiveFloor = getAdaptiveFloor();
@@ -406,8 +421,8 @@ export function getLocalPolicy(): ModePolicy {
       ragBudgetChars: Math.floor(budget * 0.28),
       truncationThresholdChars: Math.floor(budget * 0.85),
       // bufferMs covers cold load (~5-10s for 4B model) + KV cache alloc + output ramp-up.
-      // 15s is sufficient for qwen3:4b; was 35s for the slower 9B model.
-      ttfConfig: { prefillTokPerSec: 80.0, bufferMs: 15_000, floorMs: adaptiveFloor },
+      // 15s is sufficient for the 4B class; was 35s for the slower 9B model.
+      ttfConfig: { prefillTokPerSec: 30.0, bufferMs: 15_000, floorMs: adaptiveFloor },
       maxResponseTokens: 1500,
       useThinking: false,
       compressHistory: true,
@@ -481,7 +496,7 @@ export const CONTEXT_WINDOW = {
  * Human-readable display name for a model string.
  */
 export function getModelDisplayName(model: string): string {
-  if (model === 'qwen3:4b-instruct-2507-q4_K_M') return 'Qwen3 4B (Main)';
+  if (model === 'qwen3.5:4b') return 'Qwen3.5 4B (Main)';
   if (model === 'qwen3-vl:4b-instruct') return 'Qwen3-VL 4B (Vision)';
   if (model === 'maternion/LightOnOCR-2:1b') return 'LightOnOCR 1B (OCR)';
   if (model === 'nomic-embed-text:latest') return 'nomic-embed-text';

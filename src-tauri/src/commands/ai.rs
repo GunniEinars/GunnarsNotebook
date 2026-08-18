@@ -918,7 +918,7 @@ pub async fn ai_stream_chat(
     model: String,
     messages: serde_json::Value,
     stream_id: String,
-    _think: Option<bool>,
+    think: Option<bool>,
     num_predict: Option<i64>,
     tools: Option<serde_json::Value>,
     temperature: Option<f64>,
@@ -942,6 +942,7 @@ pub async fn ai_stream_chat(
         temperature,
         num_predict,
         tools,
+        think.unwrap_or(false),
     )
     .await;
 }
@@ -957,6 +958,7 @@ async fn ai_stream_chat_via_backend(
     temperature: Option<f64>,
     num_predict: Option<i64>,
     tools: Option<serde_json::Value>,
+    thinking: bool,
 ) -> Result<serde_json::Value, String> {
     use tauri::Emitter;
 
@@ -993,8 +995,11 @@ async fn ai_stream_chat_via_backend(
         })
         .collect();
 
-    // For qwen3 models: inject /no_think into system message
-    if model.starts_with("qwen3") {
+    // For qwen3 models: inject /no_think into the system message — but ONLY when the
+    // caller has not asked for thinking. Injecting it alongside
+    // chat_template_kwargs.enable_thinking gives the model contradictory instructions
+    // and silently defeats the Settings toggle.
+    if !thinking && model.starts_with("qwen3") {
         for msg in &mut chat_messages {
             if msg.role == "system" && !msg.content.contains("/no_think") {
                 msg.content = format!("{}\n/no_think", msg.content);
@@ -1027,12 +1032,32 @@ async fn ai_stream_chat_via_backend(
         })
         .collect();
 
+    // When thinking is on, the reasoning block is generated BEFORE the answer and is
+    // billed against the same budget. At the chat default (2000) a Qwen3.5 think block
+    // routinely consumes the lot and the reply streams back empty, which reads as a
+    // broken toggle rather than a slow one. Raise the floor so the answer still fits.
+    const THINKING_MIN_TOKENS: i64 = 4096;
+    let max_tokens = if thinking {
+        num_predict.unwrap_or(2000).max(THINKING_MIN_TOKENS)
+    } else {
+        num_predict.unwrap_or(2000)
+    };
+
     let mut body = serde_json::json!({
         "model": model,
         "messages": oai_messages,
         "stream": true,
-        "max_tokens": num_predict.unwrap_or(2000),
+        "max_tokens": max_tokens,
     });
+
+    // Per-request opt-in to the model's reasoning mode. llama-server is launched with
+    // `--reasoning off` (constants::reasoning_mode) so thinking is off by default;
+    // this kwarg is merged into the GGUF's own jinja template and flips it back on for
+    // THIS request only — no server restart. Ollama's OpenAI-compatible endpoint has no
+    // equivalent, so this is llamacpp-only.
+    if thinking && backend_name == "llamacpp" {
+        body["chat_template_kwargs"] = serde_json::json!({ "enable_thinking": true });
+    }
 
     if let Some(temp) = temperature {
         body["temperature"] = serde_json::json!(temp);
@@ -1095,6 +1120,25 @@ async fn ai_stream_chat_via_backend(
                     }
 
                     if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(data) {
+                        // Reasoning deltas (thinking mode). llama-server parses the think
+                        // block into `reasoning_content`, NOT `content`, so it never reaches
+                        // the token handler below. Emitting it on its own event keeps the
+                        // frontend's stall watchdog alive — without this a 60s think block
+                        // looks like a dead stream and trips the TTF cloud fallback.
+                        if let Some(reasoning) =
+                            parsed["choices"][0]["delta"]["reasoning_content"].as_str()
+                        {
+                            if !reasoning.is_empty() {
+                                let _ = app.emit(
+                                    "ai-stream-reasoning",
+                                    serde_json::json!({
+                                        "streamId": stream_id,
+                                        "token": reasoning,
+                                    }),
+                                );
+                            }
+                        }
+
                         // OpenAI format: choices[0].delta.content
                         if let Some(content) = parsed["choices"][0]["delta"]["content"].as_str() {
                             full_response.push_str(content);

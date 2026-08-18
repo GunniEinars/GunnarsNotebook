@@ -224,7 +224,7 @@ pub async fn chat_completion(
         .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
 
     let request = ChatCompletionRequest {
-        model: model.unwrap_or("qwen3:4b").to_string(),
+        model: model.unwrap_or("qwen3.5:4b").to_string(),
         messages,
         max_tokens: Some(max_tokens.unwrap_or(2000)),
         temperature: Some(temperature.unwrap_or(0.7)),
@@ -309,7 +309,7 @@ where
         .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
 
     let request = ChatCompletionRequest {
-        model: model.unwrap_or("qwen3:4b").to_string(),
+        model: model.unwrap_or("qwen3.5:4b").to_string(),
         messages,
         max_tokens: Some(max_tokens.unwrap_or(2000)),
         temperature: Some(temperature.unwrap_or(0.7)),

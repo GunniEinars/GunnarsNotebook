@@ -42,6 +42,8 @@ const TOKEN_RATIOS: Record<string, number> = {
 const MODEL_CONTEXT_LIMITS: Record<string, number> = {
   // Current unified model (foreground — always resident). Fixed 16384 window
   // (MODELS.DEFAULT_NUM_CTX) — the app never reallocates the KV cache mid-session.
+  'qwen3.5:4b': 16384,
+  // Legacy ids (previous main models) — kept so stale persisted state still resolves.
   'qwen3:4b-instruct-2507-q4_K_M': 16384,
   'qwen3:4b': 16384,
   // Vision ingest model
@@ -59,6 +61,8 @@ const MODEL_CONTEXT_LIMITS: Record<string, number> = {
 
 const MODEL_OUTPUT_LIMITS: Record<string, number> = {
   // Current unified model (foreground — always resident)
+  'qwen3.5:4b': 2048,
+  // Legacy ids
   'qwen3:4b-instruct-2507-q4_K_M': 2048,
   'qwen3:4b': 2048,
   // Vision ingest model

@@ -1,7 +1,7 @@
 /**
  * Agent Pool - Manages multiple AI agents with single-brain architecture
  *
- * UNIFIED MODEL: qwen3:4b-instruct-2507-q4_K_M
+ * UNIFIED MODEL: qwen3.5:4b
  * - Single model handles all agent tasks
  * - Fixed num_ctx=8192, keep_alive=-1
  * - No model switching, no tier distinctions
@@ -25,11 +25,11 @@ import { MODELS } from './models';
 
 /**
  * Model options for agents.
- * All background agents use the single main model (qwen3:4b-instruct-2507-q4_K_M).
+ * All background agents use the single main model (qwen3.5:4b).
  * Legacy aliases resolve to the main model automatically in callModel().
  */
 export type AgentModel =
-  | 'qwen3:4b-instruct-2507-q4_K_M' // foreground model (all agents)
+  | 'qwen3.5:4b' // foreground model (all agents)
   | 'qwen3-vl:4b-instruct' // vision model for image analysis
   | 'unified'
   | 'default';

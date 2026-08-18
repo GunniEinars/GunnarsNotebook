@@ -1,72 +1,205 @@
-# AI Models for Verkis Project Management
+# AI Models — Gunnars Notebook
 
-This document describes the AI model setup for Verkis Project Management.
+The local AI stack is **split across two backends**. This is the single most important thing to
+understand before touching model code.
 
-## Unified AI Architecture (Ollama)
-
-The application has migrated from a complex multi-model `llama-cpp` setup to a unified, high-performance architecture powered by **Ollama**. This reduces RAM requirements, simplifies installation, and improves response reliability.
-
-### 1. Primary Language Model (LLM)
-
-A single powerful model handles all text-based AI tasks including general chat, complex reasoning, and tool execution.
-
-| Model | Size | Purpose |
-|-------|------|---------|
-| **Qwen 2.5 (7B)** | ~4.7 GB | **Unified Assistant**: Chat, Reasoning, Tool Calls, JSON generation |
-
-### 2. OCR & Document Analysis
-
-Specialized vision and OCR capabilities are provided for notebook mode and document processing.
-
-| Model | Purpose |
-|-------|---------|
-| **DeepSeek-OCR** | Specialized high-accuracy OCR for structured documents and tables |
-| **Llava** | Multimodal vision model for analyzing photos, screenshots, and visual content |
-
----
-
-## Setup & Requirements
-
-### 1. Install Ollama
-Download and install Ollama from [ollama.com](https://ollama.com).
-
-### 2. Pull Required Models
-Run the following commands in your terminal:
-```bash
-ollama pull qwen2.5:7b
-ollama pull deepseek-ocr:latest
-ollama pull llava:latest
+```
+MAIN BRAIN   Qwen3.5-4B (Q4_K_M GGUF)  →  llama.cpp / llama-server :8080
+VISION       qwen3-vl:4b-instruct      →  Ollama :11434
+OCR          maternion/LightOnOCR-2:1b →  Ollama :11434
+EMBEDDINGS   nomic-embed-text:latest   →  Ollama :11434
 ```
 
-### 3. Verification
-The application will automatically detect Ollama if it's running. You can verify the status in **Settings > AI Diagnostics**.
+**The main text model does NOT run on Ollama.** Ollama serves only vision, OCR and embeddings.
+Routing is decided by `AI_BACKEND` in `src-tauri/src/constants.rs` (`"llamacpp"`), honoured by
+`BackendRouter` for both `ai_stream_chat` and `ai_text_chat_blocking`.
+
+Cloud models (OpenRouter / Gemini) are configured separately in Settings and are unrelated to this
+document — see the AI configuration table in `CLAUDE.md`.
 
 ---
 
-## Development & Testing Rules
+## 1. Main brain — Qwen3.5-4B
 
-### 1. Native Tauri ONLY
-**AI features WILL NOT WORK in the browser (`localhost:5173`).**
-- The browser lacks access to the Rust backend and the local Ollama instance.
-- Always use `npm run dev:tauri` to launch the application.
+| | |
+|---|---|
+| Model | `Qwen3.5-4B` (dense, 32 layers, hybrid Gated-DeltaNet + full attention) |
+| Quantization | **Q4_K_M** — measured 34.5 tok/s prefill / 10.0 gen, vs Q5_K_M 19.5 / 6.8 |
+| GGUF source | [`unsloth/Qwen3.5-4B-GGUF`](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) |
+| App model id | `qwen3.5:4b` (`MODELS.foreground`) |
+| Served by | `llama-server` on `127.0.0.1:8080` |
+| Context | 16384 (`MODELS.DEFAULT_NUM_CTX`) — fixed, never reallocated mid-session |
+| Reasoning | **off** by default (see below) |
 
-### 2. Performance Benefits
-- **Fast-Path Routing**: Simple greetings and direct tool matches are handled by regex patterns, bypassing the AI for instant responses.
-- **Warmup Logic**: The application automatically warms up the model on startup.
-- **Persistent Memory**: Ollama is configured with a 30-minute `keep_alive` to ensure consecutive queries are processed instantly.
+The app auto-starts `llama-server` on launch (`llama_server_manager.rs`) and shuts it down on exit.
+You do not start it by hand.
+
+### Install
+
+1. Put `llama-server.exe` and its DLLs in `%USERPROFILE%\Llama.cpp\`
+   (or set `GNN_LLAMA_SERVER_EXE`). Build **b10453 or newer is required** — Qwen3.5 uses
+   Gated-DeltaNet operators that older builds cannot load.
+2. Put the GGUF in `%USERPROFILE%\Llama.cpp\models\Qwen3.5-4B-Q4_K_M.gguf`
+   (or set `GNN_GGUF_MODEL_PATH`).
+
+`constants::default_gguf_model_path()` searches newest-first and falls back to the previous
+Qwen3-4B / Qwen2.5-7B GGUFs, so a missing new model degrades to a working app rather than a
+failed launch.
+
+### Reasoning ("thinking") mode
+
+Qwen3.5 enables thinking **in its own chat template by default**. On CPU-only inference a think
+block costs 500–2000 extra tokens before the answer starts, so the app forces it off:
+
+```
+llama-server ... --reasoning off
+```
+
+- Controlled by `constants::reasoning_mode()` → `"off"` (default) | `"on"` | `"auto"`.
+- Set the server-wide default for a deep-reasoning session with `GNN_REASONING=on` (takes effect on
+  the next llama-server start).
+- **Per-request override works and needs no restart.** Adding
+  `"chat_template_kwargs": {"enable_thinking": true}` to a single `/v1/chat/completions` call
+  re-enables thinking for that call only, even when the server was started with `--reasoning off`.
+  Verified on build b10453.
+
+There is one model and one server either way — thinking mode is never a second model.
+
+### The Settings toggle — "Local extended thinking"
+
+Settings → AI → Performance carries a user-facing switch (`AiSettings.localThinking`, default
+**off**). It sends the per-request `chat_template_kwargs` above, so it applies to the very next
+message with no restart. It is deliberately scoped to **interactive chat only** — tools, background
+agents and the Atlas loop always stay non-thinking, because a think block per cycle at ~9 tok/s
+would stall the loop.
+
+**Thinking is expensive, and unbounded it does not terminate.** Measured on this machine:
+
+| Question | Thinking off | Thinking on (512-token budget) |
+|---|---|---|
+| "RFI issued 2026-03-04, 14-day period, today 2026-03-25 — days overdue?" | `11` — **wrong**, in <1s | `7. This RFI response is 7 days overdue.` — **correct**, 67s |
+| `17 * 23` | — | `391` correct, ~330 reasoning tokens (~37s) |
+
+Left uncapped, that same RFI question generated **2,600+ reasoning tokens over 5 minutes** and still
+had not reached an answer before the client gave up. Two guards make the toggle safe:
+
+- `--reasoning-budget 512` (`constants::reasoning_budget()`, override `GNN_REASONING_BUDGET`) caps
+  the block; llama-server then injects the end-of-thinking tag and the model answers from what it
+  has. **The per-request `reasoning_budget` JSON field is silently ignored** — verified on b10453,
+  it blew straight past a 256 cap and returned `finish_reason: "length"` with empty content. Only
+  the launch flag works.
+- `ai_stream_chat` raises `max_tokens` to at least 4096 when thinking is on, so the answer still has
+  room after the reasoning.
+
+Reasoning tokens arrive on the SSE `delta.reasoning_content` field, never `delta.content`. Rust
+re-emits them as an `ai-stream-reasoning` Tauri event; `ollamaService` listens only to keep its
+stall watchdog alive, since a minute of silence would otherwise read as a dead stream and trip the
+cloud fallback mid-thought.
+
+### Launch arguments
+
+All launch args have exactly one source of truth: `build_server_command()` in
+`src-tauri/src/llama_server_manager.rs`. Both the initial start and the health-monitor auto-restart
+call it, so the two paths cannot drift.
+
+Three flags are easy to get wrong:
+
+- **Never pass `--chat-template`.** `--jinja` (enabled by default) uses the GGUF's own template,
+  which is what drives Qwen3.5 tool-call formatting. The old `--chat-template chatml` override
+  replaced it with generic ChatML and silently broke tool calling.
+- **Use `--load-mode mmap`, not `--mlock`.** `--mlock` is deprecated upstream, and pinning the whole
+  model in RAM pushed this 32 GB machine into swap once Ollama also loaded the vision model.
+- **`--threads` is not "all physical cores".** This CPU (Core Ultra 7 255U) reports 12 physical
+  cores that are really 2 P + 8 E + 2 low-power E. ggml joins every layer at a barrier, so the
+  slowest core gates the batch. llama-bench, Qwen3.5-4B-Q4_K_M:
+
+  | threads | pp512 | tg128 |
+  |---|---|---|
+  | 4 | 25.2 | 8.0 |
+  | 6 | 30.1 | 9.0 |
+  | **8** | **30.2** | **8.9** |
+  | 10 | 27.8 | 8.4 |
+  | 12 | 26.7 | 7.5 |
+
+  `optimal_thread_count()` therefore uses two thirds of physical cores (8 here), not all 12 — worth
+  13% prefill and 17% generation, and it leaves cores for the UI and Ollama. Re-run
+  `llama-bench -t 4,6,8,10,12` before changing this on new hardware; override with
+  `GNN_LLAMA_THREADS`.
 
 ---
 
-## Troubleshooting
+## 2. Ollama specialists
 
-### "Ollama not detected"
-- Ensure Ollama is running (`ollama serve`).
-- Check if `http://localhost:11434` is accessible in your browser.
+These are unchanged by the llama.cpp main-brain setup.
 
-### "Model not found"
-- Verify you have pulled the models: `ollama list`.
-- If the model names differ from the defaults, update them in the **Settings** page.
+| Model | Purpose | keep_alive |
+|---|---|---|
+| `qwen3-vl:4b-instruct` | Image Q&A, diagrams, photo analysis | 600s |
+| `maternion/LightOnOCR-2:1b` | Document text extraction (`ingest_worker.rs`) | 120s |
+| `nomic-embed-text:latest` | RAG / semantic search embeddings | 60s |
 
-### "Gemini Fallback Active"
-- If Ollama is offline or the local model fails, the app will automatically fall back to Google Gemini (if configured and not in Strict Local Mode).
-- Check your internet connection and Gemini API key in settings.
+```bash
+ollama pull qwen3-vl:4b-instruct
+ollama pull maternion/LightOnOCR-2:1b
+ollama pull nomic-embed-text:latest
+```
+
+Do **not** use the OCR model for image Q&A — the vision model handles that.
+
+---
+
+## 3. Development rules
+
+### Native Tauri only
+
+**AI features WILL NOT WORK in the browser (`localhost:5173`)** — no Rust backend, no llama-server,
+no Ollama. Always use `npm run dev:tauri`.
+
+### Isolated testing
+
+Set `GUNNARS_DB_PATH` to point at a scratch SQLite file. Never test against the real database at
+`%APPDATA%/com.gunnar.notebook/database/gunnars.db`.
+
+### Useful environment variables
+
+| Variable | Effect |
+|---|---|
+| `GNN_GGUF_MODEL_PATH` | Absolute path to the GGUF to load |
+| `GNN_LLAMA_SERVER_EXE` | Absolute path to `llama-server.exe` |
+| `GNN_REASONING` | `off` (default) / `on` / `auto` |
+| `GNN_LLAMA_THREADS` | Override the physical-core thread count |
+| `GNN_MODEL` | Override the reported main-model id |
+
+---
+
+## 4. Troubleshooting
+
+### llama-server won't start
+Check `%APPDATA%\com.gunnar.notebook\logs\llama-server-stderr.log`. The usual causes are a missing
+GGUF (see the search order above) or a llama.cpp build older than b10453, which cannot load
+Qwen3.5's Gated-DeltaNet tensors.
+
+### Tool calls stopped working
+Almost always a chat-template problem. Confirm no `--chat-template` argument is being passed and
+that `--jinja` is active. Verify directly:
+
+```bash
+curl http://127.0.0.1:8080/v1/chat/completions -H "Content-Type: application/json" \
+  -d '{"messages":[{"role":"user","content":"create a task called Test"}],
+       "tools":[{"type":"function","function":{"name":"create_task",
+       "parameters":{"type":"object","properties":{"title":{"type":"string"}}}}}]}'
+```
+
+A correct response has `"finish_reason":"tool_calls"`.
+
+### `<think>` blocks leaking into answers
+`--reasoning off` is not reaching the server. Check `GNN_REASONING` and the startup line
+`[LlamaServerManager] Launching with --threads N, --reasoning off, --reasoning-budget 512`.
+
+### Ollama not detected
+Ensure Ollama is running and `http://localhost:11434` responds. Note this affects **vision, OCR and
+embeddings only** — chat will keep working through llama-server.
+
+### Icelandic text looks mangled in a manual test
+Almost certainly your shell, not the model. Git Bash on Windows does not send UTF-8 by default;
+write the JSON body to a file as UTF-8 (no BOM) and post it with `--data-binary @file`.

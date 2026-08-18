@@ -36,12 +36,22 @@ pub fn get_server_port() -> u16 {
 
 /// Optimal `--threads` for CPU-only inference.
 ///
-/// llama.cpp performs best at the number of PHYSICAL cores — going into
-/// hyperthreads/SMT typically REDUCES throughput due to cache/port contention.
-/// The previous hardcoded `--threads 8` oversubscribed 4/6-core machines (slower)
-/// and underutilized 12/16-core machines (left performance on the table).
-/// Detect physical cores at runtime; clamp to a sane [4, 32] range.
-/// Override with the `GNN_LLAMA_THREADS` env var if needed.
+/// llama.cpp performs best at the number of PHYSICAL cores on a HOMOGENEOUS CPU —
+/// going into hyperthreads/SMT reduces throughput through cache/port contention.
+/// Modern Intel laptop parts are not homogeneous: this machine (Core Ultra 7 255U)
+/// reports 12 physical cores that are really 2 P + 8 E + 2 low-power E. ggml splits
+/// each layer evenly across threads and joins at a barrier, so the slowest core gates
+/// every layer and the LP-E cores drag the whole batch down.
+///
+/// llama-bench, Qwen3.5-4B-Q4_K_M, this machine (pp512 / tg128 tok/s):
+///   t=4  → 25.2 / 8.0     t=6  → 30.1 / 9.0     t=8  → 30.2 / 8.9
+///   t=10 → 27.8 / 8.4     t=12 → 26.7 / 7.5   ← what `get_physical()` alone selected
+/// Peak is 6-8; the naive "all physical cores" answer was 13% slower on prefill and
+/// 17% slower on generation, and it also starved the UI and Ollama of cores.
+///
+/// Two thirds of physical cores lands on 8 here and stays sane elsewhere (4-core → 4,
+/// 8-core → 5, 16-core → 10). Override with `GNN_LLAMA_THREADS` to re-tune on new
+/// hardware — re-run `llama-bench -t 4,6,8,10,12` before changing this default.
 fn optimal_thread_count() -> usize {
     if let Ok(v) = std::env::var("GNN_LLAMA_THREADS") {
         if let Ok(n) = v.trim().parse::<usize>() {
@@ -50,7 +60,73 @@ fn optimal_thread_count() -> usize {
             }
         }
     }
-    num_cpus::get_physical().clamp(4, 32)
+    (num_cpus::get_physical() * 2 / 3).clamp(4, 16)
+}
+
+/// Build the llama-server launch command.
+///
+/// Single source of truth for the launch arguments — start() and the auto-restart
+/// path in monitor_health() previously duplicated this list and had already drifted.
+///
+/// Notes on the non-obvious flags:
+/// - `--jinja` uses the GGUF's own chat template. Qwen3.5 ships a template that drives
+///   tool-call formatting; the old `--chat-template chatml` override replaced it with
+///   generic ChatML and silently broke tool calling.
+/// - `--reasoning off` forces non-thinking mode. Qwen3.5 enables thinking in its
+///   template by default, which costs 500-2000 extra tokens per turn — unaffordable
+///   at CPU generation speeds. Override via GNN_REASONING for a deep-reasoning session.
+///   The Settings toggle does NOT go through here: it flips thinking on per request via
+///   `chat_template_kwargs`, so it needs no restart.
+/// - `--reasoning-budget` hard-caps a think block. This is the only thing that bounds it —
+///   the per-request `reasoning_budget` field is silently ignored by llama-server, and an
+///   uncapped block was measured running 2,600+ tokens / 5 minutes without concluding.
+/// - `--load-mode mmap` replaces the deprecated `--mlock`. mlock pinned the whole model
+///   in RAM; on a 32GB machine that also runs Ollama's vision model this pushed the
+///   system into swap. mmap lets the OS reclaim pages under pressure.
+fn build_server_command(exe_path: &std::path::Path, model_path: &str) -> Command {
+    let threads = optimal_thread_count().to_string();
+    let reasoning = crate::constants::reasoning_mode();
+    let reasoning_budget = crate::constants::reasoning_budget();
+    println!(
+        "[LlamaServerManager] Launching with --threads {}, --reasoning {}, --reasoning-budget {}",
+        threads, reasoning, reasoning_budget
+    );
+
+    let mut command = Command::new(exe_path);
+    command
+        .arg("--model")
+        .arg(model_path)
+        .arg("--ctx-size")
+        .arg("16384")
+        .arg("--parallel")
+        .arg("1")
+        .arg("--host")
+        .arg("127.0.0.1")
+        .arg("--port")
+        .arg("8080")
+        .arg("--jinja")
+        .arg("--reasoning")
+        .arg(&reasoning)
+        .arg("--reasoning-budget")
+        .arg(&reasoning_budget)
+        .arg("--reasoning-budget-message")
+        .arg("Time is up. Stop reasoning and give the final answer now.")
+        .arg("--threads")
+        .arg(&threads)
+        .arg("--batch-size")
+        .arg("512")
+        .arg("--ubatch-size")
+        .arg("256")
+        .arg("--load-mode")
+        .arg("mmap")
+        .arg("--slots")
+        .arg("--metrics");
+
+    // Prevent console window from appearing on Windows
+    #[cfg(target_os = "windows")]
+    command.creation_flags(CREATE_NO_WINDOW);
+
+    command
 }
 
 // ============================================================================
@@ -263,39 +339,7 @@ impl LlamaServerManager {
             ));
         }
 
-        // Conservative baseline launch command.
-        // --threads = physical cores (CPU-optimal); --mlock pins the always-resident
-        // model in RAM so the OS cannot page it to disk when Ollama loads the vision
-        // model under memory pressure (best-effort on Windows, non-fatal if denied).
-        let threads = optimal_thread_count().to_string();
-        println!("[LlamaServerManager] Launching with --threads {} (physical cores)", threads);
-        let mut command = Command::new(&exe_path);
-        command
-            .arg("--model")
-            .arg(model_path)
-            .arg("--ctx-size")
-            .arg("16384")
-            .arg("--parallel")
-            .arg("1")
-            .arg("--host")
-            .arg("127.0.0.1")
-            .arg("--port")
-            .arg("8080")
-            .arg("--chat-template")
-            .arg("chatml")
-            .arg("--threads")
-            .arg(&threads)
-            .arg("--batch-size")
-            .arg("512")
-            .arg("--ubatch-size")
-            .arg("256")
-            .arg("--mlock")
-            .arg("--slots")
-            .arg("--metrics");
-
-        // Prevent console window from appearing on Windows
-        #[cfg(target_os = "windows")]
-        command.creation_flags(CREATE_NO_WINDOW);
+        let mut command = build_server_command(&exe_path, &model_path.display().to_string());
 
         // Redirect stdout/stderr to log files (NOT piped — piped without reading deadlocks on Windows)
         let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
@@ -419,34 +463,7 @@ impl LlamaServerManager {
                 );
 
                 let exe_path = crate::constants::llama_server_exe();
-                let threads = optimal_thread_count().to_string();
-                let mut command = Command::new(&exe_path);
-                command
-                    .arg("--model")
-                    .arg(&stored_path)
-                    .arg("--ctx-size")
-                    .arg("16384")
-                    .arg("--parallel")
-                    .arg("1")
-                    .arg("--host")
-                    .arg("127.0.0.1")
-                    .arg("--port")
-                    .arg("8080")
-                    .arg("--chat-template")
-                    .arg("chatml")
-                    .arg("--threads")
-                    .arg(&threads)
-                    .arg("--batch-size")
-                    .arg("512")
-                    .arg("--ubatch-size")
-                    .arg("256")
-                    .arg("--mlock")
-                    .arg("--slots")
-                    .arg("--metrics");
-
-                // Prevent console window from appearing on Windows
-                #[cfg(target_os = "windows")]
-                command.creation_flags(CREATE_NO_WINDOW);
+                let mut command = build_server_command(&exe_path, &stored_path);
 
                 // Redirect to log files (NOT piped — piped without reading deadlocks on Windows)
                 let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());

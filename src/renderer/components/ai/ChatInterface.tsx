@@ -48,8 +48,8 @@ interface Message {
 
 const modelLabels: Record<string, string> = {
   // Main model (single-brain)
-  'qwen3:4b-instruct-2507-q4_K_M': 'Qwen3 4B (Main)',
-  'qwen3:4b': 'Qwen3 4B (Main)',
+  'qwen3.5:4b': 'Qwen3.5 4B (Main)',
+  'qwen3:4b': 'Qwen3 4B (legacy)',
 
   // Vision model (image/OCR tasks only)
   'qwen3-vl:4b-instruct': 'Qwen3-VL 4B (Vision)',
