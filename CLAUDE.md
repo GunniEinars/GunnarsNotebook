@@ -79,7 +79,9 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
   with `--reasoning off` (`constants::reasoning_mode()`; override `GNN_REASONING=on`) — a think block
   is unaffordable at CPU generation speeds. Settings → AI → Performance exposes a per-request toggle
   (`AiSettings.localThinking`, default off) that sends `chat_template_kwargs: {enable_thinking: true}`
-  — no restart, **interactive chat only**; tools/agents/Atlas stay non-thinking.
+  — no restart, **interactive chat only**. Enforced by `streamChatResponse(..., allowThinking=false)`:
+  only `agentController`'s chat path passes `true`, so digest/summaries stay non-thinking and the
+  Atlas loop (`executeChatRequest`) never sees it.
 - **A think block must be capped or it will not terminate.** `--reasoning-budget 512`
   (`constants::reasoning_budget()`, override `GNN_REASONING_BUDGET`) is the only thing that bounds
   it — the per-request `reasoning_budget` JSON field is silently ignored. Uncapped, one RFI date

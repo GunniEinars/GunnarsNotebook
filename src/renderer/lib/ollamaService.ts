@@ -1283,7 +1283,11 @@ export class OllamaService {
     numPredict?: number,
     ttfDeadlineMs?: number, // if set, yields '__TTF_EXCEEDED__' when no first token within this many ms
     tools?: object[], // native tool schemas (OpenAI format) for structured tool calling
-    loadTimeoutOverrideMs?: number // override the default 30s no-first-token timeout (e.g. cloud adapters need 120s)
+    loadTimeoutOverrideMs?: number, // override the default 30s no-first-token timeout (e.g. cloud adapters need 120s)
+    // Opt in to the localThinking setting. Default false so the setting can never reach
+    // background callers (daily digest, notebook summaries) — only interactive chat
+    // passes true. See AiSettings.localThinking.
+    allowThinking = false
   ): AsyncGenerator<string, void, unknown> {
     this.noteUserRequest();
 
@@ -1392,7 +1396,7 @@ export class OllamaService {
       // NOT also inject `/no_think` — the two instructions contradict each other and the
       // model would keep answering flat. Rust mirrors this gate before it sends
       // chat_template_kwargs.enable_thinking to llama-server.
-      const thinking = LOCAL_THINKING();
+      const thinking = allowThinking && LOCAL_THINKING();
       const messagesToSend = thinking ? messages : this.suppressThinking(messages, model);
 
       tauriAdapter

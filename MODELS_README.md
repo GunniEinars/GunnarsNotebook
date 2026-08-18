@@ -71,7 +71,10 @@ Settings → AI → Performance carries a user-facing switch (`AiSettings.localT
 **off**). It sends the per-request `chat_template_kwargs` above, so it applies to the very next
 message with no restart. It is deliberately scoped to **interactive chat only** — tools, background
 agents and the Atlas loop always stay non-thinking, because a think block per cycle at ~9 tok/s
-would stall the loop.
+would stall the loop. That scoping is enforced, not just documented: `streamChatResponse` takes an
+`allowThinking` parameter defaulting to **false**, and only the interactive chat path in
+`agentController` passes `true`. The daily digest and notebook summaries share that function and stay
+non-thinking; the Atlas loop never touches it at all (it uses `executeChatRequest`).
 
 **Thinking is expensive, and unbounded it does not terminate.** Measured on this machine:
 

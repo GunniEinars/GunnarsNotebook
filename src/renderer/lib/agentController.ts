@@ -1588,7 +1588,9 @@ export class AgentController {
           signal,
           streamNumPredict,
           ttfMs,
-          isHeavyTier ? undefined : chatTools // pass tools for native function calling (non-heavy only)
+          isHeavyTier ? undefined : chatTools, // pass tools for native function calling (non-heavy only)
+          undefined, // loadTimeoutOverrideMs — default is correct for the local path
+          true // interactive chat: honour the localThinking setting
         )) {
           if (signal?.aborted) break;
           if (token === '__TTF_EXCEEDED__') {
