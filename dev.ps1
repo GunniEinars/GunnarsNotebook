@@ -3,19 +3,30 @@
 
 $MsysPath = "C:\Users\goe\msys64\mingw64\bin"
 $NodePath = "C:\Users\goe\nodejs"
+$CargoPath = "C:\Users\goe\.cargo\bin"
 
 Write-Host "`n--- Initializing Build Environment ---" -ForegroundColor Cyan
 
 # 1. Environment Variable Setup
 if (Test-Path $MsysPath) {
-    # Add MSYS2 tools to the BEGINNING of the PATH
-    $env:PATH = "$MsysPath;$NodePath;" + $env:PATH
+    # Add MSYS2 + Node + Cargo to the BEGINNING of the PATH. Cargo is pinned
+    # explicitly (not left to the interactive PowerShell profile) so dev launches are
+    # self-contained and work from ANY shell — non-interactive, CI, an agent, or a
+    # scheduled task. Without it, `cargo metadata ... program not found` fails the
+    # Tauri dev launch cryptically when the profile has not added ~/.cargo/bin.
+    $env:PATH = "$MsysPath;$NodePath;$CargoPath;" + $env:PATH
     $env:LIBRARY_PATH = "$MsysPath\..\lib"
     $env:CPATH = "$MsysPath\..\include"
     Write-Host "[OK] MSYS2 MingW64 tools added to PATH." -ForegroundColor Green
 } else {
     Write-Host "[FAIL] MSYS2 not found at $MsysPath." -ForegroundColor Red
     exit 1
+}
+
+# Fail early with a clear message if the Rust toolchain is not where we expect it
+# (mirrors the MSYS2 guard above — beats a cryptic "cargo metadata: program not found").
+if (-not (Test-Path $CargoPath)) {
+    Write-Host "[WARN] Cargo not found at $CargoPath — relying on ambient PATH. If the launch fails with 'cargo ... program not found', install rustup or fix this path." -ForegroundColor Yellow
 }
 
 # 2. Kill any stale processes
