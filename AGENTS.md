@@ -107,6 +107,27 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
   resolvers in `planningLayer.ts`: `autonomousUsesCloud()` (base, urgency-independent) and
   `autonomousUsesCloudForUrgency(score)` (per-cycle).
 
+### Swapping the local model — checklist
+
+The qwen3:4b→qwen3.5:4b swap broke four things at once and the whole test suite stayed green,
+because "which backend serves this model" was hand-derived in each place. Ask
+[`aiRouting.ts`](src/renderer/lib/aiRouting.ts) instead of re-deriving it, and work this list:
+
+1. `MODELS.foreground` in `models.ts` + `default_foreground_model()` in `constants.rs`, and add
+   the new GGUF to `default_gguf_model_path()` **above** the legacy fallbacks.
+2. `grep -rn "<old-model-id>" src src-tauri/src` — every string match. Watch for prefix matching
+   (`startsWith('qwen3.5')` matched the unrelated Ollama tag `qwen3.5:397b-cloud`).
+3. Bump the `useAiSettingsStore` persist `version` + add a migration; `foregroundModel` is fixed,
+   so overwrite any stored value.
+4. `tokenManager.ts` context/output limits — keep the legacy ids so stale state still resolves.
+5. **Re-measure, don't assume.** `llama-bench -m <gguf> -t 4,6,8,10,12 -p 512 -n 128` for the
+   thread default, and `-p 512,2048,4096` for depth. Update `TTF.prefillTokPerSec` and the perf
+   comments with measured numbers — the previous ones were invented and all wrong.
+6. Verify against a live llama-server before trusting the app: non-thinking reply, thinking reply
+   (capped), and a native tool call under `--jinja`.
+7. `npm run test` + `npx tsc --noEmit` + **`npm run test:e2e:tauri`** — only the last one exercises
+   boot → IPC → Rust → SQLite, which is where all four of those bugs lived.
+
 ### Build rules (Windows GNU) — non-negotiable
 
 - Toolchain: **MSYS2 MingW64**, target `x86_64-pc-windows-gnu`.
