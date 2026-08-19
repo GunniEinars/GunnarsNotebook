@@ -552,10 +552,16 @@ export class OllamaService {
       const runningModels: any[] = data.running_models || [];
       const defaultModelLoaded: boolean = data.default_model_loaded || false;
 
-      // Check if foreground model is available (minimum requirement)
-      const foregroundModel = MODELS.foreground;
-      const hasForeground = availableModels.some(
-        (m: string) => m === foregroundModel || m.startsWith(foregroundModel.split(':')[0])
+      // Ollama serves ONLY vision, OCR and embeddings — the main text model runs on
+      // llama-server (AI_BACKEND in constants.rs), so its absence from Ollama's tag list
+      // says nothing about its health. The old check here passed only by ACCIDENT: it
+      // prefix-matched `qwen3.5` against the unrelated `qwen3.5:397b-cloud` cloud tag.
+      // Remove that tag and modelLoaded would have gone false, hard-failing
+      // localDocAnalyzer on a perfectly healthy model. llama-server health is reported
+      // separately (llama_server_status / the Settings infra tab).
+      const ollamaServed = [MODELS.vision, MODELS.ocr, MODELS.embedding];
+      const missing = ollamaServed.filter(
+        (want) => !availableModels.some((have) => have === want || have.startsWith(want))
       );
 
       // Use backend data for loaded model
@@ -564,10 +570,12 @@ export class OllamaService {
 
       const status: OllamaHealthStatus = {
         healthy: true,
-        modelLoaded: defaultModelLoaded || hasForeground,
+        // Ollama is usable if it reports a default model loaded or has any model at all.
+        // The foreground model is deliberately NOT part of this judgement.
+        modelLoaded: defaultModelLoaded || availableModels.length > 0,
         availableModels,
         loadedModel,
-        missingModels: hasForeground ? undefined : [foregroundModel],
+        missingModels: missing.length > 0 ? missing : undefined,
       };
 
       this.healthCache = { status, timestamp: now };
@@ -826,25 +834,44 @@ export class OllamaService {
 
     try {
       console.log(`[OllamaService] Warming up model (direct, no queue): ${model}`);
-      // MUST use /api/chat (not /api/generate) — Ollama treats them as separate contexts
-      const messages = this.suppressThinking(
-        [{ role: 'user', content: MODELS.WARMUP.prompt }],
-        model
-      );
-      const body: Record<string, unknown> = {
-        model,
-        messages,
-        stream: false,
-        keep_alive: getModelKeepAlive(model), // per-model residency
-        ...(this.needsThinkFalse(model) && { think: false }),
-        options: {
-          num_predict: MODELS.WARMUP.maxTokens,
-          num_ctx: STANDARD_NUM_CTX,
-          temperature: 0,
-        },
-      };
 
-      await this.fetchFromOllama('/api/chat', body, undefined, 300000);
+      if (model === MODELS.foreground) {
+        // The main brain is served by llama-server, NOT Ollama (AI_BACKEND in constants.rs).
+        // Ollama has never held this GGUF, so warming it via /api/chat below 404s. That is
+        // not cosmetic: RequestQueue calls this as onModelWarmup before every model switch
+        // and REJECTS the queued request when it returns false — so one photo/OCR request
+        // (which legitimately switches _currentModel to an Ollama model) would break the
+        // next local text request, including every Atlas planning cycle.
+        // ai_text_chat_blocking resolves the backend via BackendRouter, so this follows
+        // AI_BACKEND wherever it points.
+        await this.backendAwareTextChat(
+          [{ role: 'user', content: MODELS.WARMUP.prompt }],
+          model,
+          MODELS.WARMUP.maxTokens,
+          0
+        );
+      } else {
+        // Vision / OCR genuinely live in Ollama.
+        // MUST use /api/chat (not /api/generate) — Ollama treats them as separate contexts
+        const messages = this.suppressThinking(
+          [{ role: 'user', content: MODELS.WARMUP.prompt }],
+          model
+        );
+        const body: Record<string, unknown> = {
+          model,
+          messages,
+          stream: false,
+          keep_alive: getModelKeepAlive(model), // per-model residency
+          ...(this.needsThinkFalse(model) && { think: false }),
+          options: {
+            num_predict: MODELS.WARMUP.maxTokens,
+            num_ctx: STANDARD_NUM_CTX,
+            temperature: 0,
+          },
+        };
+
+        await this.fetchFromOllama('/api/chat', body, undefined, 300000);
+      }
 
       // Update queue's model tracking
       (this.requestQueue as any)._currentModel = model;
@@ -929,37 +956,17 @@ export class OllamaService {
     const startTime = Date.now();
     console.log(`[OllamaService] Warming up foreground model: ${model}...`);
 
-    // The foreground model is served by llama-server, NOT Ollama (see AI_BACKEND in
-    // constants.rs). Ollama has never held this GGUF, so the previous path — /api/ps
-    // to compare loaded models, then POST /api/chat — asked Ollama for a model it does
-    // not have, 404'd on every startup, and logged "CRITICAL: AI features will NOT
-    // work" while the app was in fact perfectly healthy.
-    //
-    // Route the warmup through the same backend-aware path real text requests use.
-    // ai_text_chat_blocking resolves the backend via BackendRouter, so this stays
-    // correct if AI_BACKEND is ever switched back to Ollama.
-    try {
-      await this.backendAwareTextChat(
-        [{ role: 'user', content: MODELS.WARMUP.prompt }],
-        model,
-        MODELS.WARMUP.maxTokens,
-        0
-      );
-      console.log(
-        `[OllamaService] Foreground model warm via backend router (${Date.now() - startTime}ms)`
-      );
-      // Mirror the existing warmupModelDirect pattern for the queue's model tracker.
-      (this.requestQueue as any)._currentModel = model;
-      return true;
-    } catch (err) {
-      // Non-fatal: llama-server loads the GGUF at process start and keeps it resident,
-      // so a failed warmup costs first-request latency, not function.
-      console.warn(
-        `[OllamaService] Foreground model warmup failed after ${Date.now() - startTime}ms:`,
-        err
-      );
-      return false;
-    }
+    // Delegate to warmupModelDirect, which routes the foreground model to llama-server
+    // via BackendRouter. The previous implementation here did its own Ollama /api/ps
+    // comparison and POST /api/chat, asking Ollama for a GGUF it has never held: it 404'd
+    // on every startup and logged "CRITICAL: AI features will NOT work" on a healthy app.
+    // One warmup path, one backend decision.
+    const ok = await this.warmupModelDirect(model);
+
+    console.log(
+      `[OllamaService] Foreground model warmup ${ok ? 'SUCCESS' : 'FAILED'} (${Date.now() - startTime}ms)`
+    );
+    return ok;
   }
 
   /**

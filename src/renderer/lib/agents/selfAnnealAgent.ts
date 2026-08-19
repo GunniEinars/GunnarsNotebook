@@ -26,9 +26,13 @@ const SELF_ANNEAL_CONFIG: AgentConfig = {
   enabled: true,
 };
 
+// Models that must be present IN OLLAMA. The main text model is deliberately absent:
+// it is a llama-server GGUF (AI_BACKEND in constants.rs), never an Ollama tag, so
+// listing it here raised a false "Missing AI Models" alert offering to run
+// `ollama pull qwen3.5:4b` — which would pull an unrelated model and waste GBs.
 const REQUIRED_MODELS = [
-  'qwen3.5:4b', // Unified model — 37.1 tok/s prefill / 10.4 tok/s gen on 32GB CPU
   'nomic-embed-text', // Embeddings for RAG
+  'qwen3-vl', // Vision — image Q&A, photo analysis
 ];
 
 export class SelfAnnealAgent extends BaseAgent {
