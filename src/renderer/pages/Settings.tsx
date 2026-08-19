@@ -1,4 +1,4 @@
-﻿import { useState, useEffect } from 'react';
+﻿import { useState, useEffect, useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/card';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
 import { Button } from '../components/ui/button';
@@ -472,6 +472,17 @@ export function Settings() {
     }
   };
 
+  // Unsaved-changes detection. The Save button is always visible, so without this a user can
+  // flip a toggle, navigate away, and silently lose it — settings here are a DRAFT until saved.
+  // Compare only the AiSettings keys: aiDraft is seeded by spreading the whole zustand store,
+  // which also carries its action functions.
+  const aiDirty = useMemo(() => {
+    return (Object.keys(AI_SETTINGS_DEFAULTS) as Array<keyof AiSettings>).some(
+      (k) => JSON.stringify(aiDraft[k]) !== JSON.stringify((aiSettingsStore as any)[k])
+    );
+  }, [aiDraft, aiSettingsStore]);
+
+
   const patchAiDraft = (patch: Partial<AiSettings>) => {
     setAiDraft((prev) => ({ ...prev, ...patch }));
   };
@@ -641,7 +652,11 @@ export function Settings() {
             Configure your application and AI preferences
           </p>
         </div>
-        <Button onClick={handleSave} disabled={saving}>
+        <div className="flex items-center gap-3">
+          {aiDirty && (
+            <span className="text-xs text-amber-500 font-medium">Unsaved changes</span>
+          )}
+          <Button onClick={handleSave} disabled={saving} variant={aiDirty ? 'default' : 'outline'}>
           {saving ? (
             <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
           ) : (
@@ -649,6 +664,7 @@ export function Settings() {
           )}
           Save Changes
         </Button>
+        </div>
       </div>
 
       <Tabs defaultValue="ai" className="max-w-3xl">
@@ -1218,7 +1234,7 @@ export function Settings() {
                     reasoning is generated at ~9 tok/s before the first visible word, so a hard
                     question takes about a minute instead of a few seconds. The block is capped so it
                     cannot run away. Chat only — tools, agents and the Atlas loop always stay
-                    non-thinking. Takes effect on the next message, no restart.
+                    non-thinking. Applies from your next message once you hit Save - no restart needed.
                   </p>
                 </div>
                 <Switch
