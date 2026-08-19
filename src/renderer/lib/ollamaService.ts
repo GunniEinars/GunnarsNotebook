@@ -23,13 +23,15 @@
  */
 
 import { AgentResponse } from '../types/agent';
-import { ToolCall } from '@/shared/types';
 import { MODELS, logRequestMetrics, getModelKeepAlive } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { tauriAdapter } from './tauriAdapter';
 import { isLlamaServerModel, ollamaServedModels } from './aiRouting';
 import { needsThinkFalse, stripThinkingContent, suppressThinking } from './aiThinkUtils';
 import { RequestQueue, aiRequestQueue } from './aiRequestQueue';
+import { noteUserRequest as markUserRequest, lastUserRequestTime as getLastUserRequestTime } from './aiActivity';
+import { backendAwareTextChat } from './aiBackendChat';
+import { buildMessages, parseJsonResponse, extractToolCalls } from './aiMessageUtils';
 
 // ============================================================================
 // TYPES
@@ -212,7 +214,6 @@ export class OllamaService {
   private _essentialWarmupPromise: Promise<boolean> | null = null;
 
   // Idle tracking — background agents check this before submitting LLM jobs
-  private _lastUserRequestTime = 0;
 
   get isWarmingUp(): boolean {
     return this._isWarmingUp;
@@ -266,12 +267,12 @@ export class OllamaService {
    * Background agents use this to check idle time before running.
    */
   get lastUserRequestTime(): number {
-    return this._lastUserRequestTime;
+    return getLastUserRequestTime();
   }
 
   /** Mark that a user-facing request just started. Called by interactive paths only. */
   noteUserRequest(): void {
-    this._lastUserRequestTime = Date.now();
+    markUserRequest();
   }
 
   // Public getters for model names (backward compatibility)
@@ -621,7 +622,7 @@ export class OllamaService {
         // next local text request, including every Atlas planning cycle.
         // ai_text_chat_blocking resolves the backend via BackendRouter, so this follows
         // AI_BACKEND wherever it points.
-        await this.backendAwareTextChat(
+        await backendAwareTextChat(
           [{ role: 'user', content: MODELS.WARMUP.prompt }],
           model,
           MODELS.WARMUP.maxTokens,
@@ -758,59 +759,9 @@ export class OllamaService {
   // MESSAGE HELPERS
   // ============================================================================
 
-  private buildMessages(
-    systemPrompt: string | undefined,
-    userContent: string,
-    images?: string[]
-  ): Array<{ role: string; content: string; images?: string[] }> {
-    const messages: Array<{ role: string; content: string; images?: string[] }> = [];
-    if (systemPrompt) {
-      messages.push({ role: 'system', content: systemPrompt });
-    }
-    const userMsg: { role: string; content: string; images?: string[] } = {
-      role: 'user',
-      content: userContent,
-    };
-    if (images && images.length > 0) {
-      userMsg.images = images;
-    }
-    messages.push(userMsg);
-    return messages;
-  }
-
   // ============================================================================
   // UNIFIED CHAT INTERFACE
   // ============================================================================
-
-  /**
-   * Backend-aware non-streaming TEXT chat.
-   *
-   * Routes through `ai_text_chat_blocking` (Rust BackendRouter → AI_BACKEND).
-   * When AI_BACKEND = "llamacpp" this hits llama-server :8080 — the SAME backend
-   * as streaming chat — instead of Ollama :11434. This is the fix for the
-   * split-brain where non-streaming text silently required the model in Ollama too.
-   *
-   * Vision (analyzeImage/chat with images) and embeddings still use Ollama directly.
-   *
-   * Returns Ollama-shaped JSON ({ message: { content } }) for parser compatibility.
-   */
-  private async backendAwareTextChat(
-    messages: Array<{ role: string; content: string }>,
-    model: string,
-    maxTokens: number,
-    temperature: number,
-    signal?: AbortSignal
-  ): Promise<any> {
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    // Send only role + content — strip any images field (vision never uses this path)
-    const textMessages = messages.map((m) => ({ role: m.role, content: m.content }));
-    return tauriAdapter.invoke<any>('ai_text_chat_blocking', {
-      messages: textMessages,
-      model,
-      maxTokens,
-      temperature,
-    });
-  }
 
   /**
    * Execute a chat request (non-streaming).
@@ -828,14 +779,14 @@ export class OllamaService {
     return this.requestQueue.enqueue(selectedModel, 'chat-request', async () => {
       const startTime = Date.now();
       const messages = this.suppressThinking(
-        this.buildMessages(systemPrompt, prompt),
+        buildMessages(systemPrompt, prompt),
         selectedModel
       );
 
       try {
         // Backend-aware non-streaming TEXT inference (llama.cpp :8080, not Ollama :11434).
         console.log(`[OllamaService] Chat request via backend-aware path (${selectedModel})`);
-        const data = await this.backendAwareTextChat(
+        const data = await backendAwareTextChat(
           messages,
           selectedModel,
           CHAT_NUM_PREDICT(),
@@ -894,7 +845,7 @@ export class OllamaService {
 
       try {
         console.log(`[OllamaService] Chat (messages) via backend-aware path ${model}, turns=${messages.length}`);
-        const data = await this.backendAwareTextChat(
+        const data = await backendAwareTextChat(
           preparedMessages,
           model,
           CHAT_NUM_PREDICT(),
@@ -944,12 +895,12 @@ export class OllamaService {
     console.log(`[OllamaService] Tool request via foreground model ${model}`);
 
     const startTime = Date.now();
-    const messages = this.suppressThinking(this.buildMessages(systemPrompt, prompt), model);
+    const messages = this.suppressThinking(buildMessages(systemPrompt, prompt), model);
 
     return this.requestQueue.enqueue(model, 'tool-request', async () => {
       try {
         // Backend-aware: tool routing uses low temperature for deterministic JSON.
-        const data = await this.backendAwareTextChat(
+        const data = await backendAwareTextChat(
           messages,
           model,
           TOOL_NUM_PREDICT(),
@@ -959,8 +910,8 @@ export class OllamaService {
         const duration = Date.now() - startTime;
 
         const responseText = this.stripThinkingContent(data.message?.content || '');
-        const parsed = this.parseJsonResponse(responseText);
-        const toolCalls = this.extractToolCalls(parsed);
+        const parsed = parseJsonResponse(responseText);
+        const toolCalls = extractToolCalls(parsed);
 
         // Log metrics
         logRequestMetrics({
@@ -1004,7 +955,7 @@ export class OllamaService {
     const startTime = Date.now();
 
     const messages = this.suppressThinking(
-      this.buildMessages(options.systemPrompt, options.prompt),
+      buildMessages(options.systemPrompt, options.prompt),
       model
     );
 
@@ -1348,41 +1299,6 @@ export class OllamaService {
   // ============================================================================
   // RESPONSE PARSING
   // ============================================================================
-
-  private parseJsonResponse(text: string): any {
-    try {
-      return JSON.parse(text);
-    } catch {
-      // Try to extract JSON from markdown code blocks
-      const codeBlockMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-      if (codeBlockMatch) {
-        try {
-          return JSON.parse(codeBlockMatch[1].trim());
-        } catch {
-          return { response: text };
-        }
-      }
-      return { response: text };
-    }
-  }
-
-  private extractToolCalls(parsed: any): ToolCall[] {
-    if (parsed.tool_calls && Array.isArray(parsed.tool_calls)) {
-      return parsed.tool_calls.map((tc: any) => ({
-        id: tc.id || `tool-${Date.now()}`,
-        name: tc.function?.name || tc.name,
-        args: tc.function?.arguments || tc.args || tc.parameters || {},
-      }));
-    }
-    if (parsed.tools && Array.isArray(parsed.tools)) {
-      return parsed.tools.map((t: any) => ({
-        id: t.id || `tool-${Date.now()}`,
-        name: t.name,
-        args: t.args || t.parameters || {},
-      }));
-    }
-    return [];
-  }
 
   private updateHealthCache(model: string): void {
     // A successful call against the llama-server model says NOTHING about Ollama, and this
