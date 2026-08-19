@@ -32,6 +32,7 @@ import { ConfirmDialog } from '../ui/confirm-dialog';
 import type { ToolCall } from '@/shared/types';
 
 import { useAiConversationStore } from '../../store/useAiConversationStore';
+import { MODELS } from '../../lib/models';
 
 interface Message {
   role: 'user' | 'assistant' | 'system';
@@ -555,7 +556,7 @@ export function ChatInterface() {
         role: 'assistant',
         content: `Sorry, I encountered an error: ${errorContent}\n\nPlease check:\n${
           aiProvider === 'ollama'
-            ? '• The local text model (llama-server) is running on port 8080 with qwen3:4b loaded\n• Ollama is running on port 11434 (vision · embeddings)'
+            ? '• The local text model (llama-server) is running on port 8080 with ' + MODELS.foreground + ' loaded\n• Ollama is running on port 11434 (vision · embeddings)'
             : '• Your OpenRouter API key is configured in Settings\n• You have credits in your OpenRouter account'
         }`,
         timestamp: new Date(),

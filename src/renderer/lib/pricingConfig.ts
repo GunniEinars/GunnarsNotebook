@@ -105,6 +105,14 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
     },
 
     // Ollama Models (Free - no cost)
+    // Local main model (llama-server, not Ollama — but keyed under the local provider
+    // so cost tracking resolves it explicitly rather than via the cheapest-match fallback).
+    'ollama:qwen3.5:4b': {
+        inputPer1k: 0,
+        outputPer1k: 0,
+        currency: 'USD',
+        lastUpdated: '2026-08-19'
+    },
     'ollama:qwen2.5:7b-instruct': {
         inputPer1k: 0,
         outputPer1k: 0,

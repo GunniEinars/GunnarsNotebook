@@ -2,9 +2,9 @@
  * Ollama Service — Single-Brain Local AI Backend for Gunnars Notebook
  *
  * Model Architecture (CPU-first, single-brain, 32GB RAM):
- * - Main:       qwen3:4b-instruct — ALL non-vision, non-embedding work
+ * - Main:       the local main model (MODELS.foreground) — ALL non-vision, non-embedding work
  *               keep_alive=-1 (always resident), num_ctx=16384 (fixed)
- *               ~80 tok/s prefill; TTF floor 120s on cold CPU
+ *               ~34 tok/s prefill, ~10 tok/s generation (measured); served by llama-server
  * - Vision:     qwen3-vl:4b-instruct — image Q&A, diagrams, OCR fallback
  *               keep_alive=600s (10 min TTL)
  * - OCR:        maternion/LightOnOCR-2:1b — document text extraction (ingest_worker)
@@ -12,8 +12,8 @@
  * - Embeddings: nomic-embed-text:latest — RAG / semantic search only
  *               keep_alive=60s (1 min TTL); bypasses RequestQueue
  *
- * KEY DESIGN: All chat/tool requests go through a single RequestQueue that
- * serializes access to Ollama. Prevents concurrent model thrashing on CPU.
+ * KEY DESIGN: All local requests go through a single shared RequestQueue (aiRequestQueue.ts) that
+ * serializes local inference. Prevents concurrent model thrashing on CPU.
  * No two local text models compete — single 4B model owns all text work.
  *
  * Streaming is REQUIRED for all foreground chat (improves perceived latency).
@@ -709,7 +709,7 @@ export class OllamaService {
   }
 
   /**
-   * Warm up the FOREGROUND model (qwen3:4b) on startup.
+   * Warm up the FOREGROUND model on startup.
    * This is the always-on model — must be resident before the first user interaction.
    * Heavy model (qwen3.5:4b) is loaded on-demand, not at startup.
    */
@@ -1213,7 +1213,7 @@ export class OllamaService {
       try {
         const STREAM_TIMEOUT = 600000;
         // Single model — uniform timeouts.
-        // qwen3:4b: cold load ~10s, prefill ~80 tok/s → LOAD_TIMEOUT=30s, TOKEN_TIMEOUT=30s
+        // Local main model: cold load ~3s, prefill ~34 tok/s (measured) → LOAD_TIMEOUT=30s, TOKEN_TIMEOUT=30s
         // CRITICAL: LOAD_TIMEOUT must respect ttfDeadlineMs when provided — the TTF
         // deadline from agentController is now ~30-47s for typical contexts.
         // Use full TTF deadline as the load timeout — callers (agentController) already

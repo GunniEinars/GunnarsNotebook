@@ -4,7 +4,7 @@
  * ARCHITECTURE (single-brain, simplified from dual-queue):
  *
  *   JobQueue  — one priority queue for all background agents.
- *               All jobs use the single main model (qwen3.5:9b).
+ *               All jobs use the single main model (MODELS.foreground).
  *               Priority: INTERACTIVE > NEAR_REALTIME > BACKGROUND
  *
  *   EventCoalescer — batches rapid events to prevent agent spam.
@@ -14,6 +14,7 @@
  */
 
 import { AppEvent, AppEventType } from './eventBus';
+import { MODELS } from './models';
 
 // ============================================================================
 // TYPES
@@ -211,7 +212,7 @@ class AgentScheduler {
   start(): void {
     if (this.isRunning) return;
     this.isRunning = true;
-    console.log('[Scheduler] Started — single job queue (qwen3.5:9b)');
+    console.log(`[Scheduler] Started — single job queue (${MODELS.foreground})`);
   }
 
   stop(): void {

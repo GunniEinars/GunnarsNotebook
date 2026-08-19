@@ -1,7 +1,7 @@
 /**
- * Local CatchUp Handler — Designed for qwen3:4b-instruct on CPU
+ * Local CatchUp Handler — Designed for the local main model on CPU
  *
- * qwen3:4b-instruct upgrade: enhanced multi-item extraction and structured output.
+ * main-model upgrade: enhanced multi-item extraction and structured output.
  * Reliable extraction of tasks + events + notes with better context understanding.
  * Optimized for larger context windows and improved reasoning capabilities.
  */

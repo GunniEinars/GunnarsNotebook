@@ -40,9 +40,9 @@ export interface CatchUpPolicy {
 }
 
 /**
- * Local CatchUp policy — qwen3:4b-instruct (9.4B params, 32K ctx, always-resident)
+ * Local CatchUp policy — the local main model (4B params, 16K ctx used, always-resident)
  *
- * qwen3:4b-instruct is significantly more capable than qwen3.5:9b was:
+ * The current 4B main model is materially stronger than the 9B it replaced:
  * - Reliably follows multi-item extraction instructions
  * - Handles tasks, events, AND notes in one pass
  * - 128K context — 4000 chars is trivial
@@ -51,7 +51,7 @@ export interface CatchUpPolicy {
 export const LOCAL_CATCHUP_POLICY: CatchUpPolicy = {
   mode: 'local',
 
-  // Input limits — 8000 chars covers most meeting notes comfortably (qwen3:4b handles 8K easily)
+  // Input limits — 8000 chars covers most meeting notes comfortably (the local main model handles 8K easily)
   maxInputChars: 8000,
   maxAttachedFiles: 1,
 

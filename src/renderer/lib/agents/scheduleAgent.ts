@@ -1,7 +1,7 @@
 /**
  * Schedule Agent - Analyzes project timeline and predicts delays
  * 
- * Qwen3 Model: Uses qwen3:4b for schedule analysis (good balance of speed and intelligence)
+ * Qwen3 Model: Uses the local main model for schedule analysis (good balance of speed and intelligence)
  * 
  * Features:
  * - Critical path analysis
@@ -19,7 +19,7 @@ import { toolExecutor } from '../toolExecutor';
 const SCHEDULE_AGENT_CONFIG: AgentConfig = {
     id: 'schedule-agent',
     name: 'Schedule Agent',
-    description: 'Analyzes project timeline and predicts delays or conflicts using qwen3:4b',
+    description: 'Analyzes project timeline and predicts delays or conflicts using the local main model',
     model: MODELS.foreground,
     triggers: [
         'task:deadline_changed',

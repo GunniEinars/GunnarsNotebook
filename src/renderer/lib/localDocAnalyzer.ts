@@ -1,7 +1,7 @@
 /**
  * Local Document Analyzer — Staged Extraction Pipeline
  *
- * Designed for qwen3.5:9b on CPU.
+ * Designed for the local main model on CPU (see MODELS.foreground).
  *
  * Architecture:
  * 1. Select relevant sections (deterministic, pre-model)
@@ -34,7 +34,7 @@ export interface LocalDocAnalyzerConfig {
 }
 
 /**
- * Local policy — tuned for qwen3.5:9b (9.4B params, 32K ctx, CPU-resident)
+ * Local policy — tuned for the local main model (4B params, 16K ctx used, CPU-resident)
  * Enhanced capabilities: larger context window, more structured output, better extraction.
  */
 export const LOCAL_DOC_ANALYZER_CONFIG: LocalDocAnalyzerConfig = {

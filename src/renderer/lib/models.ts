@@ -288,7 +288,7 @@ export interface ModePolicy {
 // Context budget is configurable via useAiSettingsStore.localContextChars.
 export const LOCAL_POLICY: ModePolicy = {
   mode: 'local',
-  maxContextChars: 10000, // Balanced for document analysis - qwen3.5:9b handles 10K chars well
+  maxContextChars: 10000, // Balanced for document analysis - the local main model handles 10K chars well
   maxHistoryTurns: 6, // 6 turns = 3 full exchanges — enough for multi-step PM conversations
   summaryBudgetChars: 600,
   ragBudgetChars: 6000, // Increased from 2000 to allow more context for document analysis

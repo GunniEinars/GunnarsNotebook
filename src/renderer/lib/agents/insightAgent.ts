@@ -1,7 +1,7 @@
 /**
  * Insight Agent - Generates high-level insights about project patterns
  *
- * Qwen3 Model: Uses qwen3:4b for insight generation (good balance of speed and intelligence)
+ * Qwen3 Model: Uses the local main model for insight generation (good balance of speed and intelligence)
  *
  * Features:
  * - Project health analysis
@@ -18,7 +18,7 @@ import { MODELS } from '../models';
 const INSIGHT_AGENT_CONFIG: AgentConfig = {
   id: 'insight-agent',
   name: 'Insight Agent',
-  description: 'Generates insights about project patterns and progress using qwen3:4b',
+  description: 'Generates insights about project patterns and progress using the local main model',
   model: MODELS.foreground,
   triggers: ['timer:hour', 'project:viewed'],
   priority: 'low',

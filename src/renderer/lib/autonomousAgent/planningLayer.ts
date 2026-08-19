@@ -6,7 +6,7 @@
  * Fix G: Session override — user directive prepended at highest priority
  * Fix H: relatedTaskId extracted from AI response for snooze support
  *
- * Routes to cloud (OpenRouter/Gemini) when configured, falls back to local qwen3:4b.
+ * Routes to cloud (OpenRouter/Gemini) when configured, falls back to the local main model.
  */
 
 import { ollamaService } from '../ollamaService';

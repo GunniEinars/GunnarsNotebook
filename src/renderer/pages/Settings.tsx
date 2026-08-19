@@ -1460,7 +1460,7 @@ export function Settings() {
                   {
                     value: 'local' as const,
                     label: '💻 Local (hybrid)',
-                    desc: 'Recommended. Routine cycles run free on local qwen3:4b; high-urgency cycles escalate to cloud for better judgment + a reliable alert. Content actions stay approval-gated.',
+                    desc: `Recommended. Routine cycles run free on local ; high-urgency cycles escalate to cloud for better judgment + a reliable alert. Content actions stay approval-gated.`,
                     color: 'border-green-500/50 bg-green-500/5',
                   },
                   {

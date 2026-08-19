@@ -1,7 +1,7 @@
 /**
  * Risk Agent - Continuously scans for project risks
  * 
- * Qwen3 Model: Uses qwen3:4b for risk analysis (good balance of speed and intelligence)
+ * Qwen3 Model: Uses the local main model for risk analysis (good balance of speed and intelligence)
  * 
  * Monitors:
  * - Notes for risk indicators
@@ -19,7 +19,7 @@ import { MODELS } from '../models';
 const RISK_AGENT_CONFIG: AgentConfig = {
     id: 'risk-agent',
     name: 'Risk Agent',
-    description: 'Scans for project risks and flags them proactively using qwen3:4b',
+    description: 'Scans for project risks and flags them proactively using the local main model',
     model: MODELS.foreground,
     triggers: [
         'note:created',

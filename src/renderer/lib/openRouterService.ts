@@ -6,7 +6,7 @@
  * Roles by provider mode:
  *   ollama   → not used (pure local)
  *   hybrid   → used only for doc analysis (hasInlineDocContext) + TTF consent fallback
- *   openrouter → all text requests go here (replaces local qwen3:4b)
+ *   openrouter → all text requests go here (replaces the local main model)
  *
  * Uses OpenAI-compatible streaming API via OpenRouter.
  * Converts function_call / tool_calls → action blocks for unified execution.

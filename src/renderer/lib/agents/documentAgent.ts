@@ -2,7 +2,7 @@
  * Document Agent - Processes documents and notes to extract actionable information
  * 
  * Single Model Stack (Local-first):
- * - Uses qwen3:4b for all document processing (fast, efficient, single model)
+ * - Uses the local main model for all document processing (fast, efficient, single model)
  * - Delegates image/vision tasks to VisionAgent (qwen3-vl:4b)
  * 
  * Features:
@@ -78,7 +78,7 @@ export class DocumentAgent extends BaseAgent {
     }
 
     /**
-     * Single-stage note analysis using qwen3:4b only
+     * Single-stage note analysis using the local main model only
      * No deep synthesis - single model for all processing
      */
     private async analyzeNoteTwoStage(
@@ -92,7 +92,7 @@ export class DocumentAgent extends BaseAgent {
             return null;
         }
 
-        // Single extraction with qwen3:4b (no deep synthesis)
+        // Single extraction with the local main model (no deep synthesis)
         const fastPrompt = FAST_EXTRACTION_PROMPT
             .replace('{title}', note.title)
             .replace('{content}', note.content.substring(0, 2000));

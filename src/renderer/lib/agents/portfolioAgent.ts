@@ -1,7 +1,7 @@
 /**
  * Portfolio Agent - Cross-project portfolio intelligence
  * 
- * Model: qwen3:4b (medium tier - good balance of speed and intelligence)
+ * Model: the local main model (single tier - good balance of speed and intelligence)
  * 
  * Provides portfolio-level insights:
  * - Aggregated metrics across all projects
@@ -18,7 +18,7 @@ import { MODELS } from '../models';
 const PORTFOLIO_AGENT_CONFIG: AgentConfig = {
     id: 'portfolio-agent',
     name: 'Portfolio Agent',
-    description: 'Provides cross-project portfolio intelligence using qwen3:4b',
+    description: 'Provides cross-project portfolio intelligence using the local main model',
     model: MODELS.foreground,
     triggers: [
         'timer:daily',

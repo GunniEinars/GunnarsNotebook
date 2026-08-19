@@ -43,7 +43,7 @@ export interface AiSettings {
   // ── Model Configuration ──────────────────────────────────────────────────────
   /**
    * Main model — the single always-live assistant brain.
-   * Default: qwen3.5:9b
+   * Default: MODELS.foreground
    */
   foregroundModel: string;
 
@@ -89,7 +89,7 @@ export interface AiSettings {
   localThinking: boolean;
 
   // ── Context Configuration ────────────────────────────────────────────────────
-  /** Local mode context budget in characters (for qwen3.5:9b model). Default: 8000 */
+  /** Local mode context budget in characters (for the local main model). Default: 8000 */
   localContextChars: number;
 
   // ── Trust Level ──────────────────────────────────────────────────────────────

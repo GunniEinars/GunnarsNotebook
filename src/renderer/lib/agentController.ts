@@ -762,7 +762,7 @@ export class AgentController {
           console.warn('[AgentController] Missing models:', health.missingModels);
         }
 
-        // Warmup foreground model (qwen3:4b) on startup — resident indefinitely (keep_alive=-1).
+        // Warmup foreground model (the local main model) on startup — resident indefinitely (keep_alive=-1).
         // Single main model — warm on startup, always resident.
         ollamaService
           .warmupEssentialModel()
@@ -1565,7 +1565,7 @@ export class AgentController {
           );
         }
         // ── Ollama path with TTF timeout + OpenRouter auto-fallback ─────────
-        // No pre-flight ping here — qwen3.5:9b on CPU takes 35-75s cold start,
+        // No pre-flight ping here — the local main model on CPU can take tens of seconds cold,
         // far longer than any reasonable ping timeout. The TTF mechanism inside
         // streamChatResponse already handles model unavailability: effectiveLoadTimeout
         // equals ttfDeadlineMs, so a cold model load is tolerated for the full TTF window.
@@ -3273,7 +3273,7 @@ User's original request: "${message}"`;
    * Keeps the last N messages intact so recent context is verbatim.
    * The summary is prepended as a system note in subsequent message builds.
    *
-   * Uses the FOREGROUND model (qwen3:4b) — it runs post-response while the user reads
+   * Uses the FOREGROUND model (the local main model) — it runs post-response while the user reads
    * the reply, so speed matters. 4b produces adequate fact-dense summaries for this use.
    * The heavy model is reserved for synthesis tasks that the user explicitly initiates.
    *
@@ -3326,7 +3326,7 @@ User's original request: "${message}"`;
       ? `Previous summary: ${context.historySummary}\n\n`
       : '';
 
-    // Use foreground model (qwen3:4b) for history compression — it runs post-response
+    // Use foreground model (the local main model) for history compression — it runs post-response
     // while the user reads the reply. Foreground is fast enough for summaries and is
     // always resident. Using heavy model here would evict it unnecessarily.
     const { foregroundModel: _comprFm } = useAiSettingsStore.getState();

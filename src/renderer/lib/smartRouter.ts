@@ -6,7 +6,7 @@
  * - DIRECT CRUD → Regex-matched list/search ops, no LLM call
  * - CHAT → Everything else goes directly to foreground model
  *
- * Model: qwen3:4b-instruct — handles ALL tiers (single-brain)
+ * Model: the local main model (MODELS.foreground) — handles ALL tiers (single-brain)
  * Vision: qwen3-vl:4b-instruct — image/OCR tasks only
  */
 
