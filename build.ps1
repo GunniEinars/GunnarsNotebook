@@ -11,7 +11,7 @@ Write-Host "`n--- Initializing Build Environment ---" -ForegroundColor Cyan
 if (Test-Path $MsysPath) {
     # Add MSYS2 + Node + Cargo to the BEGINNING of the PATH. Cargo is pinned
     # explicitly (not left to the interactive PowerShell profile) so the build is
-    # self-contained and works from ANY shell — non-interactive, CI, an agent, or a
+    # self-contained and works from ANY shell - non-interactive, CI, an agent, or a
     # scheduled task. Without it, `cargo metadata ... program not found` fails the
     # Tauri build cryptically when the profile hasn't added ~/.cargo/bin.
     $env:PATH = "$MsysPath;$NodePath;$CargoPath;" + $env:PATH
@@ -24,14 +24,14 @@ if (Test-Path $MsysPath) {
 }
 
 # Fail early with a clear message if the Rust toolchain isn't where we expect it
-# (mirrors the MSYS2 guard above — beats a cryptic "cargo metadata: program not found").
+# (mirrors the MSYS2 guard above - beats a cryptic "cargo metadata: program not found").
 if (-not (Test-Path $CargoPath)) {
-    Write-Host "[WARN] Cargo not found at $CargoPath — relying on ambient PATH. If the build fails with 'cargo ... program not found', install rustup or fix this path." -ForegroundColor Yellow
+    Write-Host "[WARN] Cargo not found at $CargoPath - relying on ambient PATH. If the build fails with 'cargo ... program not found', install rustup or fix this path." -ForegroundColor Yellow
 }
 
 # 2. Kill any stale processes
 Write-Host "Checking for stale processes..." -ForegroundColor Cyan
-# Kill the running Tauri app first — it holds WebView2Loader.dll locked
+# Kill the running Tauri app first - it holds WebView2Loader.dll locked
 Get-Process -Name "gunnars-notebook" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 # Kill stale cargo/rustc processes that may hold artifact locks
 Get-Process -Name "cargo","rustc","cc","gcc","ld" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
