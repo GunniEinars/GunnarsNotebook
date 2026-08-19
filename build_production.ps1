@@ -1,4 +1,4 @@
-# Production build script — Tauri installer with MSVC toolchain
+# Production build script - Tauri installer with MSVC toolchain
 $MsysPath = "C:\Users\goe\msys64\mingw64\bin"
 $NodePath = "C:\Users\goe\nodejs"
 
