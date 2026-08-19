@@ -171,7 +171,41 @@ async function main() {
     const stopp = await driver.findElements(By.xpath("//*[contains(text(), 'Stopp')]"));
     console.log(`[e2e] handoff rendered ✓ (blocked/Stopp badge present: ${stopp.length > 0})`);
 
-    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render verified end-to-end.');
+    // ── Multi-project isolation ──
+    // Everything above passes with exactly one project, which is the state that hid a whole
+    // class of bugs: code that quietly assumed projects[0]. Add a SECOND project and assert
+    // its register data does not bleed into the first.
+    console.log('[e2e] creating a second project and checking register isolation …');
+    const projectB = await invoke(driver, 'project_create', { data: { name: 'E2E Second Project', status: 'active' } });
+    if (!projectB?.id || projectB.id === project.id) throw new Error('second project_create failed');
+    const gateB = await invoke(driver, 'coordination_milestone_create', {
+      data: { projectId: projectB.id, name: 'Verkhönnun', sequence: 3, status: 'active' },
+    });
+    await invoke(driver, 'coordination_interface_create', {
+      data: {
+        projectId: projectB.id, milestoneId: gateB.id,
+        providerLabel: 'Burður', consumerLabel: 'Raf',
+        title: 'E2E Handoff — SECOND PROJECT ONLY', status: 'blocked', criticality: 4,
+      },
+    });
+
+    const ifacesA = await invoke(driver, 'coordination_interface_list', { projectId: project.id });
+    const ifacesB = await invoke(driver, 'coordination_interface_list', { projectId: projectB.id });
+    const titlesA = (ifacesA || []).map((i) => i.title);
+    const titlesB = (ifacesB || []).map((i) => i.title);
+
+    if (titlesA.some((t) => t.includes('SECOND PROJECT ONLY'))) {
+      throw new Error(`project A leaked project B's handoff: ${JSON.stringify(titlesA)}`);
+    }
+    if (!titlesB.some((t) => t.includes('SECOND PROJECT ONLY'))) {
+      throw new Error(`project B is missing its own handoff: ${JSON.stringify(titlesB)}`);
+    }
+    if (titlesB.some((t) => t.includes('göt í plötum'))) {
+      throw new Error(`project B leaked project A's handoff: ${JSON.stringify(titlesB)}`);
+    }
+    console.log(`[e2e] isolation ✓ (A has ${titlesA.length}, B has ${titlesB.length}, no cross-talk)`);
+
+    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render + multi-project isolation verified end-to-end.');
   } catch (err) {
     failed = true;
     console.error('\n[e2e] ❌ SMOKE TEST FAILED:', err?.message || err);
