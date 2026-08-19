@@ -27,9 +27,9 @@ import { ToolCall } from '@/shared/types';
 import { MODELS, logRequestMetrics, getModelKeepAlive } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { tauriAdapter } from './tauriAdapter';
-import { eventBus } from './eventBus';
 import { isLlamaServerModel, ollamaServedModels } from './aiRouting';
 import { needsThinkFalse, stripThinkingContent, suppressThinking } from './aiThinkUtils';
+import { RequestQueue, aiRequestQueue } from './aiRequestQueue';
 
 // ============================================================================
 // TYPES
@@ -125,185 +125,9 @@ export function OCR_NUM_PREDICT(): number {
 
 // Per-model keep_alive: foreground=-1 (always-on), vision=600s, ocr=120s, embed=60s.
 // Use getModelKeepAlive(model) per request everywhere.
-
 // ============================================================================
-// REQUEST QUEUE — Serializes all Ollama requests to prevent model thrashing
+// REQUEST QUEUE — moved to aiRequestQueue.ts (shared with the text service)
 // ============================================================================
-
-interface QueueItem<T = any> {
-  model: string;
-  label: string;
-  execute: () => Promise<T>;
-  resolve: (value: T) => void;
-  reject: (reason: any) => void;
-  addedAt: number;
-}
-
-class RequestQueue {
-  private static readonly MAX_QUEUE_SIZE = 50;
-
-  static get MAX_QUEUE(): number {
-    return RequestQueue.MAX_QUEUE_SIZE;
-  }
-  private queue: QueueItem[] = [];
-  private isProcessing = false;
-  private _currentModel: string | null = null;
-
-  get busy(): boolean {
-    return this.isProcessing || this.queue.length > 0;
-  }
-
-  get size(): number {
-    return this.queue.length;
-  }
-
-  get processing(): boolean {
-    return this.isProcessing;
-  }
-
-  get oldestItem(): number {
-    return this.queue.length > 0 ? this.queue[0].addedAt : 0;
-  }
-  private lastPsCheck = 0;
-  private readonly PS_CACHE_TTL = 10000; // 10s cache for /api/ps
-  private readonly baseUrl = 'http://127.0.0.1:11434';
-
-  /** Callback fired when model is about to switch */
-  onModelSwitching?: (fromModel: string | null, toModel: string) => void;
-
-  /** Callback to warmup a model before switching to it */
-  onModelWarmup?: (model: string) => Promise<boolean>;
-
-  get currentModel(): string | null {
-    return this._currentModel;
-  }
-
-  /**
-   * Enqueue a request. Returns a promise that resolves with the result.
-   * Requests are processed sequentially — no concurrent Ollama calls.
-   * Rejects if queue is at capacity.
-   */
-  enqueue<T>(model: string, label: string, execute: () => Promise<T>): Promise<T> {
-    // Check queue size before adding
-    if (this.queue.length >= RequestQueue.MAX_QUEUE) {
-      const error = new Error(
-        `Request queue full (${this.queue.length}/${RequestQueue.MAX_QUEUE_SIZE} items). Try again later.`
-      );
-      console.error(`[RequestQueue] Rejecting request "${label}": ${error.message}`);
-      return Promise.reject(error);
-    }
-
-    // Warn and emit event when queue gets near capacity
-    if (this.queue.length >= RequestQueue.MAX_QUEUE_SIZE * 0.8) {
-      console.warn(
-        `[RequestQueue] Near capacity: ${this.queue.length}/${RequestQueue.MAX_QUEUE_SIZE} items queued — label: "${label}"`
-      );
-      try {
-        eventBus.emit('agent:notification' as any, {
-          type: 'queue:near_capacity',
-          size: this.queue.length,
-          max: RequestQueue.MAX_QUEUE_SIZE,
-        });
-      } catch {
-        // eventBus may not be available
-      }
-    }
-
-    return new Promise<T>((resolve, reject) => {
-      this.queue.push({ model, label, execute, resolve, reject, addedAt: Date.now() });
-      if (!this.isProcessing) {
-        this.processNext();
-      }
-    });
-  }
-
-  private logQueueStats(): void {
-    if (this.queue.length > RequestQueue.MAX_QUEUE_SIZE * 0.8) {
-      console.warn(
-        `[RequestQueue] Queue at ${this.queue.length}/${RequestQueue.MAX_QUEUE_SIZE} (${Math.round(
-          (this.queue.length / RequestQueue.MAX_QUEUE_SIZE) * 100
-        )}%)`
-      );
-    }
-  }
-
-  private async processNext(): Promise<void> {
-    if (this.queue.length === 0) {
-      this.isProcessing = false;
-      return;
-    }
-
-    this.isProcessing = true;
-    this.logQueueStats();
-    const item = this.queue.shift()!;
-
-    // Log model switch if changing models
-    if (item.model !== this._currentModel && item.model !== 'embedding') {
-      const from = this._currentModel;
-      this.onModelSwitching?.(from, item.model);
-
-      // Warmup the new model before executing the actual request
-      if (this.onModelWarmup) {
-        try {
-          const success = await this.onModelWarmup(item.model);
-          if (!success) {
-            throw new Error(`Model ${item.model} warmup failed - cannot load model`);
-          }
-        } catch (warmupError) {
-          console.error(`[RequestQueue] Model warmup failed for ${item.model}:`, warmupError);
-          item.reject(warmupError);
-          this.isProcessing = false;
-          this.processNext();
-          return;
-        }
-      }
-    }
-
-    try {
-      const result = await item.execute();
-      this._currentModel = item.model;
-      item.resolve(result);
-    } catch (error) {
-      item.reject(error);
-    } finally {
-      this.processNext();
-    }
-  }
-
-  /**
-   * Check which model Ollama currently has loaded via GET /api/ps
-   */
-  async checkLoadedModel(): Promise<string | null> {
-    const now = Date.now();
-    if (now - this.lastPsCheck < this.PS_CACHE_TTL && this._currentModel) {
-      return this._currentModel;
-    }
-
-    try {
-      const response = await fetch(`${this.baseUrl}/api/ps`, {
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!response.ok) return this._currentModel;
-
-      const data = await response.json();
-      const models = data.models || [];
-      if (models.length > 0) {
-        this._currentModel = models[0].name || models[0].model || null;
-      } else {
-        this._currentModel = null;
-      }
-      this.lastPsCheck = now;
-      return this._currentModel;
-    } catch {
-      return this._currentModel;
-    }
-  }
-
-  /** Number of pending requests */
-  get pending(): number {
-    return this.queue.length;
-  }
-}
 
 // ============================================================================
 // RETRY UTILITIES FOR TRANSIENT ERRORS
@@ -363,7 +187,8 @@ export class OllamaService {
   // private readonly _RESPONSE_CACHE_TTL = 5 * 60 * 1000;
 
   // Central request queue — ALL Ollama requests go through this
-  private requestQueue = new RequestQueue();
+  // Shared with textAiService — see aiRequestQueue.ts
+  private requestQueue = aiRequestQueue;
 
   // Observability: Track request metrics - reserved for future use
   // private _currentMetrics: RequestMetrics | null = null;
