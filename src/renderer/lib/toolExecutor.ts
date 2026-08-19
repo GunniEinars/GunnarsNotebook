@@ -455,6 +455,11 @@ export class ToolExecutor {
         case 'create_task': {
           const { _projectName, task_name, deadline, ...taskData } = toolCall.args;
 
+          // Set when the project was picked by heuristic rather than from the user's words.
+          // With one project that is harmless; with two or more, silently filing work under the
+          // wrong project is a real PM error, so the reply has to say so (see confirmation below).
+          let projectGuessedName: string | null = null;
+
           // Map model output field names to expected field names
           if (task_name) taskData.title = task_name;
           if (deadline) taskData.dueDate = deadline;
@@ -502,6 +507,7 @@ export class ToolExecutor {
                       new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
                   );
                   taskData.projectId = sortedProjects[0].id;
+                  projectGuessedName = sortedProjects[0].name;
                   console.log(
                     `[ToolExecutor] Project "${resolvedName}" not found, using most recent: ${sortedProjects[0].name}`
                   );
@@ -516,6 +522,7 @@ export class ToolExecutor {
                     new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
                 );
                 taskData.projectId = sortedProjects[0].id;
+                if (projects.length > 1) projectGuessedName = sortedProjects[0].name;
                 console.log(
                   `[ToolExecutor] Auto-selected most recent project: ${sortedProjects[0].name}`
                 );
@@ -598,7 +605,7 @@ export class ToolExecutor {
             ? ` due ${new Date(taskData.dueDate).toLocaleDateString()}`
             : '';
           return {
-            content: `Task "${result.title}" created${dueDateStr}${taskData.priority && taskData.priority !== 'medium' ? ` [${taskData.priority}]` : ''}.`,
+            content: `Task "${result.title}" created${dueDateStr}${taskData.priority && taskData.priority !== 'medium' ? ` [${taskData.priority}]` : ''}${projectGuessedName ? ` — filed under "${projectGuessedName}" (I picked the most recently updated project; name the project if that is wrong)` : ''}.`,
           };
         }
 
