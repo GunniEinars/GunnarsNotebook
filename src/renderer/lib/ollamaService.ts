@@ -28,6 +28,7 @@ import { MODELS, logRequestMetrics, getModelKeepAlive } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { tauriAdapter } from './tauriAdapter';
 import { eventBus } from './eventBus';
+import { isLlamaServerModel, ollamaServedModels } from './aiRouting';
 
 // ============================================================================
 // TYPES
@@ -559,7 +560,7 @@ export class OllamaService {
       // Remove that tag and modelLoaded would have gone false, hard-failing
       // localDocAnalyzer on a perfectly healthy model. llama-server health is reported
       // separately (llama_server_status / the Settings infra tab).
-      const ollamaServed = [MODELS.vision, MODELS.ocr, MODELS.embedding];
+      const ollamaServed = ollamaServedModels();
       const missing = ollamaServed.filter(
         (want) => !availableModels.some((have) => have === want || have.startsWith(want))
       );
@@ -835,7 +836,7 @@ export class OllamaService {
     try {
       console.log(`[OllamaService] Warming up model (direct, no queue): ${model}`);
 
-      if (model === MODELS.foreground) {
+      if (isLlamaServerModel(model)) {
         // The main brain is served by llama-server, NOT Ollama (AI_BACKEND in constants.rs).
         // Ollama has never held this GGUF, so warming it via /api/chat below 404s. That is
         // not cosmetic: RequestQueue calls this as onModelWarmup before every model switch

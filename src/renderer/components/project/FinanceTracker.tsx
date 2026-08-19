@@ -32,9 +32,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { emitDataChanged, DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
 import { printHtmlReport, downloadCSV } from '../../lib/exportUtils';
-import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { getCloudService } from '../../lib/cloudProviderFactory';
 import { MODELS } from '../../lib/models';
+import { cloudEnabled } from '../../lib/aiRouting';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -141,8 +141,7 @@ function fmtMonthLabel(ym: string): string {
 // ── AI parse helper ───────────────────────────────────────────────────────────
 
 async function callAiForHours(text: string): Promise<string> {
-  const { aiProvider } = useAiSettingsStore.getState();
-  const useCloud = aiProvider === 'openrouter' || aiProvider === 'hybrid';
+  const useCloud = cloudEnabled();
   const system = 'You are a JSON-only extraction AI. Return only valid JSON, nothing else.';
   const prompt = `Extract the total hours per discipline from the following Business Central / project time summary text.
 Return ONLY a JSON array of objects with shape: [{"nr":"01","name":"Verkefnastjórnun","hours":350.5}, ...]

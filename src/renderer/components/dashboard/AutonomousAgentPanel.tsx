@@ -55,6 +55,7 @@ import { getSnoozedTasks, unsnoozeTask, type SnoozedTask } from '../../lib/auton
 import { recordFeedback } from '../../lib/autonomousAgent/agentFeedbackService';
 import { getPendingQuestions, answerQuestion, type AgentQuestion } from '../../lib/autonomousAgent/agentQuestionService';
 import { cn } from '@/shared/utils/cn';
+import { providerUsesCloud } from '../../lib/aiRouting';
 
 const LOOP_STATE_LABELS: Record<AgentLoopState, { label: string; color: string; dot: string }> = {
   idle:      { label: 'Idle',      color: 'text-slate-400',   dot: 'bg-slate-400' },
@@ -218,7 +219,7 @@ export function AutonomousAgentPanel() {
   const activeGoalList = activeGoals.filter((g) => g.status === 'active');
   const completedGoalList = activeGoals.filter((g) => g.status === 'completed');
   const stateInfo = LOOP_STATE_LABELS[loopState] ?? LOOP_STATE_LABELS.stopped;
-  const cloudAvailable = (aiProvider === 'openrouter' || aiProvider === 'hybrid') && isAnyCloudConfigured();
+  const cloudAvailable = providerUsesCloud(aiProvider) && isAnyCloudConfigured();
 
   const handleAddGoal = useCallback(() => {
     const text = newGoalText.trim();

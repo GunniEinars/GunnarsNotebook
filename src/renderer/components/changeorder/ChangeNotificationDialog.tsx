@@ -21,7 +21,6 @@ import {
 import { useToast } from '../ui/toast';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { emitDataChanged } from '../../lib/toolExecutor';
-import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { getCloudService } from '../../lib/cloudProviderFactory';
 import { MODELS } from '../../lib/models';
 import { printHtmlReport } from '../../lib/exportUtils';
@@ -40,6 +39,7 @@ import {
 } from './changeNotificationTypes';
 import type { Project } from '@/shared/types';
 import type { CoStatus } from '../../pages/ChangeOrderRegister';
+import { cloudEnabled } from '../../lib/aiRouting';
 
 // Tilkynning records live in the change_orders table, so they carry the same
 // status enum as manual change orders. Icelandic labels for the form select.
@@ -109,8 +109,7 @@ ${text}`;
 }
 
 async function callAiForTilkynning(prompt: string): Promise<string> {
-  const { aiProvider } = useAiSettingsStore.getState();
-  const useCloud = aiProvider === 'openrouter' || aiProvider === 'hybrid';
+  const useCloud = cloudEnabled();
 
   const systemPrompt = 'You are a JSON-only extraction AI. Return only valid JSON, nothing else.';
 

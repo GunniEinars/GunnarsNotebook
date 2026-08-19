@@ -13,6 +13,7 @@
 import { BaseAgent, AgentConfig, AgentResult } from '../agentPool';
 import { AgentContext } from '../agentContext';
 import { AppEvent } from '../eventBus';
+import { ollamaServedModels } from '../aiRouting';
 
 const SELF_ANNEAL_CONFIG: AgentConfig = {
   id: 'self-anneal-agent',
@@ -30,10 +31,7 @@ const SELF_ANNEAL_CONFIG: AgentConfig = {
 // it is a llama-server GGUF (AI_BACKEND in constants.rs), never an Ollama tag, so
 // listing it here raised a false "Missing AI Models" alert offering to run
 // `ollama pull qwen3.5:4b` — which would pull an unrelated model and waste GBs.
-const REQUIRED_MODELS = [
-  'nomic-embed-text', // Embeddings for RAG
-  'qwen3-vl', // Vision — image Q&A, photo analysis
-];
+const REQUIRED_MODELS = ollamaServedModels();
 
 export class SelfAnnealAgent extends BaseAgent {
   constructor() {

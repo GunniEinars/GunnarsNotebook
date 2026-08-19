@@ -17,6 +17,7 @@ import {
   Users, List, ChevronDown, ChevronRight, Globe, RotateCcw, Brain,
   AlertTriangle, Clock, User, CalendarDays, ClipboardCheck,
 } from 'lucide-react';
+import { cloudEnabled } from '../../lib/aiRouting';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -28,7 +29,6 @@ import { tauriAdapter } from '../../lib/tauriAdapter';
 import { ipc } from '../../lib/ipc';
 import { printHtmlReport } from '../../lib/exportUtils';
 import { emitDataChanged } from '../../lib/toolExecutor';
-import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { getCloudService } from '../../lib/cloudProviderFactory';
 import { MODELS } from '../../lib/models';
 import { ollamaService } from '../../lib/ollamaService';
@@ -42,8 +42,7 @@ import {
 // ── AI helpers ─────────────────────────────────────────────────────────────────
 
 async function callAiForMeeting(prompt: string): Promise<string> {
-  const { aiProvider } = useAiSettingsStore.getState();
-  const useCloud = aiProvider === 'openrouter' || aiProvider === 'hybrid';
+  const useCloud = cloudEnabled();
   const system = 'You are a JSON-only extraction AI. Return only valid JSON, nothing else.';
   // 120s timeout — dense multi-page meeting minutes with full item content can take time
   const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('AI timed out after 120s')), 120000));

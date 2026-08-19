@@ -25,6 +25,7 @@ import { detectLanguage } from '../../lib/catchup/languageDetector';
 import type { Project } from '@/shared/types';
 import type { EmailSuggestedAction } from './types';
 import { ipc } from '../../lib/ipc';
+import { cloudEnabled } from '../../lib/aiRouting';
 
 interface EmailImportDialogProps {
   open: boolean;
@@ -142,8 +143,7 @@ async function callAiForAnalysis(
   systemPrompt: string,
   images?: string[],
 ): Promise<string> {
-  const { aiProvider } = useAiSettingsStore.getState();
-  const useCloud = aiProvider === 'openrouter' || aiProvider === 'hybrid';
+  const useCloud = cloudEnabled();
 
   const timeout = new Promise<never>((_, reject) =>
     setTimeout(() => reject(new DOMException('Aborted', 'AbortError')), timeoutMs),
@@ -325,11 +325,8 @@ export function EmailImportDialog({
       let imagesToSend: string[] = [];
 
       if (screenshots.length > 0) {
-        const { aiProvider, cloudProvider } = useAiSettingsStore.getState() as {
-          aiProvider: string;
-          cloudProvider: string;
-        };
-        const useCloud = aiProvider === 'openrouter' || aiProvider === 'hybrid';
+        const { cloudProvider } = useAiSettingsStore.getState() as { cloudProvider: string };
+        const useCloud = cloudEnabled();
         const cloudSupportsImages = cloudProvider === 'gemini' || cloudProvider === 'openrouter';
 
         if (useCloud && cloudSupportsImages) {
@@ -362,8 +359,7 @@ export function EmailImportDialog({
         imagesToSend.length > 0,
       );
       const systemPrompt = buildSystemPrompt(detectedLang);
-      const { aiProvider } = useAiSettingsStore.getState();
-      const useCloud = aiProvider === 'openrouter' || aiProvider === 'hybrid';
+      const useCloud = cloudEnabled();
       const timeoutMs = useCloud ? 30_000 : 90_000;
       const raw = await callAiForAnalysis(
         prompt,
