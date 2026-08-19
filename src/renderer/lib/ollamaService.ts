@@ -29,6 +29,7 @@ import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { tauriAdapter } from './tauriAdapter';
 import { eventBus } from './eventBus';
 import { isLlamaServerModel, ollamaServedModels } from './aiRouting';
+import { needsThinkFalse, stripThinkingContent, suppressThinking } from './aiThinkUtils';
 
 // ============================================================================
 // TYPES
@@ -730,64 +731,14 @@ export class OllamaService {
       'snowflake-arctic-embed',
     ];
     return embeddingModels.some((em) => model.includes(em));
-  }
 
-  /**
-   * Check if a model requires /no_think injected into prompt content.
-   * Only qwen3 uses this syntax — gemma4 does not support /no_think.
-   */
-  private needsThinkDisabled(model: string): boolean {
-    return model.startsWith('qwen3');
   }
+  // Thinking-mode helpers live in aiThinkUtils.ts — they are shared with the text path.
+  // Kept as thin private wrappers so the many `this.xxx` call sites below stay unchanged.
+  private needsThinkFalse = needsThinkFalse;
+  private stripThinkingContent = stripThinkingContent;
+  private suppressThinking = suppressThinking;
 
-  /**
-   * Check if think:false must be sent explicitly in the Ollama request body.
-   * qwen3 and gemma4 both default to thinking-enabled — must be disabled to
-   * prevent hidden reasoning tokens from consuming the entire TTF budget.
-   */
-  private needsThinkFalse(model: string): boolean {
-    return model.startsWith('qwen3') || model.startsWith('gemma4');
-  }
-
-  /**
-   * Strip <think>...</think> blocks that leak into model output.
-   *
-   * IMPORTANT: Returns text as-is when no think tags present — do NOT trim.
-   * Streaming flushes tokens one at a time; trimming each token strips the
-   * leading space that marks word boundaries (e.g. " currently" → "currently").
-   */
-  private stripThinkingContent(text: string): string {
-    if (!text.includes('<think>')) return text; // fast path: no think block
-    // Replace block with a space to preserve word boundaries, collapse double-spaces.
-    return text.replace(/<think>[\s\S]*?<\/think>/g, ' ').replace(/\s{2,}/g, ' ');
-  }
-
-  /**
-   * Inject `/no_think` into messages for qwen3 models to suppress extended thinking.
-   * Placed in the SYSTEM message so the model does not echo it in tool call arguments.
-   * Falls back to last user message if no system message exists.
-   */
-  private suppressThinking(
-    messages: Array<{ role: string; content: string; images?: string[] }>,
-    model: string
-  ): Array<{ role: string; content: string; images?: string[] }> {
-    if (!this.needsThinkDisabled(model)) return messages;
-    const result = messages.map((m) => ({ ...m }));
-    // Prefer the system message — model does not echo system content in tool args
-    const sysIdx = result.findIndex((m) => m.role === 'system');
-    if (sysIdx >= 0) {
-      result[sysIdx] = { ...result[sysIdx], content: result[sysIdx].content + '\n/no_think' };
-      return result;
-    }
-    // No system message — fall back to appending to the last user message
-    for (let i = result.length - 1; i >= 0; i--) {
-      if (result[i].role === 'user') {
-        result[i] = { ...result[i], content: result[i].content + ' /no_think' };
-        break;
-      }
-    }
-    return result;
-  }
 
   /**
    * Warm up a model via the request queue (sequential — blocks other requests).

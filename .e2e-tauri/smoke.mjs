@@ -18,7 +18,7 @@
  */
 
 import { spawn, execSync } from 'node:child_process';
-import { existsSync, rmSync, mkdirSync } from 'node:fs';
+import { existsSync, rmSync, mkdirSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
@@ -47,6 +47,37 @@ function preflight() {
   if (missing.length) {
     console.error('[e2e] Missing prerequisites:\n  - ' + missing.join('\n  - '));
     process.exit(2);
+  }
+
+  // msedgedriver must match the installed WebView2 runtime MAJOR version. WebView2 auto-updates
+  // in the background, so a harness that passed last month can start failing with an opaque
+  // session error — which reads like an app bug and gets ignored. Diagnose it up front.
+  // (This is exactly how the harness silently rotted: driver 149 vs runtime 151.)
+  try {
+    const driverVer = execSync(`"${MSEDGEDRIVER}" --version`, { encoding: 'utf8' })
+      .match(/(\d+)\.\d+\.\d+\.\d+/)?.[1];
+    const wv2Dir = 'C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application';
+    const runtimeVer = existsSync(wv2Dir)
+      ? readdirSync(wv2Dir)
+          .map((d) => d.match(/^(\d+)\.\d+\.\d+\.\d+$/)?.[1])
+          .filter(Boolean)
+          .sort((a, b) => Number(b) - Number(a))[0]
+      : null;
+
+    if (driverVer && runtimeVer && driverVer !== runtimeVer) {
+      console.error(
+        `[e2e] Driver/runtime MAJOR version mismatch: msedgedriver ${driverVer} vs WebView2 runtime ${runtimeVer}.\n` +
+        `      The WebDriver session will fail for this reason, not because the app is broken.\n` +
+        `      Fix: download the matching driver into .e2e-tauri/driver/\n` +
+        `        curl -L -o edgedriver.zip "https://msedgedriver.microsoft.com/<FULL_RUNTIME_VERSION>/edgedriver_win64.zip"\n` +
+        `      Full runtime versions available: ${readdirSync(wv2Dir).filter((d) => /^\d+\./.test(d)).join(', ')}`
+      );
+      process.exit(2);
+    }
+    console.log(`[e2e] driver ${driverVer} vs WebView2 runtime ${runtimeVer} ✓`);
+  } catch (err) {
+    // Never fail the run on the version probe itself — it is a diagnostic, not a gate.
+    console.warn(`[e2e] could not verify driver/runtime versions: ${err.message}`);
   }
 }
 
