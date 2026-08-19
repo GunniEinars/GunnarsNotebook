@@ -115,6 +115,10 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
 - **Always build via `build.ps1`** — never `npm run build:tauri` directly.
 - **NEVER `cargo clean` before building** — causes linker error 53 with MSYS2.
 - Bump `src-tauri/Cargo.toml` **and** `src-tauri/tauri.conf.json` together before every build.
+- **Keep every `.ps1` pure ASCII.** PowerShell 5.1 reads a BOM-less script as ANSI, so a
+  UTF-8 em-dash decodes to a CP1252 smart quote — inside a quoted string that terminates it
+  early and the file stops parsing. This silently broke `build.ps1` for several commits.
+  `npm run lint:ps1` gates both syntax and encoding; run it after touching any script.
 
 ### Development workflow
 
