@@ -99,3 +99,17 @@ describe('cloud routing policy', () => {
     expect(isHybrid()).toBe(false);
   });
 });
+
+describe('health cache is Ollama-only', () => {
+  // Regression: executeChatRequest called updateHealthCache(model) on success. Once the main
+  // brain moved to llama-server that wrote a fabricated Ollama status — availableModels became
+  // ['qwen3.5:4b'], erasing the models Ollama actually serves. checkHealth then reported
+  // vision/OCR/embeddings missing and selfAnnealAgent nagged the user to `ollama pull` them.
+  it('treats a llama-server success as telling us nothing about Ollama', () => {
+    expect(isLlamaServerModel(MODELS.foreground)).toBe(true);
+    // The guard keys off exactly this predicate, so the Ollama-served models must not match it.
+    for (const m of ollamaServedModels()) {
+      expect(isLlamaServerModel(m)).toBe(false);
+    }
+  });
+});

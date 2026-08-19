@@ -1385,6 +1385,13 @@ export class OllamaService {
   }
 
   private updateHealthCache(model: string): void {
+    // A successful call against the llama-server model says NOTHING about Ollama, and this
+    // cache is Ollama's. Writing it here used to replace availableModels with just the text
+    // model, so after one chat the cache claimed Ollama held `qwen3.5:4b` and none of the
+    // models it actually serves — which makes checkHealth report vision/OCR/embeddings as
+    // missing and drives a false "Missing AI Models / ollama pull" alert at the user.
+    if (isLlamaServerModel(model)) return;
+
     const now = Date.now();
     this.healthCache = {
       status: {
