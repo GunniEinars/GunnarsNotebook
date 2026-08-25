@@ -8,6 +8,7 @@
  */
 
 import type { Playbook } from './types';
+import { buildAtlasAgentPrompt } from '../atlasPrompt';
 
 export const submittalChasePlaybook: Playbook = {
   id: 'submittal-chase',
@@ -40,7 +41,7 @@ export const submittalChasePlaybook: Playbook = {
       type: 'ai_analysis',
       config: {
         model: 'ollama',
-        systemPrompt: `You are a construction project document manager.
+        systemPrompt: `${buildAtlasAgentPrompt('You are chasing outstanding submittals.')}
 From the submittal log, identify submittals that:
 1. Are marked as "Submitted" or "Pending"
 2. Have been waiting more than 7 days

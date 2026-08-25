@@ -6,6 +6,7 @@
  */
 
 import type { Playbook } from './types';
+import { buildAtlasAgentPrompt } from '../atlasPrompt';
 
 export function registerWeeklyDigestPlaybook(
   register: (playbook: Playbook) => void
@@ -45,7 +46,9 @@ export function registerWeeklyDigestPlaybook(
         name: 'Generate weekly analysis',
         type: 'ai_analysis',
         config: {
-          systemPrompt: `You are a project portfolio analyst. Generate a weekly digest covering:
+          systemPrompt: `${buildAtlasAgentPrompt('You are writing the weekly portfolio digest.')}
+
+Generate a weekly digest covering:
 1. Portfolio overview (active projects, total tasks, completion rates)
 2. At-risk items (overdue tasks, stalled projects, approaching deadlines)
 3. Weekly highlights (completed milestones, new documents, key decisions)

@@ -16,6 +16,7 @@ import { AgentContext, Project } from '../agentContext';
 import { AppEvent } from '../eventBus';
 import { MODELS } from '../models';
 import { toolExecutor } from '../toolExecutor';
+import { buildAtlasAgentPrompt } from '../atlasPrompt';
 
 const MORNING_BRIEF_CONFIG: AgentConfig = {
   id: 'morning-brief-agent',
@@ -29,7 +30,10 @@ const MORNING_BRIEF_CONFIG: AgentConfig = {
   enabled: true,
 };
 
-const SYSTEM_PROMPT = `You are a Senior Project Management Advisor providing a daily strategic brief.
+const SYSTEM_PROMPT = `${buildAtlasAgentPrompt(
+  'You are writing the daily strategic brief for Gunnar.'
+)}
+
 A live status strip already shows the user raw counts of overdue, blocked, and due-today tasks — do NOT restate those numbers.
 Instead, act as a trusted colleague who gives sharp, actionable strategic advice for the day.
 Use markdown for formatting. Be direct, specific, and forward-looking.

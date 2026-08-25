@@ -12,7 +12,7 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { MODELS } from '../lib/models';
+import { MODELS, DEFAULT_LOCAL_CONTEXT_CHARS } from '../lib/models';
 
 export interface AiSettings {
   // ── Provider ─────────────────────────────────────────────────────────────────
@@ -157,7 +157,7 @@ export const AI_SETTINGS_DEFAULTS: AiSettings = {
   backgroundAgentsEnabled: true,
   idleThresholdMinutes: 2,
   localThinking: false, // local `<think>` block off by default — see AiSettings.localThinking
-  localContextChars: 8000, // local qwen3:4b conversation budget (chars); slider range 2000–8000
+  localContextChars: DEFAULT_LOCAL_CONTEXT_CHARS, // must hold the Atlas directive + the user's message
   aiTrustLevel: 'supervised' as const, // Default: AI can create/update, deletes need confirmation
   morningBriefEnabled: true, // Phase 8C: Show morning brief on Dashboard by default
   morningBriefAiSynthesis: false, // Risk 2: AI synthesis off by default (adds latency)
@@ -226,7 +226,7 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
     }),
     {
       name: 'gunnars-ai-settings',
-      version: 22, // v22: Main brain qwen3:4b → qwen3.5:4b (generation upgrade)
+      version: 24, // v24: directive grew (id-targeted updates) — budget raised with it
       migrate: (persistedState: any, version: number) => {
         const state = { ...AI_SETTINGS_DEFAULTS, ...persistedState };
 
@@ -387,6 +387,20 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
             state.foregroundModel = MODELS.foreground;
             console.log(
               `[AiSettings] Migrated to v22: foreground model ${prev} → ${MODELS.foreground}`
+            );
+          }
+        }
+
+        // v23/v24: the local context budget has to hold the Atlas directive.
+        // Anything at or below the old 8000-char ceiling could not, so every local
+        // turn overflowed. v24 raises it again after the directive grew to carry
+        // id-targeted updates. Raise stale values; leave a deliberately larger one.
+        if (version < 24) {
+          if (!state.localContextChars || state.localContextChars < DEFAULT_LOCAL_CONTEXT_CHARS) {
+            const prev = state.localContextChars;
+            state.localContextChars = DEFAULT_LOCAL_CONTEXT_CHARS;
+            console.log(
+              `[AiSettings] Migrated to v24: localContextChars ${prev} → ${DEFAULT_LOCAL_CONTEXT_CHARS}`
             );
           }
         }

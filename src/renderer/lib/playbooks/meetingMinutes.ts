@@ -8,6 +8,7 @@
  */
 
 import type { Playbook, AiMode } from './types';
+import { buildAtlasAgentPrompt } from '../atlasPrompt';
 
 export const meetingMinutesPlaybook: Playbook = {
   id: 'meeting-minutes-to-actions',
@@ -37,7 +38,7 @@ export const meetingMinutesPlaybook: Playbook = {
       type: 'ai_analysis',
       config: {
         model: 'openrouter' as AiMode,
-        systemPrompt: `You are a construction project meeting analyzer specializing in Icelandic/English construction PM documents.
+        systemPrompt: `${buildAtlasAgentPrompt('You are extracting structured minutes from a construction project meeting document (Icelandic or English).')}
 Analyze the meeting notes and extract:
 
 1. DECISIONS made (what was decided, by whom, date if mentioned)

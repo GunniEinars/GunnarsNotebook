@@ -77,7 +77,7 @@ export class TextAiService {
 
         return {
           content: stripThinkingContent(data.message?.content || ''),
-          agentName: 'AI Assistant',
+          agentName: 'Atlas',
           toolCalls: [],
           metadata: { model: selectedModel, duration: totalDuration, tier: 'chat' },
         };
@@ -128,7 +128,7 @@ export class TextAiService {
 
         return {
           content: stripThinkingContent(data.message?.content || ''),
-          agentName: 'AI Assistant',
+          agentName: 'Atlas',
           toolCalls: [],
           metadata: { model, duration: totalDuration, tier: 'chat' },
         };
@@ -185,7 +185,7 @@ export class TextAiService {
 
         return {
           content: String(parsed.response || parsed.thought || responseText || '').trim(),
-          agentName: 'AI Assistant',
+          agentName: 'Atlas',
           toolCalls,
           metadata: { model, duration, tier: 'tool' },
         };

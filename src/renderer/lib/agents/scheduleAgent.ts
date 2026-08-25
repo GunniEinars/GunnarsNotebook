@@ -15,6 +15,7 @@ import { AgentContext, Task } from '../agentContext';
 import { AppEvent } from '../eventBus';
 import { MODELS } from '../models';
 import { toolExecutor } from '../toolExecutor';
+import { buildAtlasAgentPrompt } from '../atlasPrompt';
 
 const SCHEDULE_AGENT_CONFIG: AgentConfig = {
     id: 'schedule-agent',
@@ -36,7 +37,10 @@ const SCHEDULE_AGENT_CONFIG: AgentConfig = {
 /**
  * System prompt for schedule analysis
  */
-const SCHEDULE_SYSTEM_PROMPT = `You are a project schedule analyst. Analyze project timelines and provide insights.
+const SCHEDULE_SYSTEM_PROMPT = `${buildAtlasAgentPrompt(
+  'You are analysing a project timeline.'
+)}
+
 
 Your capabilities:
 1. Predict project completion dates

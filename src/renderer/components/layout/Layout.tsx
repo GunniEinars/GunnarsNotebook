@@ -115,7 +115,7 @@ export function Layout({ children }: LayoutProps) {
       {/* AI Sidebar Chat - Fixed, slides in from right */}
       <div
         role="complementary"
-        aria-label="AI Assistant sidebar"
+        aria-label="Atlas sidebar"
         className={`
           fixed top-0 right-0 h-full w-[400px] flex flex-col bg-card border-l shadow-lg z-40 transition-transform duration-300 ease-in-out 
           ${isChatOpen ? 'translate-x-0' : 'translate-x-full'}
@@ -125,13 +125,13 @@ export function Layout({ children }: LayoutProps) {
         <div className="flex items-center justify-between p-4 border-b bg-muted/30">
           <h2 className="font-semibold flex items-center gap-2">
             <Bot className="h-5 w-5 text-primary" aria-hidden="true" />
-            AI Assistant
+            Atlas
           </h2>
           <Button
             variant="ghost"
             size="icon"
             onClick={() => setIsChatOpen(false)}
-            aria-label="Close AI Assistant panel"
+            aria-label="Close Atlas panel"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </Button>

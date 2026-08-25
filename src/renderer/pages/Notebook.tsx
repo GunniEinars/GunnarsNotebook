@@ -62,9 +62,18 @@ import type { Project } from '@/shared/types';
 
 // useNavigate removed
 
-import { DATA_CHANGED_EVENT, DataChangedDetail } from '../lib/toolExecutor';
+import {
+  DATA_CHANGED_EVENT,
+  DataChangedDetail,
+  emitDataChanged,
+  toolExecutor,
+} from '../lib/toolExecutor';
 import { tauriAdapter } from '../lib/tauriAdapter';
-import { createAndExtractSession, type ScaffoldSession } from '../lib/scaffoldSessionService';
+import {
+  createAndExtractSession,
+  getSession,
+  type ScaffoldSession,
+} from '../lib/scaffoldSessionService';
 import { ScaffoldReviewModal } from '../components/project/ScaffoldReviewModal';
 
 export function Notebook() {
@@ -104,6 +113,9 @@ export function Notebook() {
   const [scaffoldProgress, setScaffoldProgress] = useState('');
   const [comprehensiveScaffoldOpen, setComprehensiveScaffoldOpen] = useState(false);
   const [comprehensiveScaffoldSession, setComprehensiveScaffoldSession] = useState<ScaffoldSession | null>(null);
+  // Naming a project created straight from this notebook's documents.
+  const [showCreateProjectFromDocs, setShowCreateProjectFromDocs] = useState(false);
+  const [newProjectName, setNewProjectName] = useState('');
 
   // Rename notebook inline
   const [isRenaming, setIsRenaming] = useState(false);
@@ -560,10 +572,10 @@ export function Notebook() {
         toast.error('Some files failed to upload', errorMessages);
       } else if (files.length > 0) {
         toast.success('Upload complete', `Successfully uploaded ${files.length} document(s)`);
-        // Auto-prompt: offer to scaffold if KB is linked to a project
-        if (linkedProjectIds.length > 0) {
-          setShowScaffoldPrompt(true);
-        }
+        // Offer to scaffold whichever way applies — into the linked project, or
+        // by creating one. Gating this on a linked project meant a brand-new
+        // notebook never offered anything after upload.
+        setShowScaffoldPrompt(true);
       }
     } catch (error: any) {
       console.error('Failed to upload:', error);
@@ -612,10 +624,10 @@ export function Notebook() {
           'Upload complete',
           `Successfully uploaded ${result.filePaths.length} document(s)`
         );
-        // Auto-prompt: offer to scaffold if KB is linked to a project
-        if (linkedProjectIds.length > 0) {
-          setShowScaffoldPrompt(true);
-        }
+        // Offer to scaffold whichever way applies — into the linked project, or
+        // by creating one. Gating this on a linked project meant a brand-new
+        // notebook never offered anything after upload.
+        setShowScaffoldPrompt(true);
       }
     } catch (error: any) {
       console.error('Failed to upload via native dialog:', error);
@@ -654,6 +666,64 @@ export function Notebook() {
     if (config.prompt) {
       setTemplateQuery(config.prompt);
       setShowChat(true);
+    }
+  };
+
+  // ── Create a project FROM this notebook's documents ──────────────────────
+  // The scaffold pipeline is project-first (createAndExtractSession needs a
+  // projectId), which is why the Scaffold button used to require a linked
+  // project. That made the new-project case — the one people actually start
+  // from — a dead end: documents in, no button, nowhere to go. This creates the
+  // project, links THIS notebook (never a copy), and scaffolds in one step.
+  const handleCreateProjectFromDocs = async () => {
+    if (!selectedKb) return;
+    const name = newProjectName.trim();
+    if (!name) {
+      toast.warning('Name required', 'Give the project a name before creating it.');
+      return;
+    }
+    setShowCreateProjectFromDocs(false);
+    setIsScaffolding(true);
+    setScaffoldProgress('Creating project…');
+
+    try {
+      const outcome = await toolExecutor.execute(
+        {
+          name: 'create_project_from_documents',
+          args: { name, type: 'construction', knowledgeBaseId: selectedKb.id },
+        } as any,
+        { knowledgeBaseId: selectedKb.id, aiSource: 'notebook-scaffold' }
+      );
+
+      const sessionId = (outcome.metadata as any)?.sessionId;
+      const projectId = (outcome.metadata as any)?.projectId;
+
+      if (!projectId) {
+        toast.error('Could not create the project', outcome.content);
+        return;
+      }
+
+      await loadLinkedProjects(selectedKb.id);
+      emitDataChanged({ type: 'project', action: 'create', id: projectId });
+
+      if (sessionId) {
+        const session = await getSession(sessionId);
+        if (session) {
+          setComprehensiveScaffoldSession(session);
+          setComprehensiveScaffoldOpen(true);
+          toast.success('Project created', `"${name}" — review the extracted items.`);
+          return;
+        }
+      }
+      // Project exists but extraction produced nothing to review — say so rather
+      // than leaving the user staring at an unchanged page.
+      toast.warning('Project created, nothing extracted', outcome.content);
+    } catch (err: any) {
+      console.error('[Notebook] create project from documents failed:', err);
+      toast.error('Could not create the project', err?.message || String(err));
+    } finally {
+      setIsScaffolding(false);
+      setScaffoldProgress('');
     }
   };
 
@@ -1059,12 +1129,22 @@ export function Notebook() {
                     onCreateDigest={() => setShowDigestModal(true)}
                   />
 
-                  {/* Scaffold Project button — visible when KB has docs + linked project */}
-                  {kbDocuments.length > 0 && linkedProjectIds.length > 0 && (
+                  {/* Scaffold — shown whenever the notebook holds documents.
+                      With a linked project it extracts INTO that project; without
+                      one it creates the project first. Requiring a linked project
+                      made the new-project path a dead end. */}
+                  {kbDocuments.length > 0 && (
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={handleComprehensiveScaffold}
+                      onClick={() => {
+                        if (linkedProjectIds.length > 0) {
+                          handleComprehensiveScaffold();
+                        } else {
+                          setNewProjectName(selectedKb?.name || '');
+                          setShowCreateProjectFromDocs(true);
+                        }
+                      }}
                       disabled={isScaffolding}
                       className="w-full h-8 text-xs gap-2 border-violet-500/30 text-violet-600 dark:text-violet-400 hover:bg-violet-500/10"
                     >
@@ -1073,32 +1153,47 @@ export function Notebook() {
                           <Sparkles className="h-3.5 w-3.5 animate-pulse" />
                           {scaffoldProgress || 'Scaffolding…'}
                         </>
+                      ) : linkedProjectIds.length > 0 ? (
+                        <>
+                          <Wand2 className="h-3.5 w-3.5" />
+                          🧱 Scaffold into project
+                        </>
                       ) : (
                         <>
                           <Wand2 className="h-3.5 w-3.5" />
-                          🧱 Scaffold Project (Multi-Doc)
+                          🧱 Create project from these documents
                         </>
                       )}
                     </Button>
                   )}
 
                   {/* Auto-prompt: Scaffold after upload */}
-                  {showScaffoldPrompt && kbDocuments.length > 0 && linkedProjectIds.length > 0 && (
+                  {showScaffoldPrompt && kbDocuments.length > 0 && (
                     <div className="rounded-lg border border-violet-500/20 bg-violet-500/5 p-3 space-y-2 animate-in fade-in slide-in-from-top-2 duration-300">
                       <p className="text-xs text-muted-foreground">
-                        Documents uploaded. Extract tasks, milestones, and dependencies?
+                        {linkedProjectIds.length > 0
+                          ? `Documents uploaded. Extract phases, tasks, milestones and risks into ${
+                              projects.find((p) => p.id === linkedProjectIds[0])?.name ??
+                              'the linked project'
+                            }?`
+                          : 'Documents uploaded. Build a project from them — phases, tasks, milestones, risks and stakeholders, for you to review first?'}
                       </p>
                       <div className="flex gap-2">
                         <Button
                           size="sm"
                           onClick={() => {
                             setShowScaffoldPrompt(false);
-                            handleComprehensiveScaffold();
+                            if (linkedProjectIds.length > 0) {
+                              handleComprehensiveScaffold();
+                            } else {
+                              setNewProjectName(selectedKb?.name || '');
+                              setShowCreateProjectFromDocs(true);
+                            }
                           }}
                           className="h-7 text-xs gap-1.5 bg-violet-600 hover:bg-violet-700"
                         >
                           <Wand2 className="h-3 w-3" />
-                          Scaffold Now
+                          {linkedProjectIds.length > 0 ? 'Scaffold now' : 'Create project'}
                         </Button>
                         <Button
                           variant="ghost"
@@ -1528,6 +1623,47 @@ export function Notebook() {
           setComprehensiveScaffoldSession(null);
         }}
       />
+
+      {/* Name the project being created from this notebook's documents. */}
+      <Dialog open={showCreateProjectFromDocs} onOpenChange={setShowCreateProjectFromDocs}>
+        <DialogContent className="sm:max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Wand2 className="h-5 w-5 text-violet-500" />
+              Create project from documents
+            </DialogTitle>
+            <DialogDescription>
+              Atlas reads the {kbDocuments.length} document
+              {kbDocuments.length === 1 ? '' : 's'} in &ldquo;{selectedKb?.name}&rdquo; and extracts
+              phases, tasks, milestones, risks and stakeholders for you to review before anything is
+              created. This notebook is linked to the new project — nothing is copied.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid gap-2 py-2">
+            <Label htmlFor="new-project-from-docs">Project name</Label>
+            <Input
+              id="new-project-from-docs"
+              value={newProjectName}
+              onChange={(e) => setNewProjectName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && newProjectName.trim()) handleCreateProjectFromDocs();
+              }}
+              placeholder="e.g. Menningarhusid i Skagafirdi"
+              autoFocus
+            />
+          </div>
+
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setShowCreateProjectFromDocs(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleCreateProjectFromDocs} disabled={!newProjectName.trim()}>
+              Create and extract
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

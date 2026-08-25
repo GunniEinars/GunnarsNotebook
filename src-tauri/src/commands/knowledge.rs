@@ -1006,64 +1006,63 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
 }
 
 #[command]
+/// Save a generated document to a user-chosen location via the OS save dialog.
+///
+/// The caller renders the real bytes (browserDocGenerator: jsPDF / docx / xlsx)
+/// and passes them base64-encoded. This used to take Markdown and "convert" it,
+/// which meant `format: "pdf"` actually wrote an HTML file with a print script
+/// and `"docx"` wrote Markdown — while the tool reported success for a PDF.
 pub async fn knowledgebase_generate_document(
     app: tauri::AppHandle,
     data: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    use base64::Engine;
     use tauri_plugin_dialog::DialogExt;
 
     let title = data
         .get("title")
         .and_then(|v| v.as_str())
         .unwrap_or("Document");
-    let content = data.get("content").and_then(|v| v.as_str()).unwrap_or("");
-    let format = data.get("format").and_then(|v| v.as_str()).unwrap_or("txt");
+    let extension = data
+        .get("extension")
+        .and_then(|v| v.as_str())
+        .unwrap_or("pdf");
+    let base64_content = data
+        .get("base64Content")
+        .and_then(|v| v.as_str())
+        .ok_or("Missing base64Content — the caller must render the document bytes")?;
 
-    // Map requested format to actual output format and extension
-    let (ext, filter_name) = match format {
-        "pdf" => ("html", "HTML Document (open in browser to print as PDF)"),
-        "docx" => ("md", "Markdown Document"),
-        "xlsx" => ("csv", "CSV Spreadsheet"),
-        _ => ("txt", "Text Document"),
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64_content)
+        .map_err(|e| format!("Invalid base64 content: {}", e))?;
+
+    let filter_name = match extension {
+        "pdf" => "PDF Document",
+        "docx" => "Word Document",
+        "xlsx" => "Excel Spreadsheet",
+        "md" => "Markdown Document",
+        _ => "Document",
     };
 
-    let file_name = format!("{}.{}", title, ext);
+    let file_name = format!("{}.{}", sanitize_library_file_name(title), extension);
 
     let path = app
         .dialog()
         .file()
         .set_file_name(&file_name)
-        .add_filter(filter_name, &[ext])
+        .add_filter(filter_name, &[extension])
         .blocking_save_file();
 
     match path {
         Some(p) => {
             let path_str = p.to_string();
-
-            let output = match format {
-                "pdf" => {
-                    // Generate a printable HTML document
-                    format!(
-                        "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>{}</title>\
-                        <style>body{{font-family:system-ui,sans-serif;max-width:800px;margin:40px auto;\
-                        padding:20px;line-height:1.6}}h1{{border-bottom:2px solid #333;padding-bottom:8px}}\
-                        pre{{background:#f5f5f5;padding:16px;border-radius:4px;overflow-x:auto}}\
-                        @media print{{body{{margin:0;padding:20px}}}}</style></head>\
-                        <body><h1>{}</h1><div style=\"white-space:pre-wrap\">{}</div>\
-                        <script>window.onload=function(){{window.print()}}</script>\
-                        </body></html>",
-                        title, title, content
-                    )
-                }
-                _ => content.to_string(),
-            };
-
-            std::fs::write(&path_str, output).map_err(|e| format!("Failed to save file: {}", e))?;
-
+            std::fs::write(&path_str, &bytes)
+                .map_err(|e| format!("Failed to save file: {}", e))?;
             Ok(serde_json::json!({
                 "success": true,
                 "path": path_str,
-                "format": ext
+                "format": extension,
+                "bytes": bytes.len(),
             }))
         }
         None => Ok(serde_json::json!({"success": false, "cancelled": true})),
@@ -3376,4 +3375,133 @@ pub fn project_health_history_get(data: serde_json::Value) -> Result<serde_json:
     .filter_map(|r| r.ok())
     .collect();
     Ok(serde_json::json!(rows))
+}
+
+// ============================================================================
+// GENERATED DOCUMENT LIBRARY
+// ============================================================================
+
+/// Sanitise a caller-supplied file name into a single safe path segment.
+///
+/// The name reaches this command from a model-generated tool argument, so it is
+/// untrusted: strip directory separators, traversal, and anything that is not a
+/// plain filename character.
+fn sanitize_library_file_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' | '_' | ' ' => c,
+            // Keep Icelandic letters — project and document names rely on them.
+            'á' | 'é' | 'í' | 'ó' | 'ú' | 'ý' | 'þ' | 'æ' | 'ö' | 'ð' => c,
+            'Á' | 'É' | 'Í' | 'Ó' | 'Ú' | 'Ý' | 'Þ' | 'Æ' | 'Ö' | 'Ð' => c,
+            _ => '_',
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches(['.', ' '].as_ref()).to_string();
+    if trimmed.is_empty() {
+        format!("document-{}", Uuid::new_v4())
+    } else {
+        // Guard against absurdly long names blowing the OS path limit.
+        trimmed.chars().take(120).collect()
+    }
+}
+
+/// Write a generated document (PDF/DOCX/XLSX/MD) into the notebook's managed
+/// library folder and return its absolute path.
+///
+/// Layout: `{app_data_dir}/library/{knowledge_base_id}/{file_name}`
+///
+/// Bytes arrive base64-encoded because the IPC boundary is JSON — the same
+/// approach `extract_file_content_base64` already uses for uploads. The caller
+/// is expected to follow up with `knowledgebase_add_document` so the document is
+/// searchable; this command only owns the file on disk.
+#[command]
+pub fn knowledgebase_write_library_file(
+    app: tauri::AppHandle,
+    knowledge_base_id: String,
+    file_name: String,
+    base64_content: String,
+) -> Result<serde_json::Value, String> {
+    use base64::Engine;
+
+    if knowledge_base_id.trim().is_empty() {
+        return Err("knowledgeBaseId is required".to_string());
+    }
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&base64_content)
+        .map_err(|e| format!("Invalid base64 content: {}", e))?;
+
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data dir: {}", e))?
+        .join("library")
+        .join(sanitize_library_file_name(&knowledge_base_id));
+
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create library folder: {}", e))?;
+
+    let safe_name = sanitize_library_file_name(&file_name);
+    let path = dir.join(&safe_name);
+
+    std::fs::write(&path, &bytes).map_err(|e| format!("Failed to write document: {}", e))?;
+
+    Ok(serde_json::json!({
+        "success": true,
+        "path": path.to_string_lossy(),
+        "fileName": safe_name,
+        "bytes": bytes.len(),
+    }))
+}
+
+/// List the files in a notebook's generated-document library.
+#[command]
+pub fn knowledgebase_list_library_files(
+    app: tauri::AppHandle,
+    knowledge_base_id: String,
+) -> Result<serde_json::Value, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data dir: {}", e))?
+        .join("library")
+        .join(sanitize_library_file_name(&knowledge_base_id));
+
+    if !dir.exists() {
+        return Ok(serde_json::json!([]));
+    }
+
+    let mut files: Vec<serde_json::Value> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("Failed to read library folder: {}", e))?
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let meta = entry.metadata().ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            Some(serde_json::json!({
+                "name": entry.file_name().to_string_lossy(),
+                "path": entry.path().to_string_lossy(),
+                "bytes": meta.len(),
+                "modifiedAt": modified,
+            }))
+        })
+        .collect();
+
+    // Newest first — the panel shows the most recently generated document on top.
+    files.sort_by(|a, b| {
+        b.get("modifiedAt")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            .cmp(&a.get("modifiedAt").and_then(|v| v.as_i64()).unwrap_or(0))
+    });
+
+    Ok(serde_json::json!(files))
 }

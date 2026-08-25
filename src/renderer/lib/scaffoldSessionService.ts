@@ -21,6 +21,7 @@ import { addTaskDependency, wouldCreateCircularDependency } from './taskDependen
 import { entityResolver } from './entityResolver';
 import { appLog, appWarn, appError } from '../store/useLogStore';
 import { emitDataChanged } from './toolExecutor';
+import { buildAtlasAgentPrompt } from './atlasPrompt';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -526,7 +527,11 @@ export async function refineScaffoldSession(
   const currentItems = session.synthesisResult?.synthesis.allItems || session.pendingItems;
   const itemsSummary = currentItems.slice(0, 50).map((i) => `- [${i.type}] ${i.title} (phase: ${i.parentPhase || 'none'}, conf: ${i.confidence})`).join('\n');
 
-  const systemPrompt = `You are a project structure refinement assistant. The user has reviewed the extracted project structure and wants to make changes.
+  const systemPrompt = `${buildAtlasAgentPrompt(
+    'You are refining an extracted project structure.'
+  )}
+
+The user has reviewed the extracted project structure and wants to make changes.
 
 Current items:
 ${itemsSummary}

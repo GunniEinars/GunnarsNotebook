@@ -13,6 +13,7 @@ import { BaseAgent, AgentConfig, AgentResult } from '../agentPool';
 import { AgentContext, Task } from '../agentContext';
 import { AppEvent } from '../eventBus';
 import { toolExecutor } from '../toolExecutor';
+import { buildAtlasAgentPrompt } from '../atlasPrompt';
 
 const TASK_AGENT_CONFIG: AgentConfig = {
     id: 'task-agent',
@@ -35,7 +36,8 @@ const TASK_AGENT_CONFIG: AgentConfig = {
 /**
  * System prompt for task analysis
  */
-const TASK_SYSTEM_PROMPT = `You are a task analysis assistant for a project management application.
+const TASK_SYSTEM_PROMPT = `${buildAtlasAgentPrompt('You are analysing the task list.')}
+
 Analyze tasks and provide helpful suggestions in JSON format.
 
 Your capabilities:

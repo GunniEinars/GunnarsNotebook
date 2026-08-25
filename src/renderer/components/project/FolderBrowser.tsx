@@ -532,7 +532,7 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
           <FolderOpen className="h-8 w-8 text-muted-foreground mx-auto mb-3" />
           <p className="text-muted-foreground text-sm">No folder attached</p>
           <p className="text-muted-foreground text-xs mt-1">
-            Attach a folder to let the AI assistant read and write files
+            Attach a folder to let Atlas read and write files
           </p>
         </div>
       )}
@@ -540,7 +540,7 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
       {/* AI capabilities info */}
       {rootPath && (
         <div className="text-xs text-muted-foreground bg-muted/50 p-2 rounded">
-          <p className="font-medium mb-1">AI can:</p>
+          <p className="font-medium mb-1">Atlas can:</p>
           <ul className="list-disc list-inside space-y-0.5">
             <li>Read files in this folder</li>
             <li>Create/edit files and directories</li>

@@ -6,6 +6,7 @@
  */
 
 import type { Playbook, AiMode } from './types';
+import { buildAtlasAgentPrompt } from '../atlasPrompt';
 
 export const overdueChasePlaybook: Playbook = {
   id: 'overdue-chase',
@@ -50,7 +51,7 @@ export const overdueChasePlaybook: Playbook = {
       type: 'ai_analysis',
       config: {
         model: 'ollama' as AiMode,
-        systemPrompt: `You are a construction project manager assistant analyzing overdue items.
+        systemPrompt: `${buildAtlasAgentPrompt('You are reviewing overdue items and deciding who to chase.')}
 Analyze these items and rank them by:
 1. Days overdue (descending - most overdue first)
 2. Financial impact (higher value COs, expensive delays)

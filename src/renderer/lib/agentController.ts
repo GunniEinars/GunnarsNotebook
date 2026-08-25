@@ -45,11 +45,13 @@ import {
   checkNavigationIntent,
   RouteDecision,
 } from './smartRouter';
-import routerPromptRaw from '@renderer/directives/router.md?raw';
-import assistantPromptRaw from '@renderer/directives/assistant.md?raw';
-import assistantCorePromptRaw from '@renderer/directives/assistant_core.md?raw';
-import localExtensionsRaw from '@renderer/directives/local_extensions.md?raw';
-import cloudExtensionsRaw from '@renderer/directives/cloud_extensions.md?raw';
+import {
+  ATLAS_IDENTITY,
+  buildAtlasAgentPrompt,
+  buildAtlasChatPrompt,
+  type AtlasMode,
+} from './atlasPrompt';
+import { getHelpByKeyword } from './appHelp';
 import { ragService } from './ragService';
 import { eventBus } from './eventBus';
 import {
@@ -60,6 +62,7 @@ import {
 } from './toolSchemas';
 import { recordTtfMeasurement } from './ttfEma';
 import { compressContext } from './tokenJuice';
+import { fitMessagesToBudget } from './promptBudget';
 import { loadRelevantMemories, formatMemoriesForPrompt } from './atlasMemory';
 
 // Local ToolCall interface for internal parsing
@@ -68,35 +71,6 @@ interface ToolCall {
   tool?: string; // Used in most places
   name?: string; // Used in some parsing paths
   args: Record<string, any>;
-}
-
-// Safe extraction for different bundler/loader behaviors
-const routerPrompt =
-  typeof routerPromptRaw === 'string' ? routerPromptRaw : (routerPromptRaw as any)?.default || '';
-const assistantPrompt =
-  typeof assistantPromptRaw === 'string'
-    ? assistantPromptRaw
-    : (assistantPromptRaw as any)?.default || '';
-const assistantCorePrompt =
-  typeof assistantCorePromptRaw === 'string'
-    ? assistantCorePromptRaw
-    : (assistantCorePromptRaw as any)?.default || '';
-const localExtensions =
-  typeof localExtensionsRaw === 'string'
-    ? localExtensionsRaw
-    : (localExtensionsRaw as any)?.default || '';
-const cloudExtensions =
-  typeof cloudExtensionsRaw === 'string'
-    ? cloudExtensionsRaw
-    : (cloudExtensionsRaw as any)?.default || '';
-
-/**
- * Build unified assistant prompt using core + extensions architecture.
- * This ensures consistent assistant identity across all modes.
- */
-function buildUnifiedPrompt(mode: 'local' | 'cloud'): string {
-  const extensions = mode === 'local' ? localExtensions : cloudExtensions;
-  return assistantCorePrompt.replace('{{CUSTOM_EXTENSIONS}}', extensions);
 }
 
 // ============================================================================
@@ -353,7 +327,8 @@ const OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
 // To add a new action:
 //   1. Add one entry here (tool name + isWrite flag)
 //   2. Implement the tool handler in toolExecutor.ts
-//   3. Add classification examples to router.md
+//   3. Add its schema to toolSchemas.ts — the tool catalogue in the Atlas
+//      directive is generated from there (toolCatalog.ts), so no prose to update
 //
 // ROUTE_REGISTRY is the single source of truth — no more 4-file synchronization.
 // ============================================================================
@@ -1077,7 +1052,7 @@ export class AgentController {
         this.pendingProposal.delete(convId);
         const cancelResponse: AgentResponse = {
           content: "Got it, I won't make that change. Let me know if you need anything else.",
-          agentName: 'AI Assistant',
+          agentName: 'Atlas',
           toolCalls: [],
           metadata: { model: 'System', tier: 'ultraFast' },
         };
@@ -1105,6 +1080,7 @@ export class AgentController {
       message.includes('--- DOCUMENT:') || // legacy format
       message.includes('[DOCUMENT:') || // refTree compact view format
       message.includes('[CATCH-UP CONTENT]') || // CatchUp page
+      message.includes('[DOCUMENT ANALYSIS MODE]') || // Notebook document analysis
       message.includes('[ATTACHED FILE:'); // CatchUp file attachments
 
     // SINGLE-BRAIN ROUTING — one model handles all non-vision, non-embedding work.
@@ -1160,7 +1136,10 @@ export class AgentController {
     const hybridHeavyToCloud = aiProvider === 'hybrid' && hasInlineDocContext && useCloudConfigured;
 
     // Build the full assistant prompt with live data context
-    const intelligentSystemPrompt = await this.buildAssistantPrompt(routingContext, policy);
+    const intelligentSystemPrompt = await this.buildAssistantPrompt(routingContext, policy, {
+      documentMode: hasInlineDocContext,
+      userMessage: cleanMessage,
+    });
 
     // Optionally add RAG context for document queries
     let ragAppend = '';
@@ -1293,60 +1272,27 @@ export class AgentController {
     );
 
     if (preTruncationChars > maxContextChars && !hasInlineDocContext) {
-      const systemMsg = chatMessages[0];
-      let remainingChars = maxContextChars - systemMsg.content.length;
+      const fitted = fitMessagesToBudget(chatMessages, maxContextChars);
 
-      // Build truncated messages: keep system (includes merged history summary), then most recent history
-      const truncatedMessages: typeof chatMessages = [systemMsg];
-
-      // Add as much of the latest user message as fits
-      const lastUserMsg = chatMessages[chatMessages.length - 1];
-      if (lastUserMsg.role === 'user' && lastUserMsg.content.length > 0) {
-        // Smart truncation: find sentence/word boundaries instead of arbitrary cuts
-        const originalContent = lastUserMsg.content;
-        let truncatedUserContent = '';
-
-        if (originalContent.length <= remainingChars) {
-          // No truncation needed
-          truncatedUserContent = originalContent;
-        } else {
-          // Find the last complete sentence within the limit
-          const truncated = originalContent.substring(0, remainingChars - 20);
-
-          // Look for sentence-ending punctuation (., ?, !)
-          const sentenceMatch = truncated.match(/[.?!][\s\n]+[^.?!]*$/);
-          if (sentenceMatch && sentenceMatch.index && sentenceMatch.index > 50) {
-            // Found a complete sentence, use it
-            truncatedUserContent = truncated.substring(0, sentenceMatch.index + 1);
-          } else {
-            // No complete sentence, find last word boundary
-            const lastSpace = truncated.lastIndexOf(' ');
-            const lastNewline = truncated.lastIndexOf('\n');
-            const lastBoundary = Math.max(lastSpace, lastNewline);
-
-            if (lastBoundary > 20) {
-              truncatedUserContent = truncated.substring(0, lastBoundary);
-            } else {
-              // Just truncate at character limit
-              truncatedUserContent = truncated;
-            }
-          }
-        }
-
-        truncatedMessages.push({
-          role: 'user',
-          content: truncatedUserContent + '...',
-        });
+      // A system prompt that alone blows the budget is a directive-size defect,
+      // not a runtime condition. It used to drive `remaining` negative and reduce
+      // the user's question to "..." — now the question always survives and the
+      // real cause is logged.
+      if (fitted.systemOverflowChars > 0) {
+        console.error(
+          `[AgentController] DIRECTIVE TOO LARGE: system prompt is ${chatMessages[0].content.length} chars ` +
+            `against a ${maxContextChars}-char ${policy.mode} budget (over by ${fitted.systemOverflowChars}). ` +
+            `User message preserved anyway — shrink the directive or raise localContextChars.`
+        );
       }
 
-      // Replace chatMessages with truncated version
-      const originalLength = chatMessages.reduce((s, m) => s + m.content.length, 0);
+      const originalLength = preTruncationChars;
       chatMessages.length = 0;
-      chatMessages.push(...truncatedMessages);
+      chatMessages.push(...fitted.messages);
       const newLength = chatMessages.reduce((s, m) => s + m.content.length, 0);
-      const truncationRatio = (((originalLength - newLength) / originalLength) * 100).toFixed(1);
       console.log(
-        `[AgentController] Truncated context: ${originalLength} → ${newLength} chars (${truncationRatio}% reduction) for ${policy.mode} model`
+        `[AgentController] Fitted context: ${originalLength} → ${newLength} chars ` +
+          `(dropped ${fitted.droppedHistory} history turns, userTruncated=${fitted.userTruncated}) for ${policy.mode} model`
       );
     }
 
@@ -2260,7 +2206,9 @@ ${toolResultsForLoop.join('\n')}
 User's original request: "${message}"`;
 
         try {
-          const followUpSystemPrompt = `You are a project management assistant. You just executed some tools and got results. Based on these results and the user's original request, take the next action if needed using the available tools. If no further action is needed, respond with a brief summary of what was accomplished.`;
+          const followUpSystemPrompt = buildAtlasAgentPrompt(
+            `You just executed some tools and got results. Based on those results and the original request, take the next action if one is needed, using the available tools. If nothing further is needed, confirm what was accomplished in one sentence.`
+          );
 
           const followUpResult = await ollamaService.executeChatRequest(
             followUpPrompt,
@@ -2396,7 +2344,7 @@ User's original request: "${message}"`;
 
     const response: AgentResponse = {
       content: fullContent,
-      agentName: 'AI Assistant',
+      agentName: 'Atlas',
       toolCalls: executedToolCalls.map((tc) => ({
         id: `tc-${Date.now()}`,
         name: tc.name,
@@ -2596,7 +2544,7 @@ User's original request: "${message}"`;
       const content = this.buildNaturalConfirmation(action, parameters, resultText);
       const response: AgentResponse = {
         content,
-        agentName: 'AI Assistant',
+        agentName: 'Atlas',
         toolCalls: [toolCall],
         metadata: { unifiedClassification: true, toolExecuted: true },
       };
@@ -2607,7 +2555,7 @@ User's original request: "${message}"`;
       const errDetail = toolError instanceof Error ? toolError.message : String(toolError);
       const response: AgentResponse = {
         content: `I couldn't complete that — ${errDetail}. Let me know if you'd like to try again.`,
-        agentName: 'AI Assistant',
+        agentName: 'Atlas',
         toolCalls: [toolCall],
         metadata: { unifiedClassification: true, toolExecuted: false, error: true },
       };
@@ -2904,7 +2852,12 @@ User's original request: "${message}"`;
         reason: specialized.reason,
         estimatedSeconds: specialized.tier === 'ocr' ? 8 : specialized.tier === 'vision' ? 12 : 45,
       };
-      return this.executeOllamaTask(userInput, context, patternDecision, signal);
+      return this.executeVisionTask(
+        userInput,
+        context,
+        { ...patternDecision, tier: specialized.tier },
+        signal
+      );
     }
 
     // =========================================================================
@@ -2923,10 +2876,12 @@ User's original request: "${message}"`;
           cleanInput.includes('--- DOCUMENT:') ||
           cleanInput.includes('[DOCUMENT:') ||
           cleanInput.includes('[CATCH-UP CONTENT]') ||
+          cleanInput.includes('[DOCUMENT ANALYSIS MODE]') ||
           cleanInput.includes('[ATTACHED FILE:');
         let chatSystemPrompt = await this.buildAssistantPrompt(
           await this.getRoutingContext(projectId),
-          policy
+          policy,
+          { documentMode: hasInlineDocCtxCheck, userMessage: cleanInput }
         );
 
         // Append RAG context for non-doc queries
@@ -2961,14 +2916,11 @@ User's original request: "${message}"`;
         });
         chatMessages.push({ role: 'user', content: cleanInput });
 
-        // Convert messages array to prompt string for cloud service
+        // Convert messages array to prompt string for cloud service.
+        // chatMessages[0] is the prompt this method just built; the fallback is
+        // belt-and-braces and must still be Atlas, never a blank directive.
         const systemPrompt =
-          chatMessages.find((m) => m.role === 'system')?.content ||
-          buildUnifiedPrompt('cloud')
-            .replace('{{CUSTOM_EXTENSIONS}}', '')
-            .replace('{{TODAY}}', '')
-            .replace('{{TIME}}', '')
-            .replace('{{LIVE_CONTEXT}}', '');
+          chatMessages.find((m) => m.role === 'system')?.content ?? ATLAS_IDENTITY;
         const userMessages = chatMessages
           .filter((m) => m.role !== 'system')
           .map((m) => `${m.role}: ${m.content}`)
@@ -2999,13 +2951,17 @@ User's original request: "${message}"`;
           cleanInput.includes('--- DOCUMENT:') ||
           cleanInput.includes('[DOCUMENT:') ||
           cleanInput.includes('[CATCH-UP CONTENT]') ||
+          cleanInput.includes('[DOCUMENT ANALYSIS MODE]') ||
           cleanInput.includes('[ATTACHED FILE:');
         const { foregroundModel: _nsFm } = useAiSettingsStore.getState();
         const selectedChatModel = _nsFm || MODELS.foreground;
         console.log(`[AgentController] Non-stream CHAT via Ollama -> ${selectedChatModel}`);
         const routingCtxForChat = await this.getRoutingContext(projectId);
         const ollamaPolicy = getModePolicy(aiProvider, false);
-        let chatSystemPrompt = await this.buildAssistantPrompt(routingCtxForChat, ollamaPolicy);
+        let chatSystemPrompt = await this.buildAssistantPrompt(routingCtxForChat, ollamaPolicy, {
+          documentMode: hasInlineDocCtxCheck,
+          userMessage: cleanInput,
+        });
 
         // Append RAG context for non-doc queries (doc queries carry their own context)
         if (!hasInlineDocCtxCheck && ragService.detectRAGQuery(cleanInput)) {
@@ -3074,40 +3030,23 @@ User's original request: "${message}"`;
   // ============================================================================
 
   /**
-   * Execute task using Ollama (Tiered Architecture)
+   * Run a vision or OCR request on the Ollama specialist models.
+   *
+   * These are pure extraction tiers: the model reports what is in an image, it
+   * does not act as Atlas. Everything conversational goes through the chat path,
+   * which carries the full directive.
+   *
+   * This used to also hold a 'tool' branch (router.md) and a chat branch that
+   * loaded the pre-Atlas persona from assistant.md. Both were unreachable —
+   * checkSpecializedTask() only ever returns 'ocr' or 'vision', and it is the
+   * sole caller — so they were dead code advertising a second identity.
    */
-  private async executeOllamaTask(
+  private async executeVisionTask(
     input: string,
     context: AgentContext,
-    decision: { tier: string; model: string; role?: string },
+    decision: { tier: 'vision' | 'ocr'; model: string; role?: string },
     signal?: AbortSignal
   ): Promise<AgentResponse> {
-    // For tools, use minimal history and router prompt to save tokens
-    if (decision.tier === 'tool') {
-      const historyText = context.history
-        .slice(-2) // Only last 2 turns for tools
-        .map((h) => `${h.role}: ${h.content}`)
-        .join('\n');
-
-      const { date, time, tomorrow, dayOfWeek, nextDays } = getCurrentDateTime();
-      const systemPrompt = routerPrompt
-        .replace('{{TODAY}}', date)
-        .replace('{{TIME}}', time)
-        .replace('{{DAY_OF_WEEK}}', dayOfWeek)
-        .replace('{{TOMORROW}}', tomorrow)
-        .replace('{{NEXT_DAYS}}', nextDays)
-        .replace('{{CURRENT_PAGE}}', '')
-        .replace('{{LAST_ACTION}}', '')
-        .replace('{{PROJECT_ID}}', context.projectId || '');
-      const prompt = historyText ? `History:\n${historyText}\n\nUser: ${input}` : `User: ${input}`;
-
-      console.log(
-        `[AgentController] Executing tool request via ${decision.model} with optimized context`
-      );
-      return await ollamaService.executeToolRequest(prompt, systemPrompt, signal);
-    }
-
-    // Build history text for vision/OCR prompt (these use raw prompt format, not messages array)
     const historyText = context.history
       .slice(-6)
       .map((h) => `${h.role}: ${h.content}`)
@@ -3116,34 +3055,19 @@ User's original request: "${message}"`;
       ? `Recent History:\n${historyText}\n\nUser: ${input}`
       : `User: ${input}`;
 
-    if (decision.tier === 'vision' || decision.tier === 'ocr') {
-      // Vision/OCR: focused directive, not the full assistant personality
-      const visionSystemPrompt = `You are a vision and OCR assistant. Extract and describe what you see accurately and completely.`;
-      console.log(`[AgentController] Executing ${decision.tier} request via ${decision.model}`);
-      return await ollamaService.completion({
-        model: decision.model,
-        prompt,
-        systemPrompt: visionSystemPrompt,
-        num_predict: decision.tier === 'ocr' ? 2048 : 512,
-        signal,
-      });
-    } else {
-      // General chat tier: use full assistant directive for consistent personality
-      console.log(`[AgentController] Executing chat request via ${decision.model}`);
-      const { date, time } = getCurrentDateTime();
-      const assistantSystemPrompt = assistantPrompt
-        .replace('{{TODAY}}', date)
-        .replace('{{TIME}}', time)
-        .replace('{{CURRENT_PAGE}}', 'chat')
-        .replace('{{LIVE_CONTEXT}}', '');
-      const response = await ollamaService.executeChatRequest(
-        input,
-        assistantSystemPrompt,
-        signal,
-        decision.model
-      );
-      return response;
-    }
+    const visionSystemPrompt =
+      'You are the vision and OCR stage of Atlas, a construction project management assistant. ' +
+      'Extract and describe what you see accurately and completely — drawings, site conditions, ' +
+      'documents, receipts, signage. Report only what is visible; never infer. Preserve Icelandic ' +
+      'text exactly as written.';
+    console.log(`[AgentController] Executing ${decision.tier} request via ${decision.model}`);
+    return await ollamaService.completion({
+      model: decision.model,
+      prompt,
+      systemPrompt: visionSystemPrompt,
+      num_predict: decision.tier === 'ocr' ? 2048 : 512,
+      signal,
+    });
   }
 
   // ============================================================================
@@ -4053,6 +3977,7 @@ User's original request: "${message}"`;
       'global_search',
       'web_search',
       'show_result',
+      'create_document',
       'whats_next',
       // Analysis
       'get_dashboard_insights',
@@ -4156,9 +4081,7 @@ User's original request: "${message}"`;
     return content.substring(0, firstIndex).trim();
   }
 
-  /**
-   * Build the rich assistant system prompt with live context injected.
-   */
+
   /**
    * Build a language instruction to prepend to the system prompt.
    * 'auto' = no instruction (model mirrors the user's input language naturally).
@@ -4181,15 +4104,24 @@ DO NOT respond in English or any other language under any circumstances.`;
     return '';
   }
 
+  /**
+   * Build Atlas's system prompt for a chat turn.
+   *
+   * All layering lives in atlasPrompt.ts — this method's only job is to gather
+   * the volatile inputs (live workspace snapshot, memories, cross-context) and
+   * hand them over. It no longer does string templating, so a renamed token
+   * cannot survive as literal `{{...}}` text in the prompt.
+   */
   private async buildAssistantPrompt(
     routingContext: RoutingContext,
-    policy?: ModePolicy
+    policy?: ModePolicy,
+    opts?: { documentMode?: boolean; userMessage?: string }
   ): Promise<string> {
     const { date, time, tomorrow, dayOfWeek, nextDays } = getCurrentDateTime();
-    const languagePrefix = this.buildLanguageRule();
+    const languageRule = this.buildLanguageRule();
 
-    // Use simplified prompt for local/CPU mode with 4-bit quantized 4B model
     const isLocalMode = policy?.mode === 'local';
+    const mode: AtlasMode = isLocalMode ? 'local' : 'cloud';
     // Pass the current projectId so the context snapshot can include project-specific tasks
     const activeProjectId = routingContext.lastEntityId;
     const rawContext = isLocalMode
@@ -4197,10 +4129,10 @@ DO NOT respond in English or any other language under any circumstances.`;
       : await this.getContextSnapshot();
 
     // TokenJuice: compress context before sending to LLM
-    const { compressed: liveContext } = compressContext(rawContext, isLocalMode ? 80 : 120);
+    const { compressed: liveData } = compressContext(rawContext, isLocalMode ? 80 : 120);
 
     // Risk 3: Include cross-context summary from shared conversation store
-    let crossContextSummary = '';
+    let crossContext = '';
     try {
       const sharedCtx = useAiConversationStore.getState().getContextSummary();
       const recentMsgs = useAiConversationStore.getState().getRecentMessages(3);
@@ -4215,56 +4147,47 @@ DO NOT respond in English or any other language under any circumstances.`;
             );
           });
         }
-        crossContextSummary = parts.join('\n');
+        crossContext = parts.join('\n');
       }
     } catch {
       // Shared store is optional — don't block prompt building
     }
 
     // Load Atlas memories (top 5 relevant) — silent fail, never blocks prompt building
-    let memoryBlock = '';
+    let memory = '';
     try {
       const memories = await loadRelevantMemories(activeProjectId ?? null, isLocalMode ? 3 : 5);
       if (memories.length > 0) {
-        memoryBlock = `\n\n[Atlas Memory — ${memories.length} recalled]\n${formatMemoriesForPrompt(memories)}`;
+        memory = formatMemoriesForPrompt(memories);
         console.log(`[AgentController] Injecting ${memories.length} atlas memories into prompt`);
       }
     } catch {
       // Non-fatal — never block the prompt
     }
 
-    if (isLocalMode) {
-      // Use unified core + local extensions prompt
-      const basePrompt = buildUnifiedPrompt('local');
-      let prompt = basePrompt
-        .replace('{{TODAY}}', date)
-        .replace('{{TIME}}', time)
-        .replace('{{DAY_OF_WEEK}}', dayOfWeek)
-        .replace('{{TOMORROW}}', tomorrow)
-        .replace('{{NEXT_DAYS}}', nextDays)
-        .replace('{{LIVE_CONTEXT}}', liveContext);
-      if (memoryBlock) prompt += memoryBlock;
-      if (crossContextSummary) {
-        prompt += `\n\n[Cross-Context]\n${crossContextSummary}`;
-      }
-      return languagePrefix ? `${languagePrefix}\n\n${prompt}` : prompt;
-    }
+    // The app guide is 2.2 KB — free on cloud, real prefill time on CPU. Local
+    // only pays for it when the question is actually about using the app.
+    const includeAppGuide = isLocalMode
+      ? !!(opts?.userMessage && getHelpByKeyword(opts.userMessage))
+      : true;
 
-    // Use unified core + cloud extensions prompt
-    const basePrompt = buildUnifiedPrompt('cloud');
-    let prompt = basePrompt
-      .replace('{{TODAY}}', date)
-      .replace('{{TIME}}', time)
-      .replace('{{DAY_OF_WEEK}}', dayOfWeek)
-      .replace('{{TOMORROW}}', tomorrow)
-      .replace('{{NEXT_DAYS}}', nextDays)
-      .replace('{{CURRENT_PAGE}}', routingContext.currentPage || 'home')
-      .replace('{{LIVE_CONTEXT}}', liveContext);
-    if (memoryBlock) prompt += memoryBlock;
-    if (crossContextSummary) {
-      prompt += `\n\n[Cross-Context]\n${crossContextSummary}`;
-    }
-    return languagePrefix ? `${languagePrefix}\n\n${prompt}` : prompt;
+    return buildAtlasChatPrompt({
+      mode,
+      documentMode: opts?.documentMode,
+      includeAppGuide,
+      languageRule,
+      context: {
+        today: date,
+        dayOfWeek,
+        tomorrow,
+        time,
+        nextDays,
+        currentPage: routingContext.currentPage || undefined,
+        liveData,
+        memory,
+        crossContext,
+      },
+    });
   }
 
   async validateSystem(force: boolean = false): Promise<any> {

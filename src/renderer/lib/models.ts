@@ -143,19 +143,6 @@ export const MODELS = {
     ttfFloorMs: 300_000, // 300s floor — 5 min to handle multi-doc + conversation history + think blocks
   } as const,
 
-  // ── TOKEN BUDGETS (prompt construction) ──────────────────────────────────
-  // Enforcement to prevent context overflow on 16384 window.
-  BUDGETS: {
-    systemPrompt: 500, // ~500 tokens for assistant.md
-    rollingSummary: 200, // 150-250 tokens (using 200)
-    pinnedContext: 150, // 100-200 tokens (using 150)
-    historyTurns: 4, // 2-4 turns max (with size guards)
-    historyMaxTokens: 1200, // Hard cap for history section
-    ragChunks: 1000, // 800-1200 tokens (using 1000)
-    docNotes: 600, // Cached doc analysis (structured notes)
-    docQueryPlaceholder: 50, // [DocQuery: "..."] placeholder size
-  } as const,
-
   // ── GENERATION LIMITS by mode ────────────────────────────────────────────
   // qwen3.5:4b HuggingFace recommended params:
   //   temperature=0.7, top_p=0.8, top_k=20, repeat_penalty=1.0 (disabled), min_p=0
@@ -257,9 +244,27 @@ export interface ModePolicy {
   maxResponseTokens: number; // Max tokens in response
 
   // Context options
-  useThinking: boolean; // Allow chain-of-thinking
   compressHistory: boolean; // Aggressively compress conversation history
 }
+
+/**
+ * Chars the assembled Atlas directive occupies on local (identity + standards +
+ * behaviour + surface + generated tool catalogue), rounded up from the measured
+ * size. `atlasPrompt.test.ts` fails if the directive grows past this, so the
+ * number cannot drift the way the old hand-written budgets did.
+ */
+export const LOCAL_DIRECTIVE_RESERVE_CHARS = 13000;
+
+/**
+ * Default local conversation budget. Must leave room for the directive above
+ * plus the user's message — an 8000-char budget could not hold the directive at
+ * all, which is what silently truncated every local turn before.
+ */
+export const DEFAULT_LOCAL_CONTEXT_CHARS = 15000;
+
+/** Slider bounds in Settings -> AI. Below MIN the directive cannot fit. */
+export const LOCAL_CONTEXT_CHARS_MIN = 11000;
+export const LOCAL_CONTEXT_CHARS_MAX = 20000;
 
 /**
  * LOCAL MODE POLICY — qwen3.5:4b on CPU
@@ -288,14 +293,13 @@ export interface ModePolicy {
 // Context budget is configurable via useAiSettingsStore.localContextChars.
 export const LOCAL_POLICY: ModePolicy = {
   mode: 'local',
-  maxContextChars: 10000, // Balanced for document analysis - the local main model handles 10K chars well
+  maxContextChars: DEFAULT_LOCAL_CONTEXT_CHARS, // fallback only — getLocalPolicy() reads the user's setting
   maxHistoryTurns: 6, // 6 turns = 3 full exchanges — enough for multi-step PM conversations
   summaryBudgetChars: 600,
   ragBudgetChars: 6000, // Increased from 2000 to allow more context for document analysis
   truncationThresholdChars: 9000,
   ttfConfig: { prefillTokPerSec: 15.0, bufferMs: 30_000, floorMs: 90_000 }, // Matches TTF_EMA minimum for consistent behavior
   maxResponseTokens: 1500,
-  useThinking: false,
   compressHistory: true,
 };
 
@@ -337,7 +341,6 @@ export const CLOUD_POLICY: ModePolicy = {
   maxResponseTokens: 4096, // Detailed responses OK
 
   // Options
-  useThinking: true, // Enable thinking for quality
   compressHistory: false, // No need to compress
 };
 
@@ -371,7 +374,6 @@ export const HYBRID_POLICY: ModePolicy = {
   maxResponseTokens: 2048, // Balanced
 
   // Options
-  useThinking: false, // Default off
   compressHistory: true, // Some compression
 };
 
@@ -396,10 +398,12 @@ export function getModePolicy(aiProvider: string, isCloudExecution: boolean = fa
 function readLocalContextChars(): number {
   try {
     const raw = localStorage.getItem('gunnars-ai-settings');
-    if (!raw) return 8000;
-    return (JSON.parse(raw)?.state?.localContextChars as number) || 8000;
+    if (!raw) return DEFAULT_LOCAL_CONTEXT_CHARS;
+    return (
+      (JSON.parse(raw)?.state?.localContextChars as number) || DEFAULT_LOCAL_CONTEXT_CHARS
+    );
   } catch {
-    return 8000;
+    return DEFAULT_LOCAL_CONTEXT_CHARS;
   }
 }
 
@@ -416,18 +420,23 @@ export function getLocalPolicy(): ModePolicy {
       // ttfEma not available — use default
     }
 
+    // The Atlas directive is a fixed cost on every local turn. Deriving RAG and
+    // summary budgets from the TOTAL budget (as this used to) double-counted it
+    // and pushed the assembled prompt past the limit on every request. Spend
+    // only the slack that is genuinely left over.
+    const variable = Math.max(1500, budget - LOCAL_DIRECTIVE_RESERVE_CHARS);
+
     return {
       mode: 'local',
       maxContextChars: budget,
       maxHistoryTurns: 2,
-      summaryBudgetChars: Math.floor(budget * 0.08),
-      ragBudgetChars: Math.floor(budget * 0.28),
+      summaryBudgetChars: Math.floor(variable * 0.15),
+      ragBudgetChars: Math.floor(variable * 0.5),
       truncationThresholdChars: Math.floor(budget * 0.85),
       // bufferMs covers cold load (~5-10s for 4B model) + KV cache alloc + output ramp-up.
       // 15s is sufficient for the 4B class; was 35s for the slower 9B model.
       ttfConfig: { prefillTokPerSec: 30.0, bufferMs: 15_000, floorMs: adaptiveFloor },
       maxResponseTokens: 1500,
-      useThinking: false,
       compressHistory: true,
     };
   } catch {

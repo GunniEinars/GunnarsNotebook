@@ -120,6 +120,8 @@ const channelMap: Record<string, string> = {
   'knowledgebase:semanticSearch': 'knowledgebase_semantic_search',
   'knowledgebase:getDocumentContent': 'knowledgebase_get_document_content',
   'knowledgebase:generateDocument': 'knowledgebase_generate_document',
+  'knowledgebase:writeLibraryFile': 'knowledgebase_write_library_file',
+  'knowledgebase:listLibraryFiles': 'knowledgebase_list_library_files',
   'knowledgebase:uploadFile': 'knowledgebase_upload_file',
 
   // Assets (CEO + Librarian Pipeline)

@@ -74,13 +74,32 @@ struct ResponseMessage {
     content: String,
 }
 
+/// Schema every vision backend must return. `parse_vision_json` assumes this shape,
+/// so local, OpenRouter and Gemini all ask for exactly the same thing.
+pub const VISION_SYSTEM_PROMPT: &str = r#"You are the vision stage of Atlas, a construction project management assistant. Output must be JSON only.
+
+Analyze this construction/site photo and provide structured information.
+
+Required JSON schema:
+{
+  "caption": "1-2 sentence description of what's shown",
+  "observations": ["list of visible items, activities, or conditions"],
+  "safety_risks": [{"item": "description", "severity": "low|med|high"}],
+  "visible_text": "verbatim transcription of any signs, labels, drawing numbers or text visible — preserve Icelandic exactly",
+  "suggested_tasks": [{"title": "task name", "priority": "low|medium|high", "rationale": "why this task"}],
+  "confidence": 0.0-1.0
+}
+
+Report only what is visible. Be thorough but concise. If no safety risks or suggested tasks are apparent, return empty arrays."#;
+
 /// Call OpenRouter vision API for image analysis
 /// Falls back from local Ollama when unavailable
 pub async fn call_openrouter_vision(
     image_base64: &str,
     api_key: &str,
+    model: &str,
 ) -> Result<VisionResult, String> {
-    println!("[OpenRouter] Initializing vision model: qwen/qwen2.5-vl-72b-instruct");
+    println!("[OpenRouter] Initializing vision model: {}", model);
 
     if api_key.is_empty() {
         return Err("OpenRouter API key not configured".to_string());
@@ -93,21 +112,7 @@ pub async fn call_openrouter_vision(
 
     println!("[OpenRouter] Built HTTP client, sending vision request...");
 
-    let system_prompt = r#"You are a construction site analysis assistant. Output must be JSON only.
-
-Analyze this construction/site photo and provide structured information.
-
-Required JSON schema:
-{
-  "caption": "1-2 sentence description of what's shown",
-  "observations": ["list of visible items, activities, or conditions"],
-  "safety_risks": [{"item": "description", "severity": "low|med|high"}],
-  "visible_text": "verbatim transcription of any signs, labels, or text visible",
-  "suggested_tasks": [{"title": "task name", "priority": "low|medium|high", "rationale": "why this task"}],
-  "confidence": 0.0-1.0
-}
-
-Be thorough but concise. If no safety risks or suggested tasks are apparent, return empty arrays."#;
+    let system_prompt = VISION_SYSTEM_PROMPT;
 
     // Build the data URI for the image
     let image_data_uri = format!("data:image/jpeg;base64,{}", image_base64);
@@ -136,7 +141,7 @@ Be thorough but concise. If no safety risks or suggested tasks are apparent, ret
     ];
 
     let request_body = OpenRouterRequest {
-        model: "qwen/qwen2.5-vl-72b-instruct".to_string(), // Vision-capable model via OpenRouter
+        model: model.to_string(),
         messages,
         temperature: 0.3,
         max_tokens: 800,
@@ -180,17 +185,24 @@ Be thorough but concise. If no safety risks or suggested tasks are apparent, ret
         .map(|c| c.message.content.clone())
         .ok_or("Empty response from OpenRouter")?;
 
-    // Parse JSON from the response (same logic as Ollama version)
+    parse_vision_json(&content)
+}
+
+/// Turn a vision model's reply into a `VisionResult`.
+///
+/// Shared by every backend so the parsing quirks — fenced JSON, bare JSON, missing
+/// optional keys — are handled once rather than per provider.
+pub fn parse_vision_json(content: &str) -> Result<VisionResult, String> {
     let json_str = if content.contains("```json") {
         content
             .split("```json")
             .nth(1)
             .and_then(|s| s.split("```").next())
-            .unwrap_or(&content)
+            .unwrap_or(content)
     } else if content.contains("```") {
-        content.split("```").nth(1).unwrap_or(&content)
+        content.split("```").nth(1).unwrap_or(content)
     } else {
-        &content
+        content
     };
 
     let parsed: serde_json::Value = serde_json::from_str(json_str.trim())
@@ -233,14 +245,74 @@ Be thorough but concise. If no safety risks or suggested tasks are apparent, ret
     })
 }
 
-/// Check if OpenRouter is configured
-#[allow(dead_code)]
-pub fn is_configured() -> bool {
-    // Check environment variable or settings
-    std::env::var("OPENROUTER_API_KEY").is_ok()
+/// Analyse an image with Gemini directly.
+///
+/// Gemini is a first-class provider in this app, but ingest had no Gemini vision
+/// path at all — a Gemini user got local CPU vision and nothing else, however
+/// long it took.
+pub async fn call_gemini_vision(
+    image_base64: &str,
+    api_key: &str,
+    model: &str,
+) -> Result<VisionResult, String> {
+    if api_key.is_empty() {
+        return Err("Gemini API key not configured".to_string());
+    }
+    println!("[Gemini] Vision request via {}", model);
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let body = serde_json::json!({
+        "system_instruction": { "parts": [{ "text": VISION_SYSTEM_PROMPT }] },
+        "contents": [{
+            "role": "user",
+            "parts": [
+                { "text": "Analyze this construction site image." },
+                { "inline_data": { "mime_type": "image/jpeg", "data": image_base64 } }
+            ]
+        }],
+        "generationConfig": { "temperature": 0.3, "maxOutputTokens": 900 }
+    });
+
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+        model, api_key
+    );
+    let response = client
+        .post(&url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Gemini vision request failed: {}", e))?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        let error_text = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
+        return Err(format!("Gemini API error ({}): {}", status, error_text));
+    }
+
+    let json: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Failed to parse Gemini response: {}", e))?;
+
+    let content = json["candidates"][0]["content"]["parts"][0]["text"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    if content.trim().is_empty() {
+        return Err("Gemini returned an empty vision response".to_string());
+    }
+
+    parse_vision_json(&content)
 }
 
-/// Get OpenRouter API key from environment
-pub fn get_api_key() -> Option<String> {
-    std::env::var("OPENROUTER_API_KEY").ok()
-}
+// NOTE: the env-var-only `is_configured()` / `get_api_key()` helpers were removed.
+// They read OPENROUTER_API_KEY from the environment, while real keys live in
+// SQLite (Settings), so callers silently got None and fell back to local models.
+// Resolve credentials from `commands::settings_get()` instead — see
+// `ingest_worker::resolve_cloud_vision`.
+

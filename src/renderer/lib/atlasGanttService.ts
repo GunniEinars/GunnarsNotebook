@@ -14,6 +14,7 @@ import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import type { Task } from '../../shared/types';
+import { buildAtlasAgentPrompt } from './atlasPrompt';
 
 export interface ProposedDependency {
   fromTaskId: string;
@@ -23,7 +24,7 @@ export interface ProposedDependency {
   reason: string;
 }
 
-const SYSTEM_PROMPT = `You are Atlas, an expert project management assistant specialising in construction and engineering workflows.
+const SYSTEM_PROMPT = `${buildAtlasAgentPrompt('You are inferring the dependency structure of a project schedule.')}
 
 Your task is to analyse a list of project tasks and identify logical finish-to-start dependencies — meaning Task B cannot begin until Task A is complete.
 

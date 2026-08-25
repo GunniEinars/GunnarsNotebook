@@ -94,7 +94,7 @@ function parseMarkdownContent(content: string): Array<{
 /**
  * Generate a real PDF file and trigger download
  */
-export async function generatePdfInBrowser(title: string, content: string): Promise<{ success: boolean; filename: string }> {
+function buildPdfDoc(title: string, content: string): jsPDF {
   const doc = new jsPDF();
   let y = 20;
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -221,17 +221,13 @@ export async function generatePdfInBrowser(title: string, content: string): Prom
     y += 2;
   }
 
-  // Generate filename and trigger download
-  const filename = `${title.replace(/[^a-z0-9]/gi, '_')}_${Date.now()}.pdf`;
-  doc.save(filename);
-
-  return { success: true, filename };
+  return doc;
 }
 
 /**
  * Generate a real DOCX file and trigger download
  */
-export async function generateDocxInBrowser(title: string, content: string): Promise<{ success: boolean; filename: string }> {
+async function buildDocxBlob(title: string, content: string): Promise<Blob> {
   const elements = parseMarkdownContent(content);
   const children: (Paragraph | Table)[] = [];
 
@@ -322,27 +318,13 @@ export async function generateDocxInBrowser(title: string, content: string): Pro
     }],
   });
 
-  // Generate and download
-  const buffer = await Packer.toBlob(doc);
-  const filename = `${title.replace(/[^a-z0-9]/gi, '_')}_${Date.now()}.docx`;
-
-  // Create download link
-  const url = URL.createObjectURL(buffer);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  URL.revokeObjectURL(url);
-  document.body.removeChild(a);
-
-  return { success: true, filename };
+  return await Packer.toBlob(doc);
 }
 
 /**
  * Generate a real XLSX file and trigger download
  */
-export async function generateXlsxInBrowser(title: string, content: string): Promise<{ success: boolean; filename: string }> {
+function buildXlsxWorkbook(title: string, content: string): XLSX.WorkBook {
   const elements = parseMarkdownContent(content);
   const rows: string[][] = [];
 
@@ -384,15 +366,95 @@ export async function generateXlsxInBrowser(title: string, content: string): Pro
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Report');
 
-  // Generate and download
-  const filename = `${title.replace(/[^a-z0-9]/gi, '_')}_${Date.now()}.xlsx`;
-  XLSX.writeFile(workbook, filename);
+  return workbook;
+}
 
-  return { success: true, filename };
+export type DocumentFormat = 'pdf' | 'docx' | 'xlsx' | 'md';
+
+/** File extension and MIME type per format, for naming and for IPC. */
+export const DOCUMENT_FORMATS: Record<DocumentFormat, { extension: string; mimeType: string }> = {
+  pdf: { extension: 'pdf', mimeType: 'application/pdf' },
+  docx: {
+    extension: 'docx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  },
+  xlsx: {
+    extension: 'xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  },
+  md: { extension: 'md', mimeType: 'text/markdown' },
+};
+
+/** Turn a document title into a safe file stem. Icelandic letters are kept. */
+export function toFileStem(title: string): string {
+  const stem = title
+    .trim()
+    .replace(/[^\p{L}\p{N}\-_ ]/gu, '')
+    .replace(/\s+/g, '-')
+    .slice(0, 80);
+  return stem || 'document';
 }
 
 /**
- * Main export function - generates document in specified format
+ * Render a document to raw bytes.
+ *
+ * This is the function the app uses. `doc.save()` / `<a download>` only work in
+ * a real browser — in WebView2 they silently no-op, which is why the whole
+ * generator sat unused behind the dev-only mock. Producing bytes lets the Tauri
+ * side write the file where it belongs.
+ */
+export async function renderDocumentBytes(
+  title: string,
+  content: string,
+  format: DocumentFormat
+): Promise<{ bytes: Uint8Array; fileName: string; mimeType: string }> {
+  const { extension, mimeType } = DOCUMENT_FORMATS[format];
+  const fileName = `${toFileStem(title)}.${extension}`;
+
+  let bytes: Uint8Array;
+  switch (format) {
+    case 'pdf':
+      bytes = new Uint8Array(buildPdfDoc(title, content).output('arraybuffer') as ArrayBuffer);
+      break;
+    case 'docx': {
+      const blob = await buildDocxBlob(title, content);
+      bytes = new Uint8Array(await blob.arrayBuffer());
+      break;
+    }
+    case 'xlsx':
+      bytes = new Uint8Array(
+        XLSX.write(buildXlsxWorkbook(title, content), {
+          type: 'array',
+          bookType: 'xlsx',
+        }) as ArrayBuffer
+      );
+      break;
+    case 'md':
+      bytes = new TextEncoder().encode(`# ${title}
+
+${content}
+`);
+      break;
+    default:
+      throw new Error(`Unsupported format: ${format}`);
+  }
+
+  return { bytes, fileName, mimeType };
+}
+
+/** Base64-encode bytes for the JSON IPC boundary, chunked to avoid a stack overflow. */
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Browser-mode download. Only reachable from the dev-only mock — WebView2 blocks
+ * both `doc.save()` and `<a download>`, so the app uses renderDocumentBytes.
  */
 export async function generateDocumentInBrowser(
   title: string,
@@ -400,18 +462,16 @@ export async function generateDocumentInBrowser(
   format: 'pdf' | 'docx' | 'xlsx'
 ): Promise<{ success: boolean; filename: string; error?: string }> {
   try {
-    console.log(`[BrowserDocGenerator] Generating ${format.toUpperCase()}: "${title}" (${content.length} chars)`);
-
-    switch (format.toLowerCase()) {
-      case 'pdf':
-        return await generatePdfInBrowser(title, content);
-      case 'docx':
-        return await generateDocxInBrowser(title, content);
-      case 'xlsx':
-        return await generateXlsxInBrowser(title, content);
-      default:
-        throw new Error(`Unsupported format: ${format}`);
-    }
+    const { bytes, fileName, mimeType } = await renderDocumentBytes(title, content, format);
+    const url = URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], { type: mimeType }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+    return { success: true, filename: fileName };
   } catch (error) {
     console.error('[BrowserDocGenerator] Generation failed:', error);
     return {
@@ -421,6 +481,3 @@ export async function generateDocumentInBrowser(
     };
   }
 }
-
-
-

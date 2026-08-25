@@ -24,6 +24,7 @@ import { ollamaService } from './ollamaService';
 import { tauriAdapter } from './tauriAdapter';
 import { detectLanguage } from './catchup/languageDetector';
 import { eventBus } from './eventBus';
+import { buildAtlasAgentPrompt } from './atlasPrompt';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -845,13 +846,17 @@ High priority open: ${highPriority.map(t => t.title).slice(0, 3).join(', ') || '
 Recent notes:\n${recentNoteLines || '(none)'}`;
 
     const prompt = isIcelandic
-      ? `Þú ert aðstoðarmaður verkefnastjóra. Skrifaðu stutta verkefnasamantekt (2-3 setningar) og stöðulýsingu (1 setningu) á íslensku út frá eftirfarandi gögnum. Vertu nákvæmur og notaðu raungögn.
+      ? `${buildAtlasAgentPrompt('You are maintaining the living project brief.', { language: 'is' })}
+
+Skrifaðu stutta verkefnasamantekt (2-3 setningar) og stöðulýsingu (1 setningu) út frá eftirfarandi gögnum. Vertu nákvæmur og notaðu raungögn.
 
 ${context}
 
 YFIRLIT:
 STAÐA:`
-      : `You are a project management assistant. Write a concise project brief overview (2-3 sentences) and a one-sentence current status update based on the following data. Be specific and reference actual numbers.
+      : `${buildAtlasAgentPrompt('You are maintaining the living project brief.')}
+
+Write a concise project brief overview (2-3 sentences) and a one-sentence current status update based on the following data. Be specific and reference actual numbers.
 
 ${context}
 

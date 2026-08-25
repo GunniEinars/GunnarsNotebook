@@ -1,0 +1,181 @@
+/**
+ * Atlas prompt assembly — the single place Atlas's identity is constructed.
+ *
+ * Layers, and who gets which:
+ *
+ *   atlas_identity.md    WHO   — every surface, every mode, including the
+ *                                autonomous loop. Never varies, never restated.
+ *   atlas_standards.md   HOW WELL — chat, the autonomous loop, and the background
+ *                                agents. The quality bar for anything Atlas writes.
+ *   atlas_behaviour.md   HOW   — conversational conduct. Chat surfaces ONLY; the
+ *                                loop must not be given conversational licence.
+ *   surface_*.md         WHAT NOW — the dispatch protocol for this transport.
+ *   atlas_app.md         WHERE — app topography. Cloud always; local on demand,
+ *                                because 2.2 KB is real prefill time on CPU.
+ *   <generated>          Tool catalogue, rendered from toolSchemas.ts.
+ *
+ * ORDERING IS DELIBERATE. Everything static comes first and the volatile tail
+ * (date, live data, memory) comes last, so llama.cpp can reuse the KV cache for
+ * the whole directive across turns in a session. The old prompt interleaved
+ * {{LIVE_CONTEXT}} into the middle, which invalidated the cache for everything
+ * after it on every single turn.
+ *
+ * The directive files contain no {{placeholders}} — volatile values are appended
+ * here as real sections, so a renamed token cannot silently survive as literal
+ * text in the prompt.
+ */
+
+import identity from '@renderer/directives/atlas_identity.md?raw';
+import standards from '@renderer/directives/atlas_standards.md?raw';
+import behaviour from '@renderer/directives/atlas_behaviour.md?raw';
+import surfaceLocal from '@renderer/directives/surface_local.md?raw';
+import surfaceCloud from '@renderer/directives/surface_cloud.md?raw';
+import surfaceNotebook from '@renderer/directives/surface_notebook.md?raw';
+import appGuide from '@renderer/directives/atlas_app.md?raw';
+import { renderToolCatalog } from './toolCatalog';
+
+export type AtlasMode = 'local' | 'cloud';
+
+/** Vite's ?raw import is a string; some bundler/test configs hand back a module. */
+function raw(mod: unknown): string {
+  if (typeof mod === 'string') return stripBom(mod);
+  const asDefault = (mod as { default?: unknown })?.default;
+  return typeof asDefault === 'string' ? stripBom(asDefault) : '';
+}
+
+/** A leading U+FEFF becomes the first character of the system prompt. Drop it. */
+function stripBom(text: string): string {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
+export const ATLAS_IDENTITY = raw(identity);
+export const ATLAS_STANDARDS = raw(standards);
+export const ATLAS_BEHAVIOUR = raw(behaviour);
+export const ATLAS_APP_GUIDE = raw(appGuide);
+const SURFACE_LOCAL = raw(surfaceLocal);
+const SURFACE_CLOUD = raw(surfaceCloud);
+const SURFACE_NOTEBOOK = raw(surfaceNotebook);
+
+export interface AtlasLiveContext {
+  today: string;
+  dayOfWeek: string;
+  tomorrow: string;
+  time: string;
+  nextDays: string;
+  currentPage?: string;
+  /** Compressed workspace snapshot (projects, tasks, events). */
+  liveData?: string;
+  /** Recalled Atlas memories, already formatted. */
+  memory?: string;
+  /** Cross-surface conversation summary. */
+  crossContext?: string;
+  /** Rolling summary of earlier turns in this conversation. */
+  historySummary?: string;
+}
+
+export interface AtlasPromptOptions {
+  mode: AtlasMode;
+  /** Documents are inlined in this turn — add the grounding rules. */
+  documentMode?: boolean;
+  /** Include the app topography guide. Defaults to true on cloud, false on local. */
+  includeAppGuide?: boolean;
+  /** Absolute-priority language override from settings, if any. */
+  languageRule?: string;
+  context: AtlasLiveContext;
+}
+
+/** The volatile tail. Kept last so the static prefix above it stays cacheable. */
+function buildLiveSection(ctx: AtlasLiveContext): string {
+  const parts: string[] = ['# Live context'];
+  parts.push(
+    `Today: ${ctx.today} (${ctx.dayOfWeek}) | Tomorrow: ${ctx.tomorrow} | Time: ${ctx.time}`
+  );
+  if (ctx.nextDays) parts.push(`Next 7 days: ${ctx.nextDays}`);
+  if (ctx.currentPage) parts.push(`Gunnar is on: ${ctx.currentPage}`);
+  if (ctx.liveData?.trim()) parts.push('', ctx.liveData.trim());
+  if (ctx.memory?.trim()) parts.push('', `## Atlas memory`, ctx.memory.trim());
+  if (ctx.crossContext?.trim()) parts.push('', `## Cross-context`, ctx.crossContext.trim());
+  if (ctx.historySummary?.trim())
+    parts.push('', `## Earlier in this conversation`, ctx.historySummary.trim());
+  return parts.join('\n');
+}
+
+/**
+ * Build the chat system prompt for a surface.
+ * Sections are returned joined; use `atlasPromptSections` when you need the split.
+ */
+export function buildAtlasChatPrompt(options: AtlasPromptOptions): string {
+  return atlasPromptSections(options)
+    .map((s) => s.text)
+    .join('\n\n---\n\n');
+}
+
+/** Named sections, in prompt order — used by the size guard test and diagnostics. */
+export function atlasPromptSections(
+  options: AtlasPromptOptions
+): Array<{ name: string; text: string }> {
+  const { mode, documentMode = false, languageRule, context } = options;
+  const includeAppGuide = options.includeAppGuide ?? mode === 'cloud';
+
+  const sections: Array<{ name: string; text: string }> = [];
+
+  // Absolute-priority override sits above everything, including identity.
+  if (languageRule?.trim()) sections.push({ name: 'language', text: languageRule.trim() });
+
+  sections.push({ name: 'identity', text: ATLAS_IDENTITY });
+  sections.push({ name: 'standards', text: ATLAS_STANDARDS });
+  sections.push({ name: 'behaviour', text: ATLAS_BEHAVIOUR });
+  sections.push({ name: 'surface', text: mode === 'local' ? SURFACE_LOCAL : SURFACE_CLOUD });
+  if (documentMode) sections.push({ name: 'documentMode', text: SURFACE_NOTEBOOK });
+  if (includeAppGuide) sections.push({ name: 'appGuide', text: ATLAS_APP_GUIDE });
+  sections.push({ name: 'tools', text: `# Tools\n\n${renderToolCatalog(mode)}` });
+
+  // Volatile — always last.
+  sections.push({ name: 'live', text: buildLiveSection(context) });
+
+  return sections;
+}
+
+/**
+ * Prompt for the autonomous loop: identity and quality bar only.
+ *
+ * Deliberately excludes atlas_behaviour.md — the loop answers in strict JSON and
+ * conversational licence ("confirm in one sentence", "ask one question") would
+ * corrupt that contract. The loop keeps its own output schema; this supplies the
+ * WHO and the HOW WELL that it previously restated in its own words.
+ */
+export function buildAtlasLoopPrompt(): string {
+  return `${ATLAS_IDENTITY}\n\n---\n\n${ATLAS_STANDARDS}`;
+}
+
+/**
+ * Absolute language rules for prompts whose OUTPUT language is fixed rather than
+ * mirrored from the input.
+ *
+ * The identity above is written in English. Prepending it to an
+ * Icelandic-instruction prompt would otherwise nudge a 4B model into answering in
+ * English, so those callers pass `language` and get an explicit override written
+ * in the target language — a stronger constraint than the implicit cue the
+ * Icelandic prompts previously relied on.
+ */
+const LANGUAGE_RULES: Record<'is' | 'en', string> = {
+  is: 'MÁLREGLA (ALGJÖR FORGANGUR): Svaraðu EINGÖNGU á íslensku. Hvert einasta orð — fyrirsagnir, titlar, efni og skýringar — skal vera á íslensku.',
+  en: 'LANGUAGE RULE: Respond in English only.',
+};
+
+/**
+ * Prompt prefix for a background agent or playbook step that produces
+ * user-visible output. `role` describes the narrow job, e.g.
+ * "You are writing today's morning brief."
+ *
+ * Pass `language` when the output language is fixed by the caller rather than
+ * mirrored from the user's input.
+ */
+export function buildAtlasAgentPrompt(
+  role: string,
+  options?: { language?: 'is' | 'en' }
+): string {
+  const parts = [ATLAS_IDENTITY, role.trim()];
+  if (options?.language) parts.push(LANGUAGE_RULES[options.language]);
+  return parts.join('\n\n---\n\n');
+}

@@ -698,7 +698,7 @@ export function ProjectDetail() {
            <div>
              <h2 className="text-xl font-semibold mb-2">Project Folder</h2>
              <p className="text-sm text-muted-foreground mb-4">
-               Attach a system folder for the AI assistant to read, write, and manage files.
+               Attach a system folder for Atlas to read, write, and manage files.
              </p>
            </div>
            <FolderBrowser projectId={id!} />

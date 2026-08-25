@@ -18,6 +18,7 @@ import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import type { ScaffoldSession } from './scaffoldSessionService';
 import type { ScaffoldItemExtended, PhaseExtraction } from './multiDocSynthesisService';
+import { buildAtlasAgentPrompt } from './atlasPrompt';
 
 export interface KickoffInput {
   projectId: string;
@@ -31,7 +32,7 @@ export interface KickoffInput {
 
 // ── System prompt ──────────────────────────────────────────────────────────────
 
-const SYSTEM_PROMPT = `You are Atlas, a senior project management AI specialising in construction and engineering projects (Icelandic ÍST 35:2018 standard).
+const SYSTEM_PROMPT = `${buildAtlasAgentPrompt('You are generating the initial structure for a new project.')}
 
 Your task: generate a complete initial project structure for a new project based on the provided description.
 

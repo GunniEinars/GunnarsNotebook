@@ -324,7 +324,7 @@ export function DigestModal({
                     selected for synthesis
                   </p>
                   <p>Each document contributes up to 3,000 characters to the analysis.</p>
-                  <p>The AI will cite sources for every claim in the digest.</p>
+                  <p>Atlas cites sources for every claim in the digest.</p>
                 </div>
               </div>
 

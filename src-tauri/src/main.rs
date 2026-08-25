@@ -338,6 +338,8 @@ fn main() {
             commands::knowledgebase_delete_document,
             commands::knowledgebase_query,
             commands::knowledgebase_generate_document,
+            commands::knowledgebase_write_library_file,
+            commands::knowledgebase_list_library_files,
             // Time Tracking commands (Phase 1.2)
             commands::time_entry_create,
             commands::time_entry_list,

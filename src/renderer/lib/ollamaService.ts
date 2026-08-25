@@ -820,7 +820,7 @@ export class OllamaService {
 
         return {
           content: this.stripThinkingContent(data.message?.content || ''),
-          agentName: 'AI Assistant',
+          agentName: 'Atlas',
           toolCalls: [],
           metadata: { model, duration, tier: 'chat' },
         };

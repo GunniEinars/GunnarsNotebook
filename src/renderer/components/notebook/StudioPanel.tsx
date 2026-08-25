@@ -17,6 +17,7 @@ import {
   Lightbulb,
 } from 'lucide-react';
 import { KnowledgeBaseDocument } from '@/shared/types';
+import { withTemplateFrame } from '../../lib/notebookTemplates';
 
 interface StudioPanelProps {
   documents: KnowledgeBaseDocument[];
@@ -371,7 +372,9 @@ export function StudioPanel({ documents, selectedDocuments = [], onGenerate }: S
       const tool = creativeTools.find((t) => t.id === toolId);
       if (!tool) return;
 
-      let finalPrompt = tool.prompt;
+      // Same grounding, language and output rules as the Guide templates. These
+      // tools produce documents from the same sources; only the shape differs.
+      let finalPrompt = withTemplateFrame(tool.prompt, tool.name);
 
       if (showAdvanced) {
         if (advancedConfig.targetLength) {

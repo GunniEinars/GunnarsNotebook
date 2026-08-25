@@ -442,7 +442,7 @@ export function ChatInterface() {
         role: 'assistant',
         content: '',
         timestamp: new Date(),
-        agentName: 'AI Assistant',
+        agentName: 'Atlas',
       };
       setMessages((prev) => [...prev, placeholderMessage]);
 
@@ -582,7 +582,7 @@ export function ChatInterface() {
       <div className="p-4 border-b bg-muted/50">
         <div className="flex items-center gap-2">
           <Bot className="h-5 w-5 text-primary" />
-          <h3 className="font-semibold">AI Assistant</h3>
+          <h3 className="font-semibold">Atlas</h3>
 
           <div className="ml-auto flex items-center gap-2">
             {ollamaOffline && !warmupStatus.isWarmingUp && (

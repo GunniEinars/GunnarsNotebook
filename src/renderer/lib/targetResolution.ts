@@ -1,0 +1,166 @@
+/**
+ * Strict target resolution for UPDATE operations.
+ *
+ * The update handlers used to end with:
+ *
+ *   // Use the most recently updated task as a reasonable default
+ *   taskId = sortedTasks[0].id;
+ *
+ * It is not a reasonable default. Asked to update sixteen tasks by title with no
+ * ids, the executor wrote all sixteen updates to whichever row happened to be
+ * most recently touched — and after the first write, that was the row it had
+ * just written. One task got renamed and re-dated sixteen times, fifteen were
+ * never touched, and every single call reported success under the name the model
+ * had asked for. The user saw "nothing changed"; the truth was worse.
+ *
+ * Reading the wrong row shows you the wrong answer. Writing the wrong row
+ * destroys the right one. So for writes: resolve positively, or refuse and say
+ * why. Never guess.
+ *
+ * Pure by design — no IPC — so the matching rules are unit-testable.
+ */
+
+export interface Named {
+  id: string;
+  [key: string]: unknown;
+}
+
+export type TargetResolution<T> =
+  | { kind: 'resolved'; entity: T; matchedOn: 'id' | 'exact' | 'partial' }
+  | { kind: 'ambiguous'; candidates: T[]; message: string }
+  | { kind: 'not-found'; message: string };
+
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+
+/**
+ * Deliberately a plain boolean, not a `value is string` type predicate: callers
+ * branch on it with values already known to be strings, and a predicate would
+ * narrow the else-branch to `never`.
+ */
+export function looksLikeUuid(value: unknown): boolean {
+  return typeof value === 'string' && UUID.test(value.trim());
+}
+
+function normalise(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/** Cap the candidate list so an error message stays readable. */
+const MAX_LISTED = 8;
+
+function describe<T extends Named>(items: T[], labelOf: (item: T) => string): string {
+  const shown = items
+    .slice(0, MAX_LISTED)
+    .map((item) => `  - "${labelOf(item)}" (id: ${item.id})`)
+    .join('\n');
+  const rest = items.length > MAX_LISTED ? `\n  …and ${items.length - MAX_LISTED} more` : '';
+  return `${shown}${rest}`;
+}
+
+/**
+ * Find exactly one entity to write to.
+ *
+ * @param items      the candidate set, already scoped (e.g. to one project)
+ * @param reference  an id, or a name/title to match
+ * @param labelOf    how to read an entity's display name
+ * @param entityLabel word used in messages, e.g. "task"
+ */
+export function resolveWriteTarget<T extends Named>(
+  items: T[],
+  reference: string | undefined,
+  labelOf: (item: T) => string,
+  entityLabel: string
+): TargetResolution<T> {
+  if (!items || items.length === 0) {
+    return { kind: 'not-found', message: `There are no ${entityLabel}s to update.` };
+  }
+
+  const ref = (reference ?? '').trim();
+  if (!ref) {
+    return {
+      kind: 'not-found',
+      message:
+        `I need to know which ${entityLabel} to update. ` +
+        `Give me its id or its exact name — list them first if you are unsure.`,
+    };
+  }
+
+  // 1. An id is unambiguous. A supplied id that does not exist is an error, not
+  //    an invitation to search by name — the caller believed it was valid.
+  if (looksLikeUuid(ref)) {
+    const byId = items.find((item) => item.id === ref);
+    if (byId) return { kind: 'resolved', entity: byId, matchedOn: 'id' };
+    return {
+      kind: 'not-found',
+      message: `No ${entityLabel} with id ${ref} exists here. It may have been deleted, or belong to another project.`,
+    };
+  }
+
+  const needle = normalise(ref);
+
+  // 2. Exact name match.
+  const exact = items.filter((item) => normalise(labelOf(item)) === needle);
+  if (exact.length === 1) return { kind: 'resolved', entity: exact[0], matchedOn: 'exact' };
+  if (exact.length > 1) {
+    return {
+      kind: 'ambiguous',
+      candidates: exact,
+      message:
+        `${exact.length} ${entityLabel}s are called "${ref}". Tell me which id:\n` +
+        describe(exact, labelOf),
+    };
+  }
+
+  // 3. Substring match, in either direction — models abbreviate, and titles get
+  //    prefixed. One hit is good enough; more than one is not.
+  const partial = items.filter((item) => {
+    const hay = normalise(labelOf(item));
+    return hay.includes(needle) || needle.includes(hay);
+  });
+  if (partial.length === 1) return { kind: 'resolved', entity: partial[0], matchedOn: 'partial' };
+  if (partial.length > 1) {
+    return {
+      kind: 'ambiguous',
+      candidates: partial,
+      message:
+        `"${ref}" matches ${partial.length} ${entityLabel}s. Tell me which id:\n` +
+        describe(partial, labelOf),
+    };
+  }
+
+  return {
+    kind: 'not-found',
+    message:
+      `No ${entityLabel} matching "${ref}". Available:\n${describe(items, labelOf)}\n` +
+      `Nothing was changed.`,
+  };
+}
+
+/**
+ * Pick the reference an update call intended, in priority order.
+ *
+ * `title` is the subtle one. When a call carries an id, `title` is a NEW title to
+ * write. When it carries no id, `title` is how the caller named the row it wants
+ * — and applying it as a rename (which is what used to happen) corrupts whatever
+ * row was guessed. Callers must therefore drop `title` from the update payload
+ * when this returns `usedTitleAsLookup`.
+ */
+export function pickUpdateReference(args: {
+  id?: unknown;
+  targetName?: unknown;
+  title?: unknown;
+  name?: unknown;
+}): { reference?: string; usedTitleAsLookup: boolean } {
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+
+  const id = str(args.id);
+  if (id) return { reference: id, usedTitleAsLookup: false };
+
+  const explicit = str(args.targetName);
+  if (explicit) return { reference: explicit, usedTitleAsLookup: false };
+
+  const title = str(args.title) ?? str(args.name);
+  if (title) return { reference: title, usedTitleAsLookup: true };
+
+  return { usedTitleAsLookup: false };
+}

@@ -1,9 +1,83 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-07-07
-**Version:** 3.17.6
+**Build Date:** 2026-08-25
+**Version:** 3.23.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean · tests 273/273
+**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean · unit tests 362/362 · Rust ingest-sync 4/4 · native WebView2 e2e PASS
+
+---
+
+## v3.19.0 → v3.23.0 (2026-08-25) — Atlas identity rework, real document output, and three silent-write bugs
+
+A single arc, driven by user-reported symptoms. Grouped by what was actually wrong.
+
+### 1. Atlas had no single identity (v3.19.0)
+
+The app carried **~30 independent `You are …` system prompts** and only five said "Atlas". The chat directive named him once in `assistant_core.md`, then `cloud_extensions.md` re-declared a nameless persona *after* it (recency wins). Asking "who are you" never even reached a model — a hardcoded fast path answered *"I'm your AI assistant"*.
+
+Rebuilt as layered directives in `src/renderer/directives/`, assembled by **`lib/atlasPrompt.ts`**: `atlas_identity.md` (WHO — every surface, including the autonomous loop and the Rust `api_server.rs` via `include_str!`), `atlas_standards.md` (HOW WELL — chat, loop, background agents), `atlas_behaviour.md` (HOW — chat only; the loop answers strict JSON and must not be given conversational licence), `surface_{local,cloud,notebook}.md`, `atlas_app.md` (app topography). **Ordering is load-bearing**: static layers first, volatile `# Live context` last, so llama.cpp reuses the KV cache across turns in a session. The directives carry no `{{placeholders}}` — volatile values are appended as real sections, so a renamed token cannot survive as literal text.
+
+Six background agents, six playbooks, eleven services, the tool-follow-up turn and the Telegram/API endpoint all now compose from that one identity. A **fourth identity** was found on the Rust side (`NOTEBOOK_SYSTEM_PROMPT` opened *"You are Gunnar's notebook assistant"*) and now compiles in the same file. Ten Icelandic personas (`Þú ert aðstoðarmaður …`) were missed by the first English-only sweep and fixed after; `buildAtlasAgentPrompt(role, { language: 'is' })` pins output language so an English identity cannot drag an Icelandic prompt into English.
+
+Deleted: `assistant.md`, `assistant_core.md`, `chat.md`, `router.md`, `ocr.md`, `vision.md`, both `*_extensions.md`, `APP_HELP_SYSTEM_PROMPT`, `MODELS.BUDGETS`, `ModePolicy.useThinking`, and the unreachable `executeOllamaTask` tool/chat branches (now `executeVisionTask`).
+
+### 2. Local mode silently sent `"..."` instead of the user's question (v3.19.0)
+
+`maxContextChars` was 8000; the assembled directive was 13.5 KB. `remaining = budget − systemPrompt.length` went **negative**, `substring(0, negative)` clamps to `""`, and every local turn shipped a full persona plus a user message of literally `"..."`.
+
+New **`lib/promptBudget.ts`**: the user's message always survives with at least `USER_FLOOR_CHARS`, history is spent newest-first, and a directive that alone exceeds the budget logs `DIRECTIVE TOO LARGE` rather than failing silently. `getLocalPolicy()` now derives RAG/summary budgets from the slack **above** `LOCAL_DIRECTIVE_RESERVE_CHARS` instead of the total, which double-counted the directive. Store v23→v24 raises `localContextChars` to match.
+
+### 3. The tool catalogue drifted from the schemas (v3.19.0)
+
+The model-facing tool list was hand-copied prose in two directive files. `toolSchemas.ts` advertised coordination, procurement, bidder and contact tools that **neither copy mentioned** — and on local, where no native schemas are sent, that markdown *is* the model's entire tool knowledge, so those registers were unreachable. **`lib/toolCatalog.ts`** now generates it from the schemas, grouped by a name-derived key, so a new tool needs no second edit.
+
+Also closed schema gaps that made the quality standard unreachable: `create_task` gained `startDate`/`tags`/`assignee`/`_projectName`, `create_event` gained `location`, and `list_transmittals` (implemented, never advertised) is now offered.
+
+### 4. Atlas could not produce a real file (v3.20.0)
+
+Three export tools were implemented and advertised in **zero** schemas — named only in `assistant.md`, which was dead code. The Rust `knowledgebase_generate_document` wrote **HTML for `format:'pdf'`** and **Markdown for `'docx'`** while reporting success for the requested format. And `browserDocGenerator.ts` — a working jsPDF/docx/xlsx generator — was tree-shaken out of every production build, because its only consumer was the DEV-only browser mock (`doc.save()` and `<a download>` are inert in WebView2).
+
+Now: `renderDocumentBytes()` produces genuine PDF/DOCX/XLSX/MD from Markdown (tables, headings and bullets survive) → `knowledgebase_write_library_file` writes to `{app_data_dir}/library/{kbId}/` → the Markdown is filed as a searchable source. Exposed as the **`create_document`** tool and a Results-panel **Export** menu, both through one code path. `generate_document` does the same via a save dialog for documents going out to a client. Rust `knowledgebase_generate_document` now saves caller-supplied bytes.
+
+### 5. Templates instructed the model to fabricate (v3.20.0)
+
+Of 21 templates, **zero** carried a grounding rule, a language rule or an output route — and two explicitly licensed invention ("generate a realistic register scaffold" when no drawings were found; "create a logical sequence" when no dates were found). In a construction context an invented drawings register is indistinguishable from a real one and gets acted on.
+
+All templates moved to **`lib/notebookTemplates.ts`** behind a shared `TEMPLATE_FRAME` (grounding, source language, status icons, `show_result` routing); `BusinessTemplates.tsx` and `StudioPanel.tsx` are pure renderers. Nine **register templates** added — RFI log, change orders, transmittals, submittals, bid comparison, interface matrix, site inspection, handover index, drawings register — the app's own registers previously had none.
+
+### 6. "Set up from documents" was a dead end (v3.21.0)
+
+The scaffold pipeline is project-first (`createAndExtractSession(projectId, …)`), and the UI mirrored that literally: the Scaffold button rendered **only** when the notebook already had a linked project. So starting a new project from documents hit a dead end, while an already-running project showed a button it rarely needed. Worse, "Set up from documents" ran `handleClose(); navigate('/notebook')` — creating nothing at all.
+
+The wizard now creates the project **and** its notebook, links them, and opens the notebook ready for uploads. The notebook button renders on any notebook holding documents — "Scaffold into project" when linked, "Create project from these documents" when not. `create_project_from_documents` **links** an existing notebook instead of creating a duplicate and copying the files into it, and is advertised so Atlas can run it conversationally.
+
+### 7. Sixteen updates, one row — the Ölgerðin incident (v3.22.0)
+
+Atlas was asked to re-baseline 16 tasks and reported all 16 updated. Nothing changed. The tell: the **same task id on all 16 log lines**. `update_task` ended its lookup with *"use the most recently updated task as a reasonable default"* — so write 1 landed somewhere, **which made that row the most recently updated**, and writes 2–16 all overwrote it. `title` was also applied as a **rename** when the model meant it as a **selector**, so the one victim row was renamed sixteen times.
+
+New **`lib/targetResolution.ts`**: `resolveWriteTarget()` returns `resolved | ambiguous | not-found` and never picks a fallback; `pickUpdateReference()` prefers `id` → `targetName` → `title`, flagging the last case so the caller drops `title` from the update payload. Lookups scope to the project when one is named. Confirmations read back the **row that was written**, and dates render as dates (`formatTimestampAsDate()` — they used to echo raw epoch ms like `1789516799999`). The same fallback existed in `update_project` and `update_event`; all three fixed.
+
+Also surfaced: `create_document` was advertised and implemented but **missing from `isValidToolName`**, so Atlas's calls were silently dropped at dispatch. The invariant's middle link (advertised ⊆ gate ⊆ implemented) had never been tested; it is now.
+
+### 8. Uploaded images produced 0 KB documents (v3.23.0)
+
+Upload writes a **placeholder** onto the `knowledge_base_documents` row and leaves extraction to the ingest worker. The worker stored its result in `asset_text`/chunks/embeddings and **never wrote back** — so an ingested image kept its ~180-character placeholder forever: 0 KB in the Sources panel, and document analysis handed Atlas the placeholder instead of what the vision model had read. `sync_document_content()` closes the loop for images and OCR'd PDFs; its SQL is a const (`DOCUMENT_CONTENT_SYNC_SQL`) with Rust unit tests, because a silent failure there is invisible.
+
+**Cloud vision in ingest was unreachable.** It called `openrouter_client::get_api_key()`, which reads the `OPENROUTER_API_KEY` **environment variable** — real keys live in SQLite. So every uploaded image used local CPU vision regardless of provider, and Gemini users had no cloud path at all. `resolve_cloud_vision()` now reads `settings_get()` and honours `ai_provider` (cloud first when cloud is selected, local first on the fully-local stack, each falling back to the other); `call_gemini_vision()` added; the OpenRouter vision model is no longer hardcoded; all backends share `VISION_SYSTEM_PROMPT` + `parse_vision_json()`. The two env-var-only helpers were deleted rather than left to mislead again.
+
+*(Chat-side image handling was already correct — `visionInput.ts` routes pasted images to Gemini/OpenRouter in cloud mode.)*
+
+### 9. Atlas is named in the UI
+
+`agentName`, chat headings, sidebar, header button, aria-labels, trust-level descriptions, folder-attach copy, the digest modal, and the "who are you" / "what can you do" fast paths all say **Atlas**.
+
+### Tests
+
+Frontend 273 → **362**. New guards: `atlasPrompt`, `atlasIdentityCoverage` (source scan for anonymous personas in English *and* Icelandic, plus the cross-language Rust link), `atlasPromptRuntime` (module-init cycles — many prompts are now built at module load), `promptBudget`, tool-catalogue invariants, `notebookTemplates`, `scaffoldEntryPoints`, `targetResolution`, and `updateTaskTargeting` (the Ölgerðin incident replayed through the real executor with a mocked adapter). Rust: `ingest_worker::document_sync_tests` ×4. The native e2e now also writes a generated document into the library and reads it back off disk.
+
+**Verify:** `tsc` 0 · `cargo check` 0 · `npm run lint` at baseline (63 pre-existing errors, none new) · `lint:ps1` clean · unit **362/362** · Rust ingest-sync **4/4** · `npm run test:e2e:tauri` **PASS** · built + installer 3.23.0.
+
+**Not verified here:** extraction quality against a real Verkís tender package, and live model behaviour against a running llama-server — both need a human in front of the app.
 
 ---
 

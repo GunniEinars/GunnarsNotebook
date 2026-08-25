@@ -25,6 +25,7 @@ import { tauriAdapter } from './tauriAdapter';
 import { eventBus } from './eventBus';
 import { ollamaService } from './ollamaService';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
+import { buildAtlasAgentPrompt } from './atlasPrompt';
 
 export interface MonitorAlert {
   type: 'overdue' | 'upcoming_deadline' | 'stale_project' | 'morning_brief';
@@ -202,7 +203,9 @@ class AiMonitor {
     const SYNTHESIS_TIMEOUT_MS = 8000; // 8 seconds max — don't block Dashboard render
 
     try {
-      const systemPrompt = `You are a concise project assistant. Given a workspace summary, produce ONE short paragraph (2-4 sentences) that:
+      const systemPrompt = `${buildAtlasAgentPrompt('You are writing the workspace status paragraph.')}
+
+Given a workspace summary, produce ONE short paragraph (2-4 sentences) that:
 1. Highlights the most urgent item(s) that need attention today
 2. Suggests a single concrete next step
 3. Uses the same language as the data (Icelandic if data is in Icelandic, English otherwise)

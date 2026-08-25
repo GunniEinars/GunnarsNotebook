@@ -17,6 +17,7 @@ import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { getCloudService } from './cloudProviderFactory';
 import type { KnowledgeBaseDocument } from '@/shared/types';
 import { tauriAdapter } from './tauriAdapter';
+import { buildAtlasAgentPrompt } from './atlasPrompt';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -74,7 +75,9 @@ function buildDigestPrompt(docs: DocText[], kbName: string): string {
     .map(d => `[DOC: ${d.name}]\n${d.text}${d.text.length >= MAX_CHARS_PER_DOC ? '\n[... truncated — full text in source ...]' : ''}`)
     .join('\n\n---\n\n');
 
-  return `You are a senior project analyst. Synthesize the following ${docs.length} document(s) from "${kbName}" into a structured project digest.
+  return `${buildAtlasAgentPrompt('You are producing a structured project digest from source documents.')}
+
+Synthesize the following ${docs.length} document(s) from "${kbName}" into a structured project digest.
 
 RULES:
 - Every claim must cite its source: (Source: DocumentName)
@@ -271,7 +274,9 @@ class DigestService {
     const messages = [
       {
         role: 'system',
-        content: 'You are a senior project analyst. Be thorough, precise, and always cite sources.',
+        content: buildAtlasAgentPrompt(
+          'You are producing a project digest. Be thorough, precise, and always cite sources.'
+        ),
       },
       { role: 'user', content: prompt },
     ];

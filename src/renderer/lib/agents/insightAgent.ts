@@ -14,6 +14,7 @@ import { BaseAgent, AgentConfig, AgentResult } from '../agentPool';
 import { AgentContext } from '../agentContext';
 import { AppEvent } from '../eventBus';
 import { MODELS } from '../models';
+import { buildAtlasAgentPrompt } from '../atlasPrompt';
 
 const INSIGHT_AGENT_CONFIG: AgentConfig = {
   id: 'insight-agent',
@@ -30,7 +31,10 @@ const INSIGHT_AGENT_CONFIG: AgentConfig = {
 /**
  * System prompt for insight generation
  */
-const INSIGHT_SYSTEM_PROMPT = `You are a project insights analyst. Generate actionable insights from project metrics.
+const INSIGHT_SYSTEM_PROMPT = `${buildAtlasAgentPrompt(
+  'You are generating dashboard insights from project metrics.'
+)}
+
 
 CRITICAL RULE — NO FABRICATION:
 - You MUST ONLY reference projects, tasks, people, and events that are EXPLICITLY named in the data below.

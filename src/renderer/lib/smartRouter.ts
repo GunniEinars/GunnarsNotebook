@@ -84,12 +84,12 @@ export function checkFastPath(normalizedPrompt: string): string | null {
     {
       pattern: /^who\s+are\s+you(\?|\s|$)/i,
       response:
-        "I'm your AI assistant, running locally on your machine. I manage projects, tasks, calendar, notes, and documents. What would you like to do?",
+        "I'm Atlas, the project manager built into Gunnars Notebook. I hold your registers — RFIs, change orders, transmittals, risks, submittals, procurement, coordination — plus tasks, calendar, notes and documents. What do you need?",
     },
     {
       pattern: /^what\s+can\s+you\s+do(\?|\s|$)/i,
       response:
-        'Projects, tasks, calendar, notes, document search, project analysis. Just tell me what you need in plain English.',
+        'I run the project admin: RFIs, change orders, transmittals, risks, submittals, procurement and design coordination, plus tasks, calendar, notes, document analysis and project planning. Tell me what you need in plain English or Icelandic.',
     },
     {
       pattern: /^(thanks?|thank\s+you|merci|danke|takk)(\s|$|!|\?)/i,
@@ -461,7 +461,7 @@ export function checkNavigationIntent(
  */
 export function checkSpecializedTask(
   userInput: string
-): { tier: TaskTier; model: string; role: string; reason: string } | null {
+): { tier: 'ocr' | 'vision'; model: string; role: string; reason: string } | null {
   const { cleanInput } = extractInterfaceContext(userInput);
 
   // OCR Requests

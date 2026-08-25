@@ -19,6 +19,7 @@ import { tauriAdapter } from './tauriAdapter';
 import { detectLanguage } from './catchup/languageDetector';
 import { MODELS } from './models';
 import { appLog, appWarn, appError } from '../store/useLogStore';
+import { buildAtlasAgentPrompt } from './atlasPrompt';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -284,7 +285,7 @@ function buildHierarchicalScaffoldPrompt(
 4. Commissioning / Prófun
 5. Handover / Yfirfærsla`;
 
-  return `You are a senior Verkís project manager extracting a full project structure from a document into GunnarsNotebook — an engineering PM app for Icelandic construction projects (ÍST 35:2018).
+  return `${buildAtlasAgentPrompt('You are extracting a full project structure from a source document.')}
 Today is ${today}. Project: "${projectName}" | Document: "${docName}"
 Use the document's language for titles and descriptions (Icelandic → Icelandic, English → English).
 
@@ -907,7 +908,9 @@ async function cloudSynthesize(
 
   const templatePhaseNames = options?.templatePhases?.map((p) => p.name).join(', ') || 'Design, Procurement, Construction, Commissioning, Handover';
 
-  const systemPrompt = `You are a senior Verkís project synthesis assistant. Cross-reference ${extractions.length} document extractions for project "${projectName}" and produce a unified project structure for GunnarsNotebook (engineering PM app for Icelandic construction, ÍST 35:2018).
+  const systemPrompt = `${buildAtlasAgentPrompt('You are cross-referencing several document extractions into one project structure.')}
+
+Cross-reference ${extractions.length} document extractions for project "${projectName}" and produce a unified project structure.
 
 PHASES: ${templatePhaseNames}
 

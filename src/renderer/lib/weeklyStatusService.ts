@@ -14,6 +14,7 @@ import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { tauriAdapter } from './tauriAdapter';
+import { buildAtlasAgentPrompt } from './atlasPrompt';
 
 export type StatusReportLanguage = 'en' | 'is';
 
@@ -35,7 +36,7 @@ export interface WeeklyStatusReport {
 
 // ── System prompts ─────────────────────────────────────────────────────────────
 
-const SYSTEM_EN = `You are Atlas, a project management AI. Write a concise, professional weekly status report for a client.
+const SYSTEM_EN = `${buildAtlasAgentPrompt('You are writing a weekly status report for the client. Keep it concise and professional.')}
 
 FORMAT (use exactly these markdown headers):
 ## Summary
@@ -60,7 +61,9 @@ RULES:
 - No more than 5 bullets per section
 - Do NOT invent information not in the data`;
 
-const SYSTEM_IS = `Þú ert Atlas, verkefnastjórnunar-AI. Skrifaðu stuttan, fagmannlegan vikulegan stöðuskýrslu fyrir viðskiptavin.
+const SYSTEM_IS = `${buildAtlasAgentPrompt('You are writing a weekly status report for the client. Keep it concise and professional.', { language: 'is' })}
+
+Skrifaðu stutta, fagmannlega vikulega stöðuskýrslu fyrir viðskiptavininn.
 
 FORMAT (notaðu nákvæmlega þessa markdown fyrirsagnir):
 ## Samantekt

@@ -1,12 +1,21 @@
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Copy, FileText, Trash2, ListTodo, ChevronDown, Check, BookOpen } from 'lucide-react';
+import {
+  Copy,
+  FileText,
+  Trash2,
+  ListTodo,
+  ChevronDown,
+  Check,
+  BookOpen,
+  FileDown,
+} from 'lucide-react';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { useNotebookResultStore } from '../../store/useNotebookResultStore';
 import { tauriAdapter } from '../../lib/tauriAdapter';
-import { DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
+import { DATA_CHANGED_EVENT, toolExecutor } from '../../lib/toolExecutor';
 import type { Project } from '@/shared/types';
 import { useToast } from '../../components/ui/toast';
 import {
@@ -46,6 +55,15 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
   const [sourceName, setSourceName] = React.useState('');
   const pickerRef = React.useRef<HTMLDivElement>(null);
 
+  // ── Export to a real file in the notebook library ────────────────────────
+  // Routed through the create_document tool rather than reimplemented here, so
+  // the button and Atlas produce byte-identical output through one code path.
+  // These must stay above the `if (!result)` bail-out — hook order has to be
+  // identical on every render.
+  const [exporting, setExporting] = React.useState<string | null>(null);
+  const [showFormatMenu, setShowFormatMenu] = React.useState(false);
+  const formatMenuRef = React.useRef<HTMLDivElement>(null);
+
   // Close picker on outside click
   React.useEffect(() => {
     if (!showProjectPicker) return;
@@ -57,6 +75,17 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, [showProjectPicker]);
+
+  React.useEffect(() => {
+    if (!showFormatMenu) return;
+    const onClickAway = (e: MouseEvent) => {
+      if (formatMenuRef.current && !formatMenuRef.current.contains(e.target as Node)) {
+        setShowFormatMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onClickAway);
+    return () => document.removeEventListener('mousedown', onClickAway);
+  }, [showFormatMenu]);
 
   if (!result) return null;
 
@@ -90,6 +119,43 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
       toast.error('Save failed', 'Could not create note. Check console for details.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleExportToLibrary = async (format: 'pdf' | 'docx' | 'xlsx' | 'md') => {
+    setShowFormatMenu(false);
+    if (!knowledgeBaseId) {
+      toast.error('No notebook selected', 'Open a notebook to file the document in its library');
+      return;
+    }
+    if (!result.content?.trim()) {
+      toast.error('No content', 'There is nothing to export yet');
+      return;
+    }
+    setExporting(format);
+    try {
+      const outcome = await toolExecutor.execute(
+        {
+          name: 'create_document',
+          args: {
+            title: result.title || 'Atlas document',
+            content: result.content,
+            format,
+            knowledgeBaseId,
+          },
+        } as any,
+        { knowledgeBaseId }
+      );
+      if (outcome.content.startsWith('Error')) {
+        toast.error('Export failed', outcome.content);
+      } else {
+        toast.success(`${format.toUpperCase()} created`, outcome.content);
+      }
+    } catch (e: any) {
+      console.error('[ResultPanel] Export failed:', e);
+      toast.error('Export failed', e?.message || 'Could not generate the document');
+    } finally {
+      setExporting(null);
     }
   };
 
@@ -246,6 +312,49 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
               <BookOpen className="h-3 w-3" />
               {savingAsSource ? 'Saving...' : 'Convert to Source'}
             </Button>
+          )}
+
+          {/* Export to a real file in the notebook library */}
+          {knowledgeBaseId && (
+            <div className="relative" ref={formatMenuRef}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-[10px] gap-1.5 border-violet-500/40 text-violet-700 hover:bg-violet-50 hover:text-violet-800 dark:text-violet-400 dark:hover:bg-violet-950"
+                onClick={() => setShowFormatMenu((v) => !v)}
+                disabled={!!exporting}
+                title="Generate a real PDF, Word or Excel file and file it in this notebook's library"
+              >
+                <FileDown className="h-3 w-3" />
+                {exporting ? `Creating ${exporting.toUpperCase()}...` : 'Export'}
+                <ChevronDown className="h-2.5 w-2.5 ml-0.5" />
+              </Button>
+
+              {showFormatMenu && (
+                <div className="absolute right-0 top-full mt-1 z-50 bg-popover border rounded-lg shadow-lg p-2 min-w-[190px]">
+                  <p className="text-[10px] text-muted-foreground px-1 pb-1.5 font-medium">
+                    Save to notebook library as:
+                  </p>
+                  {(
+                    [
+                      ['pdf', 'PDF', 'to print or send'],
+                      ['docx', 'Word', 'to keep editing'],
+                      ['xlsx', 'Excel', 'for registers and tables'],
+                      ['md', 'Markdown', 'plain text'],
+                    ] as const
+                  ).map(([fmt, label, hint]) => (
+                    <button
+                      key={fmt}
+                      onClick={() => handleExportToLibrary(fmt)}
+                      className="w-full text-left text-xs px-2 py-1.5 rounded hover:bg-muted"
+                    >
+                      <span className="font-medium">{label}</span>{' '}
+                      <span className="text-muted-foreground text-[10px]">— {hint}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
 
           {/* Extract Tasks button with optional project picker */}

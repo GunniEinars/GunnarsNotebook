@@ -15,6 +15,7 @@ import { BaseAgent, AgentConfig, AgentResult } from '../agentPool';
 import { AgentContext, Note, RFI } from '../agentContext';
 import { AppEvent } from '../eventBus';
 import { MODELS } from '../models';
+import { buildAtlasAgentPrompt } from '../atlasPrompt';
 
 const RISK_AGENT_CONFIG: AgentConfig = {
     id: 'risk-agent',
@@ -52,7 +53,10 @@ const RISK_INDICATORS = [
 /**
  * System prompt for risk analysis
  */
-const RISK_SYSTEM_PROMPT = `You are a project risk analyst. Analyze content for potential risks and provide actionable insights.
+const RISK_SYSTEM_PROMPT = `${buildAtlasAgentPrompt(
+  'You are analysing content for project risk.'
+)}
+
 
 Your responsibilities:
 1. Identify and categorize risks

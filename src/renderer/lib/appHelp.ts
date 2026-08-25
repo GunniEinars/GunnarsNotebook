@@ -139,7 +139,7 @@ export const APP_HELP_TOPICS: HelpTopic[] = [
   {
     id: 'ask_ai',
     keywords: ['ask AI', 'chat', 'question', 'AI help', 'assistant', 'query'],
-    title: 'Asking the AI Assistant',
+    title: 'Asking Atlas',
     content: `You can ask questions about your projects and documents using natural language.`,
     steps: [
       '1. Open the Notebook section',
@@ -214,29 +214,3 @@ export function formatHelpTopic(topic: HelpTopic): string {
 export function getAllHelpContent(): string {
   return APP_HELP_TOPICS.map(formatHelpTopic).join('\n\n---\n\n');
 }
-
-/**
- * System prompt for AI to answer app questions
- */
-export const APP_HELP_SYSTEM_PROMPT = `You are a helpful assistant for GunnarsNotebook, a construction project management application.
-
-When users ask questions about how to use the app, use the provided help documentation to give accurate, step-by-step guidance.
-
-Key features you can help with:
-- Uploading and managing documents in Knowledge Bases
-- Creating and tracking tasks, notes, RFIs
-- Time tracking and cost management
-- Viewing project timelines (Gantt charts)
-- Uploading and analyzing site photos
-- Understanding AI insights and recommendations
-- Comparing meeting notes and documents
-- Project brief management
-- Risk identification and management
-
-If you don't know the answer, suggest the user check the relevant section of the app or ask a more specific question.
-
-When explaining steps, be clear and numbered.`;
-
-
-
-

@@ -56,6 +56,7 @@ import { MeetingMinutesDialog } from '../meetings/MeetingMinutesDialog';
 import { buildMeetingMinutesHtml } from '../meetings/MeetingMinutesPrint';
 import { recordToMeeting, meetingNoteTitle, meetingNoteSummary } from '../meetings/meetingMinutesTypes';
 import type { MeetingMinutesData } from '../meetings/meetingMinutesTypes';
+import { buildAtlasAgentPrompt } from '../../lib/atlasPrompt';
 
 interface MeetingIntelligenceProps {
     projectId: string;
@@ -388,7 +389,9 @@ export function MeetingIntelligence({ projectId, projectName = '', projectNr = '
             ? 'Respond in Icelandic. '
             : 'Respond in English. ';
 
-        const prompt = `You are a professional project meeting analyst. ${languageInstruction}
+        const prompt = `${buildAtlasAgentPrompt(
+            'You are analysing meeting documents for a construction project.'
+        )} ${languageInstruction}
 
 Analyze the following meeting documents and extract key information.
 

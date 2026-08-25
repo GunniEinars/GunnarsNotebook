@@ -14,6 +14,7 @@ import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { tauriAdapter } from './tauriAdapter';
+import { buildAtlasAgentPrompt } from './atlasPrompt';
 
 export interface RiskNarrativeInput {
   projectId: string;
@@ -27,7 +28,7 @@ export interface RiskNarrativeResult {
   generatedAt: number;
 }
 
-const SYSTEM_PROMPT = `You are Atlas, a senior project management AI specialising in construction and engineering projects (Icelandic ÍST 35:2018 contracts).
+const SYSTEM_PROMPT = `${buildAtlasAgentPrompt('You are writing the project risk narrative shown on the project page.')}
 
 Your task: analyse the provided project snapshot and write ONE clear, coherent paragraph that:
 - Identifies the most significant risk or chain of risks

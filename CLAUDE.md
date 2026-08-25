@@ -37,8 +37,8 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
 - **Files over 1,500 lines: never read whole.** Grep for the symbol, then read that range.
   The 17 offenders — regenerate this list with
   `find src src-tauri/src -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.rs' \) | xargs wc -l | awk '$1>1500'`:
-  `agentController.ts` (4402), `toolExecutor.ts` (3943), `knowledge.rs` (3379), `telegram_bot.rs` (2420),
-  `registers.rs` (2369), `Settings.tsx` (2320), `database.rs` (2297), `finance.rs` (2184),
+  `agentController.ts` (4326), `toolExecutor.ts` (3955), `knowledge.rs` (3379), `telegram_bot.rs` (2420),
+  `registers.rs` (2369), `Settings.tsx` (2367), `database.rs` (2297), `finance.rs` (2184),
   `api_server.rs` (2100), `CatchUp.tsx` (2035), `entities.rs` (1958), `EnhancedChatPanel.tsx` (1948),
   `settings.rs` (1843), `ollamaService.ts` (1769), `ai.rs` (1647), `ingest_worker.rs` (1639),
   `Notebook.tsx` (1533).
@@ -147,7 +147,7 @@ because "which backend serves this model" was hand-derived in each place. Ask
   Use `npm run dev:tauri` (or `dev:tauri:rust`) for the native window.
 - `GUNNARS_DB_PATH` overrides the SQLite path (honored at boot *and* reconnect). Use it for isolated
   testing — never test against the real DB at `%APPDATA%/com.gunnar.notebook/database/gunnars.db`.
-- **Tests:** `npm run test` (vitest unit, 261), `npm run test:e2e` (Playwright — Vite frontend only,
+- **Tests:** `npm run test` (vitest unit, 320), `npm run test:e2e` (Playwright — Vite frontend only,
   NO backend), `npm run test:e2e:tauri` (native WebView2 WebDriver harness in `.e2e-tauri/` — the
   real app: boot → IPC → Rust → SQLite → DOM). The Tauri harness needs `cargo install tauri-driver`
   plus an `msedgedriver.exe` matching the WebView2 major version — see `.e2e-tauri/README.md`.
@@ -251,6 +251,7 @@ Engineering PM app for **Verkís hf.** (Icelandic engineering consultancy). Icel
 | Email Intelligence | `email_intel` (v19) | `/emails` | `emailIntel:*` |
 | Meeting Minutes (Fundargerð) | `meeting_minutes` (v21) | calendar / project intel | `meetingMinutes:*` — FS-013-05 data in `data` JSON |
 | Photo Documentation | localStorage meta + `photos/<projectId>/` | project tab | mode-aware AI analysis |
+| Generated documents | `{app_data_dir}/library/<kbId>/` + a `knowledge_base_documents` row | notebook Sources | `create_document` tool / Results panel Export |
 | Tímayfirlit (Hours) | `project_disciplines` + monthly tables | finance tab | schema v14 |
 | Contacts | `project_contacts` (v17) | `/contacts` | `contact:*` + `extractFromRegisters` |
 
@@ -262,6 +263,134 @@ API by design.**
 RFI→CO (rich prefill), RFI overdue→Risk, Risk→Task, CO→Budget note, Email→RFI,
 Photo safety→Risk / quality→Task / receipt→Cost, Coordination blocked→Risk / overdue→Task.
 Meeting action items naming two disciplines → suggested `create_interface`.
+
+### Images and ingest
+
+- **Chat**: pasted/attached images already route to cloud vision when the provider is cloud
+  (`visionInput.ts` → Gemini or OpenRouter, which accept images natively); local falls back to
+  Ollama `qwen3-vl:4b`. That path was fine.
+- **Notebook upload** goes through Rust `ingest_worker`. Upload writes a **placeholder** onto the
+  `knowledge_base_documents` row and leaves extraction to the worker. The worker stored its result
+  in `asset_text`/chunks/embeddings and **never wrote back**, so an ingested image kept its
+  ~180-char placeholder: 0 KB in the Sources panel, and document analysis handed Atlas the
+  placeholder instead of what the vision model read. `sync_document_content()` closes that loop for
+  images and OCR'd PDFs; its SQL is a const (`DOCUMENT_CONTENT_SYNC_SQL`) with Rust unit tests,
+  because a silent failure there is invisible.
+- **Cloud vision in ingest was unreachable.** It called `openrouter_client::get_api_key()`, which
+  reads the `OPENROUTER_API_KEY` **env var** — real keys live in SQLite. So every upload used local
+  CPU vision regardless of provider, and Gemini users had no cloud path at all.
+  `resolve_cloud_vision()` now reads `settings_get()` and honours `ai_provider` (cloud first when
+  cloud is selected, local first on the fully-local stack, each falling back to the other). Those
+  two env-var helpers were deleted rather than left to mislead again.
+- Every vision backend shares `VISION_SYSTEM_PROMPT` and `parse_vision_json()` so they return the
+  same `VisionResult` shape.
+
+### Writes must resolve positively — never guess the row
+
+`update_task` / `update_project` / `update_event` used to end their lookup with "use the most
+recently updated row as a reasonable default". It is not. Sixteen title-only `update_task` calls
+wrote every change to a single row — each write made that row the most recent — while reporting
+success under the requested names. One task was renamed and re-dated sixteen times, fifteen were
+untouched, and the log showed the same id on all sixteen lines.
+
+- **Resolution lives in [`targetResolution.ts`](src/renderer/lib/targetResolution.ts)**:
+  `resolveWriteTarget()` returns `resolved | ambiguous | not-found` and never picks a fallback.
+  Pure (no IPC) so the matching rules are unit-testable.
+- **`title` is a rename, not a selector.** `pickUpdateReference()` prefers `id`, then
+  `targetName`, then `title` — and flags the last case so the caller **deletes `title` from the
+  update payload**. Applying a lookup title as a rename is what corrupted the row.
+- **Scope by project** when `projectId`/`_projectName` is present — two projects routinely hold a
+  task with the same name.
+- **Confirmations read back the row that was written** (`result.title`, `result.dueDate`), never
+  the request. Dates render as dates; `formatTimestampAsDate()` exists because confirmations used
+  to echo raw epoch ms.
+- A non-UUID in an `id` field is deliberately treated as a name — models put titles there.
+- Guards: `targetResolution.test.ts` (rules) and `updateTaskTargeting.test.ts` (the incident,
+  replayed through the real executor with a mocked adapter).
+
+### Starting a project from documents
+
+The scaffold pipeline is **project-first**: `createAndExtractSession(projectId, …)` cannot run
+without a project. The UI used to mirror that literally — the Scaffold button only rendered when
+the notebook already had a linked project — which made the new-project case a dead end and showed
+the button mainly where it was least needed.
+
+- **New Project with AI → "Set up from documents"** now creates the project **and** its notebook,
+  links them, sets `useNotebookResultStore.selectedKbId`, and lands on the Notebook page ready for
+  uploads. It must never navigate to `/notebook` without creating those first.
+- **Notebook scaffold button** renders whenever the notebook has documents. Linked project →
+  "Scaffold into project"; no project → "Create project from these documents", which runs
+  `create_project_from_documents` through `toolExecutor` (one code path for button and Atlas).
+- `create_project_from_documents` **links** an existing `knowledgeBaseId` instead of creating a
+  second notebook and copying the files into it.
+- Guard: `scaffoldEntryPoints.test.ts`.
+
+### Notebook documents — templates and real files
+
+- **Templates have ONE home:** [`lib/notebookTemplates.ts`](src/renderer/lib/notebookTemplates.ts).
+  `TEMPLATE_FRAME` carries the rules that must never vary — grounding ("Not stated", never
+  infer, never invent an identifier), source language, status icons, and the `show_result`
+  route — and `withTemplateFrame()` prepends it to every body. `BusinessTemplates.tsx` and
+  `StudioPanel.tsx` are pure renderers. **Never inline a prompt in a template component.**
+- Two templates used to instruct fabrication ("generate a realistic register scaffold" when no
+  drawings were found; "create a logical sequence" when no dates were found). In construction an
+  invented drawings register or programme is indistinguishable from a real one and gets acted on.
+  `notebookTemplates.test.ts` fails on any affirmative fabrication phrasing, and requires every
+  register template to say what to do when the sources are empty.
+- **Real files:** `create_document` (tool) → [`browserDocGenerator.ts`](src/renderer/lib/browserDocGenerator.ts)
+  `renderDocumentBytes()` produces genuine PDF / DOCX / XLSX / MD from Markdown (tables, headings
+  and bullets survive) → `knowledgebase:writeLibraryFile` writes it to
+  `{app_data_dir}/library/{kbId}/` → `knowledgebase:addDocument` files the Markdown as a
+  searchable source. `generate_document` does the same but through a save dialog, for documents
+  going out to a client.
+- `doc.save()` and `<a download>` do NOT work in WebView2. That is why the generator has to
+  return bytes; it sat unreachable behind the dev-only browser mock for exactly this reason.
+- The Rust `knowledgebase_generate_document` now saves **caller-supplied bytes**. It used to take
+  Markdown and "convert" it — `format:'pdf'` wrote an HTML file with a print script and
+  `'docx'` wrote Markdown, while reporting success for the requested format.
+
+### Atlas identity — how the prompt is built (MANDATORY reading before touching any prompt)
+
+Atlas is the assistant. There is **one** identity and it has **one** definition. Every surface —
+global chat, notebook chat, the autonomous loop, background agents, playbooks, and the Telegram/API
+endpoint in Rust — composes from the same layered directives in `src/renderer/directives/`:
+
+| Layer | File | Who gets it |
+|---|---|---|
+| WHO | `atlas_identity.md` | **Everything**, including the loop and `api_server.rs` (via `include_str!`) |
+| HOW WELL | `atlas_standards.md` | Chat, the autonomous loop, background agents |
+| HOW | `atlas_behaviour.md` | Chat surfaces only — **never** the loop (it answers strict JSON) |
+| WHAT NOW | `surface_local.md` / `surface_cloud.md` / `surface_notebook.md` | Per transport / per mode |
+| WHERE | `atlas_app.md` | Cloud always; local only when the message looks like an app-help question |
+| Tools | *generated* by `toolCatalog.ts` from `toolSchemas.ts` | Per surface |
+
+- **Assembly lives in [`atlasPrompt.ts`](src/renderer/lib/atlasPrompt.ts)** — `buildAtlasChatPrompt`
+  (chat), `buildAtlasLoopPrompt` (identity + standards, no behaviour), `buildAtlasAgentPrompt`
+  (identity + a one-line role). **Never write a new `You are a …` system prompt.** Anything that
+  produces user-visible output goes through `buildAtlasAgentPrompt`; only pure extraction stages
+  (JSON extractors, OCR, the date parser) may declare their own narrow persona, and they are
+  allowlisted in `atlasIdentityCoverage.test.ts`.
+- **The directive files carry no `{{placeholders}}`.** Volatile values (date, live workspace data,
+  memories, cross-context) are appended by the assembler as a real `# Live context` section.
+- **Ordering is load-bearing.** Static layers first, volatile tail last, so llama.cpp reuses the KV
+  cache for the whole directive across turns in a session. Do not interleave live data.
+- **Never hand-write a tool list in prose.** `renderToolCatalog(surface)` generates it from
+  `toolSchemas.ts`, grouped by a name-derived key. Add a tool to `toolSchemas.ts` (and to
+  `LOCAL_TOOL_NAMES` if local needs it) and the directive updates itself. On local **no native tool
+  schemas are sent** — the generated markdown IS the model's whole tool knowledge, so an omission
+  there makes a register invisible, not merely slower.
+- **Local budget:** the assembled local directive is ~10.5 KB. `LOCAL_DIRECTIVE_RESERVE_CHARS`
+  (12000) reserves it, `DEFAULT_LOCAL_CONTEXT_CHARS` (14000) is the total budget, and
+  `getLocalPolicy()` derives RAG/summary budgets from the **slack above the reserve**, not the
+  total. `atlasPrompt.test.ts` fails if the directive outgrows the reserve.
+- **Budget overflow is loud, never silent.** `promptBudget.ts` guarantees the user's message always
+  survives with at least `USER_FLOOR_CHARS`; a system prompt that alone exceeds the budget logs
+  `DIRECTIVE TOO LARGE`. (The previous inline version went negative and replaced every local user
+  message with the literal string `"..."`.)
+- Guard tests: `atlasPrompt.test.ts`, `atlasIdentityCoverage.test.ts`, `promptBudget.test.ts`,
+  `toolInvariant.test.ts`.
+- **AOG is deliberately a different assistant** (`AOG_SYSTEM_PROMPT` in `api_server.rs`, the
+  ZeroClaw laptop assistant). Leave it alone.
 
 ### Atlas autonomous agent
 
@@ -291,6 +420,9 @@ Meeting action items naming two disciplines → suggested `create_interface`.
    silent outcomes are bugs); it handles failure gracefully (errors surfaced, never swallowed).
 5. **Exports** — verify iframe (not popup), `downloadCSV` helper, toast feedback. Every time.
 6. New Rust command in `generate_handler![]`; new Tauri capability in `tauri.conf.json`.
+7. **New AI prompt?** It must come from `buildAtlasAgentPrompt` / `buildAtlasChatPrompt` /
+   `buildAtlasLoopPrompt` — never a fresh `You are a …` string. New tool? Add it to
+   `toolSchemas.ts` only; the directive's tool list is generated.
 
 ---
 
@@ -302,9 +434,15 @@ Meeting action items naming two disciplines → suggested `create_interface`.
 | `src/renderer/lib/bindings/` | ts-rs-generated types from Rust (source of truth). `npm run gen:bindings`. Never hand-edit |
 | `src/renderer/lib/tauriAdapter.ts` | Low-level IPC transport + channel map |
 | `src/renderer/lib/exportUtils.ts` | `printHtmlReport()`, `downloadCSV()` |
-| `src/renderer/lib/agentController.ts` | Atlas chat routing, tool parsing, ROUTE_REGISTRY (4402 lines) |
+| `src/renderer/lib/agentController.ts` | Atlas chat routing, tool parsing, ROUTE_REGISTRY (4326 lines) |
 | `src/renderer/lib/toolExecutor.ts` | All tool handlers (3943 lines) |
-| `src/renderer/lib/toolSchemas.ts` | Live tool catalog. Invariant: advertised ⊆ `isValidToolName` gate ⊆ implemented |
+| `src/renderer/lib/toolSchemas.ts` | Live tool catalog. Invariant: advertised ⊆ `isValidToolName` gate ⊆ implemented — **all three links enforced by `toolInvariant.test.ts`**. A tool missing from the gate is silently dropped at dispatch |
+| `src/renderer/directives/` | Atlas's layered directive files — the only place identity is written |
+| `src/renderer/lib/atlasPrompt.ts` | **Prompt assembly. Every system prompt comes from here** |
+| `src/renderer/lib/toolCatalog.ts` | Renders the model-facing tool list from `toolSchemas.ts` |
+| `src/renderer/lib/promptBudget.ts` | Fits `[system, history, user]` to the char budget; the user's message always survives |
+| `src/renderer/lib/notebookTemplates.ts` | **All notebook templates + the shared grounding frame.** Never inline a prompt in a component |
+| `src/renderer/lib/browserDocGenerator.ts` | Real PDF/DOCX/XLSX bytes from Markdown (`renderDocumentBytes`) |
 | `src/renderer/lib/autonomousAgent/observationLayer.ts` | Observe all registers, urgency scoring, health trend |
 | `src/renderer/lib/autonomousAgent/planningLayer.ts` | Cloud+local prompts, tool list, cloud-escalation resolvers |
 | `src/renderer/lib/autonomousAgent/executionLayer.ts` | Rate limiting, approval gate, `isWithinCycle` |

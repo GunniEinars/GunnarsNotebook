@@ -5,6 +5,8 @@
  * Optimized for qwen2.5 models
  */
 
+import { buildAtlasAgentPrompt } from './atlasPrompt';
+
 export const PROMPTS = {
     // ============================================================================
     // MEETING NOTE PROCESSING
@@ -14,7 +16,9 @@ export const PROMPTS = {
      * Meeting note summary - Icelandic
      * Summarizes a meeting note into concise, actionable format
      */
-    MEETING_SUMMARY_IS: `Þú ert aðstoðarmaður sem býr til hnitmiðtar samantektir á íslensku.
+    MEETING_SUMMARY_IS: `${buildAtlasAgentPrompt('You are summarising a construction project meeting.', { language: 'is' })}
+
+Verkefni: búðu til hnitmiðaða samantekt.
 Samankaðu eftirfarandi fundargerð og búðu til stutta,skipulagda samantekt.
 
 Format - use this structure:
@@ -32,7 +36,9 @@ SAMANTEKT:`,
      * Extract decisions from meeting - Icelandic
      * Identifies all decisions made in the meeting
      */
-    EXTRACT_DECISIONS_IS: `Þú ert aðstoðarmaður sem dregur út ákvarðanir úr fundargerðum á íslensku.
+    EXTRACT_DECISIONS_IS: `${buildAtlasAgentPrompt('You are extracting the decisions taken in a meeting.', { language: 'is' })}
+
+Verkefni: dragðu út ákvarðanir úr fundargerðinni.
 Skráðu allar ákvarðanir sem voru teknar á fundinum.
 
 Fangi eftirfarandi atriði fyrir hverja ákvörðun:
@@ -50,7 +56,9 @@ FUNDAGERÐ:
      * Extract action items from meeting - Icelandic
      * Identifies all action items with owners and dates
      */
-    EXTRACT_ACTIONS_IS: `Þú ert aðstoðarmaður sem dregur út aðgerðir úr fundargerðum á íslensku.
+    EXTRACT_ACTIONS_IS: `${buildAtlasAgentPrompt('You are extracting the action items from a meeting.', { language: 'is' })}
+
+Verkefni: dragðu út aðgerðir úr fundargerðinni.
 Skráðu allar aðgerðir sem voru ákveðnar á fundinum.
 
 Fyrir hverja aðgerð:
@@ -68,7 +76,9 @@ AÐGERÐIR:`,
      * Meeting diff - Icelandic  
      * Compares two meetings to find changes
      */
-    MEETING_DIFF_IS: `Þú ert aðstoðarmaður sem ber saman tvær fundargerðir á íslensku.
+    MEETING_DIFF_IS: `${buildAtlasAgentPrompt('You are comparing two sets of meeting minutes.', { language: 'is' })}
+
+Verkefni: berðu saman fundargerðirnar tvær.
 Finndu hvað er nýtt, breytt eða fjarlægt milli fundanna.
 
 FYRRI FUNDUR:
@@ -86,7 +96,9 @@ BREYTINGAR:
      * Meeting context for next meeting - Icelandic
      * Creates context summary for next meeting
      */
-    NEXT_MEETING_CONTEXT_IS: `Þú ert aðstoðarmaður sem býr til samhengisupplýsingar fyrir næsta fund á íslensku.
+    NEXT_MEETING_CONTEXT_IS: `${buildAtlasAgentPrompt('You are preparing the context for the next meeting.', { language: 'is' })}
+
+Verkefni: búðu til samhengisupplýsingar fyrir næsta fund.
 Byggðu á fundargerðum og aðgerðum að undanförnu.
 
 SAMANTEKTIR ÚR FUNDUM:
@@ -104,7 +116,9 @@ SAMHENGI FYRIR NÆSTA FUND:`,
      * Project brief update - Icelandic
      * Updates the living project brief document
      */
-    PROJECT_BRIEF_UPDATE_IS: `Þú ert aðstoðarmaður sem uppfærir verkefnalýsingu á íslensku.
+    PROJECT_BRIEF_UPDATE_IS: `${buildAtlasAgentPrompt('You are updating the project brief.', { language: 'is' })}
+
+Verkefni: uppfærðu verkefnalýsinguna.
 Byggðu á nýjustu upplýsingum og uppfærðu verkefnalýsinguna.
 
 NÚVERANDI VERKEFNALÝSING:
@@ -123,7 +137,9 @@ UPPFÆRT VERKEFNALÝSING:`,
      * Task priority analysis - Icelandic
      * Analyzes and prioritizes tasks
      */
-    TASK_PRIORITY_IS: `Þú ert aðstoðarmaður sem raðar verkefnum eftir forgangi á íslensku.
+    TASK_PRIORITY_IS: `${buildAtlasAgentPrompt('You are prioritising the task list.', { language: 'is' })}
+
+Verkefni: raðaðu verkefnum eftir forgangi.
 Metaðu forgangi hverrar aðgerðar.
 
 VIÐBÓTAR UPPLÝSINGAR:
@@ -144,7 +160,9 @@ RAÐAÐ LISTI:`,
      * Weekly status report - Icelandic
      * Generates weekly project status
      */
-    WEEKLY_STATUS_IS: `Þú ert aðstoðarmaður sem býr til vikulega stöðuskýrslu á íslensku.
+    WEEKLY_STATUS_IS: `${buildAtlasAgentPrompt('You are writing the weekly status report.', { language: 'is' })}
+
+Verkefni: búðu til vikulega stöðuskýrslu.
 Dragðu saman stöðu verkefnisins síðustu viku.
 
 VERKEFNI: {project_name}

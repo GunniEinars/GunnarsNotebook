@@ -9,6 +9,7 @@ import { BaseAgent, AgentConfig, AgentResult } from '../agentPool';
 import { AgentContext } from '../agentContext';
 import { AppEvent } from '../eventBus';
 import { MODELS } from '../models';
+import { buildAtlasAgentPrompt } from '../atlasPrompt';
 
 const RESOURCE_GUARD_CONFIG: AgentConfig = {
     id: 'resource-guard-agent',
@@ -27,7 +28,10 @@ const RESOURCE_GUARD_CONFIG: AgentConfig = {
     enabled: true,
 };
 
-const SYSTEM_PROMPT = `You are a Resource Management Expert.
+const SYSTEM_PROMPT = `${buildAtlasAgentPrompt(
+  'You are checking resource load across the portfolio.'
+)}
+
 Analyze task distributions and identify potential burnout or delivery risks.
 Focus on "High" and "Urgent" priority tasks.
 Provide specific warnings and mitigation strategies.`;

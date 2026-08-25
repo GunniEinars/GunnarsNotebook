@@ -134,6 +134,22 @@ export const ipc = {
     update: (id: string, data: Partial<KnowledgeBase>) =>
       update<KnowledgeBase>('knowledgebase:update', id, data as Dict),
     delete: (id: string) => remove('knowledgebase:delete', id),
+
+    /**
+     * Write a generated document into the notebook's managed library folder.
+     * Bytes cross the IPC boundary base64-encoded (JSON transport).
+     */
+    writeLibraryFile: (knowledgeBaseId: string, fileName: string, base64Content: string) =>
+      tauriAdapter.invoke<{ success: boolean; path: string; fileName: string; bytes: number }>(
+        'knowledgebase:writeLibraryFile',
+        { knowledgeBaseId, fileName, base64Content }
+      ),
+
+    /** List the generated documents in a notebook's library folder, newest first. */
+    listLibraryFiles: (knowledgeBaseId: string) =>
+      tauriAdapter.invoke<
+        Array<{ name: string; path: string; bytes: number; modifiedAt: number }>
+      >('knowledgebase:listLibraryFiles', { knowledgeBaseId }),
   },
 
   // Workflow rules — Rust `rule_create(rule)` / `rule_update(rule)` take a `rule`

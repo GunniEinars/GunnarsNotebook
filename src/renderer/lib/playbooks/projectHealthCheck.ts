@@ -6,6 +6,7 @@
  */
 
 import type { Playbook } from './types';
+import { buildAtlasAgentPrompt } from '../atlasPrompt';
 
 export function registerProjectHealthCheckPlaybook(
   register: (playbook: Playbook) => void
@@ -38,7 +39,9 @@ export function registerProjectHealthCheckPlaybook(
         name: 'Generate health summary',
         type: 'ai_analysis',
         config: {
-          systemPrompt: `You are a project health analyst. Review the project list and identify:
+          systemPrompt: `${buildAtlasAgentPrompt('You are running a portfolio health check.')}
+
+Review the project list and identify:
 1. Projects with overdue tasks
 2. Projects that appear stalled (no recent activity)
 3. Projects missing key information (no brief, no tasks)

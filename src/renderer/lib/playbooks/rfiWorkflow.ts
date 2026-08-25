@@ -15,6 +15,7 @@
  */
 
 import type { Playbook, AiMode } from './types';
+import { buildAtlasAgentPrompt } from '../atlasPrompt';
 
 export const rfiWorkflowPlaybook: Playbook = {
   id: 'rfi-workflow',
@@ -33,7 +34,7 @@ export const rfiWorkflowPlaybook: Playbook = {
       type: 'ai_analysis',
       config: {
         model: 'openrouter' as AiMode,
-        systemPrompt: `You are a construction project RFI (Request for Information) manager.
+        systemPrompt: `${buildAtlasAgentPrompt('You are managing the RFI register.')}
 Parse RFI input and structure it according to construction industry standards.
 
 Required fields (extract or infer):
@@ -176,7 +177,7 @@ IMPORTANT: Return valid JSON only, no additional text. Calculate from today's da
       type: 'ai_analysis',
       config: {
         model: 'openrouter' as AiMode,
-        systemPrompt: `You are a construction project RFI manager.
+        systemPrompt: `${buildAtlasAgentPrompt('You are managing the RFI register.')}
 Analyze the RFI response and extract key information.
 
 Extract:

@@ -209,7 +209,7 @@ pub struct TransmittalCreateResponse {
 // 2. POST /v1/notebook/chat/completions  →  NOTEBOOK_SYSTEM_PROMPT
 //    Purpose: Notebook assistant (used by Telegram, App chat, other integrations)
 //    Behavior: Full CRUD capabilities with action blocks
-//    Identity: "You are Gunnar's personal AI assistant"
+//    Identity: Atlas — compiled in from src/renderer/directives/atlas_identity.md
 //    Use case: Task/calendar/note management via chat
 //
 // 3. POST /v1/notebook/analyze  →  CATCHUP_SYSTEM_PROMPT
@@ -244,8 +244,17 @@ Always return a **non-empty reply**. If there is no output, reply: "Done."
 
 Be concise, practical, and direct."#;
 
-/// Notebook Assistant - Compact prompt for fast CPU inference via Telegram/API
-const NOTEBOOK_SYSTEM_PROMPT: &str = r#"You are Gunnar's notebook assistant. Today: {{TODAY}} {{CURRENT_TIME}}.
+/// Notebook Assistant - compact prompt for fast CPU inference via Telegram/API.
+///
+/// This endpoint answers Gunnar on Telegram, so it is Atlas speaking. It used to
+/// declare its own separate identity here, which nobody maintained and which
+/// contradicted the app. The identity is now compiled in from the same file the
+/// frontend loads, and include_str! makes the Rust build depend on it, so the two
+/// cannot drift apart. Only transport-specific rules live below.
+const NOTEBOOK_SYSTEM_PROMPT: &str = concat!(
+    include_str!("../../src/renderer/directives/atlas_identity.md"),
+    "\n\n",
+    r#"Today: {{TODAY}} {{CURRENT_TIME}}.
 
 Output action blocks FIRST, then one confirmation sentence. Respond in the user's language.
 
@@ -268,7 +277,8 @@ Rules:
 - ONLY create_project if user explicitly asks to create a NEW project
 - Times: convert to 24h HH:MM (4pm=16:00, 9am=09:00). Default event duration: 1 hour. Default time if unspecified: 09:00
 - Dates: use YYYY-MM-DD. tomorrow={{TODAY}}+1, next week={{TODAY}}+7
-- LANGUAGE: Reply in English ONLY, UNLESS the user writes in Icelandic. NEVER use German, Spanish, French or any other language. Icelandic names like Odinn, Gunnar, Prufa do NOT mean the user wants Icelandic — only reply in Icelandic if the user writes full Icelandic sentences."#;
+- LANGUAGE: Reply in English ONLY, UNLESS the user writes in Icelandic. NEVER use German, Spanish, French or any other language. Icelandic names like Odinn, Gunnar, Prufa do NOT mean the user wants Icelandic — only reply in Icelandic if the user writes full Icelandic sentences."#
+);
 
 /// Catch-Up Analysis - Extracts tasks, events, and notes from photos/text
 const CATCHUP_SYSTEM_PROMPT: &str = r#"You are an intelligent content analyzer for Gunnar's notebook system. Your job is to analyze text or images and extract actionable items: tasks, events, and notes.

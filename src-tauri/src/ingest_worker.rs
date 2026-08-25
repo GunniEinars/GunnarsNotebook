@@ -487,6 +487,12 @@ async fn process_pdf(app_handle: &AppHandle, job: &IngestJob) -> Result<(), Stri
     let word_count = final_text.split_whitespace().count() as i32;
     store_asset_text(&job.asset_id, &final_text, final_quality, word_count)?;
 
+    // Scanned PDFs have the same problem as images: upload leaves a placeholder
+    // on the document, and only the OCR here knows the real text.
+    if final_quality == "ocr" || final_quality == "vl_ocr" {
+        sync_document_content(&job.asset_id, &final_text);
+    }
+
     // Step 4: Chunk text
     update_job_step(app_handle, job, 70, "Creating chunks")?;
 
@@ -564,33 +570,37 @@ async fn process_image(app_handle: &AppHandle, job: &IngestJob) -> Result<(), St
     // Step 2: Vision analysis with qwen3-vl (local) or OpenRouter (cloud fallback)
     update_job_step(app_handle, job, 30, "Vision analysis")?;
 
-    let vision_result = match call_ollama_vision(&image_base64).await {
-        Ok(result) => result,
-        Err(ollama_err) => {
-            println!(
-                "[IngestWorker] Ollama vision failed ({}), trying OpenRouter fallback...",
-                ollama_err
-            );
-            update_job_step(app_handle, job, 35, "Using cloud vision (OpenRouter)")?;
+    // Cloud first when the user runs a cloud provider — a GPU model answers in
+    // seconds where the local 4B vision model takes minutes on CPU. Local stays
+    // the fallback, and stays FIRST for anyone on the fully-local stack.
+    let cloud = resolve_cloud_vision().await;
 
-            if let Some(api_key) = crate::openrouter_client::get_api_key() {
-                println!("[IngestWorker] Initializing OpenRouter cloud model (qwen/qwen2.5-vl-72b-instruct)...");
-                crate::openrouter_client::call_openrouter_vision(&image_base64, &api_key)
-                    .await
-                    .map_err(|or_err| {
-                        eprintln!("[IngestWorker] OpenRouter vision failed: {}", or_err);
-                        format!(
-                            "Both Ollama and OpenRouter vision failed. Ollama: {}; OpenRouter: {}",
-                            ollama_err, or_err
-                        )
-                    })?
-            } else {
-                return Err(format!(
-                    "Ollama vision failed and no OpenRouter API key configured: {}",
-                    ollama_err
-                ));
+    let vision_result = if let Some(ref backend) = cloud {
+        update_job_step(app_handle, job, 30, &format!("Vision analysis ({})", backend.label()))?;
+        match backend.analyse(&image_base64).await {
+            Ok(result) => result,
+            Err(cloud_err) => {
+                println!(
+                    "[IngestWorker] Cloud vision failed ({}), falling back to local...",
+                    cloud_err
+                );
+                update_job_step(app_handle, job, 35, "Vision analysis (local)")?;
+                call_ollama_vision(&image_base64).await.map_err(|local_err| {
+                    format!(
+                        "Both cloud and local vision failed. Cloud: {}; local: {}",
+                        cloud_err, local_err
+                    )
+                })?
             }
         }
+    } else {
+        update_job_step(app_handle, job, 30, "Vision analysis (local)")?;
+        call_ollama_vision(&image_base64).await.map_err(|local_err| {
+            format!(
+                "Local vision failed and no cloud provider is configured: {}",
+                local_err
+            )
+        })?
     };
 
     // Step 3: Store vision results
@@ -607,6 +617,10 @@ async fn process_image(app_handle: &AppHandle, job: &IngestJob) -> Result<(), St
     // Store as asset text
     let word_count = combined_text.split_whitespace().count() as i32;
     store_asset_text(&job.asset_id, &combined_text, "vl_ocr", word_count)?;
+
+    // …and put it on the notebook document, so what the vision model read is
+    // what the user and Atlas actually see.
+    sync_document_content(&job.asset_id, &combined_text);
 
     // Step 4: Chunk text
     update_job_step(app_handle, job, 75, "Creating chunks")?;
@@ -809,6 +823,139 @@ struct AssetInfo {
     path: String,
     name: String,
     asset_type: String,
+}
+
+/// Writes extracted text onto the notebook document linked to an asset.
+///
+/// The asset id lives in the document's `metadata` JSON (written at upload), so
+/// the match needs json_extract. Extracted to a const so the SQL is unit-tested
+/// against the real SQLite engine — a silent failure here puts us straight back
+/// to placeholder-only image documents.
+const DOCUMENT_CONTENT_SYNC_SQL: &str = r#"UPDATE knowledge_base_documents
+   SET content = ?2,
+       metadata = json_set(
+           COALESCE(metadata, '{}'),
+           '$.needsOcr', json('false'),
+           '$.processingStatus', 'completed',
+           '$.extractedChars', ?3
+       ),
+       updated_at = ?4
+   WHERE json_extract(metadata, '$.assetId') = ?1"#;
+
+/// A cloud vision backend resolved from the user's saved settings.
+enum CloudVision {
+    OpenRouter { key: String, model: String },
+    Gemini { key: String, model: String },
+}
+
+impl CloudVision {
+    fn label(&self) -> &'static str {
+        match self {
+            CloudVision::OpenRouter { .. } => "OpenRouter",
+            CloudVision::Gemini { .. } => "Gemini",
+        }
+    }
+
+    async fn analyse(&self, image_base64: &str) -> Result<crate::openrouter_client::VisionResult, String> {
+        match self {
+            CloudVision::OpenRouter { key, model } => {
+                crate::openrouter_client::call_openrouter_vision(image_base64, key, model).await
+            }
+            CloudVision::Gemini { key, model } => {
+                crate::openrouter_client::call_gemini_vision(image_base64, key, model).await
+            }
+        }
+    }
+}
+
+/// Which cloud vision backend to use, from the user's saved settings.
+///
+/// The old code called `openrouter_client::get_api_key()`, which reads the
+/// OPENROUTER_API_KEY **environment variable** — but real keys live in SQLite,
+/// set through Settings. So the cloud fallback never fired for an actual user,
+/// and every uploaded image went to the local CPU vision model no matter which
+/// provider they had chosen. Gemini users had no cloud vision path at all.
+///
+/// Routing follows the same rule as the rest of the app: the provider setting
+/// decides, not the mere presence of a key.
+async fn resolve_cloud_vision() -> Option<CloudVision> {
+    let settings = tokio::task::spawn_blocking(crate::commands::settings_get)
+        .await
+        .ok()?
+        .ok()?;
+
+    match settings.ai_provider.as_str() {
+        "openrouter" | "hybrid" => {
+            let key = settings.open_router_api_key.filter(|k| !k.is_empty())?;
+            // The configured text model is vision-capable on OpenRouter; the
+            // qwen VL model is the fallback when nothing is set.
+            let model = settings
+                .open_router_model
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| "qwen/qwen2.5-vl-72b-instruct".to_string());
+            Some(CloudVision::OpenRouter { key, model })
+        }
+        "gemini" => {
+            let key = settings.gemini_api_key.filter(|k| !k.is_empty())?;
+            let model = settings
+                .gemini_model
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| "gemini-3.1-flash-lite".to_string());
+            Some(CloudVision::Gemini { key, model })
+        }
+        // 'ollama' (fully local) and anything unrecognised stay local.
+        _ => None,
+    }
+}
+
+/// Copy extracted text back onto the notebook document that owns this asset.
+///
+/// Upload writes a placeholder onto the `knowledge_base_documents` row —
+/// "[Image uploaded: 'x.jpg'. Text extraction will be processed automatically
+/// during ingestion…]" — and leaves the real extraction to this worker. Nothing
+/// ever wrote it back. So an ingested image kept that ~180-character placeholder
+/// forever: it showed as 0 KB in the Sources panel, and selecting it for document
+/// analysis handed Atlas the placeholder rather than anything the vision model
+/// had actually read. The text was in `asset_text` the whole time; the notebook
+/// simply never learned about it.
+///
+/// Deliberately non-fatal: a failure here must not fail an otherwise successful
+/// ingest, because the chunks and embeddings are already stored.
+fn sync_document_content(asset_id: &str, text: &str) {
+    if text.trim().is_empty() {
+        println!("[IngestWorker] No text to sync back for asset {}", asset_id);
+        return;
+    }
+
+    let guard = database::get_connection();
+    let Some(conn) = guard.as_ref() else {
+        eprintln!("[IngestWorker] Cannot sync document content — database not initialized");
+        return;
+    };
+
+    // The link lives in the document's metadata JSON, written at upload time.
+    let updated = conn.execute(
+        DOCUMENT_CONTENT_SYNC_SQL,
+        rusqlite::params![
+            asset_id,
+            text,
+            text.chars().count() as i64,
+            chrono::Utc::now().timestamp_millis()
+        ],
+    );
+
+    match updated {
+        Ok(0) => println!(
+            "[IngestWorker] Asset {} has no notebook document to sync (project asset?)",
+            asset_id
+        ),
+        Ok(n) => println!(
+            "[IngestWorker] Synced {} chars of extracted text to {} notebook document(s)",
+            text.chars().count(),
+            n
+        ),
+        Err(e) => eprintln!("[IngestWorker] Failed to sync document content: {}", e),
+    }
 }
 
 fn get_asset(asset_id: &str) -> Result<AssetInfo, String> {
@@ -1635,5 +1782,123 @@ mod tests {
             "giant single paragraph should be sentence-split into >= 2 chunks, got {}",
             chunks.len()
         );
+    }
+}
+
+#[cfg(test)]
+mod document_sync_tests {
+    use super::DOCUMENT_CONTENT_SYNC_SQL;
+    use rusqlite::Connection;
+
+    fn setup() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            r#"CREATE TABLE knowledge_base_documents (
+                id TEXT PRIMARY KEY,
+                knowledge_base_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                content TEXT NOT NULL,
+                type TEXT NOT NULL,
+                metadata TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );"#,
+        )
+        .unwrap();
+        conn
+    }
+
+    fn insert(conn: &Connection, id: &str, metadata: &str) {
+        conn.execute(
+            "INSERT INTO knowledge_base_documents VALUES (?1, 'kb', 'site.jpg', ?2, 'image', ?3, 1, 1)",
+            rusqlite::params![id, "[Image uploaded: 'site.jpg'. Text extraction will be processed…]", metadata],
+        )
+        .unwrap();
+    }
+
+    /// The placeholder written at upload must end up replaced by what the vision
+    /// model actually read — this is the step that never existed.
+    #[test]
+    fn replaces_the_upload_placeholder_with_extracted_text() {
+        let conn = setup();
+        insert(&conn, "doc-1", r#"{"assetId":"asset-1","needsOcr":true}"#);
+
+        let n = conn
+            .execute(
+                DOCUMENT_CONTENT_SYNC_SQL,
+                rusqlite::params!["asset-1", "Steypuvinna á 2. hæð. Visible text: Varúð", 42i64, 999i64],
+            )
+            .unwrap();
+        assert_eq!(n, 1);
+
+        let (content, needs_ocr, status, updated): (String, i64, String, i64) = conn
+            .query_row(
+                "SELECT content, json_extract(metadata,'$.needsOcr'), json_extract(metadata,'$.processingStatus'), updated_at
+                 FROM knowledge_base_documents WHERE id = 'doc-1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+
+        assert_eq!(content, "Steypuvinna á 2. hæð. Visible text: Varúð");
+        assert_eq!(needs_ocr, 0, "needsOcr must be cleared so the UI stops showing it as pending");
+        assert_eq!(status, "completed");
+        assert_eq!(updated, 999);
+    }
+
+    /// The assetId is preserved — losing it would orphan the document from its asset.
+    #[test]
+    fn keeps_the_asset_link_intact() {
+        let conn = setup();
+        insert(&conn, "doc-1", r#"{"assetId":"asset-1","originalPath":"C:/x/site.jpg"}"#);
+        conn.execute(
+            DOCUMENT_CONTENT_SYNC_SQL,
+            rusqlite::params!["asset-1", "text", 4i64, 2i64],
+        )
+        .unwrap();
+
+        let (asset, path): (String, String) = conn
+            .query_row(
+                "SELECT json_extract(metadata,'$.assetId'), json_extract(metadata,'$.originalPath')
+                 FROM knowledge_base_documents WHERE id = 'doc-1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(asset, "asset-1");
+        assert_eq!(path, "C:/x/site.jpg");
+    }
+
+    /// An asset with no notebook document (a project-level asset) must not throw
+    /// or touch unrelated rows.
+    #[test]
+    fn touches_nothing_when_no_document_owns_the_asset() {
+        let conn = setup();
+        insert(&conn, "doc-1", r#"{"assetId":"asset-1"}"#);
+        let n = conn
+            .execute(
+                DOCUMENT_CONTENT_SYNC_SQL,
+                rusqlite::params!["asset-999", "text", 4i64, 2i64],
+            )
+            .unwrap();
+        assert_eq!(n, 0);
+    }
+
+    /// Documents with no metadata at all must be skipped, not crash the update.
+    #[test]
+    fn skips_documents_without_metadata() {
+        let conn = setup();
+        conn.execute(
+            "INSERT INTO knowledge_base_documents VALUES ('doc-2','kb','notes.txt','body','text',NULL,1,1)",
+            [],
+        )
+        .unwrap();
+        let n = conn
+            .execute(
+                DOCUMENT_CONTENT_SYNC_SQL,
+                rusqlite::params!["asset-1", "text", 4i64, 2i64],
+            )
+            .unwrap();
+        assert_eq!(n, 0);
     }
 }

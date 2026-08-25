@@ -9,7 +9,9 @@
  * an ISOLATED temp database (GUNNARS_DB_PATH), so it never touches real data.
  *
  * Flow: boot -> create project + coordination gate + interface via IPC -> navigate to
- * #/coordination -> assert the created handoff renders in the table.
+ * #/coordination -> assert the created handoff renders in the table -> add a second
+ * project and assert register isolation -> write a generated document into the notebook
+ * library and read it back off disk.
  *
  * Prereqs (see README.md): `cargo install tauri-driver --locked` and a matching
  * `msedgedriver.exe` under .e2e-tauri/driver/ (must match the WebView2 runtime major version).
@@ -18,7 +20,7 @@
  */
 
 import { spawn, execSync } from 'node:child_process';
-import { existsSync, rmSync, mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, rmSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
@@ -205,7 +207,45 @@ async function main() {
     }
     console.log(`[e2e] isolation ✓ (A has ${titlesA.length}, B has ${titlesB.length}, no cross-talk)`);
 
-    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render + multi-project isolation verified end-to-end.');
+    // ── Generated-document library ──
+    // The real PDF/DOCX generator sat unreachable for a long time because
+    // doc.save() and <a download> silently no-op in WebView2. This asserts the
+    // whole path works in the packaged binary: bytes over IPC → file on disk →
+    // a searchable source row → listed back out.
+    console.log('[e2e] writing a generated document into the notebook library …');
+    const kb = await invoke(driver, 'knowledgebase_create', {
+      data: { name: 'E2E Notebook', description: 'created by the smoke test' },
+    });
+
+    // "%PDF-1.4\n" — enough to prove bytes survive base64 → disk unmangled.
+    const pdfMagic = '%PDF-1.4\n';
+    const base64Content = Buffer.from(pdfMagic, 'binary').toString('base64');
+    const written = await invoke(driver, 'knowledgebase_write_library_file', {
+      knowledgeBaseId: kb.id,
+      fileName: 'E2E Skýrsla — Áfangaskýrsla.pdf',
+      base64Content,
+    });
+    if (!written?.success) throw new Error(`library write failed: ${JSON.stringify(written)}`);
+    if (written.bytes !== pdfMagic.length) {
+      throw new Error(`byte count mismatch: wrote ${written.bytes}, expected ${pdfMagic.length}`);
+    }
+    if (!existsSync(written.path)) throw new Error(`library file not on disk: ${written.path}`);
+    const onDisk = readFileSync(written.path, 'binary');
+    if (onDisk !== pdfMagic) throw new Error(`library file content mangled: ${JSON.stringify(onDisk)}`);
+    // Icelandic characters must survive the filename sanitiser.
+    if (!written.fileName.includes('Áfangaskýrsla')) {
+      throw new Error(`sanitiser stripped Icelandic letters: ${written.fileName}`);
+    }
+
+    const listed = await invoke(driver, 'knowledgebase_list_library_files', {
+      knowledgeBaseId: kb.id,
+    });
+    if (!(listed || []).some((f) => f.path === written.path)) {
+      throw new Error(`written file missing from the library listing: ${JSON.stringify(listed)}`);
+    }
+    console.log(`[e2e] document library ✓ (${written.fileName}, ${written.bytes} bytes, listed back)`);
+
+    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render + multi-project isolation + generated-document library verified end-to-end.');
   } catch (err) {
     failed = true;
     console.error('\n[e2e] ❌ SMOKE TEST FAILED:', err?.message || err);

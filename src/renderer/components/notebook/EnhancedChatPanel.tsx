@@ -34,7 +34,7 @@ const MEETING_PREP_PROMPT =
 import { agentController } from '../../lib/agentController';
 import { toolExecutor } from '../../lib/toolExecutor';
 import { executeWithReasoningLoop } from '../../lib/reasoningLoop';
-import { getHelpByKeyword, APP_HELP_SYSTEM_PROMPT } from '../../lib/appHelp';
+import { getHelpByKeyword } from '../../lib/appHelp';
 import { digestService } from '../../lib/digestService';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { ollamaService } from '../../lib/ollamaService';
@@ -893,7 +893,7 @@ export function EnhancedChatPanel({
               role: 'assistant',
               content: '📋 Starting document analysis...',
               timestamp: new Date(),
-              agentName: 'AI Assistant',
+              agentName: 'Atlas',
               documentReferences: [],
             });
             assistantPlaceholderCreated = true;
@@ -1197,27 +1197,8 @@ Do NOT use action blocks or tool calls. Use ONLY the <RESULT> XML tags above.`;
             const docNames = selectedDocuments.map((d) => d.name).join(', ');
             const numDocs = selectedDocuments.length;
             enhancedPrompt = `[DOCUMENT ANALYSIS MODE]
-You are an expert document analyst. You have been given structured content extracted from ${numDocs > 1 ? `${numDocs} documents` : 'a document'}: ${docNames}.
-
-STRICT GROUNDING RULES — you MUST follow these:
-1. Use ONLY information explicitly present in the document content below.
-2. If a field (e.g. attendee, agenda item, decision) is not found in the text, write "Not stated in document" — do NOT infer or invent it.
-3. Attribute each finding to its source document by name (e.g. "[VEK 16]" or "[VEK 17]").
-4. If two documents cover the same topic, analyze each separately, then note similarities or differences.
-5. Do NOT add bullet points, agenda items, decisions, or attendees that are not explicitly mentioned in the content below.
-6. STATUS VALUES — always use these exact icons and labels:
-   - ✅ Done (completed, finished, approved, closed)
-   - 🔄 In Progress (actively worked on, pending review, under discussion)
-   - ⏳ Open (not yet started, waiting for input, scheduled)
-   - 🚫 Blocked (stuck, delayed, waiting on external dependency)
-   NEVER use ❌ for a status unless something was explicitly cancelled or rejected. An item that is "open" or "pending" is ⏳ Open, NOT ❌. An item that is "delayed" is 🚫 Blocked, NOT ❌.
-7. LANGUAGE: Respond in the same language as the document content. If the documents are in Icelandic, your entire response must be in Icelandic. Only switch to English if the user explicitly asks for a translation.
-
-The content below is the full text extracted from ${numDocs > 1 ? `all ${numDocs} documents` : 'the document'} (each prefixed with [DOCUMENT: <name>]).
-Analyze ALL documents — do not skip any.
-
-DO NOT call read_section. Analyze ONLY what is provided below.
-When done, call show_result with your complete, well-formatted Markdown output.
+Documents provided (${numDocs}): ${docNames}
+Each block below is prefixed with [DOCUMENT: <name>].
 
 ---
 ${docContext}
@@ -1225,14 +1206,14 @@ ${docContext}
 
 User question: ${query.trim()}
 
-Produce a thorough, source-grounded analysis. For every claim, it must be traceable to the document content above. Call show_result with the full output.`;
+Produce a thorough, source-grounded analysis, then call show_result with the complete Markdown output.`;
           }
         } else {
           // No documents selected — check for app help, then try RAG → PROJECT_STATE memory injection
           const helpTopic = getHelpByKeyword(query.trim());
           if (helpTopic) {
             setThinkingStep('Looking up app help...');
-            enhancedPrompt = `${APP_HELP_SYSTEM_PROMPT}\n\nHelp: ${helpTopic.title}\n${helpTopic.content}\n\nSteps: ${helpTopic.steps?.join(' | ') || 'N/A'}\n\nQuestion: ${query.trim()}`;
+            enhancedPrompt = `[APP HELP - reference for this answer]\n${helpTopic.title}\n${helpTopic.content}\n\nSteps: ${helpTopic.steps?.join(' | ') || 'N/A'}\n\nQuestion: ${query.trim()}`;
           } else {
             // RAG-augmented context: try semantic search first, fall back to project state
             let ragContext = '';
@@ -1296,7 +1277,7 @@ Produce a thorough, source-grounded analysis. For every claim, it must be tracea
           role: 'assistant',
           content: result.content,
           timestamp: new Date(),
-          agentName: 'AI Assistant (Reasoning)',
+          agentName: 'Atlas (Reasoning)',
           toolCalls: result.iterations.flatMap((i: any) => i.toolCalls.map((t: any) => t.name)),
           metadata: {
             iterations: result.totalIterations,
@@ -1318,7 +1299,7 @@ Produce a thorough, source-grounded analysis. For every claim, it must be tracea
           role: 'assistant',
           content: '',
           timestamp: new Date(),
-          agentName: 'AI Assistant',
+          agentName: 'Atlas',
           documentReferences: [],
         };
         appendMessage(conversationId, placeholderMessage);
@@ -1404,7 +1385,7 @@ Produce a thorough, source-grounded analysis. For every claim, it must be tracea
 
       const stream = agentController.processMessageStream(enhancedPrompt, {
         conversationId: agentConversationId,
-        projectId: undefined,
+        projectId,
         knowledgeBaseId,
         signal: abortControllerRef.current.signal,
         // Single-brain: forceForeground is a no-op (one model handles everything).
@@ -1889,7 +1870,7 @@ Produce a thorough, source-grounded analysis. For every claim, it must be tracea
               }`}
               title={
                 reasoningMode
-                  ? 'Reasoning mode ON - AI will use tools iteratively'
+                  ? 'Reasoning mode ON - Atlas will use tools iteratively'
                   : 'Enable reasoning mode for complex multi-step tasks'
               }
             >

@@ -12,6 +12,11 @@ import { eventBus } from './eventBus';
 import { useNotebookResultStore } from '../store/useNotebookResultStore';
 import { searchService } from './searchService';
 import { entityResolver } from './entityResolver';
+import {
+  looksLikeUuid,
+  pickUpdateReference,
+  resolveWriteTarget,
+} from './targetResolution';
 import { recordAiCreation } from '../store/useAiAuditStore';
 import {
   validateAlertMessage,
@@ -22,12 +27,13 @@ import {
 
 // Custom event to signal data changes for UI refresh
 import { NAVIGATE_EVENT, DATA_CHANGED_EVENT } from './constants';
+import { buildAtlasAgentPrompt } from './atlasPrompt';
 
 // Re-export for backward compatibility with existing imports
 export { DATA_CHANGED_EVENT };
 
 export interface DataChangedDetail {
-  type: 'project' | 'task' | 'event' | 'note' | 'rfi' | 'change_order' | 'risk' | 'submittal' | 'transmittal' | 'email_intel' | 'meeting_minutes' | 'procurement' | 'coordination' | 'all' | 'folder';
+  type: 'project' | 'task' | 'event' | 'note' | 'rfi' | 'change_order' | 'risk' | 'submittal' | 'transmittal' | 'email_intel' | 'meeting_minutes' | 'procurement' | 'coordination' | 'knowledgebase' | 'all' | 'folder';
   action: 'create' | 'update' | 'delete' | 'write';
   id?: string;
   /** Project the changed entity belongs to — used by the autonomous agent for targeted reactive cycles */
@@ -61,6 +67,19 @@ function normalizeTaskStatus(
     return 'review';
   if (s === 'blocked' || s === 'block' || s === 'on-hold' || s === 'on hold') return 'blocked';
   return 'todo';
+}
+
+/**
+ * Render a stored timestamp back as YYYY-MM-DD for a confirmation message.
+ *
+ * DB timestamps are milliseconds. Confirmations used to echo the raw number —
+ * "Due Date: 1789516799999" — which tells the user nothing and, worse, tells the
+ * model nothing either when it reads its own tool results back.
+ */
+function formatTimestampAsDate(value: unknown): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'not set';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? 'not set' : d.toISOString().split('T')[0];
 }
 
 // Helper to normalize dates for tool execution
@@ -1058,7 +1077,7 @@ export class ToolExecutor {
           }
 
           // 2. Analyze with LLM
-          const systemPrompt = `You are a document analyst. 
+          const systemPrompt = `${buildAtlasAgentPrompt('You are answering a question from the source files provided below.')}
           Analyze the provided context from the user's files and answer their query.
           
           ${filePaths ? `Files: ${filePaths.join(', ')}` : 'Source: Knowledge Base'}
@@ -1087,61 +1106,59 @@ export class ToolExecutor {
           // eslint-disable-next-line prefer-const
           let { id: taskId, targetName, _needsTaskLookup, ...taskData } = toolCall.args;
 
-          // Check if taskId is actually a name (not a UUID)
-          if (taskId && !/^[a-f0-9-]{36}$/i.test(taskId)) {
-            console.log(
-              `[ToolExecutor] taskId "${taskId}" looks like a name, treating as targetName`
+          // Resolve which row this writes to. Previously, an unresolvable
+          // reference fell back to "the most recently updated task" — so a batch
+          // of title-only updates wrote every change to the same row (each write
+          // making that row the most recent) while reporting success under the
+          // requested names. Writes now resolve positively or refuse.
+          {
+            const { reference, usedTitleAsLookup } = pickUpdateReference({
+              id: taskId,
+              targetName,
+              title: taskData.title,
+            });
+
+            // A title used to FIND the row must not also be applied as a rename.
+            if (usedTitleAsLookup) delete taskData.title;
+
+            const allTasks = (await tauriAdapter.invoke<Task[]>('task:list', {})) || [];
+
+            // Scope to the named project when one is given — two projects can
+            // easily both hold a task called "Ástandsmat", and the right answer
+            // is to narrow the search, not to pick one at random.
+            let candidates = allTasks;
+            const projectRef =
+              (toolCall.args.projectId as string | undefined) ||
+              (toolCall.args._projectName as string | undefined);
+            if (projectRef) {
+              const projects =
+                (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+              const scoped = looksLikeUuid(projectRef)
+                ? projects.find((p: any) => p.id === projectRef)
+                : projects.find((p: any) => {
+                    const a = p.name.toLowerCase();
+                    const b = projectRef.toLowerCase();
+                    return a.includes(b) || b.includes(a);
+                  });
+              if (scoped) {
+                const inProject = allTasks.filter((t: any) => t.projectId === scoped.id);
+                if (inProject.length > 0) candidates = inProject;
+              }
+            }
+
+            const target = resolveWriteTarget(
+              candidates,
+              reference,
+              (t: any) => t.title,
+              'task'
             );
-            targetName = taskId;
-            taskId = undefined;
-          }
-
-          // If we need to look up the task (from direct tool match without ID)
-          if (_needsTaskLookup || !taskId) {
-            const tasks = await tauriAdapter.invoke<Task[]>('task:list', {});
-            if (!tasks || tasks.length === 0) {
-              return { content: 'Error: No tasks found. Please create a task first.' };
+            if (target.kind !== 'resolved') {
+              return { content: target.message };
             }
-
-            // Try to find by targetName if provided
-            if (targetName) {
-              const normalizedSearch = targetName.toLowerCase().trim();
-              const matchedTask = tasks.find(
-                (t: any) =>
-                  t.title.toLowerCase().includes(normalizedSearch) ||
-                  normalizedSearch.includes(t.title.toLowerCase())
-              );
-
-              if (matchedTask) {
-                taskId = matchedTask.id;
-                console.log(`[ToolExecutor] Found task by name: ${matchedTask.title} (${taskId})`);
-              } else {
-                console.log(
-                  `[ToolExecutor] Task "${targetName}" not found, falling back to recent.`
-                );
-              }
-            }
-
-            // If still no taskId, fall back to default logic
-            if (!taskId) {
-              // If there's only one task, use it
-              if (tasks.length === 1) {
-                taskId = tasks[0].id;
-                console.log(
-                  `[ToolExecutor] Auto-selected only task: ${tasks[0].title} (${taskId})`
-                );
-              } else {
-                // Use the most recently updated task as a reasonable default
-                const sortedTasks = [...tasks].sort(
-                  (a: any, b: any) =>
-                    new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-                );
-                taskId = sortedTasks[0].id;
-                console.log(
-                  `[ToolExecutor] Auto-selected most recent task: ${sortedTasks[0].title} (${taskId})`
-                );
-              }
-            }
+            taskId = target.entity.id;
+            console.log(
+              `[ToolExecutor] update_task → "${(target.entity as any).title}" (${taskId}) via ${target.matchedOn}`
+            );
           }
 
           // Normalize dates (using AI if needed)
@@ -1165,17 +1182,22 @@ export class ToolExecutor {
 
           emitDataChanged({ type: 'task', action: 'update', id: taskId, projectId: toolCall.args.projectId as string | undefined });
 
-          // Build a descriptive response
+          // Describe what changed, reading back the row that was actually
+          // written. The old message echoed the request, so a write to the wrong
+          // row still read as a success for the intended one.
           const taskUpdates: string[] = [];
-          if (taskData.status) taskUpdates.push(`Status: ${taskData.status}`);
-          if (taskData.priority) taskUpdates.push(`Priority: ${taskData.priority}`);
-          if (taskData.title) taskUpdates.push(`Title: ${taskData.title}`);
-          if (taskData.description) taskUpdates.push(`Description updated`);
-          if (taskData.dueDate) taskUpdates.push(`Due Date: ${taskData.dueDate}`);
-          if (taskData.estimatedHours) taskUpdates.push(`Estimated: ${taskData.estimatedHours}h`);
+          if (taskData.status) taskUpdates.push(`status ${result.status}`);
+          if (taskData.priority) taskUpdates.push(`priority ${result.priority}`);
+          if (taskData.title) taskUpdates.push(`renamed to "${result.title}"`);
+          if (taskData.description) taskUpdates.push('description updated');
+          if (taskData.dueDate) taskUpdates.push(`due ${formatTimestampAsDate(result.dueDate)}`);
+          if (taskData.startDate) taskUpdates.push(`starts ${formatTimestampAsDate(result.startDate)}`);
+          if (taskData.estimatedHours) taskUpdates.push(`${result.estimatedHours}h estimated`);
+          if (taskData.tags) taskUpdates.push(`tags: ${(result.tags || []).join(', ')}`);
+          if (taskData.assignee) taskUpdates.push(`owner ${result.assignee}`);
 
           return {
-            content: `Successfully updated task "${result.title}"${taskUpdates.length > 0 ? ` (${taskUpdates.join(', ')})` : ''} (ID: ${result.id})`,
+            content: `Updated "${result.title}"${taskUpdates.length > 0 ? ` — ${taskUpdates.join(', ')}` : ''}.`,
             previousState: prevTaskState,
           };
         }
@@ -1184,29 +1206,26 @@ export class ToolExecutor {
           // eslint-disable-next-line prefer-const
           let { id: projectId, _needsProjectLookup, ...projectData } = toolCall.args;
 
-          // If we need to look up the project (from direct tool match without ID)
-          if (_needsProjectLookup || !projectId) {
-            const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
-            if (!projects || projects.length === 0) {
-              return { content: 'Error: No projects found. Please create a project first.' };
+          // Same rule as update_task: resolve the row positively or refuse.
+          // "Most recently updated project" as a fallback meant an unresolved
+          // reference silently rewrote whichever project was last touched.
+          {
+            const { reference, usedTitleAsLookup } = pickUpdateReference({
+              id: projectId,
+              targetName: (toolCall.args as any)._projectName,
+              name: projectData.name,
+            });
+            if (usedTitleAsLookup) delete projectData.name;
+
+            const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+            const target = resolveWriteTarget(projects, reference, (p: any) => p.name, 'project');
+            if (target.kind !== 'resolved') {
+              return { content: target.message };
             }
-            // If there's only one project, use it
-            if (projects.length === 1) {
-              projectId = projects[0].id;
-              console.log(
-                `[ToolExecutor] Auto-selected only project: ${projects[0].name} (${projectId})`
-              );
-            } else {
-              // Use the most recently updated project as a reasonable default
-              const sortedProjects = [...projects].sort(
-                (a: any, b: any) =>
-                  new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-              );
-              projectId = sortedProjects[0].id;
-              console.log(
-                `[ToolExecutor] Auto-selected most recent project: ${sortedProjects[0].name} (${projectId})`
-              );
-            }
+            projectId = target.entity.id;
+            console.log(
+              `[ToolExecutor] update_project → "${(target.entity as any).name}" (${projectId}) via ${target.matchedOn}`
+            );
           }
 
           // Capture previous state for undo support
@@ -1495,16 +1514,26 @@ export class ToolExecutor {
 
           const report = await generateReport(project, tasks, {
             type: 'executive',
-            format: format === 'pdf' ? 'html' : (format as any), // We generate HTML then convert if PDF
+            // Markdown, not HTML: renderDocumentBytes parses Markdown into real
+            // headings, bullets and tables. Handing it HTML would emit raw tags.
+            format: 'markdown',
             includePhotos,
             includeFinancials,
             narrativeStyle: 'formal',
           });
 
+          const { renderDocumentBytes: renderReportBytes, bytesToBase64: reportToBase64 } =
+            await import('./browserDocGenerator');
+          const reportFormat = format === 'docx' ? 'docx' : 'pdf';
+          const { bytes: reportBytes } = await renderReportBytes(
+            report.title,
+            report.content,
+            reportFormat
+          );
           const exportResult = await tauriAdapter.invoke<any>('knowledgebase:generateDocument', {
             title: report.title,
-            content: report.content,
-            format: format === 'pdf' ? 'pdf' : 'html',
+            extension: reportFormat,
+            base64Content: reportToBase64(reportBytes),
           });
 
           if (exportResult?.success) {
@@ -1518,20 +1547,45 @@ export class ToolExecutor {
           }
         }
 
-        case 'generate_document':
-          result = await tauriAdapter.invoke<any>('knowledgebase:generateDocument', {
-            title: toolCall.args.title,
-            content: toolCall.args.content,
-            format: toolCall.args.format || 'pdf',
-          });
+        case 'generate_document': {
+          // Renders real bytes here, then lets the user choose where to save.
+          // The Rust side used to "convert" Markdown, which produced an HTML file
+          // for format:'pdf' while reporting success for a PDF.
+          const { title: genTitle, content: genContent } = toolCall.args as {
+            title?: string;
+            content?: string;
+          };
+          if (!genTitle?.trim()) return { content: 'Error: generate_document requires a title.' };
+          if (!genContent?.trim()) return { content: 'Error: generate_document requires content.' };
+
+          const genAllowed = ['pdf', 'docx', 'xlsx', 'md'] as const;
+          const genFormat = (genAllowed as readonly string[]).includes(
+            String(toolCall.args.format).toLowerCase()
+          )
+            ? (String(toolCall.args.format).toLowerCase() as (typeof genAllowed)[number])
+            : 'pdf';
+
+          try {
+            const { renderDocumentBytes, bytesToBase64 } = await import('./browserDocGenerator');
+            const { bytes } = await renderDocumentBytes(genTitle, genContent, genFormat);
+            result = await tauriAdapter.invoke<any>('knowledgebase:generateDocument', {
+              title: genTitle,
+              extension: genFormat,
+              base64Content: bytesToBase64(bytes),
+            });
+          } catch (e: any) {
+            console.error('[ToolExecutor] generate_document failed:', e);
+            return { content: `Error generating the document: ${e?.message || String(e)}` };
+          }
+
           if (!result) return { content: 'Error: Failed to generate document.' };
           if (result.success) {
-            return { content: `Document generated successfully at: ${result.path}` };
+            return { content: `Saved ${genFormat.toUpperCase()} to: ${result.path}` };
           } else if (result.cancelled) {
             return { content: 'Document generation cancelled by user.' };
-          } else {
-            return { content: 'Failed to generate document.' };
           }
+          return { content: 'Failed to generate document.' };
+        }
 
         case 'web_search': {
           let searchResult;
@@ -1776,38 +1830,26 @@ export class ToolExecutor {
           // eslint-disable-next-line prefer-const
           let { id: eventId, _needsEventLookup, _eventTitle, ...eventData } = toolCall.args;
 
-          // Name-based lookup: model may output _eventTitle when it doesn't know the UUID
-          if ((!eventId || !eventId.includes('-')) && _eventTitle) {
-            const events = await tauriAdapter.invoke<any>('event:list', {});
-            const match =
-              events?.find((e: any) => e.title?.toLowerCase() === _eventTitle.toLowerCase()) ||
-              events?.find((e: any) => e.title?.toLowerCase().includes(_eventTitle.toLowerCase()));
-            if (match) eventId = match.id;
-          }
+          // Same rule as update_task: resolve the row positively or refuse. The
+          // fallback here was "most recently updated event", with the same
+          // consequence — a batch of title-only updates all landing on one row.
+          {
+            const { reference, usedTitleAsLookup } = pickUpdateReference({
+              id: eventId,
+              targetName: _eventTitle,
+              title: eventData.title,
+            });
+            if (usedTitleAsLookup) delete eventData.title;
 
-          // If we need to look up the event (from direct tool match without ID)
-          if (_needsEventLookup || !eventId) {
-            const events = await tauriAdapter.invoke<any>('event:list', {});
-            if (!events || events.length === 0) {
-              return { content: 'Error: No events found. Please create an event first.' };
+            const events = (await tauriAdapter.invoke<any[]>('event:list', {})) || [];
+            const target = resolveWriteTarget(events, reference, (e: any) => e.title, 'event');
+            if (target.kind !== 'resolved') {
+              return { content: target.message };
             }
-            // If there's only one event, use it
-            if (events.length === 1) {
-              eventId = events[0].id;
-              console.log(
-                `[ToolExecutor] Auto-selected only event: ${events[0].title} (${eventId})`
-              );
-            } else {
-              // Use the most recently updated event as a reasonable default
-              const sortedEvents = [...events].sort(
-                (a: any, b: any) =>
-                  new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-              );
-              eventId = sortedEvents[0].id;
-              console.log(
-                `[ToolExecutor] Auto-selected most recent event: ${sortedEvents[0].title} (${eventId})`
-              );
-            }
+            eventId = target.entity.id;
+            console.log(
+              `[ToolExecutor] update_event → "${(target.entity as any).title}" (${eventId}) via ${target.matchedOn}`
+            );
           }
 
           // Capture previous state for undo support
@@ -2142,7 +2184,9 @@ export class ToolExecutor {
           if (dateContext) filterInfo.push(`Time period: ${dateContext}`);
           if (taskStatus) filterInfo.push(`Task status filter: ${taskStatus}`);
 
-          const systemPrompt = `You are a Workspace Intelligence Engine for Gunnars Notebook. Analyze the provided workspace data and document context to produce a sharp, actionable intelligence report.
+          const systemPrompt = `${buildAtlasAgentPrompt('You are producing a workspace intelligence report.')}
+
+Analyze the provided workspace data and document context to produce a sharp, actionable intelligence report.
 Focus: ${focus}.
 ${filterInfo.length > 0 ? `Active filters: ${filterInfo.join(', ')}` : ''}
 
@@ -2233,7 +2277,9 @@ Generate the intelligence report.`;
           }
 
           // 3. Build Prompt
-          const systemPrompt = `You are an expert Project Manager. Your goal is to analyze the current project state and suggest concrete, actionable tasks to move it forward.
+          const systemPrompt = `${buildAtlasAgentPrompt('You are suggesting the next concrete tasks for a project.')}
+
+Analyze the current project state and suggest concrete, actionable tasks to move it forward.
           
           Return ONLY a JSON array of task objects. Format:
           [
@@ -2403,6 +2449,82 @@ Generate the intelligence report.`;
             content: `[SECTIONS from ${tree.title}: ${refList.join(', ')}]\n\n${sectionContent}`,
             metadata: { tool: 'read_section', docId, refs: refList, tokens: totalTokens },
           };
+        }
+
+        // ── GENERATED DOCUMENTS ────────────────────────────────────────────────
+        case 'create_document': {
+          const {
+            title: docTitle,
+            content: docBody,
+            format: rawFormat,
+            knowledgeBaseId: argKbId,
+          } = toolCall.args as {
+            title?: string;
+            content?: string;
+            format?: string;
+            knowledgeBaseId?: string;
+          };
+
+          if (!docTitle?.trim()) return { content: 'Error: create_document requires a title.' };
+          if (!docBody?.trim()) return { content: 'Error: create_document requires content.' };
+
+          const kbId = argKbId || context?.knowledgeBaseId;
+          if (!kbId) {
+            return {
+              content:
+                'Error: no notebook is open, so there is nowhere to file the document. Open a notebook first, or pass knowledgeBaseId.',
+            };
+          }
+
+          const allowed = ['pdf', 'docx', 'xlsx', 'md'] as const;
+          const format = (allowed as readonly string[]).includes(String(rawFormat).toLowerCase())
+            ? (String(rawFormat).toLowerCase() as (typeof allowed)[number])
+            : 'pdf';
+
+          try {
+            // Dynamic import: jsPDF + docx + xlsx are heavy, and most turns never
+            // generate a file. This keeps them out of the main chunk.
+            const { renderDocumentBytes, bytesToBase64 } = await import('./browserDocGenerator');
+            const { bytes, fileName } = await renderDocumentBytes(docTitle, docBody, format);
+
+            const written = await ipc.knowledgebase.writeLibraryFile(
+              kbId,
+              fileName,
+              bytesToBase64(bytes)
+            );
+            if (!written?.success) return { content: 'Error: failed to write the document file.' };
+
+            // File the Markdown as the searchable source so RAG can still read it,
+            // with the real file path in metadata for the library panel to open.
+            const doc = await tauriAdapter.invoke<any>('knowledgebase:addDocument', {
+              knowledgeBaseId: kbId,
+              name: written.fileName,
+              content: docBody,
+              type: 'text/markdown',
+              metadata: {
+                generated: true,
+                format,
+                libraryPath: written.path,
+                bytes: written.bytes,
+                createdAt: Date.now(),
+              },
+            });
+
+            emitDataChanged({
+              type: 'knowledgebase',
+              action: 'create',
+              id: (doc as any)?.id || kbId,
+            });
+
+            const kb = Math.max(1, Math.round(written.bytes / 1024));
+            return {
+              content: `Created ${written.fileName} (${format.toUpperCase()}, ${kb} KB) in the notebook library.`,
+              metadata: { libraryPath: written.path, format, documentId: (doc as any)?.id },
+            };
+          } catch (e: any) {
+            console.error('[ToolExecutor] create_document failed:', e);
+            return { content: `Error generating the document: ${e?.message || String(e)}` };
+          }
         }
 
         case 'show_result': {
@@ -3475,6 +3597,12 @@ Generate the intelligence report.`;
               const projectType = toolCall.args.type || 'general';
               const templateId = toolCall.args.templateId;
               const documentIds: string[] = toolCall.args.documentIds || [];
+              // An existing notebook is LINKED, not copied. Creating a second
+              // notebook and duplicating the documents into it was the old
+              // behaviour, and it left the user with two libraries holding the
+              // same files and no indication which one the project reads.
+              const existingKbId: string | undefined =
+                toolCall.args.knowledgeBaseId || context?.knowledgeBaseId;
 
               // Step 1: Create project
               const project = await tauriAdapter.invoke<any>('project:create', {
@@ -3489,11 +3617,23 @@ Generate the intelligence report.`;
               if (context?.aiSource) recordAiCreation('project', project.id, project.name, context.aiSource);
               emitDataChanged({ type: 'project', action: 'create', id: project.id });
 
-              // Step 2: Create notebook + link
-              const notebook = await tauriAdapter.invoke<any>('knowledgebase:create', {
-                name: `${projectName} Notebook`,
-                description: `Knowledge base for project: ${projectName}`,
-              });
+              // Step 2: Link the notebook the documents already live in, or make one.
+              let notebook: any;
+              if (existingKbId) {
+                // There is no knowledgebase:get channel — look it up in the list,
+                // as get_knowledge_base does. The name is only used for the reply.
+                const allKbs =
+                  (await tauriAdapter.invoke<any[]>('knowledgebase:list', undefined)) || [];
+                notebook = allKbs.find((k: any) => k.id === existingKbId) || {
+                  id: existingKbId,
+                  name: 'Notebook',
+                };
+              } else {
+                notebook = await tauriAdapter.invoke<any>('knowledgebase:create', {
+                  name: `${projectName} Notebook`,
+                  description: `Knowledge base for project: ${projectName}`,
+                });
+              }
               if (notebook?.id) {
                 await tauriAdapter.invoke('project:linkKnowledgeBase', {
                   projectId: project.id,
@@ -3501,8 +3641,10 @@ Generate the intelligence report.`;
                 });
               }
 
-              // Step 3: If documentIds were provided, copy their content into the new notebook
-              if (documentIds.length > 0 && notebook?.id) {
+              // Step 3: Copy explicitly-named documents in — only when they came
+              // from somewhere else. Documents already in the linked notebook are
+              // read in place by the scaffold.
+              if (documentIds.length > 0 && notebook?.id && !existingKbId) {
                 for (const docId of documentIds) {
                   try {
                     // Get the document content from wherever it currently lives

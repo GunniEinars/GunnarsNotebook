@@ -263,7 +263,7 @@ export function AiActionsPanel(_props: AiActionsPanelProps) {
                 <div className="text-center py-6 text-muted-foreground">
                   <Bot className="w-6 h-6 mx-auto mb-2 opacity-30" />
                   <p className="text-sm">No AI actions yet</p>
-                  <p className="text-xs mt-1">Actions will appear here as the AI works</p>
+                  <p className="text-xs mt-1">Actions will appear here as Atlas works</p>
                 </div>
               ) : (
                 <div className="p-2 space-y-0.5">

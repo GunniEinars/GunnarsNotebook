@@ -17,6 +17,7 @@ import { toolExecutor } from './toolExecutor';
 import { MODELS } from './models';
 import { detectLanguage } from './catchup/languageDetector';
 import { appLog, appWarn, appError } from '../store/useLogStore';
+import { buildAtlasAgentPrompt } from './atlasPrompt';
 
 // ── Confidence threshold (shared with CatchUp) ──────────────────────────────
 const CONFIDENCE_THRESHOLD = 0.7;
@@ -70,7 +71,8 @@ function buildScaffoldPrompt(
 ): string {
   return `LANGUAGE RULE (ABSOLUTE PRIORITY): Respond entirely in ${lang}.
 
-You are a senior Verkís project manager setting up a new project in GunnarsNotebook — an engineering project management app for Icelandic construction projects (ÍST 35:2018).
+${buildAtlasAgentPrompt('You are setting up a new project from a source document.')}
+
 Today is ${today}. Project: "${projectName}". Document: "${docName}".
 Use the document's language for all titles and descriptions (Icelandic → Icelandic, English → English).
 

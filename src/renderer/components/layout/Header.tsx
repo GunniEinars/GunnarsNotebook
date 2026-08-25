@@ -97,14 +97,14 @@ export function Header({
         {/* AI Actions Panel */}
         <AiActionsPanel />
 
-        {/* AI Assistant Button */}
+        {/* Atlas panel toggle */}
         <Button
           variant={isChatOpen ? 'default' : 'outline'}
           size="sm"
           onClick={onToggleChat}
           aria-expanded={isChatOpen}
           aria-controls="ai-assistant-panel"
-          aria-label={isChatOpen ? 'Close AI Assistant panel' : 'Open AI Assistant panel'}
+          aria-label={isChatOpen ? 'Close Atlas panel' : 'Open Atlas panel'}
           className={cn(
             'transition-all duration-200',
             isChatOpen
@@ -113,7 +113,7 @@ export function Header({
           )}
         >
           <Bot className="mr-2 h-4 w-4" aria-hidden="true" />
-          {isChatOpen ? 'Close AI' : 'AI Assistant'}
+          {isChatOpen ? 'Close Atlas' : 'Atlas'}
         </Button>
 
         {/* User Menu */}

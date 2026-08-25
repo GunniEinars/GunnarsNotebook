@@ -2,7 +2,10 @@
  * NewProjectWithAI — Unified AI project setup entry point.
  *
  * Two modes:
- *   A) From Documents — redirects to the CatchUp/Scaffold page.
+ *   A) From Documents — creates the project and its notebook up front, then opens
+ *      the notebook ready for uploads. It used to navigate to /notebook with no
+ *      project and no context, which was a dead end: the Scaffold button only
+ *      renders once a notebook has a linked project.
  *   B) From Description — collects project info, asks Atlas to generate
  *      the full structure, then opens ScaffoldReviewModal for review + apply.
  *
@@ -29,6 +32,7 @@ import { generateProjectStructure } from '../../lib/kickoffWizardService';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { emitDataChanged } from '../../lib/toolExecutor';
 import { useSettingsStore } from '../../store/useSettingsStore';
+import { useNotebookResultStore } from '../../store/useNotebookResultStore';
 import type { ScaffoldSession } from '../../lib/scaffoldSessionService';
 import type { ProjectType } from '@/shared/types';
 
@@ -38,7 +42,7 @@ interface Props {
   onProjectCreated?: () => void;
 }
 
-type Step = 'mode' | 'form' | 'generating' | 'review';
+type Step = 'mode' | 'documents' | 'form' | 'generating' | 'review';
 
 const PROJECT_TYPES: { value: ProjectType; label: string }[] = [
   { value: 'construction', label: '🏗️ Construction' },
@@ -70,6 +74,7 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
   const [reviewOpen, setReviewOpen]   = useState(false);
   const [createdProjectId, setCreatedProjectId] = useState('');
   const [createdProjectName, setCreatedProjectName] = useState('');
+  const [preparingNotebook, setPreparingNotebook] = useState(false);
 
   const reset = () => {
     setStep('mode');
@@ -86,6 +91,60 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
   const handleClose = () => {
     reset();
     onOpenChange(false);
+  };
+
+  /**
+   * Document-led setup: create the project and its notebook, link them, and open
+   * the notebook ready for uploads.
+   *
+   * The project has to exist before the documents arrive because the scaffold
+   * pipeline is project-first (createAndExtractSession takes a projectId). Doing
+   * it here means the Scaffold offer is already armed when ingest finishes,
+   * instead of the user landing on an unlinked notebook with no way forward.
+   */
+  const handleStartFromDocuments = async () => {
+    const projectName = name.trim();
+    if (!projectName) { toast.error('Project name is required'); return; }
+
+    setPreparingNotebook(true);
+    try {
+      const project = await tauriAdapter.invoke<any>('project:create', {
+        name: projectName,
+        description: description.trim(),
+        type,
+        status: 'planning',
+        color,
+      });
+      if (!project?.id) throw new Error('Project could not be created');
+      emitDataChanged({ type: 'project', action: 'create', id: project.id });
+
+      const notebook = await tauriAdapter.invoke<any>('knowledgebase:create', {
+        name: `${projectName} — skjol`,
+        description: `Documents for ${projectName}`,
+      });
+      if (notebook?.id) {
+        await tauriAdapter.invoke('project:linkKnowledgeBase', {
+          projectId: project.id,
+          knowledgeBaseId: notebook.id,
+        });
+        // The Notebook page restores this on mount, so it opens on the new
+        // notebook rather than whichever one was last used.
+        useNotebookResultStore.getState().setSelectedKbId(notebook.id);
+      }
+
+      toast.success(
+        'Project ready',
+        `Upload the contract, tender package or scope documents — Atlas builds "${projectName}" from them.`
+      );
+      onProjectCreated?.();
+      handleClose();
+      navigate('/notebook');
+    } catch (err: any) {
+      console.error('[NewProjectWithAI] document setup failed:', err);
+      toast.error('Could not set up the project', err?.message || String(err));
+    } finally {
+      setPreparingNotebook(false);
+    }
   };
 
   const addTeamMember = () => {
@@ -185,7 +244,7 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
                 </button>
 
                 <button
-                  onClick={() => { handleClose(); navigate('/notebook'); }}
+                  onClick={() => setStep('documents')}
                   className="flex items-start gap-4 p-4 rounded-xl border border-border hover:bg-muted/40 transition-colors text-left"
                 >
                   <div className="p-2 rounded-lg bg-muted shrink-0">
@@ -194,7 +253,7 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
                   <div>
                     <p className="font-semibold text-sm">Set up from documents</p>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      You have a contract, scope document, or tender package. Go to the Notebook page to upload documents and run the Scaffold extraction.
+                      You have a contract, scope document or tender package. Atlas reads them and builds the project — phases, tasks, milestones, risks and stakeholders.
                     </p>
                   </div>
                   <ArrowRight className="h-5 w-5 text-muted-foreground/40 shrink-0 mt-1" />
@@ -203,6 +262,91 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
 
               <DialogFooter>
                 <Button variant="ghost" onClick={handleClose}>Cancel</Button>
+              </DialogFooter>
+            </>
+          )}
+
+          {/* ── Step: Document-led setup ── */}
+          {step === 'documents' && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <FileText className="h-5 w-5 text-primary" />
+                  Set Up From Documents
+                </DialogTitle>
+                <DialogDescription>
+                  Name the project first. Atlas creates it with a linked notebook, then you drop the
+                  documents in and it extracts the structure for you to review.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="grid gap-4 py-3">
+                <div className="grid gap-1.5">
+                  <Label>Project Name *</Label>
+                  <Input
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && name.trim() && !preparingNotebook) {
+                        handleStartFromDocuments();
+                      }
+                    }}
+                    placeholder="e.g. Menningarhusid i Skagafirdi"
+                    autoFocus
+                  />
+                </div>
+
+                <div className="grid gap-1.5">
+                  <Label>Project Type</Label>
+                  <Select value={type} onValueChange={(v) => setType(v as ProjectType)}>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PROJECT_TYPES.map((t) => (
+                        <SelectItem key={t.value} value={t.value}>
+                          {t.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="grid gap-1.5">
+                  <Label>Description (optional)</Label>
+                  <Textarea
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="One line of context — the documents supply the detail."
+                    rows={2}
+                  />
+                </div>
+
+                <ol className="text-xs text-muted-foreground space-y-1 rounded-lg bg-muted/40 p-3">
+                  <li>1. The project and its notebook are created and linked.</li>
+                  <li>2. You upload the contract, tender package or scope documents.</li>
+                  <li>3. Atlas extracts phases, tasks, milestones, risks and stakeholders.</li>
+                  <li>4. You review every item before anything is written.</li>
+                </ol>
+              </div>
+
+              <DialogFooter>
+                <Button variant="ghost" onClick={() => setStep('mode')} disabled={preparingNotebook}>
+                  Back
+                </Button>
+                <Button onClick={handleStartFromDocuments} disabled={!name.trim() || preparingNotebook}>
+                  {preparingNotebook ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Setting up…
+                    </>
+                  ) : (
+                    <>
+                      Create and open notebook
+                      <ArrowRight className="h-4 w-4 ml-2" />
+                    </>
+                  )}
+                </Button>
               </DialogFooter>
             </>
           )}

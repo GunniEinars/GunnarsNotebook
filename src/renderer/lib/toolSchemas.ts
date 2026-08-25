@@ -189,8 +189,20 @@ const CHAT_TOOLS: ToolSchema[] = [
             description: 'Task status',
           },
           dueDate: { type: 'string', description: 'Due date in YYYY-MM-DD format' },
-          projectId: { type: 'string', description: 'Project ID or name to associate with' },
+          startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
           estimatedHours: { type: 'number', description: 'Estimated hours to complete' },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Discipline / workstream tags: Permits, Design, Procurement, Structural, MEP, Civil, Safety, RFI, Submittal, Site, Commissioning, Handover, Client, Contract, Financial',
+          },
+          assignee: { type: 'string', description: 'Person who owns the task' },
+          projectId: { type: 'string', description: 'Project ID (use if known)' },
+          _projectName: {
+            type: 'string',
+            description: 'Project name for fuzzy lookup (use instead of projectId when ID unknown)',
+          },
         },
         required: ['title'],
       },
@@ -200,12 +212,35 @@ const CHAT_TOOLS: ToolSchema[] = [
     type: 'function',
     function: {
       name: 'update_task',
-      description: 'Update an existing task',
+      description:
+        'Update one existing task. Pass the task id from list_tasks — call list_tasks first when you do not have it. Without an id the task is looked up by title, and an ambiguous title is refused rather than guessed, so ids are the reliable way to change several tasks in one turn.',
       parameters: {
         type: 'object',
         properties: {
-          id: { type: 'string', description: 'Task ID' },
-          title: { type: 'string', description: 'New title' },
+          id: {
+            type: 'string',
+            description:
+              'Task id from list_tasks. Strongly preferred — it is the only unambiguous way to name a task.',
+          },
+          targetName: {
+            type: 'string',
+            description:
+              'Exact title of the task to update, when you have no id. Use this rather than `title`, which renames.',
+          },
+          projectId: {
+            type: 'string',
+            description:
+              'Narrows a title lookup to one project. Two projects often hold tasks with the same name.',
+          },
+          _projectName: {
+            type: 'string',
+            description: 'Project name for fuzzy lookup — narrows a title lookup like projectId.',
+          },
+          title: {
+            type: 'string',
+            description:
+              'NEW title — this RENAMES the task. To identify a task by its current title use targetName instead.',
+          },
           description: { type: 'string', description: 'New description' },
           priority: {
             type: 'string',
@@ -216,6 +251,10 @@ const CHAT_TOOLS: ToolSchema[] = [
             enum: ['todo', 'in-progress', 'review', 'blocked', 'done'],
           },
           dueDate: { type: 'string', description: 'New due date in YYYY-MM-DD format' },
+          startDate: { type: 'string', description: 'New start date in YYYY-MM-DD format' },
+          estimatedHours: { type: 'number', description: 'Estimated hours to complete' },
+          tags: { type: 'array', items: { type: 'string' }, description: 'Replace the task tags' },
+          assignee: { type: 'string', description: 'Person who owns the task' },
         },
         required: ['id'],
       },
@@ -277,7 +316,12 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
           endTime: { type: 'string', description: 'End time in HH:MM 24-hour format' },
-          projectId: { type: 'string', description: 'Project ID or name to associate with' },
+          location: { type: 'string', description: 'Site or office where the meeting happens' },
+          projectId: { type: 'string', description: 'Project ID (use if known)' },
+          _projectName: {
+            type: 'string',
+            description: 'Project name for fuzzy lookup (use instead of projectId when ID unknown)',
+          },
           type: {
             type: 'string',
             enum: ['meeting', 'deadline', 'milestone', 'reminder', 'other'],
@@ -348,7 +392,11 @@ const CHAT_TOOLS: ToolSchema[] = [
         properties: {
           title: { type: 'string', description: 'Note title (only the name, preserve spaces)' },
           content: { type: 'string', description: 'Note content (markdown supported)' },
-          projectId: { type: 'string', description: 'Project ID or name to associate with' },
+          projectId: { type: 'string', description: 'Project ID (use if known)' },
+          _projectName: {
+            type: 'string',
+            description: 'Project name for fuzzy lookup (use instead of projectId when ID unknown)',
+          },
         },
         required: ['title', 'content'],
       },
@@ -606,6 +654,119 @@ const CHAT_TOOLS: ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'create_project_from_documents',
+      description:
+        'Create a new project from documents already in a notebook: creates the project, links the notebook, and runs the scaffold extraction that pulls out phases, tasks, milestones, risks and stakeholders for review. Use when the user has a contract, tender package or scope document and wants a project built from it.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Project name. Preserve Icelandic spelling exactly.' },
+          description: { type: 'string', description: 'Short project description' },
+          type: {
+            type: 'string',
+            enum: ['construction', 'software', 'general', 'research', 'design'],
+            description: 'Project type. Construction unless the documents say otherwise.',
+          },
+          knowledgeBaseId: {
+            type: 'string',
+            description:
+              'Notebook holding the documents. Defaults to the notebook currently open. The notebook is LINKED to the new project — documents are never duplicated.',
+          },
+        },
+        required: ['name'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'generate_document',
+      description:
+        'Render Markdown to a real PDF, Word, Excel or Markdown file and let the user choose where to save it. Use this when the document is going OUT — to a client, contractor or authority. Use create_document instead when it should stay in the notebook library.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Document title — also the suggested file name' },
+          content: { type: 'string', description: 'Full document body in Markdown' },
+          format: {
+            type: 'string',
+            enum: ['pdf', 'docx', 'xlsx', 'md'],
+            description: 'Output format. Default pdf.',
+          },
+        },
+        required: ['title', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'generate_stakeholder_report',
+      description:
+        'Build and save an executive stakeholder report for a project — status narrative, tasks, risks, RFIs and optionally financials and photos — as a real PDF or Word file. Use for a formal progress report to a client or board.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Project to report on' },
+          format: { type: 'string', enum: ['pdf', 'docx'], description: 'Output format. Default pdf.' },
+          includePhotos: { type: 'boolean', description: 'Include site photos. Default true.' },
+          includeFinancials: { type: 'boolean', description: 'Include budget and cost. Default true.' },
+        },
+        required: ['projectId'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'export_project_document',
+      description:
+        'Export a full project report (tasks, notes, status) as a Markdown file into the Downloads folder. Quick raw dump — use generate_stakeholder_report for anything a client will read.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Project to export' },
+        },
+        required: ['projectId'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_document',
+      description:
+        'Produce a real, openable file (PDF, Word, Excel or Markdown) from Markdown content and file it in the notebook library, where it appears as a source and stays searchable. Use this when the user asks for a document, report, register or export they can open, print or send on — not for answering in chat. Markdown tables become real tables in the output.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: {
+            type: 'string',
+            description: 'Document title — also the file name. Preserve Icelandic spelling exactly.',
+          },
+          content: {
+            type: 'string',
+            description:
+              'Full document body in Markdown. Use ## headings, - bullets and | pipe | tables |; they are rendered as real headings, lists and tables.',
+          },
+          format: {
+            type: 'string',
+            enum: ['pdf', 'docx', 'xlsx', 'md'],
+            description:
+              'pdf for something to print or send, docx to keep editing, xlsx for a register or table the user will filter, md for plain text. Default pdf.',
+          },
+          knowledgeBaseId: {
+            type: 'string',
+            description: 'Target notebook. Defaults to the notebook currently open.',
+          },
+        },
+        required: ['title', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'show_result',
       description:
         'Display formatted markdown output in the Results panel (for analyses, reports, structured documents)',
@@ -669,6 +830,21 @@ const CHAT_TOOLS: ToolSchema[] = [
           revision: { type: 'string', description: 'Updated revision' },
         },
         required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_transmittals',
+      description:
+        'List transmittals (document packages sent to client or contractor), optionally filtered by project or status',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Project ID to filter by' },
+          status: { type: 'string', enum: ['draft', 'sent', 'under_review', 'approved', 'rejected'] },
+        },
       },
     },
   },
@@ -1157,6 +1333,10 @@ export function getChatTools(): ToolSchema[] {
  * via DirectCRUD fast-paths or action-block fallback when not in this set.
  */
 const LOCAL_TOOL_NAMES = new Set([
+  // Projects
+  'create_project',
+  'create_project_from_documents',
+  'list_projects',
   // Tasks
   'create_task',
   'update_task',
@@ -1173,21 +1353,21 @@ const LOCAL_TOOL_NAMES = new Set([
   'delete_note',
   'list_notes',
   'search_notes',
-  // Projects
-  'create_project',
-  'list_projects',
-  'create_project_from_documents',
-  'scaffold_project_comprehensive',
-  'refine_scaffold',
   // Search / utility
   'global_search',
   'show_result',
+  'create_document',
+  'generate_document',
   'folder_list',
   'folder_read_file',
   'whats_next',
-  // Construction PM registers
+  // Construction PM registers — every register Atlas is responsible for must be
+  // reachable on local. The markdown catalogue IS the local model's whole world
+  // (no native schemas are sent on CPU), so an omission here makes a register
+  // invisible rather than merely slower.
   'create_transmittal',
   'update_transmittal',
+  'list_transmittals',
   'create_rfi',
   'update_rfi',
   'list_rfis',
@@ -1200,6 +1380,14 @@ const LOCAL_TOOL_NAMES = new Set([
   'create_change_order',
   'update_change_order',
   'list_change_orders',
+  'create_procurement_package',
+  'add_bidder',
+  'update_bidder',
+  'list_procurement',
+  'create_coordination_milestone',
+  'create_interface',
+  'update_interface',
+  'list_coordination',
   'list_contacts',
 ]);
 

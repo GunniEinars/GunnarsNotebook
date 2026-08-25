@@ -68,19 +68,22 @@ describe('Smart Router - Fast Path', () => {
     expect(checkFastPath('appreciate it')).toBeNull();
   });
 
-  it('should identify who are you', () => {
+  // "who are you" never reaches the model, so this hardcoded answer IS Atlas's
+  // identity as far as the user is concerned. It used to say "I'm your AI
+  // assistant", which is why the name never surfaced.
+  it('answers "who are you" as Atlas, naming the app', () => {
     const result = checkFastPath('who are you?');
     expect(result).not.toBeNull();
-    // Response is the actual assistant identity string
-    expect(result).toContain('AI assistant');
+    expect(result).toContain('Atlas');
+    expect(result).toContain('Gunnars Notebook');
   });
 
-  it('should identify what can you do', () => {
+  it('answers "what can you do" with the registers it actually owns', () => {
     const result = checkFastPath('what can you do?');
     expect(result).not.toBeNull();
-    expect(result).toContain('Projects');
-    // Response uses lowercase 'tasks' in the actual implementation
     expect(result?.toLowerCase()).toContain('tasks');
+    expect(result).toContain('RFIs');
+    expect(result?.toLowerCase()).toContain('change orders');
   });
 });
 

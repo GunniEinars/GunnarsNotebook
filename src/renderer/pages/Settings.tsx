@@ -54,7 +54,14 @@ import {
   type AiSettings,
 } from '../store/useAiSettingsStore';
 import { useSettingsStore } from '../store/useSettingsStore';
-import { MODELS, getModelDisplayName } from '../lib/models';
+import {
+  MODELS,
+  getModelDisplayName,
+  DEFAULT_LOCAL_CONTEXT_CHARS,
+  LOCAL_CONTEXT_CHARS_MIN,
+  LOCAL_CONTEXT_CHARS_MAX,
+  LOCAL_DIRECTIVE_RESERVE_CHARS,
+} from '../lib/models';
 import { useLogStore, type LogLevel } from '../store/useLogStore';
 
 export type SimpleAIProvider = 'ollama' | 'openrouter' | 'hybrid';
@@ -1203,21 +1210,23 @@ export function Settings() {
                 <div className="flex items-center justify-between mb-2">
                   <Label className="text-sm">Local Context Budget</Label>
                   <Badge variant="outline" className="text-xs">
-                    {aiDraft.localContextChars || 8000} chars
+                    {aiDraft.localContextChars || DEFAULT_LOCAL_CONTEXT_CHARS} chars
                   </Badge>
                 </div>
                 <input
                   type="range"
-                  min={2000}
-                  max={8000}
-                  step={500}
-                  value={aiDraft.localContextChars || 8000}
+                  min={LOCAL_CONTEXT_CHARS_MIN}
+                  max={LOCAL_CONTEXT_CHARS_MAX}
+                  step={1000}
+                  value={aiDraft.localContextChars || DEFAULT_LOCAL_CONTEXT_CHARS}
                   onChange={(e) => patchAiDraft({ localContextChars: Number(e.target.value) })}
                   className="w-full mb-2"
                 />
                 <p className="text-[10px] text-muted-foreground">
-                  Higher = more conversation context, slower responses. Lower = faster but less
-                  context.
+                  Total prompt budget for the local model. About{' '}
+                  {LOCAL_DIRECTIVE_RESERVE_CHARS.toLocaleString()} chars of this is the standing Atlas
+                  directive and tool list; the rest is conversation, retrieved
+                  documents and your message. Higher = more context, slower first token.
                 </p>
               </div>
             )}
@@ -1284,7 +1293,7 @@ export function Settings() {
           <CardHeader>
             <CardTitle className="text-sm">AI Trust Level</CardTitle>
             <CardDescription>
-              Control what actions the AI assistant can take without asking for confirmation.
+              Control what actions Atlas can take without asking for confirmation.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -1293,19 +1302,19 @@ export function Settings() {
                 {
                   value: 'sandbox' as const,
                   label: '🔒 Sandbox',
-                  desc: 'Read-only. AI can search and list data but cannot create, update, or delete anything.',
+                  desc: 'Read-only. Atlas can search and list data but cannot create, update, or delete anything.',
                   color: 'border-amber-500/50 bg-amber-500/5',
                 },
                 {
                   value: 'supervised' as const,
                   label: '👁️ Supervised',
-                  desc: 'AI can create and update freely. Deletes require your confirmation.',
+                  desc: 'Atlas can create and update freely. Deletes require your confirmation.',
                   color: 'border-blue-500/50 bg-blue-500/5',
                 },
                 {
                   value: 'autonomous' as const,
                   label: '🚀 Autonomous',
-                  desc: 'AI can do anything including deletes, without confirmation. Use with caution.',
+                  desc: 'Atlas can do anything including deletes, without confirmation. Use with caution.',
                   color: 'border-red-500/50 bg-red-500/5',
                 },
               ].map((option) => (
@@ -1388,7 +1397,7 @@ export function Settings() {
           <CardHeader>
             <CardTitle className="text-sm">Autonomous Agent</CardTitle>
             <CardDescription>
-              Atlas Mode: the AI agent observes your projects and takes proactive actions
+              Atlas Mode: Atlas observes your projects and takes proactive actions
               like creating tasks, updating briefs, and surfacing insights — without manual prompting.
               Disabled by default. Opt-in.
             </CardDescription>
