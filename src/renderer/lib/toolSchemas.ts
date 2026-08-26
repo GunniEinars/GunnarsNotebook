@@ -1702,6 +1702,9 @@ const LOCAL_TOOL_NAMES = new Set([
   'create_project',
   'create_project_from_documents',
   'list_projects',
+  'update_coordination_milestone',
+  'update_procurement_package',
+  'update_project',
   // Tasks
   'create_task',
   'update_task',

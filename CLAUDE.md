@@ -223,8 +223,13 @@ window.addEventListener(DATA_CHANGED_EVENT, handler);            // listen
 ### Dates
 
 **Every user-facing date goes through [`dateFormat.ts`](src/renderer/lib/dateFormat.ts)** —
-`formatDate` / `formatDateTime` / `formatDateShort` / `formatTime`, all `is-IS` (`15.2.2026`,
-day first). The app had 85 bare `toLocaleDateString()` calls, which follow the **machine** locale:
+`formatDate` / `formatDateTime` / `formatDateShort` / `formatTime`. It renders `15.10.2026`
+by **assembling the string from the date's own fields — it does NOT ask Intl for a locale.**
+That is not fussiness: **WebView2 can ship trimmed ICU data**, and a missing locale does not
+throw — `toLocaleDateString('is-IS')` silently falls back to the machine locale, which on an
+en-US install renders exactly `10/15/2026`. The unit tests passed the whole time because Node
+has full ICU. A test that green-lights a bug the user is staring at is worse than no test, so
+`dateFormat.test.ts` now asserts the **literal** output, never the shape. The app had 85 bare `toLocaleDateString()` calls, which follow the **machine** locale:
 on this en-US Windows install a task due 15 February rendered `2/15/2026`. Plus 65 `en-GB`, 6
 `en-US` and 3 `is-IS`. Dates here are contractual — IST 35 deadlines, RFI response dates, bid
 validity — so an ambiguous one is a hazard, and `3/4/2026` is simply unreadable. Use `toIsoDate()`
@@ -614,6 +619,27 @@ held the new value while `aiDraft` still held the old one: **"Unsaved changes"
 stayed on screen forever, however many times you pressed Save.** `handleSave`
 folds them back into the draft. Any field added to `AI_SETTINGS_DEFAULTS` must be
 either in `aiDraft` or written back to it on save.
+
+### Can the local model run all of this?
+
+Measured on 3.30.0: **79 cloud tools, 62 local**, local directive **13.5 KB** against a
+15.5 KB budget. It fits, and every register Atlas is responsible for is reachable offline.
+
+What is deliberately **cloud-only** (17): `delete_project`, `link_notebook_to_project`,
+`list_photos`, `list_emails`, `list_finance_rows`, `web_search`, `get_dashboard_insights`,
+`get_project_context`, `summarize_project`, `generate_stakeholder_report`,
+`export_project_document`, the four `folder_*` writes, and the four `autonomous_*` goal tools.
+Local keeps every **create/update** verb for projects, tasks, and all nine registers.
+
+**Honest limits.** 62 tools is a lot to choose between for a 4B model, and on local **no native
+tool schemas are sent** — the markdown catalogue is its whole world and it must emit well-formed
+JSON itself. Single-step work (log a task, update an RFI, record minutes, answer from the
+snapshot) is realistic. Multi-step chains — list → resolve → batch update → verify — are where a
+4B on CPU degrades. That is survivable **because the failure mode is safe**: `resolveWriteTarget`
+refuses rather than guesses, `wasApplied` stops a refusal being reported as done, and
+`reschedule_project` refuses a cycle. A struggling local model produces *nothing*, not silent
+corruption. Hybrid remains the right default; local-only is a genuine offline fallback, not a
+downgrade in safety.
 
 ### Atlas autonomous agent
 

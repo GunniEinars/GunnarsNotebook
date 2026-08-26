@@ -15,17 +15,28 @@ import { formatDate, formatDateTime, formatDateShort, toIsoDate, APP_LOCALE } fr
 const D = new Date(2026, 1, 15, 14, 30);
 
 describe('formatDate', () => {
-  it('puts the day before the month', () => {
-    const out = formatDate(D);
-    expect(out.indexOf('15')).toBeLessThan(out.indexOf('2'));
-    expect(out).toContain('2026');
-    // Never the US ordering that prompted this.
-    expect(out).not.toBe('2/15/2026');
+  /**
+   * Exact strings, not shapes. The first version of these tests checked
+   * "day comes before month", which PASSED under Node's full ICU while the
+   * packaged app — whose WebView2 can ship trimmed ICU — silently fell back to
+   * en-US and rendered 10/15/2026 on screen. Assert the literal output so the
+   * suite cannot green-light a bug the user is looking at.
+   */
+  it('renders exactly dd.MM.yyyy', () => {
+    expect(formatDate(D)).toBe('15.02.2026');
+    expect(formatDate(new Date(2026, 9, 15))).toBe('15.10.2026');
   });
 
   it('is unambiguous on a date where both parts are valid months', () => {
-    // 4 March 2026 — "3/4/2026" in en-US, "4.3.2026" here.
-    expect(formatDate(new Date(2026, 2, 4)).startsWith('4')).toBe(true);
+    // 4 March 2026 — "3/4/2026" in en-US, "04.03.2026" here.
+    expect(formatDate(new Date(2026, 2, 4))).toBe('04.03.2026');
+  });
+
+  it('does not depend on runtime locale data at all', () => {
+    // If this ever routes through toLocaleDateString again, a runtime without
+    // Icelandic ICU returns the en-US fallback and this fails.
+    expect(formatDate(new Date(2026, 9, 15))).not.toBe('10/15/2026');
+    expect(formatDate(new Date(2026, 9, 15))).not.toContain('/');
   });
 
   it('accepts epoch ms, ISO strings and Date objects alike', () => {
@@ -46,10 +57,9 @@ describe('formatDate', () => {
 });
 
 describe('formatDateTime', () => {
-  it('uses a 24-hour clock', () => {
-    const out = formatDateTime(D);
-    expect(out).toContain('14');
-    expect(out).not.toMatch(/PM|AM/i);
+  it('renders exactly dd.MM.yyyy HH:mm', () => {
+    expect(formatDateTime(D)).toBe('15.02.2026 14:30');
+    expect(formatDateTime(D)).not.toMatch(/PM|AM/i);
   });
 
   it('falls back like formatDate', () => {
@@ -58,10 +68,10 @@ describe('formatDateTime', () => {
 });
 
 describe('formatDateShort', () => {
-  it('drops the year but keeps the day first', () => {
-    const out = formatDateShort(D);
-    expect(out).toContain('15');
-    expect(out).not.toContain('2026');
+  it('drops the year, keeps the day first, and names the month in Icelandic', () => {
+    expect(formatDateShort(D)).toBe('15. feb');
+    expect(formatDateShort(new Date(2026, 9, 15))).toBe('15. okt');
+    expect(formatDateShort(D)).not.toContain('2026');
   });
 });
 

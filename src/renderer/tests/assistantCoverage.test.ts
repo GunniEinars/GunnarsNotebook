@@ -65,7 +65,9 @@ describe('Atlas can work every surface', () => {
     // model's whole tool knowledge, so an omission makes a register invisible.
     const local = new Set(getLocalChatTools().map((t) => t.function.name));
     for (const { surface, read } of COVERAGE) {
-      if (['Emails', 'Finance / hours', 'Site photos'].includes(surface)) continue;
+      // Cloud-only long tail: the local catalogue IS the model's whole world and
+      // every signature costs budget, so these stay off it deliberately.
+      if (['Emails', 'Site photos', 'Finance / hours'].includes(surface)) continue;
       expect(local.has(read), `${read} missing from the local catalogue`).toBe(true);
     }
   });

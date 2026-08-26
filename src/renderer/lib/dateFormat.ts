@@ -1,20 +1,29 @@
 /**
- * One place that decides how a date looks.
+ * One place that decides how a date looks — and it does the formatting itself.
  *
  * The app rendered dates 168 different-ish ways: 85 bare `toLocaleDateString()`
- * calls (which follow the MACHINE locale — on this en-US Windows install that
- * prints 2/15/2026, month first), 65 `'en-GB'`, 6 `'en-US'`, and 3 `'is-IS'`.
- * A construction PM reading 2/15/2026 in an Icelandic register has to stop and
- * work out which number is the month; on a day like 3/4/2026 the answer is
- * unknowable. Dates in this app are contractual — ÍST 35 deadlines, RFI response
- * dates, bid validity — so an ambiguous one is a real hazard, not a cosmetic
- * wrinkle.
+ * calls (which follow the MACHINE locale — on an en-US Windows install that
+ * prints 2/15/2026, month first), 65 `'en-GB'`, 6 `'en-US'`, 3 `'is-IS'`. All of
+ * them now come here.
  *
- * `is-IS` renders 15.2.2026: day first, dot-separated, which is the Icelandic
- * standard. Everything user-facing goes through here.
+ * The first version asked the runtime for `'is-IS'`. That is not reliable in
+ * this app: **WebView2 can ship trimmed ICU data**, and when a locale is missing
+ * `toLocaleDateString` does not throw — it silently falls back to the default
+ * locale. On an en-US machine that fallback renders exactly `10/15/2026`, which
+ * is what the user kept seeing while the unit tests passed, because Node has
+ * full ICU and happily returned `15.10.2026`. A test that green-lights a bug the
+ * user is staring at is worse than no test.
+ *
+ * So nothing here depends on locale data. `15.10.2026` is assembled from the
+ * date's own fields; the only formatting Intl still does is the short month
+ * name, and even that has a hard-coded Icelandic fallback.
+ *
+ * Dates in this app are contractual — ÍST 35 deadlines, RFI response dates, bid
+ * validity — so an ambiguous one is a hazard, not a cosmetic wrinkle. On a day
+ * like 3/4/2026 the correct reading is simply unknowable.
  */
 
-/** The one locale for user-facing dates. */
+/** Kept for reference and for the few places that legitimately ask Intl. */
 export const APP_LOCALE = 'is-IS';
 
 type DateLike = number | string | Date | null | undefined;
@@ -25,47 +34,46 @@ function toDate(value: DateLike): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-/** `15.2.2026`. Empty input renders the dash, never "Invalid Date". */
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** Icelandic short month names — no ICU required. */
+const MONTHS_IS = ['jan', 'feb', 'mar', 'apr', 'maí', 'jún', 'júl', 'ágú', 'sep', 'okt', 'nóv', 'des'];
+
+/** `15.10.2026` — day first, dot-separated, zero-padded. */
 export function formatDate(value: DateLike, fallback = '—'): string {
   const d = toDate(value);
-  return d ? d.toLocaleDateString(APP_LOCALE) : fallback;
+  if (!d) return fallback;
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
 }
 
-/** `15.2.2026, 14:30` — 24-hour, as Icelandic uses. */
+/** `15.10.2026 14:30` — 24-hour, as Icelandic uses. */
 export function formatDateTime(value: DateLike, fallback = '—'): string {
   const d = toDate(value);
   if (!d) return fallback;
-  return d.toLocaleString(APP_LOCALE, {
-    day: 'numeric',
-    month: 'numeric',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return `${formatDate(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** `15. feb.` — for dense rows where the year is implied. */
+/** `15. okt` — for dense rows where the year is implied. */
 export function formatDateShort(value: DateLike, fallback = '—'): string {
   const d = toDate(value);
   if (!d) return fallback;
-  return d.toLocaleDateString(APP_LOCALE, { day: 'numeric', month: 'short' });
+  return `${d.getDate()}. ${MONTHS_IS[d.getMonth()]}`;
 }
 
 /** `14:30`. */
 export function formatTime(value: DateLike, fallback = '—'): string {
   const d = toDate(value);
   if (!d) return fallback;
-  return d.toLocaleTimeString(APP_LOCALE, { hour: '2-digit', minute: '2-digit' });
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 /**
- * `2026-02-15` — ISO, for `<input type="date">`, filenames, sort keys and
+ * `2026-10-15` — ISO, for `<input type="date">`, filenames, sort keys and
  * anything a machine reads back. Never use this for display.
  */
 export function toIsoDate(value: DateLike): string {
   const d = toDate(value);
   if (!d) return '';
   // Local-time based, so a date picker shows the day the user actually picked.
-  const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
