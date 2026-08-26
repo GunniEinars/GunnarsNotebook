@@ -101,7 +101,19 @@
       "Bash(git grep *)",
       "Bash(\"/c/Users/goe/AppData/Local/Microsoft/WindowsApps/winget.exe\" install *)",
       "Bash(git credential *)",
-      "Bash(git --no-pager diff --stat .claude/settings.json)"
+      "Bash(git --no-pager diff --stat .claude/settings.json)",
+      "Bash(chmod +x .git/hooks/post-commit)",
+      "Read(//c/Users/goe/Build/Formatting/Format M-Hús/**)",
+      "Read(//c/Users/goe/Build/Formatting/Format M-Hús/generator/**)",
+      "Bash(xargs wc -l)",
+      "Bash(awk '/generate_handler!\\\\[/,/\\\\]/' src-tauri/src/main.rs)",
+      "Bash(awk '/generate_handler!\\\\[/{f=1} f{print} /\\\\]/{if\\(f\\)exit}' src-tauri/src/main.rs)",
+      "Bash(cd /c/Users/goe/Build/GunnarsNotebook *)",
+      "Read(//c/Users/goe/Desktop/**)",
+      "Read(//c/Users/goe/zeroclaw/**)",
+      "Read(//c/Users/goe/.zeroclaw/scripts/**)",
+      "Read(//c/Users/goe/Documents/AOG/**)",
+      "Bash(sleep 2)"
     ],
     "additionalDirectories": [
       "\\tmp",
