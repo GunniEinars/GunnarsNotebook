@@ -50,9 +50,7 @@ function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function formatDate(ts: number): string {
-  return formatDateShort(ts);
-}
+// Dates come from lib/dateFormat — this stream shows day + month only.
 
 // ── Single activity entry ─────────────────────────────────────────────────────
 
@@ -81,7 +79,7 @@ function ActivityEntry({
           </span>
           <span className="text-white/35 text-xs">{entry.projectName}</span>
           <span className="text-white/25 text-xs ml-auto shrink-0">
-            {isToday(entry.timestamp) ? formatTime(entry.timestamp) : `${formatDate(entry.timestamp)} ${formatTime(entry.timestamp)}`}
+            {isToday(entry.timestamp) ? formatTime(entry.timestamp) : `${formatDateShort(entry.timestamp)} ${formatTime(entry.timestamp)}`}
           </span>
         </div>
         <p className="text-white/50 text-xs mt-0.5 leading-relaxed">

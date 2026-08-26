@@ -620,6 +620,26 @@ stayed on screen forever, however many times you pressed Save.** `handleSave`
 folds them back into the draft. Any field added to `AI_SETTINGS_DEFAULTS` must be
 either in `aiDraft` or written back to it on save.
 
+### No function may call itself with no way out
+
+Twice a mechanical sweep rewrote the BODY of a local helper into a call to the
+shared helper of the **same name**:
+
+    function formatDate(ms: number): string {
+      return formatDate(ms);   // ← stack overflow on first render
+    }
+
+First `DeliverablesTracker`; then, after I had "fixed" it, `MemoryVault` and
+`CatchUp` — where it took the whole page down with *Maximum call stack size
+exceeded*. **`tsc` cannot see it** (the types are perfect), eslint cannot see it,
+and no unit test covered those components. Guard:
+`noSelfRecursiveHelpers.test.ts`, which also fails when a file both **imports**
+a date helper and **declares its own**, since that shadowing is what produced the
+crash. Verified by reintroducing the bug and watching it fail.
+
+**When running any codemod over this repo, re-run the whole suite afterwards —
+including after a SECOND sweep.** The second sweep is the one that shipped.
+
 ### Can the local model run all of this?
 
 Measured on 3.30.0: **79 cloud tools, 62 local**, local directive **13.5 KB** against a

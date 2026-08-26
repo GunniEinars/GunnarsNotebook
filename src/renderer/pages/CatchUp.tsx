@@ -65,6 +65,7 @@ import type { PlaybookAction } from '../components/playbook/types';
 import type { Playbook } from '../lib/playbooks';
 import { ScaffoldReviewModal } from '../components/project/ScaffoldReviewModal';
 import { createAndExtractSession, type ScaffoldSession } from '../lib/scaffoldSessionService';
+import { formatDate } from '../lib/dateFormat';
 
 // Items with confidence below this threshold are held for user review instead of auto-executing.
 const CONFIDENCE_THRESHOLD = 0.75;
@@ -1102,8 +1103,7 @@ ${input}${fileSection}
     return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
   };
 
-  const formatDate = (date: Date | string | number): string =>
-    formatDate(date);
+  // Dates come from lib/dateFormat — see the import above.
 
   const canProcess =
     (input.trim().length > 0 || attachedFiles.length > 0 || attachedImages.length > 0) && !warmupStatus.isWarmingUp;

@@ -38,6 +38,7 @@ import {
   type AtlasMemoryEntry,
   type MemoryCategory,
 } from '../lib/atlasMemory';
+import { formatDate } from '../lib/dateFormat';
 
 // ============================================================================
 // Helpers
@@ -50,9 +51,7 @@ const CATEGORY_META: Record<MemoryCategory, { label: string; color: string; bg: 
   fact:     { label: 'Fact',      color: 'text-amber-400',   bg: 'bg-amber-500/15 border-amber-500/30' },
 };
 
-function formatDate(ms: number): string {
-  return formatDate(ms);
-}
+// Dates come from lib/dateFormat — see the import above.
 
 function ConfidenceBar({ value }: { value: number }) {
   const pct = Math.round(value * 100);
