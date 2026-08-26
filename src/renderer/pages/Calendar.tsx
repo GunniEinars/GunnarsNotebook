@@ -20,6 +20,7 @@ import { tauriAdapter } from '../lib/tauriAdapter';
 import { ipc } from '../lib/ipc';
 import type { MeetingMinutesRecord } from '../components/meetings/meetingMinutesTypes';
 import 'react-day-picker/dist/style.css';
+import { formatDateShort } from '../lib/dateFormat';
 
 /** Generate virtual recurring instances for display within [viewStart, viewEnd]. */
 function expandRecurringEvents(
@@ -231,7 +232,7 @@ export function Calendar() {
             <div className="flex items-center gap-1.5 mb-2">
               <CalendarDays className="h-3.5 w-3.5 text-primary" />
               <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                Today — {new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
+                Today — {formatDateShort(Date.now())}
               </span>
             </div>
             <TodayStrip
@@ -332,7 +333,7 @@ export function Calendar() {
             >
               <h2 className="text-base font-semibold mb-3">
                 {selectedDate
-                  ? `Events on ${selectedDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}`
+                  ? `Events on ${formatDateShort(selectedDate)}`
                   : 'All Events'}
               </h2>
               <EventList

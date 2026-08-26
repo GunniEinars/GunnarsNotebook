@@ -553,12 +553,7 @@ export function CatchUp() {
       ? `Target Project: "${project.name}" — create all tasks, events, and notes under this project.`
       : `Auto-detect the relevant project from the content by matching against known project names. If content mentions multiple projects, create items in their respective projects.`;
 
-    const today = new Date().toLocaleDateString('en-GB', {
-      weekday: 'long',
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
+    const today = formatDate(Date.now());
 
     let fileSection = '';
     if (attachedFiles.length > 0) {
@@ -645,12 +640,7 @@ ${input}${fileSection}
       // Use the new dual-profile CatchUp routing system
       const project = projects.find((p) => p.id === selectedProjectId);
 
-      const today = new Date().toLocaleDateString('en-GB', {
-        weekday: 'long',
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      });
+      const today = formatDate(Date.now());
 
       // Build file context if needed
       let fileSection = '';
@@ -1113,11 +1103,7 @@ ${input}${fileSection}
   };
 
   const formatDate = (date: Date | string | number): string =>
-    new Date(date).toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    });
+    formatDate(date);
 
   const canProcess =
     (input.trim().length > 0 || attachedFiles.length > 0 || attachedImages.length > 0) && !warmupStatus.isWarmingUp;

@@ -59,7 +59,7 @@ export function DigestModal({
   // Digests are opt-in (cross-phase synthesis); regular docs pre-selected
   const defaultSelected = () => new Set(candidateDocs.filter(d => !isDigest(d)).map(d => d.id));
 
-  const defaultTitle = `${kbName} Digest — ${new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}`;
+  const defaultTitle = `${kbName} Digest — ${formatDate(Date.now())}`;
 
   const [step, setStep] = useState<Step>('select');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(defaultSelected);

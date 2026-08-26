@@ -2623,25 +2623,17 @@ User's original request: "${message}"`;
         return toolResultText;
       case 'AUTONOMOUS_ENABLE':
         return `Autonomous agent enabled. The agent will observe your projects and take proactive actions. ${toolResultText}`.trim();
-      case 'UPDATE_PROJECT': {
-        const changes: string[] = [];
-        if (parameters?.status) changes.push(`status → ${parameters.status}`);
-        if (parameters?.name) changes.push(`name → "${parameters.name}"`);
-        if (parameters?.description) changes.push('description updated');
-        const changeStr = changes.length ? ` (${changes.join(', ')})` : '';
-        return `Project updated${changeStr}. ${toolResultText}`.trim();
-      }
-      case 'UPDATE_TASK': {
-        const changes: string[] = [];
-        if (parameters?.status) changes.push(`status → ${parameters.status}`);
-        if (parameters?.priority) changes.push(`priority → ${parameters.priority}`);
-        if (parameters?.dueDate) changes.push(`due → ${parameters.dueDate}`);
-        if (parameters?.title) changes.push(`title → "${parameters.title}"`);
-        if (parameters?.assignee) changes.push(`assignee → ${parameters.assignee}`);
-        const taskName = name || 'task';
-        const changeStr = changes.length ? ` (${changes.join(', ')})` : '';
-        return `"${taskName}" updated${changeStr}. ${toolResultText}`.trim();
-      }
+      // Updates say nothing here on purpose. These handlers already read the
+      // WRITTEN row back — `Updated "Stálvirki og útveggir" — status todo, due
+      // 30.11.2026` — so composing a second sentence from the request only
+      // repeated it less accurately: the dates were the ones asked for, and with
+      // only an id in the call `name` was empty, so every line opened `"task"
+      // updated`. Two sentences, one of them a placeholder, for one edit.
+      case 'UPDATE_PROJECT':
+      case 'UPDATE_TASK':
+      case 'UPDATE_EVENT':
+      case 'UPDATE_NOTE':
+        return toolResultText;
       case 'DELETE_PROJECT':
       case 'DELETE_TASK':
       case 'DELETE_EVENT':
@@ -3664,7 +3656,14 @@ User's original request: "${message}"`;
           const titles = projTasks
             .slice(0, 20)
             .map((t: any) => {
-              let entry = `"${t.title}"[${t.status}]`;
+              // The id belongs here. This snapshot carries every open task's
+              // title, status, priority and due date, which is enough for Atlas
+              // to ANALYSE and answer "why are these dates outdated" without
+              // calling list_tasks — and then it has no id to act with. Asked to
+              // re-baseline, it derived one from the only id in sight, the
+              // project's: "64517cf7-…-1", "-2", "-3". Every write refused.
+              // Data that supports reasoning but not action is a trap.
+              let entry = `"${t.title}"(id:${t.id})[${t.status}]`;
               if (t.priority === 'urgent' || t.priority === 'high') entry += `(${t.priority})`;
               if (t.dueDate) entry += ` due:${new Date(t.dueDate).toISOString().slice(0, 10)}`;
               return entry;
@@ -3784,9 +3783,15 @@ User's original request: "${message}"`;
           const projTasks = tasksByProject.get(projId)!;
           const proj = projectList.find((p: any) => p.id === projId);
           const label = proj ? proj.name : 'No project';
+          // Ids only for the project in focus. Elsewhere the list exists for
+          // dedup awareness, and 36 chars × every task would eat the local
+          // budget — but without an id for the CURRENT project Atlas can
+          // describe its tasks and not touch them, which is how it ended up
+          // inventing "<projectId>-1".
+          const isFocus = projId === projectId;
           const titles = projTasks
             .slice(0, 15)
-            .map((t: any) => `"${t.title}"`)
+            .map((t: any) => (isFocus ? `"${t.title}"(id:${t.id})` : `"${t.title}"`))
             .join(', ');
           parts.push(`${label}: ${titles}${projTasks.length > 15 ? ` (+${projTasks.length - 15})` : ''}`);
         }
@@ -3985,6 +3990,7 @@ User's original request: "${message}"`;
       // Tasks
       'create_task',
       'update_task',
+      'update_tasks',
       'delete_task',
       'list_tasks',
       // Events

@@ -42,6 +42,7 @@ import { ipc } from '../lib/ipc';
 import type { WorkflowRule, ConditionType, ActionType } from '../lib/autonomousAgent/ruleEngine';
 import { RULE_TEMPLATES } from '../lib/autonomousAgent/ruleEngine';
 import { v4 as uuidv4 } from 'uuid';
+import { formatDateShort } from '../lib/dateFormat';
 
 // ── Trigger badge config ─────────────────────────────────────────────────────
 
@@ -241,7 +242,7 @@ function RuleCard({ rule, onDelete, onToggle }: {
   onToggle: (id: string, enabled: boolean) => void;
 }) {
   const lastTriggeredStr = rule.lastTriggered
-    ? new Date(rule.lastTriggered).toLocaleDateString([], { month: 'short', day: 'numeric' })
+    ? formatDateShort(rule.lastTriggered)
     : 'Never';
 
   return (

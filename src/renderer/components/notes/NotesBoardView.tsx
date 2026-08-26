@@ -15,6 +15,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Brain, Clock, FolderOpen, Sparkles, List, CheckCheck, RotateCcw } from 'lucide-react';
 import { Button } from '../ui/button';
 import type { Note, Project } from '@/shared/types';
+import { formatDate } from '../../lib/dateFormat';
 
 // ── Card colours — stable per note (hash of id) ───────────────────────────────
 
@@ -154,7 +155,7 @@ function NoteCard({
     : '';
 
   const updatedDate = note.updatedAt
-    ? new Date(note.updatedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+    ? formatDate(note.updatedAt)
     : '';
 
   return (

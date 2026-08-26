@@ -148,8 +148,8 @@ function exportTransmittalsToCSV(transmittals: Transmittal[]): boolean {
 // ── Print Report ──────────────────────────────────────────────────────────────
 
 function printTransmittalsReport(transmittals: Transmittal[], projectName = 'All Projects'): boolean {
-  const fmtDate = (ms: number | null) => ms ? new Date(ms).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
-  const now = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+  const fmtDate = (ms: number | null) => ms ? formatDate(ms) : '—';
+  const now = formatDate(Date.now());
 
   const statusColors: Record<TransmittalStatus, string> = {
     draft:        '#94a3b8',

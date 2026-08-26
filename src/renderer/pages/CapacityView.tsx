@@ -21,6 +21,7 @@ import { Button } from '../components/ui/button';
 import { useToast } from '../components/ui/toast';
 import { EditTaskDialog } from '../components/task/EditTaskDialog';
 import type { Task, Project } from '@/shared/types';
+import { formatDateShort } from '../lib/dateFormat';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -42,7 +43,7 @@ function addWeeks(ts: number, n: number): number {
 }
 
 function fmtWeek(ts: number): string {
-  return new Date(ts).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+  return formatDateShort(ts);
 }
 
 function cellColor(count: number): string {

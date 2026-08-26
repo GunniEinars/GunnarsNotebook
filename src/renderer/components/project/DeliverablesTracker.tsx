@@ -20,6 +20,7 @@ import type {
     ProjectDeliverable, DeliverableSummary, ProjectDeliverableCreate, DeliverableStatus, DeliverableType, DeliverablePriority
 } from '@/shared/types';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { formatDate } from '../../lib/dateFormat';
 
 // Status badge variants
 function getStatusBadgeVariant(status: DeliverableStatus): 'default' | 'secondary' | 'destructive' | 'outline' {
@@ -54,11 +55,7 @@ function getTypeColor(type: DeliverableType): string {
     }
 }
 
-function formatDate(date: Date | string | number | null): string {
-    if (!date) return '-';
-    const d = typeof date === 'string' || typeof date === 'number' ? new Date(date) : date;
-    return formatDate(d);
-}
+// Dates come from lib/dateFormat — this file used to carry its own copy.
 
 // Convert timestamp to YYYY-MM-DD for date input (local time)
 function timestampToDateInput(timestamp: number | null | undefined): string {

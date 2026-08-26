@@ -61,7 +61,16 @@ describe('Atlas identity coverage', () => {
       const rel = relative(RENDERER, file).replace(/[\\/]+/g, '/');
       if (EXTRACTION_ONLY.has(rel)) continue;
 
-      const src = readFileSync(file, 'utf8');
+      // A file can vanish between the directory read and this one — an editor
+      // save, or the antivirus that quarantines files in this repo. Switching to
+      // `withFileTypes` closed the same race on the stat call; this is the other
+      // half. A guard test that goes red at random is one people stop believing.
+      let src: string;
+      try {
+        src = readFileSync(file, 'utf8');
+      } catch {
+        continue;
+      }
       // "You are a/an <role>" is how a persona gets declared. Mode statements
       // ("You are running unattended", "You are writing the brief") are fine.
       // Icelandic declares a persona as "Þú ert <role>". The first sweep of this

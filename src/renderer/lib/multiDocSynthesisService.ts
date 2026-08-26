@@ -20,6 +20,7 @@ import { detectLanguage } from './catchup/languageDetector';
 import { MODELS } from './models';
 import { appLog, appWarn, appError } from '../store/useLogStore';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
+import { formatDate } from './dateFormat';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -237,9 +238,7 @@ async function extractScaffoldItems(
   docId: string
 ): Promise<ScaffoldItemExtended[]> {
   const lang = detectLanguage(docContent);
-  const today = new Date().toLocaleDateString('en-GB', {
-    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
-  });
+  const today = formatDate(Date.now());
 
   const systemPrompt = buildHierarchicalScaffoldPrompt('Project', docName, lang, today);
   const userPrompt = `Extract the full hierarchical project structure from this document.\n\n[DOCUMENT: ${docName}]\n${docContent.substring(0, PER_DOC_MAX_CHARS)}\n[END DOCUMENT]`;

@@ -27,6 +27,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../components/ui/dialog';
+import { formatDate } from '../lib/dateFormat';
 
 // Construction phase order — determines group sort order in list view
 const PHASE_ORDER = [
@@ -71,7 +72,7 @@ function groupTasksByPhase(tasks: Task[]): TaskGroup[] {
 // ── Print report ──────────────────────────────────────────────────────────────
 
 function buildTasksHtml(tasks: Task[], groups: TaskGroup[], projectName?: string): string {
-  const now = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const now = formatDate(Date.now());
   const title = projectName ? `Tasks — ${projectName}` : 'Task Register';
   const esc = (s: string) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -97,7 +98,7 @@ function buildTasksHtml(tasks: Task[], groups: TaskGroup[], projectName?: string
 
   const fmtDate = (d: any) => {
     if (!d) return '';
-    try { return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }); } catch { return String(d); }
+    try { return formatDate(d); } catch { return String(d); }
   };
 
   const groupHtml = groups.map(g => {

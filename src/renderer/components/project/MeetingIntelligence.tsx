@@ -512,7 +512,7 @@ Return ONLY valid JSON, no other text.`;
 <div class="meta">
   <strong>Notebook:</strong> ${analysis.notebookName} &nbsp;·&nbsp;
   <strong>Source:</strong> ${analysis.sourceType === 'digest' ? 'Digest/Summary' : 'Documents'} &nbsp;·&nbsp;
-  <strong>Generated:</strong> ${new Date(analysis.lastUpdated).toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' })}
+  <strong>Generated:</strong> ${formatDate(analysis.lastUpdated)}
 </div>
 
 <div class="section">

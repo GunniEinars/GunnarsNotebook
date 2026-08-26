@@ -912,7 +912,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
             toast.error('No photos to report');
             return;
         }
-        const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+        const today = formatDate(Date.now());
         const card = (p: SitePhoto) => {
             const a = p.aiAnalysis;
             const safety = (a?.safetyConcerns || []).filter((c) => ['high', 'critical'].includes(c.severity));
@@ -966,7 +966,7 @@ ${photos.map(card).join('')}
         }
         const groups: Record<string, SitePhoto[]> = {};
         for (const p of sorted) {
-            const key = new Date(p.capturedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+            const key = formatDate(p.capturedAt);
             (groups[key] = groups[key] || []).push(p);
         }
         return (

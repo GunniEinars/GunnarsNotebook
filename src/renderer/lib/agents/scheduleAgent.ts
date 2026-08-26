@@ -322,7 +322,7 @@ export class ScheduleAgent extends BaseAgent {
 
         // Auto-create a risk note when delay risk is high — so it's findable in Notes
         if (analysis.delayRisk === 'high' && data.projectId && project) {
-            const today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+            const today = formatDate(Date.now());
             const riskContent = [
                 `## Schedule Risk — ${project.name}`,
                 '',

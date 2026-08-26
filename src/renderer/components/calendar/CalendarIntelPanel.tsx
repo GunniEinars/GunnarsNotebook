@@ -36,6 +36,7 @@ import { recordToMeeting, type MeetingMinutesData, type MeetingMinutesRecord } f
 import { MeetingMinutesDialog } from '../meetings/MeetingMinutesDialog';
 import { DATA_CHANGED_EVENT, type DataChangedDetail } from '../../lib/toolExecutor';
 import type { CalendarEvent, Project, Task } from '@/shared/types';
+import { formatDateShort } from '../../lib/dateFormat';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -47,7 +48,7 @@ function fmtTime(minutes: number): string {
 
 function fmtDate(d: Date | string | number | null | undefined): string {
   if (!d) return '';
-  try { return new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); }
+  try { return formatDateShort(d); }
   catch { return ''; }
 }
 

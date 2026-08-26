@@ -18,6 +18,7 @@ import { MODELS } from '../models';
 import { ollamaService } from '../ollamaService';
 import { detectLanguage } from './languageDetector';
 import { appLog, appWarn, appError } from '../../store/useLogStore';
+import { formatDate } from '../dateFormat';
 
 // Language instruction placed FIRST — model must not underweight it.
 const LOCAL_SYSTEM_PROMPT = `LANGUAGE RULE (ABSOLUTE PRIORITY):
@@ -71,12 +72,7 @@ export class LocalCatchUpHandler implements ICatchUpHandler {
    * Build a system prompt with today's date and detected language injected.
    */
   private buildSystemPrompt(content: string): string {
-    const today = new Date().toLocaleDateString('en-GB', {
-      weekday: 'long',
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
+    const today = formatDate(Date.now());
     const lang = detectLanguage(content);
     return LOCAL_SYSTEM_PROMPT.replace(/\{\{TODAY\}\}/g, today).replace(/\{\{LANGUAGE\}\}/g, lang);
   }

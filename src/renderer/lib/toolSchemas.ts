@@ -263,6 +263,53 @@ const CHAT_TOOLS: ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'update_tasks',
+      description:
+        'Re-schedule or re-status SEVERAL tasks in one call — the right tool for a re-baseline, a phase shift, or any "move these dates" request. Every row is resolved against one fresh listing and reported individually, so a row that cannot be matched is refused on its own while the rest still apply. Strongly preferred over many update_task calls: it resolves once, cannot half-apply silently, and returns one summary of exactly what changed.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: {
+            type: 'string',
+            description:
+              'Scope every lookup to this project. Give it whenever the request names one — two projects often hold tasks with the same title.',
+          },
+          _projectName: {
+            type: 'string',
+            description: 'Project name for fuzzy lookup — narrows the same way as projectId.',
+          },
+          updates: {
+            type: 'array',
+            description:
+              'One entry per task. Identify each by `id` (from list_tasks — always preferred) or by `targetName`, its exact current title. Never invent an id.',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', description: 'Task id from list_tasks.' },
+                targetName: {
+                  type: 'string',
+                  description: 'Exact current title, when you have no id. Does NOT rename.',
+                },
+                title: { type: 'string', description: 'NEW title — this RENAMES the task.' },
+                status: {
+                  type: 'string',
+                  enum: ['todo', 'in-progress', 'review', 'blocked', 'done'],
+                },
+                priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
+                dueDate: { type: 'string', description: 'New due date, YYYY-MM-DD' },
+                startDate: { type: 'string', description: 'New start date, YYYY-MM-DD' },
+                assignee: { type: 'string' },
+              },
+            },
+          },
+        },
+        required: ['updates'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'list_tasks',
       description: 'List tasks, optionally filtered by project, status, or priority',
       parameters: {
@@ -1340,6 +1387,7 @@ const LOCAL_TOOL_NAMES = new Set([
   // Tasks
   'create_task',
   'update_task',
+  'update_tasks',
   'delete_task',
   'list_tasks',
   // Events

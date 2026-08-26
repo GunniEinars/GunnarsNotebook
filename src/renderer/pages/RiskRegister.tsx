@@ -163,7 +163,7 @@ function exportRisksToCSV(risks: Risk[], projectName = 'Project'): boolean {
 }
 
 function printRiskRegister(risks: Risk[], projectName = 'Project'): boolean {
-  const fmtDate = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const fmtDate = (ms: number) => formatDate(ms);
   const levelColor: Record<string, string> = {
     Critical: '#dc2626', High: '#ea580c', Medium: '#ca8a04', Low: '#16a34a',
   };
@@ -211,7 +211,7 @@ function printRiskRegister(risks: Risk[], projectName = 'Project'): boolean {
 </style>
 </head><body>
 <h1>Risk Register</h1>
-<div class="meta">${projectName} &nbsp;·&nbsp; Generated ${new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' })}</div>
+<div class="meta">${projectName} &nbsp;·&nbsp; Generated ${formatDate(Date.now())}</div>
 <div class="stats">
   <div class="stat"><div class="stat-val" style="color:#475569">${summary.total}</div><div class="stat-lbl">Total Risks</div></div>
   <div class="stat"><div class="stat-val" style="color:#d97706">${summary.open}</div><div class="stat-lbl">Open</div></div>

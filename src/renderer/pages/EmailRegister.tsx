@@ -34,7 +34,7 @@ interface EmailRegisterProps {
 // ── Print report ──────────────────────────────────────────────────────────────
 
 function buildEmailRegisterHtml(emails: EmailIntel[], projectName?: string): string {
-  const now = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const now = formatDate(Date.now());
   const title = projectName ? `Email Intelligence — ${projectName}` : 'Email Intelligence Register';
 
   const urgencyColor: Record<string, string> = {
@@ -54,7 +54,7 @@ function buildEmailRegisterHtml(emails: EmailIntel[], projectName?: string): str
     const sts = e.status || 'new';
     const actions = (e.suggestedActions || []).filter(a => a.reason);
     const linked = (e.linkedItems || []);
-    const fmtDate = (ts: number | null) => ts ? new Date(ts).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+    const fmtDate = (ts: number | null) => ts ? formatDate(ts) : '—';
     return `
     <div style="margin-bottom:14px;border:1px solid #e2e8f0;border-radius:6px;overflow:hidden;break-inside:avoid;page-break-inside:avoid">
       <div style="display:flex;align-items:baseline;gap:10px;padding:7px 12px;background:#0f172a;color:#fff">

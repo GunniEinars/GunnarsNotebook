@@ -35,6 +35,7 @@ import { printHtmlReport, downloadCSV } from '../../lib/exportUtils';
 import { getCloudService } from '../../lib/cloudProviderFactory';
 import { MODELS } from '../../lib/models';
 import { cloudEnabled } from '../../lib/aiRouting';
+import { formatDate } from '../../lib/dateFormat';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -190,7 +191,7 @@ function buildPrintHtml(
   monthlyActuals: MonthlyActual[],
   projectName: string,
 ): string {
-  const now = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+  const now = formatDate(Date.now());
   const totalBAC = rows.reduce((s, r) => s + r.plannedHours, 0);
   const totalAC  = rows.reduce((s, r) => s + r.actualHours, 0);
   const totalEV  = rows.reduce((s, r) => s + r.ev, 0);

@@ -135,8 +135,8 @@ function exportRfisToCSV(rfis: Rfi[]): boolean {
 }
 
 function printRfiRegister(rfis: Rfi[], projectName = 'All Projects'): boolean {
-  const fmtDate = (ms: number | null) => ms ? new Date(ms).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
-  const now = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+  const fmtDate = (ms: number | null) => ms ? formatDate(ms) : '—';
+  const now = formatDate(Date.now());
   const today = Date.now();
 
   const priorityColor: Record<RfiPriority, string> = {

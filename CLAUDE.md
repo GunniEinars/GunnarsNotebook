@@ -229,7 +229,9 @@ on this en-US Windows install a task due 15 February rendered `2/15/2026`. Plus 
 `en-US` and 3 `is-IS`. Dates here are contractual — IST 35 deadlines, RFI response dates, bid
 validity — so an ambiguous one is a hazard, and `3/4/2026` is simply unreadable. Use `toIsoDate()`
 (**never** a display format) for `<input type="date">`, filenames and sort keys. Guard:
-`dateFormat.test.ts`.
+`dateFormat.test.ts`. The sweep also removed the last per-file copies — a local `formatDate`
+that wrapped `toLocaleDateString` became self-recursive when the body was rewritten, so
+`DeliverablesTracker` recursed until the stack blew. If a file needs a date, import it.
 
 ### Export / print
 
@@ -334,6 +336,19 @@ untouched, and the log showed the same id on all sixteen lines.
 - **A truncated candidate list invites a fabricated id.** `MAX_LISTED` is 25, not 8: at 8 a
   thirteen-task project showed eight ids and the model invented UUIDs for the rest. When the list
   *is* truncated the message says how to get the remainder and "Do NOT guess an id".
+- **The workspace snapshot must carry task ids, not just titles.** `getContextSnapshot()` /
+  `_getMinimalContext()` inject every open task title, status, priority and due date into live
+  context. That is enough for Atlas to ANSWER "why are these dates outdated" without calling
+  `list_tasks` — and then it has no id to act with. Asked to re-baseline, it derived one from the
+  only id in sight, the project's: `64517cf7-…-1`, `-2`, `-3`. Every write refused. **Data that
+  supports reasoning but not action is a trap** — if a snapshot names a row Atlas can change, it
+  carries the row's id. Cloud lists ids for all projects; local only for the project in focus,
+  because 36 chars × every task does not fit the budget.
+- **A batch intent gets a batch tool — `update_tasks`.** A re-baseline is ONE intent; issuing it as
+  twelve `update_task` calls gave the model twelve independent chances to guess an id with no
+  shared listing between them. `update_tasks` resolves every row against one snapshot, writes what
+  matched, refuses the rest **by name**, and reports the split honestly (a batch where nothing
+  matched returns `notApplied`). Guard: `batchTaskUpdate.test.ts`.
 - **Ids must survive to the next turn — [`workingSet.ts`](src/renderer/lib/workingSet.ts).**
   Conversation history stores only `user` and `assistant` *prose*; tool results are never kept as
   messages. So turn 1 "analyse the Ölgerðin tasks" runs `list_tasks` and gets 65 rows with ids, and

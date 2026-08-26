@@ -22,6 +22,7 @@ import {
 import { Button } from '../ui/button';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import type { Task, Project } from '@/shared/types';
+import { formatDateShort } from '../../lib/dateFormat';
 
 // ── Urgency scoring ───────────────────────────────────────────────────────────
 
@@ -45,7 +46,7 @@ function urgencyScore(task: Task): number {
 function fmtDate(d: Date | string | number | null | undefined): string {
   if (!d) return '';
   try {
-    return new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    return formatDateShort(d);
   } catch { return ''; }
 }
 

@@ -51,7 +51,7 @@ const CATEGORY_META: Record<MemoryCategory, { label: string; color: string; bg: 
 };
 
 function formatDate(ms: number): string {
-  return new Date(ms).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
+  return formatDate(ms);
 }
 
 function ConfidenceBar({ value }: { value: number }) {

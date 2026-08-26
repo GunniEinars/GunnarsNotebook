@@ -43,7 +43,7 @@ interface HandoverViewProps {
 
 const fmtDate = (v: string | number | undefined) => {
   if (!v) return null;
-  try { return new Date(v).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }); }
+  try { return formatDate(v); }
   catch { return null; }
 };
 

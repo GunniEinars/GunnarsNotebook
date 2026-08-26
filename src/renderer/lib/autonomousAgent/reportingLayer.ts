@@ -15,6 +15,7 @@ import { tauriAdapter } from '../tauriAdapter';
 import type { AgentPlan, AgentActionLogEntry, StepResultData } from './types';
 import { STORAGE_KEYS } from './types';
 import { appLog } from '../../store/useLogStore';
+import { formatDateShort } from '../dateFormat';
 
 const MAX_CACHE_ENTRIES = 200;
 
@@ -302,7 +303,7 @@ export async function generateAgentDailyDigest(
   const today = new Date();
   const dayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
   const dayEnd   = dayStart + 86_400_000;
-  const dateStr  = today.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  const dateStr  = formatDateShort(today);
 
   const sections: string[] = [];
   sections.push(`🌅 *Atlas Morning Brief — ${dateStr}*`);

@@ -1192,6 +1192,7 @@ export class ToolExecutor {
         case 'update_task': {
           // eslint-disable-next-line prefer-const
           let { id: taskId, targetName, _needsTaskLookup, ...taskData } = toolCall.args;
+          let titleBeforeWrite: string | undefined;
 
           // Resolve which row this writes to. Previously, an unresolvable
           // reference fell back to "the most recently updated task" — so a batch
@@ -1243,6 +1244,7 @@ export class ToolExecutor {
               return { content: target.message, metadata: { notApplied: true } };
             }
             taskId = target.entity.id;
+            titleBeforeWrite = (target.entity as any).title;
             console.log(
               `[ToolExecutor] update_task → "${(target.entity as any).title}" (${taskId}) via ${target.matchedOn}`
             );
@@ -1275,7 +1277,11 @@ export class ToolExecutor {
           const taskUpdates: string[] = [];
           if (taskData.status) taskUpdates.push(`status ${result.status}`);
           if (taskData.priority) taskUpdates.push(`priority ${result.priority}`);
-          if (taskData.title) taskUpdates.push(`renamed to "${result.title}"`);
+          // Only a real rename. The model routinely passes the row's own title
+          // alongside an id, which made every update report `renamed to "X"` for
+          // a title that never changed — noise that reads like a second edit.
+          if (taskData.title && result.title !== titleBeforeWrite)
+            taskUpdates.push(`renamed to "${result.title}"`);
           if (taskData.description) taskUpdates.push('description updated');
           if (taskData.dueDate) taskUpdates.push(`due ${formatTimestampAsDate(result.dueDate)}`);
           if (taskData.startDate) taskUpdates.push(`starts ${formatTimestampAsDate(result.startDate)}`);
@@ -1384,6 +1390,146 @@ export class ToolExecutor {
             content: `Successfully deleted project: ${projName || projId}`,
             previousState: prevProjState,
           };
+        }
+
+        /**
+         * Batch re-schedule. A re-baseline is one intent — "move these twelve
+         * tasks" — and issuing it as twelve independent update_task calls gave
+         * the model twelve independent chances to guess an id, with no shared
+         * listing between them. This resolves every row against ONE snapshot and
+         * reports each outcome separately: matched rows are written, unmatched
+         * rows are refused by name, and the summary says which is which.
+         */
+        case 'update_tasks': {
+          const batchArgs = toolCall.args as Record<string, any>;
+          const rawUpdates: any[] = Array.isArray(batchArgs.updates) ? batchArgs.updates : [];
+          if (rawUpdates.length === 0) {
+            return {
+              content: 'Error: `updates` must list at least one task to change.',
+              metadata: { notApplied: true },
+            };
+          }
+
+          // One listing for the whole batch, scoped to the project when named.
+          const allBatchTasks = (await tauriAdapter.invoke<Task[]>('task:list', {})) || [];
+          let scoped = allBatchTasks;
+          const batchProjectRef = batchArgs.projectId || batchArgs._projectName;
+          if (batchProjectRef) {
+            const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+            const needle = String(batchProjectRef).toLowerCase();
+            const proj = looksLikeUuid(batchProjectRef)
+              ? projects.find((p: any) => p.id === batchProjectRef)
+              : projects.find((p: any) => {
+                  const n = p.name.toLowerCase();
+                  return n.includes(needle) || needle.includes(n);
+                });
+            if (proj) {
+              const inProject = allBatchTasks.filter((t: any) => t.projectId === proj.id);
+              if (inProject.length > 0) scoped = inProject;
+            }
+          }
+
+          const applied: string[] = [];
+          const refused: string[] = [];
+
+          for (const row of rawUpdates) {
+            const { id: rowId, targetName: rowTarget, ...rowData } = row ?? {};
+            const { reference, usedTitleAsLookup } = pickUpdateReference({
+              id: rowId,
+              targetName: rowTarget,
+              title: rowData.title,
+            });
+            if (usedTitleAsLookup) delete rowData.title;
+
+            const target = resolveWriteTarget(scoped, reference, (t: any) => t.title, 'task');
+            if (target.kind !== 'resolved') {
+              refused.push(`  ✗ ${reference ?? '(no reference given)'} — ${target.kind === 'ambiguous' ? 'ambiguous' : 'no match'}`);
+              continue;
+            }
+
+            const payload: Record<string, any> = {};
+            if (rowData.title) payload.title = rowData.title;
+            if (rowData.status) {
+              payload.status = normalizeTaskStatus(rowData.status);
+              payload.kanbanColumn = payload.status;
+            }
+            if (rowData.priority) payload.priority = rowData.priority;
+            if (rowData.assignee !== undefined) payload.assignee = rowData.assignee;
+            if (rowData.dueDate) payload.dueDate = await parseNaturalLanguageDate(rowData.dueDate);
+            if (rowData.startDate) payload.startDate = await parseNaturalLanguageDate(rowData.startDate);
+
+            if (Object.keys(payload).length === 0) {
+              refused.push(`  ✗ "${(target.entity as any).title}" — nothing to change`);
+              continue;
+            }
+
+            try {
+              const written = await tauriAdapter.invoke<any>('task:update', {
+                id: target.entity.id,
+                data: payload,
+              });
+              if (!written) {
+                refused.push(`  ✗ "${(target.entity as any).title}" — write returned nothing`);
+                continue;
+              }
+              emitDataChanged({ type: 'task', action: 'update', id: target.entity.id });
+              // Read the written row back, never the request.
+              const bits: string[] = [];
+              if (payload.status) bits.push(`status ${written.status}`);
+              if (payload.priority) bits.push(`priority ${written.priority}`);
+              if (payload.dueDate) bits.push(`due ${formatTimestampAsDate(written.dueDate)}`);
+              if (payload.startDate) bits.push(`starts ${formatTimestampAsDate(written.startDate)}`);
+              if (payload.title && written.title !== (target.entity as any).title)
+                bits.push(`renamed to "${written.title}"`);
+              if (payload.assignee !== undefined) bits.push(`owner ${written.assignee}`);
+              applied.push(`  ✓ "${written.title}" — ${bits.join(', ')}`);
+            } catch (e) {
+              refused.push(
+                `  ✗ "${(target.entity as any).title}" — ${e instanceof Error ? e.message : String(e)}`
+              );
+            }
+          }
+
+          // Check the work. The user should not be the one who notices that four
+          // tasks are still in the past — re-read the scope and say what is left,
+          // so an incomplete re-baseline is visible in the same breath as the
+          // change that was made.
+          let leftover = '';
+          if (applied.length > 0) {
+            const after = (await tauriAdapter.invoke<Task[]>('task:list', {})) || [];
+            const scopeIds = new Set(scoped.map((t: any) => t.id));
+            const nowMs = Date.now();
+            const stillPast = after.filter(
+              (t: any) =>
+                scopeIds.has(t.id) &&
+                t.status !== 'done' &&
+                typeof t.dueDate === 'number' &&
+                t.dueDate < nowMs
+            );
+            if (stillPast.length > 0) {
+              leftover =
+                `\n\nStill dated in the past (${stillPast.length}) — not covered by this change:\n` +
+                stillPast
+                  .slice(0, 15)
+                  .map((t: any) => `  • "${t.title}" — due ${formatTimestampAsDate(t.dueDate)} (id: ${t.id})`)
+                  .join('\n') +
+                (stillPast.length > 15 ? `\n  …and ${stillPast.length - 15} more` : '');
+            }
+          }
+
+          const summary =
+            `Re-scheduled ${applied.length} of ${rawUpdates.length} task(s).` +
+            (applied.length ? `\n${applied.join('\n')}` : '') +
+            (refused.length
+              ? `\n${refused.length} not changed:\n${refused.join('\n')}\n` +
+                `Call list_tasks and retry those with the exact ids — do NOT guess an id.`
+              : '') +
+            leftover;
+
+          // Nothing landed → this is a refusal, not a partial success.
+          return applied.length === 0
+            ? { content: `${summary}\nNothing was changed.`, metadata: { notApplied: true } }
+            : { content: summary };
         }
 
         case 'delete_task': {
@@ -3319,9 +3465,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         // ── WHATS NEXT / DAILY PLAN ─────────────────────────────────────────────
         case 'whats_next': {
           const today = new Date();
-          const todayStr = today.toLocaleDateString('en-GB', {
-            weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
-          });
+          const todayStr = formatDate(today);
           const todayISO = today.toISOString().split('T')[0];
           const weekEnd = new Date(today);
           weekEnd.setDate(weekEnd.getDate() + 7);

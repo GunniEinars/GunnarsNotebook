@@ -16,7 +16,7 @@ import { generateProjectRiskSummary, getRiskLevelColor, getRiskLevelText } from 
 import { getTimeSummary } from '../../lib/timeTrackingService';
 import { getPhotoSummary } from '../../lib/photoDocumentationService';
 import { tauriAdapter } from '../../lib/tauriAdapter';
-import { formatDate } from '../../lib/dateFormat';
+import { formatDate, formatDateShort } from '../../lib/dateFormat';
 
 interface ProjectAnalyticsWidgetProps {
     project: Project;
@@ -130,7 +130,7 @@ export function ProjectAnalyticsWidget({
             for (let i = 6; i >= 0; i--) {
                 const date = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
                 trendData.push({
-                    date: date.toLocaleDateString('en-US', { weekday: 'short' }),
+                    date: formatDateShort(date),
                     progress: Math.max(0, progress - (i * 2) + Math.random() * 5),
                     cost: costSummary.totalActual * (1 - i * 0.05),
                 });

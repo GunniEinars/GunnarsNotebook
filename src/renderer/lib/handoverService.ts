@@ -7,6 +7,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
+import { formatDate } from './dateFormat';
 const invoke = (cmd: string, args?: any) => tauriAdapter.invoke(cmd, args);
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -105,7 +106,7 @@ const fmt = (n: number) =>
 
 const fmtDate = (v: string | number | undefined) => {
   if (!v) return '—';
-  try { return new Date(v).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }); }
+  try { return formatDate(v); }
   catch { return '—'; }
 };
 
@@ -326,7 +327,7 @@ export async function exportHandoverAsPDF(
         <tr><td>Budget</td><td>${project.budget ? fmt(project.budget) : '—'}</td></tr>
         <tr><td>Start Date</td><td>${fmtDate(project.startDate)}</td></tr>
         <tr><td>End Date</td><td>${fmtDate(project.endDate)}</td></tr>
-        <tr><td>Generated</td><td>${new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' })}</td></tr>
+        <tr><td>Generated</td><td>${formatDate(Date.now())}</td></tr>
       </table>
       <div class="cover-completion">
         <div style="font-size:9pt;font-weight:700;color:#64748b">OVERALL COMPLETION</div>
@@ -694,7 +695,7 @@ export async function exportHandoverAsPDF(
   const footerHtml = `
     <div class="footer">
       <span>${project.name} — Project Hand-Over Document</span>
-      <span>Generated ${new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' })} · GunnarsNotebook</span>
+      <span>Generated ${formatDate(Date.now())} · GunnarsNotebook</span>
     </div>
   `;
 

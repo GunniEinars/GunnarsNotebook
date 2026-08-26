@@ -18,6 +18,7 @@ import { getCloudService } from './cloudProviderFactory';
 import type { KnowledgeBaseDocument } from '@/shared/types';
 import { tauriAdapter } from './tauriAdapter';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
+import { formatDate } from './dateFormat';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -136,7 +137,7 @@ function buildProjectStateContent(kbName: string, digestContent: string, sourceC
   const overview = extractSection(digestContent, 'Overview', 250);
   const actions  = extractSection(digestContent, 'Action Items', 350);
   const risks    = extractSection(digestContent, 'Risks & Issues', 150);
-  const date     = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+  const date     = formatDate(Date.now());
 
   // Build rolling phase history — carry forward up to 3 one-line phase summaries
   let phaseHistoryBlock = '';
@@ -314,7 +315,7 @@ class DigestService {
 
     // Step 4 — Save digest document
     onProgress?.('Saving digest...', 85);
-    const dateStr = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+    const dateStr = formatDate(Date.now());
     const titleStr = options.title || `${kbName} Digest — ${dateStr}`;
 
     const savedDoc = await tauriAdapter.invoke('knowledgebase:addDocument', {

@@ -18,6 +18,7 @@ import { MODELS } from './models';
 import { detectLanguage } from './catchup/languageDetector';
 import { appLog, appWarn, appError } from '../store/useLogStore';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
+import { formatDate } from './dateFormat';
 
 // ── Confidence threshold (shared with CatchUp) ──────────────────────────────
 const CONFIDENCE_THRESHOLD = 0.7;
@@ -220,9 +221,7 @@ export async function scaffoldProjectFromDocument(
   onProgress?: (message: string) => void
 ): Promise<ScaffoldResult> {
   const startTime = Date.now();
-  const today = new Date().toLocaleDateString('en-GB', {
-    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
-  });
+  const today = formatDate(Date.now());
   const lang = detectLanguage(docContent);
 
   appLog('[ScaffoldService]', `Scaffolding "${projectName}" from "${docName}" (${docContent.length} chars)`);

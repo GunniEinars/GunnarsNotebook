@@ -23,6 +23,7 @@ import { eventBus } from '../../lib/eventBus';
 import { getActionLog } from '../../lib/autonomousAgent/reportingLayer';
 import { snoozeTask, isTaskSnoozed } from '../../lib/autonomousAgent/snoozeService';
 import type { AgentActionLogEntry } from '../../lib/autonomousAgent/types';
+import { formatDateShort } from '../../lib/dateFormat';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -50,7 +51,7 @@ function formatTime(ts: number): string {
 }
 
 function formatDate(ts: number): string {
-  return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return formatDateShort(ts);
 }
 
 // ── Single activity entry ─────────────────────────────────────────────────────

@@ -11,7 +11,7 @@ import type { Task } from '../../../shared/types';
 import { calculateCriticalPath } from '../../lib/taskDependencyService';
 import { addTaskDependency } from '../../lib/taskDependencyService';
 import { analyzeTaskSchedule, type ProposedDependency } from '../../lib/atlasGanttService';
-import { formatDate } from '../../lib/dateFormat';
+import { formatDate, formatDateShort } from '../../lib/dateFormat';
 
 interface GanttChartProps {
   tasks: Task[];
@@ -110,8 +110,8 @@ function exportGanttToCSV(tasks: Task[], pName = 'Project'): boolean {
 
 function printGanttReport(tasksWithDeps: (Task & { isCritical?: boolean })[], pName = 'Project'): boolean {
   const fmtDate = (d?: string | number | Date | null) =>
-    d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
-  const now = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+    d ? formatDate(d) : '—';
+  const now = formatDate(Date.now());
   const total      = tasksWithDeps.length;
   const critical   = tasksWithDeps.filter((t) => (t as any).isCritical).length;
   const done       = tasksWithDeps.filter((t) => t.status === 'done').length;
@@ -233,11 +233,7 @@ export function GanttChart({
     while (current <= dateRange.end) {
       headers.push({
         date: new Date(current),
-        label: current.toLocaleDateString('en-US', {
-          month: 'short',
-          day:   zoom !== 'month' ? 'numeric' : undefined,
-          year:  zoom === 'month' ? 'numeric' : undefined,
-        }),
+        label: formatDateShort(current),
         // Weekend shading is per-day; in month mode every column is a full week, so skip it.
         isWeekend: zoom !== 'month' && (current.getDay() === 0 || current.getDay() === 6),
       });

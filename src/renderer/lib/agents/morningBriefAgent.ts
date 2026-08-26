@@ -150,9 +150,7 @@ export class MorningBriefAgent extends BaseAgent {
       // searchable and visible in Notes, not just a transient notification.
       const firstProject = activeProjects[0];
       if (firstProject) {
-        const today = new Date().toLocaleDateString('en-GB', {
-          weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
-        });
+        const today = formatDate(Date.now());
         const briefContent = [
           `# ${analysis.title}`,
           '',
