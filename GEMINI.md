@@ -35,13 +35,12 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
 - **Use the Grep/Glob tools** — they respect `.gitignore`. Bash `grep -r` / `find` / `du` do **not**.
 - If you must use Bash, **scope the path** (`grep -rn x src/renderer/lib`), never the repo root.
 - **Files over 1,500 lines: never read whole.** Grep for the symbol, then read that range.
-  The 17 offenders — regenerate this list with
+  The 16 offenders — regenerate this list with
   `find src src-tauri/src -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.rs' \) | xargs wc -l | awk '$1>1500'`:
-  `agentController.ts` (4326), `toolExecutor.ts` (3955), `knowledge.rs` (3379), `telegram_bot.rs` (2420),
+  `agentController.ts` (4327), `toolExecutor.ts` (4209), `knowledge.rs` (3507), `telegram_bot.rs` (2420),
   `registers.rs` (2369), `Settings.tsx` (2367), `database.rs` (2297), `finance.rs` (2184),
-  `api_server.rs` (2100), `CatchUp.tsx` (2035), `entities.rs` (1958), `EnhancedChatPanel.tsx` (1948),
-  `settings.rs` (1843), `ollamaService.ts` (1769), `ai.rs` (1647), `ingest_worker.rs` (1639),
-  `Notebook.tsx` (1533).
+  `api_server.rs` (2110), `CatchUp.tsx` (2035), `entities.rs` (1958), `EnhancedChatPanel.tsx` (1929),
+  `ingest_worker.rs` (1904), `settings.rs` (1843), `ai.rs` (1691), `Notebook.tsx` (1669).
 - `docs/BUILD_STATUS.md` is **134 KB** and `docs/APP_STATUS.md` is **41 KB** — grep them, never `cat`.
   Both lag the code; trust the source and this file over them.
 - Start narrow, widen only if needed. But when correctness requires the whole file, read the whole
@@ -305,8 +304,20 @@ untouched, and the log showed the same id on all sixteen lines.
   the request. Dates render as dates; `formatTimestampAsDate()` exists because confirmations used
   to echo raw epoch ms.
 - A non-UUID in an `id` field is deliberately treated as a name — models put titles there.
-- Guards: `targetResolution.test.ts` (rules) and `updateTaskTargeting.test.ts` (the incident,
-  replayed through the real executor with a mocked adapter).
+- **This applies to the registers too, via `resolveRegisterTarget()` in `toolExecutor.ts`.**
+  All seven register updates (`update_rfi`, `update_change_order`, `update_risk`,
+  `update_submittal`, `update_transmittal`, `update_bidder`, `update_interface`) once demanded a
+  literal UUID. Nothing was corrupted — every Rust update guards existence and returns `Err`, and
+  `tauriInvoke` re-throws — but a PM says "RFI-004", never a UUID, and on a 4B CPU model a failed
+  tool call costs a whole re-plan cycle; in the autonomous loop the work then simply does not
+  happen. Registers carry **two** identifying strings (a reference number *and* a subject/title),
+  so `registerLabel()` builds a composite `"REF — Title"` label and `resolveWriteTarget`'s
+  substring tier matches either half. Resolution stays strict: exactly one row, or refuse with the
+  candidate list. An exact match deliberately beats a superset.
+- Guards: `targetResolution.test.ts` (rules), `updateTaskTargeting.test.ts` (the incident,
+  replayed through the real executor with a mocked adapter) and `registerTargeting.test.ts`
+  (the same wiring across the registers, both halves: resolves by reference, refuses when
+  ambiguous/unknown).
 
 ### Starting a project from documents
 
@@ -396,9 +407,30 @@ endpoint in Rust — composes from the same layered directives in `src/renderer/
 
 - **Loop:** observe → plan → execute, dynamic interval 3h–35min by urgency. Zero-urgency skip,
   14-day dedup, note-spam guard.
+- **Every actionable row in the planning prompt MUST carry `[id:…]`.** The loop observes nine
+  registers and `urgencyScore` spans all of them, but for a long time only tasks, RFIs and
+  transmittals rendered ids. Risks and submittals were reduced to counts; change orders and
+  procurement signals carried ids in the observation and **dropped them at the prompt boundary**;
+  coordination signals were plain strings. Atlas therefore detected the problem, escalated urgency
+  correctly, and had nothing to call `update_risk` / `update_submittal` / `update_change_order` /
+  `update_interface` / `update_bidder` with — the only reachable actions were a duplicate row or a
+  Telegram message. Worse, the risk section literally said *"consider create_risk to log
+  mitigations"* for risks already open. If you add a register to the observation, render its ids.
+  Guard: `planningPromptIds.test.ts` (and it asserts no section carries an affirmative
+  `create_*` instruction for rows that already exist).
 - **Approval gate:** all `create_*` register tools require approval; alerts go to Telegram with ✅/❌
   inline keyboard. Outbound alerts pass `alertQuality.ts` (rejects truncated/short/garbled/repetitive
   text, 6h dedup, `⚠️ Atlas alert — <project>` header) — never a raw model fragment.
+- **The alert repetition gate must not eat enumerations.** `hasExcessiveRepetition` rejected any
+  repeated 3-word sequence, but *any* alert listing two items in parallel repeats the stock phrase —
+  and Icelandic repeats more of it than English because the qualifier trails the noun. Three of six
+  realistic Icelandic alerts were silently dropped as "word-salad" while the English equivalents
+  passed. N-grams alone cannot separate the two: a legitimate 3-item Icelandic alert measures *more*
+  repetitive (3 repeated trigrams / 0.30) than the real junk (2 / 0.29). The discriminator is
+  semantic — **enumeration re-states a phrase around different concrete values, looping repeats them
+  unchanged** — so the gate needs 2+ repeated trigrams and exempts text carrying distinct
+  digit-bearing anchors, with a diversity floor so junk looping the *same* values stays rejected.
+  Re-measure before touching these thresholds; do not reason about them from intuition.
 - **Memory:** decisions extracted to `atlas_memory` (v20), top-5 injected into the planning prompt.
   UI at `/memory`. `atlasMemory.ts` has 4 spam guards (tool gate, keyword gate, dedup, 5/day cap).
 - **Self-trigger suppression:** 90s cooldown after each action so Atlas doesn't re-observe its own writes.
@@ -434,8 +466,8 @@ endpoint in Rust — composes from the same layered directives in `src/renderer/
 | `src/renderer/lib/bindings/` | ts-rs-generated types from Rust (source of truth). `npm run gen:bindings`. Never hand-edit |
 | `src/renderer/lib/tauriAdapter.ts` | Low-level IPC transport + channel map |
 | `src/renderer/lib/exportUtils.ts` | `printHtmlReport()`, `downloadCSV()` |
-| `src/renderer/lib/agentController.ts` | Atlas chat routing, tool parsing, ROUTE_REGISTRY (4326 lines) |
-| `src/renderer/lib/toolExecutor.ts` | All tool handlers (3943 lines) |
+| `src/renderer/lib/agentController.ts` | Atlas chat routing, tool parsing, ROUTE_REGISTRY (4327 lines) |
+| `src/renderer/lib/toolExecutor.ts` | All tool handlers + `resolveRegisterTarget()` for register write resolution (4209 lines) |
 | `src/renderer/lib/toolSchemas.ts` | Live tool catalog. Invariant: advertised ⊆ `isValidToolName` gate ⊆ implemented — **all three links enforced by `toolInvariant.test.ts`**. A tool missing from the gate is silently dropped at dispatch |
 | `src/renderer/directives/` | Atlas's layered directive files — the only place identity is written |
 | `src/renderer/lib/atlasPrompt.ts` | **Prompt assembly. Every system prompt comes from here** |
@@ -454,7 +486,8 @@ endpoint in Rust — composes from the same layered directives in `src/renderer/
 | `src/renderer/lib/coordination/` | RAG (`trafficLight.ts`), `heatmap.ts`, `interfaceTemplates.ts`, `meetingSync.ts` |
 | `src/renderer/lib/procurement/trafficLight.ts` | Bid-validity traffic light |
 | `src/renderer/store/useAiSettingsStore.ts` | Zustand — AI provider, models, keys, migrations |
-| `src/renderer/components/layout/navItems.ts` | **Single source of truth for nav** (`NAV_ITEMS`) — imported by BOTH `Header.tsx` and `Layout.tsx`. Add nav items HERE only; every href needs an App.tsx route |
+| `src/renderer/components/layout/navItems.ts` | **Single source of truth for nav** (`NAV_ITEMS`) — imported by `Header.tsx`, `Layout.tsx` **and `smartRouter.checkNavigationIntent`**. Add nav items HERE only; every href needs an App.tsx route |
+| `src/renderer/lib/smartRouter.ts` | Fast-path/CRUD routing. `checkNavigationIntent` derives its patterns from `NAV_ITEMS` + `NAV_ALIASES` (Icelandic included) — never hand-list routes here again |
 | `src/renderer/pages/ProjectDetail.tsx` | 19 project tabs, all register embeds |
 | `src/renderer/components/dashboard/AutonomousAgentPanel.tsx` | Approval panel, edit-before-approve, Telegram polling |
 | `src/renderer/components/changeorder/ChangeNotificationDocx.ts` | Tilkynning → editable .docx (hours col must be a plain number) |

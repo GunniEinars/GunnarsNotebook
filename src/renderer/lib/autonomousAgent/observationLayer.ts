@@ -87,8 +87,8 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
     transmittalSummary: { pendingCount: 0, topPending: [] },
     urgencyScore:   0,
     healthScore:    100,
-    riskSummary:    { openCount: 0, criticalCount: 0, highCount: 0 },
-    submittalSummary: { pendingReviewCount: 0, overdueCount: 0 },
+    riskSummary:    { openCount: 0, criticalCount: 0, highCount: 0, topRisks: [] },
+    submittalSummary: { pendingReviewCount: 0, overdueCount: 0, topOverdue: [] },
     changeOrderSummary: { pendingCount: 0, stalePendingCount: 0, pendingCostImpact: 0, topPending: [] },
     procurementSummary: { packageCount: 0, packagesAtRisk: 0, bidsExpiringSoon: 0, bidsExpired: 0, overdueQueries: 0, topSignals: [] },
     coordinationSummary: { interfaceCount: 0, blockedCount: 0, overdueCount: 0, dueSoonCount: 0, gateAtRiskCount: 0, nextGate: null, topSignals: [] },
@@ -314,10 +314,16 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
   try {
     const risks: any[] = await tauriAdapter.invoke<any[]>('risk:list', { projectId }).catch(() => []) || [];
     const openRisks = risks.filter((r) => r.status === 'open');
+    const riskScore = (r: any): number => r.riskScore ?? r.risk_score ?? 0;
     observation.riskSummary = {
       openCount: openRisks.length,
-      criticalCount: openRisks.filter((r) => (r.riskScore ?? r.risk_score ?? 0) >= 15).length,
-      highCount: openRisks.filter((r) => { const s = r.riskScore ?? r.risk_score ?? 0; return s >= 9 && s < 15; }).length,
+      criticalCount: openRisks.filter((r) => riskScore(r) >= 15).length,
+      highCount: openRisks.filter((r) => { const s = riskScore(r); return s >= 9 && s < 15; }).length,
+      topRisks: openRisks
+        .filter((r) => riskScore(r) >= 9)
+        .sort((a, b) => riskScore(b) - riskScore(a))
+        .slice(0, 5)
+        .map((r) => ({ id: r.id, title: r.title || '(untitled)', score: riskScore(r) })),
     };
   } catch {
     // Risk table may not exist yet — not an error
@@ -336,6 +342,14 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
     observation.submittalSummary = {
       pendingReviewCount: pendingReview.length,
       overdueCount: overdueSubmittals.length,
+      topOverdue: overdueSubmittals
+        .map((s) => ({
+          id: s.id,
+          title: s.title || s.submittalNumber || '(untitled)',
+          daysOverdue: Math.ceil((now - s.dueDate) / DAY_MS),
+        }))
+        .sort((a, b) => b.daysOverdue - a.daysOverdue)
+        .slice(0, 5),
     };
   } catch {
     // Submittal table may not exist yet — not an error
@@ -393,7 +407,8 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
         bidsExpiringSoon: kpis.bidsExpiringIn14Days,
         bidsExpired: kpis.bidsExpired,
         overdueQueries: kpis.overdueQueries,
-        topSignals: signals.slice(0, 5).map((s) => s.message),
+        // Keep the bidder id — update_bidder is the suggested follow-up and needs it.
+        topSignals: signals.slice(0, 5).map((s) => `[bidder id:${s.bidderId}] ${s.message}`),
       };
     }
   } catch {
@@ -417,8 +432,10 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
       const signals: string[] = [];
       for (const i of ifaces) {
         const rag = calculateInterfaceTrafficLight(i, i.milestoneId ? gateById.get(i.milestoneId) : null);
-        if (i.status === 'blocked') { blocked++; signals.push(`STOPP: ${i.providerLabel}→${i.consumerLabel} "${i.title}"`); }
-        else if (rag.status === 'red') { overdue++; signals.push(`Á eftir: ${i.providerLabel}→${i.consumerLabel} "${i.title}" (${rag.reason})`); }
+        // The id travels with the signal: the planning prompt tells Atlas to clear a
+        // blocked handoff with update_interface, which is uncallable without one.
+        if (i.status === 'blocked') { blocked++; signals.push(`STOPP: [id:${i.id}] ${i.providerLabel}→${i.consumerLabel} "${i.title}"`); }
+        else if (rag.status === 'red') { overdue++; signals.push(`Á eftir: [id:${i.id}] ${i.providerLabel}→${i.consumerLabel} "${i.title}" (${rag.reason})`); }
         else if (rag.status === 'yellow') { dueSoon++; }
       }
       const openGates = gates.filter((g: any) => g.status !== 'passed' && g.status !== 'closed');

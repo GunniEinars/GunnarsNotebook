@@ -121,12 +121,20 @@ export interface AgentObservation {
     openCount: number;
     criticalCount: number; // riskScore >= 15
     highCount: number;     // riskScore >= 9 && < 15
+    /**
+     * Highest-scoring open risks, WITH ids. Counts alone told Atlas a project had
+     * critical risks but gave it nothing to call update_risk with, so the only
+     * reachable action was create_risk — i.e. duplicating a risk already logged.
+     */
+    topRisks: Array<{ id: string; title: string; score: number }>;
   };
 
   /** Submittal health */
   submittalSummary?: {
     pendingReviewCount: number; // submitted or under_review
     overdueCount: number;       // dueDate < now, not in terminal status
+    /** Overdue submittals WITH ids, so update_submittal is actually callable. */
+    topOverdue: Array<{ id: string; title: string; daysOverdue: number }>;
   };
 
   /**

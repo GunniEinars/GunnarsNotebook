@@ -313,7 +313,12 @@ async function planViaLocal(userPrompt: string): Promise<string> {
 
 // ── Prompt builder ─────────────────────────────────────────────────────────────
 
-function buildUserPrompt(
+/**
+ * Exported for testing. Pure (no IPC) so the "every actionable row carries its id"
+ * invariant can be asserted directly — a register rendered without ids is one Atlas
+ * can see and is told to act on, but cannot address with any update_* tool.
+ */
+export function buildUserPrompt(
   obs: AgentObservation,
   goals: AgentGoal[],
   agentHistory: string,
@@ -436,18 +441,35 @@ function buildUserPrompt(
   if (obs.riskSummary && (obs.riskSummary.openCount > 0)) {
     const rs = obs.riskSummary;
     const riskAlert = rs.criticalCount > 0 ? `⚠️ ${rs.criticalCount} CRITICAL` : rs.highCount > 0 ? `${rs.highCount} High` : '';
+    const riskLines = (rs.topRisks || [])
+      .map((r) => `  • [id:${r.id}] "${r.title}" — score ${r.score}/25`)
+      .join('\n');
     sections.push(
       `\nRISK REGISTER: ${rs.openCount} open risks${riskAlert ? ` — ${riskAlert}` : ''}` +
-      (rs.criticalCount > 0 ? '\n  ACTION: Critical risks present — consider create_risk to log mitigations or send_telegram_message to alert user' : '')
+      (riskLines ? `\n${riskLines}` : '') +
+      // These risks ALREADY EXIST. The previous wording said "consider create_risk to
+      // log mitigations", which asks for a duplicate row of a risk already on the
+      // register — the mitigation belongs on the existing risk via update_risk.
+      (rs.topRisks && rs.topRisks.length > 0
+        ? '\n  ACTION: These risks already exist — use update_risk with the [id:xxx] above to record a mitigation or move status.' +
+          ' NEVER create_risk for one already listed here. Use send_telegram_message to escalate to the PM.'
+        : '')
     );
   }
 
   // ── Submittals ─────────────────────────────────────────────────────────────
   if (obs.submittalSummary && (obs.submittalSummary.pendingReviewCount > 0 || obs.submittalSummary.overdueCount > 0)) {
     const ss = obs.submittalSummary;
+    const subLines = (ss.topOverdue || [])
+      .map((s) => `  • [id:${s.id}] "${s.title}" — ${s.daysOverdue}d overdue`)
+      .join('\n');
     sections.push(
       `\nSUBMITTALS: ${ss.pendingReviewCount} pending review, ${ss.overdueCount} overdue` +
-      (ss.overdueCount > 0 ? '\n  ACTION: Overdue submittals need follow-up' : '')
+      (subLines ? `\n${subLines}` : '') +
+      (ss.overdueCount > 0
+        ? '\n  ACTION: These submittals already exist — use update_submittal with the [id:xxx] above to record a review outcome,' +
+          ' or send_telegram_message to chase the reviewer. Do NOT create a task as a reminder for one listed here.'
+        : '')
     );
   }
 
@@ -457,7 +479,7 @@ function buildUserPrompt(
     const fmtIsk = (n: number) => `${n < 0 ? '−' : ''}${Math.abs(Math.round(n)).toLocaleString('is-IS')} kr.`;
     const staleLabel = cs.stalePendingCount > 0 ? ` — ${cs.stalePendingCount} awaiting client >14d` : '';
     const coLines = cs.topPending
-      .map((c) => `  • ${c.label}${c.isTilkynning ? ' [Tilkynning]' : ''}: ${fmtIsk(c.costImpact)}, ${c.daysWaiting}d awaiting client`)
+      .map((c) => `  • [id:${c.id}] ${c.label}${c.isTilkynning ? ' [Tilkynning]' : ''}: ${fmtIsk(c.costImpact)}, ${c.daysWaiting}d awaiting client`)
       .join('\n');
     sections.push(
       `\nCHANGE ORDERS (contract variations — money awaiting a client decision):\n` +
@@ -465,7 +487,7 @@ function buildUserPrompt(
       (cs.pendingCostImpact !== 0 ? `, total value ${fmtIsk(cs.pendingCostImpact)}` : '') + `\n` +
       (coLines ? `${coLines}\n` : '') +
       `  → A change order/Tilkynning sitting >14d with no client decision is unconfirmed revenue + open scope. ` +
-      `Consider send_telegram_message to prompt the PM to chase the client for sign-off. ` +
+      `Use update_change_order with the [id:xxx] above once a client decision lands, or send_telegram_message to prompt the PM to chase sign-off. ` +
       `Do NOT create a note or a duplicate change order — act on the register / alert the PM.`
     );
   }

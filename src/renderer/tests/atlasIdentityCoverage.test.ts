@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const RENDERER = join(process.cwd(), 'src', 'renderer');
@@ -32,13 +32,21 @@ const EXTRACTION_ONLY = new Set([
   'pages/CatchUp.tsx',
 ]);
 
+/**
+ * `withFileTypes` classifies each entry from the single directory read. The
+ * previous version called `statSync` on EVERY entry — including transient files
+ * it would then discard for having the wrong extension — so a file that vanished
+ * between the readdir and the stat threw ENOENT and failed this test. On a
+ * machine with an antivirus actively scanning the repo that is a live race, and
+ * an intermittently red guard test is one people learn to ignore.
+ */
 function sourceFiles(dir: string, acc: string[] = []): string[] {
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry);
-    if (statSync(full).isDirectory()) {
-      if (entry === 'tests' || entry === 'directives' || entry === 'bindings') continue;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === 'tests' || entry.name === 'directives' || entry.name === 'bindings') continue;
       sourceFiles(full, acc);
-    } else if (/\.tsx?$/.test(entry)) {
+    } else if (/\.tsx?$/.test(entry.name)) {
       acc.push(full);
     }
   }

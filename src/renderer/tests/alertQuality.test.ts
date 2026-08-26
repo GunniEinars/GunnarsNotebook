@@ -68,6 +68,39 @@ describe('hasExcessiveRepetition', () => {
   it('ignores short messages', () => {
     expect(hasExcessiveRepetition('budget over budget')).toBe(false);
   });
+
+  /**
+   * Regression: the loop detector was rejecting real alerts.
+   *
+   * Any alert listing two or more items in parallel repeats the stock phrase
+   * around them, and Icelandic repeats more of it than English. Three of six
+   * realistic Icelandic alerts — including "two RFIs are N days overdue" and
+   * "coordination is blocked between these disciplines" — were silently dropped
+   * as "looping word-salad" and never reached the phone. Silently withholding a
+   * genuine escalation is a worse failure than a slightly noisy one.
+   */
+  describe('enumeration is not looping', () => {
+    it.each([
+      ['two overdue RFIs', 'Ölgerðin: RFI-004 er 21 dag fram yfir tímamörk. RFI-007 er 18 daga fram yfir tímamörk.'],
+      ['two waiting COs', 'Ölgerðin: CO-007 bíður svars í 21 dag og CO-009 bíður svars í 18 daga.'],
+      ['three overdue RFIs', 'Ölgerðin: RFI-004 er 21 dag fram yfir tímamörk. RFI-007 er 18 daga fram yfir tímamörk. RFI-009 er 15 daga fram yfir tímamörk.'],
+      ['blocked handoffs', 'Ölgerðin: samræming stöðvuð — ARK til BURD undirstöðuteikningar eru ekki afhentar, og ARK til LAGN teikningar eru ekki afhentar.'],
+    ])('lets a real Icelandic alert through: %s', (_label, alert) => {
+      expect(hasExcessiveRepetition(alert)).toBe(false);
+      expect(validateAlertMessage(alert).ok).toBe(true);
+    });
+
+    it('still rejects a loop that repeats the SAME values', () => {
+      // The escape hatch is anchored on DISTINCT values; repeating one item
+      // verbatim collapses lexical diversity and stays rejected.
+      expect(hasExcessiveRepetition('RFI-004 er 21 dag RFI-004 er 21 dag RFI-004 er 21 dag')).toBe(true);
+    });
+
+    it('still rejects looping junk that carries no concrete values', () => {
+      expect(hasExcessiveRepetition('Verkefnið er í gangi og verkefnið er í gangi og verkefnið er í gangi')).toBe(true);
+      expect(hasExcessiveRepetition('til a til a til a til a til a til a')).toBe(true);
+    });
+  });
 });
 
 describe('composeAlert', () => {

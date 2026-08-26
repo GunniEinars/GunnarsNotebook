@@ -11,6 +11,7 @@
  */
 
 import { MODELS } from './models';
+import { NAV_ITEMS } from '../components/layout/navItems';
 
 export type TaskTier = 'ultraFast' | 'tool' | 'chat' | 'document' | 'vision' | 'ocr' | 'embedding';
 
@@ -424,26 +425,73 @@ export function checkRejection(input: string): boolean {
 // ============================================================================
 
 /**
- * Navigation intent matching - returns navigation action if matched
+ * Extra ways a destination gets asked for, beyond its `NAV_ITEMS` name.
+ *
+ * Keyed by href so it stays anchored to the real route. Icelandic matters here:
+ * the content of this app is Icelandic and "opnaðu áhættuskrána" is how the
+ * register actually gets referred to out loud.
+ */
+const NAV_ALIASES: Record<string, string[]> = {
+  '/': ['dashboard', 'home', 'yfirlit', 'forsíða'],
+  '/projects': ['project', 'verkefni', 'verkefnin'],
+  '/tasks': ['task', 'to-?dos?', 'verkþættir', 'verkþátt', 'verk'],
+  '/calendar': ['dagatal', 'agenda', 'schedule'],
+  '/notes': ['note', 'minnispunktar', 'glósur'],
+  '/notebook': ['knowledge\\s*base', 'documents', 'library', 'skjöl', 'gagnasafn'],
+  '/transmittals': ['transmittal', 'sendingar', 'útsendingar'],
+  '/rfis': ['rfi', 'rfis', 'rfi\\s*log', 'fyrirspurnir', 'fyrirspurnaskrá'],
+  '/change-orders': ['change\\s*order', 'co\\s*log', 'breytingar', 'tilkynning(?:ar)?', 'aukaverk'],
+  '/risks': ['risk', 'risk\\s*register', 'áhætta', 'áhættuskrá(?:na)?'],
+  '/emails': ['email', 'mail', 'tölvupóstur', 'póstur'],
+  '/procurement': ['procurement', 'tender(?:ing)?', 'útboð', 'útboðin'],
+  '/coordination': ['coordination', 'samræming(?:u|una)?', 'interfaces', 'snertifletir'],
+  '/submittals': ['submittal', 'efnissamþykktir'],
+  '/contacts': ['contact', 'tengiliðir'],
+  '/capacity': ['capacity', 'workload', 'álag', 'geta'],
+  '/catchup': ['catch-?up', 'yfirferð'],
+  '/playbooks': ['playbook', 'automation', 'sjálfvirkni'],
+  '/activity': ['activity', 'atlas\\s*activity', 'virkni'],
+  '/memory': ['memory', 'memories', 'minni'],
+  '/aog': ['aog'],
+  '/settings': ['setting', 'preferences', 'stillingar'],
+};
+
+/** Longest-first so "risk register" wins over "risk", and "/" never shadows a real page. */
+const NAV_TARGETS: Array<{ path: string; name: string; pattern: RegExp }> = NAV_ITEMS.map(
+  (item) => {
+    const terms = [item.name, ...(NAV_ALIASES[item.href] ?? [])]
+      .map((t) => t.toLowerCase())
+      // Alias entries are authored as regex fragments; a nav NAME is literal text.
+      .map((t) => (NAV_ALIASES[item.href]?.includes(t) ? t : t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+      .map((t) => t.replace(/\s+/g, '\\s*'))
+      .sort((a, b) => b.length - a.length);
+    return {
+      path: item.href,
+      name: item.name,
+      // The trailing guard is `(?!\p{L})`, not `\b`: `\b` is ASCII-only, so it
+      // never fires after an Icelandic ð/á/ú and "farðu í útboð" silently failed
+      // to match. The lookahead ends the term at any non-letter or end-of-input.
+      pattern: new RegExp(
+        `(?:go\\s+to|open|show|view|navigate\\s+to|take\\s+me\\s+to|opna(?:ðu)?|sýndu|farðu\\s+(?:á|í))\\s+(?:the\\s+|my\\s+)?(?:${terms.join('|')})(?!\\p{L})`,
+        'iu'
+      ),
+    };
+  }
+).sort((a, b) => b.name.length - a.name.length);
+
+/**
+ * Navigation intent matching — returns a navigation action if matched.
+ *
+ * Derived from `NAV_ITEMS`, the single source of truth for navigation. The
+ * previous version hand-listed seven destinations while the app had twenty-two,
+ * so "open the RFI log", "show the risk register" and every other register fell
+ * through to the model instead of navigating. A second hand-written route table
+ * is exactly the drift `navItems.ts` was extracted to prevent.
  */
 export function checkNavigationIntent(
   normalizedPrompt: string
 ): { path: string; response: string } | null {
-  const navPatterns: Array<{ pattern: RegExp; path: string; name: string }> = [
-    { pattern: /go\s+to\s+(the\s+)?dashboard/i, path: '/', name: 'Dashboard' },
-    { pattern: /(show|open|go\s+to)\s+(the\s+)?calendar/i, path: '/calendar', name: 'Calendar' },
-    { pattern: /(show|view|go\s+to)\s+(the\s+)?projects?/i, path: '/projects', name: 'Projects' },
-    { pattern: /(open|go\s+to)\s+(the\s+)?settings/i, path: '/settings', name: 'Settings' },
-    { pattern: /(show|view|go\s+to)\s+(the\s+)?tasks?/i, path: '/tasks', name: 'Tasks' },
-    { pattern: /(show|view|go\s+to)\s+(the\s+)?notes?/i, path: '/notes', name: 'Notes' },
-    {
-      pattern: /(show|open|go\s+to)\s+(the\s+)?(knowledge\s*base|documents|library|notebook)/i,
-      path: '/notebook',
-      name: 'Notebook',
-    },
-  ];
-
-  for (const { pattern, path, name } of navPatterns) {
+  for (const { pattern, path, name } of NAV_TARGETS) {
     if (pattern.test(normalizedPrompt)) {
       return { path, response: `Navigating to ${name}...` };
     }

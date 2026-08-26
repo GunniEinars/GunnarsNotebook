@@ -26,7 +26,7 @@ import {
 } from './autonomousAgent/alertQuality';
 
 // Custom event to signal data changes for UI refresh
-import { NAVIGATE_EVENT, DATA_CHANGED_EVENT } from './constants';
+import { DATA_CHANGED_EVENT } from './constants';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 
 // Re-export for backward compatibility with existing imports
@@ -80,6 +80,70 @@ function formatTimestampAsDate(value: unknown): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 'not set';
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? 'not set' : d.toISOString().split('T')[0];
+}
+
+/**
+ * Resolve which register row an `update_*` call writes to.
+ *
+ * `update_task` / `update_project` / `update_event` have resolved by name since
+ * the Ölgerðin incident, but the seven register updates still demanded a literal
+ * UUID. Nothing was corrupted — every Rust update guards existence and returns
+ * Err, so a bad id failed loudly — but a PM refers to "RFI-004", never to a UUID,
+ * and on a 4B CPU model a failed tool call costs a whole re-plan cycle. In the
+ * autonomous loop that means the work simply does not happen.
+ *
+ * Registers carry TWO identifying strings — a human reference number (rfiNo,
+ * coNumber, refNo, submittalNumber) and a subject/title — so the label is
+ * composite and `resolveWriteTarget`'s substring tier matches either half.
+ * Resolution stays strict: exactly one row, or refuse with the candidate list.
+ */
+async function resolveRegisterTarget(opts: {
+  /** IPC channel that lists the register, e.g. 'rfi:list'. */
+  channel: string;
+  /** Word used in messages, e.g. 'RFI'. */
+  entityLabel: string;
+  /** Raw tool args — read for id / targetName / title / projectId. */
+  args: Record<string, any>;
+  /** Extra arg keys the model uses to name this row, e.g. ['subject', 'rfiNo']. */
+  lookupKeys?: string[];
+  /** How to render a row for matching and for the candidate list. */
+  labelOf: (row: any) => string;
+}): Promise<
+  | { ok: true; id: string; row: any; usedTitleAsLookup: boolean }
+  | { ok: false; message: string }
+> {
+  const { channel, entityLabel, args, lookupKeys = [], labelOf } = opts;
+
+  // `title` is the subtle one: with an id it is a rename, without one it is how
+  // the caller named the row. pickUpdateReference flags that so the caller drops
+  // it from the payload — applying a lookup title as a rename is what corrupted
+  // the row in the original incident.
+  const explicitAlias = lookupKeys.map((k) => args[k]).find((v) => typeof v === 'string' && v.trim());
+  const { reference, usedTitleAsLookup } = pickUpdateReference({
+    id: args.id ?? args[`${entityLabel.toLowerCase()}Id`],
+    targetName: args.targetName ?? explicitAlias,
+    title: args.title,
+    name: args.name,
+  });
+
+  const projectRef = (args.projectId as string | undefined) || undefined;
+  const rows =
+    (await tauriAdapter.invoke<any[]>(channel, projectRef ? { projectId: projectRef } : {})) || [];
+
+  const target = resolveWriteTarget(rows, reference, labelOf, entityLabel);
+  if (target.kind !== 'resolved') return { ok: false, message: target.message };
+
+  console.log(
+    `[ToolExecutor] update_${entityLabel.toLowerCase().replace(/\s+/g, '_')} → "${labelOf(target.entity)}" (${target.entity.id}) via ${target.matchedOn}`
+  );
+  return { ok: true, id: target.entity.id, row: target.entity, usedTitleAsLookup };
+}
+
+/** Compose "REF — Title" for register matching; either half can be searched. */
+function registerLabel(ref: unknown, title: unknown): string {
+  const r = typeof ref === 'string' ? ref.trim() : '';
+  const t = typeof title === 'string' ? title.trim() : '';
+  return r && t ? `${r} — ${t}` : r || t || '(untitled)';
 }
 
 // Helper to normalize dates for tool execution
@@ -2712,19 +2776,29 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         case 'update_rfi': {
-          const { id: rfiId, status: rfiStatus, response: rfiResponse, costImpact: rfiCostImpact, costNote: rfiCostNote } = toolCall.args;
-          if (!rfiId) return { content: 'Error: id is required.' };
+          const { status: rfiStatus, response: rfiResponse, costImpact: rfiCostImpact, costNote: rfiCostNote } = toolCall.args;
+          const rfiTarget = await resolveRegisterTarget({
+            channel: 'rfi:list',
+            entityLabel: 'RFI',
+            args: toolCall.args,
+            lookupKeys: ['rfiNo', 'rfiNumber', 'subject'],
+            labelOf: (r) => registerLabel(r.rfiNo ?? r.rfiNumber, r.subject),
+          });
+          if (!rfiTarget.ok) return { content: rfiTarget.message };
+          const rfiId = rfiTarget.id;
           const updates: Record<string, any> = {};
           if (rfiStatus) updates.status = rfiStatus;
           if (rfiResponse) updates.response = rfiResponse;
           if (rfiCostImpact !== undefined) updates.costImpact = rfiCostImpact;
           if (rfiCostNote) updates.costNote = rfiCostNote;
-          await tauriAdapter.invoke<any>('rfi:update', { id: rfiId, data: updates });
+          const rfiRes = await tauriAdapter.invoke<any>('rfi:update', { id: rfiId, data: updates });
           emitDataChanged({ type: 'rfi', action: 'update', id: rfiId });
           const parts: string[] = [];
-          if (rfiStatus) parts.push(`status → ${rfiStatus}`);
+          if (rfiStatus) parts.push(`status → ${rfiRes?.status ?? rfiStatus}`);
           if (rfiResponse) parts.push('response added');
-          return { content: `Updated RFI ${rfiId}${parts.length ? ` (${parts.join(', ')})` : ''}.` };
+          // Read back the row that was written, never the request.
+          const rfiName = registerLabel(rfiRes?.rfiNo ?? rfiRes?.rfiNumber, rfiRes?.subject);
+          return { content: `Updated RFI ${rfiName}${parts.length ? ` (${parts.join(', ')})` : ''}.` };
         }
 
         case 'delete_rfi': {
@@ -2785,8 +2859,15 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
         case 'update_change_order': {
           const { id: coIdRaw, co_id: coIdSnake, coId: coIdCamel, status: coUpdStatus, costImpact: coUpdCost, dateApproved: coUpdApproved, ...coUpdRest } = toolCall.args as Record<string, any>;
-          const coId = coIdRaw ?? coIdSnake ?? coIdCamel;
-          if (!coId) return { content: 'Error: change order id is required (pass "id").' };
+          const coTarget = await resolveRegisterTarget({
+            channel: 'co:list',
+            entityLabel: 'change order',
+            args: { ...toolCall.args, id: coIdRaw ?? coIdSnake ?? coIdCamel },
+            lookupKeys: ['coNumber', 'coNo'],
+            labelOf: (c) => registerLabel(c.coNumber, c.title),
+          });
+          if (!coTarget.ok) return { content: coTarget.message };
+          const coId = coTarget.id;
           const updates: Record<string, any> = {};
           if (coUpdStatus) updates.status = coUpdStatus;
           if (coUpdCost !== undefined) updates.costImpact = typeof coUpdCost === 'number' ? coUpdCost : (parseFloat(String(coUpdCost)) || 0);
@@ -2795,9 +2876,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (coUpdRest.notes) updates.notes = coUpdRest.notes;
           if (coUpdRest.linkedRfiId !== undefined) updates.linkedRfiId = coUpdRest.linkedRfiId;
           if (coUpdRest.linkedTransmittalId !== undefined) updates.linkedTransmittalId = coUpdRest.linkedTransmittalId;
-          await tauriAdapter.invoke<any>('co:update', { id: coId, data: updates });
+          const coRes = await tauriAdapter.invoke<any>('co:update', { id: coId, data: updates });
           emitDataChanged({ type: 'change_order', action: 'update', id: coId });
-          return { content: `Updated change order ${coId}.` };
+          return {
+            content: `Updated change order ${registerLabel(coRes?.coNumber, coRes?.title)}${
+              coUpdStatus ? ` → ${coRes?.status ?? coUpdStatus}` : ''
+            }.`,
+          };
         }
 
         // ── RISK TOOLS ─────────────────────────────────────────────────────────
@@ -2834,17 +2919,29 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         case 'update_risk': {
           const a = toolCall.args as Record<string, any>;
           // Accept alternate id keys the model sometimes emits (risk_id / riskId).
-          const rId = a.id ?? a.risk_id ?? a.riskId;
+          const riskTarget = await resolveRegisterTarget({
+            channel: 'risk:list',
+            entityLabel: 'risk',
+            args: { ...a, id: a.id ?? a.risk_id ?? a.riskId },
+            labelOf: (r) => (typeof r.title === 'string' && r.title.trim() ? r.title : '(untitled)'),
+          });
+          if (!riskTarget.ok) return { content: riskTarget.message };
+          const rId = riskTarget.id;
           const { status: rSt, mitigation: rMit, likelihood: rLh, impact: rIm } = a;
-          if (!rId) return { content: 'Error: risk id is required (pass "id").' };
           const updates: Record<string, any> = {};
           if (rSt !== undefined) updates.status = rSt;
           if (rMit !== undefined) updates.mitigation = rMit;
           if (rLh !== undefined) updates.likelihood = Number(rLh);
           if (rIm !== undefined) updates.impact = Number(rIm);
-          await tauriAdapter.invoke<any>('risk:update', { id: rId, data: updates });
+          const riskRes = await tauriAdapter.invoke<any>('risk:update', { id: rId, data: updates });
           emitDataChanged({ type: 'risk', action: 'update', id: rId });
-          return { content: `Updated risk ${rId}.` };
+          const riskScore = riskRes?.riskScore ?? riskRes?.risk_score;
+          return {
+            content:
+              `Updated risk "${riskRes?.title ?? riskTarget.row.title}"` +
+              `${rSt ? ` → ${riskRes?.status ?? rSt}` : ''}` +
+              `${riskScore != null ? ` (score ${riskScore}/25)` : ''}.`,
+          };
         }
 
         case 'delete_risk': {
@@ -2897,15 +2994,27 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         case 'update_submittal': {
-          const { id: upSubId, status: upSubSt, reviewComments: upSubRc, revision: upSubRev } = toolCall.args;
-          if (!upSubId) return { content: 'Error: id is required.' };
+          const { status: upSubSt, reviewComments: upSubRc, revision: upSubRev } = toolCall.args;
+          const subTarget = await resolveRegisterTarget({
+            channel: 'submittal:list',
+            entityLabel: 'submittal',
+            args: toolCall.args,
+            lookupKeys: ['submittalNumber', 'submittalNo'],
+            labelOf: (s) => registerLabel(s.submittalNumber, s.title),
+          });
+          if (!subTarget.ok) return { content: subTarget.message };
+          const upSubId = subTarget.id;
           const upSubData: Record<string, any> = {};
           if (upSubSt !== undefined) upSubData.status = upSubSt;
           if (upSubRc !== undefined) upSubData.reviewComments = upSubRc;
           if (upSubRev !== undefined) upSubData.revision = upSubRev;
-          await tauriAdapter.invoke<any>('submittal:update', { id: upSubId, data: upSubData });
+          const subRes = await tauriAdapter.invoke<any>('submittal:update', { id: upSubId, data: upSubData });
           emitDataChanged({ type: 'submittal', action: 'update', id: upSubId });
-          return { content: `Updated submittal ${upSubId}.` };
+          return {
+            content: `Updated submittal ${registerLabel(subRes?.submittalNumber, subRes?.title)}${
+              upSubSt ? ` → ${subRes?.status ?? upSubSt}` : ''
+            }.`,
+          };
         }
 
         case 'delete_submittal': {
@@ -2977,9 +3086,17 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         case 'update_bidder': {
-          const { id: upBidId, status: upBidSt, bidAmount: upBidAmt, bidSubmittedDate: upBidSub,
+          const { status: upBidSt, bidAmount: upBidAmt, bidSubmittedDate: upBidSub,
             originalBidValidity: upBidVal, notes: upBidNotes } = toolCall.args;
-          if (!upBidId) return { content: 'Error: id is required.' };
+          const bidTarget = await resolveRegisterTarget({
+            channel: 'procurementBidder:list',
+            entityLabel: 'bidder',
+            args: toolCall.args,
+            lookupKeys: ['companyName', 'bidder', 'company'],
+            labelOf: (b) => (typeof b.companyName === 'string' && b.companyName.trim() ? b.companyName : '(unnamed bidder)'),
+          });
+          if (!bidTarget.ok) return { content: bidTarget.message };
+          const upBidId = bidTarget.id;
           const upBidData: Record<string, any> = {};
           if (upBidSt !== undefined) upBidData.status = upBidSt;
           if (upBidAmt !== undefined) upBidData.bidAmount = upBidAmt != null ? Number(upBidAmt) : null;
@@ -2988,7 +3105,11 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (upBidNotes !== undefined) upBidData.notes = upBidNotes;
           const updated = await tauriAdapter.invoke<any>('procurementBidder:update', { id: upBidId, data: upBidData });
           emitDataChanged({ type: 'procurement', action: 'update', id: upBidId, projectId: updated?.projectId });
-          return { content: `Updated bidder ${upBidId}.` };
+          return {
+            content: `Updated bidder "${updated?.companyName ?? bidTarget.row.companyName}"${
+              upBidSt ? ` → ${updated?.status ?? upBidSt}` : ''
+            }.`,
+          };
         }
 
         case 'list_procurement': {
@@ -3055,9 +3176,17 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         case 'update_interface': {
-          const { id: uiId, status: uiStatus, neededBy: uiNeeded, owner: uiOwner,
+          const { status: uiStatus, neededBy: uiNeeded, owner: uiOwner,
             notes: uiNotes, criticality: uiCrit, milestoneId: uiMsId, title: uiTitle } = toolCall.args;
-          if (!uiId) return { content: 'Error: id is required.' };
+          const ifTarget = await resolveRegisterTarget({
+            channel: 'coordinationInterface:list',
+            entityLabel: 'coordination interface',
+            args: toolCall.args,
+            labelOf: (i) =>
+              `${i.providerLabel ?? '?'}→${i.consumerLabel ?? '?'} ${i.title ?? ''}`.trim(),
+          });
+          if (!ifTarget.ok) return { content: ifTarget.message };
+          const uiId = ifTarget.id;
           const uiData: Record<string, any> = {};
           if (uiStatus !== undefined) uiData.status = uiStatus;
           if (uiNeeded !== undefined) uiData.neededBy = uiNeeded ? new Date(uiNeeded).getTime() : null;
@@ -3065,10 +3194,14 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (uiNotes !== undefined) uiData.notes = uiNotes;
           if (uiCrit !== undefined) uiData.criticality = uiCrit != null ? Number(uiCrit) : 3;
           if (uiMsId !== undefined) uiData.milestoneId = uiMsId || null;
-          if (uiTitle !== undefined) uiData.title = uiTitle;
+          // A title used to FIND the row must not also be applied as a rename.
+          if (uiTitle !== undefined && !ifTarget.usedTitleAsLookup) uiData.title = uiTitle;
           const updatedIf = await ipc.coordination.interface.update(uiId, uiData);
           emitDataChanged({ type: 'coordination', action: 'update', id: uiId, projectId: updatedIf?.projectId });
-          return { content: `Updated coordination interface ${uiId}${uiStatus ? ` → ${uiStatus}` : ''}.` };
+          const ifName = updatedIf
+            ? `${updatedIf.providerLabel}→${updatedIf.consumerLabel} "${updatedIf.title}"`
+            : ifTarget.row.title;
+          return { content: `Updated coordination interface ${ifName}${uiStatus ? ` → ${updatedIf?.status ?? uiStatus}` : ''}.` };
         }
 
         case 'list_coordination': {
@@ -3268,53 +3401,37 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         case 'update_transmittal': {
-          const { id: txId, status: txStatus, sentDate: txSentDate, drawings: txUpdDrawings, linkedRfiId: txUpdRfi, ...txRest } = toolCall.args;
-          if (!txId) return { content: 'Error: id is required.' };
+          const { status: txStatus, sentDate: txSentDate, drawings: txUpdDrawings, linkedRfiId: txUpdRfi, ...txRest } = toolCall.args;
+          const txTarget = await resolveRegisterTarget({
+            channel: 'transmittal:list',
+            entityLabel: 'transmittal',
+            args: toolCall.args,
+            lookupKeys: ['refNo', 'transmittalNo'],
+            labelOf: (t) => registerLabel(t.refNo, t.title),
+          });
+          if (!txTarget.ok) return { content: txTarget.message };
+          const txId = txTarget.id;
           const updates: Record<string, any> = {};
           if (txStatus) updates.status = txStatus;
           if (txSentDate) updates.sentDate = new Date(txSentDate).getTime();
           if (txRest.sentTo) updates.sentTo = txRest.sentTo;
           if (txRest.revision) updates.revision = txRest.revision;
-          if (txRest.title) updates.title = txRest.title;
+          // A title used to FIND the row must not also be applied as a rename.
+          if (txRest.title && !txTarget.usedTitleAsLookup) updates.title = txRest.title;
           if (Array.isArray(txUpdDrawings)) updates.drawings = JSON.stringify(txUpdDrawings);
           if (txUpdRfi !== undefined) updates.linkedRfiId = txUpdRfi || null;
-          await tauriAdapter.invoke<any>('transmittal:update', { id: txId, data: updates });
+          const txRes = await tauriAdapter.invoke<any>('transmittal:update', { id: txId, data: updates });
           emitDataChanged({ type: 'transmittal', action: 'update', id: txId });
-          return { content: `Updated transmittal ${txId}.` };
+          return {
+            content: `Updated transmittal ${registerLabel(txRes?.refNo, txRes?.title)}${
+              txStatus ? ` → ${txRes?.status ?? txStatus}` : ''
+            }.`,
+          };
         }
 
 
 
         // ── AI OPERATIONS / UNDO TOOLS ──────────────────────────────────────────
-        case 'navigate_to': {
-          const { path } = toolCall.args;
-          if (!path) return { content: 'Error: Path is required.' };
-          const validPaths = [
-            '/',
-            '/projects',
-            '/tasks',
-            '/calendar',
-            '/notes',
-            '/notebook',
-            '/settings',
-          ];
-          if (!validPaths.includes(path)) {
-            return {
-              content: `Error: Invalid path "${path}". Valid paths: ${validPaths.join(', ')}`,
-            };
-          }
-          window.dispatchEvent(new CustomEvent(NAVIGATE_EVENT, { detail: { path } }));
-          const pageNames: Record<string, string> = {
-            '/': 'Dashboard',
-            '/projects': 'Projects',
-            '/tasks': 'Tasks',
-            '/calendar': 'Calendar',
-            '/notes': 'Notes',
-            '/notebook': 'Notebook',
-            '/settings': 'Settings',
-          };
-          return { content: `Navigated to ${pageNames[path] || path}` };
-        }
 
         case 'resolve_entity': {
           const { reference, entityType, projectId } = toolCall.args;

@@ -31,6 +31,27 @@ const REPEAT_NGRAM = 3;
 const MIN_LEXICAL_DIVERSITY = 0.5;
 const DIVERSITY_MIN_WORDS = 10;
 
+// ── Enumeration vs looping (v3.24.0) ────────────────────────────────────────
+// ONE repeated trigram is not junk. An alert that lists two overdue items in
+// parallel — "RFI-004 er 21 dag fram yfir tímamörk. RFI-007 er 18 daga fram yfir
+// tímamörk." — necessarily repeats the stock phrase, and Icelandic repeats more
+// of it than English because the qualifier trails the noun. Measured on real
+// alert text, legitimate 2-item enumerations sat at 1 repeated trigram while the
+// reported junk sat at 2+, so the bar is 2.
+const MIN_DISTINCT_REPEATED_NGRAMS = 2;
+
+// At 3+ listed items even that bar is crossed: a legitimate 3-item Icelandic
+// alert measured 3 repeated trigrams / 0.30 repeat ratio, which is INDISTINGUISH-
+// ABLE from the junk sample (2 / 0.29) on n-grams alone. The signal that does
+// separate them is semantic: enumeration re-states a phrase around DIFFERENT
+// concrete values ("21 dag" … "18 daga" … "15 daga"), while looping junk repeats
+// the phrase with nothing new attached. Digit-bearing tokens (RFI numbers, day
+// counts, percentages, amounts) are that anchor, and a real construction alert
+// always carries some. The diversity floor keeps the escape hatch shut for junk
+// that loops the SAME anchors ("RFI-004 er 21 dag" ×3 → diversity 0.33).
+const MIN_ANCHORS_FOR_ENUMERATION = 2;
+const ENUMERATION_MIN_DIVERSITY = 0.45;
+
 // A complete sentence ends on one of these (incl. Icelandic quotes + ellipsis + emoji handled separately).
 const TERMINAL_PUNCT = /[.!?)\]"'”’…]$/u;
 
@@ -73,19 +94,27 @@ export function hasExcessiveRepetition(text: string): boolean {
   const words = wordTokens(text);
   if (words.length < REPEAT_NGRAM * 2) return false;
 
-  const seen = new Set<string>();
+  const diversity = new Set(words).size / words.length;
+
+  // Low diversity is decisive on its own — padding, regardless of structure.
+  if (words.length >= DIVERSITY_MIN_WORDS && diversity < MIN_LEXICAL_DIVERSITY) return true;
+
+  const counts = new Map<string, number>();
   for (let i = 0; i + REPEAT_NGRAM <= words.length; i++) {
     const gram = words.slice(i, i + REPEAT_NGRAM).join(' ');
-    if (seen.has(gram)) return true;
-    seen.add(gram);
+    counts.set(gram, (counts.get(gram) ?? 0) + 1);
+  }
+  const distinctRepeated = [...counts.values()].filter((c) => c > 1).length;
+  if (distinctRepeated < MIN_DISTINCT_REPEATED_NGRAMS) return false;
+
+  // Repetition is high. Enumeration or looping? Distinct digit-bearing anchors
+  // say the repeated phrase is carrying new information each time.
+  const anchors = new Set(words.filter((w) => /\d/.test(w)));
+  if (anchors.size >= MIN_ANCHORS_FOR_ENUMERATION && diversity >= ENUMERATION_MIN_DIVERSITY) {
+    return false;
   }
 
-  if (words.length >= DIVERSITY_MIN_WORDS) {
-    const uniqueRatio = new Set(words).size / words.length;
-    if (uniqueRatio < MIN_LEXICAL_DIVERSITY) return true;
-  }
-
-  return false;
+  return true;
 }
 
 /**
