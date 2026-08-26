@@ -552,6 +552,49 @@ that were never done**, quietly corrupting completion metrics and health history
   model actually uses (archived/shelved/cancelled/dropped).
 - Guard: `taskStatus.test.ts`.
 
+### A failure must name its own cause
+
+Reported live: Gemini began failing with *"check your API key and model"* — the
+generic fallback. The user switched to OpenRouter, picked a free model with $18
+of credit, and got *"Not responding — check API key / model ID"* from the model
+test and *"rate limit reached"* from chat. Two messages, one cause, neither of
+them true: **OpenRouter `:free` models are capped per minute and per day
+regardless of balance**, and one Atlas turn makes several calls.
+
+- The model test in Settings was a bare `catch {}` — a 429, a 402, a 404 and a
+  dead network all rendered identically. It now shows the reason.
+- [`cloudErrors.ts`](src/renderer/lib/cloudErrors.ts) classifies once
+  (`classifyCloudFailure` / `explainCloudFailure`) and both the Settings test and
+  the chat path use it. **Unknown errors show what was actually thrown** rather
+  than a confident wrong diagnosis. Guard: `cloudErrors.test.ts`.
+- Cloud failures now go to the **app log viewer** via `appError`, not only the
+  browser console the user never opens.
+- The free-model list filtered on `prompt === 0 || completion === 0`, so a model
+  with free input and **paid output** was listed as free. It is `&&` now, and
+  selecting a `:free` model shows the rate-limit warning.
+
+**When Atlas suddenly stops working on cloud, check the rate limit before the
+key.** Free-tier caps are per-minute; the autonomous loop plus a chat turn will
+trip them while every credential is perfectly valid.
+
+### Telegram auto-start retries — a boot-time network blip is not a bad token
+
+`auto_start_if_configured` calls `start()`, which validates the token against
+api.telegram.org. At app launch the network stack is often not ready yet, so a
+transient DNS/connect failure disabled Telegram for the **whole session** while
+printing "check token in Settings" — blaming the one thing that was fine. It now
+retries 4 times with backoff, stops immediately on a 401 (a rejected token will
+be rejected every time), and says which of the two actually happened.
+
+### Settings are a draft — keep the draft and the store in step
+
+`aiProvider`, `cloudProvider` and the three `customEndpoint*` fields live in their
+own React state but ARE compared by the dirty check, so after saving, the store
+held the new value while `aiDraft` still held the old one: **"Unsaved changes"
+stayed on screen forever, however many times you pressed Save.** `handleSave`
+folds them back into the draft. Any field added to `AI_SETTINGS_DEFAULTS` must be
+either in `aiDraft` or written back to it on save.
+
 ### Atlas autonomous agent
 
 - **Loop:** observe → plan → execute, dynamic interval 3h–35min by urgency. Zero-urgency skip,
@@ -622,6 +665,7 @@ that were never done**, quietly corrupting completion metrics and health history
 | `src/renderer/lib/atlasPrompt.ts` | **Prompt assembly. Every system prompt comes from here** |
 | `src/renderer/lib/toolCatalog.ts` | Renders the model-facing tool list from `toolSchemas.ts` |
 | `src/renderer/lib/promptBudget.ts` | Fits `[system, history, user]` to the char budget; the user's message always survives |
+| `src/renderer/lib/cloudErrors.ts` | Classifies a provider failure into a cause the user can act on. Never guess a diagnosis |
 | `src/renderer/lib/scheduling.ts` | Forward-pass re-baseline from task dependencies; refuses cycles. Pure |
 | `src/renderer/lib/taskStatus.ts` | **What "open"/"done"/"overdue" mean.** Never compare `status` to a string |
 | `src/renderer/lib/dateFormat.ts` | **All user-facing date rendering (is-IS, day first).** Never call `toLocaleDateString` directly |

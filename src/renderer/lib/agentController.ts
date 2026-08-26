@@ -23,6 +23,8 @@ import { ollamaService } from './ollamaService';
 import { tauriAdapter } from './tauriAdapter';
 import { NAVIGATE_EVENT } from './constants';
 import { wasApplied } from './toolOutcome';
+import { explainCloudFailure } from './cloudErrors';
+import { appError } from '../store/useLogStore';
 import { renderWorkingSet, clearWorkingSet, WORKING_SET_CAP } from './workingSet';
 import { useAiConversationStore } from '../store/useAiConversationStore';
 import {
@@ -1438,31 +1440,11 @@ export class AgentController {
               ? 'Custom Endpoint'
               : 'OpenRouter';
         const model = cloudService.getModel();
-        // Translate common API errors to human-readable messages
-        if (
-          msg.includes('401') ||
-          msg.includes('invalid_api_key') ||
-          msg.includes('Unauthorized')
-        ) {
-          return `\n\n*${name} API key is invalid or expired. Go to Settings → AI → Cloud to update it.*`;
-        }
-        if (
-          msg.includes('429') ||
-          msg.includes('rate_limit') ||
-          msg.includes('Too Many Requests')
-        ) {
-          return `\n\n*${name} rate limit reached. Wait a moment and try again, or switch to a different model.*`;
-        }
-        if (msg.includes('404') || msg.includes('model not found')) {
-          return `\n\n*Model "${model}" not found on ${name}. Go to Settings → AI → Cloud to select a valid model.*`;
-        }
-        if (msg.includes('context_length') || msg.includes('token') || msg.includes('too long')) {
-          return `\n\n*Your message is too long for ${name}'s context limit. Try a shorter request or use the Notebook for large documents.*`;
-        }
-        if (msg.includes('finish_reason=error')) {
-          return `\n\n*${name} rejected the request (model error). This may be a temporary issue — try again, or switch to a different model in Settings → AI.*`;
-        }
-        return `\n\n*${name} request failed. Check your API key and model (${model}) in Settings → AI.*`;
+        // The raw failure goes to the app's own log viewer, not just the browser
+        // console the user never opens. "Check your API key" sent a user hunting
+        // a key problem for what was actually a free-tier rate limit.
+        appError('[Cloud]', `${name} request failed`, { model, error: msg });
+        return `\n\n*${name} (${model}): ${explainCloudFailure(err, model)}*`;
       };
 
       // Shared cloud streaming logic for both forceCloud and useCloud paths

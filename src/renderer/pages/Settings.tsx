@@ -64,6 +64,7 @@ import {
 } from '../lib/models';
 import { useLogStore, type LogLevel } from '../store/useLogStore';
 import { formatDateTime } from '../lib/dateFormat';
+import { explainCloudFailure, isFreeOpenRouterModel } from '../lib/cloudErrors';
 
 export type SimpleAIProvider = 'ollama' | 'openrouter' | 'hybrid';
 
@@ -118,6 +119,7 @@ export function Settings() {
   // Cloud model test
   const [testingModel, setTestingModel] = useState(false);
   const [modelTestResult, setModelTestResult] = useState<'ok' | 'fail' | null>(null);
+  const [modelTestDetail, setModelTestDetail] = useState<string | null>(null);
   const [themeState, setThemeState] = useState<'light' | 'dark' | 'system'>(theme);
   const [defaultProjectType, setDefaultProjectType] = useState('construction');
   const [dateFormat, setDateFormat] = useState('MMM dd, yyyy');
@@ -147,17 +149,22 @@ export function Settings() {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
-      // Only free models — pricing.prompt == "0" means free input tokens
+      // Free means BOTH directions are free. The filter used `||`, so a model
+      // with free input and PAID output was listed as free and quietly billed.
       const models = (json.data || [])
         .filter((m: any) => {
           const p = m.pricing;
-          return p && (parseFloat(p.prompt ?? '1') === 0 || parseFloat(p.completion ?? '1') === 0);
+          return p && parseFloat(p.prompt ?? '1') === 0 && parseFloat(p.completion ?? '1') === 0;
         })
         .map((m: any) => ({ id: m.id as string, name: (m.name || m.id) as string }))
         .sort((a: {id: string}, b: {id: string}) => a.id.localeCompare(b.id));
       setAvailableOpenRouterModels(models);
       if (models.length === 0) toast.info('No free models found', 'All models on your account may be paid.');
-      else toast.success('Free models loaded', `${models.length} free models available`);
+      else
+        toast.success(
+          `${models.length} free models loaded`,
+          'Free models are rate-limited per minute and per day whatever your balance — a paid model is usually the better choice when you have credit.'
+        );
     } catch (e: any) {
       toast.error('Fetch failed', e?.message || 'Could not reach openrouter.ai');
     } finally {
@@ -168,16 +175,24 @@ export function Settings() {
   const testCloudModel = async () => {
     setTestingModel(true);
     setModelTestResult(null);
+    setModelTestDetail(null);
     try {
       const { getCloudService, setCachedCloudTestResult } = await import('../lib/cloudProviderFactory');
       const svc = getCloudService();
       if (!svc) throw new Error('No cloud service configured');
       const reply = await svc.chat('Say OK', undefined, { maxTokens: 10 });
-      const result = reply?.response?.trim() ? 'ok' : 'fail';
-      setModelTestResult(result);
-      setCachedCloudTestResult(result);
-    } catch {
+      const ok = !!reply?.response?.trim();
+      setModelTestResult(ok ? 'ok' : 'fail');
+      if (!ok) setModelTestDetail('The model accepted the request but returned an empty reply.');
+      setCachedCloudTestResult(ok ? 'ok' : 'fail');
+    } catch (e: any) {
+      // The reason MUST reach the user. This catch used to be bare `catch {}`,
+      // so a 429 rate limit, a 402 out-of-credit, a 404 wrong model id and a dead
+      // network all rendered as the same "Not responding — check API key / model
+      // ID". That sent a user hunting a key problem while the real answer was a
+      // free-tier rate limit.
       setModelTestResult('fail');
+      setModelTestDetail(explainCloudFailure(e));
       const { setCachedCloudTestResult } = await import('../lib/cloudProviderFactory');
       setCachedCloudTestResult('fail');
     } finally {
@@ -560,14 +575,21 @@ export function Settings() {
       // 3. Commit AI settings to Zustand store (persisted to localStorage)
       // Custom endpoint fields are separate local state — must be explicitly included
       // here otherwise Zustand retains stale values and reverts on next mount/restart.
-      aiSettingsStore.updateSettings({
+      // These five live in their own React state, not in aiDraft, but they ARE
+      // compared by the dirty check — so after saving, the store held the new
+      // value while the draft still held the old one and the banner said
+      // "Unsaved changes" forever, however many times you pressed Save. Fold
+      // them back into the draft so it matches what was actually written.
+      const savedAi = {
         ...aiDraft,
         aiProvider,
         cloudProvider,
         customEndpointUrl,
         customEndpointApiKey,
         customEndpointModel,
-      });
+      };
+      aiSettingsStore.updateSettings(savedAi);
+      setAiDraft(savedAi);
 
       // 5. Apply ALL cloud service credentials immediately so switching providers
       //    mid-session works without a restart. Both keys are always written.
@@ -1095,10 +1117,24 @@ export function Settings() {
                       )}
                       {modelTestResult === 'fail' && (
                         <span className="text-[11px] text-destructive font-medium flex items-center gap-1">
-                          ✗ Not responding — check API key / model ID
+                          ✗ Not responding
                         </span>
                       )}
                     </div>
+                    {/* The actual reason. Without this the user is told to check
+                        a key that was never the problem. */}
+                    {modelTestResult === 'fail' && modelTestDetail && (
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+                        {modelTestDetail}
+                      </p>
+                    )}
+                    {isFreeOpenRouterModel(openRouterModel) && (
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-amber-600">
+                        Free model selected. OpenRouter caps <code>:free</code> models per minute and
+                        per day regardless of your credit balance, and one Atlas turn can make several
+                        calls. If you hit rate limits, switch to a paid model — your credit covers it.
+                      </p>
+                    )}
                   </div>
                 )}
 

@@ -312,14 +312,47 @@ pub async fn auto_start_if_configured(data_dir: PathBuf) {
             println!("[TelegramBot] Pre-warming model for Telegram requests...");
             let _ = crate::commands::warm_model(&telegram_model()).await;
 
-            match start(token, data_dir).await {
-                Ok(username) => println!("[TelegramBot] Auto-started as {}", username),
-                Err(e) => {
-                    eprintln!(
-                        "[TelegramBot] Auto-start failed: {} — check token in Settings",
-                        e
-                    )
+            // Retry before giving up. `start()` validates the token against
+            // api.telegram.org, and at boot the network stack is often not ready
+            // yet — a transient DNS/connect failure used to disable Telegram for
+            // the WHOLE session while telling the user to "check token in
+            // Settings", which was never the problem.
+            const ATTEMPTS: u32 = 4;
+            let mut last_err = String::new();
+            for attempt in 1..=ATTEMPTS {
+                match start(token.clone(), data_dir.clone()).await {
+                    Ok(username) => {
+                        println!("[TelegramBot] Auto-started as {}", username);
+                        return;
+                    }
+                    Err(e) => {
+                        last_err = e;
+                        // A rejected token will be rejected every time; only a
+                        // reachability problem is worth waiting out.
+                        let looks_like_bad_token = last_err.contains("401")
+                            || last_err.to_lowercase().contains("unauthorized");
+                        if looks_like_bad_token || attempt == ATTEMPTS {
+                            break;
+                        }
+                        let backoff = 3 * attempt as u64;
+                        println!(
+                            "[TelegramBot] Auto-start attempt {}/{} failed ({}) — retrying in {}s",
+                            attempt, ATTEMPTS, last_err, backoff
+                        );
+                        tokio::time::sleep(std::time::Duration::from_secs(backoff)).await;
+                    }
                 }
+            }
+            if last_err.contains("401") || last_err.to_lowercase().contains("unauthorized") {
+                eprintln!(
+                    "[TelegramBot] Auto-start failed: Telegram rejected the token ({}). Update it in Settings -> Integrations.",
+                    last_err
+                );
+            } else {
+                eprintln!(
+                    "[TelegramBot] Auto-start gave up after {} attempts: {}. The token is probably fine - api.telegram.org was unreachable at startup. Use Settings -> Integrations to start the bot once you are online.",
+                    ATTEMPTS, last_err
+                );
             }
         }
     }
