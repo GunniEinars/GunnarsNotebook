@@ -490,12 +490,13 @@ describe the address book and not write to it. Coverage is now:
 | Contacts | `list_contacts` | `create_contact`, `update_contact` |
 | Deliverables (Afurðir) | `list_deliverables` | `create_deliverable`, `update_deliverable` |
 | Meeting minutes (Fundargerð) | `list_meeting_minutes` | `create_meeting_minutes` |
-| Emails / Finance (Tímayfirlit) | `list_emails`, `list_finance_rows` | read-only for now |
+| Emails / Finance / Site photos | `list_emails`, `list_finance_rows`, `list_photos` | read-only for now |
+| Schedule | `check_schedule` | `reschedule_project` (computed from dependencies) |
 
 - **Guard: `assistantCoverage.test.ts`** — asserts every surface has its read AND
   change tools advertised, gated and implemented, and that each new `update_*`
   resolves through `resolveRegisterTarget` rather than trusting an id.
-- **Photos are the one real gap** — there is no `photo_*` Rust command to call.
+- **Photos are a renderer-side store** (localStorage via `photoDocumentationService`), not a Rust table — `list_photos` reads the same service the Photo Documentation tab does, so Atlas sees exactly what the user sees.
 - **Watch for a legacy unadvertised handler before adding a case.** `toolExecutor`
   already carried `create_deliverable` / `update_deliverable` / `list_deliverables`
   / `list_finance_rows` cases that nothing advertised — they took the id on faith,
@@ -514,6 +515,42 @@ describe the address book and not write to it. Coverage is now:
   that slack is the RAG/summary budget, and eating it to fit more tool signatures
   trades the user's documents for the catalogue. Long-tail tools (emails, finance,
   package/gate updates) are cloud-only for the same reason.
+
+### Scheduling is computed, not chosen
+
+`reschedule_project` runs a forward pass over the real predecessor graph
+([`scheduling.ts`](src/renderer/lib/scheduling.ts), pure/no-IPC). Rules, each
+load-bearing:
+
+- A task starts after everything it waits on has finished.
+- **Duration is preserved, never invented** — a 45-day tender stays 45 days when it slides.
+- Work never starts on a weekend.
+- `done` **and `archived`** tasks do not move, but their finish date still gates successors.
+- **A dependency cycle is REFUSED**, never broken to make the arithmetic close. A schedule that
+  looks authoritative and is wrong is worse than no schedule.
+- `preview: true` returns the chain and writes nothing.
+
+`check_schedule` is the read-only counterpart: violations (a task starting before its
+predecessor ends), tasks still dated in the past, and **how many tasks have no predecessor set** —
+it says outright that a re-baseline with zero dependencies is guesswork. Guards:
+`scheduling.test.ts` (rules), `rescheduleProject.test.ts` (wiring).
+
+### Never ask "is it done" — ask [`taskStatus.ts`](src/renderer/lib/taskStatus.ts)
+
+`task.status !== 'done'` was written out **51 times** across the renderer — overdue counts,
+health scores, the Atlas snapshot, every widget. That duplication is why the app had no way to
+shelve a task: any second terminal status would have counted archived work as OPEN in all 51
+places at once. So when Atlas was asked to clear a stale backlog it marked legacy tasks **`done`
+that were never done**, quietly corrupting completion metrics and health history.
+
+- `isOpenTask(t)` / `isCompletedTask(t)` / `isOverdueTask(t)` / `isTerminalStatus(s)`.
+- **`archived` is terminal but NOT completed** — deliberately not the inverse of open. Counting
+  it as done is the exact corruption this module exists to stop.
+- An unknown or empty status counts as **open**: losing a task off the board is worse than showing
+  one too many. An unrecognised status normalises to `todo`, never to a terminal state.
+- `normalizeTaskStatus` lives here now, not in `toolExecutor`, and maps the shelving words a
+  model actually uses (archived/shelved/cancelled/dropped).
+- Guard: `taskStatus.test.ts`.
 
 ### Atlas autonomous agent
 
@@ -585,6 +622,8 @@ describe the address book and not write to it. Coverage is now:
 | `src/renderer/lib/atlasPrompt.ts` | **Prompt assembly. Every system prompt comes from here** |
 | `src/renderer/lib/toolCatalog.ts` | Renders the model-facing tool list from `toolSchemas.ts` |
 | `src/renderer/lib/promptBudget.ts` | Fits `[system, history, user]` to the char budget; the user's message always survives |
+| `src/renderer/lib/scheduling.ts` | Forward-pass re-baseline from task dependencies; refuses cycles. Pure |
+| `src/renderer/lib/taskStatus.ts` | **What "open"/"done"/"overdue" mean.** Never compare `status` to a string |
 | `src/renderer/lib/dateFormat.ts` | **All user-facing date rendering (is-IS, day first).** Never call `toLocaleDateString` directly |
 | `src/renderer/lib/workingSet.ts` | Ids from this conversation`s `list_*` calls, injected into the live-context tail so a follow-up turn can address a row |
 | `src/renderer/lib/toolOutcome.ts` | `wasApplied()` — did the tool change anything? **Check before composing any confirmation**; a refused write must never be announced as done |

@@ -8,6 +8,7 @@
 
 import { tauriAdapter } from './tauriAdapter';
 import { formatDate } from './dateFormat';
+import { isCompletedTask } from './taskStatus';
 const invoke = (cmd: string, args?: any) => tauriAdapter.invoke(cmd, args);
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -167,7 +168,7 @@ export async function exportHandoverAsPDF(
 
   // ── Stats ──────────────────────────────────────────────────────────────────
 
-  const taskDone = (tasks || []).filter((t) => t.status === 'done').length;
+  const taskDone = (tasks || []).filter((t) => isCompletedTask(t)).length;
   const taskInProgress = (tasks || []).filter((t) => ['in_progress', 'in-progress'].includes(t.status)).length;
   const taskReview = (tasks || []).filter((t) => t.status === 'review').length;
   const taskBlocked = (tasks || []).filter((t) => t.status === 'blocked').length;

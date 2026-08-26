@@ -16,6 +16,7 @@ import { AgentContext, Note, RFI } from '../agentContext';
 import { AppEvent } from '../eventBus';
 import { MODELS } from '../models';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
+import { isOpenTask, isCompletedTask } from '../taskStatus';
 
 const RISK_AGENT_CONFIG: AgentConfig = {
     id: 'risk-agent',
@@ -325,7 +326,7 @@ export class RiskAgent extends BaseAgent {
 
         // Check for overdue tasks
         const overdueTasks = tasks.filter(
-            (t) => t.dueDate && t.dueDate < now && t.status !== 'done'
+            (t) => t.dueDate && t.dueDate < now && isOpenTask(t)
         );
 
         if (overdueTasks.length > 0) {
@@ -408,7 +409,7 @@ export class RiskAgent extends BaseAgent {
         const byStatus = {
             todo: tasks.filter((t) => t.status === 'todo').length,
             in_progress: tasks.filter((t) => t.status === 'in-progress').length,
-            done: tasks.filter((t) => t.status === 'done').length,
+            done: tasks.filter((t) => isCompletedTask(t)).length,
         };
         return `${tasks.length} total: ${byStatus.todo} todo, ${byStatus.in_progress} in progress, ${byStatus.done} done`;
     }

@@ -23,6 +23,7 @@ import { Button } from '../ui/button';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import type { Task, Project } from '@/shared/types';
 import { formatDateShort } from '../../lib/dateFormat';
+import { isOpenTask, isCompletedTask } from '../../lib/taskStatus';
 
 // ── Urgency scoring ───────────────────────────────────────────────────────────
 
@@ -124,7 +125,7 @@ function OverviewPanel({ allTasks, projects, onTaskSelect }: {
 }) {
   const now = Date.now();
 
-  const activeTasks = allTasks.filter(t => t.status !== 'done');
+  const activeTasks = allTasks.filter(t => isOpenTask(t));
   const overdue     = activeTasks.filter(t => t.dueDate && new Date(t.dueDate).getTime() < now);
   const dueToday    = activeTasks.filter(t => {
     if (!t.dueDate) return false;
@@ -133,7 +134,7 @@ function OverviewPanel({ allTasks, projects, onTaskSelect }: {
     return d.getTime() === today.getTime();
   });
   const inProgress  = allTasks.filter(t => t.status === 'in-progress');
-  const doneRecent  = allTasks.filter(t => t.status === 'done' && t.updatedAt && now - new Date(t.updatedAt).getTime() < 86_400_000);
+  const doneRecent  = allTasks.filter(t => isCompletedTask(t) && t.updatedAt && now - new Date(t.updatedAt).getTime() < 86_400_000);
 
   const focusTasks = useMemo(() => {
     return [...activeTasks]
@@ -392,7 +393,7 @@ function DetailPanel({ task, projects, onEdit, onDelete, onStatusChange, onDesel
           <Button size="sm" variant="outline" className="flex-1 gap-1.5 h-8 text-xs" onClick={onEdit}>
             <Pencil className="h-3 w-3" /> Edit
           </Button>
-          {task.status !== 'done' && (
+          {isOpenTask(task) && (
             <Button
               size="sm"
               variant="outline"
@@ -442,7 +443,7 @@ function DetailPanel({ task, projects, onEdit, onDelete, onStatusChange, onDesel
           <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">Atlas</span>
         </div>
         <p className="text-xs text-indigo-700 dark:text-indigo-300 leading-relaxed">
-          {task.status === 'done'
+          {isCompletedTask(task)
             ? 'Task completed. Consider reviewing any linked RFIs or risks that may need closing.'
             : days && days.color === 'text-red-500'
               ? `This task is overdue. Update the status or reassign the due date to keep the project health score accurate.`

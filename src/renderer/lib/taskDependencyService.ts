@@ -11,6 +11,7 @@
 
 import type { Task } from '../../shared/types';
 import { tauriAdapter } from './tauriAdapter';
+import { isOpenTask, isCompletedTask } from './taskStatus';
 
 // Helper to invoke Tauri commands
 async function invoke<T>(channel: string, data?: unknown): Promise<T> {
@@ -329,7 +330,7 @@ export function canStartTask(tasks: Task[], taskId: string): boolean {
 
     for (const depId of task.dependencies || []) {
         const depTask = tasks.find(t => t.id === depId);
-        if (depTask && depTask.status !== 'done') {
+        if (depTask && isOpenTask(depTask)) {
             return false;
         }
     }
@@ -342,7 +343,7 @@ export function canStartTask(tasks: Task[], taskId: string): boolean {
  */
 export function getBlockedTasks(tasks: Task[]): Task[] {
     return tasks.filter(task => {
-        if (task.status === 'done') return false;
+        if (isCompletedTask(task)) return false;
         return !canStartTask(tasks, task.id);
     });
 }

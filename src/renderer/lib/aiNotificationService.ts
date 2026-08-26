@@ -13,6 +13,7 @@
 import { eventBus } from './eventBus';
 import { userPreferences, UserPreferences } from './userPreferences';
 import { tauriAdapter } from './tauriAdapter';
+import { isCompletedTask } from './taskStatus';
 
 export interface NotificationItem {
   id: string;
@@ -121,12 +122,12 @@ class AINotificationService {
         tomorrow.setHours(23, 59, 59, 999);
 
         const overdue = tasks.filter(t => {
-          if (!t.dueDate || t.status === 'done') return false;
+          if (!t.dueDate || isCompletedTask(t)) return false;
           return new Date(t.dueDate) < now;
         });
 
         const dueTomorrow = tasks.filter(t => {
-          if (!t.dueDate || t.status === 'done') return false;
+          if (!t.dueDate || isCompletedTask(t)) return false;
           const dueDate = new Date(t.dueDate);
           return dueDate <= tomorrow && dueDate > now;
         });
@@ -168,7 +169,7 @@ class AINotificationService {
 
         // Schedule risk: tasks that are overdue and not yet done
         const overdueActive = tasks.filter(t => {
-          if (!t.dueDate || t.status === 'done') return false;
+          if (!t.dueDate || isCompletedTask(t)) return false;
           return new Date(t.dueDate) < now;
         });
 

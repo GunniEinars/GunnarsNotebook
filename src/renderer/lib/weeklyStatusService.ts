@@ -16,6 +16,7 @@ import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { tauriAdapter } from './tauriAdapter';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { formatDateTime, formatDate } from './dateFormat';
+import { isOpenTask } from './taskStatus';
 
 export type StatusReportLanguage = 'en' | 'is';
 
@@ -110,13 +111,13 @@ async function fetchWeekSnapshot(projectId: string) {
   // completedAt is the authoritative timestamp for when a task was marked done.
   // Fall back to updatedAt only when completedAt is absent (older tasks).
   const completedThisWeek = (tasks || []).filter((t: any) => {
-    if (t.status !== 'done') return false;
+    if (isOpenTask(t)) return false;
     const doneTs = t.completedAt ?? t.updatedAt;
     return doneTs && doneTs >= weekAgo;
   });
   const inProgress = (tasks || []).filter((t: any) => t.status === 'in-progress' || t.status === 'review');
   const overdue    = (tasks || []).filter(
-    (t: any) => t.status !== 'done' && t.dueDate && t.dueDate < now
+    (t: any) => isOpenTask(t) && t.dueDate && t.dueDate < now
   );
 
   const newRfis      = (rfis || []).filter((r: any) => r.createdAt && r.createdAt >= weekAgo);

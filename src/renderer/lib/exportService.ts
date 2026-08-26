@@ -11,6 +11,7 @@
 import type { Project, Task, Note, TimeSummary } from '../../shared/types';
 import { tauriAdapter } from './tauriAdapter';
 import { formatDateTime, formatDate } from './dateFormat';
+import { isCompletedTask } from './taskStatus';
 
 /** Escape HTML special characters to prevent XSS in generated documents */
 function escapeHtml(str: string): string {
@@ -61,7 +62,7 @@ function generateProjectReportHTML(
     notes: Note[],
     timeSummary?: TimeSummary
 ): string {
-    const completedTasks = tasks.filter(t => t.status === 'done');
+    const completedTasks = tasks.filter(t => isCompletedTask(t));
     const inProgressTasks = tasks.filter(t => t.status === 'in-progress');
     const todoTasks = tasks.filter(t => t.status === 'todo');
 

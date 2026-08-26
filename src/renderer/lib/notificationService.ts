@@ -12,6 +12,7 @@
 import type { Project, Task } from '../../shared/types';
 import { tauriAdapter } from './tauriAdapter';
 import { formatDate } from './dateFormat';
+import { isCompletedTask } from './taskStatus';
 
 // ============================================================================
 // Types
@@ -260,7 +261,7 @@ export function generateTaskDueNotifications(tasks: Task[]): Notification[] {
     const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
 
     for (const task of tasks) {
-        if (task.status === 'done' || !task.dueDate) continue;
+        if (isCompletedTask(task) || !task.dueDate) continue;
 
         const dueDate = new Date(task.dueDate);
 

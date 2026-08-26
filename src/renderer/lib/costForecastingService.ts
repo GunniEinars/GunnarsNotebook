@@ -19,6 +19,7 @@ import {
     formatCurrency,
 } from './costTrackingService';
 import { getTimeSummary } from './timeTrackingService';
+import { isCompletedTask } from './taskStatus';
 
 // ============================================================================
 // Types
@@ -263,7 +264,7 @@ function calculateEarnedValue(tasks: Task[], budget: number): number {
     for (const task of tasks) {
         const taskWeight = (task.estimatedHours || 8) / totalWeight;
         const taskBudget = budget * taskWeight;
-        const completion = task.status === 'done' ? 1 : 0.5; // Simplified
+        const completion = isCompletedTask(task) ? 1 : 0.5; // Simplified
         earnedValue += taskBudget * completion;
     }
 

@@ -16,6 +16,7 @@ import { AppEvent } from '../eventBus';
 import { MODELS } from '../models';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
 import { formatDate } from '../dateFormat';
+import { isOpenTask, isCompletedTask } from '../taskStatus';
 
 const INSIGHT_AGENT_CONFIG: AgentConfig = {
   id: 'insight-agent',
@@ -242,7 +243,7 @@ export class InsightAgent extends BaseAgent {
     const weekAgo = now - 7 * 24 * 60 * 60 * 1000;
 
     // Task completion rate
-    const doneTasks = tasks.filter((t) => t.status === 'done').length;
+    const doneTasks = tasks.filter((t) => isCompletedTask(t)).length;
     const completionRate = tasks.length > 0 ? (doneTasks / tasks.length) * 100 : 0;
 
     // Average task age
@@ -259,7 +260,7 @@ export class InsightAgent extends BaseAgent {
 
     // Overdue tasks
     const overdueTasks = tasks.filter(
-      (t) => { const dd = t.dueDate ?? t.due_date; return dd && dd < now && t.status !== 'done'; }
+      (t) => { const dd = t.dueDate ?? t.due_date; return dd && dd < now && isOpenTask(t); }
     ).length;
 
     // Open RFIs

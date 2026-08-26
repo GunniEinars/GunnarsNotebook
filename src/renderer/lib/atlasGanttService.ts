@@ -15,6 +15,7 @@ import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import type { Task } from '../../shared/types';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
+import { isOpenTask } from './taskStatus';
 
 export interface ProposedDependency {
   fromTaskId: string;
@@ -53,7 +54,7 @@ OUTPUT FORMAT (JSON array, or empty array if no dependencies make sense):
 
 function buildPrompt(tasks: Task[], projectName: string): string {
   const taskList = tasks
-    .filter((t) => t.status !== 'done')
+    .filter((t) => isOpenTask(t))
     .map((t) => {
       const parts = [`- ID: ${t.id}\n  Title: ${t.title}`];
       if (t.description) parts.push(`  Description: ${t.description.slice(0, 120)}`);

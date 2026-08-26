@@ -34,6 +34,7 @@ import { useToast } from '../ui/toast';
 import type { Project, Task, Note, CalendarEvent } from '@/shared/types';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { formatDateTime, formatDate } from '../../lib/dateFormat';
+import { isOpenTask, isCompletedTask } from '../../lib/taskStatus';
 
 interface HandoverViewProps {
   project: Project;
@@ -147,7 +148,7 @@ export function HandoverView({ project }: HandoverViewProps) {
 
   const now = Date.now();
 
-  const taskDone = tasks.filter((t) => t.status === 'done').length;
+  const taskDone = tasks.filter((t) => isCompletedTask(t)).length;
   const taskActive = tasks.filter((t) => ['in_progress', 'in-progress', 'review'].includes(t.status)).length;
   const taskBlocked = tasks.filter((t) => t.status === 'blocked').length;
   const taskTodo = tasks.filter((t) => t.status === 'todo').length;
@@ -170,7 +171,7 @@ export function HandoverView({ project }: HandoverViewProps) {
     .slice(0, 6);
 
   const openTaskList = tasks
-    .filter((t) => t.status !== 'done')
+    .filter((t) => isOpenTask(t))
     .sort((a, b) => {
       const order = ['blocked', 'in_progress', 'in-progress', 'review', 'todo'];
       return order.indexOf(a.status) - order.indexOf(b.status);
@@ -294,7 +295,7 @@ export function HandoverView({ project }: HandoverViewProps) {
           <CardTitle className="text-base flex items-center gap-2">
             <ListChecks className="h-4.5 w-4.5" />
             Open Tasks
-            <span className="ml-auto text-xs font-normal text-muted-foreground">{openTaskList.length} of {tasks.filter(t => t.status !== 'done').length}</span>
+            <span className="ml-auto text-xs font-normal text-muted-foreground">{openTaskList.length} of {tasks.filter(t => isOpenTask(t)).length}</span>
           </CardTitle>
         </CardHeader>
         <CardContent className="p-0">

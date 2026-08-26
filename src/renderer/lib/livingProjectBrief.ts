@@ -25,6 +25,7 @@ import { tauriAdapter } from './tauriAdapter';
 import { detectLanguage } from './catchup/languageDetector';
 import { eventBus } from './eventBus';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
+import { isOpenTask, isCompletedTask } from './taskStatus';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -356,7 +357,7 @@ export class LivingProjectBrief {
           const phaseName = tag.replace('phase:', '');
           const existing = phaseTaskCounts.get(phaseName) || { total: 0, completed: 0 };
           existing.total++;
-          if (task.status === 'done' || task.status === 'completed') {
+          if (isCompletedTask(task) || task.status === 'completed') {
             existing.completed++;
           }
           phaseTaskCounts.set(phaseName, existing);
@@ -391,14 +392,14 @@ export class LivingProjectBrief {
 
     // Update overall task stats
     brief.totalTasks = tasks.length;
-    brief.completedTasks = tasks.filter((t) => t.status === 'done' || t.status === 'completed').length;
+    brief.completedTasks = tasks.filter((t) => isCompletedTask(t) || t.status === 'completed').length;
 
     // Check for overdue tasks
     const now = new Date().getTime();
     brief.overdueTasks = tasks.filter((t: any) => {
       if (!t.dueDate) return false;
       const due = new Date(t.dueDate).getTime();
-      return due < now && t.status !== 'done' && t.status !== 'completed';
+      return due < now && isOpenTask(t) && t.status !== 'completed';
     }).length;
 
     brief.lastUpdated = new Date().toISOString();
@@ -823,12 +824,12 @@ UPDATED OVERVIEW:`;
 
     // Build context summary from live data
     const totalTasks = tasks.length;
-    const doneTasks = tasks.filter(t => t.status === 'done').length;
+    const doneTasks = tasks.filter(t => isCompletedTask(t)).length;
     const inProgress = tasks.filter(t => t.status === 'in-progress').length;
     const overdue = tasks.filter(t =>
-      t.dueDate && new Date(t.dueDate) < now && t.status !== 'done'
+      t.dueDate && new Date(t.dueDate) < now && isOpenTask(t)
     );
-    const highPriority = tasks.filter(t => t.priority === 'high' && t.status !== 'done');
+    const highPriority = tasks.filter(t => t.priority === 'high' && isOpenTask(t));
     const recentNoteLines = notes.slice(0, 8).map(n =>
       `- ${n.title}${n.content ? ': ' + String(n.content).slice(0, 120) : ''}`
     ).join('\n');

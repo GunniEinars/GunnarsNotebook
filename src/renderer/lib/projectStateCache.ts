@@ -12,6 +12,7 @@
 
 import { tauriAdapter } from './tauriAdapter';
 import { ragService } from './ragService';
+import { isOpenTask, isCompletedTask } from './taskStatus';
 
 // ============================================================================
 // Types
@@ -229,9 +230,9 @@ class ProjectStateCache {
 
       // Calculate counts
       const taskCount = taskList.length;
-      const doneTaskCount = taskList.filter((t) => t.status === 'done').length;
+      const doneTaskCount = taskList.filter((t) => isCompletedTask(t)).length;
       const overdueTaskCount = taskList.filter(
-        (t) => t.dueDate && t.dueDate < now && t.status !== 'done'
+        (t) => t.dueDate && t.dueDate < now && isOpenTask(t)
       ).length;
       const rfiCount = rfiList.length;
       const openRfiCount = rfiList.filter((r) => r.status === 'open').length;

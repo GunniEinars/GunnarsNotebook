@@ -46,6 +46,8 @@ const COVERAGE: Array<{ surface: string; read: string; write: string[] }> = [
   { surface: 'Meeting minutes', read: 'list_meeting_minutes', write: ['create_meeting_minutes'] },
   { surface: 'Emails', read: 'list_emails', write: [] },
   { surface: 'Finance / hours', read: 'list_finance_rows', write: [] },
+  { surface: 'Site photos', read: 'list_photos', write: [] },
+  { surface: 'Schedule', read: 'check_schedule', write: ['reschedule_project'] },
 ];
 
 describe('Atlas can work every surface', () => {
@@ -63,7 +65,7 @@ describe('Atlas can work every surface', () => {
     // model's whole tool knowledge, so an omission makes a register invisible.
     const local = new Set(getLocalChatTools().map((t) => t.function.name));
     for (const { surface, read } of COVERAGE) {
-      if (surface === 'Emails' || surface === 'Finance / hours') continue;
+      if (['Emails', 'Finance / hours', 'Site photos'].includes(surface)) continue;
       expect(local.has(read), `${read} missing from the local catalogue`).toBe(true);
     }
   });

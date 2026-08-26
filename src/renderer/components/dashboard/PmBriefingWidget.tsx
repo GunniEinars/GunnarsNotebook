@@ -22,6 +22,7 @@ import { DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { getProjectBrief } from '../../lib/livingProjectBrief';
 import type { Task } from '@/shared/types';
+import { isOpenTask } from '../../lib/taskStatus';
 
 interface BriefingData {
   overdue: Task[];
@@ -61,7 +62,7 @@ async function fetchBriefingData(): Promise<BriefingData> {
     tauriAdapter.invoke<any[]>('transmittal:list', {}).catch(() => [] as any[]),
   ]);
 
-  const openTasks = (tasks || []).filter((t) => t.status !== 'done');
+  const openTasks = (tasks || []).filter((t) => isOpenTask(t));
   const now = new Date();
   now.setHours(0, 0, 0, 0);
 

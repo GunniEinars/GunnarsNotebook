@@ -101,6 +101,7 @@ async function getRFISummary(projectId: string): Promise<RFISummary> {
 }
 import { getPhotoSummary, type PhotoSummary } from './photoDocumentationService';
 import { formatDate } from './dateFormat';
+import { isOpenTask, isCompletedTask } from './taskStatus';
 
 // ============================================================================
 // Types
@@ -350,7 +351,7 @@ function generateExecutiveSummarySection(
 ): ReportSection {
   const { project, tasks, costSummary, riskSummary, costForecast } = data;
 
-  const completedTasks = tasks.filter(t => t.status === 'done').length;
+  const completedTasks = tasks.filter(t => isCompletedTask(t)).length;
   const totalTasks = tasks.length;
   const progressPercent = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
@@ -444,7 +445,7 @@ function generateProgressSection(
   const statusCounts = {
     pending: tasks.filter(t => t.status === 'todo').length,
     'in-progress': tasks.filter(t => t.status === 'in-progress').length,
-    done: tasks.filter(t => t.status === 'done').length,
+    done: tasks.filter(t => isCompletedTask(t)).length,
   };
 
   const totalHours = timeSummary.totalMinutes / 60;
@@ -832,7 +833,7 @@ function generateNextStepsSection(
 
   // Find upcoming tasks
   const upcomingTasks = tasks
-    .filter(t => t.status !== 'done')
+    .filter(t => isOpenTask(t))
     .slice(0, 5);
 
   const content = `
@@ -910,7 +911,7 @@ async function generateNarrative(
 function createNarrativePrompt(data: ReportData, config: ReportConfig): string {
   const { project, tasks, costSummary, riskSummary, costForecast } = data;
 
-  const completedTasks = tasks.filter(t => t.status === 'done').length;
+  const completedTasks = tasks.filter(t => isCompletedTask(t)).length;
   const progressPercent = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0;
 
   return `Generate a ${config.narrativeStyle} project status narrative for a construction project report.
@@ -935,7 +936,7 @@ ${config.language === 'is' ? 'Write in Icelandic.' : 'Write in English.'}`;
 function generateFallbackNarrative(data: ReportData, config: ReportConfig): string {
   const { project, tasks, costSummary, riskSummary, costForecast } = data;
 
-  const completedTasks = tasks.filter(t => t.status === 'done').length;
+  const completedTasks = tasks.filter(t => isCompletedTask(t)).length;
   const progressPercent = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0;
 
   if (config.language === 'is') {

@@ -16,6 +16,7 @@ import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { tauriAdapter } from './tauriAdapter';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { formatDateTime } from './dateFormat';
+import { isOpenTask } from './taskStatus';
 
 export interface RiskNarrativeInput {
   projectId: string;
@@ -58,7 +59,7 @@ async function fetchProjectSnapshot(projectId: string) {
     tauriAdapter.invoke<any[]>('co:list',          { projectId }).catch(() => []),
   ]);
 
-  const openTasks    = (tasks || []).filter((t: any) => t.status !== 'done');
+  const openTasks    = (tasks || []).filter((t: any) => isOpenTask(t));
   const overdueTasks = openTasks.filter((t: any) => t.dueDate && t.dueDate < now);
   const blockedTasks = openTasks.filter((t: any) => t.status === 'blocked');
   const criticalTasks = openTasks.filter((t: any) => t.priority === 'critical' || t.priority === 'urgent');

@@ -16,6 +16,7 @@ import type { AgentPlan, AgentActionLogEntry, StepResultData } from './types';
 import { STORAGE_KEYS } from './types';
 import { appLog } from '../../store/useLogStore';
 import { formatDateShort } from '../dateFormat';
+import { isOpenTask } from '../taskStatus';
 
 const MAX_CACHE_ENTRIES = 200;
 
@@ -340,7 +341,7 @@ export async function generateAgentDailyDigest(
             const openRfis    = (rfis  || []).filter((r: any) => !['answered','closed'].includes(r.status));
             const overdueRfis = openRfis.filter((r: any) => r.responseDue && r.responseDue < now);
             const critRisks   = (risks || []).filter((r: any) => r.status === 'open' && (r.riskScore ?? 0) >= 15);
-            const overdueTasks = (tasks || []).filter((t: any) => t.dueDate && t.dueDate < now && t.status !== 'done');
+            const overdueTasks = (tasks || []).filter((t: any) => t.dueDate && t.dueDate < now && isOpenTask(t));
 
             const alerts: string[] = [];
             if (overdueRfis.length > 0) {

@@ -13,6 +13,7 @@ import { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { MapPin, Users, Clock } from 'lucide-react';
 import type { CalendarEvent, Project, Task } from '@/shared/types';
+import { isCompletedTask } from '../../lib/taskStatus';
 
 interface Props {
   events: CalendarEvent[];
@@ -59,7 +60,7 @@ export function TodayStrip({ events, allTasks, projects, selectedEventId, onEven
     const now = Date.now();
     const map = new Map<string, number>();
     for (const t of allTasks) {
-      if (!t.projectId || t.status === 'done') continue;
+      if (!t.projectId || isCompletedTask(t)) continue;
       if (t.dueDate && new Date(t.dueDate).getTime() < now) {
         map.set(t.projectId, (map.get(t.projectId) ?? 0) + 1);
       }

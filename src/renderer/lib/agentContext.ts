@@ -7,6 +7,7 @@
 
 import { eventBus, AppEvent } from './eventBus';
 import { tauriAdapter } from './tauriAdapter';
+import { isOpenTask, isCompletedTask } from './taskStatus';
 
 // Type definitions for context data
 export interface Project {
@@ -384,11 +385,11 @@ getRFIs: async (projectId: string) => {
             for (const task of tasks) {
               tasksByStatus[task.status as keyof typeof tasksByStatus]++;
 
-              if (task.status === 'done') {
+              if (isCompletedTask(task)) {
                 completedTasks++;
               }
 
-              if (task.dueDate && task.dueDate < now && task.status !== 'done') {
+              if (task.dueDate && task.dueDate < now && isOpenTask(task)) {
                 overdueTasks++;
               }
 
@@ -396,7 +397,7 @@ getRFIs: async (projectId: string) => {
                 task.dueDate &&
                 task.dueDate > now &&
                 task.dueDate <= oneWeekFromNow &&
-                task.status !== 'done'
+                isOpenTask(task)
               ) {
                 upcomingDeadlines.push({
                   projectId: project.id,
@@ -448,7 +449,7 @@ getRFIs: async (projectId: string) => {
 
             // Check for overdue tasks
             const overdue = tasks.filter(
-              (t: Task) => t.dueDate && t.dueDate < now && t.status !== 'done'
+              (t: Task) => t.dueDate && t.dueDate < now && isOpenTask(t)
             );
 
             if (overdue.length >= 3) {

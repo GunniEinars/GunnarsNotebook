@@ -17,6 +17,7 @@ import { MODELS } from '../models';
 import { toolExecutor } from '../toolExecutor';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
 import { formatDate } from '../dateFormat';
+import { isOpenTask } from '../taskStatus';
 
 const SCHEDULE_AGENT_CONFIG: AgentConfig = {
     id: 'schedule-agent',
@@ -161,7 +162,7 @@ export class ScheduleAgent extends BaseAgent {
         // Find dependent tasks
         const allTasks = await context.getTasks(data.projectId);
         const dependentTasks = allTasks.filter(
-            (t) => t.dependencies?.includes(data.taskId!) && t.status !== 'done'
+            (t) => t.dependencies?.includes(data.taskId!) && isOpenTask(t)
         );
 
         if (dependentTasks.length === 0) {

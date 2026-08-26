@@ -12,6 +12,7 @@ import { ipc } from '../ipc';
 import type { AgentObservation, AgentTaskItem } from './types';
 import { isTaskSnoozed, purgeSnoozedTasks } from './snoozeService';
 import { appLog, appWarn } from '../../store/useLogStore';
+import { isCompletedTask } from '../taskStatus';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -120,11 +121,11 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
     observation.taskSummary.total       = tasks.length;
     observation.taskSummary.todo        = tasks.filter((t) => t.status === 'todo').length;
     observation.taskSummary.inProgress  = tasks.filter((t) => t.status === 'in-progress').length;
-    observation.taskSummary.done        = tasks.filter((t) => t.status === 'done').length;
+    observation.taskSummary.done        = tasks.filter((t) => isCompletedTask(t)).length;
 
     // ── Overdue tasks (have a due date, not done, past due, not snoozed) ─────
     const overdueTasks = tasks.filter((t) => {
-      if (!t.dueDate || t.status === 'done') return false;
+      if (!t.dueDate || isCompletedTask(t)) return false;
       if (isTaskSnoozed(t.id)) return false;
       return new Date(t.dueDate).getTime() < now;
     });
@@ -151,7 +152,7 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
 
     // ── Stalled tasks (not done, no update in 7+ days, not snoozed) ─────────
     const stalledRaw = tasks.filter((t) => {
-      if (t.status === 'done') return false;
+      if (isCompletedTask(t)) return false;
       if (isTaskSnoozed(t.id)) return false;
       const updatedAt = t.updatedAt || t.createdAt || 0;
       return updatedAt < stalledCutoff;
@@ -178,14 +179,14 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
 
     // ── Upcoming tasks (due within 7 days, not done) ─────────────────────────
     const upcomingRaw = tasks.filter((t) => {
-      if (!t.dueDate || t.status === 'done') return false;
+      if (!t.dueDate || isCompletedTask(t)) return false;
       const due = new Date(t.dueDate).getTime();
       return due >= now && due <= now + WEEK_MS;
     });
 
     observation.deadlineSummary.upcoming7d = upcomingRaw.length;
     observation.deadlineSummary.upcoming30d = tasks.filter((t) => {
-      if (!t.dueDate || t.status === 'done') return false;
+      if (!t.dueDate || isCompletedTask(t)) return false;
       const due = new Date(t.dueDate).getTime();
       return due >= now && due <= now + MONTH_MS;
     }).length;

@@ -3,6 +3,7 @@
 
 import type { Project, Task, Note, CalendarEvent, KnowledgeBase, AppSettings, AIProvider } from '@/shared/types';
 import { generateDocumentInBrowser } from './browserDocGenerator';
+import { isCompletedTask } from './taskStatus';
 
 // In-memory storage for development, initialized from localStorage if available
 const DEFAULT_STORAGE = {
@@ -543,7 +544,7 @@ const handlers: Record<string, (input: any) => any> = {
       knowledgeBases,
       taskSummary: {
         total: tasks.length,
-        done: tasks.filter((t: Task) => t.status === 'done').length,
+        done: tasks.filter((t: Task) => isCompletedTask(t)).length,
         inProgress: tasks.filter((t: Task) => t.status === 'in-progress').length,
         todo: tasks.filter((t: Task) => t.status === 'todo').length,
       }

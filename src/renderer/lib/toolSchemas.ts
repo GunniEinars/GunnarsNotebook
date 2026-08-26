@@ -185,7 +185,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           status: {
             type: 'string',
-            enum: ['todo', 'in-progress', 'review', 'blocked', 'done'],
+            enum: ['todo', 'in-progress', 'review', 'blocked', 'done', 'archived'],
             description: 'Task status',
           },
           dueDate: { type: 'string', description: 'Due date in YYYY-MM-DD format' },
@@ -219,7 +219,7 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'update_task',
       description:
-        'Update one existing task. Pass the task id from list_tasks — call list_tasks first when you do not have it. Without an id the task is looked up by title, and an ambiguous title is refused rather than guessed, so ids are the reliable way to change several tasks in one turn.',
+        'Update one existing task. Use status "archived" to take stale work off the board — NEVER mark something "done" that was not actually done, because completion metrics and project health are built on that. Pass the task id from list_tasks — call list_tasks first when you do not have it. Without an id the task is looked up by title, and an ambiguous title is refused rather than guessed, so ids are the reliable way to change several tasks in one turn.',
       parameters: {
         type: 'object',
         properties: {
@@ -254,7 +254,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           status: {
             type: 'string',
-            enum: ['todo', 'in-progress', 'review', 'blocked', 'done'],
+            enum: ['todo', 'in-progress', 'review', 'blocked', 'done', 'archived'],
           },
           dueDate: { type: 'string', description: 'New due date in YYYY-MM-DD format' },
           startDate: { type: 'string', description: 'New start date in YYYY-MM-DD format' },
@@ -269,6 +269,75 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
         },
         required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'reschedule_project',
+      description:
+        'COMPUTE a re-baseline from the task dependencies instead of choosing dates yourself. Every task is placed after the ones it waits on, keeps the duration it already has, and never starts on a weekend; done tasks stay put but still gate what follows. Use this for "re-baseline", "shift the programme", "we start on X now". If tasks have no dependencies set yet, set them first with update_tasks — a computed schedule beats an invented one. Returns the proposed chain; a dependency loop is refused, not guessed around.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Project to re-baseline' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          startFrom: {
+            type: 'string',
+            description: 'Earliest date any movable task may start, YYYY-MM-DD',
+          },
+          preview: {
+            type: 'boolean',
+            description:
+              'True to show the computed chain WITHOUT writing it. Use when the user has not yet agreed to the new dates.',
+          },
+          only: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Restrict the writes to these task ids. Everything else still constrains the maths but is left alone.',
+          },
+        },
+        required: ['startFrom'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_photos',
+      description:
+        'List site photos for a project with their category, status, caption and anything the vision model flagged — safety concerns and quality issues. Use to answer "what did we photograph on site", "any safety issues in the photos", or before raising a risk from a site visit.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          category: {
+            type: 'string',
+            description: 'Filter: progress, safety, quality, defect, receipt, other',
+          },
+          concernsOnly: {
+            type: 'boolean',
+            description: 'True to return only photos where the analysis found a safety or quality issue.',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'check_schedule',
+      description:
+        'Read-only schedule health for a project: tasks that start before a predecessor finishes, tasks still dated in the past, and how many have no dependencies set. Use before proposing a re-baseline, or to answer "is the programme consistent".',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+        },
       },
     },
   },
@@ -305,12 +374,18 @@ const CHAT_TOOLS: ToolSchema[] = [
                 title: { type: 'string', description: 'NEW title — this RENAMES the task.' },
                 status: {
                   type: 'string',
-                  enum: ['todo', 'in-progress', 'review', 'blocked', 'done'],
+                  enum: ['todo', 'in-progress', 'review', 'blocked', 'done', 'archived'],
                 },
                 priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
                 dueDate: { type: 'string', description: 'New due date, YYYY-MM-DD' },
                 startDate: { type: 'string', description: 'New start date, YYYY-MM-DD' },
                 assignee: { type: 'string' },
+                dependencies: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description:
+                    'Ids of tasks that must finish BEFORE this one. Set these, then call reschedule_project to compute dates from them.',
+                },
               },
             },
           },
@@ -330,7 +405,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           projectId: { type: 'string', description: 'Filter by project ID or name' },
           status: {
             type: 'string',
-            enum: ['todo', 'in-progress', 'review', 'blocked', 'done'],
+            enum: ['todo', 'in-progress', 'review', 'blocked', 'done', 'archived'],
           },
           priority: {
             type: 'string',
@@ -1631,6 +1706,8 @@ const LOCAL_TOOL_NAMES = new Set([
   'create_task',
   'update_task',
   'update_tasks',
+  'check_schedule',
+  'reschedule_project',
   'delete_task',
   'list_tasks',
   // Events

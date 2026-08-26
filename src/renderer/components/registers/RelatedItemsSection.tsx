@@ -10,6 +10,7 @@
 import { useState, useEffect } from 'react';
 import { Link2, CheckSquare, AlertTriangle, Loader2, ExternalLink } from 'lucide-react';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { isCompletedTask } from '../../lib/taskStatus';
 
 // ── RFI → related Tasks ───────────────────────────────────────────────────────
 
@@ -52,7 +53,7 @@ function RfiTasksSection({ sourceId, projectId, subject, rfiNo }: { sourceId: st
           <CheckSquare className="h-3 w-3 text-blue-500 shrink-0" />
           <span className="text-xs truncate">{t.title}</span>
           <span className={`text-[10px] px-1 rounded shrink-0 ${
-            t.status === 'done' ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300' :
+            isCompletedTask(t) ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300' :
             t.status === 'in-progress' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300' :
             'bg-muted text-muted-foreground'
           }`}>{t.status?.replace('-', ' ')}</span>
@@ -141,7 +142,7 @@ function RiskTasksSection({ riskTitle, projectId }: { riskTitle: string; project
           <AlertTriangle className="h-3 w-3 text-amber-500 shrink-0" />
           <span className="text-xs truncate">{t.title}</span>
           <span className={`text-[10px] px-1 rounded shrink-0 ${
-            t.status === 'done' ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300' :
+            isCompletedTask(t) ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300' :
             'bg-muted text-muted-foreground'
           }`}>{t.status?.replace('_', ' ')}</span>
         </div>

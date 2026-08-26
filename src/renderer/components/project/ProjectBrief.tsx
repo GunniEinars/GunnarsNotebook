@@ -40,6 +40,7 @@ import {
 } from '../../lib/livingProjectBrief';
 import type { Project } from '@/shared/types';
 import { formatDate } from '../../lib/dateFormat';
+import { isOpenTask, isCompletedTask } from '../../lib/taskStatus';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -134,7 +135,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
       const co = coList ?? [];
 
       const taskOverdue = t.filter(
-        (x: any) => x.dueDate && new Date(x.dueDate).getTime() < now && x.status !== 'done'
+        (x: any) => x.dueDate && new Date(x.dueDate).getTime() < now && isOpenTask(x)
       );
       // RFI statuses: draft | submitted | under_review | answered | closed | rejected
       const RFI_RESOLVED = ['closed', 'answered', 'rejected'];
@@ -156,7 +157,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
       const newHealth: RegisterHealth = {
         tasks: {
           total: t.length,
-          done: t.filter((x: any) => x.status === 'done').length,
+          done: t.filter((x: any) => isCompletedTask(x)).length,
           inProgress: t.filter((x: any) => x.status === 'in-progress').length,
           overdue: taskOverdue.length,
         },

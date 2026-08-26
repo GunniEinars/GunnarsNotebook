@@ -28,6 +28,7 @@ import {
   DialogTitle,
 } from '../components/ui/dialog';
 import { formatDate } from '../lib/dateFormat';
+import { isOpenTask, isCompletedTask } from '../lib/taskStatus';
 
 // Construction phase order — determines group sort order in list view
 const PHASE_ORDER = [
@@ -59,12 +60,12 @@ function groupTasksByPhase(tasks: Task[]): TaskGroup[] {
   for (const phase of PHASE_ORDER) {
     if (map.has(phase)) {
       const g = map.get(phase)!;
-      groups.push({ phase, tasks: g, doneCount: g.filter((t) => t.status === 'done').length });
+      groups.push({ phase, tasks: g, doneCount: g.filter((t) => isCompletedTask(t)).length });
     }
   }
   if (map.has('Unassigned')) {
     const g = map.get('Unassigned')!;
-    groups.push({ phase: 'Unassigned', tasks: g, doneCount: g.filter((t) => t.status === 'done').length });
+    groups.push({ phase: 'Unassigned', tasks: g, doneCount: g.filter((t) => isCompletedTask(t)).length });
   }
   return groups;
 }
@@ -92,9 +93,9 @@ function buildTasksHtml(tasks: Task[], groups: TaskGroup[], projectName?: string
     todo: 'To Do', 'in-progress': 'In Progress', review: 'Review', done: 'Done',
   };
 
-  const doneCount = tasks.filter(t => t.status === 'done').length;
+  const doneCount = tasks.filter(t => isCompletedTask(t)).length;
   const inProgressCount = tasks.filter(t => t.status === 'in-progress').length;
-  const overdueCount = tasks.filter(t => t.dueDate && new Date(t.dueDate).getTime() < Date.now() && t.status !== 'done').length;
+  const overdueCount = tasks.filter(t => t.dueDate && new Date(t.dueDate).getTime() < Date.now() && isOpenTask(t)).length;
 
   const fmtDate = (d: any) => {
     if (!d) return '';
@@ -104,10 +105,10 @@ function buildTasksHtml(tasks: Task[], groups: TaskGroup[], projectName?: string
   const groupHtml = groups.map(g => {
     const pct = g.tasks.length > 0 ? Math.round((g.doneCount / g.tasks.length) * 100) : 0;
     const rowsHtml = g.tasks.map((t, i) => {
-      const isOverdue = t.dueDate && new Date(t.dueDate).getTime() < Date.now() && t.status !== 'done';
+      const isOverdue = t.dueDate && new Date(t.dueDate).getTime() < Date.now() && isOpenTask(t);
       const pri = t.priority || 'medium';
       const sts = t.status || 'todo';
-      return `<tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'}${t.status === 'done' ? ';opacity:0.65' : ''}">
+      return `<tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'}${isCompletedTask(t) ? ';opacity:0.65' : ''}">
         <td style="padding:5px 8px;border-bottom:1px solid #f1f5f9;font-weight:600;font-size:8.5pt;color:#0f172a">${esc(t.title)}${t.description ? `<div style="font-size:7.5pt;color:#64748b;margin-top:2px;font-weight:400">${esc(t.description.slice(0, 120))}${t.description.length > 120 ? '…' : ''}</div>` : ''}</td>
         <td style="padding:5px 8px;border-bottom:1px solid #f1f5f9;white-space:nowrap"><span style="padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[sts]};color:${statusColor[sts]};border:1px solid ${statusColor[sts]}40">${statusLabel[sts] || sts}</span></td>
         <td style="padding:5px 8px;border-bottom:1px solid #f1f5f9;white-space:nowrap"><span style="padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${priorityBg[pri]};color:${priorityColor[pri]};border:1px solid ${priorityColor[pri]}40">${pri.charAt(0).toUpperCase() + pri.slice(1)}</span></td>
@@ -807,7 +808,7 @@ export function Tasks() {
                   className="h-7 gap-1.5 text-xs"
                   onClick={() => {
                     const projName = projects.find(p => p.id === projectFilter)?.name;
-                    const printGroups = groupByPhase ? taskGroups : [{ phase: 'All Tasks', tasks: filteredTasks, doneCount: filteredTasks.filter(t => t.status === 'done').length }];
+                    const printGroups = groupByPhase ? taskGroups : [{ phase: 'All Tasks', tasks: filteredTasks, doneCount: filteredTasks.filter(t => isCompletedTask(t)).length }];
                     const ok = printHtmlReport(buildTasksHtml(filteredTasks, printGroups, projName));
                     if (ok) toast.success(`Printing ${filteredTasks.length} task${filteredTasks.length !== 1 ? 's' : ''}`);
                     else toast.error('Could not open print dialog');

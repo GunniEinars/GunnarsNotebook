@@ -18,6 +18,7 @@ import { Calendar, Clock, MoreVertical, Pencil, Trash2, CheckCircle2, Paperclip,
 import { emitDataChanged } from '../../lib/toolExecutor';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { formatDate } from '../../lib/dateFormat';
+import { isOpenTask, isCompletedTask } from '../../lib/taskStatus';
 
 interface TaskListProps {
   tasks: Task[];
@@ -83,7 +84,7 @@ export function TaskList({ tasks, onTaskClick, onTaskUpdated, onTaskDeleted, sel
     try {
       await tauriAdapter.invoke<any>('task:update', {
         id: task.id,
-        data: { status: task.status === 'done' ? 'todo' : 'done' }
+        data: { status: isCompletedTask(task) ? 'todo' : 'done' }
       });
       onTaskUpdated?.();
     } catch (error) {
@@ -107,13 +108,13 @@ export function TaskList({ tasks, onTaskClick, onTaskUpdated, onTaskDeleted, sel
         {tasks.map((task) => {
           const priority = priorityConfig[task.priority] || priorityConfig.medium;
           const status = statusConfig[task.status] || statusConfig.todo;
-          const isOverdue = task.dueDate && new Date(task.dueDate) < new Date() && task.status !== 'done';
+          const isOverdue = task.dueDate && new Date(task.dueDate) < new Date() && isOpenTask(task);
           const isSelected = selectionMode && selectedIds!.has(task.id);
 
           return (
             <Card
               key={task.id}
-              className={`cursor-pointer transition-all hover:shadow-md ${task.status === 'done' ? 'opacity-60' : ''} ${isSelected ? 'ring-2 ring-primary' : ''}`}
+              className={`cursor-pointer transition-all hover:shadow-md ${isCompletedTask(task) ? 'opacity-60' : ''} ${isSelected ? 'ring-2 ring-primary' : ''}`}
               onClick={(e) => {
                 if (selectionMode) { toggleSelect(task.id, e); return; }
                 onTaskClick?.(task);
@@ -138,15 +139,15 @@ export function TaskList({ tasks, onTaskClick, onTaskUpdated, onTaskDeleted, sel
                       <Button
                         variant="ghost"
                         size="icon"
-                        className={`h-6 w-6 shrink-0 mt-0.5 ${task.status === 'done' ? 'text-green-500' : 'text-muted-foreground'}`}
+                        className={`h-6 w-6 shrink-0 mt-0.5 ${isCompletedTask(task) ? 'text-green-500' : 'text-muted-foreground'}`}
                         onClick={(e) => handleQuickComplete(task, e)}
                       >
-                        <CheckCircle2 className={`h-5 w-5 ${task.status === 'done' ? 'fill-green-500' : ''}`} />
+                        <CheckCircle2 className={`h-5 w-5 ${isCompletedTask(task) ? 'fill-green-500' : ''}`} />
                       </Button>
                     )}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
-                        <h3 className={`font-semibold truncate ${task.status === 'done' ? 'line-through' : ''}`}>
+                        <h3 className={`font-semibold truncate ${isCompletedTask(task) ? 'line-through' : ''}`}>
                           {task.title}
                         </h3>
                         {isOverdue && (

@@ -47,6 +47,7 @@ import { MorningBriefBanner } from '../components/ai/MorningBriefBanner';
 import { useProjectHealthStore } from '../store/useProjectHealthStore';
 import { cn } from '@/shared/utils/cn';
 import { formatDate } from '../lib/dateFormat';
+import { isOpenTask, isCompletedTask } from '../lib/taskStatus';
 
 // ── health score helpers (mirrors ProjectHealthCard) ─────────────────────────
 
@@ -99,13 +100,13 @@ export function Dashboard() {
       setAllTasks(tasksList || []);
 
       const activeTasks    = (tasksList || []).filter((t: Task) => t.status === 'todo' || t.status === 'in-progress');
-      const completedTasks = (tasksList || []).filter((t: Task) => t.status === 'done');
+      const completedTasks = (tasksList || []).filter((t: Task) => isCompletedTask(t));
 
       const OPEN_RFI_STATUSES = new Set(['draft', 'submitted', 'under_review']);
       const openRfis = (rfis || []).filter((r: any) => OPEN_RFI_STATUSES.has(r.status)).length;
 
       // Upcoming tasks sorted by due date
-      const tasksWithDates = (tasksList || []).filter((t: Task) => t.dueDate && t.status !== 'done');
+      const tasksWithDates = (tasksList || []).filter((t: Task) => t.dueDate && isOpenTask(t));
       const sortedTasks = tasksWithDates.sort(
         (a: Task, b: Task) => new Date(a.dueDate!).getTime() - new Date(b.dueDate!).getTime()
       );
@@ -161,7 +162,7 @@ export function Dashboard() {
   // ── project completion data (with projectId for navigation) ───────────────
   const progressData = allProjects.map((project) => {
     const projectTasks = allTasks.filter((t) => t.projectId === project.id);
-    const completedCount = projectTasks.filter((t) => t.status === 'done').length;
+    const completedCount = projectTasks.filter((t) => isCompletedTask(t)).length;
     return {
       name: project.name.length > 20 ? project.name.slice(0, 20) + '…' : project.name,
       completed: completedCount,
@@ -374,7 +375,7 @@ export function Dashboard() {
             <ul role="list" className="space-y-2">
               {recentProjects.map((project) => {
                 const projectTasks = allTasks.filter((t) => t.projectId === project.id);
-                const doneTasks    = projectTasks.filter((t) => t.status === 'done').length;
+                const doneTasks    = projectTasks.filter((t) => isCompletedTask(t)).length;
                 const openTasks    = projectTasks.filter((t) => t.status === 'todo' || t.status === 'in-progress').length;
                 const pct          = projectTasks.length > 0 ? Math.round((doneTasks / projectTasks.length) * 100) : 0;
                 const hs           = healthScores[project.id];
@@ -514,7 +515,7 @@ export function Dashboard() {
                 { name: 'To Do',       value: allTasks.filter((t) => t.status === 'todo').length },
                 { name: 'In Progress', value: allTasks.filter((t) => t.status === 'in-progress').length },
                 { name: 'Review',      value: allTasks.filter((t) => t.status === 'review').length },
-                { name: 'Done',        value: allTasks.filter((t) => t.status === 'done').length },
+                { name: 'Done',        value: allTasks.filter((t) => isCompletedTask(t)).length },
               ].filter((d) => d.value > 0)}
             />
           </Suspense>

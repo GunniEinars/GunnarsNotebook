@@ -13,6 +13,7 @@ interface KanbanCardProps {
 
 import { priorityColors } from '../../lib/statusColors';
 import { formatDate } from '../../lib/dateFormat';
+import { isOpenTask } from '../../lib/taskStatus';
 
 const priorityConfig = priorityColors;
 
@@ -36,7 +37,7 @@ export const KanbanCard = memo(function KanbanCard({
   });
 
   const priority = priorityConfig[task.priority] || priorityConfig.medium;
-  const isOverdue = task.dueDate && new Date(task.dueDate) < new Date() && task.status !== 'done';
+  const isOverdue = task.dueDate && new Date(task.dueDate) < new Date() && isOpenTask(task);
 
   const handleClick = (_e: React.MouseEvent) => {
     if (!isDragging && onTaskClick) {

@@ -22,6 +22,7 @@ import { useToast } from '../components/ui/toast';
 import { EditTaskDialog } from '../components/task/EditTaskDialog';
 import type { Task, Project } from '@/shared/types';
 import { formatDateShort } from '../lib/dateFormat';
+import { isOpenTask } from '../lib/taskStatus';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -103,7 +104,7 @@ export function CapacityView() {
       setProjectMap(pMap);
 
       const relevant = (allTasks || []).filter(
-        (t) => t.status !== 'done' && t.projectId && activeIds.has(t.projectId)
+        (t) => isOpenTask(t) && t.projectId && activeIds.has(t.projectId)
       );
       setTasks(relevant);
     } catch (err) {

@@ -66,6 +66,7 @@ import { recordTtfMeasurement } from './ttfEma';
 import { compressContext } from './tokenJuice';
 import { fitMessagesToBudget } from './promptBudget';
 import { loadRelevantMemories, formatMemoriesForPrompt } from './atlasMemory';
+import { isOpenTask, isCompletedTask } from './taskStatus';
 
 // Local ToolCall interface for internal parsing
 interface ToolCall {
@@ -3623,7 +3624,7 @@ User's original request: "${message}"`;
       }
 
       // Tasks — open only, with ALL titles so the AI can avoid creating duplicates
-      const openTasks = taskList.filter((t: any) => t.status !== 'done');
+      const openTasks = taskList.filter((t: any) => isOpenTask(t));
       if (openTasks.length > 0) {
         const overdue = openTasks.filter(
           (t: any) => t.dueDate && new Date(t.dueDate) < todayMidnight
@@ -3742,7 +3743,7 @@ User's original request: "${message}"`;
         snapshot += 'No projects yet.\n';
       }
 
-      const openTasks = taskList.filter((t: any) => t.status !== 'done');
+      const openTasks = taskList.filter((t: any) => isOpenTask(t));
       const overdueTasks = openTasks.filter(
         (t: any) => t.dueDate && new Date(t.dueDate) < todayMidnight
       );
@@ -3991,6 +3992,8 @@ User's original request: "${message}"`;
       'create_task',
       'update_task',
       'update_tasks',
+      'check_schedule',
+      'reschedule_project',
       'delete_task',
       'list_tasks',
       // Events
@@ -4070,6 +4073,7 @@ User's original request: "${message}"`;
       'update_interface',
       'list_coordination',
       'list_contacts',
+      'list_photos',
       'list_finance_rows',
       'update_coordination_milestone',
       'update_procurement_package',
@@ -4354,10 +4358,10 @@ DO NOT respond in English or any other language under any circumstances.`;
       // Gather insight data from existing IPC
       const tasks = (await tauriAdapter.invoke<any[]>('task:list', { projectId })) || [];
       const overdue = tasks.filter(
-        (t: any) => t.dueDate && new Date(t.dueDate) < new Date() && t.status !== 'done'
+        (t: any) => t.dueDate && new Date(t.dueDate) < new Date() && isOpenTask(t)
       ).length;
       const blocked = tasks.filter((t: any) => t.status === 'blocked').length;
-      const done = tasks.filter((t: any) => t.status === 'done').length;
+      const done = tasks.filter((t: any) => isCompletedTask(t)).length;
       const progress = tasks.length > 0 ? Math.round((done / tasks.length) * 100) : 0;
       const insights = [`${progress}% complete (${done}/${tasks.length} tasks)`];
       if (overdue > 0) insights.push(`${overdue} overdue task${overdue > 1 ? 's' : ''}`);

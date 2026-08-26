@@ -14,6 +14,7 @@
 import { tauriAdapter } from './tauriAdapter';
 import { eventBus } from './eventBus';
 import { appLog, appWarn } from '../store/useLogStore';
+import { isOpenTask, isCompletedTask } from './taskStatus';
 
 export interface AutopilotAlert {
   id: string;
@@ -134,7 +135,7 @@ class AutopilotService {
       const now = Date.now();
       const overdue = tasks.filter(
         (t: any) =>
-          t.status !== 'done' &&
+          isOpenTask(t) &&
           t.dueDate &&
           new Date(t.dueDate).getTime() < now
       );
@@ -219,7 +220,7 @@ class AutopilotService {
       const nowMs = now.getTime();
 
       const dueThisWeek = tasks.filter((t: any) => {
-        if (t.status === 'done' || !t.dueDate) return false;
+        if (isCompletedTask(t) || !t.dueDate) return false;
         const dueMs = new Date(t.dueDate).getTime();
         return dueMs >= nowMs && dueMs <= weekEnd.getTime();
       });

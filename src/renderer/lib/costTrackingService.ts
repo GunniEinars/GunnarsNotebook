@@ -10,6 +10,7 @@
  */
 
 import type { Project, Task, TimeSummary } from '../../shared/types';
+import { isCompletedTask } from './taskStatus';
 
 // ============================================================================
 // Types
@@ -217,7 +218,7 @@ export function calculateProjectCostSummary(
     const variancePercent = totalBudget > 0 ? (totalVariance / totalBudget) * 100 : 0;
 
     // Calculate percent complete based on tasks
-    const completedTasks = tasks.filter(t => t.status === 'done').length;
+    const completedTasks = tasks.filter(t => isCompletedTask(t)).length;
     const percentComplete = tasks.length > 0 ? (completedTasks / tasks.length) * 100 : 0;
 
     return {

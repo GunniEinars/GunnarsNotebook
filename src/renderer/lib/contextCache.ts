@@ -9,6 +9,7 @@
 
 import { eventBus } from './eventBus';
 import { tauriAdapter } from './tauriAdapter';
+import { isCompletedTask } from './taskStatus';
 
 // ============================================================================
 // Types
@@ -300,7 +301,7 @@ export function getContextSummary(context: CachedProjectContext): string {
   // Tasks summary
   const todoTasks = context.tasks.filter((t: any) => t.status === 'todo');
   const inProgressTasks = context.tasks.filter((t: any) => t.status === 'in-progress');
-  const doneTasks = context.tasks.filter((t: any) => t.status === 'done');
+  const doneTasks = context.tasks.filter((t: any) => isCompletedTask(t));
 
   if (context.tasks.length > 0) {
     parts.push(

@@ -77,6 +77,7 @@ import {
 import { ScaffoldReviewModal } from '../components/project/ScaffoldReviewModal';
 import { createAndExtractSession, listSessions, type ScaffoldSession } from '../lib/scaffoldSessionService';
 import { formatDateTime, formatDate } from '../lib/dateFormat';
+import { isCompletedTask } from '../lib/taskStatus';
 
 const projectTypeLabels: Record<string, string> = {
   construction: '🏗️ Construction',
@@ -400,7 +401,7 @@ export function ProjectDetail() {
     total: tasks.length,
     todo: tasks.filter((t) => t.status === 'todo').length,
     inProgress: tasks.filter((t) => t.status === 'in-progress').length,
-    done: tasks.filter((t) => t.status === 'done').length,
+    done: tasks.filter((t) => isCompletedTask(t)).length,
   };
 
   return (

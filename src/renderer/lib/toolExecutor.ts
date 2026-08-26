@@ -29,7 +29,13 @@ import {
 import { DATA_CHANGED_EVENT } from './constants';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { recordListing } from './workingSet';
+import { normalizeTaskStatus } from './taskStatus';
+import {
+  rescheduleFrom as rescheduleFromDependencies,
+  findViolations as findScheduleViolations,
+} from './scheduling';
 import { formatDate } from './dateFormat';
+import { isOpenTask, isCompletedTask } from './taskStatus';
 
 // Re-export for backward compatibility with existing imports
 export { DATA_CHANGED_EVENT };
@@ -52,26 +58,6 @@ export function emitDataChanged(detail: DataChangedDetail) {
 }
 
 /** Normalize any LLM-generated status string to a valid TaskStatus enum value. */
-function normalizeTaskStatus(
-  raw: string | undefined
-): 'todo' | 'in-progress' | 'review' | 'blocked' | 'done' {
-  if (!raw) return 'todo';
-  const s = raw.toLowerCase().replace(/_/g, '-').trim();
-  if (
-    s === 'in-progress' ||
-    s === 'in progress' ||
-    s === 'inprogress' ||
-    s === 'active' ||
-    s === 'doing'
-  )
-    return 'in-progress';
-  if (s === 'done' || s === 'completed' || s === 'complete' || s === 'finished' || s === 'closed')
-    return 'done';
-  if (s === 'review' || s === 'in-review' || s === 'in review' || s === 'reviewing')
-    return 'review';
-  if (s === 'blocked' || s === 'block' || s === 'on-hold' || s === 'on hold') return 'blocked';
-  return 'todo';
-}
 
 /**
  * Render a stored timestamp back as YYYY-MM-DD for a confirmation message.
@@ -496,7 +482,7 @@ export class ToolExecutor {
                 .map((t: any) => {
                   const bits: string[] = [];
                   if (typeof t.dueDate === 'number') {
-                    const overdue = t.dueDate < now && t.status !== 'done';
+                    const overdue = t.dueDate < now && isOpenTask(t);
                     bits.push(`due ${formatTimestampAsDate(t.dueDate)}${overdue ? ' — OVERDUE' : ''}`);
                   } else {
                     bits.push('no due date');
@@ -689,7 +675,7 @@ export class ToolExecutor {
               const newNorm = normalizeTitle(String(taskData.title));
 
               const exactMatch = existingTasks.find(
-                (t: any) => normalizeTitle(t.title) === newNorm && t.status !== 'done'
+                (t: any) => normalizeTitle(t.title) === newNorm && isOpenTask(t)
               );
               if (exactMatch) {
                 console.warn(
@@ -703,7 +689,7 @@ export class ToolExecutor {
 
               // Fuzzy check: substring containment (catches "Review the contract" vs "Review contract")
               const fuzzyMatch = existingTasks.find((t: any) => {
-                if (t.status === 'done') return false;
+                if (isCompletedTask(t)) return false;
                 const existingNorm = normalizeTitle(t.title);
                 if (existingNorm.length < 4 || newNorm.length < 4) return false;
                 const shorter = existingNorm.length < newNorm.length ? existingNorm : newNorm;
@@ -1423,6 +1409,139 @@ export class ToolExecutor {
         }
 
         /**
+         * Re-baseline COMPUTED from dependencies rather than chosen by the model.
+         * The whole point: "re-sequence the critical path" used to mean the model
+         * picking dates that read well next to the titles. Now it means a forward
+         * pass over the real predecessor graph.
+         */
+        case 'reschedule_project':
+        case 'check_schedule': {
+          const sa = toolCall.args as Record<string, any>;
+          const schedProjectId = await resolveProjectRef(sa.projectId, sa._projectName);
+          if (!schedProjectId)
+            return {
+              content: 'Error: name the project to look at. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+
+          const projTasks =
+            (await tauriAdapter.invoke<any[]>('task:list', { projectId: schedProjectId })) || [];
+          if (projTasks.length === 0)
+            return { content: 'That project has no tasks. Nothing was changed.', metadata: { notApplied: true } };
+
+          const schedulable = projTasks.map((t: any) => ({
+            id: t.id,
+            title: t.title,
+            startDate: typeof t.startDate === 'number' ? t.startDate : null,
+            dueDate: typeof t.dueDate === 'number' ? t.dueDate : null,
+            dependencies: Array.isArray(t.dependencies) ? t.dependencies : [],
+            status: t.status,
+          }));
+
+          if (toolCall.name === 'check_schedule') {
+            const violations = findScheduleViolations(schedulable);
+            const nowMs = Date.now();
+            const stale = schedulable.filter(
+              (t) => isOpenTask(t) && typeof t.dueDate === 'number' && t.dueDate < nowMs
+            );
+            const linked = schedulable.filter((t) => (t.dependencies?.length ?? 0) > 0).length;
+            const parts = [
+              `Schedule check — ${schedulable.length} task(s), ${linked} with dependencies set.`,
+            ];
+            if (violations.length > 0) {
+              parts.push(
+                `\nStarts before its predecessor finishes (${violations.length}):\n` +
+                  violations
+                    .slice(0, 15)
+                    .map((v) => `  • "${v.title}" starts ${v.overlapDays}d before "${v.blockedByTitle}" ends (id: ${v.id})`)
+                    .join('\n')
+              );
+            }
+            if (stale.length > 0) {
+              parts.push(
+                `\nStill dated in the past (${stale.length}):\n` +
+                  stale
+                    .slice(0, 15)
+                    .map((t) => `  • "${t.title}" — due ${formatTimestampAsDate(t.dueDate)} (id: ${t.id})`)
+                    .join('\n')
+              );
+            }
+            if (linked === 0) {
+              parts.push(
+                `\nNo task has a predecessor set, so a re-baseline would have nothing to compute from. ` +
+                  `Set dependencies with update_tasks first — otherwise any new dates are guesswork.`
+              );
+            }
+            if (violations.length === 0 && stale.length === 0) parts.push('\nNo inconsistencies found.');
+            return { content: parts.join('\n') };
+          }
+
+          if (!sa.startFrom)
+            return {
+              content: 'Error: startFrom is required (YYYY-MM-DD). Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          const floor = normalizeDate(String(sa.startFrom), false);
+          if (!floor)
+            return {
+              content: `Error: could not read "${sa.startFrom}" as a date. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+
+          const only = Array.isArray(sa.only) && sa.only.length > 0 ? new Set<string>(sa.only) : undefined;
+          const plan = rescheduleFromDependencies(schedulable, floor, only ? { only } : undefined);
+          if (plan.kind === 'cycle') return { content: plan.message, metadata: { notApplied: true } };
+          if (plan.changes.length === 0)
+            return { content: 'Every task already sits where the dependencies put it. Nothing to change.' };
+
+          const lines = plan.changes.map(
+            (c) =>
+              `  • "${c.title}": ${formatTimestampAsDate(c.fromStart)} → ${formatTimestampAsDate(c.toStart)}` +
+              ` … due ${formatTimestampAsDate(c.fromDue)} → ${formatTimestampAsDate(c.toDue)}`
+          );
+
+          // Preview is a read: show the chain and write nothing.
+          if (sa.preview === true) {
+            return {
+              content:
+                `Computed re-baseline from ${formatTimestampAsDate(floor)} — ${plan.changes.length} task(s) would move:\n` +
+                `${lines.join('\n')}\n\nNothing was changed. Say the word and I will apply it.`,
+              metadata: { notApplied: true },
+            };
+          }
+
+          let written = 0;
+          const failed: string[] = [];
+          for (const c of plan.changes) {
+            try {
+              await tauriAdapter.invoke<any>('task:update', {
+                id: c.id,
+                data: { startDate: c.toStart, dueDate: c.toDue },
+              });
+              written++;
+            } catch (e) {
+              failed.push(`  ✗ "${c.title}" — ${e instanceof Error ? e.message : String(e)}`);
+            }
+          }
+          if (written > 0) emitDataChanged({ type: 'task', action: 'update', id: '', projectId: schedProjectId });
+
+          return written === 0
+            ? {
+                content: `Could not write any of the ${plan.changes.length} change(s):\n${failed.join('\n')}\nNothing was changed.`,
+                metadata: { notApplied: true },
+              }
+            : {
+                content:
+                  `Re-baselined ${written} task(s) from ${formatTimestampAsDate(floor)}, computed from the dependency chain:\n` +
+                  `${lines.join('\n')}` +
+                  (failed.length ? `\n${failed.length} failed:\n${failed.join('\n')}` : '') +
+                  (plan.unchanged.length
+                    ? `\n${plan.unchanged.length} task(s) left alone (done, or already correct).`
+                    : ''),
+              };
+        }
+
+        /**
          * Batch re-schedule. A re-baseline is one intent — "move these twelve
          * tasks" — and issuing it as twelve independent update_task calls gave
          * the model twelve independent chances to guess an id, with no shared
@@ -1485,6 +1604,8 @@ export class ToolExecutor {
             }
             if (rowData.priority) payload.priority = rowData.priority;
             if (rowData.assignee !== undefined) payload.assignee = rowData.assignee;
+            // Setting predecessors is what makes a COMPUTED re-baseline possible later.
+            if (Array.isArray(rowData.dependencies)) payload.dependencies = rowData.dependencies;
             if (rowData.dueDate) payload.dueDate = await parseNaturalLanguageDate(rowData.dueDate);
             if (rowData.startDate) payload.startDate = await parseNaturalLanguageDate(rowData.startDate);
 
@@ -1532,7 +1653,7 @@ export class ToolExecutor {
             const stillPast = after.filter(
               (t: any) =>
                 scopeIds.has(t.id) &&
-                t.status !== 'done' &&
+                isOpenTask(t) &&
                 typeof t.dueDate === 'number' &&
                 t.dueDate < nowMs
             );
@@ -1740,7 +1861,7 @@ export class ToolExecutor {
             content:
               `Project Summary for "${result.project.name}":\n` +
               `- Status: ${result.project.status}\n` +
-              `- Tasks: ${result.taskCount} (${result.tasks.filter((t: any) => t.status === 'done').length} completed)\n` +
+              `- Tasks: ${result.taskCount} (${result.tasks.filter((t: any) => isCompletedTask(t)).length} completed)\n` +
               `- Notes: ${result.noteCount}\n` +
               `- Events: ${result.eventCount}\n\n` +
               `Recent Tasks:\n` +
@@ -2337,11 +2458,11 @@ export class ToolExecutor {
                 filteredTasks = allTasks.filter((t) => t.status === 'in-progress');
                 break;
               case 'completed':
-                filteredTasks = allTasks.filter((t) => t.status === 'done');
+                filteredTasks = allTasks.filter((t) => isCompletedTask(t));
                 break;
               case 'overdue':
                 filteredTasks = allTasks.filter(
-                  (t) => t.status !== 'done' && t.dueDate && new Date(t.dueDate) < now
+                  (t) => isOpenTask(t) && t.dueDate && new Date(t.dueDate) < now
                 );
                 break;
             }
@@ -2434,10 +2555,10 @@ Your report must cover ONLY what the data supports:
 Use Markdown with bold headers. Be direct, specific, and analytical. Aim for 200-400 words — strategic depth grounded in real data, not a status recount or fictional narrative.`;
 
           const overdueTasks = filteredTasks.filter(
-            (t) => t.status !== 'done' && t.dueDate && new Date(t.dueDate) < new Date()
+            (t) => isOpenTask(t) && t.dueDate && new Date(t.dueDate) < new Date()
           );
           const upcomingDeadlines = filteredTasks
-            .filter((t) => t.status !== 'done' && t.dueDate && new Date(t.dueDate) >= new Date())
+            .filter((t) => isOpenTask(t) && t.dueDate && new Date(t.dueDate) >= new Date())
             .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
 
           const userPrompt = `Workspace Data Overview:
@@ -3003,6 +3124,51 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                     `- [${d.status}] ${d.title}${d.division ? ` (${d.division})` : ''}${typeof d.plannedDue === 'number' ? ` — due ${formatTimestampAsDate(d.plannedDue)}` : ''} (ID: ${d.id})`
                 )
                 .join('\n'),
+          };
+        }
+
+        case 'list_photos': {
+          const pa = toolCall.args as Record<string, any>;
+          const photoProj = await resolveProjectRef(pa.projectId, pa._projectName);
+          if (!photoProj)
+            return { content: 'Error: name the project whose photos you want.', metadata: { notApplied: true } };
+          // Photos are a renderer-side store, not a Rust table — same service
+          // the Photo Documentation tab reads, so Atlas sees exactly what the
+          // user sees.
+          const { listPhotos } = await import('./photoDocumentationService');
+          let shots = await listPhotos({ projectId: photoProj, ...(pa.category ? { category: pa.category } : {}) });
+          if (pa.concernsOnly === true) {
+            shots = shots.filter(
+              (p: any) =>
+                (p.aiAnalysis?.safetyConcerns?.length ?? 0) > 0 ||
+                (p.aiAnalysis?.qualityIssues?.length ?? 0) > 0
+            );
+          }
+          if (shots.length === 0)
+            return { content: pa.concernsOnly ? 'No photos with safety or quality concerns.' : 'No photos found for that project.' };
+          const withConcerns = shots.filter(
+            (p: any) =>
+              (p.aiAnalysis?.safetyConcerns?.length ?? 0) > 0 ||
+              (p.aiAnalysis?.qualityIssues?.length ?? 0) > 0
+          ).length;
+          return {
+            content:
+              `Found ${shots.length} photo(s)${withConcerns ? `, ${withConcerns} with a flagged concern` : ''}:\n` +
+              shots
+                .slice(0, 25)
+                .map((p: any) => {
+                  const flags: string[] = [];
+                  for (const c of p.aiAnalysis?.safetyConcerns ?? []) flags.push(`SAFETY: ${c}`);
+                  for (const q of p.aiAnalysis?.qualityIssues ?? []) flags.push(`QUALITY: ${q}`);
+                  return (
+                    `- [${p.category}/${p.status}] ${p.caption || p.fileName}` +
+                    ` — ${formatTimestampAsDate(new Date(p.capturedAt).getTime())}` +
+                    (flags.length ? `\n    ⚠ ${flags.slice(0, 3).join('; ')}` : '') +
+                    ` (ID: ${p.id})`
+                  );
+                })
+                .join('\n') +
+              (shots.length > 25 ? `\n…and ${shots.length - 25} more` : ''),
           };
         }
 
@@ -3730,10 +3896,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
           const now = Date.now();
           const overdueTasks = allTasks.filter(
-            (t: any) => t.status !== 'done' && t.dueDate && t.dueDate < now
+            (t: any) => isOpenTask(t) && t.dueDate && t.dueDate < now
           );
           const dueTodayTasks = allTasks.filter((t: any) => {
-            if (t.status === 'done' || !t.dueDate) return false;
+            if (isCompletedTask(t) || !t.dueDate) return false;
             const d = new Date(t.dueDate);
             return d.toISOString().split('T')[0] === todayISO;
           });

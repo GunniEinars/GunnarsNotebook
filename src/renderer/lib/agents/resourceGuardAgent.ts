@@ -11,6 +11,7 @@ import { AppEvent } from '../eventBus';
 import { MODELS } from '../models';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
 import { formatDate } from '../dateFormat';
+import { isOpenTask } from '../taskStatus';
 
 const RESOURCE_GUARD_CONFIG: AgentConfig = {
     id: 'resource-guard-agent',
@@ -64,7 +65,7 @@ export class ResourceGuardAgent extends BaseAgent {
 
     async process(_event: AppEvent, context: AgentContext): Promise<AgentResult | null> {
         const allTasks = await context.getAllTasks();
-        const activeTasks = allTasks.filter(t => t.status !== 'done');
+        const activeTasks = allTasks.filter(t => isOpenTask(t));
 
         if (activeTasks.length === 0) return null;
 

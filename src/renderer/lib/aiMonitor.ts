@@ -27,6 +27,7 @@ import { ollamaService } from './ollamaService';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { formatDate } from './dateFormat';
+import { isOpenTask } from './taskStatus';
 
 export interface MonitorAlert {
   type: 'overdue' | 'upcoming_deadline' | 'stale_project' | 'morning_brief';
@@ -143,7 +144,7 @@ class AiMonitor {
       const now = Date.now();
 
       const overdueTasks = allTasks.filter(
-        (t) => t.status !== 'done' && t.dueDate && t.dueDate < now
+        (t) => isOpenTask(t) && t.dueDate && t.dueDate < now
       );
       const inProgressTasks = allTasks.filter((t) => t.status === 'in-progress');
       const activeProjects = projects.filter((p) => p.status === 'active');
@@ -252,7 +253,7 @@ Be brief, actionable, and specific. No generic advice. No markdown formatting.`;
     try {
       const allTasks = (await tauriAdapter.invoke<any[]>('task:list', {})) || [];
       const now = Date.now();
-      const overdue = allTasks.filter((t) => t.status !== 'done' && t.dueDate && t.dueDate < now);
+      const overdue = allTasks.filter((t) => isOpenTask(t) && t.dueDate && t.dueDate < now);
 
       if (overdue.length === 0) return null;
 
@@ -283,7 +284,7 @@ Be brief, actionable, and specific. No generic advice. No markdown formatting.`;
       const deadline = now + UPCOMING_DEADLINE_HOURS * 60 * 60 * 1000;
 
       const upcoming = allTasks.filter(
-        (t) => t.status !== 'done' && t.dueDate && t.dueDate >= now && t.dueDate <= deadline
+        (t) => isOpenTask(t) && t.dueDate && t.dueDate >= now && t.dueDate <= deadline
       );
 
       if (upcoming.length === 0) return null;

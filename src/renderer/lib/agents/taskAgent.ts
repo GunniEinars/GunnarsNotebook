@@ -15,6 +15,7 @@ import { AppEvent } from '../eventBus';
 import { toolExecutor } from '../toolExecutor';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
 import { formatDate } from '../dateFormat';
+import { isOpenTask } from '../taskStatus';
 
 const TASK_AGENT_CONFIG: AgentConfig = {
     id: 'task-agent',
@@ -248,7 +249,7 @@ export class TaskAgent extends BaseAgent {
             // Check if this unblocks other tasks
             const allTasks = await context.getTasks(task.projectId);
             const dependentTasks = allTasks.filter(
-                (t) => t.dependencies?.includes(task.id) && t.status !== 'done'
+                (t) => t.dependencies?.includes(task.id) && isOpenTask(t)
             );
 
             if (dependentTasks.length > 0) {
@@ -289,7 +290,7 @@ export class TaskAgent extends BaseAgent {
             const allTasks = await context.getTasks(data.projectId);
             const incompleteDeps = task.dependencies.filter((depId) => {
                 const depTask = allTasks.find((t) => t.id === depId);
-                return depTask && depTask.status !== 'done';
+                return depTask && isOpenTask(depTask);
             });
 
             if (incompleteDeps.length > 0) {
@@ -366,7 +367,7 @@ export class TaskAgent extends BaseAgent {
         }
 
         const tasks = await context.getTasks(projectId);
-        const activeTasks = tasks.filter((t) => t.status !== 'done');
+        const activeTasks = tasks.filter((t) => isOpenTask(t));
 
         if (activeTasks.length === 0) {
             return null;

@@ -9,6 +9,7 @@ import { tauriAdapter } from '../lib/tauriAdapter';
 import { Button } from '../components/ui/button';
 import { FolderOpen, Plus, Sparkles } from 'lucide-react';
 import { NewProjectWithAI } from '../components/project/NewProjectWithAI';
+import { isCompletedTask } from '../lib/taskStatus';
 export interface ProjectTaskStats {
   total: number;
   done: number;
@@ -40,7 +41,7 @@ export function Projects() {
         if (!pid) continue;
         if (!stats[pid]) stats[pid] = { total: 0, done: 0, overdue: 0 };
         stats[pid].total++;
-        if (t.status === 'done') stats[pid].done++;
+        if (isCompletedTask(t)) stats[pid].done++;
         else if (t.dueDate && new Date(t.dueDate).getTime() < now) stats[pid].overdue++;
       }
       setTaskStats(stats);

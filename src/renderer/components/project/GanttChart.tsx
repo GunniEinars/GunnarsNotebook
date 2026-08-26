@@ -12,6 +12,7 @@ import { calculateCriticalPath } from '../../lib/taskDependencyService';
 import { addTaskDependency } from '../../lib/taskDependencyService';
 import { analyzeTaskSchedule, type ProposedDependency } from '../../lib/atlasGanttService';
 import { formatDate, formatDateShort } from '../../lib/dateFormat';
+import { isCompletedTask } from '../../lib/taskStatus';
 
 interface GanttChartProps {
   tasks: Task[];
@@ -70,7 +71,7 @@ function isInDependencyGraph(task: { predecessors: string[]; successors: string[
 //     (prevents the misleading "everything is red" that appears when no deps exist)
 
 function barColor(task: { status: string; isCritical: boolean; predecessors: string[]; successors: string[] }): string {
-  if (task.status === 'done')         return 'bg-emerald-500';
+  if (isCompletedTask(task))         return 'bg-emerald-500';
   if (task.status === 'in-progress')  return 'bg-blue-500';
   if (task.status === 'review')       return 'bg-violet-500';
   if (task.status === 'blocked')      return 'bg-orange-500';
@@ -114,7 +115,7 @@ function printGanttReport(tasksWithDeps: (Task & { isCritical?: boolean })[], pN
   const now = formatDate(Date.now());
   const total      = tasksWithDeps.length;
   const critical   = tasksWithDeps.filter((t) => (t as any).isCritical).length;
-  const done       = tasksWithDeps.filter((t) => t.status === 'done').length;
+  const done       = tasksWithDeps.filter((t) => isCompletedTask(t)).length;
   const inProgress = tasksWithDeps.filter((t) => t.status === 'in-progress').length;
   const milestones = tasksWithDeps.filter((t) => {
     if (!t.startDate || !t.dueDate) return false;
@@ -139,7 +140,7 @@ function printGanttReport(tasksWithDeps: (Task & { isCritical?: boolean })[], pN
       <td style="color:#475569;white-space:nowrap">${fmtDate(t.startDate)}</td>
       <td style="color:#475569;white-space:nowrap">${fmtDate(t.dueDate)}</td>
       <td style="text-align:center;color:#64748b">${isMilestoneRow ? '—' : days}</td>
-      <td><span style="display:inline-block;padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${sc.bg};color:${sc.color}">${t.status === 'in-progress' ? 'In Progress' : t.status === 'done' ? 'Done' : 'Todo'}</span></td>
+      <td><span style="display:inline-block;padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${sc.bg};color:${sc.color}">${t.status === 'in-progress' ? 'In Progress' : isCompletedTask(t) ? 'Done' : 'Todo'}</span></td>
       <td style="text-align:center;color:${isCritical ? '#dc2626' : '#94a3b8'};font-weight:${isCritical ? '700' : '400'}">${isCritical ? '●' : ''}</td>
       <td style="text-align:center">${isMilestoneRow ? '◆' : ''}</td>
     </tr>`;
@@ -256,7 +257,7 @@ export function GanttChart({
         : Math.max((taskEnd.getTime() - taskStart.getTime()) / MS_PER_DAY * pixelsPerDay, pixelsPerDay * 2);
 
       // Status-driven progress fill
-      const progress = task.status === 'done' ? 100 : task.status === 'in-progress' ? 50 : task.status === 'review' ? 75 : 0;
+      const progress = isCompletedTask(task) ? 100 : task.status === 'in-progress' ? 50 : task.status === 'review' ? 75 : 0;
 
       return { ...task, left, width, progress, taskStart, taskEnd, milestone };
     });
@@ -603,7 +604,7 @@ export function GanttChart({
                     onClick={() => onTaskClick?.(task)}
                     title={task.title}
                   >
-                    <div className={`w-3.5 h-3.5 rotate-45 ${task.status === 'done' ? 'bg-emerald-500' : 'bg-yellow-500'} shadow`} />
+                    <div className={`w-3.5 h-3.5 rotate-45 ${isCompletedTask(task) ? 'bg-emerald-500' : 'bg-yellow-500'} shadow`} />
                   </div>
                 );
               }

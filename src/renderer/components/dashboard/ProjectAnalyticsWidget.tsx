@@ -17,6 +17,7 @@ import { getTimeSummary } from '../../lib/timeTrackingService';
 import { getPhotoSummary } from '../../lib/photoDocumentationService';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { formatDate, formatDateShort } from '../../lib/dateFormat';
+import { isCompletedTask } from '../../lib/taskStatus';
 
 interface ProjectAnalyticsWidgetProps {
     project: Project;
@@ -77,7 +78,7 @@ export function ProjectAnalyticsWidget({
             ]);
 
             // Calculate progress
-            const completedTasks = tasks.filter(t => t.status === 'done').length;
+            const completedTasks = tasks.filter(t => isCompletedTask(t)).length;
             const progress = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0;
 
             // Calculate health score (weighted average)

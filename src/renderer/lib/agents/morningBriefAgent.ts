@@ -18,6 +18,7 @@ import { MODELS } from '../models';
 import { toolExecutor } from '../toolExecutor';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
 import { formatDate } from '../dateFormat';
+import { isOpenTask } from '../taskStatus';
 
 const MORNING_BRIEF_CONFIG: AgentConfig = {
   id: 'morning-brief-agent',
@@ -117,14 +118,14 @@ export class MorningBriefAgent extends BaseAgent {
       const activeProjects = projects.filter((p: Project) => p.status === 'active');
 
       // No brief on an empty portfolio — nothing to advise on
-      if (activeProjects.length === 0 && allTasks.filter((t) => t.status !== 'done').length === 0) {
+      if (activeProjects.length === 0 && allTasks.filter((t) => isOpenTask(t)).length === 0) {
         console.log('[MorningBriefAgent] Empty portfolio — skipping brief');
         return null;
       }
 
       // Check for unassigned actions (Task.assignee is the real Rust field)
       const unassignedActions = allTasks.filter(
-        (t) => !t.assignee && t.status !== 'done'
+        (t) => !t.assignee && isOpenTask(t)
       ).length;
 
       const prompt = BRIEF_PROMPT.replace('{unassignedActions}', unassignedActions.toString())
