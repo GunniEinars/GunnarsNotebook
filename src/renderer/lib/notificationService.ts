@@ -11,6 +11,7 @@
 
 import type { Project, Task } from '../../shared/types';
 import { tauriAdapter } from './tauriAdapter';
+import { formatDate } from './dateFormat';
 
 // ============================================================================
 // Types
@@ -282,7 +283,7 @@ export function generateTaskDueNotifications(tasks: Task[]): Notification[] {
                 type: 'warning',
                 category: 'task',
                 title: 'Task Due Soon',
-                message: `Task "${task.title}" is due ${dueDate.toLocaleDateString()}`,
+                message: `Task "${task.title}" is due ${formatDate(dueDate)}`,
                 projectId: task.projectId,
                 taskId: task.id,
                 priority: 'normal',
@@ -330,7 +331,7 @@ export async function generateRFIDueNotifications(projectId: string): Promise<No
             type: 'warning',
             category: 'rfi',
             title: 'RFI Due Soon',
-            message: `RFI ${rfi.rfiNo || rfi.id} is due ${new Date(rfi.responseDue).toLocaleDateString()}`,
+            message: `RFI ${rfi.rfiNo || rfi.id} is due ${formatDate(rfi.responseDue)}`,
             projectId: rfi.projectId,
             priority: 'normal',
             link: `/projects/${rfi.projectId}/rfi/${rfi.id}`,
@@ -701,7 +702,7 @@ export function formatRelativeTime(date: Date): string {
     if (hours < 24) return `${hours}h ago`;
     if (days < 7) return `${days}d ago`;
 
-    return new Date(date).toLocaleDateString();
+    return formatDate(date);
 }
 
 

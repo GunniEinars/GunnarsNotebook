@@ -38,9 +38,10 @@ import {
   type InterfaceStatus, type MilestoneStatus, type MeetingInterfaceSuggestion,
 } from '../lib/coordination';
 import { CoordinationHeatmap } from '../components/coordination/CoordinationHeatmap';
+import { formatDate } from '../lib/dateFormat';
 
 const TL_DOT: Record<TrafficLight, string> = { red: 'bg-red-500', yellow: 'bg-amber-500', green: 'bg-green-500' };
-const fmtDate = (ms?: number | null) => (ms ? new Date(ms).toLocaleDateString('en-GB') : '—');
+const fmtDate = (ms?: number | null) => (ms ? formatDate(ms) : '—');
 const GATE_NONE = 'none';
 
 function TrafficBadge({ status, reason }: { status: TrafficLight; reason: string }) {
@@ -554,7 +555,7 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
   .tl-red{color:#dc2626;font-weight:700}.tl-yellow{color:#d97706;font-weight:700}.tl-green{color:#16a34a}
 </style></head><body>
 <h1>Samræmingarblað${projName ? ` — ${projName}` : ''}</h1>
-<p>Búið til ${new Date().toLocaleDateString('en-GB')} · ${filteredInterfaces.length} tengingar · ${redCount} rauðar · ${yellowCount} í hættu</p>
+<p>Búið til ${formatDate(Date.now())} · ${filteredInterfaces.length} tengingar · ${redCount} rauðar · ${yellowCount} í hættu</p>
 <table><thead><tr>
   <th>RAG</th><th>Afhendir → Þarf</th><th>Tenging</th><th>Staða</th><th>Þarf fyrir</th><th>% (fylla út)</th><th>Hindranir (fylla út)</th>
 </tr></thead><tbody>${gateSections}${unassignedRows}</tbody></table>

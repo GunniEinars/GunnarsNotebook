@@ -26,6 +26,7 @@ import { digestService } from '../../lib/digestService';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import type { KnowledgeBaseDocument } from '@/shared/types';
+import { formatDate } from '../../lib/dateFormat';
 
 type Step = 'select' | 'generating' | 'review' | 'done';
 
@@ -303,7 +304,7 @@ export function DigestModal({
                         <p className="text-[10px] text-muted-foreground">
                           {Math.round((doc.content?.length || 0) / 1024)}KB
                           {' · '}
-                          {new Date(doc.createdAt).toLocaleDateString()}
+                          {formatDate(doc.createdAt)}
                         </p>
                       </div>
                     </div>

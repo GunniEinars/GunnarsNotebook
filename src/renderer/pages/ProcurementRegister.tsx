@@ -39,6 +39,7 @@ import {
   type ProcPackage, type ProcBidder, type TrafficLight,
 } from '../lib/procurement';
 import { PackageDetailDialog } from '../components/procurement/PackageDetailDialog';
+import { formatDate } from '../lib/dateFormat';
 
 // ── Display config ──────────────────────────────────────────────────────────────
 
@@ -56,7 +57,7 @@ const PACKAGE_STATUS_COLOR: Record<string, string> = {
 
 const TL_DOT: Record<TrafficLight, string> = { red: 'bg-red-500', yellow: 'bg-amber-500', green: 'bg-green-500' };
 
-const fmtDate = (ms?: number | null) => (ms ? new Date(ms).toLocaleDateString('en-GB') : '—');
+const fmtDate = (ms?: number | null) => (ms ? formatDate(ms) : '—');
 const fmtMoney = (v?: number | null, ccy = 'ISK') =>
   v == null ? '—' : `${new Intl.NumberFormat('is-IS').format(v)} ${ccy}`;
 
@@ -505,7 +506,7 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
   .tl-red{color:#dc2626;font-weight:700}.tl-yellow{color:#d97706;font-weight:600}.tl-green{color:#16a34a}
 </style></head><body>
 <h1>Procurement Register${fixedProjectId && packages[0] ? ` — ${packages[0].projectName}` : ''}</h1>
-<p>Generated ${new Date().toLocaleDateString('en-GB')} · ${filtered.length} packages · ${kpis.packagesAtRisk} at risk · ${kpis.bidsExpiringIn14Days} bids expiring ≤14d</p>
+<p>Generated ${formatDate(Date.now())} · ${filtered.length} packages · ${kpis.packagesAtRisk} at risk · ${kpis.bidsExpiringIn14Days} bids expiring ≤14d</p>
 <table><thead><tr>
   <th>No.</th><th>Package / Bidder</th><th>Status</th><th>Bid Amount / Lead</th><th>Close / Validity</th><th>Status</th>
 </tr></thead><tbody>${body}</tbody></table></body></html>`;

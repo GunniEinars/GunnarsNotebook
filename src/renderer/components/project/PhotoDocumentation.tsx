@@ -41,6 +41,7 @@ import { ChainSuggestionBanner } from '../registers/ChainSuggestionBanner';
 import { getPhotoChainSuggestions } from '../../lib/registerChainService';
 import { printHtmlReport } from '../../lib/exportUtils';
 import type { Project } from '../../../shared/types';
+import { formatDateTime, formatDate } from '../../lib/dateFormat';
 
 interface PhotoDocumentationProps {
     project: Project;
@@ -380,7 +381,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                                 {photo.caption || photo.fileName}
                             </p>
                             <p className="text-xs text-muted-foreground mt-1">
-                                {new Date(photo.capturedAt).toLocaleDateString()}
+                                {formatDate(photo.capturedAt)}
                             </p>
                         </div>
                     </div>
@@ -798,7 +799,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                         </div>
                         <div>
                             <div className="text-sm text-muted-foreground">Captured</div>
-                            <div className="font-medium">{new Date(selectedPhoto.capturedAt).toLocaleDateString()}</div>
+                            <div className="font-medium">{formatDate(selectedPhoto.capturedAt)}</div>
                         </div>
                         <div>
                             <div className="text-sm text-muted-foreground">Uploaded By</div>
@@ -837,7 +838,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                                     </span>
                                 </div>
                                 <span className="text-xs text-muted-foreground">
-                                    {new Date(selectedPhoto.aiAnalysis.analyzedAt).toLocaleString()}
+                                    {formatDateTime(selectedPhoto.aiAnalysis.analyzedAt)}
                                 </span>
                             </div>
 
@@ -922,7 +923,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
   <div class="meta">
     <div class="cat">${escapeHtml(getCategoryText(p.category))} · ${escapeHtml(getStatusText(p.status))}</div>
     <div class="cap">${escapeHtml(p.caption || p.fileName)}</div>
-    <div class="sub">${new Date(p.capturedAt).toLocaleDateString('en-GB')}${p.location?.area ? ' · ' + escapeHtml(p.location.area) : ''} · ${escapeHtml(p.uploadedBy)}</div>
+    <div class="sub">${formatDate(p.capturedAt)}${p.location?.area ? ' · ' + escapeHtml(p.location.area) : ''} · ${escapeHtml(p.uploadedBy)}</div>
     ${a?.progressAssessment ? `<div class="line">Progress: ${a.progressAssessment.estimatedCompletion}% · quality ${escapeHtml(a.progressAssessment.quality)}</div>` : ''}
     ${safety.length ? `<div class="warn">⚠ Safety: ${safety.map((c) => escapeHtml(c.type)).join(', ')}</div>` : ''}
     ${quality.length ? `<div class="qual">⚑ Quality: ${quality.map((q) => escapeHtml(q.type)).join(', ')}</div>` : ''}

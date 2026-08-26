@@ -11,6 +11,7 @@ import type { Task } from '../../../shared/types';
 import { calculateCriticalPath } from '../../lib/taskDependencyService';
 import { addTaskDependency } from '../../lib/taskDependencyService';
 import { analyzeTaskSchedule, type ProposedDependency } from '../../lib/atlasGanttService';
+import { formatDate } from '../../lib/dateFormat';
 
 interface GanttChartProps {
   tasks: Task[];
@@ -95,8 +96,8 @@ function exportGanttToCSV(tasks: Task[], pName = 'Project'): boolean {
     const ms    = start && end && start.getTime() === end.getTime();
     return [
       t.title || '',
-      start ? start.toLocaleDateString('en-GB') : '',
-      end   ? end.toLocaleDateString('en-GB')   : '',
+      start ? formatDate(start) : '',
+      end   ? formatDate(end)   : '',
       String(days),
       t.status   || '',
       t.priority || '',
@@ -618,7 +619,7 @@ export function GanttChart({
                   style={{ left: `${visualLeft}px`, width: `${task.width}px`, top: `${i * 32 + 4}px` }}
                   onMouseDown={(e) => handleBarMouseDown(e, task)}
                   onClick={() => !dragging.current && onTaskClick?.(task)}
-                  title={`${task.title}\n${task.startDate ? `Start: ${new Date(task.startDate).toLocaleDateString()}` : task.createdAt ? `Created: ${new Date(task.createdAt).toLocaleDateString()}` : ''}\n${task.dueDate ? `Due: ${new Date(task.dueDate).toLocaleDateString()}` : ''}`}
+                  title={`${task.title}\n${task.startDate ? `Start: ${formatDate(task.startDate)}` : task.createdAt ? `Created: ${formatDate(task.createdAt)}` : ''}\n${task.dueDate ? `Due: ${formatDate(task.dueDate)}` : ''}`}
                 >
                   {/* Background track (60% opacity — clearly visible) */}
                   <div className={`h-full rounded ${bg} opacity-60`} />
@@ -648,7 +649,7 @@ export function GanttChart({
           {taskPositions.filter((t) => t.milestone).length} milestones
         </div>
         <div className="text-muted-foreground">
-          {dateRange.start.toLocaleDateString()} – {dateRange.end.toLocaleDateString()}
+          {formatDate(dateRange.start)} – {formatDate(dateRange.end)}
         </div>
       </div>
     </div>

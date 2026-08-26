@@ -23,6 +23,7 @@ import { ollamaService } from './ollamaService';
 import { tauriAdapter } from './tauriAdapter';
 import { NAVIGATE_EVENT } from './constants';
 import { wasApplied } from './toolOutcome';
+import { renderWorkingSet, clearWorkingSet, WORKING_SET_CAP } from './workingSet';
 import { useAiConversationStore } from '../store/useAiConversationStore';
 import {
   getCloudService,
@@ -3087,7 +3088,18 @@ User's original request: "${message}"`;
   // CONTEXT MANAGEMENT
   // ============================================================================
 
+  /** Which conversation the working-set ids belong to. */
+  private workingSetConversationId: string | null = null;
+
   async getContext(conversationId: string, projectId?: string): Promise<AgentContext> {
+    // Ids are recalled per conversation. Carrying one conversation's task ids
+    // into another would offer Atlas a row from the wrong project as though it
+    // had just looked it up.
+    if (this.workingSetConversationId !== conversationId) {
+      clearWorkingSet();
+      this.workingSetConversationId = conversationId;
+    }
+
     const context: AgentContext = {
       conversationId,
       projectId,
@@ -4199,6 +4211,12 @@ DO NOT respond in English or any other language under any circumstances.`;
         liveData,
         memory,
         crossContext,
+        // Ids from this conversation's list_* calls. Tool results never reach
+        // the message history, so this is the only way a follow-up turn knows
+        // which row is which.
+        workingSet: renderWorkingSet(
+          isLocalMode ? WORKING_SET_CAP.local : WORKING_SET_CAP.cloud
+        ),
       },
     });
   }

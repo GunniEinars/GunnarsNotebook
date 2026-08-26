@@ -220,6 +220,17 @@ window.addEventListener(DATA_CHANGED_EVENT, handler);            // listen
   "completed this week" = `completedAt`, not `updatedAt`. In legacy agent code read the real field
   via `??` fallback, not the declared type.
 
+### Dates
+
+**Every user-facing date goes through [`dateFormat.ts`](src/renderer/lib/dateFormat.ts)** —
+`formatDate` / `formatDateTime` / `formatDateShort` / `formatTime`, all `is-IS` (`15.2.2026`,
+day first). The app had 85 bare `toLocaleDateString()` calls, which follow the **machine** locale:
+on this en-US Windows install a task due 15 February rendered `2/15/2026`. Plus 65 `en-GB`, 6
+`en-US` and 3 `is-IS`. Dates here are contractual — IST 35 deadlines, RFI response dates, bid
+validity — so an ambiguous one is a hazard, and `3/4/2026` is simply unreadable. Use `toIsoDate()`
+(**never** a display format) for `<input type="date">`, filenames and sort keys. Guard:
+`dateFormat.test.ts`.
+
 ### Export / print
 
 Every export must have: **(1)** `printHtmlReport(html)` from `exportUtils.ts` — iframe, not popup;
@@ -323,6 +334,22 @@ untouched, and the log showed the same id on all sixteen lines.
 - **A truncated candidate list invites a fabricated id.** `MAX_LISTED` is 25, not 8: at 8 a
   thirteen-task project showed eight ids and the model invented UUIDs for the rest. When the list
   *is* truncated the message says how to get the remainder and "Do NOT guess an id".
+- **Ids must survive to the next turn — [`workingSet.ts`](src/renderer/lib/workingSet.ts).**
+  Conversation history stores only `user` and `assistant` *prose*; tool results are never kept as
+  messages. So turn 1 "analyse the Ölgerðin tasks" runs `list_tasks` and gets 65 rows with ids, and
+  turn 2 "yes, re-baseline them" sees only the model's own prose — no ids at all. With a schema that
+  asks for an id and no id in context, the model invents a scheme: `task_olgerdin_008`, then
+  `Ölgerðin-1 … Ölgerðin-6`. Every write refused correctly and nothing happened, which is safe and
+  useless. Every `list_*` handler now calls `recordListing()`, and the ids render into the
+  **`# Live context` tail** (`AtlasLiveContext.workingSet`), capped per mode
+  (`WORKING_SET_CAP` — local 12, cloud 60) because the local directive reserve leaves ~2 KB of
+  slack. It is a **recall aid, not an authority**: writes still resolve through
+  `targetResolution.ts`. Cleared whenever the conversation id changes — one conversation's task ids
+  must never be offered in another. Guard: `workingSet.test.ts`.
+- **The candidate list prints once per burst.** A model that guesses one id guesses six in one
+  parallel batch; six refusals rendered the same 25-row wall six times, burying the reason and
+  eating the local budget. `describe()` repeats the full list at most once per 30s per identical
+  candidate set and points back at it after that.
 - **A tool must return the field the question is about — withholding it forces the invention
   grounding is meant to prevent.** Asked why Ölgerðin's task dates were outdated, Atlas produced a
   confident baseline-and-dependency analysis with specific months. It had no dates: `list_tasks`
@@ -502,6 +529,8 @@ endpoint in Rust — composes from the same layered directives in `src/renderer/
 | `src/renderer/lib/atlasPrompt.ts` | **Prompt assembly. Every system prompt comes from here** |
 | `src/renderer/lib/toolCatalog.ts` | Renders the model-facing tool list from `toolSchemas.ts` |
 | `src/renderer/lib/promptBudget.ts` | Fits `[system, history, user]` to the char budget; the user's message always survives |
+| `src/renderer/lib/dateFormat.ts` | **All user-facing date rendering (is-IS, day first).** Never call `toLocaleDateString` directly |
+| `src/renderer/lib/workingSet.ts` | Ids from this conversation`s `list_*` calls, injected into the live-context tail so a follow-up turn can address a row |
 | `src/renderer/lib/toolOutcome.ts` | `wasApplied()` — did the tool change anything? **Check before composing any confirmation**; a refused write must never be announced as done |
 | `src/renderer/lib/notebookTemplates.ts` | **All notebook templates + the shared grounding frame.** Never inline a prompt in a component |
 | `src/renderer/lib/browserDocGenerator.ts` | Real PDF/DOCX/XLSX bytes from Markdown (`renderDocumentBytes`) |

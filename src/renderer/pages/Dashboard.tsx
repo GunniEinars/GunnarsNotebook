@@ -46,6 +46,7 @@ import { HandoverDialog } from '../components/project/HandoverDialog';
 import { MorningBriefBanner } from '../components/ai/MorningBriefBanner';
 import { useProjectHealthStore } from '../store/useProjectHealthStore';
 import { cn } from '@/shared/utils/cn';
+import { formatDate } from '../lib/dateFormat';
 
 // ── health score helpers (mirrors ProjectHealthCard) ─────────────────────────
 
@@ -463,7 +464,7 @@ export function Dashboard() {
                     <div className="flex-1 min-w-0">
                       <p className="font-medium text-sm truncate">{task.title}</p>
                       <p className={`text-xs ${isOverdue ? 'text-red-500 font-medium' : 'text-muted-foreground'}`}>
-                        {isOverdue ? 'Overdue · ' : 'Due '}{new Date(task.dueDate!).toLocaleDateString()}
+                        {isOverdue ? 'Overdue · ' : 'Due '}{formatDate(task.dueDate!)}
                       </p>
                     </div>
                     <div className={cn(

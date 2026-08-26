@@ -22,6 +22,7 @@ import {
     formatDuration,
     formatCost,
 } from '../../lib/timeTrackingService';
+import { formatDate } from '../../lib/dateFormat';
 
 interface TimeTrackerProps {
     projectId: string;
@@ -347,7 +348,7 @@ export function TimeTracker({ projectId, taskId, hourlyRate = 0, onTimeUpdate }:
                                     </div>
                                     <div className="text-sm text-muted-foreground">{entry.description}</div>
                                     <div className="text-xs text-muted-foreground/70">
-                                        {new Date(entry.startTime).toLocaleDateString()}
+                                        {formatDate(entry.startTime)}
                                     </div>
                                 </div>
                                 <div className="text-right">

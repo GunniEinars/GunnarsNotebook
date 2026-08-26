@@ -39,6 +39,7 @@ import {
   type ProjectBrief as BriefData,
 } from '../../lib/livingProjectBrief';
 import type { Project } from '@/shared/types';
+import { formatDate } from '../../lib/dateFormat';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -541,9 +542,9 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           </div>
           <Progress value={timelineProgress.pct} className="h-2" />
           <div className="flex justify-between text-[10px] text-muted-foreground mt-1.5">
-            <span>{project?.startDate ? new Date(project.startDate).toLocaleDateString() : ''}</span>
+            <span>{project?.startDate ? formatDate(project.startDate) : ''}</span>
             <span className="font-medium">{timelineProgress.pct}% elapsed</span>
-            <span>{project?.endDate ? new Date(project.endDate).toLocaleDateString() : ''}</span>
+            <span>{project?.endDate ? formatDate(project.endDate) : ''}</span>
           </div>
         </div>
       )}
@@ -564,7 +565,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
             )}
             {brief?.lastUpdated && (
               <span className="text-[11px] text-muted-foreground/60">
-                Updated {new Date(brief.lastUpdated).toLocaleDateString()}
+                Updated {formatDate(brief.lastUpdated)}
               </span>
             )}
           </div>

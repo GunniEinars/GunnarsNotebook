@@ -14,6 +14,7 @@ import {
   resolveWriteTarget,
   pickUpdateReference,
   looksLikeUuid,
+  __resetCandidateListing,
 } from '../lib/targetResolution';
 
 const task = (id: string, title: string, updatedAt = 0) => ({ id, title, updatedAt });
@@ -107,7 +108,28 @@ describe('resolveWriteTarget', () => {
     expect(r.kind).toBe('not-found');
   });
 
+  it('prints the full list once per burst, not once per failed call', () => {
+    // A model that guesses one id guesses six, in one parallel batch. Six
+    // refusals used to render the same wall of ids six times over.
+    __resetCandidateListing();
+    const many = Array.from({ length: 12 }, (_, i) =>
+      task(`${i}`.padStart(8, '0') + '-0000-4000-8000-000000000000', `Verk ${i}`)
+    );
+
+    const first = resolveWriteTarget(many, 'Ölgerðin-1', titleOf, 'task');
+    const second = resolveWriteTarget(many, 'Ölgerðin-2', titleOf, 'task');
+    if (first.kind === 'not-found' && second.kind === 'not-found') {
+      expect(first.message).toContain('Verk 0');
+      expect(second).not.toBe(first);
+      expect(second.message).not.toContain('Verk 0');
+      expect(second.message).toMatch(/same 12 candidates listed above/);
+      // It still refuses, and still says so.
+      expect(second.message).toContain('Nothing was changed.');
+    }
+  });
+
   it('truncates a long candidate list, and says how to get the rest', () => {
+    __resetCandidateListing();
     const many = Array.from({ length: 30 }, (_, i) =>
       task(`${i}`.padStart(8, '0') + '-0000-4000-8000-000000000000', `Verk ${i}`)
     );

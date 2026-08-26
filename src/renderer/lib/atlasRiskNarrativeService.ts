@@ -15,6 +15,7 @@ import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { tauriAdapter } from './tauriAdapter';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
+import { formatDateTime } from './dateFormat';
 
 export interface RiskNarrativeInput {
   projectId: string;
@@ -128,7 +129,7 @@ function buildPrompt(projectName: string, snap: ProjectSnapshot, language: 'is' 
   if (snap.highRisks > 0) lines.push(`High risks (score 9–14): ${snap.highRisks}`);
   if (snap.staleTransmittals > 0) lines.push(`Stale transmittals (sent >14d, no reply): ${snap.staleTransmittals}`);
   if (snap.openCos > 0) {
-    lines.push(`Open change orders: ${snap.openCos}${snap.pendingCostImpact > 0 ? ` (total pending cost impact: ${snap.pendingCostImpact.toLocaleString()})` : ''}`);
+    lines.push(`Open change orders: ${snap.openCos}${snap.pendingCostImpact > 0 ? ` (total pending cost impact: ${formatDateTime(snap.pendingCostImpact)})` : ''}`);
   }
 
   const allGood = snap.overdueTasks.length === 0 && snap.overdueRfis.length === 0 &&

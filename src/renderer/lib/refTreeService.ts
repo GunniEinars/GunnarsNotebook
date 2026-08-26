@@ -15,6 +15,7 @@
 
 import { parseDocument, getSectionsContent, findSectionsForChunk, RefTree, quickHash } from './refTreeParser';
 import { tauriAdapter } from './tauriAdapter';
+import { formatDateTime } from './dateFormat';
 
 // ============================================================================
 // SERVICE CLASS
@@ -221,7 +222,7 @@ export class RefTreeService {
     }
 
     // 2. Parse fresh
-    console.log(`[RefTreeService] Parsing: ${title} (${content.length.toLocaleString()} chars)...`);
+    console.log(`[RefTreeService] Parsing: ${title} (${formatDateTime(content.length)} chars)...`);
     const t0 = Date.now();
     const tree = parseDocument(docId, title, content);
     console.log(`[RefTreeService] Parsed ${tree.sectionCount} sections in ${Date.now() - t0}ms`);

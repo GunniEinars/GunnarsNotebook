@@ -12,6 +12,7 @@ interface KanbanCardProps {
 }
 
 import { priorityColors } from '../../lib/statusColors';
+import { formatDate } from '../../lib/dateFormat';
 
 const priorityConfig = priorityColors;
 
@@ -47,7 +48,7 @@ export const KanbanCard = memo(function KanbanCard({
     <div ref={drag as any} style={{ touchAction: 'none' }}>
       <Card
         role="article"
-        aria-label={`Task: ${task.title}, Priority: ${priority.label}${task.dueDate ? ', Due: ' + new Date(task.dueDate).toLocaleDateString() : ''}`}
+        aria-label={`Task: ${task.title}, Priority: ${priority.label}${task.dueDate ? ', Due: ' + formatDate(task.dueDate) : ''}`}
         className={`cursor-grab active:cursor-grabbing transition-all hover:shadow-md select-none ${
           isDragging ? 'opacity-50 rotate-2 scale-95 shadow-lg' : 'opacity-100'
         } ${onTaskClick ? 'cursor-pointer hover:border-primary/50' : ''}`}
@@ -87,7 +88,7 @@ export const KanbanCard = memo(function KanbanCard({
                   role="listitem"
                 >
                   <Calendar className="h-3 w-3" aria-hidden="true" />
-                  <span>{new Date(task.dueDate).toLocaleDateString()}</span>
+                  <span>{formatDate(task.dueDate)}</span>
                   {isOverdue && (
                     <span className="text-red-500" aria-label="Overdue">
                       ⚠️

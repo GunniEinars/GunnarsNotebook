@@ -24,6 +24,7 @@ import type { EmailIntel, EmailSuggestedAction, EmailLinkedItem, EmailStatus } f
 import { updateEmailIntel } from './types';
 import { ChainSuggestionBanner } from '../registers/ChainSuggestionBanner';
 import { getEmailChainSuggestions } from '../../lib/registerChainService';
+import { formatDate } from '../../lib/dateFormat';
 
 interface EmailCardProps {
   email: EmailIntel;
@@ -250,8 +251,8 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
 
   const pendingActions = email.suggestedActions.filter((a) => !a.executed);
   const dateLabel = email.emailDate
-    ? new Date(email.emailDate).toLocaleDateString()
-    : new Date(email.createdAt).toLocaleDateString();
+    ? formatDate(email.emailDate)
+    : formatDate(email.createdAt);
 
   return (
     <Card className="transition-shadow hover:shadow-md">

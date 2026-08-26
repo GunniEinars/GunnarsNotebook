@@ -57,7 +57,34 @@ function normalise(value: string): string {
  */
 const MAX_LISTED = 25;
 
+/**
+ * A model that guesses one id usually guesses six, in one parallel batch. Six
+ * refusals × 25 candidates rendered the same wall of ids six times over — the
+ * real reason gets lost, and on a local model it eats the whole budget. So the
+ * full list is printed once per burst and later refusals point back at it.
+ */
+const LIST_REPEAT_WINDOW_MS = 30_000;
+let lastListedAt = 0;
+let lastListedSignature = '';
+
+/** Test hook — the burst window is time-based and must be resettable. */
+export function __resetCandidateListing(): void {
+  lastListedAt = 0;
+  lastListedSignature = '';
+}
+
 function describe<T extends Named>(items: T[], labelOf: (item: T) => string): string {
+  const signature = `${items.length}:${items[0]?.id ?? ''}:${items[items.length - 1]?.id ?? ''}`;
+  const now = Date.now();
+
+  // Same candidate set, seconds after the last one — the model is mid-batch and
+  // has already been shown these. Repeating them teaches it nothing.
+  if (signature === lastListedSignature && now - lastListedAt < LIST_REPEAT_WINDOW_MS) {
+    return `  (the same ${items.length} candidates listed above — reuse an id from that list, or call the matching list_* tool. Do NOT guess an id.)`;
+  }
+  lastListedSignature = signature;
+  lastListedAt = now;
+
   const shown = items
     .slice(0, MAX_LISTED)
     .map((item) => `  - "${labelOf(item)}" (id: ${item.id})`)

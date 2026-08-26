@@ -21,6 +21,7 @@ import { getCloudService } from '../cloudProviderFactory';
 import { ToolCall } from '@/shared/types';
 import { detectLanguage } from './languageDetector';
 import { appLog, appWarn, appError } from '../../store/useLogStore';
+import { formatDate } from '../dateFormat';
 
 // Language instruction is placed FIRST — cloud models respect it, but putting
 // it at the top removes any ambiguity about priority.
@@ -109,7 +110,7 @@ Process this catch-up content and extract ALL items:
 1. CREATE TASKS — for every action item, responsibility, to-do, or follow-up
 2. CREATE EVENTS — for every meeting, deadline, or scheduled date
 3. CREATE NOTES — document all decisions made
-4. SAVE FULL CONTENT — as meeting notes titled "Catch-Up: ${input.today || new Date().toLocaleDateString()} - [brief preview]"
+4. SAVE FULL CONTENT — as meeting notes titled "Catch-Up: ${input.today || formatDate(Date.now())} - [brief preview]"
 
 Be EXHAUSTIVE — extract ALL items, not just the top few.
 

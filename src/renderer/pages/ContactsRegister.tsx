@@ -16,6 +16,7 @@ import { tauriAdapter } from '../lib/tauriAdapter';
 import { downloadCSV } from '../lib/exportUtils';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import type { ProjectContact } from '../lib/bindings';
+import { formatDate } from '../lib/dateFormat';
 
 // Derived from the ts-rs–generated wire type (Rust ProjectContact = source of truth).
 // Structurally identical — a Rust field rename/retype now fails compilation here.
@@ -137,7 +138,7 @@ export function ContactsRegister() {
   const handleCSV = () => {
     const rows = filtered.map((c) => [
       c.name, c.company, c.email, c.phone, c.role, c.notes, c.source,
-      new Date(c.createdAt).toLocaleDateString('en-GB'),
+      formatDate(c.createdAt),
     ]);
     downloadCSV(['Name', 'Company', 'Email', 'Phone', 'Role', 'Notes', 'Source', 'Added'], rows, 'contacts.csv');
     toast.success('CSV downloaded');

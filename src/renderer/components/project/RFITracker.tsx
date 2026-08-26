@@ -20,6 +20,7 @@ import { tauriAdapter } from '../../lib/tauriAdapter';
 import { emitDataChanged, DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
 import type { Project } from '../../../shared/types';
 import type { Rfi, RfiStatus, RfiPriority } from '../../pages/RfiLog';
+import { formatDate } from '../../lib/dateFormat';
 
 const STATUS_CONFIG: Record<RfiStatus, { label: string; color: string; icon: React.ComponentType<any> }> = {
   draft:        { label: 'Draft',        color: 'bg-muted text-muted-foreground border-border',                         icon: MessageSquare },
@@ -353,7 +354,7 @@ export function RFITracker({ project }: RFITrackerProps) {
                       {r.sentTo && <span>To: {r.sentTo}</span>}
                       {r.responseDue && (
                         <span className={isOverdue ? 'text-red-600 font-semibold' : ''}>
-                          Due: {new Date(r.responseDue).toLocaleDateString()}{isOverdue && ' ⚠'}
+                          Due: {formatDate(r.responseDue)}{isOverdue && ' ⚠'}
                         </span>
                       )}
                     </div>

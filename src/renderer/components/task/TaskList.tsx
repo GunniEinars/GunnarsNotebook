@@ -17,6 +17,7 @@ import type { Task } from '@/shared/types';
 import { Calendar, Clock, MoreVertical, Pencil, Trash2, CheckCircle2, Paperclip, Tag } from 'lucide-react';
 import { emitDataChanged } from '../../lib/toolExecutor';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { formatDate } from '../../lib/dateFormat';
 
 interface TaskListProps {
   tasks: Task[];
@@ -163,12 +164,12 @@ export function TaskList({ tasks, onTaskClick, onTaskUpdated, onTaskDeleted, sel
                         {task.dueDate && (
                           <div className="flex items-center gap-1">
                             <Calendar className="h-3 w-3" />
-                            <span>{new Date(task.dueDate).toLocaleDateString()}</span>
+                            <span>{formatDate(task.dueDate)}</span>
                           </div>
                         )}
                         <div className="flex items-center gap-1">
                           <Clock className="h-3 w-3" />
-                          <span>{new Date(task.createdAt).toLocaleDateString()}</span>
+                          <span>{formatDate(task.createdAt)}</span>
                         </div>
                         {(task.metadata?.attachments?.length ?? 0) > 0 && (
                           <div className="flex items-center gap-1">

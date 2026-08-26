@@ -30,6 +30,7 @@ import { RelatedItemsSection } from '../components/registers/RelatedItemsSection
 import { isTilkynning, parseTilkynning, type ChangeNotificationData } from '../components/changeorder/changeNotificationTypes';
 import type { Project } from '@/shared/types';
 import type { ChangeOrder as ChangeOrderWire } from '../lib/bindings';
+import { formatDate } from '../lib/dateFormat';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -105,9 +106,9 @@ function exportCOsToCSV(cos: ChangeOrder[]): boolean {
   const rows = cos.map(c => [
     c.coNumber, c.title, TYPE_LABELS[c.coType], statusCfg(c.status).label,
     c.raisedBy, c.submittedTo,
-    c.dateRaised ? new Date(c.dateRaised).toLocaleDateString('en-GB') : '',
-    c.dateRequired ? new Date(c.dateRequired).toLocaleDateString('en-GB') : '',
-    c.dateApproved ? new Date(c.dateApproved).toLocaleDateString('en-GB') : '',
+    c.dateRaised ? formatDate(c.dateRaised) : '',
+    c.dateRequired ? formatDate(c.dateRequired) : '',
+    c.dateApproved ? formatDate(c.dateApproved) : '',
     String(c.costImpact), String(c.scheduleImpactDays),
     c.contractRef, c.linkedRfiId, c.projectName || c.projectId,
   ]);
@@ -529,9 +530,9 @@ function CoDetailDialog({ co, onClose, onEdit }: { co: ChangeOrder | null; onClo
           <Field label="Status" value={sc.label} />
           <Field label="Raised By" value={co.raisedBy} />
           <Field label="Submitted To" value={co.submittedTo} />
-          <Field label="Date Raised" value={co.dateRaised ? new Date(co.dateRaised).toLocaleDateString() : null} />
-          <Field label="Date Required" value={co.dateRequired ? new Date(co.dateRequired).toLocaleDateString() : null} />
-          <Field label="Date Approved" value={co.dateApproved ? new Date(co.dateApproved).toLocaleDateString() : null} />
+          <Field label="Date Raised" value={co.dateRaised ? formatDate(co.dateRaised) : null} />
+          <Field label="Date Required" value={co.dateRequired ? formatDate(co.dateRequired) : null} />
+          <Field label="Date Approved" value={co.dateApproved ? formatDate(co.dateApproved) : null} />
           <Field label="Cost Impact" value={co.costImpact !== 0 ? formatCost(co.costImpact) : '—'} />
           <Field label="Schedule Impact" value={co.scheduleImpactDays !== 0 ? `${co.scheduleImpactDays} days` : null} />
           <Field label="Contract Ref" value={co.contractRef} />
@@ -875,7 +876,7 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
                       <td className="px-4 py-2.5 text-xs text-muted-foreground">{TYPE_LABELS[c.coType]}</td>
                       <td className="px-4 py-2.5 text-xs">{c.raisedBy || '—'}</td>
                       <td className="px-4 py-2.5 text-xs text-muted-foreground">
-                        {c.dateRaised ? new Date(c.dateRaised).toLocaleDateString() : '—'}
+                        {c.dateRaised ? formatDate(c.dateRaised) : '—'}
                       </td>
                       <td className={`px-4 py-2.5 text-xs font-semibold text-right ${costColor}`}>
                         {c.costImpact !== 0 ? formatCost(c.costImpact) : '—'}

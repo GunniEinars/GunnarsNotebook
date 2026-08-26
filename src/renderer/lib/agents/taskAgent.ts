@@ -14,6 +14,7 @@ import { AgentContext, Task } from '../agentContext';
 import { AppEvent } from '../eventBus';
 import { toolExecutor } from '../toolExecutor';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
+import { formatDate } from '../dateFormat';
 
 const TASK_AGENT_CONFIG: AgentConfig = {
     id: 'task-agent',
@@ -166,7 +167,7 @@ export class TaskAgent extends BaseAgent {
         const prompt = NEW_TASK_PROMPT
             .replace('{title}', task.title)
             .replace('{description}', task.description || 'None')
-            .replace('{dueDate}', task.dueDate ? new Date(task.dueDate).toLocaleDateString() : 'Not set')
+            .replace('{dueDate}', task.dueDate ? formatDate(task.dueDate) : 'Not set')
             .replace('{priority}', task.priority)
             .replace('{existingTasks}', existingTasksText);
 
@@ -452,8 +453,8 @@ export class TaskAgent extends BaseAgent {
         const tasksText = tasks
             .slice(0, 30) // Limit to avoid token limits
             .map((t) => {
-                const due = t.dueDate ? new Date(t.dueDate).toLocaleDateString() : 'No deadline';
-                const updated = new Date(t.updatedAt).toLocaleDateString();
+                const due = t.dueDate ? formatDate(t.dueDate) : 'No deadline';
+                const updated = formatDate(t.updatedAt);
                 return `- ID: ${t.id}, Title: "${t.title}", Status: ${t.status}, Due: ${due}, Updated: ${updated}`;
             })
             .join('\n');

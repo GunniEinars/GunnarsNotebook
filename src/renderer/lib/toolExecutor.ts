@@ -28,6 +28,8 @@ import {
 // Custom event to signal data changes for UI refresh
 import { DATA_CHANGED_EVENT } from './constants';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
+import { recordListing } from './workingSet';
+import { formatDate } from './dateFormat';
 
 // Re-export for backward compatibility with existing imports
 export { DATA_CHANGED_EVENT };
@@ -456,6 +458,7 @@ export class ToolExecutor {
           // dependency chain that were nowhere in the data. A PM assistant that
           // cannot see a due date must not be left to guess one.
           const now = Date.now();
+          recordListing('task', result.map((t: any) => ({ id: t.id, label: t.title })));
           return {
             content:
               `Found ${result.length} tasks (today is ${formatTimestampAsDate(now)}):\n` +
@@ -704,7 +707,7 @@ export class ToolExecutor {
           eventBus.emit('task:created', { task: result }, taskData.projectId);
 
           const dueDateStr = taskData.dueDate
-            ? ` due ${new Date(taskData.dueDate).toLocaleDateString()}`
+            ? ` due ${formatDate(taskData.dueDate)}`
             : '';
           return {
             content: `Task "${result.title}" created${dueDateStr}${taskData.priority && taskData.priority !== 'medium' ? ` [${taskData.priority}]` : ''}${projectGuessedName ? ` — filed under "${projectGuessedName}" (I picked the most recently updated project; name the project if that is wrong)` : ''}.`,
@@ -715,10 +718,11 @@ export class ToolExecutor {
           result = await tauriAdapter.invoke<any>('project:list', undefined);
           if (!result || result.length === 0)
             return { content: 'No projects found in the system.' };
+          recordListing('project', result.map((p: any) => ({ id: p.id, label: p.name })));
           return {
             content:
               `Found ${result.length} projects:\n` +
-              result.map((p: any) => `- ${p.name}`).join('\n'),
+              result.map((p: any) => `- ${p.name} (ID: ${p.id})`).join('\n'),
           };
 
         case 'list_notes': {
@@ -732,7 +736,7 @@ export class ToolExecutor {
             .slice(0, 20)
             .map(
               (n: any) =>
-                `- [${n.id}] ${n.title}${n.projectId ? ` (project: ${n.projectId})` : ''}${n.updatedAt ? ` — ${new Date(n.updatedAt).toLocaleDateString()}` : ''}`
+                `- [${n.id}] ${n.title}${n.projectId ? ` (project: ${n.projectId})` : ''}${n.updatedAt ? ` — ${formatDate(n.updatedAt)}` : ''}`
             )
             .join('\n');
           return { content: `Found ${notes.length} note(s):\n${noteLines}` };
@@ -1129,7 +1133,7 @@ export class ToolExecutor {
           const endMins = result.endTime;
           const endTimeStr = `${String(Math.floor(endMins / 60)).padStart(2, '0')}:${String(endMins % 60).padStart(2, '0')}`;
           return {
-            content: `Event "${result.title}" scheduled for ${new Date(result.startDate).toLocaleDateString()} at ${startTimeStr}–${endTimeStr} (ID: ${result.id}).`,
+            content: `Event "${result.title}" scheduled for ${formatDate(result.startDate)} at ${startTimeStr}–${endTimeStr} (ID: ${result.id}).`,
           };
         }
 
@@ -1351,7 +1355,7 @@ export class ToolExecutor {
             content:
               `Found ${result.length} events:\n` +
               result
-                .map((e: any) => `- ${e.title} (${new Date(e.startDate).toLocaleDateString()})`)
+                .map((e: any) => `- ${e.title} (${formatDate(e.startDate)})`)
                 .join('\n'),
           };
 
@@ -2311,7 +2315,7 @@ Use Markdown with bold headers. Be direct, specific, and analytical. Aim for 200
               .join(', ') || 'None'
           }
 - Events (14 days): ${events.length} upcoming
-- Recent Notes: ${recentNotes.map((n: any) => `${n.title} (${new Date(n.updatedAt).toLocaleDateString()})`).join(', ') || 'None'}
+- Recent Notes: ${recentNotes.map((n: any) => `${n.title} (${formatDate(n.updatedAt)})`).join(', ') || 'None'}
 
 ${briefContext}
 ${ragContext}
@@ -2393,7 +2397,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           Upcoming Events:
           ${events
             .slice(0, 5)
-            .map((e: any) => `- ${e.title} (${new Date(e.startDate).toLocaleDateString()})`)
+            .map((e: any) => `- ${e.title} (${formatDate(e.startDate)})`)
             .join('\n')}
           
           Recent Notes:
@@ -2721,6 +2725,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           let rfis = (await tauriAdapter.invoke<any[]>('rfi:list', projectId ? { projectId } : {})) || [];
           if (rfiStatus) rfis = rfis.filter((r: any) => r.status === rfiStatus);
           if (rfis.length === 0) return { content: 'No RFIs found.' };
+          recordListing('rfi', rfis.map((r: any) => ({ id: r.id, label: `${r.rfiNo ? r.rfiNo + ' — ' : ''}${r.subject ?? ''}` })));
           return {
             content:
               `Found ${rfis.length} RFI(s):\n` +
@@ -2733,6 +2738,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           let risks = (await tauriAdapter.invoke<any[]>('risk:list', riskProjId ? { projectId: riskProjId } : {})) || [];
           if (riskStatusF) risks = risks.filter((r: any) => r.status === riskStatusF);
           if (risks.length === 0) return { content: 'No risks found.' };
+          recordListing('risk', risks.map((r: any) => ({ id: r.id, label: r.title })));
           return {
             content:
               `Found ${risks.length} risk(s):\n` +
@@ -2745,10 +2751,11 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           let subs = (await tauriAdapter.invoke<any[]>('submittal:list', subListProjId ? { projectId: subListProjId } : {})) || [];
           if (subListSt) subs = subs.filter((s: any) => s.status === subListSt);
           if (subs.length === 0) return { content: 'No submittals found.' };
+          recordListing('submittal', subs.map((s: any) => ({ id: s.id, label: `${s.submittalNumber ? s.submittalNumber + ' — ' : ''}${s.title ?? ''}` })));
           return {
             content:
               `Found ${subs.length} submittal(s):\n` +
-              subs.map((s: any) => `- [${s.status}] ${s.submittalNumber ? s.submittalNumber + ' — ' : ''}${s.title}${s.dueDate ? ` due ${new Date(s.dueDate).toLocaleDateString('en-GB')}` : ''} (ID: ${s.id})`).join('\n'),
+              subs.map((s: any) => `- [${s.status}] ${s.submittalNumber ? s.submittalNumber + ' — ' : ''}${s.title}${s.dueDate ? ` due ${formatDate(s.dueDate)}` : ''} (ID: ${s.id})`).join('\n'),
           };
         }
 
@@ -2757,6 +2764,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           let transmittals = (await tauriAdapter.invoke<any[]>('transmittal:list', txListProjId ? { projectId: txListProjId } : {})) || [];
           if (txListStatus) transmittals = transmittals.filter((t: any) => t.status === txListStatus);
           if (transmittals.length === 0) return { content: 'No transmittals found.' };
+          recordListing('transmittal', transmittals.map((t: any) => ({ id: t.id, label: `${t.refNo ? t.refNo + ' — ' : ''}${t.title ?? ''}` })));
           return {
             content:
               `Found ${transmittals.length} transmittal(s):\n` +
@@ -2837,6 +2845,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const { projectId: coProjId } = toolCall.args;
           const cos = (await tauriAdapter.invoke<any[]>('co:list', coProjId ? { projectId: coProjId } : {})) || [];
           if (cos.length === 0) return { content: 'No change orders found.' };
+          recordListing('change order', cos.map((c: any) => ({ id: c.id, label: `${c.coNumber ? c.coNumber + ' — ' : ''}${c.title ?? ''}` })));
           return {
             content:
               `Found ${cos.length} change order(s):\n` +
@@ -3140,6 +3149,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const pkgs = (await tauriAdapter.invoke<any[]>('procurementPackage:list', lpProjId ? { projectId: lpProjId } : {})) || [];
           if (pkgs.length === 0) return { content: 'No procurement packages found.' };
           const bids = (await tauriAdapter.invoke<any[]>('procurementBidder:list', lpProjId ? { projectId: lpProjId } : {})) || [];
+          recordListing('procurement bidder', bids.map((b: any) => ({ id: b.id, label: b.companyName })));
           const lines = pkgs.map((p: any) => {
             const n = bids.filter((b: any) => b.packageId === p.id).length;
             return `- ${p.packageNo ? p.packageNo + ' ' : ''}${p.name} [${p.status}] — ${n} bidder(s) (ID: ${p.id})`;
@@ -3231,6 +3241,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const { projectId: lcProjId } = toolCall.args;
           const ifaces = (await ipc.coordination.interface.list(lcProjId ? { projectId: lcProjId } : undefined)) || [];
           if (ifaces.length === 0) return { content: 'No coordination interfaces found.' };
+          recordListing('coordination interface', (ifaces as any[]).map((i: any) => ({ id: i.id, label: `${i.providerLabel}→${i.consumerLabel} ${i.title ?? ''}` })));
           const gates = (await ipc.coordination.milestone.list(lcProjId)) || [];
           const gateName = new Map((gates as any[]).map((g: any) => [g.id, g.name]));
           const lines = (ifaces as any[]).map((i: any) =>
@@ -3252,7 +3263,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               entries
                 .map(
                   (e: any) =>
-                    `- ${e.description || 'No description'}: ${e.hours}h on ${e.date ? new Date(e.date).toLocaleDateString() : 'N/A'}${e.billable ? ' (billable)' : ''} (ID: ${e.id})`
+                    `- ${e.description || 'No description'}: ${e.hours}h on ${e.date ? formatDate(e.date) : 'N/A'}${e.billable ? ' (billable)' : ''} (ID: ${e.id})`
                 )
                 .join('\n'),
           };
@@ -3340,7 +3351,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             `# Today's Plan — ${todayStr}`,
             '',
             overdueTasks.length > 0
-              ? `## ⚠ Overdue (${overdueTasks.length})\n${overdueTasks.slice(0, 5).map((t: any) => `- [ ] ${t.title}${t.dueDate ? ` *(was due ${new Date(t.dueDate).toLocaleDateString()})* ` : ''}`).join('\n')}`
+              ? `## ⚠ Overdue (${overdueTasks.length})\n${overdueTasks.slice(0, 5).map((t: any) => `- [ ] ${t.title}${t.dueDate ? ` *(was due ${formatDate(t.dueDate)})* ` : ''}`).join('\n')}`
               : '',
             dueTodayTasks.length > 0
               ? `## Today's Tasks (${dueTodayTasks.length})\n${dueTodayTasks.map((t: any) => `- [ ] ${t.title}`).join('\n')}`
@@ -3349,7 +3360,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               ? `## In Progress (${inProgressTasks.length})\n${inProgressTasks.slice(0, 5).map((t: any) => `- ${t.title}`).join('\n')}`
               : '',
             todayEvents.length > 0
-              ? `## This Week's Events (${todayEvents.length})\n${todayEvents.slice(0, 5).map((e: any) => `- ${e.title}${e.startDate ? ` — ${new Date(e.startDate).toLocaleDateString()}` : ''}`).join('\n')}`
+              ? `## This Week's Events (${todayEvents.length})\n${todayEvents.slice(0, 5).map((e: any) => `- ${e.title}${e.startDate ? ` — ${formatDate(e.startDate)}` : ''}`).join('\n')}`
               : '',
             activeProjects.length > 0
               ? `## Active Projects\n${activeProjects.map((p: any) => `- ${p.name}`).join('\n')}`

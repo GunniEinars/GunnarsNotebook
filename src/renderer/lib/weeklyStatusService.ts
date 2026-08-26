@@ -15,6 +15,7 @@ import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { tauriAdapter } from './tauriAdapter';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
+import { formatDateTime, formatDate } from './dateFormat';
 
 export type StatusReportLanguage = 'en' | 'is';
 
@@ -148,7 +149,7 @@ async function fetchWeekSnapshot(projectId: string) {
     pendingCos:        pendingCos.length,
     sentTransmittals:  sentTransmittals.map((t: any) => t.title || t.refNo).slice(0, 3),
     criticalRisks:     criticalRisks.map((r: any) => r.title || r.description).slice(0, 2),
-    upcomingEvents:    upcomingEvents.map((e: any) => ({ title: e.title, date: e.startDate ? new Date(e.startDate).toLocaleDateString() : '?' })),
+    upcomingEvents:    upcomingEvents.map((e: any) => ({ title: e.title, date: e.startDate ? formatDate(e.startDate) : '?' })),
   };
 }
 
@@ -183,7 +184,7 @@ function buildPrompt(projectName: string, snap: Awaited<ReturnType<typeof fetchW
     lines.push(`Total open RFIs awaiting response: ${snap.openRfis}`);
   }
   if (snap.newCos.length > 0) {
-    lines.push(`NEW CHANGE ORDERS: ${snap.newCos.map(c => `"${c.title}"${c.cost ? ` (cost impact: ${c.cost.toLocaleString()})` : ''}`).join(', ')}`);
+    lines.push(`NEW CHANGE ORDERS: ${snap.newCos.map(c => `"${c.title}"${c.cost ? ` (cost impact: ${formatDateTime(c.cost)})` : ''}`).join(', ')}`);
   }
   if (snap.pendingCos > 0) {
     lines.push(`Change orders pending approval: ${snap.pendingCos}`);

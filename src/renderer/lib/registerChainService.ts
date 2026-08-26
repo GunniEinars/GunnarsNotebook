@@ -15,6 +15,7 @@
 
 import { tauriAdapter } from './tauriAdapter';
 import { emitDataChanged } from './toolExecutor';
+import { formatDateTime, formatDate } from './dateFormat';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -49,8 +50,8 @@ export function getRfiChainSuggestions(rfi: any): ChainSuggestion[] {
   // Rule 1: RFI answered + cost impact → Create Change Order
   if ((rfi.status === 'answered' || rfi.status === 'closed') && rfi.costImpact) {
     const rfiRef = rfi.rfiNo || rfi.rfiNumber || '';
-    const raisedDate = rfi.dateRaised ? new Date(rfi.dateRaised).toLocaleDateString('en-GB') : '';
-    const answeredDate = rfi.answeredAt ? new Date(rfi.answeredAt).toLocaleDateString('en-GB') : '';
+    const raisedDate = rfi.dateRaised ? formatDate(rfi.dateRaised) : '';
+    const answeredDate = rfi.answeredAt ? formatDate(rfi.answeredAt) : '';
 
     // Build a rich CO description pre-populated with all RFI context a PM needs
     const descriptionLines = [
@@ -101,7 +102,7 @@ export function getRfiChainSuggestions(rfi: any): ChainSuggestion[] {
         urgency: 'suggested',
         prefill: {
           title: `RFI response delay: ${rfi.subject}`,
-          description: `${rfi.rfiNo ? 'RFI ' + rfi.rfiNo : 'RFI'} sent to ${rfi.sentTo || 'consultant'} has been unanswered for ${daysOverdue} days. Outstanding since: ${new Date(rfi.dateRaised || rfi.responseDue - 14 * 86_400_000).toLocaleDateString('en-GB')}`,
+          description: `${rfi.rfiNo ? 'RFI ' + rfi.rfiNo : 'RFI'} sent to ${rfi.sentTo || 'consultant'} has been unanswered for ${daysOverdue} days. Outstanding since: ${formatDate(rfi.dateRaised || rfi.responseDue - 14 * 86_400_000)}`,
           category: 'schedule',
           likelihood: daysOverdue > 30 ? 5 : 4,
           impact: 3,
@@ -122,7 +123,7 @@ export function getRfiChainSuggestions(rfi: any): ChainSuggestion[] {
       urgency: 'optional',
       prefill: {
         title: `RFI Resolution: ${rfi.subject}`,
-        content: `RFI ${rfi.rfiNo || ''} — ${rfi.subject}\n\nResponse: ${rfi.response}\n\nResolved: ${new Date().toLocaleDateString('en-GB')}`,
+        content: `RFI ${rfi.rfiNo || ''} — ${rfi.subject}\n\nResponse: ${rfi.response}\n\nResolved: ${formatDate(Date.now())}`,
         projectId: rfi.projectId,
       },
     });
@@ -244,7 +245,7 @@ export function getChangeOrderChainSuggestions(co: any): ChainSuggestion[] {
       urgency: 'suggested',
       prefill: {
         title: `Approved CO: ${co.coNumber ? co.coNumber + ' — ' : ''}${co.title}`,
-        content: `Change Order approved.\n\nTitle: ${co.title}\nType: ${co.coType || 'N/A'}\nCost impact: ${co.costImpact ? co.costImpact.toLocaleString() + ' kr' : 'None'}\nSchedule impact: ${co.scheduleImpactDays ? co.scheduleImpactDays + ' days' : 'None'}\n\nUpdate Samningsáætlun in Tímayfirlit accordingly.`,
+        content: `Change Order approved.\n\nTitle: ${co.title}\nType: ${co.coType || 'N/A'}\nCost impact: ${co.costImpact ? formatDateTime(co.costImpact) + ' kr' : 'None'}\nSchedule impact: ${co.scheduleImpactDays ? co.scheduleImpactDays + ' days' : 'None'}\n\nUpdate Samningsáætlun in Tímayfirlit accordingly.`,
         projectId: co.projectId,
       },
     });
@@ -388,7 +389,7 @@ export function getProcurementChainSuggestions(pkg: any, bidders: any[]): ChainS
   }
   if (worst) {
     const expired = worst.days < 0;
-    const until = new Date(worst.b.originalBidValidity).toLocaleDateString('en-GB');
+    const until = formatDate(worst.b.originalBidValidity);
     suggestions.push({
       id: `proc_risk_${pkg.id}`,
       action: 'create_risk',
@@ -550,7 +551,7 @@ export async function executeChainAction(suggestion: ChainSuggestion): Promise<{
       const result = await tauriAdapter.invoke<any>('costEstimate:create', prefill);
       if (!result) throw new Error('Failed to create cost entry');
       emitDataChanged({ type: 'all', action: 'create', id: result.id });
-      return { id: result.id, message: `Cost entry "${prefill.title}" logged${prefill.grandTotal ? ` (${prefill.grandTotal.toLocaleString()})` : ''}` };
+      return { id: result.id, message: `Cost entry "${prefill.title}" logged${prefill.grandTotal ? ` (${formatDateTime(prefill.grandTotal)})` : ''}` };
     }
     default:
       throw new Error(`Unknown chain action: ${action}`);

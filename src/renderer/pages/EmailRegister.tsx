@@ -24,6 +24,7 @@ import {
   Download,
   Printer,
 } from 'lucide-react';
+import { formatDate } from '../lib/dateFormat';
 
 interface EmailRegisterProps {
   /** When provided, locks the view to a single project (used in ProjectDetail tab) */
@@ -247,7 +248,7 @@ export function EmailRegister({ lockedProjectId }: EmailRegisterProps) {
                   const proj = projects.find(p => p.id === e.projectId)?.name || e.projectName || e.projectId || '';
                   const actionRequired = (e.suggestedActions || []).some(a => !a.executed) ? 'Yes' : 'No';
                   const emailDate = (e.emailDate || e.createdAt)
-                    ? new Date(e.emailDate || e.createdAt!).toLocaleDateString('en-GB')
+                    ? formatDate(e.emailDate || e.createdAt!)
                     : '';
                   return [
                     e.subject,

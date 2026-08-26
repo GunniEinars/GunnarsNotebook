@@ -76,6 +76,7 @@ import {
 } from 'lucide-react';
 import { ScaffoldReviewModal } from '../components/project/ScaffoldReviewModal';
 import { createAndExtractSession, listSessions, type ScaffoldSession } from '../lib/scaffoldSessionService';
+import { formatDateTime, formatDate } from '../lib/dateFormat';
 
 const projectTypeLabels: Record<string, string> = {
   construction: '🏗️ Construction',
@@ -473,12 +474,12 @@ export function ProjectDetail() {
             {project.budget && (
               <div className="flex items-center gap-2">
                 <DollarSign className="h-4 w-4" />
-                <span>Budget: ${project.budget.toLocaleString()}</span>
+                <span>Budget: ${formatDateTime(project.budget)}</span>
               </div>
             )}
             <div className="flex items-center gap-2">
               <Calendar className="h-4 w-4" />
-              <span>Created: {new Date(project.createdAt).toLocaleDateString()}</span>
+              <span>Created: {formatDate(project.createdAt)}</span>
             </div>
           </div>
 
@@ -750,7 +751,7 @@ export function ProjectDetail() {
                       {note.plainText || 'No preview available'}
                     </p>
                     <p className="text-xs text-muted-foreground mt-2">
-                      Updated: {new Date(note.updatedAt).toLocaleDateString()}
+                      Updated: {formatDate(note.updatedAt)}
                     </p>
                   </CardContent>
                 </Card>

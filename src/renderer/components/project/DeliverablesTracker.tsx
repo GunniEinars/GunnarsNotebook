@@ -57,7 +57,7 @@ function getTypeColor(type: DeliverableType): string {
 function formatDate(date: Date | string | number | null): string {
     if (!date) return '-';
     const d = typeof date === 'string' || typeof date === 'number' ? new Date(date) : date;
-    return d.toLocaleDateString();
+    return formatDate(d);
 }
 
 // Convert timestamp to YYYY-MM-DD for date input (local time)

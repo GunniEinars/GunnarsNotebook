@@ -17,6 +17,7 @@ import { AppEvent } from '../eventBus';
 import { MODELS } from '../models';
 import { toolExecutor } from '../toolExecutor';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
+import { formatDate } from '../dateFormat';
 
 const MORNING_BRIEF_CONFIG: AgentConfig = {
   id: 'morning-brief-agent',
@@ -98,8 +99,8 @@ export class MorningBriefAgent extends BaseAgent {
     const lastRun = localStorage.getItem(this.lastRunKey);
     if (!lastRun) return false;
 
-    const lastDate = new Date(parseInt(lastRun)).toLocaleDateString();
-    const today = new Date().toLocaleDateString();
+    const lastDate = formatDate(parseInt(lastRun));
+    const today = formatDate(Date.now());
     return lastDate === today;
   }
 
@@ -128,7 +129,7 @@ export class MorningBriefAgent extends BaseAgent {
 
       const prompt = BRIEF_PROMPT.replace('{unassignedActions}', unassignedActions.toString())
         .replace('{upcomingDeadlines}', metrics.upcomingDeadlines.length.toString())
-        .replace('{today}', new Date().toLocaleDateString())
+        .replace('{today}', formatDate(Date.now()))
         .replace(
           '{activeProjects}',
           activeProjects.map((p: Project) => p.name).join(', ') || 'None'

@@ -49,6 +49,7 @@ import { tauriAdapter } from '../lib/tauriAdapter';
 import { emitDataChanged, DATA_CHANGED_EVENT, DataChangedDetail } from '../lib/toolExecutor';
 import type { Project } from '@/shared/types';
 import type { Rfi as RfiWire } from '../lib/bindings';
+import { formatDate } from '../lib/dateFormat';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -125,8 +126,8 @@ function exportRfisToCSV(rfis: Rfi[]): boolean {
   const rows = rfis.map(r => [
     r.rfiNo, r.subject, statusCfg(r.status).label, r.priority,
     r.raisedBy, r.sentTo,
-    r.dateRaised ? new Date(r.dateRaised).toLocaleDateString('en-GB') : '',
-    r.responseDue ? new Date(r.responseDue).toLocaleDateString('en-GB') : '',
+    r.dateRaised ? formatDate(r.dateRaised) : '',
+    r.responseDue ? formatDate(r.responseDue) : '',
     r.costImpact ? 'Yes' : 'No',
     r.projectName || r.projectId, r.question, r.response,
   ]);
@@ -305,7 +306,7 @@ function printRfi(r: Rfi) {
   <div>
     <p style="font-size:10px;color:#888;text-transform:uppercase;font-weight:700;margin-bottom:4px;">Request for Information</p>
     <h1>${r.rfiNo ? `RFI ${r.rfiNo}` : 'RFI'}</h1>
-    <p class="subtitle">${r.projectName || r.projectId} &nbsp;&bull;&nbsp; ${new Date().toLocaleDateString()}</p>
+    <p class="subtitle">${r.projectName || r.projectId} &nbsp;&bull;&nbsp; ${formatDate(Date.now())}</p>
   </div>
   <span class="badge">${sc.label}</span>
 </div>
@@ -313,8 +314,8 @@ function printRfi(r: Rfi) {
 <div class="grid2">
   <div class="field"><label>Raised By</label><span>${r.raisedBy || '—'}</span></div>
   <div class="field"><label>Sent To</label><span>${r.sentTo || '—'}</span></div>
-  <div class="field"><label>Date Raised</label><span>${r.dateRaised ? new Date(r.dateRaised).toLocaleDateString() : '—'}</span></div>
-  <div class="field"><label>Response Due</label><span>${r.responseDue ? new Date(r.responseDue).toLocaleDateString() : '—'}</span></div>
+  <div class="field"><label>Date Raised</label><span>${r.dateRaised ? formatDate(r.dateRaised) : '—'}</span></div>
+  <div class="field"><label>Response Due</label><span>${r.responseDue ? formatDate(r.responseDue) : '—'}</span></div>
   <div class="field"><label>Priority</label><span style="font-weight:600;">${r.priority.charAt(0).toUpperCase() + r.priority.slice(1)}</span></div>
   <div class="field"><label>Spec. Reference</label><span>${r.specRef || '—'}</span></div>
 </div>
@@ -566,8 +567,8 @@ function RfiDetailDialog({ rfi, onClose, onEdit }: { rfi: Rfi | null; onClose: (
           <Field label="Spec. Reference" value={rfi.specRef} />
           <Field label="Raised By" value={rfi.raisedBy} />
           <Field label="Sent To" value={rfi.sentTo} />
-          <Field label="Date Raised" value={rfi.dateRaised ? new Date(rfi.dateRaised).toLocaleDateString() : null} />
-          <Field label="Response Due" value={rfi.responseDue ? `${new Date(rfi.responseDue).toLocaleDateString()}${isOverdue ? ' ⚠ Overdue' : ''}` : null} />
+          <Field label="Date Raised" value={rfi.dateRaised ? formatDate(rfi.dateRaised) : null} />
+          <Field label="Response Due" value={rfi.responseDue ? `${formatDate(rfi.responseDue)}${isOverdue ? ' ⚠ Overdue' : ''}` : null} />
           <Field label="Question" value={rfi.question} block />
           <Field label="Response" value={rfi.response} block />
           {rfi.costImpact && (
@@ -995,7 +996,7 @@ export function RfiLog() {
                         <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'} text-xs`}>
                           {r.responseDue ? (
                             <span className={isOverdue ? 'text-red-600 font-semibold' : 'text-muted-foreground'}>
-                              {new Date(r.responseDue).toLocaleDateString()}
+                              {formatDate(r.responseDue)}
                               {isOverdue && ' ⚠'}
                             </span>
                           ) : '—'}

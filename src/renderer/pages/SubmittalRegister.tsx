@@ -26,6 +26,7 @@ import { tauriAdapter } from '../lib/tauriAdapter';
 import { emitDataChanged, DATA_CHANGED_EVENT, DataChangedDetail } from '../lib/toolExecutor';
 import type { Project } from '@/shared/types';
 import type { ProjectSubmittal as SubmittalWire } from '../lib/bindings';
+import { formatDate } from '../lib/dateFormat';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -258,7 +259,7 @@ export function SubmittalRegister({ projectId: fixedProjectId }: Props = {}) {
       s.submittalNumber, s.title, TYPE_LABELS[s.submittalType] || s.submittalType,
       STATUS_CONFIG[s.status]?.label || s.status, s.revision,
       s.submittedBy, s.submittedTo,
-      s.dueDate ? new Date(s.dueDate).toLocaleDateString('en-GB') : '',
+      s.dueDate ? formatDate(s.dueDate) : '',
       s.projectName || s.projectId,
       isOverdue(s) ? 'Yes' : 'No',
     ]);
@@ -278,7 +279,7 @@ export function SubmittalRegister({ projectId: fixedProjectId }: Props = {}) {
   .overdue{color:#dc2626;font-weight:700}
 </style></head><body>
 <h1>Submittal Register</h1>
-<p>Generated ${new Date().toLocaleDateString('en-GB')} · ${filtered.length} submittals</p>
+<p>Generated ${formatDate(Date.now())} · ${filtered.length} submittals</p>
 <table><thead><tr>
   <th>No.</th><th>Title</th><th>Type</th><th>Status</th><th>Rev</th><th>Submitted By</th><th>Submitted To</th><th>Due</th><th>Project</th>
 </tr></thead><tbody>
@@ -290,7 +291,7 @@ ${filtered.map(s => `<tr>
   <td>${s.revision}</td>
   <td>${s.submittedBy}</td>
   <td>${s.submittedTo}</td>
-  <td class="${isOverdue(s) ? 'overdue' : ''}">${s.dueDate ? new Date(s.dueDate).toLocaleDateString('en-GB') : '—'}</td>
+  <td class="${isOverdue(s) ? 'overdue' : ''}">${s.dueDate ? formatDate(s.dueDate) : '—'}</td>
   <td>${s.projectName || ''}</td>
 </tr>`).join('')}
 </tbody></table></body></html>`;
@@ -406,7 +407,7 @@ ${filtered.map(s => `<tr>
                     <td className="p-3 text-xs">
                       {s.dueDate
                         ? <span className={overdue ? 'text-red-500 font-semibold' : 'text-muted-foreground'}>
-                            {new Date(s.dueDate).toLocaleDateString('en-GB')}{overdue ? ' ⚠' : ''}
+                            {formatDate(s.dueDate)}{overdue ? ' ⚠' : ''}
                           </span>
                         : <span className="text-muted-foreground">—</span>}
                     </td>

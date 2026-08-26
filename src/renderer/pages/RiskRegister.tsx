@@ -27,6 +27,7 @@ import { DATA_CHANGED_EVENT, emitDataChanged, DataChangedDetail } from '../lib/t
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import type { ProjectRisk as RiskWire } from '../lib/bindings';
+import { formatDate } from '../lib/dateFormat';
 
 // Derived from the ts-rs–generated wire type (Rust ProjectRisk = source of truth).
 // Narrows status to its enum; keeps dueDate optional for form ergonomics.
@@ -156,7 +157,7 @@ function exportRisksToCSV(risks: Risk[], projectName = 'Project'): boolean {
     i + 1, r.title, r.category, r.likelihood, r.impact, r.riskScore,
     riskLevel(r.riskScore).label, r.status, r.owner || '',
     r.description || '', r.mitigation || '',
-    new Date(r.createdAt).toLocaleDateString('en-GB'),
+    formatDate(r.createdAt),
   ]);
   return downloadCSV(headers, rows, `Risk_Register_${projectName.replace(/[^a-z0-9]/gi, '_')}_${new Date().toISOString().slice(0, 10)}.csv`);
 }
@@ -228,7 +229,7 @@ function printRiskRegister(risks: Risk[], projectName = 'Project'): boolean {
 </table>
 <div class="footer">
   <span>Risk Register — ${projectName}</span>
-  <span>GunnarsNotebook · ${new Date().toLocaleDateString()}</span>
+  <span>GunnarsNotebook · ${formatDate(Date.now())}</span>
 </div>
 </body></html>`;
 
@@ -278,7 +279,7 @@ function RiskDetailDialog({ risk, onClose, onEdit }: { risk: Risk | null; onClos
           <Field label="Risk Score" value={`${risk.riskScore}/25 — ${level.label}`} />
           <Field label="Likelihood" value={`${risk.likelihood}/5`} />
           <Field label="Impact" value={`${risk.impact}/5`} />
-          <Field label="Created" value={new Date(risk.createdAt).toLocaleDateString()} />
+          <Field label="Created" value={formatDate(risk.createdAt)} />
           <Field label="Description" value={risk.description} block />
           <Field label="Mitigation Plan" value={risk.mitigation} block />
         </div>

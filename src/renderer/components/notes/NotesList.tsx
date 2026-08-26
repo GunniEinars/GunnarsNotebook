@@ -2,6 +2,7 @@ import { Card, CardContent } from '../ui/card';
 import { Badge } from '../ui/badge';
 import type { Note, Project } from '@/shared/types';
 import { Calendar, FolderOpen, FileText, StickyNote, CheckCheck, RotateCcw } from 'lucide-react';
+import { formatDate } from '../../lib/dateFormat';
 
 interface NotesListProps {
   notes: Note[];
@@ -126,7 +127,7 @@ export function NotesList({ notes, projects, selectedNote, onNoteSelect, multiSe
             )}
             <div className="flex items-center gap-1">
               <Calendar className="h-3 w-3" />
-              <span>{new Date(note.updatedAt).toLocaleDateString()}</span>
+              <span>{formatDate(note.updatedAt)}</span>
             </div>
             {note.tags && note.tags.length > 0 && (
               <div className="flex gap-1">

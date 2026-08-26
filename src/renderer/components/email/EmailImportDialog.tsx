@@ -26,6 +26,7 @@ import type { Project } from '@/shared/types';
 import type { EmailSuggestedAction } from './types';
 import { ipc } from '../../lib/ipc';
 import { cloudEnabled } from '../../lib/aiRouting';
+import { formatDate } from '../../lib/dateFormat';
 
 interface EmailImportDialogProps {
   open: boolean;
@@ -436,9 +437,9 @@ export function EmailImportDialog({
   // ── Derived display date ────────────────────────────────────────────────────
 
   const displayDate = manualDate
-    ? { label: manualDate.toLocaleDateString(), manual: true }
+    ? { label: formatDate(manualDate), manual: true }
     : analysis?.emailDate
-    ? { label: new Date(analysis.emailDate).toLocaleDateString(), manual: false }
+    ? { label: formatDate(analysis.emailDate), manual: false }
     : null;
 
   // ── Render ──────────────────────────────────────────────────────────────────

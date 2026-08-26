@@ -16,6 +16,7 @@ import { generateProjectRiskSummary, getRiskLevelColor, getRiskLevelText } from 
 import { getTimeSummary } from '../../lib/timeTrackingService';
 import { getPhotoSummary } from '../../lib/photoDocumentationService';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { formatDate } from '../../lib/dateFormat';
 
 interface ProjectAnalyticsWidgetProps {
     project: Project;
@@ -318,7 +319,7 @@ export function ProjectAnalyticsWidget({
                                         }`} />
                                     <span className="text-sm text-gray-700 flex-1">{activity.description}</span>
                                     <span className="text-xs text-gray-400">
-                                        {activity.timestamp.toLocaleDateString()}
+                                        {formatDate(activity.timestamp)}
                                     </span>
                                 </div>
                             ))

@@ -33,6 +33,7 @@ import { exportHandoverAsPDF } from '../../lib/handoverService';
 import { useToast } from '../ui/toast';
 import type { Project, Task, Note, CalendarEvent } from '@/shared/types';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { formatDateTime, formatDate } from '../../lib/dateFormat';
 
 interface HandoverViewProps {
   project: Project;
@@ -224,7 +225,7 @@ export function HandoverView({ project }: HandoverViewProps) {
               <div className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Budget</div>
               <div className="font-semibold flex items-center gap-1">
                 <DollarSign className="h-3.5 w-3.5 text-muted-foreground" />
-                {project.budget ? project.budget.toLocaleString() : 'Not set'}
+                {project.budget ? formatDateTime(project.budget) : 'Not set'}
               </div>
             </div>
             <div>
@@ -595,7 +596,7 @@ export function HandoverView({ project }: HandoverViewProps) {
 
       {/* ── Footer ── */}
       <div className="text-center text-xs text-muted-foreground py-3 border-t">
-        Generated {new Date().toLocaleDateString()} · GunnarsNotebook Project Management
+        Generated {formatDate(Date.now())} · GunnarsNotebook Project Management
       </div>
     </div>
   );

@@ -17,6 +17,7 @@ import { Save, Trash2, Search, Check, FolderPlus, X, CheckSquare2, SlidersHorizo
 import { DATA_CHANGED_EVENT, DataChangedDetail } from '../lib/toolExecutor';
 import { tauriAdapter } from '../lib/tauriAdapter';
 import { NotesBoardView } from '../components/notes/NotesBoardView';
+import { formatDateTime } from '../lib/dateFormat';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -594,7 +595,7 @@ export function Notes() {
               </div>
               <div className="mt-2 flex-shrink-0 text-xs text-muted-foreground">
                 {selectedNote ? (
-                  <p>Last updated: {new Date(selectedNote.updatedAt).toLocaleString()}</p>
+                  <p>Last updated: {formatDateTime(selectedNote.updatedAt)}</p>
                 ) : (
                   <p>This note hasn&apos;t been saved yet</p>
                 )}

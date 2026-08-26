@@ -16,6 +16,7 @@ import { AppEvent } from '../eventBus';
 import { MODELS } from '../models';
 import { toolExecutor } from '../toolExecutor';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
+import { formatDate } from '../dateFormat';
 
 const SCHEDULE_AGENT_CONFIG: AgentConfig = {
     id: 'schedule-agent',
@@ -184,11 +185,11 @@ export class ScheduleAgent extends BaseAgent {
         // Build prompt for impact analysis
         const prompt = DEADLINE_IMPACT_PROMPT
             .replace('{taskTitle}', task.title)
-            .replace('{oldDeadline}', data.oldDeadline ? new Date(data.oldDeadline).toLocaleDateString() : 'Not set')
-            .replace('{newDeadline}', new Date(data.newDeadline).toLocaleDateString())
+            .replace('{oldDeadline}', data.oldDeadline ? formatDate(data.oldDeadline) : 'Not set')
+            .replace('{newDeadline}', formatDate(data.newDeadline))
             .replace(
                 '{dependentTasks}',
-                dependentTasks.map((t) => `- ${t.title} (due: ${t.dueDate ? new Date(t.dueDate).toLocaleDateString() : 'not set'})`).join('\n')
+                dependentTasks.map((t) => `- ${t.title} (due: ${t.dueDate ? formatDate(t.dueDate) : 'not set'})`).join('\n')
             );
 
         const analysis = await this.callModelForJSON<{
@@ -292,7 +293,7 @@ export class ScheduleAgent extends BaseAgent {
         const tasksText = tasks
             .slice(0, 30)
             .map((t) => {
-                const due = t.dueDate ? new Date(t.dueDate).toLocaleDateString() : 'No deadline';
+                const due = t.dueDate ? formatDate(t.dueDate) : 'No deadline';
                 const deps = t.dependencies?.length ? ` (depends on: ${t.dependencies.length})` : '';
                 return `- ID: ${t.id}, "${t.title}", Status: ${t.status}, Due: ${due}${deps}`;
             })
@@ -300,7 +301,7 @@ export class ScheduleAgent extends BaseAgent {
 
         const prompt = SCHEDULE_PREDICTION_PROMPT
             .replace('{projectName}', project.name)
-            .replace('{projectDeadline}', project.deadline ? new Date(project.deadline).toLocaleDateString() : 'Not set')
+            .replace('{projectDeadline}', project.deadline ? formatDate(project.deadline) : 'Not set')
             .replace('{tasks}', tasksText);
 
         const analysis = await this.callModelForJSON<{

@@ -18,6 +18,7 @@ import { Calendar, DollarSign, MoreVertical, Pencil, Trash2, CheckSquare, AlertT
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { useProjectHealthStore } from '../../store/useProjectHealthStore';
 import { cn } from '@/shared/utils/cn';
+import { formatDateTime, formatDate } from '../../lib/dateFormat';
 
 interface ProjectTaskStats {
   total: number;
@@ -215,12 +216,12 @@ export function ProjectCard({
             {project.budget && (
               <div className="flex items-center gap-1" role="listitem">
                 <DollarSign className="h-4 w-4" aria-hidden="true" />
-                <span>{project.budget.toLocaleString()}</span>
+                <span>{formatDateTime(project.budget)}</span>
               </div>
             )}
             <div className="flex items-center gap-1" role="listitem">
               <Calendar className="h-4 w-4" aria-hidden="true" />
-              <span>{new Date(project.createdAt).toLocaleDateString()}</span>
+              <span>{formatDate(project.createdAt)}</span>
             </div>
           </div>
         </CardContent>

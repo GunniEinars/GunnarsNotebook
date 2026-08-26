@@ -10,8 +10,9 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { DatePicker } from '../ui/date-picker';
 import type { Addendum } from '../../lib/procurement';
+import { formatDate } from '../../lib/dateFormat';
 
-const fmtDate = (ms?: number | null) => (ms ? new Date(ms).toLocaleDateString('en-GB') : '—');
+const fmtDate = (ms?: number | null) => (ms ? formatDate(ms) : '—');
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
 export function AddendaManager({

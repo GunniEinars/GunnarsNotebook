@@ -10,6 +10,7 @@ import { Plus, Trash2, Check, HelpCircle, MessageSquare } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { DatePicker } from '../ui/date-picker';
+import { formatDate } from '../../lib/dateFormat';
 
 type Kind = 'query' | 'clarification';
 
@@ -35,7 +36,7 @@ const CONFIG: Record<Kind, Cfg> = {
   },
 };
 
-const fmtDate = (ms?: number | null) => (ms ? new Date(ms).toLocaleDateString('en-GB') : '—');
+const fmtDate = (ms?: number | null) => (ms ? formatDate(ms) : '—');
 const OVERDUE_DAYS = 3;
 
 export function BidderItemsManager({

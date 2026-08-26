@@ -57,6 +57,7 @@ import { buildMeetingMinutesHtml } from '../meetings/MeetingMinutesPrint';
 import { recordToMeeting, meetingNoteTitle, meetingNoteSummary } from '../meetings/meetingMinutesTypes';
 import type { MeetingMinutesData } from '../meetings/meetingMinutesTypes';
 import { buildAtlasAgentPrompt } from '../../lib/atlasPrompt';
+import { formatDateTime, formatDate } from '../../lib/dateFormat';
 
 interface MeetingIntelligenceProps {
     projectId: string;
@@ -551,7 +552,7 @@ ${(analysis.actionItems || []).length > 0 ? `
 
 <div class="footer">
   <span>Meeting Minutes — ${analysis.notebookName}</span>
-  <span>GunnarsNotebook · ${new Date().toLocaleDateString()}</span>
+  <span>GunnarsNotebook · ${formatDate(Date.now())}</span>
 </div>
 </body></html>`;
 
@@ -716,7 +717,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                         <span>
                             <span className="font-medium text-foreground">Notebook:</span> {analysis.notebookName} •
                             <span className="font-medium text-foreground">Source:</span> {analysis.sourceType === 'digest' ? 'Digest/Summary' : analysis.sourceType === 'notes' ? 'Notebook Documents' : 'Individual Documents'} •
-                            <span className="font-medium text-foreground">Updated:</span> {new Date(analysis.lastUpdated).toLocaleString()}
+                            <span className="font-medium text-foreground">Updated:</span> {formatDateTime(analysis.lastUpdated)}
                         </span>
                     </div>
 

@@ -26,6 +26,7 @@ import { eventBus } from './eventBus';
 import { ollamaService } from './ollamaService';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
+import { formatDate } from './dateFormat';
 
 export interface MonitorAlert {
   type: 'overdue' | 'upcoming_deadline' | 'stale_project' | 'morning_brief';
@@ -149,7 +150,7 @@ class AiMonitor {
 
       // Build morning brief text
       const lines: string[] = [
-        `## Morning Brief — ${new Date().toLocaleDateString()}`,
+        `## Morning Brief — ${formatDate(Date.now())}`,
         '',
         `**Active Projects:** ${activeProjects.length} (${activeProjects.map((p) => p.name).join(', ') || 'none'})`,
         `**Overdue Tasks:** ${overdueTasks.length}${overdueTasks.length > 0 ? ' — ' + overdueTasks.map((t) => t.title).join(', ') : ''}`,
@@ -263,7 +264,7 @@ Be brief, actionable, and specific. No generic advice. No markdown formatting.`;
         items: overdue.slice(0, 5).map((t) => ({
           id: t.id,
           name: t.title,
-          detail: t.dueDate ? `Due: ${new Date(t.dueDate).toLocaleDateString()}` : undefined,
+          detail: t.dueDate ? `Due: ${formatDate(t.dueDate)}` : undefined,
         })),
         ts: Date.now(),
       };
@@ -291,13 +292,13 @@ Be brief, actionable, and specific. No generic advice. No markdown formatting.`;
         type: 'upcoming_deadline',
         title: `${upcoming.length} Deadline${upcoming.length > 1 ? 's' : ''} Soon`,
         message: upcoming
-          .map((t) => `${t.title} (${new Date(t.dueDate).toLocaleDateString()})`)
+          .map((t) => `${t.title} (${formatDate(t.dueDate)})`)
           .join(', '),
         count: upcoming.length,
         items: upcoming.slice(0, 5).map((t) => ({
           id: t.id,
           name: t.title,
-          detail: `Due: ${new Date(t.dueDate).toLocaleDateString()}`,
+          detail: `Due: ${formatDate(t.dueDate)}`,
         })),
         ts: Date.now(),
       };
@@ -329,7 +330,7 @@ Be brief, actionable, and specific. No generic advice. No markdown formatting.`;
         items: stale.slice(0, 5).map((p) => ({
           id: p.id,
           name: p.name,
-          detail: `Last active: ${new Date(p.updatedAt).toLocaleDateString()}`,
+          detail: `Last active: ${formatDate(p.updatedAt)}`,
         })),
         ts: Date.now(),
       };

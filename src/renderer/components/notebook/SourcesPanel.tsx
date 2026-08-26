@@ -33,6 +33,7 @@ import {
 import { KnowledgeBaseDocument } from '@/shared/types';
 import { AssetStatusBadge } from './AssetStatusBadge';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { formatDate } from '../../lib/dateFormat';
 
 interface SourcesPanelProps {
   documents: KnowledgeBaseDocument[];
@@ -351,13 +352,13 @@ export function SourcesPanel({
                       <div className="flex items-center gap-2 mt-1">
                         <AssetStatusBadge document={doc} />
                         <span className="text-xs text-muted-foreground/60">
-                          {new Date(doc.createdAt).toLocaleDateString()}
+                          {formatDate(doc.createdAt)}
                         </span>
                       </div>
                     )}
                     {(digest || projectState) && (
                       <span className="text-xs text-muted-foreground/60">
-                        {new Date(doc.createdAt).toLocaleDateString()}
+                        {formatDate(doc.createdAt)}
                       </span>
                     )}
                   </div>

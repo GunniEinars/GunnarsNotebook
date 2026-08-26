@@ -15,6 +15,7 @@ import { AgentContext } from '../agentContext';
 import { AppEvent } from '../eventBus';
 import { MODELS } from '../models';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
+import { formatDate } from '../dateFormat';
 
 const INSIGHT_AGENT_CONFIG: AgentConfig = {
   id: 'insight-agent',
@@ -283,7 +284,7 @@ export class InsightAgent extends BaseAgent {
     }
 
     return events
-      .map((e) => `- ${e.type} at ${new Date(e.timestamp).toLocaleDateString()}`)
+      .map((e) => `- ${e.type} at ${formatDate(e.timestamp)}`)
       .join('\n')
       .substring(0, 500);
   }

@@ -11,6 +11,7 @@
 import { toolExecutor, ToolResult, emitDataChanged } from './toolExecutor';
 import { ToolCall } from '@/shared/types';
 import { eventBus } from './eventBus';
+import { formatDateTime, formatDate } from './dateFormat';
 
 // Navigation helpers - use HashRouter navigation via window.location.hash
 const navigateToGantt = (): ToolCall => {
@@ -371,7 +372,7 @@ export function registerBuiltInActionHandlers(): void {
         name: 'create_note',
         args: {
           projectId,
-          title: `Extracted ${documentType || 'Document'} - ${new Date().toLocaleDateString()}`,
+          title: `Extracted ${documentType || 'Document'} - ${formatDate(Date.now())}`,
           content: text,
         },
       };
@@ -390,7 +391,7 @@ export function registerBuiltInActionHandlers(): void {
       }
 
       const reportContent = `SAFETY REPORT
-Generated: ${new Date().toLocaleString()}
+Generated: ${formatDateTime(Date.now())}
 
 SUMMARY
 ${analysis?.summary || 'No summary available'}
@@ -409,7 +410,7 @@ This report was automatically generated from photo analysis.
         name: 'create_note',
         args: {
           projectId,
-          title: `Safety Report - ${new Date().toLocaleDateString()}`,
+          title: `Safety Report - ${formatDate(Date.now())}`,
           content: reportContent,
         },
       };

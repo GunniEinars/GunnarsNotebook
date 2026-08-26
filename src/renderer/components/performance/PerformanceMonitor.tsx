@@ -28,6 +28,7 @@ import { tauriAdapter } from '../../lib/tauriAdapter';
 // ts-rs–generated wire types (Rust = source of truth). Structurally identical to the
 // former hand-written interfaces, which are now retired.
 import type { AIModelPerformance, AvailableModel, ModelHealth } from '../../lib/bindings';
+import { formatDateTime } from '../../lib/dateFormat';
 
 // AIModelPerformance, AvailableModel, ModelHealth now imported from lib/bindings (ts-rs).
 
@@ -386,7 +387,7 @@ export function PerformanceMonitor() {
                                     {performanceData.slice(0, 50).map(request => (
                                         <tr key={request.id} className="border-b hover:bg-gray-50 dark:hover:bg-gray-800">
                                             <td className="p-2">
-                                                {new Date(request.timestamp).toLocaleString()}
+                                                {formatDateTime(request.timestamp)}
                                             </td>
                                             <td className="p-2 font-medium">
                                                 {request.model_name}

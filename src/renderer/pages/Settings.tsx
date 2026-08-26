@@ -63,6 +63,7 @@ import {
   LOCAL_DIRECTIVE_RESERVE_CHARS,
 } from '../lib/models';
 import { useLogStore, type LogLevel } from '../store/useLogStore';
+import { formatDateTime } from '../lib/dateFormat';
 
 export type SimpleAIProvider = 'ollama' | 'openrouter' | 'hybrid';
 
@@ -1224,7 +1225,7 @@ export function Settings() {
                 />
                 <p className="text-[10px] text-muted-foreground">
                   Total prompt budget for the local model. About{' '}
-                  {LOCAL_DIRECTIVE_RESERVE_CHARS.toLocaleString()} chars of this is the standing Atlas
+                  {formatDateTime(LOCAL_DIRECTIVE_RESERVE_CHARS)} chars of this is the standing Atlas
                   directive and tool list; the rest is conversation, retrieved
                   documents and your message. Higher = more context, slower first token.
                 </p>
@@ -1653,7 +1654,7 @@ export function Settings() {
                 {[
                   {
                     label: 'Requests (7d)',
-                    value: telemetryStats.totalRequests.toLocaleString(),
+                    value: formatDateTime(telemetryStats.totalRequests),
                   },
                   {
                     label: 'Avg response',

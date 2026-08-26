@@ -71,6 +71,13 @@ export interface AtlasLiveContext {
   crossContext?: string;
   /** Rolling summary of earlier turns in this conversation. */
   historySummary?: string;
+  /**
+   * Ids from the `list_*` calls already made in this conversation, rendered by
+   * `workingSet.ts`. Tool results never enter the message history, so without
+   * this a second turn ("yes, re-baseline them") has no ids and the model
+   * invents them.
+   */
+  workingSet?: string;
 }
 
 export interface AtlasPromptOptions {
@@ -93,6 +100,9 @@ function buildLiveSection(ctx: AtlasLiveContext): string {
   if (ctx.nextDays) parts.push(`Next 7 days: ${ctx.nextDays}`);
   if (ctx.currentPage) parts.push(`Gunnar is on: ${ctx.currentPage}`);
   if (ctx.liveData?.trim()) parts.push('', ctx.liveData.trim());
+  // Before memory: an id the model is about to write with outranks a recalled
+  // decision when the budget squeezes the tail.
+  if (ctx.workingSet?.trim()) parts.push('', ctx.workingSet.trim());
   if (ctx.memory?.trim()) parts.push('', `## Atlas memory`, ctx.memory.trim());
   if (ctx.crossContext?.trim()) parts.push('', `## Cross-context`, ctx.crossContext.trim());
   if (ctx.historySummary?.trim())

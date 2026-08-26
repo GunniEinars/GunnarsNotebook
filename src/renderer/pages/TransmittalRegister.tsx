@@ -48,6 +48,7 @@ import { tauriAdapter } from '../lib/tauriAdapter';
 import { emitDataChanged, DATA_CHANGED_EVENT } from '../lib/toolExecutor';
 import type { Project } from '@/shared/types';
 import type { Transmittal as TransmittalWire } from '../lib/bindings';
+import { formatDate } from '../lib/dateFormat';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -137,7 +138,7 @@ function exportTransmittalsToCSV(transmittals: Transmittal[]): boolean {
   const headers = ['Ref No.', 'Title', 'Revision', 'Type', 'Sent To', 'Date Sent', 'Status', 'Project', 'Linked RFI', 'Drawing Count', 'Description'];
   const rows = transmittals.map(t => [
     t.refNo, t.title, t.revision, TYPE_LABELS[t.type], String(t.sentTo ?? ''),
-    t.sentDate ? new Date(t.sentDate).toLocaleDateString('en-GB') : '',
+    t.sentDate ? formatDate(t.sentDate) : '',
     statusCfg(t.status).label, t.projectName || t.projectId, t.linkedRfiId || '',
     String(t.drawings?.length || 0), t.description,
   ]);
@@ -337,7 +338,7 @@ function printTransmittal(t: Transmittal) {
     <h1>${t.title}</h1>
     <table border="1" cellpadding="4" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:12px">
       <tr><th>Ref No.</th><td>${t.refNo || '—'}</td><th>Revision</th><td>${t.revision}</td><th>Type</th><td>${TYPE_LABELS[t.type]}</td></tr>
-      <tr><th>Sent To</th><td>${t.sentTo || '—'}</td><th>Date Sent</th><td>${t.sentDate ? new Date(t.sentDate).toLocaleDateString() : '—'}</td><th>Status</th><td>${statusCfg(t.status).label}</td></tr>
+      <tr><th>Sent To</th><td>${t.sentTo || '—'}</td><th>Date Sent</th><td>${t.sentDate ? formatDate(t.sentDate) : '—'}</td><th>Status</th><td>${statusCfg(t.status).label}</td></tr>
       ${t.linkedRfiId ? `<tr><th>Linked RFI</th><td colspan="5">${t.linkedRfiId}</td></tr>` : ''}
     </table>
     ${t.description ? `<p>${t.description}</p>` : ''}
@@ -625,7 +626,7 @@ function TransmittalDetailDialog({ transmittal: t, onClose, onEdit, onPrint }: T
   if (!t) return null;
   const sc = statusCfg(t.status);
   const StatusIcon = sc.icon;
-  const fmtDate = (ms: number | null) => ms ? new Date(ms).toLocaleDateString() : '—';
+  const fmtDate = (ms: number | null) => ms ? formatDate(ms) : '—';
   return (
     <Dialog open={!!t} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-[680px] max-h-[88vh] overflow-y-auto">
@@ -1070,7 +1071,7 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
                         {showCols.type && <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'} text-xs text-muted-foreground`}>{TYPE_LABELS[t.type]}</td>}
                         {showCols.sentTo && <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'} text-xs`}>{t.sentTo || '—'}</td>}
                         <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'} text-xs text-muted-foreground`}>
-                          {t.sentDate ? new Date(t.sentDate).toLocaleDateString() : '—'}
+                          {t.sentDate ? formatDate(t.sentDate) : '—'}
                         </td>
                         <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'}`}>
                           <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium border ${sc.color}`}>

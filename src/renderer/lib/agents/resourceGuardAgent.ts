@@ -10,6 +10,7 @@ import { AgentContext } from '../agentContext';
 import { AppEvent } from '../eventBus';
 import { MODELS } from '../models';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
+import { formatDate } from '../dateFormat';
 
 const RESOURCE_GUARD_CONFIG: AgentConfig = {
     id: 'resource-guard-agent',
@@ -74,7 +75,7 @@ export class ResourceGuardAgent extends BaseAgent {
                 id: t.id,
                 title: t.title,
                 priority: t.priority,
-                due: t.dueDate ? new Date(t.dueDate).toLocaleDateString() : 'No date',
+                due: t.dueDate ? formatDate(t.dueDate) : 'No date',
                 project: t.projectId
             }));
 

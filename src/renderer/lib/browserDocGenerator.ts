@@ -8,6 +8,7 @@
 import { jsPDF } from 'jspdf';
 import { Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType, AlignmentType } from 'docx';
 import * as XLSX from 'xlsx';
+import { formatDateTime } from './dateFormat';
 
 /**
  * Convert markdown-style content to structured elements for document generation
@@ -112,7 +113,7 @@ function buildPdfDoc(title: string, content: string): jsPDF {
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(128, 128, 128);
-  doc.text(`Generated: ${new Date().toLocaleString()}`, pageWidth / 2, y, { align: 'center' });
+  doc.text(`Generated: ${formatDateTime(Date.now())}`, pageWidth / 2, y, { align: 'center' });
   doc.setTextColor(0, 0, 0);
   y += 15;
 
@@ -241,7 +242,7 @@ async function buildDocxBlob(title: string, content: string): Promise<Blob> {
 
   // Timestamp
   children.push(new Paragraph({
-    children: [new TextRun({ text: `Generated: ${new Date().toLocaleString()}`, italics: true, color: '888888' })],
+    children: [new TextRun({ text: `Generated: ${formatDateTime(Date.now())}`, italics: true, color: '888888' })],
     alignment: AlignmentType.CENTER,
     spacing: { after: 400 },
   }));
@@ -330,7 +331,7 @@ function buildXlsxWorkbook(title: string, content: string): XLSX.WorkBook {
 
   // Title row
   rows.push([title]);
-  rows.push([`Generated: ${new Date().toLocaleString()}`]);
+  rows.push([`Generated: ${formatDateTime(Date.now())}`]);
   rows.push([]); // Empty row
 
   // Content
