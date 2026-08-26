@@ -303,6 +303,34 @@ untouched, and the log showed the same id on all sixteen lines.
 - **Confirmations read back the row that was written** (`result.title`, `result.dueDate`), never
   the request. Dates render as dates; `formatTimestampAsDate()` exists because confirmations used
   to echo raw epoch ms.
+- **A refused write must not be announced as a success — check
+  [`wasApplied()`](src/renderer/lib/toolOutcome.ts) before composing any confirmation.**
+  `toolExecutor` refusing correctly is only half the job: `agentController.buildNaturalConfirmation`
+  builds its opening sentence purely from the REQUEST parameters and appends the tool result. During
+  a live Ölgerðin re-baseline that rendered twelve lines of `"task" updated (status → todo, due →
+  2026-09-10).` immediately in front of twelve `Nothing was changed.` refusals — the dates were the
+  ones *asked for*, and the row was the literal word `"task"`, the fallback when a call carries only
+  an id. Every write that refuses returns `metadata: { notApplied: true }`; `wasApplied()` also
+  honours the older `Error:` / `Nothing was changed.` text conventions, and treats unknown shapes as
+  applied (a missing confirmation on a real write is worse than a redundant one).
+  **Both surfaces share this one predicate.** The autonomous action log had the same bug from the
+  other direction: `executionLayer.isErrorContent` was prefix-only (`error`, `failed`, `could not`
+  …) and every resolver refusal starts with an ordinary word — "No task matching …" — so a refused
+  write was recorded in the log as a *successful action*. It now delegates to `wasApplied()`.
+- **Every refusal in `targetResolution.ts` ends with the sentence "Nothing was changed."** That is a
+  contract, not decoration — `wasApplied()` reads it, and it is the only signal for handlers that
+  predate the metadata flag. Keep it on any refusal branch added there.
+- **A truncated candidate list invites a fabricated id.** `MAX_LISTED` is 25, not 8: at 8 a
+  thirteen-task project showed eight ids and the model invented UUIDs for the rest. When the list
+  *is* truncated the message says how to get the remainder and "Do NOT guess an id".
+- **A tool must return the field the question is about — withholding it forces the invention
+  grounding is meant to prevent.** Asked why Ölgerðin's task dates were outdated, Atlas produced a
+  confident baseline-and-dependency analysis with specific months. It had no dates: `list_tasks`
+  returned `[status] title (ID: id)` and `get_project_context` returned `[status] title`. Neither
+  carried one. `list_tasks` now states each due date, flags `OVERDUE` against today rather than
+  leaving the model to compare epochs, says `no due date` instead of omitting the field, and anchors
+  the list with today's date. Guard: `listTasksGrounding.test.ts`. **Before adding a read tool, ask
+  what question it will be asked and whether its output can answer it.**
 - A non-UUID in an `id` field is deliberately treated as a name — models put titles there.
 - **This applies to the registers too, via `resolveRegisterTarget()` in `toolExecutor.ts`.**
   All seven register updates (`update_rfi`, `update_change_order`, `update_risk`,
@@ -317,7 +345,8 @@ untouched, and the log showed the same id on all sixteen lines.
 - Guards: `targetResolution.test.ts` (rules), `updateTaskTargeting.test.ts` (the incident,
   replayed through the real executor with a mocked adapter) and `registerTargeting.test.ts`
   (the same wiring across the registers, both halves: resolves by reference, refuses when
-  ambiguous/unknown).
+  ambiguous/unknown) and `confirmationHonesty.test.ts` (a refusal is never announced as applied,
+  and a truncated list never reads as the whole set).
 
 ### Starting a project from documents
 
@@ -473,6 +502,7 @@ endpoint in Rust — composes from the same layered directives in `src/renderer/
 | `src/renderer/lib/atlasPrompt.ts` | **Prompt assembly. Every system prompt comes from here** |
 | `src/renderer/lib/toolCatalog.ts` | Renders the model-facing tool list from `toolSchemas.ts` |
 | `src/renderer/lib/promptBudget.ts` | Fits `[system, history, user]` to the char budget; the user's message always survives |
+| `src/renderer/lib/toolOutcome.ts` | `wasApplied()` — did the tool change anything? **Check before composing any confirmation**; a refused write must never be announced as done |
 | `src/renderer/lib/notebookTemplates.ts` | **All notebook templates + the shared grounding frame.** Never inline a prompt in a component |
 | `src/renderer/lib/browserDocGenerator.ts` | Real PDF/DOCX/XLSX bytes from Markdown (`renderDocumentBytes`) |
 | `src/renderer/lib/autonomousAgent/observationLayer.ts` | Observe all registers, urgency scoring, health trend |

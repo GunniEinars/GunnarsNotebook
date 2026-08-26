@@ -450,10 +450,29 @@ export class ToolExecutor {
 
           result = await tauriAdapter.invoke<any>('task:list', normalizedArgs);
           if (!result || result.length === 0) return { content: 'No tasks found.' };
+          // Dates belong in this list. Without them, "why are these dates
+          // outdated?" reached the model with nothing but titles and statuses —
+          // and it answered anyway, inventing a baseline schedule and a
+          // dependency chain that were nowhere in the data. A PM assistant that
+          // cannot see a due date must not be left to guess one.
+          const now = Date.now();
           return {
             content:
-              `Found ${result.length} tasks:\n` +
-              result.map((t: any) => `- [${t.status}] ${t.title} (ID: ${t.id})`).join('\n'),
+              `Found ${result.length} tasks (today is ${formatTimestampAsDate(now)}):\n` +
+              result
+                .map((t: any) => {
+                  const bits: string[] = [];
+                  if (typeof t.dueDate === 'number') {
+                    const overdue = t.dueDate < now && t.status !== 'done';
+                    bits.push(`due ${formatTimestampAsDate(t.dueDate)}${overdue ? ' — OVERDUE' : ''}`);
+                  } else {
+                    bits.push('no due date');
+                  }
+                  if (t.priority) bits.push(`priority ${t.priority}`);
+                  if (t.assignee) bits.push(String(t.assignee));
+                  return `- [${t.status}] ${t.title} (${bits.join(', ')}) (ID: ${t.id})`;
+                })
+                .join('\n'),
           };
         }
         case 'create_project': {
@@ -1217,7 +1236,7 @@ export class ToolExecutor {
               'task'
             );
             if (target.kind !== 'resolved') {
-              return { content: target.message };
+              return { content: target.message, metadata: { notApplied: true } };
             }
             taskId = target.entity.id;
             console.log(
@@ -1284,7 +1303,7 @@ export class ToolExecutor {
             const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
             const target = resolveWriteTarget(projects, reference, (p: any) => p.name, 'project');
             if (target.kind !== 'resolved') {
-              return { content: target.message };
+              return { content: target.message, metadata: { notApplied: true } };
             }
             projectId = target.entity.id;
             console.log(
@@ -1908,7 +1927,7 @@ export class ToolExecutor {
             const events = (await tauriAdapter.invoke<any[]>('event:list', {})) || [];
             const target = resolveWriteTarget(events, reference, (e: any) => e.title, 'event');
             if (target.kind !== 'resolved') {
-              return { content: target.message };
+              return { content: target.message, metadata: { notApplied: true } };
             }
             eventId = target.entity.id;
             console.log(
@@ -2019,9 +2038,13 @@ export class ToolExecutor {
               `Recent Tasks:\n${
                 result.tasks
                   .slice(0, 5)
-                  .map((t: any) => `- [${t.status}] ${t.title}`)
+                  .map(
+                    (t: any) =>
+                      `- [${t.status}] ${t.title}` +
+                      (typeof t.dueDate === 'number' ? ` (due ${formatTimestampAsDate(t.dueDate)})` : '')
+                  )
                   .join('\n') || 'None'
-              }`,
+              }\n(Summary only — call list_tasks for every task with its id and dates.)`,
           };
 
         // Finance tools
@@ -2784,7 +2807,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             lookupKeys: ['rfiNo', 'rfiNumber', 'subject'],
             labelOf: (r) => registerLabel(r.rfiNo ?? r.rfiNumber, r.subject),
           });
-          if (!rfiTarget.ok) return { content: rfiTarget.message };
+          if (!rfiTarget.ok) return { content: rfiTarget.message, metadata: { notApplied: true } };
           const rfiId = rfiTarget.id;
           const updates: Record<string, any> = {};
           if (rfiStatus) updates.status = rfiStatus;
@@ -2866,7 +2889,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             lookupKeys: ['coNumber', 'coNo'],
             labelOf: (c) => registerLabel(c.coNumber, c.title),
           });
-          if (!coTarget.ok) return { content: coTarget.message };
+          if (!coTarget.ok) return { content: coTarget.message, metadata: { notApplied: true } };
           const coId = coTarget.id;
           const updates: Record<string, any> = {};
           if (coUpdStatus) updates.status = coUpdStatus;
@@ -2925,7 +2948,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             args: { ...a, id: a.id ?? a.risk_id ?? a.riskId },
             labelOf: (r) => (typeof r.title === 'string' && r.title.trim() ? r.title : '(untitled)'),
           });
-          if (!riskTarget.ok) return { content: riskTarget.message };
+          if (!riskTarget.ok) return { content: riskTarget.message, metadata: { notApplied: true } };
           const rId = riskTarget.id;
           const { status: rSt, mitigation: rMit, likelihood: rLh, impact: rIm } = a;
           const updates: Record<string, any> = {};
@@ -3002,7 +3025,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             lookupKeys: ['submittalNumber', 'submittalNo'],
             labelOf: (s) => registerLabel(s.submittalNumber, s.title),
           });
-          if (!subTarget.ok) return { content: subTarget.message };
+          if (!subTarget.ok) return { content: subTarget.message, metadata: { notApplied: true } };
           const upSubId = subTarget.id;
           const upSubData: Record<string, any> = {};
           if (upSubSt !== undefined) upSubData.status = upSubSt;
@@ -3095,7 +3118,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             lookupKeys: ['companyName', 'bidder', 'company'],
             labelOf: (b) => (typeof b.companyName === 'string' && b.companyName.trim() ? b.companyName : '(unnamed bidder)'),
           });
-          if (!bidTarget.ok) return { content: bidTarget.message };
+          if (!bidTarget.ok) return { content: bidTarget.message, metadata: { notApplied: true } };
           const upBidId = bidTarget.id;
           const upBidData: Record<string, any> = {};
           if (upBidSt !== undefined) upBidData.status = upBidSt;
@@ -3185,7 +3208,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             labelOf: (i) =>
               `${i.providerLabel ?? '?'}→${i.consumerLabel ?? '?'} ${i.title ?? ''}`.trim(),
           });
-          if (!ifTarget.ok) return { content: ifTarget.message };
+          if (!ifTarget.ok) return { content: ifTarget.message, metadata: { notApplied: true } };
           const uiId = ifTarget.id;
           const uiData: Record<string, any> = {};
           if (uiStatus !== undefined) uiData.status = uiStatus;
@@ -3409,7 +3432,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             lookupKeys: ['refNo', 'transmittalNo'],
             labelOf: (t) => registerLabel(t.refNo, t.title),
           });
-          if (!txTarget.ok) return { content: txTarget.message };
+          if (!txTarget.ok) return { content: txTarget.message, metadata: { notApplied: true } };
           const txId = txTarget.id;
           const updates: Record<string, any> = {};
           if (txStatus) updates.status = txStatus;

@@ -17,6 +17,11 @@
  * destroys the right one. So for writes: resolve positively, or refuse and say
  * why. Never guess.
  *
+ * Every refusal message ends the sentence "Nothing was changed." That is a
+ * CONTRACT, not decoration: wasApplied() in toolOutcome.ts reads it to keep a
+ * refused write from being announced as a success in chat and logged as one in
+ * the autonomous action log. Keep it on any refusal added here.
+ *
  * Pure by design — no IPC — so the matching rules are unit-testable.
  */
 
@@ -45,15 +50,24 @@ function normalise(value: string): string {
   return value.toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-/** Cap the candidate list so an error message stays readable. */
-const MAX_LISTED = 8;
+/**
+ * Cap the candidate list. This message is read by a model, not just a human, so
+ * the cap has to clear a realistic register: at 8, a twelve-task re-baseline saw
+ * eight ids and INVENTED UUIDs for the other four. Completeness beats brevity.
+ */
+const MAX_LISTED = 25;
 
 function describe<T extends Named>(items: T[], labelOf: (item: T) => string): string {
   const shown = items
     .slice(0, MAX_LISTED)
     .map((item) => `  - "${labelOf(item)}" (id: ${item.id})`)
     .join('\n');
-  const rest = items.length > MAX_LISTED ? `\n  …and ${items.length - MAX_LISTED} more` : '';
+  // Never let a truncated list read as the whole set — that is the shape that
+  // invites a fabricated id for whatever was cut off.
+  const rest =
+    items.length > MAX_LISTED
+      ? `\n  …and ${items.length - MAX_LISTED} more — list them to get the remaining ids. Do NOT guess an id.`
+      : '';
   return `${shown}${rest}`;
 }
 
@@ -72,7 +86,7 @@ export function resolveWriteTarget<T extends Named>(
   entityLabel: string
 ): TargetResolution<T> {
   if (!items || items.length === 0) {
-    return { kind: 'not-found', message: `There are no ${entityLabel}s to update.` };
+    return { kind: 'not-found', message: `There are no ${entityLabel}s to update. Nothing was changed.` };
   }
 
   const ref = (reference ?? '').trim();
@@ -81,7 +95,8 @@ export function resolveWriteTarget<T extends Named>(
       kind: 'not-found',
       message:
         `I need to know which ${entityLabel} to update. ` +
-        `Give me its id or its exact name — list them first if you are unsure.`,
+        `Give me its id or its exact name — list them first if you are unsure. ` +
+        `Nothing was changed.`,
     };
   }
 
@@ -92,7 +107,9 @@ export function resolveWriteTarget<T extends Named>(
     if (byId) return { kind: 'resolved', entity: byId, matchedOn: 'id' };
     return {
       kind: 'not-found',
-      message: `No ${entityLabel} with id ${ref} exists here. It may have been deleted, or belong to another project.`,
+      message:
+        `No ${entityLabel} with id ${ref} exists here. It may have been deleted, or belong to another project. ` +
+        `Nothing was changed.`,
     };
   }
 
@@ -106,7 +123,7 @@ export function resolveWriteTarget<T extends Named>(
       kind: 'ambiguous',
       candidates: exact,
       message:
-        `${exact.length} ${entityLabel}s are called "${ref}". Tell me which id:\n` +
+        `${exact.length} ${entityLabel}s are called "${ref}". Nothing was changed. Tell me which id:\n` +
         describe(exact, labelOf),
     };
   }
@@ -123,7 +140,7 @@ export function resolveWriteTarget<T extends Named>(
       kind: 'ambiguous',
       candidates: partial,
       message:
-        `"${ref}" matches ${partial.length} ${entityLabel}s. Tell me which id:\n` +
+        `"${ref}" matches ${partial.length} ${entityLabel}s. Nothing was changed. Tell me which id:\n` +
         describe(partial, labelOf),
     };
   }

@@ -107,12 +107,18 @@ describe('resolveWriteTarget', () => {
     expect(r.kind).toBe('not-found');
   });
 
-  it('truncates a long candidate list', () => {
+  it('truncates a long candidate list, and says how to get the rest', () => {
     const many = Array.from({ length: 30 }, (_, i) =>
       task(`${i}`.padStart(8, '0') + '-0000-4000-8000-000000000000', `Verk ${i}`)
     );
     const r = resolveWriteTarget(many, 'nothing matches', titleOf, 'task');
-    if (r.kind === 'not-found') expect(r.message).toContain('and 22 more');
+    // Cap is 25, not 8: a twelve-task re-baseline once saw eight ids and the
+    // model INVENTED UUIDs for the rest, so a truncated list must never read as
+    // the whole set.
+    if (r.kind === 'not-found') {
+      expect(r.message).toContain('and 5 more');
+      expect(r.message).toContain('Do NOT guess an id');
+    }
   });
 });
 

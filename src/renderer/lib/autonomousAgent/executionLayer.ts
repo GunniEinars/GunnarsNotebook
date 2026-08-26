@@ -14,6 +14,7 @@ import { APPROVAL_REQUIRED_TOOLS, STORAGE_KEYS } from './types';
 import { appLog, appWarn } from '../../store/useLogStore';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { tauriAdapter } from '../tauriAdapter';
+import { wasApplied } from '../toolOutcome';
 
 let lastExecutionTime = 0;
 let sessionActionCount = 0;
@@ -41,24 +42,16 @@ function getMaxPerDay(): number {
 const MAX_PER_SESSION = 100;
 
 /**
- * A tool handler reported failure via its returned content (without throwing).
- * Handlers in toolExecutor consistently prefix failures with "Error"/"Failed"/
- * "Could not"/"Unable to"; success messages start with a verb ("Created", "Updated",
- * "Deleted", "Telegram notification sent", …). This lets the action log record the
- * real outcome instead of blanket-marking every non-throw as success.
+ * A tool handler reported failure via its returned content (without throwing),
+ * or refused to write at all.
+ *
+ * Delegates to the shared predicate so the action log and the chat confirmation
+ * agree on what "it worked" means. This test used to be prefix-only, and was
+ * therefore blind to the resolver's refusals — "No task matching …" starts with
+ * an ordinary word — so every refused write was logged as a success.
  */
-function isErrorContent(content: string): boolean {
-  if (!content) return false;
-  const s = content.trimStart().toLowerCase();
-  return (
-    s.startsWith('error') ||
-    s.startsWith('failed') ||
-    s.startsWith('execution failed') ||
-    s.startsWith('could not') ||
-    s.startsWith('unable to') ||
-    s.startsWith('✗') ||
-    s.startsWith('⚠')
-  );
+function isErrorContent(content: string, metadata?: Record<string, unknown>): boolean {
+  return !wasApplied(content, metadata);
 }
 
 /**
@@ -216,7 +209,7 @@ async function _executeStep(plan: AgentPlan, projectId: string): Promise<StepRes
     // recorded as successful actions — that made the action log lie ("success" rows
     // whose summary read "Error: …"). Detect failure from an explicit isError flag
     // or the handlers' consistent "Error:/Failed" content convention.
-    const isError = result.metadata?.isError === true || isErrorContent(result.content);
+    const isError = isErrorContent(result.content, result.metadata);
     const isFailure = isError && !isSkipped;
 
     if (!isSkipped) {

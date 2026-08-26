@@ -22,6 +22,7 @@
 import { ollamaService } from './ollamaService';
 import { tauriAdapter } from './tauriAdapter';
 import { NAVIGATE_EVENT } from './constants';
+import { wasApplied } from './toolOutcome';
 import { useAiConversationStore } from '../store/useAiConversationStore';
 import {
   getCloudService,
@@ -1956,7 +1957,8 @@ export class AgentController {
             const confirmText = this.buildNaturalConfirmation(
               'CREATE_NOTE',
               args,
-              toolResult.content || ''
+              toolResult.content || '',
+              toolResult.metadata
             );
             yield `\n\n${confirmText}`;
             fullContent = confirmText;
@@ -2063,7 +2065,7 @@ export class AgentController {
               projectId: context.projectId,
             });
             executedToolCalls.push({ name: toolName, args });
-            const confirmText = this.buildNaturalConfirmation(confirmAction, args, toolResult.content || '');
+            const confirmText = this.buildNaturalConfirmation(confirmAction, args, toolResult.content || '', toolResult.metadata);
             yield `\n\n${confirmText}`;
             fullContent = confirmText;
           } catch (recoveryErr) {
@@ -2155,7 +2157,8 @@ export class AgentController {
             this.buildNaturalConfirmation(
               toolCall.name.toUpperCase().replace(/-/g, '_'),
               toolCall.args,
-              toolResult.content || ''
+              toolResult.content || '',
+                toolResult.metadata
             )
           );
         } catch (toolError) {
@@ -2280,7 +2283,8 @@ User's original request: "${message}"`;
                 this.buildNaturalConfirmation(
                   toolCall.name.toUpperCase().replace(/-/g, '_'),
                   toolCall.args,
-                  toolResult.content || ''
+                  toolResult.content || '',
+                toolResult.metadata
                 )
               );
             } catch (toolError) {
@@ -2541,7 +2545,7 @@ User's original request: "${message}"`;
       );
       // Build a natural confirmation message from the tool result
       const resultText = toolResult.content || '';
-      const content = this.buildNaturalConfirmation(action, parameters, resultText);
+      const content = this.buildNaturalConfirmation(action, parameters, resultText, toolResult.metadata);
       const response: AgentResponse = {
         content,
         agentName: 'Atlas',
@@ -2571,8 +2575,17 @@ User's original request: "${message}"`;
   private buildNaturalConfirmation(
     action: string,
     parameters: any,
-    toolResultText: string
+    toolResultText: string,
+    metadata?: Record<string, any>
   ): string {
+    // A confirmation is composed from the REQUEST — "due → 2026-09-10" is the
+    // date that was asked for, not one that was written. When the tool refused,
+    // prepending that sentence reports work that never happened: a re-baseline of
+    // twelve tasks rendered twelve lines of `"task" updated (due → …)` directly
+    // in front of twelve `Nothing was changed.` refusals. The refusal text is
+    // already complete and tells the model how to recover, so return it alone.
+    if (!wasApplied(toolResultText, metadata)) return toolResultText;
+
     const name = parameters?.name || parameters?.title || '';
     switch (action) {
       case 'CREATE_PROJECT': {
