@@ -387,7 +387,11 @@ pub fn task_create(data: serde_json::Value) -> Result<Task, String> {
             .map(|s| s.to_string()),
         estimated_hours: data.get("estimatedHours").and_then(|v| v.as_f64()),
         actual_hours: None,
-        dependencies: vec![],
+        dependencies: data
+            .get("dependencies")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|t| t.as_str().map(|s| s.to_string())).collect())
+            .unwrap_or_default(),
         tags: data
             .get("tags")
             .and_then(|v| v.as_array())
@@ -608,7 +612,15 @@ pub fn task_update(id: String, data: serde_json::Value) -> Result<Task, String> 
             .get("actualHours")
             .and_then(|v| v.as_f64())
             .or(current.actual_hours),
-        dependencies: current.dependencies,
+        // Writable. The column has existed since v1 and the row round-trips it,
+        // but create hardcoded an empty list and update dropped any incoming
+        // value — so no task in the database has ever had a predecessor, and
+        // Atlas "re-sequencing the critical path" was inventing the sequence.
+        dependencies: data
+            .get("dependencies")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|t| t.as_str().map(|s| s.to_string())).collect())
+            .unwrap_or(current.dependencies),
         tags: data
             .get("tags")
             .and_then(|v| v.as_array())

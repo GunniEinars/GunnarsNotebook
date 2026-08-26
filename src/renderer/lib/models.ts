@@ -251,16 +251,19 @@ export interface ModePolicy {
  * Chars the assembled Atlas directive occupies on local (identity + standards +
  * behaviour + surface + generated tool catalogue), rounded up from the measured
  * size. `atlasPrompt.test.ts` fails if the directive grows past this, so the
- * number cannot drift the way the old hand-written budgets did.
+ * number cannot drift the way the old hand-written budgets did. Raise it WITH
+ * DEFAULT_LOCAL_CONTEXT_CHARS so the slack above the reserve stays constant —
+ * that slack is the RAG/summary budget, and quietly eating it to fit more tool
+ * signatures trades the user's documents for the catalogue.
  */
-export const LOCAL_DIRECTIVE_RESERVE_CHARS = 13000;
+export const LOCAL_DIRECTIVE_RESERVE_CHARS = 13500;
 
 /**
  * Default local conversation budget. Must leave room for the directive above
  * plus the user's message — an 8000-char budget could not hold the directive at
  * all, which is what silently truncated every local turn before.
  */
-export const DEFAULT_LOCAL_CONTEXT_CHARS = 15000;
+export const DEFAULT_LOCAL_CONTEXT_CHARS = 15500;
 
 /** Slider bounds in Settings -> AI. Below MIN the directive cannot fit. */
 export const LOCAL_CONTEXT_CHARS_MIN = 11000;

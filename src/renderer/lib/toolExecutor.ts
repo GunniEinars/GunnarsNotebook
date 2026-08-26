@@ -35,7 +35,9 @@ import { formatDate } from './dateFormat';
 export { DATA_CHANGED_EVENT };
 
 export interface DataChangedDetail {
-  type: 'project' | 'task' | 'event' | 'note' | 'rfi' | 'change_order' | 'risk' | 'submittal' | 'transmittal' | 'email_intel' | 'meeting_minutes' | 'procurement' | 'coordination' | 'knowledgebase' | 'all' | 'folder';
+  type: 'project' | 'task' | 'event' | 'note' | 'rfi' | 'change_order' | 'risk' | 'submittal' | 'transmittal' | 'email_intel' | 'meeting_minutes' | 'procurement' | 'coordination' | 'contact'
+    | 'deliverable'
+    | 'knowledgebase' | 'all' | 'folder';
   action: 'create' | 'update' | 'delete' | 'write';
   id?: string;
   /** Project the changed entity belongs to — used by the autonomous agent for targeted reactive cycles */
@@ -139,6 +141,34 @@ async function resolveRegisterTarget(opts: {
     `[ToolExecutor] update_${entityLabel.toLowerCase().replace(/\s+/g, '_')} → "${labelOf(target.entity)}" (${target.entity.id}) via ${target.matchedOn}`
   );
   return { ok: true, id: target.entity.id, row: target.entity, usedTitleAsLookup };
+}
+
+/**
+ * Turn whatever the model gave us for "which project" into an id.
+ *
+ * Accepts an explicit id, or a name to match — exact first, then substring in
+ * either direction, because a model writes "Ölgerðin" for "Ölgerðin — Stækkun".
+ * Returns undefined rather than a guess when nothing matches; callers decide
+ * whether the project is required.
+ */
+async function resolveProjectRef(
+  projectId?: unknown,
+  projectName?: unknown
+): Promise<string | undefined> {
+  const explicit = typeof projectId === 'string' ? projectId.trim() : '';
+  if (explicit && looksLikeUuid(explicit)) return explicit;
+
+  const needle = (explicit || (typeof projectName === 'string' ? projectName : '')).trim().toLowerCase();
+  if (!needle) return undefined;
+
+  const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+  return (
+    projects.find((p: any) => p.name.trim().toLowerCase() === needle)?.id ??
+    projects.find((p: any) => {
+      const n = p.name.trim().toLowerCase();
+      return n.includes(needle) || needle.includes(n);
+    })?.id
+  );
 }
 
 /** Compose "REF — Title" for register matching; either half can be searched. */
@@ -2198,16 +2228,6 @@ export class ToolExecutor {
           };
 
         // Finance tools
-        case 'list_finance_rows': {
-          result = await tauriAdapter.invoke<any>('finance_row_list', {
-            projectId: toolCall.args.projectId,
-          });
-          const financeRows = result || [];
-          return {
-            content: `Finance Rows: ${financeRows.map((r: any) => `- ${r.name}: BAC=${r.budgetHours}h, AC=${r.actualHours}h, ${r.progressPercent}%`).join('\n') || 'None'}`,
-          };
-        }
-
         case 'get_finance_summary':
           result = await tauriAdapter.invoke<any>('finance_row_get_summary', {
             projectId: toolCall.args.projectId,
@@ -2245,16 +2265,6 @@ export class ToolExecutor {
           return { content: `Finance row deleted.` };
 
         // Deliverable tools
-        case 'list_deliverables': {
-          result = await tauriAdapter.invoke<any>('deliverable_list', {
-            projectId: toolCall.args.projectId,
-          });
-          const deliverables = result || [];
-          return {
-            content: `Deliverables: ${deliverables.map((d: any) => `- ${d.title} [${d.status}]`).join('\n') || 'None'}`,
-          };
-        }
-
         case 'get_deliverable_summary':
           result = await tauriAdapter.invoke<any>('deliverable_get_summary', {
             projectId: toolCall.args.projectId,
@@ -2264,27 +2274,6 @@ export class ToolExecutor {
               ? `Deliverables: ${result.total} total, ${result.inProgress} in progress, ${result.overdue} overdue`
               : 'No deliverables',
           };
-
-        case 'create_deliverable':
-          result = await tauriAdapter.invoke<any>('deliverable_create', {
-            projectId: toolCall.args.projectId,
-            title: toolCall.args.title,
-            type: toolCall.args.type || 'other',
-            status: toolCall.args.status || 'planned',
-            priority: toolCall.args.priority || 'medium',
-          });
-          return { content: `Created deliverable: ${result?.title}` };
-
-        case 'update_deliverable':
-          result = await tauriAdapter.invoke<any>('deliverable_update', {
-            id: toolCall.args.id,
-            data: {
-              title: toolCall.args.title,
-              status: toolCall.args.status,
-              priority: toolCall.args.priority,
-            },
-          });
-          return { content: `Updated deliverable: ${result?.title}` };
 
         case 'delete_deliverable':
           await tauriAdapter.invoke<any>('deliverable_delete', { id: toolCall.args.id });
@@ -2844,6 +2833,265 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         // ── RFI TOOLS ────────────────────────────────────────────────────────────
+        // ── Contacts, meetings, deliverables, emails, finance ──────────────────
+        // Every backend command below already existed and was registered; only
+        // the tool was missing, so Atlas could see a register it had no way to
+        // add to. A secretary who can read the address book but not write to it
+        // is not much of a secretary.
+        case 'create_contact': {
+          const ca = toolCall.args as Record<string, any>;
+          if (!ca.name) return { content: 'Error: name is required.', metadata: { notApplied: true } };
+          const contactProjectId = await resolveProjectRef(ca.projectId, ca._projectName);
+          const created = await tauriAdapter.invoke<any>('contact:create', {
+            name: ca.name,
+            company: ca.company || '',
+            email: ca.email || '',
+            phone: ca.phone || '',
+            role: ca.role || '',
+            notes: ca.notes || '',
+            projects: contactProjectId ? [contactProjectId] : [],
+            source: 'atlas',
+          });
+          if (!created) return { content: 'Error: could not create the contact.', metadata: { isError: true } };
+          emitDataChanged({ type: 'contact', action: 'create', id: created.id });
+          return {
+            content: `Added contact "${created.name}"${created.company ? ` — ${created.company}` : ''}${created.role ? ` (${created.role})` : ''}.`,
+          };
+        }
+
+        case 'update_contact': {
+          const target = await resolveRegisterTarget({
+            channel: 'contact:list',
+            entityLabel: 'contact',
+            args: toolCall.args,
+            lookupKeys: ['email'],
+            labelOf: (c) => registerLabel(c.name, c.company),
+          });
+          if (!target.ok) return { content: target.message, metadata: { notApplied: true } };
+          const ua = toolCall.args as Record<string, any>;
+          const patch: Record<string, any> = {};
+          // A name used to FIND the row must not also be applied as a rename.
+          if (ua.name && !target.usedTitleAsLookup) patch.name = ua.name;
+          for (const k of ['company', 'email', 'phone', 'role', 'notes']) {
+            if (ua[k] !== undefined) patch[k] = ua[k];
+          }
+          if (Object.keys(patch).length === 0)
+            return { content: 'Nothing to change on that contact. Nothing was changed.', metadata: { notApplied: true } };
+          const written = await tauriAdapter.invoke<any>('contact:update', { id: target.id, data: patch });
+          emitDataChanged({ type: 'contact', action: 'update', id: target.id });
+          return { content: `Updated contact "${written?.name ?? target.row.name}".` };
+        }
+
+        case 'create_meeting_minutes': {
+          const ma = toolCall.args as Record<string, any>;
+          if (!ma.title) return { content: 'Error: title is required.', metadata: { notApplied: true } };
+          const meetProjectId = await resolveProjectRef(ma.projectId, ma._projectName);
+          // FS-013-05 fields live in the `data` JSON blob (schema v21).
+          const minutesData = {
+            meetingDate: ma.meetingDate ? normalizeDate(ma.meetingDate, false) : Date.now(),
+            attendees: Array.isArray(ma.attendees) ? ma.attendees : [],
+            decisions: Array.isArray(ma.decisions) ? ma.decisions : [],
+            actionItems: (Array.isArray(ma.actionItems) ? ma.actionItems : []).map((t: any) => ({
+              text: String(t),
+              completed: false,
+            })),
+          };
+          const mm = await tauriAdapter.invoke<any>('meetingMinutes:create', {
+            projectId: meetProjectId || null,
+            title: ma.title,
+            summary: ma.summary || '',
+            data: JSON.stringify(minutesData),
+          });
+          if (!mm) return { content: 'Error: could not save the minutes.', metadata: { isError: true } };
+          emitDataChanged({ type: 'meeting_minutes', action: 'create', id: mm.id, projectId: meetProjectId });
+          const counts: string[] = [];
+          if (minutesData.attendees.length) counts.push(`${minutesData.attendees.length} attendee(s)`);
+          if (minutesData.decisions.length) counts.push(`${minutesData.decisions.length} decision(s)`);
+          if (minutesData.actionItems.length) counts.push(`${minutesData.actionItems.length} action item(s)`);
+          return {
+            content: `Recorded minutes "${mm.title}"${counts.length ? ` — ${counts.join(', ')}` : ''}. (ID: ${mm.id})`,
+          };
+        }
+
+        case 'list_meeting_minutes': {
+          const mlProj = (toolCall.args as any).projectId;
+          const rows = (await tauriAdapter.invoke<any[]>('meetingMinutes:list', mlProj ? { projectId: mlProj } : {})) || [];
+          if (rows.length === 0) return { content: 'No meeting minutes recorded.' };
+          return {
+            content:
+              `Found ${rows.length} meeting minute(s):\n` +
+              rows
+                .map((m: any) => {
+                  let when = '';
+                  try {
+                    const d = JSON.parse(m.data || '{}');
+                    if (d.meetingDate) when = ` — ${formatTimestampAsDate(d.meetingDate)}`;
+                  } catch { /* data is free-form; a bad blob must not hide the row */ }
+                  return `- "${m.title}"${when} (ID: ${m.id})`;
+                })
+                .join('\n'),
+          };
+        }
+
+        case 'create_deliverable': {
+          const da = toolCall.args as Record<string, any>;
+          if (!da.title) return { content: 'Error: title is required.', metadata: { notApplied: true } };
+          const delProjectId = await resolveProjectRef(da.projectId, da._projectName);
+          if (!delProjectId)
+            return { content: 'Error: could not find the project. Name it or pass projectId.', metadata: { notApplied: true } };
+          const created = await tauriAdapter.invoke<any>('deliverable_create', {
+            projectId: delProjectId,
+            title: da.title,
+            type: da.type || 'other',
+            status: da.status || 'planned',
+            priority: da.priority || 'medium',
+            description: da.description || '',
+            division: da.division || '',
+            phase: da.phase || '',
+            plannedStart: da.plannedStart ? normalizeDate(da.plannedStart, false) : undefined,
+            plannedDue: da.plannedDue ? normalizeDate(da.plannedDue) : undefined,
+          });
+          if (!created) return { content: 'Error: could not create the deliverable.', metadata: { isError: true } };
+          emitDataChanged({ type: 'deliverable', action: 'create', id: created.id, projectId: delProjectId });
+          return {
+            content: `Added deliverable "${created.title}" [${created.status}]${created.plannedDue ? ` — due ${formatTimestampAsDate(created.plannedDue)}` : ''}.`,
+          };
+        }
+
+        case 'update_deliverable': {
+          const target = await resolveRegisterTarget({
+            channel: 'deliverable_list',
+            entityLabel: 'deliverable',
+            args: toolCall.args,
+            lookupKeys: ['code'],
+            labelOf: (d) => registerLabel(d.code, d.title),
+          });
+          if (!target.ok) return { content: target.message, metadata: { notApplied: true } };
+          const ua = toolCall.args as Record<string, any>;
+          const patch: Record<string, any> = {};
+          if (ua.title && !target.usedTitleAsLookup) patch.title = ua.title;
+          if (ua.status !== undefined) patch.status = ua.status;
+          if (ua.priority !== undefined) patch.priority = ua.priority;
+          if (ua.notes !== undefined) patch.notes = ua.notes;
+          if (ua.plannedDue) patch.plannedDue = normalizeDate(ua.plannedDue);
+          if (ua.plannedStart) patch.plannedStart = normalizeDate(ua.plannedStart, false);
+          if (Object.keys(patch).length === 0)
+            return { content: 'Nothing to change on that deliverable. Nothing was changed.', metadata: { notApplied: true } };
+          const written = await tauriAdapter.invoke<any>('deliverable_update', { id: target.id, data: patch });
+          emitDataChanged({ type: 'deliverable', action: 'update', id: target.id });
+          const bits: string[] = [];
+          if (patch.status) bits.push(`status ${written?.status ?? patch.status}`);
+          if (patch.plannedDue) bits.push(`due ${formatTimestampAsDate(written?.plannedDue ?? patch.plannedDue)}`);
+          return {
+            content: `Updated deliverable "${written?.title ?? target.row.title}"${bits.length ? ` — ${bits.join(', ')}` : ''}.`,
+          };
+        }
+
+        case 'list_deliverables': {
+          const la = toolCall.args as Record<string, any>;
+          const delProj = await resolveProjectRef(la.projectId, la._projectName);
+          let rows = (await tauriAdapter.invoke<any[]>('deliverable_list', delProj ? { projectId: delProj } : {})) || [];
+          if (la.status) rows = rows.filter((d: any) => d.status === la.status);
+          if (rows.length === 0) return { content: 'No deliverables found.' };
+          recordListing('deliverable', rows.map((d: any) => ({ id: d.id, label: d.title })));
+          return {
+            content:
+              `Found ${rows.length} deliverable(s):\n` +
+              rows
+                .map(
+                  (d: any) =>
+                    `- [${d.status}] ${d.title}${d.division ? ` (${d.division})` : ''}${typeof d.plannedDue === 'number' ? ` — due ${formatTimestampAsDate(d.plannedDue)}` : ''} (ID: ${d.id})`
+                )
+                .join('\n'),
+          };
+        }
+
+        case 'list_emails': {
+          const ea = toolCall.args as Record<string, any>;
+          const emProj = await resolveProjectRef(ea.projectId, ea._projectName);
+          let rows = (await tauriAdapter.invoke<any[]>('emailIntel:list', emProj ? { projectId: emProj } : {})) || [];
+          if (ea.status) rows = rows.filter((e: any) => e.status === ea.status);
+          if (rows.length === 0) return { content: 'No analysed emails found.' };
+          return {
+            content:
+              `Found ${rows.length} email(s):\n` +
+              rows
+                .map(
+                  (e: any) =>
+                    `- [${e.status || 'new'}] ${e.subject || '(no subject)'}${e.sender ? ` — from ${e.sender}` : ''}${typeof e.emailDate === 'number' ? ` (${formatTimestampAsDate(e.emailDate)})` : ''} (ID: ${e.id})`
+                )
+                .join('\n'),
+          };
+        }
+
+        case 'list_finance_rows': {
+          const fa = toolCall.args as Record<string, any>;
+          const finProj = await resolveProjectRef(fa.projectId, fa._projectName);
+          if (!finProj)
+            return { content: 'Error: name the project whose hours you want.', metadata: { notApplied: true } };
+          const rows = (await tauriAdapter.invoke<any[]>('finance_row_list', { projectId: finProj })) || [];
+          if (rows.length === 0) return { content: 'No budget rows for that project.' };
+          const totalBudget = rows.reduce((s: number, r: any) => s + (Number(r.budgetHours) || 0), 0);
+          const totalActual = rows.reduce((s: number, r: any) => s + (Number(r.actualHours) || 0), 0);
+          const variance = totalBudget > 0 ? Math.round(((totalActual - totalBudget) / totalBudget) * 100) : 0;
+          return {
+            content:
+              `Budget rows (${rows.length}) — ${totalBudget}h budgeted, ${totalActual}h spent (${variance >= 0 ? '+' : ''}${variance}%):\n` +
+              rows
+                .map((r: any) => `- ${r.name || r.discipline || '(unnamed)'}: ${r.budgetHours ?? 0}h budgeted, ${r.actualHours ?? 0}h spent (ID: ${r.id})`)
+                .join('\n'),
+          };
+        }
+
+        case 'update_procurement_package': {
+          const target = await resolveRegisterTarget({
+            channel: 'procurementPackage:list',
+            entityLabel: 'procurement package',
+            args: toolCall.args,
+            lookupKeys: ['packageNo'],
+            labelOf: (p) => registerLabel(p.packageNo, p.name),
+          });
+          if (!target.ok) return { content: target.message, metadata: { notApplied: true } };
+          const ua = toolCall.args as Record<string, any>;
+          const patch: Record<string, any> = {};
+          if (ua.name && !target.usedTitleAsLookup) patch.name = ua.name;
+          if (ua.status !== undefined) patch.status = ua.status;
+          if (ua.respLead !== undefined) patch.respLead = ua.respLead;
+          if (ua.estimatedValue !== undefined) patch.estimatedValue = Number(ua.estimatedValue);
+          if (ua.bidInvitationDate) patch.bidInvitationDate = normalizeDate(ua.bidInvitationDate, false);
+          if (ua.bidCloseDate) patch.bidCloseDate = normalizeDate(ua.bidCloseDate);
+          if (Object.keys(patch).length === 0)
+            return { content: 'Nothing to change on that package. Nothing was changed.', metadata: { notApplied: true } };
+          const written = await tauriAdapter.invoke<any>('procurementPackage:update', { id: target.id, data: patch });
+          emitDataChanged({ type: 'procurement', action: 'update', id: target.id });
+          return {
+            content: `Updated tender package ${registerLabel(written?.packageNo, written?.name)}${patch.status ? ` → ${written?.status ?? patch.status}` : ''}.`,
+          };
+        }
+
+        case 'update_coordination_milestone': {
+          const target = await resolveRegisterTarget({
+            channel: 'coordinationMilestone:list',
+            entityLabel: 'coordination gate',
+            args: toolCall.args,
+            labelOf: (g) => g.name || '(unnamed gate)',
+          });
+          if (!target.ok) return { content: target.message, metadata: { notApplied: true } };
+          const ua = toolCall.args as Record<string, any>;
+          const patch: Record<string, any> = {};
+          if (ua.name && !target.usedTitleAsLookup) patch.name = ua.name;
+          if (ua.status !== undefined) patch.status = ua.status;
+          if (ua.sequence !== undefined) patch.sequence = Number(ua.sequence);
+          if (ua.targetDate) patch.targetDate = normalizeDate(ua.targetDate);
+          if (Object.keys(patch).length === 0)
+            return { content: 'Nothing to change on that gate. Nothing was changed.', metadata: { notApplied: true } };
+          const written = await ipc.coordination.milestone.update(target.id, patch);
+          emitDataChanged({ type: 'coordination', action: 'update', id: target.id });
+          return {
+            content: `Updated gate "${written?.name ?? target.row.name}"${patch.targetDate ? ` — target ${formatTimestampAsDate(patch.targetDate)}` : ''}${patch.status ? ` → ${written?.status ?? patch.status}` : ''}.`,
+          };
+        }
+
         case 'list_contacts': {
           const { company: contactCompany, role: contactRole } = toolCall.args;
           let contacts = (await tauriAdapter.invoke<any[]>('contact:list', {})) || [];

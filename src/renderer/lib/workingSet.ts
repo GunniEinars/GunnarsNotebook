@@ -30,7 +30,9 @@ export type WorkingSetKind =
   | 'submittal'
   | 'transmittal'
   | 'coordination interface'
-  | 'procurement bidder';
+  | 'procurement bidder'
+  | 'deliverable'
+  | 'contact';
 
 export interface WorkingSetEntry {
   id: string;
@@ -48,6 +50,8 @@ const HEADING: Record<WorkingSetKind, string> = {
   transmittal: 'Transmittals',
   'coordination interface': 'Coordination interfaces',
   'procurement bidder': 'Bidders',
+  deliverable: 'Deliverables',
+  contact: 'Contacts',
 };
 
 /**
@@ -141,5 +145,7 @@ function kindSlug(kind: WorkingSetKind): string {
     case 'transmittal': return 'transmittals';
     case 'coordination interface': return 'coordination';
     case 'procurement bidder': return 'procurement';
+    case 'deliverable': return 'deliverables';
+    case 'contact': return 'contacts';
   }
 }

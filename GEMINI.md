@@ -474,6 +474,47 @@ endpoint in Rust — composes from the same layered directives in `src/renderer/
 - **AOG is deliberately a different assistant** (`AOG_SYSTEM_PROMPT` in `api_server.rs`, the
   ZeroClaw laptop assistant). Leave it alone.
 
+### Atlas must be able to WORK every surface, not just read it
+
+Gunnars Notebook could already create a contact, log a fundargerð and move a
+deliverable — every backend command was implemented and registered. **Atlas
+could not**, because the tool layer stopped at `list_contacts`. It could
+describe the address book and not write to it. Coverage is now:
+
+| Surface | Read | Change |
+|---|---|---|
+| Projects / Tasks / Calendar / Notes | `list_*` | `create_*`, `update_*`, `update_tasks` |
+| RFI, CO, Risk, Submittal, Transmittal | `list_*` | `create_*`, `update_*` |
+| Procurement (Útboð) | `list_procurement` | `create_procurement_package`, `update_procurement_package`, `add_bidder`, `update_bidder` |
+| Coordination (Samræming) | `list_coordination` | `create_coordination_milestone`, `update_coordination_milestone`, `create_interface`, `update_interface` |
+| Contacts | `list_contacts` | `create_contact`, `update_contact` |
+| Deliverables (Afurðir) | `list_deliverables` | `create_deliverable`, `update_deliverable` |
+| Meeting minutes (Fundargerð) | `list_meeting_minutes` | `create_meeting_minutes` |
+| Emails / Finance (Tímayfirlit) | `list_emails`, `list_finance_rows` | read-only for now |
+
+- **Guard: `assistantCoverage.test.ts`** — asserts every surface has its read AND
+  change tools advertised, gated and implemented, and that each new `update_*`
+  resolves through `resolveRegisterTarget` rather than trusting an id.
+- **Photos are the one real gap** — there is no `photo_*` Rust command to call.
+- **Watch for a legacy unadvertised handler before adding a case.** `toolExecutor`
+  already carried `create_deliverable` / `update_deliverable` / `list_deliverables`
+  / `list_finance_rows` cases that nothing advertised — they took the id on faith,
+  reported `result?.title` without checking, and emitted no data-changed event, so
+  the UI never refreshed. A duplicate `case` is not an error in JS: the FIRST wins,
+  which would have silently kept the broken one. `grep -oE "case '[a-z_]+':" | sort | uniq -d`.
+- **Task dependencies are writable.** The column has existed since v1 and a row
+  round-tripped it, but `task_create` hardcoded `vec![]` and `task_update` dropped
+  any incoming value — so no task had ever had a predecessor and Atlas
+  "re-sequencing the critical path" was inventing the sequence. Both now read
+  `data.dependencies`, and `create_task`/`update_task` expose it.
+- **The local catalogue is capability, not prose** — `renderToolCatalog('local')`
+  emits signatures only, no descriptions. When it outgrows
+  `LOCAL_DIRECTIVE_RESERVE_CHARS`, raise that **with**
+  `DEFAULT_LOCAL_CONTEXT_CHARS` so the slack above the reserve stays constant;
+  that slack is the RAG/summary budget, and eating it to fit more tool signatures
+  trades the user's documents for the catalogue. Long-tail tools (emails, finance,
+  package/gate updates) are cloud-only for the same reason.
+
 ### Atlas autonomous agent
 
 - **Loop:** observe → plan → execute, dynamic interval 3h–35min by urgency. Zero-urgency skip,

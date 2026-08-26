@@ -198,6 +198,12 @@ const CHAT_TOOLS: ToolSchema[] = [
               'Discipline / workstream tags: Permits, Design, Procurement, Structural, MEP, Civil, Safety, RFI, Submittal, Site, Commissioning, Handover, Client, Contract, Financial',
           },
           assignee: { type: 'string', description: 'Person who owns the task' },
+          dependencies: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Ids of tasks that must finish BEFORE this one starts (predecessors). Set these when the order matters — a re-baseline computed from real predecessors beats one invented from the titles.',
+          },
           projectId: { type: 'string', description: 'Project ID (use if known)' },
           _projectName: {
             type: 'string',
@@ -255,6 +261,12 @@ const CHAT_TOOLS: ToolSchema[] = [
           estimatedHours: { type: 'number', description: 'Estimated hours to complete' },
           tags: { type: 'array', items: { type: 'string' }, description: 'Replace the task tags' },
           assignee: { type: 'string', description: 'Person who owns the task' },
+          dependencies: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Ids of tasks that must finish BEFORE this one starts (predecessors). Set these when the order matters — a re-baseline computed from real predecessors beats one invented from the titles.',
+          },
         },
         required: ['id'],
       },
@@ -265,7 +277,7 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'update_tasks',
       description:
-        'Re-schedule or re-status SEVERAL tasks in one call — the right tool for a re-baseline, a phase shift, or any "move these dates" request. Every row is resolved against one fresh listing and reported individually, so a row that cannot be matched is refused on its own while the rest still apply. Strongly preferred over many update_task calls: it resolves once, cannot half-apply silently, and returns one summary of exactly what changed.',
+        'Re-schedule or re-status SEVERAL tasks in one call — the right tool for a re-baseline, a phase shift, or any "move these dates" request. Every row is resolved against one listing and reported individually: unmatched rows are refused on their own while the rest still apply. Prefer this over many update_task calls.',
       parameters: {
         type: 'object',
         properties: {
@@ -1236,6 +1248,237 @@ const CHAT_TOOLS: ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'create_contact',
+      description:
+        'Add a person to the contact register — a client rep, contractor, consultant, reviewer or authority. Use whenever a new name comes up that the project will deal with again.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Full name of the person' },
+          company: { type: 'string', description: 'Company or authority they belong to' },
+          email: { type: 'string' },
+          phone: { type: 'string' },
+          role: {
+            type: 'string',
+            description: 'Their role, e.g. contractor, consultant, client, reviewer, authority',
+          },
+          notes: { type: 'string', description: 'Anything worth remembering about them' },
+          projectId: { type: 'string', description: 'Project this contact belongs to, if any' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+        },
+        required: ['name'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_contact',
+      description:
+        'Update a contact. Identify them by id from list_contacts, or by their exact name — an ambiguous name is refused, never guessed.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Contact id from list_contacts' },
+          targetName: { type: 'string', description: 'Exact current name, when you have no id' },
+          name: { type: 'string', description: 'NEW name — this RENAMES the contact' },
+          company: { type: 'string' },
+          email: { type: 'string' },
+          phone: { type: 'string' },
+          role: { type: 'string' },
+          notes: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_meeting_minutes',
+      description:
+        'Record the minutes of a meeting (fundargerð) against a project — attendees, decisions, action items. Use when told what was discussed or agreed at a meeting, so the record exists and the actions are traceable.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Meeting title, e.g. "Verkfundur 12"' },
+          summary: { type: 'string', description: 'What was discussed and agreed, in prose' },
+          meetingDate: { type: 'string', description: 'Date of the meeting, YYYY-MM-DD' },
+          attendees: { type: 'array', items: { type: 'string' }, description: 'Who was present' },
+          decisions: { type: 'array', items: { type: 'string' }, description: 'Decisions taken' },
+          actionItems: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Action items agreed. Each should say who owns it and by when, if stated.',
+          },
+          projectId: { type: 'string' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+        },
+        required: ['title'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_meeting_minutes',
+      description: 'List recorded meeting minutes (fundargerðir), newest first.',
+      parameters: {
+        type: 'object',
+        properties: { projectId: { type: 'string' } },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_deliverable',
+      description:
+        'Add a deliverable (afurð) to a project — a drawing package, report, model, specification or permit package that the office owes someone by a date.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'What the deliverable is' },
+          type: {
+            type: 'string',
+            description:
+              'drawing, drawing_package, report, memo, model_bim, specification, estimate, schedule_package, permit_package, review_response, meeting_output, other',
+          },
+          status: {
+            type: 'string',
+            enum: [
+              'planned', 'in_progress', 'internal_review', 'external_review',
+              'delivered', 'approved', 'revision_required', 'cancelled',
+            ],
+          },
+          priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
+          plannedDue: { type: 'string', description: 'Planned delivery date, YYYY-MM-DD' },
+          plannedStart: { type: 'string', description: 'Planned start date, YYYY-MM-DD' },
+          division: { type: 'string', description: 'Discipline, e.g. BUR, LAG, RAF, ARK' },
+          phase: { type: 'string' },
+          description: { type: 'string' },
+          projectId: { type: 'string' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+        },
+        required: ['title'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_deliverable',
+      description:
+        'Update a deliverable — move its date, change its status, or record that it was delivered. Identify it by id from list_deliverables or by its exact title.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          targetName: { type: 'string', description: 'Exact current title, when you have no id' },
+          title: { type: 'string', description: 'NEW title — this RENAMES the deliverable' },
+          status: {
+            type: 'string',
+            enum: [
+              'planned', 'in_progress', 'internal_review', 'external_review',
+              'delivered', 'approved', 'revision_required', 'cancelled',
+            ],
+          },
+          priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
+          plannedDue: { type: 'string', description: 'New planned delivery date, YYYY-MM-DD' },
+          plannedStart: { type: 'string', description: 'New planned start date, YYYY-MM-DD' },
+          notes: { type: 'string' },
+          projectId: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_deliverables',
+      description:
+        'List a project\'s deliverables (afurðir) with status, owner discipline and planned dates. Use before updating one, and to answer "what do we owe and when".',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string' },
+          status: { type: 'string', description: 'Filter by status' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_emails',
+      description:
+        'List analysed project emails with their sender, subject, intent and any commitments found. Use to answer "what did the client ask for" or to find the email behind an RFI.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string' },
+          status: { type: 'string', description: 'Filter by status' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_procurement_package',
+      description:
+        'Update a tender package (útboð) — its status, dates or estimated value. Identify it by id from list_procurement or by its exact name.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          targetName: { type: 'string', description: 'Exact current package name, when you have no id' },
+          name: { type: 'string', description: 'NEW name — this RENAMES the package' },
+          status: { type: 'string' },
+          respLead: { type: 'string', description: 'Responsible lead' },
+          estimatedValue: { type: 'number' },
+          bidInvitationDate: { type: 'string', description: 'YYYY-MM-DD' },
+          bidCloseDate: { type: 'string', description: 'YYYY-MM-DD' },
+          projectId: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_coordination_milestone',
+      description:
+        'Update a design coordination gate (samræmingarhlið) — move its target date or change its status. Identify it by id from list_coordination or by its exact name.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          targetName: { type: 'string', description: 'Exact current gate name, when you have no id' },
+          name: { type: 'string', description: 'NEW name — this RENAMES the gate' },
+          status: { type: 'string' },
+          targetDate: { type: 'string', description: 'New target date, YYYY-MM-DD' },
+          sequence: { type: 'number' },
+          projectId: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_finance_rows',
+      description:
+        'List a project\'s budget/hours rows (tímayfirlit) — budgeted vs actual hours per discipline. Use to answer "are we over budget" or "how many hours has BUR spent".',
+      parameters: {
+        type: 'object',
+        properties: { projectId: { type: 'string' } },
+        required: ['projectId'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'create_change_order',
       description: 'Log a Change Order (CO) or Variation Order — a formal instruction to change the scope, cost, or programme of the contract',
       parameters: {
@@ -1437,6 +1680,13 @@ const LOCAL_TOOL_NAMES = new Set([
   'update_interface',
   'list_coordination',
   'list_contacts',
+  'list_deliverables',
+  'update_deliverable',
+  'create_deliverable',
+  'list_meeting_minutes',
+  'create_meeting_minutes',
+  'update_contact',
+  'create_contact',
 ]);
 
 export function getLocalChatTools(): ToolSchema[] {
