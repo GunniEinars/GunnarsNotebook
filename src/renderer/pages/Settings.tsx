@@ -66,6 +66,15 @@ import { useLogStore, type LogLevel } from '../store/useLogStore';
 import { formatDateTime } from '../lib/dateFormat';
 import { explainCloudFailure, isFreeOpenRouterModel } from '../lib/cloudErrors';
 
+/** A model offered by the selected cloud provider. */
+interface CloudModelOption {
+  id: string;
+  label: string;
+  free: boolean;
+  /** USD per million prompt tokens, when the provider states it. */
+  promptPerM: number | null;
+}
+
 export type SimpleAIProvider = 'ollama' | 'openrouter' | 'hybrid';
 
 export type CloudProvider = 'openrouter' | 'gemini' | 'openai-compatible';
@@ -114,7 +123,8 @@ export function Settings() {
   const [customEndpointApiKey, setCustomEndpointApiKey] = useState<string>('');
   const [customEndpointModel, setCustomEndpointModel] = useState<string>('gpt-4o');
   // OpenRouter model browser
-  const [availableOpenRouterModels, setAvailableOpenRouterModels] = useState<{id: string; name: string}[]>([]);
+  const [cloudModelOptions, setCloudModelOptions] = useState<CloudModelOption[]>([]);
+  const [modelSearch, setModelSearch] = useState('');
   const [fetchingOpenRouterModels, setFetchingOpenRouterModels] = useState(false);
   // Cloud model test
   const [testingModel, setTestingModel] = useState(false);
@@ -137,6 +147,14 @@ export function Settings() {
   const [apiServerOnline, setApiServerOnline] = useState<boolean | null>(null); // null = checking
 
 
+  /**
+   * Every model the key can reach, not just the free ones.
+   *
+   * This returned free models ONLY, so a user holding credit had no way to pick
+   * a paid model from the app — while the free tier is rate-limited per minute
+   * whatever the balance, which is exactly what kept failing. Pricing ships with
+   * the list, so the picker can state the cost instead of hiding the choice.
+   */
   const fetchOpenRouterModels = async () => {
     if (!openRouterApiKey) {
       toast.error('API key required', 'Enter your OpenRouter API key first, then fetch models.');
@@ -149,28 +167,106 @@ export function Settings() {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
-      // Free means BOTH directions are free. The filter used `||`, so a model
-      // with free input and PAID output was listed as free and quietly billed.
-      const models = (json.data || [])
-        .filter((m: any) => {
-          const p = m.pricing;
-          return p && parseFloat(p.prompt ?? '1') === 0 && parseFloat(p.completion ?? '1') === 0;
+      const all: CloudModelOption[] = (json.data || [])
+        .map((m: any) => {
+          const prompt = parseFloat(m.pricing?.prompt ?? '1');
+          const completion = parseFloat(m.pricing?.completion ?? '1');
+          return {
+            id: m.id as string,
+            label: (m.name || m.id) as string,
+            // Free means BOTH directions. The old filter used ||, so a model with
+            // free input and PAID output was presented as free.
+            free: prompt === 0 && completion === 0,
+            promptPerM: Number.isFinite(prompt) ? prompt * 1_000_000 : null,
+          };
         })
-        .map((m: any) => ({ id: m.id as string, name: (m.name || m.id) as string }))
-        .sort((a: {id: string}, b: {id: string}) => a.id.localeCompare(b.id));
-      setAvailableOpenRouterModels(models);
-      if (models.length === 0) toast.info('No free models found', 'All models on your account may be paid.');
+        .sort((a: CloudModelOption, b: CloudModelOption) => a.id.localeCompare(b.id));
+      setCloudModelOptions(all);
+      if (all.length === 0) toast.info('No models returned', 'The key may not have access to any model.');
       else
         toast.success(
-          `${models.length} free models loaded`,
-          'Free models are rate-limited per minute and per day whatever your balance — a paid model is usually the better choice when you have credit.'
+          `${all.length} models available`,
+          'Paid models are included — free ones are rate-limited per minute whatever your balance.'
         );
     } catch (e: any) {
-      toast.error('Fetch failed', e?.message || 'Could not reach openrouter.ai');
+      toast.error('Fetch failed', explainCloudFailure(e));
     } finally {
       setFetchingOpenRouterModels(false);
     }
   };
+
+  /**
+   * Models this Gemini key can actually call.
+   *
+   * Without this the user is guessing ids, and the app SILENTLY rewrites retired
+   * 2.5 ids to 3.x on save — so "test gemini-2.5-flash-lite" never tested what
+   * was typed, and a 404 on the substituted id read as "not responding".
+   */
+  const fetchGeminiModels = async () => {
+    if (!geminiApiKey) {
+      toast.error('API key required', 'Enter your Google Gemini API key first, then fetch models.');
+      return;
+    }
+    setFetchingOpenRouterModels(true);
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(geminiApiKey)}`
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status} - ${await res.text().catch(() => '')}`);
+      const json = await res.json();
+      const all: CloudModelOption[] = (json.models || [])
+        // Only models that can answer a chat turn.
+        .filter((m: any) => (m.supportedGenerationMethods || []).includes('generateContent'))
+        .map((m: any) => ({
+          // Google returns "models/gemini-x"; the API wants the bare id.
+          id: String(m.name || '').split('/').pop() || '',
+          label: m.displayName || m.name,
+          free: false,
+          promptPerM: null,
+        }))
+        .filter((m: CloudModelOption) => m.id)
+        .sort((a: CloudModelOption, b: CloudModelOption) => a.id.localeCompare(b.id));
+      setCloudModelOptions(all);
+      if (all.length === 0) toast.info('No usable models', 'This key returned no chat-capable models.');
+      else toast.success(`${all.length} Gemini models available`, 'Pick one that your key actually lists.');
+    } catch (e: any) {
+      toast.error('Fetch failed', explainCloudFailure(e));
+    } finally {
+      setFetchingOpenRouterModels(false);
+    }
+  };
+
+  /** Fetch for whichever cloud provider is selected. */
+  const fetchCloudModels = () =>
+    cloudProvider === 'gemini' ? fetchGeminiModels() : fetchOpenRouterModels();
+
+  /** The model id the form is currently holding, per provider. */
+  const currentCloudModel =
+    cloudProvider === 'gemini'
+      ? geminiModel
+      : cloudProvider === 'openai-compatible'
+        ? customEndpointModel
+        : openRouterModel;
+
+  const setCurrentCloudModel = (id: string) => {
+    if (cloudProvider === 'gemini') setGeminiModel(id);
+    else if (cloudProvider === 'openai-compatible') setCustomEndpointModel(id);
+    else setOpenRouterModel(id);
+    // A new model invalidates the last test result — leaving a green tick next
+    // to a model nobody has tried is worse than showing nothing.
+    setModelTestResult(null);
+    setModelTestDetail(null);
+  };
+
+  /** A provider can return 300+ ids; an unfiltered dropdown is unusable. */
+  const visibleCloudModels = useMemo(() => {
+    const q = modelSearch.trim().toLowerCase();
+    const matches = q
+      ? cloudModelOptions.filter((m) => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q))
+      : cloudModelOptions;
+    return matches.slice(0, 200);
+  }, [cloudModelOptions, modelSearch]);
+
 
   const testCloudModel = async () => {
     setTestingModel(true);
@@ -180,7 +276,30 @@ export function Settings() {
       const { getCloudService, setCachedCloudTestResult } = await import('../lib/cloudProviderFactory');
       const svc = getCloudService();
       if (!svc) throw new Error('No cloud service configured');
-      const reply = await svc.chat('Say OK', undefined, { maxTokens: 10 });
+
+      // Test what is ON SCREEN, not what was last saved. The button read the
+      // service's saved model and key, so typing a model id and pressing "Test
+      // Model" silently tested the OLD one — there was no way to try a model
+      // before committing it. Apply the form's key first for the same reason.
+      const formModel = (
+        cloudProvider === 'gemini'
+          ? geminiModel
+          : cloudProvider === 'openai-compatible'
+            ? customEndpointModel
+            : openRouterModel
+      )?.trim();
+      if (cloudProvider === 'gemini' && geminiApiKey) {
+        const { geminiService } = await import('../lib/geminiService');
+        geminiService.setApiKey(geminiApiKey);
+      } else if (cloudProvider === 'openrouter' && openRouterApiKey) {
+        const { openRouterService } = await import('../lib/openRouterService');
+        openRouterService.setApiKey(openRouterApiKey);
+      }
+
+      const reply = await svc.chat('Say OK', undefined, {
+        maxTokens: 10,
+        ...(formModel ? { model: formModel } : {}),
+      });
       const ok = !!reply?.response?.trim();
       setModelTestResult(ok ? 'ok' : 'fail');
       if (!ok) setModelTestDetail('The model accepted the request but returned an empty reply.');
@@ -602,12 +721,22 @@ export function Settings() {
         if (geminiApiKey) {
           geminiService.setApiKey(geminiApiKey);
           // Auto-heal retired Gemini 2.x ids → current 3.x (matches initCloudServicesFromDB).
-          const resolvedGeminiModel = (geminiModel || 'gemini-3.1-flash-lite')
+          const requestedGeminiModel = geminiModel || 'gemini-3.1-flash-lite';
+          const resolvedGeminiModel = requestedGeminiModel
             .replace('gemini-2.5-flash-preview-05-20', 'gemini-3.1-flash-lite')
             .replace('gemini-2.5-flash-lite-preview-06-17', 'gemini-3.1-flash-lite')
             .replace('gemini-2.5-flash-lite', 'gemini-3.1-flash-lite')
             .replace('gemini-2.5-flash', 'gemini-3.5-flash');
           geminiService.setModel(resolvedGeminiModel);
+          // Say so. This substitution was silent, so a user who selected a 2.5
+          // model tested a 3.x one and read the 404 as "my key is broken".
+          if (resolvedGeminiModel !== requestedGeminiModel) {
+            setGeminiModel(resolvedGeminiModel);
+            toast.info(
+              'Model substituted',
+              `"${requestedGeminiModel}" was retired by Google — saved as "${resolvedGeminiModel}" instead.`
+            );
+          }
         }
         if (openRouterApiKey) {
           openRouterService.setApiKey(openRouterApiKey);
@@ -1018,85 +1147,75 @@ export function Settings() {
                       <Label className="text-xs">
                         {aiProvider === 'hybrid' ? 'Heavy / Synthesis Cloud Model' : 'Model'}
                       </Label>
-                      {cloudProvider === 'gemini' ? (
+                      {/* One picker for every provider. Fetch lists what the KEY can
+                          actually reach: the Gemini list used to be hardcoded and
+                          still offered retired 2.5 ids, and OpenRouter's showed free
+                          models only, so a user with credit could not pick a paid one. */}
+                      <div className="flex items-center gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={fetchCloudModels}
+                          disabled={fetchingOpenRouterModels}
+                          className="h-7 text-[11px]"
+                        >
+                          <RefreshCw className={`h-3 w-3 mr-1 ${fetchingOpenRouterModels ? 'animate-spin' : ''}`} />
+                          {fetchingOpenRouterModels ? 'Loading…' : cloudModelOptions.length > 0 ? 'Refresh list' : 'Fetch available models'}
+                        </Button>
+                        {cloudModelOptions.length > 0 && (
+                          <span className="text-[10px] text-muted-foreground">
+                            {cloudModelOptions.length} available
+                          </span>
+                        )}
+                      </div>
+
+                      {cloudModelOptions.length > 0 && (
                         <>
-                          <Select value={geminiModel} onValueChange={setGeminiModel}>
-                            <SelectTrigger className="h-8 text-xs">
-                              <SelectValue placeholder="Select model" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {[
-                                { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite (free tier)' },
-                                { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash' },
-                                { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (preview)' },
-                                { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite (legacy)' },
-                                { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (legacy)' },
-                                { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (legacy)' },
-                              ].map((m) => (
-                                <SelectItem key={m.id} value={m.id} className="text-xs">{m.label}</SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
                           <Input
-                            value={geminiModel}
-                            onChange={(e) => setGeminiModel(e.target.value)}
-                            placeholder="or type custom model ID"
-                            className="h-7 text-[11px] font-mono"
+                            value={modelSearch}
+                            onChange={(e) => setModelSearch(e.target.value)}
+                            placeholder="Filter models…"
+                            className="h-7 text-[11px]"
                           />
-                        </>
-                      ) : availableOpenRouterModels.length > 0 ? (
-                        <>
-                          <Select value={openRouterModel} onValueChange={setOpenRouterModel}>
+                          <Select value={currentCloudModel} onValueChange={setCurrentCloudModel}>
                             <SelectTrigger className="h-8 text-xs">
                               <SelectValue placeholder="Select model" />
                             </SelectTrigger>
-                            <SelectContent className="max-h-60">
-                              {availableOpenRouterModels.map((m) => (
+                            <SelectContent className="max-h-72">
+                              {visibleCloudModels.map((m) => (
                                 <SelectItem key={m.id} value={m.id} className="text-xs">
                                   <span className="font-mono">{m.id}</span>
+                                  {m.free ? (
+                                    <span className="ml-2 text-[10px] text-amber-600">free · rate-limited</span>
+                                  ) : m.promptPerM != null ? (
+                                    <span className="ml-2 text-[10px] text-muted-foreground">
+                                      ${m.promptPerM.toFixed(2)}/M in
+                                    </span>
+                                  ) : null}
                                 </SelectItem>
                               ))}
+                              {visibleCloudModels.length === 0 && (
+                                <div className="px-2 py-1.5 text-[11px] text-muted-foreground">
+                                  Nothing matches “{modelSearch}”.
+                                </div>
+                              )}
                             </SelectContent>
                           </Select>
-                          <Input
-                            value={openRouterModel}
-                            onChange={(e) => setOpenRouterModel(e.target.value)}
-                            placeholder="or type model ID manually"
-                            className="h-7 text-[11px] font-mono"
-                          />
-                        </>
-                      ) : (
-                        <>
-                          <Input
-                            value={openRouterModel}
-                            onChange={(e) => setOpenRouterModel(e.target.value)}
-                            placeholder="e.g. google/gemini-3.1-flash-lite"
-                            className="h-8 text-xs font-mono"
-                          />
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={fetchOpenRouterModels}
-                            disabled={fetchingOpenRouterModels}
-                            className="h-7 text-[11px] w-fit"
-                          >
-                            <RefreshCw className={`h-3 w-3 mr-1 ${fetchingOpenRouterModels ? 'animate-spin' : ''}`} />
-                            {fetchingOpenRouterModels ? 'Loading...' : 'Browse Models'}
-                          </Button>
                         </>
                       )}
-                      {cloudProvider === 'openrouter' && availableOpenRouterModels.length > 0 && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={fetchOpenRouterModels}
-                          disabled={fetchingOpenRouterModels}
-                          className="h-6 text-[10px] w-fit px-2"
-                        >
-                          <RefreshCw className={`h-2.5 w-2.5 mr-1 ${fetchingOpenRouterModels ? 'animate-spin' : ''}`} />
-                          Refresh list
-                        </Button>
-                      )}
+
+                      {/* Always available, list or no list — paste any id and test it. */}
+                      <Input
+                        value={currentCloudModel}
+                        onChange={(e) => setCurrentCloudModel(e.target.value)}
+                        placeholder={
+                          cloudProvider === 'gemini'
+                            ? 'or type a model id, e.g. gemini-3.1-flash-lite'
+                            : 'or type a model id, e.g. google/gemini-3.1-flash-lite'
+                        }
+                        className="h-7 text-[11px] font-mono"
+                      />
+
                     </div>
                     {/* ── Model test button ── */}
                     <div className="flex items-center gap-2 pt-1">

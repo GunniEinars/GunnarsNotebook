@@ -586,6 +586,26 @@ printing "check token in Settings" — blaming the one thing that was fine. It n
 retries 4 times with backoff, stops immediately on a 401 (a rejected token will
 be rejected every time), and says which of the two actually happened.
 
+### The model picker must offer every model, and Test must test what is on screen
+
+Three separate traps kept a user with valid credentials stuck:
+
+- **The OpenRouter list was free-only.** A user holding credit had no way to pick
+  a paid model from the app — while the free tier is the one thing that cannot
+  sustain Atlas (per-minute cap, several calls per turn). `fetchOpenRouterModels`
+  now returns everything with pricing; a `:free` row is labelled rate-limited.
+- **The Gemini list was HARDCODED**, and still offered retired 2.5 ids.
+  `fetchGeminiModels` asks `generativelanguage.googleapis.com/v1beta/models` what
+  the key can actually reach and keeps only `generateContent` models.
+- **"Test Model" tested the SAVED model and key, not the form.** Typing an id and
+  pressing Test silently exercised the previous one, so there was no way to try a
+  model before committing it. It now passes the on-screen model and applies the
+  on-screen key first.
+
+Related: saving a retired Gemini id **silently** rewrote it (2.5→3.x), so
+"test gemini-2.5-flash-lite" never tested that id and the resulting 404 read as a
+broken key. The substitution now says so and updates the field.
+
 ### Settings are a draft — keep the draft and the store in step
 
 `aiProvider`, `cloudProvider` and the three `customEndpoint*` fields live in their
