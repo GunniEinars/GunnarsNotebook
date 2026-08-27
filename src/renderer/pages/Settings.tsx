@@ -759,13 +759,24 @@ export function Settings() {
     try {
       const result = await tauriAdapter.invoke<any>('export:backup', undefined);
       if (result && result.success) {
-        toast.success('Export complete', `Data exported to: ${result.path}`);
+        // Report what the file actually contains. The old backup silently held
+        // five collections while calling itself a full backup, so the count is
+        // the one number that tells the user whether it worked.
+        const rows = Number(result.rowCount ?? 0);
+        const tables = Number(result.tableCount ?? 0);
+        toast.success(
+          'Backup saved',
+          `${formatNumber(rows)} rows across ${tables} tables → ${result.path}`
+        );
       } else if (result && result.reason !== 'cancelled') {
-        toast.error('Export failed', 'Could not export data');
+        toast.error('Backup failed', 'The file could not be written. Check the destination is writable.');
       }
     } catch (error) {
       console.error('Failed to export data:', error);
-      toast.error('Export failed', 'Check console for details');
+      toast.error(
+        'Backup failed',
+        error instanceof Error ? error.message : String(error)
+      );
     }
   };
 
@@ -773,18 +784,39 @@ export function Settings() {
     try {
       const result = await tauriAdapter.invoke<any>('import:backup', undefined);
       if (result && result.success) {
-        const { imported } = result;
-        const counts = Object.entries(imported as Record<string, number>)
-          .filter(([, v]) => v > 0)
-          .map(([k, v]) => `${v} ${k}`)
-          .join(', ');
-        toast.success('Import complete', counts ? `Imported: ${counts}` : 'No new records to import');
+        // Two envelope shapes reach here: v2 reports a total row count, the
+        // legacy v1.1 file reports per-collection counts. Reading only one of
+        // them is how "Imported: nothing" gets shown after a good restore.
+        const { imported, skipped } = result;
+        const summary =
+          typeof imported === 'number'
+            ? `${imported} row${imported === 1 ? '' : 's'} restored` +
+              (skipped ? `, ${skipped} already present` : '')
+            : Object.entries((imported ?? {}) as Record<string, number>)
+                .filter(([, v]) => v > 0)
+                .map(([k, v]) => `${v} ${k}`)
+                .join(', ');
+
+        const unknown: string[] = result.unknownTables ?? [];
+        if (unknown.length > 0) {
+          // A backup from a newer build. Say so rather than reporting success
+          // on a restore that quietly dropped tables this version cannot hold.
+          toast.error(
+            'Restored, but not completely',
+            `This backup contains ${unknown.length} table(s) this version does not know: ${unknown.join(', ')}. Update the app and import again.`
+          );
+        } else {
+          toast.success('Restore complete', summary || 'Everything in this backup was already present');
+        }
       } else if (result && result.reason !== 'cancelled') {
-        toast.error('Import failed', 'Could not import backup file');
+        toast.error('Restore failed', 'The backup file could not be read.');
       }
     } catch (error) {
       console.error('Failed to import data:', error);
-      toast.error('Import failed', 'Check console for details');
+      toast.error(
+        'Restore failed',
+        error instanceof Error ? error.message : String(error)
+      );
     }
   };
 
@@ -2080,14 +2112,17 @@ export function Settings() {
         <Card>
           <CardHeader>
             <CardTitle>Data Management</CardTitle>
-            <CardDescription>Export a full backup of your data</CardDescription>
+            <CardDescription>Back up and restore the whole database</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
               <div>
-                <p className="text-sm font-medium">Export all data</p>
+                <p className="text-sm font-medium">Back up everything</p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Download projects, tasks, notes, and settings as a JSON backup.
+                  Every project, register and setting — RFIs, change orders, risks,
+                  transmittals, submittals, procurement, coordination, contacts,
+                  meetings, finance and hours — as a single JSON file. Uploaded
+                  files and generated documents live on disk and are not included.
                 </p>
               </div>
               <Button variant="outline" size="sm" onClick={handleExportData}>
@@ -2099,7 +2134,8 @@ export function Settings() {
               <div>
                 <p className="text-sm font-medium">Restore from backup</p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Import a JSON backup file. Existing records are preserved — only new IDs are added.
+                  Adds anything missing and never overwrites what is already here,
+                  so it is safe to run against a live database and safe to run twice.
                 </p>
               </div>
               <Button variant="outline" size="sm" onClick={handleImportData}>

@@ -347,7 +347,7 @@ pub fn init_database(db_path: &str) -> Result<()> {
     Ok(())
 }
 
-fn run_migrations(conn: &Connection) -> Result<()> {
+pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
     let migrations = vec![
         // Projects table
         r#"CREATE TABLE IF NOT EXISTS projects (

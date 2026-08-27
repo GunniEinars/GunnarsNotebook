@@ -701,55 +701,28 @@ pub fn task_move(id: String, kanban_column: String, sort_order: i32) -> Result<b
 // BACKUP/EXPORT COMMANDS
 // ============================================================================
 
-/// Export all data to a JSON backup file
+/// Export the WHOLE database to a JSON backup file.
+///
+/// This used to hand-list what to save, and therefore omitted every register
+/// the app exists to keep — see `crate::backup` for the full account. Coverage
+/// is now derived from `sqlite_master`, so a table added by a future migration
+/// is in the backup the day it is created.
 #[command]
 pub async fn export_backup(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    use std::fs::File;
     use std::io::Write;
     use tauri_plugin_dialog::DialogExt;
 
-    // Get all data from database
-    let projects = project_list().unwrap_or_default();
-    let tasks = task_list(None).unwrap_or_default();
-    let notes = note_list(None).unwrap_or_default();
-    let events = event_list(None, None, None).unwrap_or_default();
-    let settings = settings_get().ok();
-    let time_entries = time_entry_list(None, None, None, None, None).unwrap_or_default();
-    let knowledge_bases = knowledgebase_list().unwrap_or_default();
+    // Build the envelope BEFORE opening the dialog, so a failure is reported
+    // before the user has chosen a destination rather than after.
+    let backup_data = {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().ok_or("Database not initialized")?;
+        crate::backup::collect(conn)?
+    };
 
-    // Collect KB document metadata (excluding full content to keep backup size manageable)
-    let mut kb_documents_meta: Vec<serde_json::Value> = Vec::new();
-    for kb in &knowledge_bases {
-        if let Ok(docs) = knowledgebase_list_documents(kb.id.clone()) {
-            for doc in docs {
-                kb_documents_meta.push(serde_json::json!({
-                    "id": doc.id,
-                    "knowledgeBaseId": doc.knowledge_base_id,
-                    "name": doc.name,
-                    "type": doc.doc_type,
-                    "metadata": doc.metadata,
-                    "createdAt": doc.created_at,
-                    "updatedAt": doc.updated_at,
-                    "contentLength": doc.content.len(),
-                }));
-            }
-        }
-    }
+    let table_count = backup_data.get("tableCount").and_then(|v| v.as_u64()).unwrap_or(0);
+    let row_count = backup_data.get("rowCount").and_then(|v| v.as_u64()).unwrap_or(0);
 
-    let backup_data = serde_json::json!({
-        "version": "1.1",
-        "exportedAt": chrono::Utc::now().to_rfc3339(),
-        "projects": projects,
-        "tasks": tasks,
-        "notes": notes,
-        "events": events,
-        "settings": settings,
-        "timeEntries": time_entries,
-        "knowledgeBases": knowledge_bases,
-        "knowledgeBaseDocuments": kb_documents_meta,
-    });
-
-    // Open save dialog
     let file_path = app
         .dialog()
         .file()
@@ -764,37 +737,146 @@ pub async fn export_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
         Some(path) => {
             let path_str = path.to_string();
 
-            // Write backup to file
-            let mut file = File::create(&path_str)
-                .map_err(|e| format!("Failed to create backup file: {}", e))?;
-
             let json_string = serde_json::to_string_pretty(&backup_data)
                 .map_err(|e| format!("Failed to serialize backup: {}", e))?;
 
-            file.write_all(json_string.as_bytes())
-                .map_err(|e| format!("Failed to write backup: {}", e))?;
+            // Write to a temporary file and rename. An interrupted write must
+            // not leave a truncated file where a good backup used to be.
+            let tmp_path = format!("{}.part", path_str);
+            {
+                let mut file = std::fs::File::create(&tmp_path)
+                    .map_err(|e| format!("Failed to create backup file: {}", e))?;
+                file.write_all(json_string.as_bytes())
+                    .map_err(|e| format!("Failed to write backup: {}", e))?;
+                file.sync_all()
+                    .map_err(|e| format!("Failed to flush backup to disk: {}", e))?;
+            }
+            std::fs::rename(&tmp_path, &path_str)
+                .map_err(|e| format!("Failed to finalise backup file: {}", e))?;
 
-            println!("[Backup] Exported to: {}", path_str);
+            println!(
+                "[Backup] Exported {} tables / {} rows to: {}",
+                table_count, row_count, path_str
+            );
             Ok(serde_json::json!({
                 "success": true,
-                "path": path_str
+                "path": path_str,
+                "tableCount": table_count,
+                "rowCount": row_count,
+                "rowCounts": backup_data.get("rowCounts").cloned().unwrap_or(serde_json::json!({})),
+                "excluded": backup_data.get("excluded").cloned().unwrap_or(serde_json::json!({})),
             }))
         }
-        None => {
-            // User cancelled
-            Ok(serde_json::json!({
-                "success": false,
-                "reason": "cancelled"
-            }))
-        }
+        None => Ok(serde_json::json!({ "success": false, "reason": "cancelled" })),
     }
 }
 
+/// Restore from a JSON backup file.
+///
+/// Accepts both envelope shapes: the v2 whole-database dump, and the legacy
+/// v1.1 file that carried only projects, tasks, notes, events and time entries.
+/// A backup already sitting on a user disk must not become unreadable because
+/// the format improved.
+///
+/// A restore is additive and repeatable — an id that already exists is left
+/// alone, so importing into a live database never overwrites work in progress.
+#[command]
+pub async fn import_backup(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    use tauri_plugin_dialog::DialogExt;
 
-// ============================================================================
-// IMPORT BACKUP HELPERS
-// ============================================================================
+    let file_path = app
+        .dialog()
+        .file()
+        .add_filter("JSON Backup", &["json"])
+        .blocking_pick_file();
 
+    let path_str = match file_path {
+        Some(p) => p.to_string(),
+        None => return Ok(serde_json::json!({ "success": false, "reason": "cancelled" })),
+    };
+
+    let raw = std::fs::read_to_string(&path_str)
+        .map_err(|e| format!("Failed to read backup file: {}", e))?;
+    let data: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Failed to parse backup JSON: {}", e))?;
+
+    if !crate::backup::is_v2(&data) {
+        println!("[Backup] Legacy v1.1 envelope — using the pre-2.0 importer");
+        return import_backup_legacy(&path_str, &data);
+    }
+
+    let summary = {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+        // A generic dump carries no dependency order — a task would be rejected
+        // for arriving before its project — so foreign keys are suspended for
+        // the restore and the result checked afterwards. PRAGMA foreign_keys is
+        // a no-op inside a transaction, hence setting it outside the BEGIN.
+        conn.execute_batch("PRAGMA foreign_keys = OFF;").ok();
+        conn.execute_batch("BEGIN IMMEDIATE;")
+            .map_err(|e| format!("Could not start the restore transaction: {}", e))?;
+
+        let result = crate::backup::restore(conn, &data);
+
+        match &result {
+            Ok(_) => {
+                conn.execute_batch("COMMIT;")
+                    .map_err(|e| format!("Could not commit the restore: {}", e))?;
+            }
+            Err(_) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+            }
+        }
+        conn.execute_batch("PRAGMA foreign_keys = ON;").ok();
+
+        let summary = result?;
+
+        // Report dangling references rather than letting them surface later as
+        // an empty register on a project that no longer exists.
+        let dangling = conn
+            .prepare("PRAGMA foreign_key_check")
+            .and_then(|mut st| st.query_map([], |_| Ok(1u8)).map(|r| r.count()))
+            .unwrap_or(0);
+        if dangling > 0 {
+            eprintln!(
+                "[Backup] {} restored row(s) reference a missing parent",
+                dangling
+            );
+        }
+        summary
+    };
+
+    let per_table: serde_json::Map<String, serde_json::Value> = summary
+        .tables
+        .iter()
+        .filter(|(_, ins, skp)| *ins > 0 || *skp > 0)
+        .map(|(t, ins, skp)| {
+            (
+                t.clone(),
+                serde_json::json!({ "imported": ins, "skipped": skp }),
+            )
+        })
+        .collect();
+
+    println!(
+        "[Backup] Import complete from: {} | {} imported, {} already present",
+        path_str, summary.inserted, summary.skipped
+    );
+
+    Ok(serde_json::json!({
+        "success": true,
+        "format": "2.0",
+        "imported": summary.inserted,
+        "skipped": summary.skipped,
+        "tables": per_table,
+        "unknownTables": summary.missing_tables,
+    }))
+}
+
+// ---- Legacy (v1.1) import helpers ----------------------------------------
+// Field accessors for the hand-listed envelope. Only import_backup_legacy
+// uses these; the v2 path reads column names straight out of the file.
 fn ib_str(v: &serde_json::Value, key: &str) -> Option<String> {
     v.get(key).and_then(|x| x.as_str()).map(|s| s.to_string())
 }
@@ -831,31 +913,13 @@ fn ib_obj(v: &serde_json::Value, key: &str) -> String {
     }
 }
 
-/// Import data from a JSON backup file
-#[command]
-pub async fn import_backup(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    use tauri_plugin_dialog::DialogExt;
-
-    // Open file picker
-    let file_path = app
-        .dialog()
-        .file()
-        .add_filter("JSON Backup", &["json"])
-        .blocking_pick_file();
-
-    let path_str = match file_path {
-        Some(p) => p.to_string(),
-        None => {
-            return Ok(serde_json::json!({ "success": false, "reason": "cancelled" }));
-        }
-    };
-
-    // Read and parse the JSON file
-    let raw = std::fs::read_to_string(&path_str)
-        .map_err(|e| format!("Failed to read backup file: {}", e))?;
-
-    let data: serde_json::Value = serde_json::from_str(&raw)
-        .map_err(|e| format!("Failed to parse backup JSON: {}", e))?;
+/// The pre-2.0 importer, kept so existing backup files still restore.
+fn import_backup_legacy(
+    path_str: &str,
+    data: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let path_str = path_str.to_string();
+    let data = data.clone();
 
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;

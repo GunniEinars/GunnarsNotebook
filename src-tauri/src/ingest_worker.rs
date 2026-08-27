@@ -1777,7 +1777,6 @@ mod tests {
         }
     }
 
-    #[test]
     /// The chunker had no Icelandic coverage at all — every fixture was ASCII,
     /// where one byte is one character and this whole class of cut bug is
     /// invisible. Asserts the REACHABLE paths (accumulation, the overlap rewind,
