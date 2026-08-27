@@ -64,6 +64,15 @@ export default defineConfig(({ command }) => ({
     globals: true,
     environment: 'jsdom',
     pool: 'vmThreads', // Required on Windows — default 'forks' hangs
+    // Vitest defaults to 5s. Several guards walk the whole renderer tree
+    // (noSelfRecursiveHelpers, localeDiscipline, atlasIdentityCoverage) and the
+    // jsdom environment alone can take minutes to set up across 43 files on a
+    // loaded machine — a run competing with a cargo build measured 375s of
+    // environment time against 54s idle, and those guards then "failed" purely
+    // on the clock. A suite that goes red when the machine is busy is a suite
+    // people learn to ignore, which is worse than a slow one.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     setupFiles: ['./src/renderer/tests/setup.ts'],
     include: ['src/renderer/tests/**/*.test.ts', 'src/renderer/tests/**/*.test.tsx'],
     alias: {

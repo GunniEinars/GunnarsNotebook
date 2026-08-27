@@ -242,7 +242,7 @@ export function ContactsRegister() {
           <div className="text-center py-16 text-muted-foreground">
             <Users className="h-10 w-10 mx-auto mb-3 opacity-20" />
             <p className="text-sm">No contacts yet.</p>
-            <p className="text-xs mt-1">Use "Extract from registers" to auto-populate from RFI/CO/Submittal records.</p>
+            <p className="text-xs mt-1">Use &ldquo;Extract from registers&rdquo; to auto-populate from RFI/CO/Submittal records.</p>
           </div>
         ) : (
           <div className="space-y-6">

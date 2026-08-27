@@ -12,6 +12,7 @@
 import { ollamaService } from './ollamaService';
 import { getActions, getDecisions, getActionReminders } from './decisionActionTracker';
 import { getProjectBrief } from './livingProjectBrief';
+import { formatDateTime } from './dateFormat';
 
 export interface MeetingPack {
     projectId: string;
@@ -291,7 +292,7 @@ SAMANTEKT ÚR FUNDI:`;
     formatPackForDisplay(pack: MeetingPack): string {
         let output = `# Fundapakki\n`;
         output += `**Dagsetning:** ${pack.meetingDate}\n`;
-        output += `**Myndaður:** ${new Date(pack.generatedAt).toLocaleString('is-IS')}\n\n`;
+        output += `**Myndaður:** ${formatDateTime(pack.generatedAt)}\n\n`;
 
         output += pack.agenda + '\n\n';
         output += pack.previousSummary + '\n\n';

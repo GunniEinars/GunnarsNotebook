@@ -28,12 +28,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
-import type {
-  Project, Task, Note, Rfi, ProjectRisk, ChangeOrder,
-  ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory,
-  MeetingMinutes, ProcurementPackage, ProcurementBidder,
-  CoordinationMilestone, CoordinationInterface, CoordinationReadiness,
-} from './bindings';
+import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink } from './bindings';
 
 type Dict = Record<string, unknown>;
 
@@ -170,5 +165,40 @@ export const ipc = {
     load: <T = any>(projectId: string) =>
       tauriAdapter.invoke<T>('project_brief_load', { projectId }),
     save: (data: Dict) => tauriAdapter.invoke<void>('project_brief_save', { data }),
+  },
+
+  /**
+   * Deferred, conditional action (schema v25). "Remind me Friday if this is
+   * still open" — the thing that had nowhere to live, because the only
+   * future-facing mechanism was snooze, which HIDES work instead of chasing it.
+   *
+   * `due` returns intents whose time has come; the CONDITION is evaluated
+   * caller-side, because what "still open" means lives in `taskStatus.ts` and
+   * SQL must not grow a second opinion about it.
+   */
+  scheduledIntent: {
+    create: <T = ScheduledIntent>(data: Dict) =>
+      tauriAdapter.invoke<T>('scheduled_intent_create', { data }),
+    list: <T = ScheduledIntent[]>(projectId?: string, status?: string) =>
+      tauriAdapter.invoke<T>('scheduled_intent_list', { projectId, status }),
+    due: <T = ScheduledIntent[]>(now?: number) =>
+      tauriAdapter.invoke<T>('scheduled_intent_due', { now }),
+    resolve: <T = ScheduledIntent>(id: string, status: string, resultSummary?: string) =>
+      tauriAdapter.invoke<T>('scheduled_intent_resolve', { id, status, resultSummary }),
+    delete: (id: string) => tauriAdapter.invoke<boolean>('scheduled_intent_delete', { id }),
+  },
+
+  /**
+   * Edges between registers (schema v25). The schema previously had only
+   * `change_orders.linked_rfi_id` and `transmittals.linked_rfi_id` — no
+   * RFI-to-task link at all — so downstream impact could only be inferred from
+   * prose. `list` matches in BOTH directions: an RFI asks what it affects, a
+   * task asks what is holding it up, and neither should have to ask twice.
+   */
+  entityLink: {
+    create: <T = EntityLink>(data: Dict) => tauriAdapter.invoke<T>('entity_link_create', { data }),
+    list: <T = EntityLink[]>(entityType?: string, entityId?: string, projectId?: string) =>
+      tauriAdapter.invoke<T>('entity_link_list', { entityType, entityId, projectId }),
+    delete: (id: string) => tauriAdapter.invoke<boolean>('entity_link_delete', { id }),
   },
 };

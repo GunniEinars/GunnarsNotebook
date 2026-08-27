@@ -10,6 +10,7 @@ import { Card, CardContent } from '../ui/card';
 import { useProjectHealthStore } from '../../store/useProjectHealthStore';
 import { cn } from '@/shared/utils/cn';
 import { HealthTrendSparkline } from '../project/HealthTrendSparkline';
+import { formatTime } from '../../lib/dateFormat';
 
 function healthColor(score: number): { ring: string; bar: string; text: string; label: string; icon: React.ReactNode } {
   if (score >= 80) return {
@@ -126,7 +127,7 @@ export function ProjectHealthCard() {
         {/* Last updated */}
         {entries[0] && (
           <p className="text-xs text-muted-foreground text-right">
-            Updated {new Date(entries[0].updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            Updated {formatTime(new Date(entries[0].updatedAt))}
           </p>
         )}
       </CardContent>

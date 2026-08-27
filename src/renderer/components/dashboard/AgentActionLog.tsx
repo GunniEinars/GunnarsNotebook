@@ -14,6 +14,7 @@ import type { AgentActionLogEntry } from '../../lib/autonomousAgent/types';
 import { getActionLog, clearActionLog } from '../../lib/autonomousAgent/reportingLayer';
 import { snoozeTask, isTaskSnoozed } from '../../lib/autonomousAgent/snoozeService';
 import { eventBus } from '../../lib/eventBus';
+import { formatTime } from '../../lib/dateFormat';
 
 const RESULT_STYLES: Record<string, { icon: React.ReactNode; color: string; bg: string }> = {
   success: {
@@ -114,10 +115,7 @@ export function AgentActionLog({ maxEntries = 20 }: AgentActionLogProps) {
     <ul role="list" className="space-y-1.5 max-h-48 overflow-y-auto">
       {entries.map((entry) => {
         const style = RESULT_STYLES[entry.result] || RESULT_STYLES.failed;
-        const timeStr = new Date(entry.timestamp).toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-        });
+        const timeStr = formatTime(new Date(entry.timestamp));
         const isSnoozed = entry.relatedTaskId ? snoozedIds.has(entry.relatedTaskId) : false;
         const canSnooze = !!entry.relatedTaskId && !isSnoozed;
         const hasReasoning = !!entry.reasoning?.trim();

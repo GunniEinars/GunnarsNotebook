@@ -15,8 +15,10 @@ import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { tauriAdapter } from './tauriAdapter';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
-import { formatDateTime, formatDate } from './dateFormat';
+import { formatDate, formatDateLong } from './dateFormat';
 import { isOpenTask } from './taskStatus';
+import { isCriticalOpenRisk } from './riskStatus';
+import { formatCurrency } from './currencyFormat';
 
 export type StatusReportLanguage = 'en' | 'is';
 
@@ -133,9 +135,7 @@ async function fetchWeekSnapshot(projectId: string) {
     (t: any) => t.sentDate && t.sentDate >= weekAgo
   );
 
-  const criticalRisks = (risks || []).filter(
-    (r: any) => r.status === 'open' && (r.risk_score ?? r.riskScore ?? 0) >= 15
-  );
+  const criticalRisks = (risks || []).filter(isCriticalOpenRisk);
 
   const upcomingEvents = (events || []).slice(0, 5);
 
@@ -158,7 +158,7 @@ function buildPrompt(projectName: string, snap: Awaited<ReturnType<typeof fetchW
   const now     = new Date();
   const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
-  const fmt = (d: Date) => d.toLocaleDateString(lang === 'is' ? 'is-IS' : 'en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+  const fmt = (d: Date) => formatDateLong(d, lang);
 
   const lines = [
     `Project: "${projectName}"`,
@@ -185,7 +185,7 @@ function buildPrompt(projectName: string, snap: Awaited<ReturnType<typeof fetchW
     lines.push(`Total open RFIs awaiting response: ${snap.openRfis}`);
   }
   if (snap.newCos.length > 0) {
-    lines.push(`NEW CHANGE ORDERS: ${snap.newCos.map(c => `"${c.title}"${c.cost ? ` (cost impact: ${formatDateTime(c.cost)})` : ''}`).join(', ')}`);
+    lines.push(`NEW CHANGE ORDERS: ${snap.newCos.map(c => `"${c.title}"${c.cost ? ` (cost impact: ${formatCurrency(c.cost)})` : ''}`).join(', ')}`);
   }
   if (snap.pendingCos > 0) {
     lines.push(`Change orders pending approval: ${snap.pendingCos}`);

@@ -14,7 +14,7 @@ import {
   FileOutput,
   Download,
   Calendar,
-  DollarSign,
+  Coins,
   CheckCircle2,
   AlertCircle,
   ListChecks,
@@ -33,8 +33,9 @@ import { exportHandoverAsPDF } from '../../lib/handoverService';
 import { useToast } from '../ui/toast';
 import type { Project, Task, Note, CalendarEvent } from '@/shared/types';
 import { tauriAdapter } from '../../lib/tauriAdapter';
-import { formatDateTime, formatDate } from '../../lib/dateFormat';
+import { formatDate, formatTime, MONTHS_IS_SHORT } from '../../lib/dateFormat';
 import { isOpenTask, isCompletedTask } from '../../lib/taskStatus';
+import { formatCurrency } from '../../lib/currencyFormat';
 
 interface HandoverViewProps {
   project: Project;
@@ -49,7 +50,7 @@ const fmtDate = (v: string | number | undefined) => {
 };
 
 const fmtCurrency = (n: number) =>
-  new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n);
+  formatCurrency(n, 'USD');
 
 const TASK_STATUS_LABEL: Record<string, string> = {
   done: 'Done', in_progress: 'In Progress', 'in-progress': 'In Progress',
@@ -99,6 +100,7 @@ export function HandoverView({ project }: HandoverViewProps) {
   const [rfis, setRfis] = useState<any[]>([]);
   const [changeOrders, setChangeOrders] = useState<any[]>([]);
   const [transmittals, setTransmittals] = useState<any[]>([]);
+  const [coverage, setCoverage] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [generatingPdf, setGeneratingPdf] = useState(false);
 
@@ -125,6 +127,26 @@ export function HandoverView({ project }: HandoverViewProps) {
       );
       setNotes(projectNotes);
       setTransmittals(transmittalList || []);
+
+      // This view used to read six registers while the exported PDF rendered
+      // fourteen, so the screen quietly understated what the hand-over covers.
+      // The remaining eight are summarised as counts rather than duplicated as
+      // tables — the PDF is the artefact, this is the scope statement for it.
+      const pid = project.id;
+      const count = async (cmd: string, args: any = { projectId: pid }) =>
+        ((await tauriAdapter.invoke<any[]>(cmd, args).catch(() => [])) || []).length;
+      const [risks, submittals, packages, gates, ifaces, meetings, deliverables, disciplines, allContacts] =
+        await Promise.all([
+          count('risk:list'), count('submittal:list'), count('procurementPackage:list'),
+          count('coordinationMilestone:list'), count('coordinationInterface:list'),
+          count('meetingMinutes:list'), count('deliverable_list'), count('discipline:list'),
+          tauriAdapter.invoke<any[]>('contact:list', {}).catch(() => []),
+        ]);
+      const contacts = (allContacts || []).filter((c: any) => {
+        try { return (JSON.parse(c.projects || '[]') as string[]).includes(pid); }
+        catch { return false; }
+      }).length;
+      setCoverage({ risks, submittals, packages, gates, ifaces, meetings, deliverables, disciplines, contacts });
     } catch (err) {
       console.error('Failed to load handover data:', err);
     } finally {
@@ -160,7 +182,9 @@ export function HandoverView({ project }: HandoverViewProps) {
 
   const approvedCos = changeOrders.filter((c) => c.status === 'approved');
   const pendingCos = changeOrders.filter((c) => ['submitted', 'under_review', 'pending'].includes(c.status));
-  const totalApprovedValue = approvedCos.reduce((s: number, c: any) => s + (c.value || 0), 0);
+  // The money column on a change order is `costImpact`; `value` does not exist
+  // on a real row, so this total silently read 0 for every project.
+  const totalApprovedValue = approvedCos.reduce((s: number, c: any) => s + (c.costImpact ?? c.value ?? 0), 0);
 
   const txUnderReview = transmittals.filter((t: any) => t.status === 'under_review').length;
   const txApproved = transmittals.filter((t: any) => t.status === 'approved').length;
@@ -212,6 +236,54 @@ export function HandoverView({ project }: HandoverViewProps) {
         </Button>
       </div>
 
+      {/* ── What the exported document covers ── */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <FileText className="h-4 w-4 text-primary" />
+            Included in the hand-over document
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-x-6 gap-y-1.5">
+            {([
+              ['Open tasks', tasks.filter(isOpenTask).length],
+              ['RFI register', rfis.length],
+              ['Change orders', changeOrders.length],
+              ['Transmittals', transmittals.length],
+              ['Risk register', coverage.risks ?? 0],
+              ['Submittals', coverage.submittals ?? 0],
+              ['Procurement (Útboð)', coverage.packages ?? 0],
+              ['Coordination gates', coverage.gates ?? 0],
+              ['Coordination interfaces', coverage.ifaces ?? 0],
+              ['Deliverables (Afurðir)', coverage.deliverables ?? 0],
+              ['Meeting minutes', coverage.meetings ?? 0],
+              ['Tímayfirlit disciplines', coverage.disciplines ?? 0],
+              ['Key contacts', coverage.contacts ?? 0],
+              ['Key notes', notes.length],
+            ] as [string, number][]).map(([label, n]) => (
+              <div
+                key={label}
+                className="flex items-baseline justify-between gap-2 text-sm border-b border-dotted py-1"
+              >
+                <span className="text-muted-foreground truncate">{label}</span>
+                {/* A zero is stated, never hidden — an empty register and an
+                    omitted one must not look the same to whoever takes over. */}
+                <span className={n === 0 ? 'text-muted-foreground/50 tabular-nums' : 'font-semibold tabular-nums'}>
+                  {n}
+                </span>
+              </div>
+            ))}
+          </div>
+          {coverage.contacts === 0 && (
+            <p className="text-xs text-amber-600 dark:text-amber-500 mt-3">
+              No contacts are linked to this project, so the hand-over will have no
+              &ldquo;who to call&rdquo; section. Link them on the Contacts page.
+            </p>
+          )}
+        </CardContent>
+      </Card>
+
       {/* ── Project details card ── */}
       <Card className="border-l-4" style={{ borderLeftColor: project.color || '#6366f1' }}>
         <CardContent className="pt-5">
@@ -225,8 +297,8 @@ export function HandoverView({ project }: HandoverViewProps) {
             <div>
               <div className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Budget</div>
               <div className="font-semibold flex items-center gap-1">
-                <DollarSign className="h-3.5 w-3.5 text-muted-foreground" />
-                {project.budget ? formatDateTime(project.budget) : 'Not set'}
+                <Coins className="h-3.5 w-3.5 text-muted-foreground" />
+                {project.budget ? formatCurrency(project.budget) : 'Not set'}
               </div>
             </div>
             <div>
@@ -488,13 +560,13 @@ export function HandoverView({ project }: HandoverViewProps) {
                     <div key={e.id} className="flex items-start gap-3 p-2 rounded-lg hover:bg-muted/40">
                       <div className="text-center min-w-[40px] bg-sky-50 dark:bg-sky-950/30 rounded-md px-1.5 py-1 border border-sky-200 dark:border-sky-800">
                         <div className="text-base font-black leading-none text-sky-600">{d.getDate()}</div>
-                        <div className="text-[9px] text-sky-500 uppercase tracking-wide">{d.toLocaleString('en', { month: 'short' })}</div>
+                        <div className="text-[9px] text-sky-500 uppercase tracking-wide">{MONTHS_IS_SHORT[d.getMonth()]}</div>
                       </div>
                       <div className="flex-1 min-w-0 pt-0.5">
                         <div className="font-medium text-sm truncate">{e.title}</div>
                         <div className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
                           <Clock className="h-3 w-3" />
-                          {d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          {formatTime(d)}
                         </div>
                       </div>
                     </div>

@@ -398,7 +398,7 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
                     rows={4}
                   />
                   <p className="text-xs text-muted-foreground">
-                    Example: "New HVAC system installation for a 3-storey office building in Reykjavík. Includes design, procurement of chillers and AHUs, installation, and commissioning. Building stays occupied during construction."
+                    Example: &ldquo;New HVAC system installation for a 3-storey office building in Reykjavík. Includes design, procurement of chillers and AHUs, installation, and commissioning. Building stays occupied during construction.&rdquo;
                   </p>
                 </div>
 

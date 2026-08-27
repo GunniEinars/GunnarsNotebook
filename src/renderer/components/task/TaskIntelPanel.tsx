@@ -24,6 +24,7 @@ import { tauriAdapter } from '../../lib/tauriAdapter';
 import type { Task, Project } from '@/shared/types';
 import { formatDateShort } from '../../lib/dateFormat';
 import { isOpenTask, isCompletedTask } from '../../lib/taskStatus';
+import { isOpenRisk, riskScoreOf } from '../../lib/riskStatus';
 
 // ── Urgency scoring ───────────────────────────────────────────────────────────
 
@@ -291,7 +292,7 @@ function DetailPanel({ task, projects, onEdit, onDelete, onStatusChange, onDesel
       // Critical/high risks (up to 2)
       const riskList = risks.status === 'fulfilled' ? (risks.value ?? []) : [];
       riskList
-        .filter((r: any) => r.status === 'open' && (r.riskScore ?? r.risk_score ?? 0) >= 9)
+        .filter((r: any) => isOpenRisk(r) && riskScoreOf(r) >= 9)
         .slice(0, 2)
         .forEach((r: any) => items.push({
           kind: 'risk', id: r.id,

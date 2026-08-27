@@ -389,8 +389,13 @@ export async function generateProjectRiskSummary(
         100 - (monteCarlo.p90.getTime() - projectEndDate.getTime()) / (24 * 60 * 60 * 1000) * 5
     ));
 
-    // Calculate critical path length
-    const criticalPathLength = Math.max(...tasksWithDeps.map(t => t.earliestFinish)) / 8; // Convert hours to days
+    // Calculate critical path length.
+    // `Math.max(...[])` is -Infinity, not 0. On a brand-new project — no tasks
+    // yet — that reached the dashboard analytics widget and the generated report
+    // as the literal text "-Infinity days". A project with no tasks has a
+    // critical path of zero, which is both true and printable.
+    const finishes = tasksWithDeps.map(t => t.earliestFinish).filter(Number.isFinite);
+    const criticalPathLength = finishes.length > 0 ? Math.max(...finishes) / 8 : 0;
 
     // Calculate minimum buffer
     const positiveFloats = tasksWithDeps.map(t => t.slack).filter(f => f > 0);

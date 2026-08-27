@@ -11,6 +11,7 @@
 
 import type { Project, Task, TimeSummary } from '../../shared/types';
 import { isCompletedTask } from './taskStatus';
+import { formatCurrency as sharedFormatCurrency } from './currencyFormat';
 
 // ============================================================================
 // Types
@@ -287,13 +288,10 @@ export function calculateVAC(budgetAtCompletion: number, eac: number): number {
 /**
  * Format currency for display
  */
-export function formatCurrency(amount: number, currency: string = 'USD'): string {
-    return new Intl.NumberFormat('en-US', {
-        style: 'currency',
-        currency,
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 0,
-    }).format(amount);
+export function formatCurrency(amount: number, currency: string = 'ISK'): string {
+    // Project budget vs actual is Icelandic krónur, not dollars, and the grouping
+    // must not depend on ICU data the WebView2 runtime may not ship.
+    return sharedFormatCurrency(amount, currency);
 }
 
 /**

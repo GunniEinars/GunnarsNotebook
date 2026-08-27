@@ -15,8 +15,10 @@ import { tauriAdapter } from '../tauriAdapter';
 import type { AgentPlan, AgentActionLogEntry, StepResultData } from './types';
 import { STORAGE_KEYS } from './types';
 import { appLog } from '../../store/useLogStore';
-import { formatDateShort } from '../dateFormat';
+import { formatDateShort, formatTime } from '../dateFormat';
 import { isOpenTask } from '../taskStatus';
+import { isCriticalOpenRisk } from '../riskStatus';
+import { formatCurrency } from '../currencyFormat';
 
 const MAX_CACHE_ENTRIES = 200;
 
@@ -324,7 +326,7 @@ export async function generateAgentDailyDigest(
       for (const ev of todayEvents.slice(0, 6)) {
         const startMs = ev.startDate ?? ev.start_date ?? 0;
         const timeStr = startMs
-          ? new Date(startMs).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+          ? formatTime(new Date(startMs))
           : '?';
         let line = `  ${timeStr} — ${ev.title}`;
 
@@ -340,7 +342,7 @@ export async function generateAgentDailyDigest(
 
             const openRfis    = (rfis  || []).filter((r: any) => !['answered','closed'].includes(r.status));
             const overdueRfis = openRfis.filter((r: any) => r.responseDue && r.responseDue < now);
-            const critRisks   = (risks || []).filter((r: any) => r.status === 'open' && (r.riskScore ?? 0) >= 15);
+            const critRisks   = (risks || []).filter(isCriticalOpenRisk);
             const overdueTasks = (tasks || []).filter((t: any) => t.dueDate && t.dueDate < now && isOpenTask(t));
 
             const alerts: string[] = [];
@@ -392,9 +394,7 @@ export async function generateAgentDailyDigest(
       }
 
       // Critical risks with no mitigation
-      const unmit = (risks || []).filter((r: any) =>
-        r.status === 'open' && (r.riskScore ?? 0) >= 15 && !r.mitigation?.trim()
-      );
+      const unmit = (risks || []).filter((r: any) => isCriticalOpenRisk(r) && !r.mitigation?.trim());
       for (const r of unmit.slice(0, 1)) {
         priorityLines.push(`  🔴 Critical risk (score ${r.riskScore}) — ${proj.name}: "${r.title?.slice(0, 50)}" — no mitigation logged`);
       }
@@ -407,7 +407,7 @@ export async function generateAgentDailyDigest(
       for (const c of stalePendingCo.slice(0, 1)) {
         const days = Math.floor((now - c.dateRaised) / 86_400_000);
         const val = typeof c.costImpact === 'number' && c.costImpact !== 0
-          ? ` (${c.costImpact < 0 ? '−' : ''}${Math.abs(Math.round(c.costImpact)).toLocaleString('is-IS')} kr.)`
+          ? ` (${formatCurrency(c.costImpact)})`
           : '';
         priorityLines.push(`  💰 Change order ${c.coNumber || ''} "${(c.title || '').slice(0, 50)}"${val} — ${proj.name} — ${days}d awaiting client sign-off`);
       }

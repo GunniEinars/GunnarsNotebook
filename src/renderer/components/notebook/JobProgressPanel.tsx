@@ -192,7 +192,7 @@ export function JobProgressPanel() {
                   {job.progress}%
                   {showPageProgress && (
                     <span className="ml-1">
-                      · {Math.round((job.current_page / job.total_pages) * 100)}% of pages OCR'd
+                      · {Math.round((job.current_page / job.total_pages) * 100)}% of pages OCR&rsquo;d
                     </span>
                   )}
                 </p>

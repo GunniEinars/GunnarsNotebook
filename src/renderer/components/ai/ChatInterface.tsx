@@ -33,6 +33,7 @@ import type { ToolCall } from '@/shared/types';
 
 import { useAiConversationStore } from '../../store/useAiConversationStore';
 import { MODELS } from '../../lib/models';
+import { formatTime } from '../../lib/dateFormat';
 
 interface Message {
   role: 'user' | 'assistant' | 'system';
@@ -784,10 +785,7 @@ export function ChatInterface() {
                     }`}
                   >
                     <span>
-                      {message.timestamp.toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
+                      {formatTime(message.timestamp)}
                     </span>
                     {message.model && (
                       <span className="flex items-center gap-1">

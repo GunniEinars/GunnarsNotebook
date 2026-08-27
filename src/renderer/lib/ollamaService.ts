@@ -970,6 +970,7 @@ export class OllamaService {
         let chunks = 0;
         let lineBuffer = '';
 
+        // eslint-disable-next-line no-constant-condition -- drains the stream until reader.read() reports done
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;

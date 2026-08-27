@@ -13,6 +13,7 @@ import type { AgentObservation, AgentTaskItem } from './types';
 import { isTaskSnoozed, purgeSnoozedTasks } from './snoozeService';
 import { appLog, appWarn } from '../../store/useLogStore';
 import { isCompletedTask } from '../taskStatus';
+import { isOpenRisk, riskScoreOf } from '../riskStatus';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -314,8 +315,10 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
   // ── Risks ──────────────────────────────────────────────────────────────────
   try {
     const risks: any[] = await tauriAdapter.invoke<any[]>('risk:list', { projectId }).catch(() => []) || [];
-    const openRisks = risks.filter((r) => r.status === 'open');
-    const riskScore = (r: any): number => r.riskScore ?? r.risk_score ?? 0;
+    // `isOpenRisk`, not `status === 'open'` — a risk under active mitigation
+    // must still drive urgency, or the loop never escalates the worst exposure.
+    const openRisks = risks.filter(isOpenRisk);
+    const riskScore = (r: any): number => riskScoreOf(r);
     observation.riskSummary = {
       openCount: openRisks.length,
       criticalCount: openRisks.filter((r) => riskScore(r) >= 15).length,
@@ -354,6 +357,171 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
     };
   } catch {
     // Submittal table may not exist yet — not an error
+  }
+
+
+  // ── Correspondence (email intel) ───────────────────────────────────────────
+  // Four registers the loop never read: the inbox, the meeting record, the
+  // deliverables board and the calendar. "What will burn me this week?" was
+  // being answered without looking at any of them — on the live project that
+  // hid 18 email-intel rows and 34 notes while the agent re-nudged one task
+  // fifteen times. Each block renders ids, so the signal is actionable.
+  try {
+    const emails: any[] = await tauriAdapter.invoke<any[]>('emailIntel:list', { projectId }).catch(() => []) || [];
+    const live = emails.filter((e) => e.urgency === 'action_required' || e.urgency === 'urgent');
+    if (emails.length > 0) {
+      observation.emailSummary = {
+        actionRequiredCount: emails.filter((e) => e.urgency === 'action_required').length,
+        urgentCount: emails.filter((e) => e.urgency === 'urgent').length,
+        topSignals: live
+          .map((e) => ({
+            id: e.id,
+            subject: e.subject || '(no subject)',
+            sender: e.senderName || e.senderCompany || 'unknown sender',
+            daysOld: Math.max(0, Math.floor((now - (e.receivedAt ?? e.createdAt ?? now)) / DAY_MS)),
+            urgency: e.urgency || 'routine',
+          }))
+          .sort((a, b) => b.daysOld - a.daysOld)
+          .slice(0, 5),
+      };
+    }
+  } catch {
+    // email_intel may not exist yet — not an error
+  }
+
+  // ── Meeting commitments ────────────────────────────────────────────────────
+  try {
+    const meetings: any[] = await tauriAdapter.invoke<any[]>('meetingMinutes:list', { projectId }).catch(() => []) || [];
+    if (meetings.length > 0) {
+      const sorted = [...meetings].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      const lastAt = sorted[0]?.createdAt ?? null;
+
+      // Action items live in the `data` JSON blob (FS-013-05 shape). Read the
+      // two most recent meetings — older commitments belong to the task board.
+      const openActionItems: Array<{ meetingNo: string; text: string; owner: string }> = [];
+      for (const m of sorted.slice(0, 2)) {
+        let data: any = {};
+        try { data = typeof m.data === 'string' ? JSON.parse(m.data) : (m.data ?? {}); } catch { data = {}; }
+        const items = Array.isArray(data.actionItems) ? data.actionItems : [];
+        for (const it of items) {
+          const done = it?.status === 'done' || it?.completed === true;
+          if (done) continue;
+          const text = String(it?.text ?? it?.description ?? it?.title ?? '').trim();
+          if (!text) continue;
+          openActionItems.push({
+            meetingNo: m.meetingNo || m.meetingTitle || '(meeting)',
+            text: text.slice(0, 120),
+            owner: String(it?.owner ?? it?.assignee ?? '').trim(),
+          });
+          if (openActionItems.length >= 6) break;
+        }
+        if (openActionItems.length >= 6) break;
+      }
+
+      observation.meetingSummary = {
+        recordedCount: meetings.length,
+        daysSinceLast: lastAt ? Math.floor((now - lastAt) / DAY_MS) : null,
+        openActionItems,
+      };
+    }
+  } catch {
+    // meeting_minutes may not exist yet — not an error
+  }
+
+  // ── Deliverables (Afurðir) ─────────────────────────────────────────────────
+  try {
+    const dels: any[] = await tauriAdapter.invoke<any[]>('deliverable_list', { projectId }).catch(() => []) || [];
+    if (dels.length > 0) {
+      const terminal = new Set(['issued', 'approved', 'cancelled']);
+      const open = dels.filter((d) => !terminal.has(d.status));
+      const overdue = open.filter((d) => d.plannedDue && d.plannedDue < now);
+      observation.deliverableSummary = {
+        openCount: open.length,
+        overdueCount: overdue.length,
+        topOverdue: overdue
+          .map((d) => ({
+            id: d.id,
+            title: d.title || '(untitled)',
+            code: d.code || '',
+            daysOverdue: Math.ceil((now - d.plannedDue) / DAY_MS),
+          }))
+          .sort((a, b) => b.daysOverdue - a.daysOverdue)
+          .slice(0, 5),
+      };
+    }
+  } catch {
+    // project_deliverables may not exist yet — not an error
+  }
+
+  // ── Calendar (what is about to land) ───────────────────────────────────────
+  try {
+    const events: any[] = await tauriAdapter.invoke<any[]>('event:list', { projectId }).catch(() => []) || [];
+    const horizon = now + 7 * DAY_MS;
+    const upcoming = events
+      .filter((e) => {
+        const startMs = typeof e.startDate === 'number' ? e.startDate : new Date(e.startDate).getTime();
+        return Number.isFinite(startMs) && startMs >= now && startMs <= horizon;
+      })
+      .map((e) => {
+        const startMs = typeof e.startDate === 'number' ? e.startDate : new Date(e.startDate).getTime();
+        return {
+          id: e.id,
+          title: e.title || '(untitled)',
+          daysUntil: Math.max(0, Math.ceil((startMs - now) / DAY_MS)),
+          type: e.type || 'other',
+        };
+      })
+      .sort((a, b) => a.daysUntil - b.daysUntil);
+
+    if (upcoming.length > 0) {
+      observation.calendarSummary = { next7dCount: upcoming.length, upcoming: upcoming.slice(0, 6) };
+    }
+  } catch {
+    // events may not exist yet — not an error
+  }
+
+  // ── Recorded connections between records (entity_links, v25) ───────────────
+  // Atlas could CREATE a link and never read one back, which leaves downstream
+  // impact exactly as inferable-from-prose as before the table existed. Labels
+  // are resolved here so the prompt says "RFI-007 affects Steypuvinna", not two
+  // UUIDs the model cannot reason about.
+  try {
+    const links: any[] = (await tauriAdapter.invoke<any[]>('entity_link_list', { projectId }).catch(() => [])) || [];
+    if (links.length > 0) {
+      const label = async (type: string, id: string): Promise<string> => {
+        try {
+          if (type === 'task') {
+            const t = await tauriAdapter.invoke<any>('task:get', { id }).catch(() => null);
+            return t?.title ?? id.slice(0, 8);
+          }
+          if (type === 'rfi') {
+            const rs = (await tauriAdapter.invoke<any[]>('rfi:list', { projectId }).catch(() => [])) || [];
+            const r = rs.find((x: any) => x.id === id);
+            return r ? (r.rfiNo || r.subject || id.slice(0, 8)) : id.slice(0, 8);
+          }
+          if (type === 'deliverable') {
+            const ds = (await tauriAdapter.invoke<any[]>('deliverable_list', { projectId }).catch(() => [])) || [];
+            const d = ds.find((x: any) => x.id === id);
+            return d ? (d.code || d.title || id.slice(0, 8)) : id.slice(0, 8);
+          }
+        } catch { /* fall through to the id fragment */ }
+        return id.slice(0, 8);
+      };
+
+      const edges = [];
+      for (const l of links.slice(0, 8)) {
+        edges.push({
+          fromType: l.fromType,
+          fromLabel: await label(l.fromType, l.fromId),
+          relation: l.relation,
+          toType: l.toType,
+          toLabel: await label(l.toType, l.toId),
+        });
+      }
+      observation.linkSummary = { count: links.length, edges };
+    }
+  } catch {
+    // entity_links may not exist yet on an un-migrated DB — not an error
   }
 
   // ── Change Orders / Tilkynningar (contract variations awaiting client) ──────

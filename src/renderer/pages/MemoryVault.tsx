@@ -312,7 +312,7 @@ export default function MemoryVault() {
           <Brain className="h-5 w-5 text-primary/80" />
           <div>
             <h1 className="text-base font-semibold">Memory Vault</h1>
-            <p className="text-xs text-muted-foreground">Atlas's persistent knowledge — decisions, patterns, and insights</p>
+            <p className="text-xs text-muted-foreground">Atlas&rsquo;s persistent knowledge — decisions, patterns, and insights</p>
           </div>
         </div>
         <Button size="sm" onClick={() => setShowAddDialog(true)}>

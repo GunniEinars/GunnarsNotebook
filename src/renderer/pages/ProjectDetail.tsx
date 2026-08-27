@@ -76,8 +76,9 @@ import {
 } from 'lucide-react';
 import { ScaffoldReviewModal } from '../components/project/ScaffoldReviewModal';
 import { createAndExtractSession, listSessions, type ScaffoldSession } from '../lib/scaffoldSessionService';
-import { formatDateTime, formatDate } from '../lib/dateFormat';
+import { formatDate } from '../lib/dateFormat';
 import { isCompletedTask } from '../lib/taskStatus';
+import { formatCurrency } from '../lib/currencyFormat';
 
 const projectTypeLabels: Record<string, string> = {
   construction: '🏗️ Construction',
@@ -475,7 +476,7 @@ export function ProjectDetail() {
             {project.budget && (
               <div className="flex items-center gap-2">
                 <DollarSign className="h-4 w-4" />
-                <span>Budget: ${formatDateTime(project.budget)}</span>
+                <span>Budget: {formatCurrency(project.budget)}</span>
               </div>
             )}
             <div className="flex items-center gap-2">

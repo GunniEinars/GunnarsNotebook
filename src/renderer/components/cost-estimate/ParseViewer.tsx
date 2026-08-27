@@ -21,6 +21,7 @@ import {
 import type { EstimateRow, ValidationFlag, SheetRole } from '@/shared/types/estimate';
 import { useEstimateStore } from '@/renderer/store/useEstimateStore';
 import { cn } from '@/shared/utils/cn';
+import { formatCurrency, formatNumber } from '../../lib/currencyFormat';
 
 interface ParseViewerProps {
     className?: string;
@@ -40,20 +41,13 @@ const ROW_TYPE_COLORS: Record<string, { light: string; dark: string }> = {
     blank:       { light: 'bg-transparent text-gray-400',  dark: 'bg-transparent text-gray-500' },
 };
 
-function formatCurrency(value: number | undefined): string {
-    if (value === undefined || value === null) return '-';
-    return new Intl.NumberFormat('is-IS', {
-        style: 'currency',
-        currency: 'ISK',
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 0,
-    }).format(value);
-}
-
-function formatNumber(value: number | undefined): string {
-    if (value === undefined || value === null) return '-';
-    return new Intl.NumberFormat('is-IS').format(value);
-}
+// Money and numbers come from lib/currencyFormat. Local wrappers are deliberately
+// NOT declared here: a helper that wraps the shared function under the same name
+// becomes self-recursive the moment a sweep rewrites its body — which is exactly
+// what happened to this file, and to DeliverablesTracker/MemoryVault/CatchUp
+// before it. The shared helpers already take the fallback as an argument.
+const isk = (value: number | undefined) => formatCurrency(value, 'ISK', '-');
+const qty = (value: number | undefined) => formatNumber(value, '-');
 
 interface TreeRowProps {
     row: EstimateRow;
@@ -125,7 +119,7 @@ function TreeRow({
 
             {/* Quantity */}
             <span className={cn('w-20 text-sm text-right', isDark ? 'text-gray-400' : 'text-gray-600')}>
-                {row.quantity !== undefined ? formatNumber(row.quantity) : ''}
+                {row.quantity !== undefined ? qty(row.quantity) : ''}
             </span>
 
             {/* Unit */}
@@ -135,7 +129,7 @@ function TreeRow({
 
             {/* Unit Price */}
             <span className={cn('w-28 text-sm text-right', isDark ? 'text-gray-400' : 'text-gray-600')}>
-                {row.unitPrice !== undefined ? formatCurrency(row.unitPrice) : ''}
+                {row.unitPrice !== undefined ? isk(row.unitPrice) : ''}
             </span>
 
             {/* Line Total */}
@@ -145,7 +139,7 @@ function TreeRow({
                     ? (isDark ? 'text-gray-100' : 'text-gray-900')
                     : (isDark ? 'text-gray-300' : 'text-gray-700')
             )}>
-                {row.lineTotal !== undefined ? formatCurrency(row.lineTotal) : ''}
+                {row.lineTotal !== undefined ? isk(row.lineTotal) : ''}
             </span>
 
             {/* Validation Icons */}
@@ -202,7 +196,7 @@ export function ParseViewer({ className = '' }: ParseViewerProps) {
                             </p>
                         </div>
                         <p className={cn('text-2xl font-bold', isDark ? 'text-blue-100' : 'text-blue-900')}>
-                            {formatCurrency(document.grandTotal)}
+                            {isk(document.grandTotal)}
                         </p>
                     </div>
                 </div>

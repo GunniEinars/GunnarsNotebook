@@ -5,7 +5,7 @@
  */
 
 import { useState } from 'react';
-import { FileOutput, Loader2, Download } from 'lucide-react';
+import { FileOutput, Loader2, Printer } from 'lucide-react';
 import { Button } from '../ui/button';
 import {
   Dialog,
@@ -43,7 +43,10 @@ export function HandoverDialog({ isOpen, onClose, projectId, projectName }: Hand
       await exportHandoverAsPDF(projectId, (progress) => {
         setStatus(progress);
       });
-      toast.success('PDF downloaded successfully!');
+      // Nothing has been downloaded at this point — the print dialog is open and
+      // the user still has to choose "Save as PDF" (or cancel). Saying otherwise
+      // is the Save-banner-lying failure mode all over again.
+      toast.success('Print dialog opened', 'Choose "Save as PDF" as the destination.');
       onClose();
     } catch (error) {
       console.error('Failed to generate handover:', error);
@@ -83,15 +86,19 @@ export function HandoverDialog({ isOpen, onClose, projectId, projectName }: Hand
           </div>
 
           <div className="bg-muted rounded-lg p-4">
+            {/* Keep this list in step with the sections in handoverService.ts —
+                a reader uses it to decide whether the document is complete. */}
             <ul className="text-sm text-muted-foreground space-y-1">
-              <li>Cover page with project overview &amp; completion bar</li>
-              <li>Full open task list (blocked, in-progress, to-do)</li>
-              <li>Complete RFI register with overdue highlights</li>
-              <li>Change order register with approved &amp; pending values</li>
-              <li>Transmittal register summary</li>
-              <li>Upcoming events &amp; milestones</li>
-              <li>Key notes &amp; decisions</li>
-              <li>Dynamic recommendations for the incoming owner</li>
+              <li>Cover page, completion bar &amp; document contents</li>
+              <li>Priority actions for the incoming owner</li>
+              <li>Key contacts linked to the project</li>
+              <li>Tímayfirlit — hours, progress, CPI &amp; EAC</li>
+              <li>Deliverables (Afurðir) and open tasks</li>
+              <li>RFI, change order, transmittal &amp; submittal registers</li>
+              <li>Risk register with mitigations</li>
+              <li>Procurement (Útboð) with bid traffic lights</li>
+              <li>Design coordination (Samræming) gates &amp; interfaces</li>
+              <li>Meeting minutes, upcoming events &amp; key notes</li>
             </ul>
           </div>
 
@@ -119,7 +126,7 @@ export function HandoverDialog({ isOpen, onClose, projectId, projectName }: Hand
               </>
             ) : (
               <>
-                <Download className="w-4 h-4" />
+                <Printer className="w-4 h-4" />
                 Generate PDF
               </>
             )}

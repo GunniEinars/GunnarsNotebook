@@ -78,8 +78,8 @@ function buildEmailRegisterHtml(emails: EmailIntel[], projectName?: string): str
 <title>${title}</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
-  @page{size:A4;margin:12mm 14mm}
-  body{font-family:'Segoe UI',system-ui,Arial,sans-serif;font-size:9.5pt;color:#1e293b;background:#fff}
+  @page{size:A4;margin:0}
+  body{margin:12mm 14mm;font-family:'Segoe UI',system-ui,Arial,sans-serif;font-size:9.5pt;color:#1e293b;background:#fff}
   @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 </style>
 </head><body>
@@ -428,7 +428,7 @@ export function EmailRegister({ lockedProjectId }: EmailRegisterProps) {
             </p>
             {emails.length === 0 && (
               <p className="text-xs text-muted-foreground mt-1">
-                Click "Import Email" to paste an email and extract project intelligence
+                Click &ldquo;Import Email&rdquo; to paste an email and extract project intelligence
               </p>
             )}
           </div>

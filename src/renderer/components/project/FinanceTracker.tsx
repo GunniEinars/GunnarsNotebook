@@ -35,7 +35,7 @@ import { printHtmlReport, downloadCSV } from '../../lib/exportUtils';
 import { getCloudService } from '../../lib/cloudProviderFactory';
 import { MODELS } from '../../lib/models';
 import { cloudEnabled } from '../../lib/aiRouting';
-import { formatDate } from '../../lib/dateFormat';
+import { formatDate, MONTHS_IS_SHORT } from '../../lib/dateFormat';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -136,7 +136,9 @@ function addMonths(ym: string, n: number): string {
 
 function fmtMonthLabel(ym: string): string {
   const [y, m] = ym.split('-').map(Number);
-  return new Date(y, m - 1, 1).toLocaleString('is-IS', { month: 'short', year: '2-digit' });
+  // ICU-free: the month name comes from dateFormat's own table. Asking Intl for
+  // 'is-IS' silently returns English on a WebView2 with trimmed ICU data.
+  return `${MONTHS_IS_SHORT[m - 1]} '${String(y).slice(-2)}`;
 }
 
 // ── AI parse helper ───────────────────────────────────────────────────────────

@@ -23,6 +23,7 @@ import { tauriAdapter } from '../../lib/tauriAdapter';
 import { DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
 import { toProcPackage, toProcBidder, calculateProcurementKPIs } from '../../lib/procurement';
 import { toCoordInterface, toCoordMilestone, calculateInterfaceTrafficLight } from '../../lib/coordination';
+import { isOpenRisk, isCriticalOpenRisk } from '../../lib/riskStatus';
 
 interface RegisterCounts {
   rfisOpen: number;
@@ -68,10 +69,8 @@ async function fetchCounts(): Promise<RegisterCounts> {
 
   const cosOpen = (cos || []).filter((c: any) => OPEN_CO_STATUSES.has(c.status)).length;
 
-  const risksOpen     = (risks || []).filter((r: any) => r.status === 'open').length;
-  const risksCritical = (risks || []).filter((r: any) =>
-    r.status === 'open' && (r.risk_score ?? r.riskScore ?? 0) >= 15
-  ).length;
+  const risksOpen     = (risks || []).filter(isOpenRisk).length;
+  const risksCritical = (risks || []).filter(isCriticalOpenRisk).length;
 
   const submittalsPending = (submittals || []).filter((s: any) =>
     PENDING_SUBMITTAL_STATUSES.has(s.status)

@@ -13,6 +13,7 @@ import { generateRiskNarrative, type RiskNarrativeResult } from '../../lib/atlas
 import { cn } from '@/shared/utils/cn';
 import { useToast } from '../ui/toast';
 import { useSettingsStore } from '../../store/useSettingsStore';
+import { formatTime } from '../../lib/dateFormat';
 
 interface Props {
   projectId: string;
@@ -62,7 +63,7 @@ export function ProjectRiskNarrative({ projectId, projectName }: Props) {
           )}
           {result && (
             <span className="text-xs text-muted-foreground/50">
-              {new Date(result.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              {formatTime(new Date(result.generatedAt))}
             </span>
           )}
         </div>

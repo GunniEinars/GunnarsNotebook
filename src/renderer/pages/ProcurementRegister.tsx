@@ -40,6 +40,7 @@ import {
 } from '../lib/procurement';
 import { PackageDetailDialog } from '../components/procurement/PackageDetailDialog';
 import { formatDate } from '../lib/dateFormat';
+import { formatCurrency } from '../lib/currencyFormat';
 
 // ── Display config ──────────────────────────────────────────────────────────────
 
@@ -58,8 +59,7 @@ const PACKAGE_STATUS_COLOR: Record<string, string> = {
 const TL_DOT: Record<TrafficLight, string> = { red: 'bg-red-500', yellow: 'bg-amber-500', green: 'bg-green-500' };
 
 const fmtDate = (ms?: number | null) => (ms ? formatDate(ms) : '—');
-const fmtMoney = (v?: number | null, ccy = 'ISK') =>
-  v == null ? '—' : `${new Intl.NumberFormat('is-IS').format(v)} ${ccy}`;
+const fmtMoney = (v?: number | null, ccy = 'ISK') => formatCurrency(v, ccy);
 
 function TrafficLightBadge({ status, reason }: { status: TrafficLight; reason: string }) {
   return (

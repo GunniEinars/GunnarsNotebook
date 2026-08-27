@@ -451,6 +451,17 @@ const CHAT_TOOLS: ToolSchema[] = [
           endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
           endTime: { type: 'string', description: 'End time in HH:MM 24-hour format' },
           location: { type: 'string', description: 'Site or office where the meeting happens' },
+          attendees: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Who is attending, by name — e.g. ["Jon", "Anna"]. Use this when booking a meeting WITH someone.',
+          },
+          agenda: {
+            type: 'string',
+            description:
+              'What is to be discussed. Appended to the description as an AGENDA block so the meeting states its own purpose.',
+          },
           projectId: { type: 'string', description: 'Project ID (use if known)' },
           _projectName: {
             type: 'string',
@@ -1492,6 +1503,170 @@ const CHAT_TOOLS: ToolSchema[] = [
         properties: {
           projectId: { type: 'string' },
           status: { type: 'string', description: 'Filter by status' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'fetch_inbox',
+      description:
+        'Read recent mail from Outlook. This is the ONLY way you can learn something nobody typed in — use it when asked what has come in, what a consultant replied, or whether anything new affects the project. Read-only: it never sends, moves, deletes or marks anything read. After reading, act on what you find (log_email, create_rfi, create_task) rather than just summarising it.',
+      parameters: {
+        type: 'object',
+        properties: {
+          hoursBack: { type: 'number', description: 'How far back to look. Default 24.' },
+          maxItems: { type: 'number', description: 'Cap on messages returned. Default 25.' },
+          unreadOnly: { type: 'boolean', description: 'Only unread mail' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'log_email',
+      description:
+        'File an email into the project Email Register so it becomes part of the project record and can be linked, chased and reported on. Use after fetch_inbox finds something that matters to a project.',
+      parameters: {
+        type: 'object',
+        properties: {
+          subject: { type: 'string' },
+          senderName: { type: 'string' },
+          senderEmail: { type: 'string' },
+          senderCompany: { type: 'string' },
+          body: { type: 'string', description: 'The content, summarised if long' },
+          urgency: {
+            type: 'string',
+            enum: ['urgent', 'action_required', 'routine'],
+            description: 'How this should be triaged',
+          },
+          receivedAt: { type: 'number', description: 'Epoch ms the mail arrived' },
+          projectId: { type: 'string' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+        },
+        required: ['subject'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'schedule_reminder',
+      description:
+        'Commit to chase something LATER, only if it is still unresolved. Use when the answer is "check back on Friday" rather than "act now" — e.g. "remind me Friday if the drawings are still not issued". The reminder is silently dropped if the thing has been dealt with by then, so it never nags about finished work.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'What to chase, in one line' },
+          detail: { type: 'string', description: 'Any context the reminder should carry' },
+          fireDate: {
+            type: 'string',
+            description: 'When to check, as YYYY-MM-DD or a phrase like "friday" / "in 3 days"',
+          },
+          conditionType: {
+            type: 'string',
+            enum: ['always', 'task_open', 'rfi_unanswered', 'deliverable_not_issued'],
+            description:
+              'Only raise the reminder if this is still true. Prefer a condition over "always" — an unconditional reminder fires even after the work is done.',
+          },
+          conditionTargetId: {
+            type: 'string',
+            description: 'Id of the task / RFI / deliverable the condition is about',
+          },
+          projectId: { type: 'string' },
+          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+        },
+        required: ['title', 'fireDate'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_reminders',
+      description:
+        'List follow-ups already scheduled. Check before promising to chase something, so the same commitment is not made twice.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string' },
+          status: { type: 'string', enum: ['pending', 'fired', 'expired', 'cancelled'] },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'link_entities',
+      description:
+        'Record that one record affects another — an RFI answer that changes a task, an email that gave rise to a change order, a meeting that decided a deliverable. Creates the connection so downstream impact can be READ later instead of guessed from wording.',
+      parameters: {
+        type: 'object',
+        properties: {
+          fromType: {
+            type: 'string',
+            enum: ['rfi', 'task', 'email', 'meeting', 'deliverable', 'change_order', 'risk', 'transmittal', 'submittal', 'event'],
+          },
+          fromId: { type: 'string', description: 'Id of the record the effect comes FROM' },
+          toType: {
+            type: 'string',
+            enum: ['rfi', 'task', 'email', 'meeting', 'deliverable', 'change_order', 'risk', 'transmittal', 'submittal', 'event'],
+          },
+          toId: { type: 'string', description: 'Id of the record that is AFFECTED' },
+          relation: {
+            type: 'string',
+            enum: ['affects', 'blocks', 'arises_from', 'discusses', 'supersedes'],
+          },
+          note: { type: 'string', description: 'One line on why they are connected' },
+          projectId: { type: 'string' },
+        },
+        required: ['fromType', 'fromId', 'toType', 'toId'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_links',
+      description:
+        'Show what is connected to a record — what an RFI affects, or what is blocking a task. Use before answering "what does this change".',
+      parameters: {
+        type: 'object',
+        properties: {
+          entityType: { type: 'string' },
+          entityId: { type: 'string' },
+          projectId: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_email',
+      description:
+        'Close out or re-prioritise a logged email. Use after acting on one — raising an RFI, creating the task it implied — so it stops being reported as awaiting action. Without this an email stays "action required" forever and gets re-flagged every cycle.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Email intel record ID' },
+          targetName: {
+            type: 'string',
+            description: 'Email subject, when the ID is unknown. Resolved against the register.',
+          },
+          status: {
+            type: 'string',
+            description: 'New status, e.g. "handled", "archived", "pending"',
+          },
+          urgency: {
+            type: 'string',
+            enum: ['urgent', 'action_required', 'routine'],
+            description: 'Re-classify how urgent this correspondence is',
+          },
+          notes: { type: 'string', description: 'What was done about it' },
         },
       },
     },

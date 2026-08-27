@@ -58,7 +58,7 @@ export function NotesList({ notes, projects, selectedNote, onNoteSelect, multiSe
       >
         <StickyNote className="mx-auto h-12 w-12 text-gray-400" />
         <h3 className="mt-2 text-sm font-semibold text-gray-900">No notes yet</h3>
-        <p className="mt-1 text-sm text-gray-500">Click "New Note" to create your first note.</p>
+        <p className="mt-1 text-sm text-gray-500">Click &ldquo;New Note&rdquo; to create your first note.</p>
       </div>
     );
   }

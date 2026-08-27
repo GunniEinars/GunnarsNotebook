@@ -44,7 +44,7 @@ const COVERAGE: Array<{ surface: string; read: string; write: string[] }> = [
   { surface: 'Contacts', read: 'list_contacts', write: ['create_contact', 'update_contact'] },
   { surface: 'Deliverables', read: 'list_deliverables', write: ['create_deliverable', 'update_deliverable'] },
   { surface: 'Meeting minutes', read: 'list_meeting_minutes', write: ['create_meeting_minutes'] },
-  { surface: 'Emails', read: 'list_emails', write: [] },
+  { surface: 'Emails', read: 'list_emails', write: ['update_email'] },
   { surface: 'Finance / hours', read: 'list_finance_rows', write: [] },
   { surface: 'Site photos', read: 'list_photos', write: [] },
   { surface: 'Schedule', read: 'check_schedule', write: ['reschedule_project'] },

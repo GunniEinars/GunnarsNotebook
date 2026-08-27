@@ -19,6 +19,8 @@ import { useEstimateStore } from '@/renderer/store/useEstimateStore';
 import { cn } from '@/shared/utils/cn';
 import { useToast } from '../ui/toast';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { formatDate } from '../../lib/dateFormat';
+import { formatCurrency } from '../../lib/currencyFormat';
 
 interface ExportPanelProps {
     className?: string;
@@ -117,11 +119,7 @@ export function ExportPanel({ className = '' }: ExportPanelProps) {
         let content = `# ${doc.title}\n\n`;
         content += `**Project:** ${doc.metadata?.projectName || 'N/A'}\n`;
         content += `**Currency:** ${doc.currency}\n`;
-        content += `**Grand Total:** ${new Intl.NumberFormat('is-IS', {
-            style: 'currency',
-            currency: doc.currency,
-            maximumFractionDigits: 0
-        }).format(doc.grandTotal || 0)}\n\n`;
+        content += `**Grand Total:** ${formatCurrency(doc.grandTotal || 0, doc.currency)}\n\n`;
 
         content += `## Summary\n\n`;
         content += `| Section | Total |\n`;
@@ -129,11 +127,7 @@ export function ExportPanel({ className = '' }: ExportPanelProps) {
 
         if (doc.summaryTotals) {
             doc.summaryTotals.forEach(total => {
-                content += `| ${total.label} | ${new Intl.NumberFormat('is-IS', {
-                    style: 'currency',
-                    currency: doc.currency,
-                    maximumFractionDigits: 0
-                }).format(total.total)} |\n`;
+                content += `| ${total.label} | ${formatCurrency(total.total, doc.currency)} |\n`;
             });
         }
 
@@ -145,15 +139,7 @@ export function ExportPanel({ className = '' }: ExportPanelProps) {
             content += `|------|-------------|----------|------|------------|------------|\n`;
 
             sheet.rows.filter(row => row.rowType === 'item').forEach(row => {
-                content += `| ${row.code || ''} | ${row.description} | ${row.quantity || ''} | ${row.unit || ''} | ${row.unitPrice ? new Intl.NumberFormat('is-IS', {
-                    style: 'currency',
-                    currency: doc.currency,
-                    maximumFractionDigits: 0
-                }).format(row.unitPrice) : ''} | ${row.lineTotal ? new Intl.NumberFormat('is-IS', {
-                    style: 'currency',
-                    currency: doc.currency,
-                    maximumFractionDigits: 0
-                }).format(row.lineTotal) : ''} |\n`;
+                content += `| ${row.code || ''} | ${row.description} | ${row.quantity || ''} | ${row.unit || ''} | ${row.unitPrice ? formatCurrency(row.unitPrice, doc.currency) : ''} | ${row.lineTotal ? formatCurrency(row.lineTotal, doc.currency) : ''} |\n`;
             });
 
             content += `\n`;
@@ -163,7 +149,7 @@ export function ExportPanel({ className = '' }: ExportPanelProps) {
             content += `## Notes\n\n${doc.metadata.notes}\n\n`;
         }
 
-        content += `---\n*Generated from cost estimate on ${new Date().toLocaleDateString('is-IS')}*`;
+        content += `---\n*Generated from cost estimate on ${formatDate(Date.now())}*`;
 
         return content;
     };
@@ -203,11 +189,7 @@ export function ExportPanel({ className = '' }: ExportPanelProps) {
                     <div className="col-span-2">
                         <p className={isDark ? 'text-gray-400' : 'text-gray-500'}>Grand Total</p>
                         <p className={cn('font-semibold text-lg', isDark ? 'text-gray-100' : 'text-gray-900')}>
-                            {new Intl.NumberFormat('is-IS', {
-                                style: 'currency',
-                                currency: 'ISK',
-                                maximumFractionDigits: 0
-                            }).format(summary.grandTotal)}
+                            {formatCurrency(summary.grandTotal, 'ISK')}
                         </p>
                     </div>
                 </div>

@@ -41,6 +41,7 @@ import {
 import type { Project } from '@/shared/types';
 import { formatDate } from '../../lib/dateFormat';
 import { isOpenTask, isCompletedTask } from '../../lib/taskStatus';
+import { isOpenRisk, isCriticalOpenRisk, isHighOpenRisk } from '../../lib/riskStatus';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -143,9 +144,9 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
       const rfiOverdue = r.filter(
         (x: any) => x.responseDue && x.responseDue < now && RFI_AWAITING.includes(x.status)
       );
-      const riskOpen = ri.filter((x: any) => x.status === 'open');
-      const riskCritical = riskOpen.filter((x: any) => x.riskScore >= 15);
-      const riskHigh = riskOpen.filter((x: any) => x.riskScore >= 10 && x.riskScore < 15);
+      const riskOpen = ri.filter(isOpenRisk);
+      const riskCritical = ri.filter(isCriticalOpenRisk);
+      const riskHigh = ri.filter(isHighOpenRisk);
       // Submittal statuses: draft | submitted | under_review | approved | approved_as_noted | rejected
       const SUB_TERMINAL = ['approved', 'approved_as_noted', 'rejected'];
       const subPending = s.filter((x: any) => x.status === 'submitted' || x.status === 'under_review');
@@ -606,7 +607,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
                       </div>
                     ) : (
                       <p className="text-sm text-muted-foreground/60 italic">
-                        No AI summary yet. Click "AI Refresh" to generate one from current project data.
+                        No AI summary yet. Click &ldquo;AI Refresh&rdquo; to generate one from current project data.
                       </p>
                     )}
                     {brief.currentStatus && brief.currentStatus !== 'Updated' && (
@@ -630,7 +631,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
                     )}
                   </>
                 ) : (
-                  <p className="text-sm text-muted-foreground/60">Brief not available. Click "AI Refresh" to generate.</p>
+                  <p className="text-sm text-muted-foreground/60">Brief not available. Click &ldquo;AI Refresh&rdquo; to generate.</p>
                 )}
               </div>
             </motion.div>

@@ -485,7 +485,7 @@ export function EmailImportDialog({
               <Calendar className="h-3.5 w-3.5" />
               Email Date
               <span className="text-muted-foreground font-normal text-xs">
-                (pick manually if Outlook won't let you copy it)
+                (pick manually if Outlook won&rsquo;t let you copy it)
               </span>
             </Label>
             <DatePicker date={manualDate} setDate={setManualDate} placeholder="Pick date…" />

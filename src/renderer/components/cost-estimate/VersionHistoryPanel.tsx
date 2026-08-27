@@ -14,6 +14,8 @@ import { useToast } from '../ui/toast';
 import { Button } from '../ui/button';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { formatTime, formatDate } from '../../lib/dateFormat';
+import { formatCurrency } from '../../lib/currencyFormat';
 
 interface VersionHistoryPanelProps {
   className?: string;
@@ -32,11 +34,9 @@ interface VersionInfo {
   notes?: string;
 }
 
-const ISK = new Intl.NumberFormat('is-IS', {
-  style: 'currency',
-  currency: 'ISK',
-  maximumFractionDigits: 0,
-});
+// ICU-free: see currencyFormat.ts. `Intl.NumberFormat('is-IS')` silently falls
+// back to the machine locale on a WebView2 with trimmed ICU data.
+const ISK = { format: (v: number) => formatCurrency(v, 'ISK') };
 
 export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps) {
   const { document, setDocument } = useEstimateStore();
@@ -232,8 +232,8 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
                         )}
                       </h4>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        {version.createdAt.toLocaleDateString('is-IS')}{' '}
-                        at {version.createdAt.toLocaleTimeString('is-IS', { hour: '2-digit', minute: '2-digit' })}
+                        {formatDate(version.createdAt)}{' '}
+                        at {formatTime(version.createdAt)}
                       </p>
                     </div>
                   </div>

@@ -31,6 +31,7 @@ import { isTilkynning, parseTilkynning, type ChangeNotificationData } from '../c
 import type { Project } from '@/shared/types';
 import type { ChangeOrder as ChangeOrderWire } from '../lib/bindings';
 import { formatDate } from '../lib/dateFormat';
+import { formatCurrency, formatNumber } from '../lib/currencyFormat';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -95,8 +96,10 @@ function backendToCo(r: any, projects: Project[]): ChangeOrder {
 }
 
 function formatCost(n: number) {
+  // `toLocaleString(undefined)` follows the MACHINE locale, so an ISK change-order
+  // value rendered with comma grouping on this en-US install. ICU-free now.
   if (n === 0) return '—';
-  return (n > 0 ? '+' : '') + n.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+  return (n > 0 ? '+' : '') + formatCurrency(n);
 }
 
 function exportCOsToCSV(cos: ChangeOrder[]): boolean {
@@ -144,7 +147,7 @@ function printCORegister(cos: ChangeOrder[], projectName = 'All Projects'): bool
 
   const fmtCost = (n: number) => {
     if (n === 0) return '—';
-    const abs = Math.abs(n).toLocaleString('en', { minimumFractionDigits: 0 });
+    const abs = formatNumber(Math.abs(n));
     return (n > 0 ? '+' : '−') + abs;
   };
 
@@ -196,8 +199,8 @@ function printCORegister(cos: ChangeOrder[], projectName = 'All Projects'): bool
 <title>Change Order Register — ${projectName}</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
-  @page{size:A4 landscape;margin:12mm 14mm}
-  body{font-family:'Segoe UI',system-ui,Arial,sans-serif;font-size:9.5pt;color:#1e293b;background:#fff}
+  @page{size:A4 landscape;margin:0}
+  body{margin:12mm 14mm;font-family:'Segoe UI',system-ui,Arial,sans-serif;font-size:9.5pt;color:#1e293b;background:#fff}
   .report-header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;padding-bottom:12px;border-bottom:2px solid #dc2626}
   .report-title{font-size:20pt;font-weight:800;color:#0f172a;letter-spacing:-0.5px}
   .report-sub{font-size:9.5pt;color:#64748b;margin-top:3px}

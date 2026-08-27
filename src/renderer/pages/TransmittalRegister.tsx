@@ -245,8 +245,8 @@ function printTransmittalsReport(transmittals: Transmittal[], projectName = 'All
 <title>Transmittal Register — ${projectName}</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
-  @page{size:A4 landscape;margin:12mm 14mm}
-  body{font-family:'Segoe UI',system-ui,Arial,sans-serif;font-size:9.5pt;color:#1e293b;background:#fff}
+  @page{size:A4 landscape;margin:0}
+  body{margin:12mm 14mm;font-family:'Segoe UI',system-ui,Arial,sans-serif;font-size:9.5pt;color:#1e293b;background:#fff}
   /* Header */
   .report-header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;padding-bottom:12px;border-bottom:2px solid #0f172a}
   .report-title{font-size:20pt;font-weight:800;color:#0f172a;letter-spacing:-0.5px}

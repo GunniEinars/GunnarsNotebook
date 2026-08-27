@@ -493,8 +493,8 @@ Return ONLY valid JSON, no other text.`;
 <title>Meeting Minutes — ${analysis.notebookName}</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
-  @page{size:A4;margin:18mm 15mm}
-  body{font-family:'Segoe UI',system-ui,sans-serif;font-size:10pt;color:#1e293b;background:#fff}
+  @page{size:A4;margin:0}
+  body{margin:18mm 15mm;font-family:'Segoe UI',system-ui,sans-serif;font-size:10pt;color:#1e293b;background:#fff}
   h1{font-size:20pt;font-weight:800;color:#0f172a;margin-bottom:4px}
   .meta{font-size:9pt;color:#64748b;margin-bottom:24px;padding-bottom:12px;border-bottom:2px solid #6366f1}
   .section{margin-bottom:20px;break-inside:avoid}

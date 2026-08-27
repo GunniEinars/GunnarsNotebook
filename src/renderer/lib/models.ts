@@ -256,18 +256,18 @@ export interface ModePolicy {
  * that slack is the RAG/summary budget, and quietly eating it to fit more tool
  * signatures trades the user's documents for the catalogue.
  */
-export const LOCAL_DIRECTIVE_RESERVE_CHARS = 13500;
+export const LOCAL_DIRECTIVE_RESERVE_CHARS = 14500;
 
 /**
  * Default local conversation budget. Must leave room for the directive above
  * plus the user's message — an 8000-char budget could not hold the directive at
  * all, which is what silently truncated every local turn before.
  */
-export const DEFAULT_LOCAL_CONTEXT_CHARS = 15500;
+export const DEFAULT_LOCAL_CONTEXT_CHARS = 16500;
 
 /** Slider bounds in Settings -> AI. Below MIN the directive cannot fit. */
-export const LOCAL_CONTEXT_CHARS_MIN = 11000;
-export const LOCAL_CONTEXT_CHARS_MAX = 20000;
+export const LOCAL_CONTEXT_CHARS_MIN = 12000;
+export const LOCAL_CONTEXT_CHARS_MAX = 21000;
 
 /**
  * LOCAL MODE POLICY — qwen3.5:4b on CPU

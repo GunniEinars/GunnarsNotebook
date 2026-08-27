@@ -334,7 +334,7 @@ export function CostEstimatePanel({ projectId, projectName }: CostEstimatePanelP
                     <div className="text-center py-12 text-muted-foreground">
                         <Calculator className="h-12 w-12 mx-auto mb-4 opacity-50" />
                         <p className="font-medium">No cost estimate loaded</p>
-                        <p className="text-sm">Click "New Estimate" to import an Excel file</p>
+                        <p className="text-sm">Click &ldquo;New Estimate&rdquo; to import an Excel file</p>
                     </div>
                 )}
             </div>

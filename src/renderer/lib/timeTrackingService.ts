@@ -7,6 +7,7 @@
 
 import type { TimeEntry, TimeEntryCreate, TimeEntryUpdate, TimeSummary } from '../../shared/types';
 import { tauriAdapter } from './tauriAdapter';
+import { formatCurrency } from './currencyFormat';
 
 // Helper to invoke Tauri commands
 async function invoke<T>(channel: string, data?: unknown): Promise<T> {
@@ -121,11 +122,9 @@ export function formatDuration(minutes: number): string {
 /**
  * Format cost to currency string
  */
-export function formatCost(cost: number, currency: string = 'USD'): string {
-    return new Intl.NumberFormat('en-US', {
-        style: 'currency',
-        currency,
-    }).format(cost);
+export function formatCost(cost: number, currency: string = 'ISK'): string {
+    // Labour cost on a Verkis project is ISK. ICU-free — see currencyFormat.ts.
+    return formatCurrency(cost, currency);
 }
 
 /**

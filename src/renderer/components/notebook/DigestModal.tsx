@@ -412,7 +412,7 @@ export function DigestModal({
                     {generatedDoc && (
                       <span className="text-green-600 dark:text-green-400">
                         {' '}
-                        — "{generatedDoc.name}"
+                        — &ldquo;{generatedDoc.name}&rdquo;
                       </span>
                     )}
                   </div>
@@ -515,7 +515,7 @@ export function DigestModal({
                   </p>
                   {generatedDoc && (
                     <p className="text-[11px] text-foreground/80 font-medium pt-1">
-                      "{generatedDoc.name}"
+                      &ldquo;{generatedDoc.name}&rdquo;
                     </p>
                   )}
                   {originalsChoice !== 'keep' && (

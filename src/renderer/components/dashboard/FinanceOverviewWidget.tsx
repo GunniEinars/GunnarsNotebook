@@ -24,7 +24,7 @@ function formatHours(hours: number): string {
 
 // formatCurrency available for ISK formatting when needed
 // function formatCurrency(amount: number): string {
-//     return new Intl.NumberFormat('is-IS', { style: 'currency', currency: 'ISK', maximumFractionDigits: 0 }).format(amount);
+//     return formatCurrency(amount, 'ISK');
 // }
 
 interface FinanceOverviewWidgetProps {

@@ -36,8 +36,15 @@ function toDate(value: DateLike): Date | null {
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** Icelandic short month names — no ICU required. */
-const MONTHS_IS = ['jan', 'feb', 'mar', 'apr', 'maí', 'jún', 'júl', 'ágú', 'sep', 'okt', 'nóv', 'des'];
+/**
+ * Icelandic short month names — no ICU required.
+ *
+ * Exported because callers that build their own month label (a finance column
+ * header, a calendar chip) were reaching for `toLocaleString('is-IS', { month:
+ * 'short' })` and silently getting English on a trimmed-ICU WebView2.
+ */
+export const MONTHS_IS_SHORT = ['jan', 'feb', 'mar', 'apr', 'maí', 'jún', 'júl', 'ágú', 'sep', 'okt', 'nóv', 'des'];
+const MONTHS_IS = MONTHS_IS_SHORT;
 
 /** `15.10.2026` — day first, dot-separated, zero-padded. */
 export function formatDate(value: DateLike, fallback = '—'): string {
@@ -58,6 +65,33 @@ export function formatDateShort(value: DateLike, fallback = '—'): string {
   const d = toDate(value);
   if (!d) return fallback;
   return `${d.getDate()}. ${MONTHS_IS[d.getMonth()]}`;
+}
+
+/** Full month names, both languages — no ICU required. */
+const MONTHS_LONG_IS = [
+  'janúar', 'febrúar', 'mars', 'apríl', 'maí', 'júní',
+  'júlí', 'ágúst', 'september', 'október', 'nóvember', 'desember',
+];
+const MONTHS_LONG_EN = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+/**
+ * `15. október 2026` / `15 October 2026` — for client-facing prose where a
+ * dotted numeric date reads too terse (weekly status reports, cover letters).
+ *
+ * The two call sites that wanted this were passing `'is-IS'`/`'en-GB'` straight
+ * to `toLocaleDateString` with `{ month: 'long' }`, which is the trimmed-ICU
+ * trap: on a WebView2 without the locale it silently returns the machine
+ * locale's rendering instead of throwing.
+ */
+export function formatDateLong(value: DateLike, lang: 'is' | 'en' = 'is', fallback = '—'): string {
+  const d = toDate(value);
+  if (!d) return fallback;
+  return lang === 'is'
+    ? `${d.getDate()}. ${MONTHS_LONG_IS[d.getMonth()]} ${d.getFullYear()}`
+    : `${pad(d.getDate())} ${MONTHS_LONG_EN[d.getMonth()]} ${d.getFullYear()}`;
 }
 
 /** `14:30`. */

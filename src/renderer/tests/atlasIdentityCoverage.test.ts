@@ -41,7 +41,16 @@ const EXTRACTION_ONLY = new Set([
  * an intermittently red guard test is one people learn to ignore.
  */
 function sourceFiles(dir: string, acc: string[] = []): string[] {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  // Tolerate a directory that vanishes or is briefly locked mid-scan: these guards
+  // walk the tree while a build or an editor may be writing, and a transient EBUSY
+  // must not read as "the codebase is broken".
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return acc;
+  }
+  for (const entry of entries) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       if (entry.name === 'tests' || entry.name === 'directives' || entry.name === 'bindings') continue;

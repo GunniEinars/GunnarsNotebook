@@ -23,7 +23,7 @@ import { eventBus } from '../../lib/eventBus';
 import { getActionLog } from '../../lib/autonomousAgent/reportingLayer';
 import { snoozeTask, isTaskSnoozed } from '../../lib/autonomousAgent/snoozeService';
 import type { AgentActionLogEntry } from '../../lib/autonomousAgent/types';
-import { formatDateShort } from '../../lib/dateFormat';
+import { formatDateShort, formatTime } from '../../lib/dateFormat';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -46,11 +46,10 @@ function isToday(ts: number): boolean {
   return d.toDateString() === now.toDateString();
 }
 
-function formatTime(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
-// Dates come from lib/dateFormat — this stream shows day + month only.
+// Times and dates come from lib/dateFormat — never a local copy. A helper that
+// wraps the shared one under the SAME name becomes self-recursive the moment a
+// sweep rewrites its body, which is what `noSelfRecursiveHelpers.test.ts` exists
+// to catch. `formatTime` takes epoch ms directly, so no wrapper is needed.
 
 // ── Single activity entry ─────────────────────────────────────────────────────
 

@@ -9,6 +9,7 @@
  */
 
 import { Decision, ActionItem } from './meetingNoteProcessor';
+import { formatDate } from './dateFormat';
 
 export interface TrackedDecision {
     id: string;
@@ -424,7 +425,7 @@ class DecisionActionTracker {
         if (completed.length > 0) {
             output += `## Lokið (${completed.length})\n\n`;
             for (const a of completed.slice(0, 10)) {
-                const date = a.completedAt ? new Date(a.completedAt).toLocaleDateString('is-IS') : '';
+                const date = a.completedAt ? formatDate(a.completedAt) : '';
                 output += `✅ ${a.task} - ${date}\n`;
             }
             if (completed.length > 10) {

@@ -10,6 +10,7 @@ import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
 import { AtlasActivityStream } from '../components/atlas/AtlasActivityStream';
 import { getActionLog } from '../lib/autonomousAgent/reportingLayer';
+import { formatDateShort, formatTime } from '../lib/dateFormat';
 
 function StatCard({ label, value, color }: { label: string; value: number; color: string }) {
   return (
@@ -38,12 +39,7 @@ export default function AtlasActivity() {
   // Most recent action time
   const lastActionTs = log[0]?.timestamp;
   const lastActionStr = lastActionTs
-    ? new Date(lastActionTs).toLocaleString([], {
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
+    ? `${formatDateShort(lastActionTs)} ${formatTime(lastActionTs)}`
     : 'Never';
 
   const handleExportCsv = useCallback(() => {

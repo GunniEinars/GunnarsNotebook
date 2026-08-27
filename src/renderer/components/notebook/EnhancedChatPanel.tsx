@@ -50,6 +50,7 @@ type Message = StoredMessage;
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { MODELS } from '../../lib/models';
 import { ragService } from '../../lib/ragService';
+import { formatTime } from '../../lib/dateFormat';
 
 interface EnhancedChatPanelProps {
   knowledgeBaseId?: string;
@@ -1088,10 +1089,9 @@ LANGUAGE RULE: Write your output in the SAME LANGUAGE as the document content ab
                 .map((s) => `- **${s.name}**: (3 key updates max)`)
                 .join('\n');
 
-              let synthesisInstructions: string;
               // Always use structured synthesis for multi-doc — the user's prompt format
               // is secondary to ensuring balanced cross-document coverage
-              synthesisInstructions = [
+              const synthesisInstructions: string = [
                 `You have structured extractions from ${numDocs} documents: ${docListForPrompt}.`,
                 ``,
                 `CRITICAL RULES:`,
@@ -1730,7 +1730,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                   ) : (
                     <Bot className="h-3 w-3" />
                   )}
-                  <span>{message.timestamp.toLocaleTimeString()}</span>
+                  <span>{formatTime(message.timestamp)}</span>
                   {/* Show response duration for assistant messages that took >5s */}
                   {message.role === 'assistant' &&
                     message.metadata?.responseDurationMs &&

@@ -142,8 +142,8 @@ function buildTasksHtml(tasks: Task[], groups: TaskGroup[], projectName?: string
 <title>${title}</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
-  @page{size:A4;margin:12mm 14mm}
-  body{font-family:'Segoe UI',system-ui,Arial,sans-serif;font-size:9.5pt;color:#1e293b;background:#fff}
+  @page{size:A4;margin:0}
+  body{margin:12mm 14mm;font-family:'Segoe UI',system-ui,Arial,sans-serif;font-size:9.5pt;color:#1e293b;background:#fff}
   @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 </style>
 </head><body>
@@ -192,7 +192,7 @@ export function Tasks() {
     setCollapsedGroups((prev) => {
       const next = new Set(prev);
       if (next.has(phase)) next.delete(phase); else next.add(phase);
-      try { localStorage.setItem('tasks_collapsedGroups', JSON.stringify([...next])); } catch {}
+      try { localStorage.setItem('tasks_collapsedGroups', JSON.stringify([...next])); } catch { /* localStorage unavailable (private window); the preference is not critical */ }
       return next;
     });
   };
@@ -795,7 +795,7 @@ export function Tasks() {
                   onClick={() => {
                     const next = !groupByPhase;
                     setGroupByPhase(next);
-                    try { localStorage.setItem('tasks_groupByPhase', String(next)); } catch {}
+                    try { localStorage.setItem('tasks_groupByPhase', String(next)); } catch { /* localStorage unavailable (private window); the preference is not critical */ }
                   }}
                 >
                   <Layers className="h-3 w-3" />

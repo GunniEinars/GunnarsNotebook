@@ -159,3 +159,47 @@ describe('register updates refuse rather than guess', () => {
     expect(transmittals[0].title).toBe('Burðarþolsteikningar');
   });
 });
+
+/**
+ * An update that changes nothing is not an action — on registers too.
+ *
+ * `update_task` got this guard after the Menningarhúsið action log showed one
+ * task "updated" fifteen times to a status it already had. The registers had
+ * the same hole: `update_rfi` to the status an RFI is already in would write,
+ * emit a data-changed event (waking the loop again), and be logged as a
+ * successful action. `resolveRegisterTarget` already returns the row, so the
+ * check costs nothing.
+ */
+describe('a register update that changes nothing is refused', () => {
+  it('refuses when the RFI already has that status', async () => {
+    rfis[0].status = 'answered';
+    const res = await run('update_rfi', { id: 'RFI-004', status: 'answered' });
+
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.content).toMatch(/already/i);
+    expect(res.content).toMatch(/Nothing was changed\.$/);
+  });
+
+  it('still writes when one field differs', async () => {
+    rfis[0].status = 'answered';
+    const res = await run('update_rfi', { id: 'RFI-004', status: 'answered', response: 'Nýtt svar.' });
+
+    expect(res.metadata?.notApplied).toBeUndefined();
+    expect(rfis[0].response).toBe('Nýtt svar.');
+  });
+
+  it('refuses when the risk is already in that state', async () => {
+    risks[0].status = 'mitigating';
+    const res = await run('update_risk', { id: 'Steypuvinna gæti tafist', status: 'mitigating' });
+
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.content).toContain('Steypuvinna gæti tafist');
+  });
+
+  it('names the row so the refusal is actionable, not just a rejection', async () => {
+    rfis[1].status = 'answered';
+    const res = await run('update_rfi', { id: 'RFI-007', status: 'answered' });
+
+    expect(res.content).toContain('RFI-007');
+  });
+});

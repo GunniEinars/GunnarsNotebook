@@ -913,7 +913,7 @@ export function checkDirectCRUD(input: string): DirectCRUDMatch | null {
 
   // "add goal: X" / "agent goal: X"
   const addGoalMatch = raw.match(
-    /^(?:add|create|set)\s+(?:a\s+)?(?:agent\s+)?goal\s*[:\-]?\s*(.{1,200})$/i
+    /^(?:add|create|set)\s+(?:a\s+)?(?:agent\s+)?goal\s*[:-]?\s*(.{1,200})$/i
   );
   if (addGoalMatch) {
     return {

@@ -56,6 +56,7 @@ import { recordFeedback } from '../../lib/autonomousAgent/agentFeedbackService';
 import { getPendingQuestions, answerQuestion, type AgentQuestion } from '../../lib/autonomousAgent/agentQuestionService';
 import { cn } from '@/shared/utils/cn';
 import { providerUsesCloud } from '../../lib/aiRouting';
+import { formatTime } from '../../lib/dateFormat';
 
 const LOOP_STATE_LABELS: Record<AgentLoopState, { label: string; color: string; dot: string }> = {
   idle:      { label: 'Idle',      color: 'text-slate-400',   dot: 'bg-slate-400' },
@@ -684,7 +685,7 @@ export function AutonomousAgentPanel() {
                         </p>
                         {errorState.since && (
                           <p className="text-[10px] text-muted-foreground/50 mt-0.5">
-                            Since {new Date(errorState.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            Since {formatTime(new Date(errorState.since))}
                           </p>
                         )}
                       </div>

@@ -9,6 +9,7 @@ import { cn } from '@/shared/utils/cn';
 import { tauriAdapter } from '../lib/tauriAdapter';
 import { useToast } from '../components/ui/toast';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import { formatTime } from '../lib/dateFormat';
 
 interface AogMessage {
   id: string;
@@ -299,7 +300,7 @@ export function Aog() {
                   msg.role === 'user' ? 'text-primary-foreground/60 text-right' : 'text-muted-foreground'
                 )}
               >
-                {msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                {formatTime(msg.timestamp)}
               </p>
             </div>
             {msg.role === 'user' && (

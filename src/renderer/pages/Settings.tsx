@@ -63,8 +63,9 @@ import {
   LOCAL_DIRECTIVE_RESERVE_CHARS,
 } from '../lib/models';
 import { useLogStore, type LogLevel } from '../store/useLogStore';
-import { formatDateTime } from '../lib/dateFormat';
+import { formatDateTime, formatTime } from '../lib/dateFormat';
 import { explainCloudFailure, isFreeOpenRouterModel } from '../lib/cloudErrors';
+import { formatNumber } from '../lib/currencyFormat';
 
 /** A model offered by the selected cloud provider. */
 interface CloudModelOption {
@@ -1564,7 +1565,7 @@ export function Settings() {
                 <div className="text-sm font-medium">Enable Autonomous Agent</div>
                 <div className="text-xs text-muted-foreground">
                   Allow the agent to observe and act on your projects autonomously. Safe by default —
-                  no deletes, rate-limited, auto-pauses when you're chatting.
+                  no deletes, rate-limited, auto-pauses when you&rsquo;re chatting.
                 </div>
               </div>
               <button
@@ -1580,6 +1581,66 @@ export function Settings() {
                 />
               </button>
             </div>
+            {/* Inbox watcher — the one inbound sense. Opt-in: reading the
+                mailbox on a timer is not something to switch on for someone. */}
+            <div className="flex items-center justify-between mt-5 pt-4 border-t">
+              <div className="pr-4">
+                <div className="text-sm font-medium">Watch Outlook inbox</div>
+                <div className="text-xs text-muted-foreground">
+                  Check for new mail that mentions a live project, and let Atlas decide what it
+                  means. Read-only &mdash; never sends, moves or marks anything read. Needs
+                  <span className="font-medium"> classic Outlook</span>; the new Outlook has no
+                  interface for this.
+                </div>
+              </div>
+              <button
+                onClick={() => patchAiDraft({ inboxWatchEnabled: !aiDraft.inboxWatchEnabled })}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  aiDraft.inboxWatchEnabled ? 'bg-primary' : 'bg-muted'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                    aiDraft.inboxWatchEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+            {aiDraft.inboxWatchEnabled && (
+              <>
+                <div className="flex items-center justify-between mt-3">
+                  <div className="text-xs text-muted-foreground">
+                    Check every
+                    <span className="ml-1 font-medium text-foreground">
+                      {aiDraft.inboxWatchMinutes ?? 30} min
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={120}
+                    step={5}
+                    value={aiDraft.inboxWatchMinutes ?? 30}
+                    onChange={(e) => patchAiDraft({ inboxWatchMinutes: Number(e.target.value) })}
+                    className="w-40"
+                    aria-label="Inbox check interval in minutes"
+                  />
+                </div>
+                {/* Checking and acting are separate budgets, and conflating them
+                    is the obvious reading of two numbers sitting next to each
+                    other. Say it plainly rather than leaving it to be inferred. */}
+                <p className="text-[11px] text-muted-foreground leading-snug mt-2">
+                  Checking costs nothing &mdash; no AI call, no writes &mdash; so it does{' '}
+                  <span className="font-medium text-foreground">not</span> use up the action
+                  limits below. Those cap what Atlas may <em>change</em>: at{' '}
+                  {aiDraft.autonomousActionsPerHour} per hour it writes at most once every{' '}
+                  {Math.round(60 / Math.max(1, aiDraft.autonomousActionsPerHour))} minutes. One
+                  check can therefore find several things and act on them over the following
+                  hours.
+                </p>
+              </>
+            )}
+
             <div className="flex items-center gap-2 mt-4 mb-1">
               <p className="text-[11px] text-muted-foreground">
                 Rate limits auto-configured for{' '}
@@ -1809,7 +1870,7 @@ export function Settings() {
                 {[
                   {
                     label: 'Requests (7d)',
-                    value: formatDateTime(telemetryStats.totalRequests),
+                    value: formatNumber(telemetryStats.totalRequests),
                   },
                   {
                     label: 'Avg response',
@@ -2115,7 +2176,7 @@ export function Settings() {
                   <code className="bg-muted px-0.5 rounded">~\.zeroclaw\config.toml</code>
                   {' → '}
                   <code className="bg-muted px-0.5 rounded">
-                    base_url = "http://127.0.0.1:9001/v1"
+                    base_url = &quot;http://127.0.0.1:9001/v1&quot;
                   </code>
                 </p>
               </div>
@@ -2307,8 +2368,8 @@ export function Settings() {
                       <div className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-400">
                         <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
                         <span>
-                          Atlas can't send alerts yet. Open Telegram and send your bot any message
-                          — you only need to do this once, and it's remembered across restarts.
+                          Atlas can&rsquo;t send alerts yet. Open Telegram and send your bot any message
+                          — you only need to do this once, and it&rsquo;s remembered across restarts.
                         </span>
                       </div>
                     )}
@@ -2340,7 +2401,7 @@ export function Settings() {
 
                     <p className="text-[10px] text-muted-foreground/70 leading-snug pt-0.5">
                       Telegram only lets a bot message someone who has messaged it first, so alerts go
-                      to whoever last messaged the bot. Other bots (names ending in “bot”) can't receive alerts.
+                      to whoever last messaged the bot. Other bots (names ending in “bot”) can&rsquo;t receive alerts.
                     </p>
                   </div>
                 );
@@ -2410,11 +2471,7 @@ export function Settings() {
                         : entry.level === 'info'
                           ? 'text-sky-400'
                           : 'text-muted-foreground';
-                  const time = new Date(entry.ts).toLocaleTimeString('en-GB', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    second: '2-digit',
-                  });
+                  const time = formatTime(new Date(entry.ts));
                   return (
                     <div
                       key={entry.id}
@@ -2492,6 +2549,47 @@ function NumericField({
   defaultValue,
 }: NumericFieldProps) {
   const isDefault = value === defaultValue;
+
+  /**
+   * The field is typed into as TEXT and only committed as a number.
+   *
+   * It used to be a controlled numeric input that propagated a keystroke only
+   * when the value was ALREADY in range:
+   *
+   *     const n = parseInt(e.target.value, 10);
+   *     if (!isNaN(n) && n >= min && n <= max) onChange(n);
+   *
+   * Which makes most of these fields impossible to type into, because you have
+   * to pass through an out-of-range prefix to reach a valid number. "Chat max
+   * output" has min 128 — the first keystroke of any value is a single digit,
+   * that digit is below 128, so it is rejected and the input snaps back. Seven
+   * of the ten numeric settings on this page could not be edited at all;
+   * "Actions per day" (min 10) was the one that got noticed.
+   *
+   * So: keep the raw text locally, commit only when it parses in range, and
+   * clamp on blur. An empty or nonsense field reverts to the last good value
+   * rather than writing NaN into settings.
+   */
+  const [text, setText] = useState(String(value));
+  const [editing, setEditing] = useState(false);
+
+  // Follow the prop while the user is not mid-edit, so a `reset` click or an
+  // engine change that rewrites the value is reflected in the box.
+  useEffect(() => {
+    if (!editing) setText(String(value));
+  }, [value, editing]);
+
+  const commit = (raw: string) => {
+    const n = parseInt(raw, 10);
+    if (isNaN(n)) {
+      setText(String(value)); // nothing usable typed — put the old value back
+      return;
+    }
+    const clamped = Math.min(max, Math.max(min, n));
+    setText(String(clamped));
+    if (clamped !== value) onChange(clamped);
+  };
+
   return (
     <div className="grid gap-1">
       <div className="flex items-center justify-between">
@@ -2508,16 +2606,33 @@ function NumericField({
       <Input
         type="number"
         className="h-8 text-xs font-mono"
-        value={value}
+        value={text}
         min={min}
         max={max}
         step={step}
+        onFocus={() => setEditing(true)}
         onChange={(e) => {
-          const n = parseInt(e.target.value, 10);
-          if (!isNaN(n) && n >= min && n <= max) onChange(n);
+          const raw = e.target.value;
+          setText(raw);
+          // Commit as you type ONLY when it is already valid, so the spinner
+          // arrows and a straight-through typed value both work live.
+          const n = parseInt(raw, 10);
+          if (!isNaN(n) && n >= min && n <= max && n !== value) onChange(n);
+        }}
+        onBlur={(e) => {
+          setEditing(false);
+          commit(e.target.value);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            setEditing(false);
+            commit((e.target as HTMLInputElement).value);
+          }
         }}
       />
-      <p className="text-[11px] text-muted-foreground leading-snug">{description}</p>
+      <p className="text-[11px] text-muted-foreground leading-snug">
+        {description}
+      </p>
     </div>
   );
 }

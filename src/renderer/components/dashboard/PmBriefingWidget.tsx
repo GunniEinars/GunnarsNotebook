@@ -23,6 +23,7 @@ import { tauriAdapter } from '../../lib/tauriAdapter';
 import { getProjectBrief } from '../../lib/livingProjectBrief';
 import type { Task } from '@/shared/types';
 import { isOpenTask } from '../../lib/taskStatus';
+import { isCriticalOpenRisk } from '../../lib/riskStatus';
 
 interface BriefingData {
   overdue: Task[];
@@ -83,9 +84,7 @@ async function fetchBriefingData(): Promise<BriefingData> {
     openRfiStatuses.has(r.status) && r.responseDue && r.responseDue < Date.now()
   ).length;
 
-  const criticalRisks = (allRisks || []).filter((r: any) =>
-    r.status === 'open' && (r.risk_score ?? r.riskScore ?? 0) >= 15
-  ).length;
+  const criticalRisks = (allRisks || []).filter(isCriticalOpenRisk).length;
 
   const overdueSubmittals = (allSubmittals || []).filter((s: any) => {
     const due = s.due_date ?? s.dueDate;

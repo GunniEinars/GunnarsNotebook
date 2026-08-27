@@ -19,6 +19,7 @@ import { generateWeeklyStatus, type WeeklyStatusReport, type StatusReportLanguag
 import { printHtmlReport } from '../../lib/exportUtils';
 import { useToast } from '../ui/toast';
 import { useSettingsStore } from '../../store/useSettingsStore';
+import { formatDateLong } from '../../lib/dateFormat';
 
 interface Props {
   open: boolean;
@@ -42,12 +43,6 @@ const SECTION_LABELS: Record<StatusReportLanguage, {
     period: 'Tímabil', generated: 'Búið til',
   },
 };
-
-function formatDate(iso: string, lang: StatusReportLanguage) {
-  return new Date(iso).toLocaleDateString(lang === 'is' ? 'is-IS' : 'en-GB', {
-    day: '2-digit', month: 'long', year: 'numeric',
-  });
-}
 
 function Section({ title, content }: { title: string; content: string }) {
   if (!content?.trim()) return null;
@@ -118,9 +113,7 @@ export function WeeklyStatusDialog({ open, onOpenChange, projectId, projectName 
   const handlePrint = () => {
     if (!report) return;
     const lbl = SECTION_LABELS[report.language];
-    const now = new Date().toLocaleDateString(report.language === 'is' ? 'is-IS' : 'en-GB', {
-      day: '2-digit', month: 'long', year: 'numeric',
-    });
+    const now = formatDateLong(Date.now(), report.language);
 
     const section = (title: string, content: string) => {
       if (!content?.trim()) return '';
@@ -140,8 +133,8 @@ export function WeeklyStatusDialog({ open, onOpenChange, projectId, projectName 
 
     const html = `<!DOCTYPE html><html><head><meta charset="UTF-8">
 <style>*{box-sizing:border-box;margin:0;padding:0}
-@page{size:A4;margin:16mm}
-body{font-family:'Segoe UI',Arial,sans-serif;font-size:9.5pt;color:#1e293b}
+@page{size:A4;margin:0}
+body{margin:16mm;font-family:'Segoe UI',Arial,sans-serif;font-size:9.5pt;color:#1e293b}
 .header{border-bottom:2px solid #0f172a;padding-bottom:10px;margin-bottom:18px}
 .title{font-size:18pt;font-weight:800;color:#0f172a}
 .sub{color:#64748b;margin-top:3px}
@@ -152,7 +145,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;font-size:9.5pt;color:#1e293b}
 <div class="header">
   <div style="display:flex;justify-content:space-between;align-items:flex-start">
     <div><div class="title">${projectName}</div>
-    <div class="sub">${lbl.period}: ${formatDate(report.periodStart, report.language)} – ${formatDate(report.periodEnd, report.language)}</div></div>
+    <div class="sub">${lbl.period}: ${formatDateLong(report.periodStart, report.language)} – ${formatDateLong(report.periodEnd, report.language)}</div></div>
     <div class="meta">${lbl.generated} ${now}</div>
   </div>
 </div>
@@ -218,7 +211,7 @@ ${section(lbl.coming,     report.sections.comingNext)}
           {report && (
             <>
               <div className="text-xs text-muted-foreground pb-1 border-b">
-                {lbl.period}: {formatDate(report.periodStart, report.language)} – {formatDate(report.periodEnd, report.language)}
+                {lbl.period}: {formatDateLong(report.periodStart, report.language)} – {formatDateLong(report.periodEnd, report.language)}
               </div>
               <Section title={lbl.summary}    content={report.sections.summary} />
               <Section title={lbl.progress}   content={report.sections.progressThisWeek} />

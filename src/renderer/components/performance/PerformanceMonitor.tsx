@@ -28,7 +28,8 @@ import { tauriAdapter } from '../../lib/tauriAdapter';
 // ts-rs–generated wire types (Rust = source of truth). Structurally identical to the
 // former hand-written interfaces, which are now retired.
 import type { AIModelPerformance, AvailableModel, ModelHealth } from '../../lib/bindings';
-import { formatDateTime } from '../../lib/dateFormat';
+import { formatDateTime, formatTime } from '../../lib/dateFormat';
+import { formatNumber } from '../../lib/currencyFormat';
 
 // AIModelPerformance, AvailableModel, ModelHealth now imported from lib/bindings (ts-rs).
 
@@ -215,7 +216,7 @@ export function PerformanceMonitor() {
                             <div className="font-medium">AI System Overview</div>
                             <div className="text-sm text-gray-600">
                                 {modelHealth.length} models monitored |
-                                Last Updated: {new Date(Math.max(...modelHealth.map(h => h.last_check))).toLocaleTimeString()}
+                                Last Updated: {formatTime(Math.max(...modelHealth.map(h => h.last_check)))}
                             </div>
                         </div>
                     </div>
@@ -345,10 +346,9 @@ export function PerformanceMonitor() {
                                 <div>
                                     <p className="text-sm font-medium text-gray-600">Total Tokens</p>
                                     <p className="text-2xl font-bold">
-                                        {modelAnalytics
+                                        {formatNumber(modelAnalytics
                                             .filter(m => m.total_tokens)
-                                            .reduce((sum, m) => sum + (m.total_tokens || 0), 0)
-                                            .toLocaleString()}
+                                            .reduce((sum, m) => sum + (m.total_tokens || 0), 0))}
                                     </p>
                                 </div>
                                 <BarChart3 className="h-8 w-8 text-green-600" />
@@ -399,7 +399,7 @@ export function PerformanceMonitor() {
                                                 {formatDuration(request.response_time_ms)}
                                             </td>
                                             <td className="p-2 text-right">
-                                                {request.tokens_used?.toLocaleString() || '-'}
+                                                {request.tokens_used ? formatNumber(request.tokens_used) : '-'}
                                             </td>
                                             <td className="p-2 text-right">
                                                 {request.cost_usd ? `$${request.cost_usd.toFixed(4)}` : '-'}

@@ -13,6 +13,7 @@ import { eventBus } from '../../lib/eventBus';
 import type { AgentActionLogEntry } from '../../lib/autonomousAgent/types';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { cn } from '@/shared/utils/cn';
+import { formatTime } from '../../lib/dateFormat';
 
 function todayStart(): number {
   const d = new Date();
@@ -161,7 +162,7 @@ export function AtlasTodayCard() {
                     : (entry.argsSummary || entry.resultSummary)}
                 </span>
                 <span className="ml-auto shrink-0 text-muted-foreground/60">
-                  {new Date(entry.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  {formatTime(new Date(entry.timestamp))}
                 </span>
               </div>
             ))}

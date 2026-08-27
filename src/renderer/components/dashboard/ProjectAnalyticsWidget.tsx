@@ -16,7 +16,7 @@ import { generateProjectRiskSummary, getRiskLevelColor, getRiskLevelText } from 
 import { getTimeSummary } from '../../lib/timeTrackingService';
 import { getPhotoSummary } from '../../lib/photoDocumentationService';
 import { tauriAdapter } from '../../lib/tauriAdapter';
-import { formatDate, formatDateShort } from '../../lib/dateFormat';
+import { formatDate, formatDateShort, formatTime } from '../../lib/dateFormat';
 import { isCompletedTask } from '../../lib/taskStatus';
 
 interface ProjectAnalyticsWidgetProps {
@@ -208,7 +208,7 @@ export function ProjectAnalyticsWidget({
             <div className="px-6 py-4 border-b flex justify-between items-center">
                 <h2 className="text-lg font-semibold text-gray-900">Project Analytics</h2>
                 <div className="flex items-center gap-2 text-sm text-gray-500">
-                    <span>Updated {lastUpdated.toLocaleTimeString()}</span>
+                    <span>Updated {formatTime(lastUpdated)}</span>
                     <button
                         onClick={calculateAnalytics}
                         className="p-1 hover:bg-gray-100 rounded"

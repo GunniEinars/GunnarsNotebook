@@ -15,8 +15,9 @@ import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { tauriAdapter } from './tauriAdapter';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
-import { formatDateTime } from './dateFormat';
 import { isOpenTask } from './taskStatus';
+import { isCriticalOpenRisk, isHighOpenRisk } from './riskStatus';
+import { formatCurrency } from './currencyFormat';
 
 export interface RiskNarrativeInput {
   projectId: string;
@@ -68,9 +69,8 @@ async function fetchProjectSnapshot(projectId: string) {
   const overdueRfis = openRfis.filter((r: any) => r.responseDue && r.responseDue < now);
   const staleRfis   = openRfis.filter((r: any) => r.createdAt && r.createdAt < staleCutoff);
 
-  const openRisks    = (risks || []).filter((r: any) => r.status === 'open');
-  const criticalRisks = openRisks.filter((r: any) => (r.risk_score ?? r.riskScore ?? 0) >= 15);
-  const highRisks     = openRisks.filter((r: any) => { const s = r.risk_score ?? r.riskScore ?? 0; return s >= 9 && s < 15; });
+  const criticalRisks = (risks || []).filter(isCriticalOpenRisk);
+  const highRisks     = (risks || []).filter(isHighOpenRisk);
 
   const staleTransmittals = (transmittals || []).filter(
     (t: any) => t.status === 'sent' && t.sentDate && t.sentDate < staleCutoff
@@ -130,7 +130,10 @@ function buildPrompt(projectName: string, snap: ProjectSnapshot, language: 'is' 
   if (snap.highRisks > 0) lines.push(`High risks (score 9–14): ${snap.highRisks}`);
   if (snap.staleTransmittals > 0) lines.push(`Stale transmittals (sent >14d, no reply): ${snap.staleTransmittals}`);
   if (snap.openCos > 0) {
-    lines.push(`Open change orders: ${snap.openCos}${snap.pendingCostImpact > 0 ? ` (total pending cost impact: ${formatDateTime(snap.pendingCostImpact)})` : ''}`);
+    // `formatDateTime` was called on a MONEY figure here: a pending cost impact
+    // of 13.640.000 kr. was handed to Atlas as "07.01.1970 03:47" — epoch ms
+    // read as a timestamp. Atlas then reasoned about the project from it.
+    lines.push(`Open change orders: ${snap.openCos}${snap.pendingCostImpact > 0 ? ` (total pending cost impact: ${formatCurrency(snap.pendingCostImpact)})` : ''}`);
   }
 
   const allGood = snap.overdueTasks.length === 0 && snap.overdueRfis.length === 0 &&

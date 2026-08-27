@@ -21,6 +21,9 @@ import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { buildChainHintsForAtlas } from '../registerChainService';
 import { detectLanguage } from '../catchup/languageDetector';
 import { buildAtlasLoopPrompt } from '../atlasPrompt';
+import { formatCurrency } from '../currencyFormat';
+import { renderStuckActionsForPrompt } from './repeatGuard';
+import { renderPendingIntentsForPrompt } from './intentRunner';
 
 // ── System prompts ─────────────────────────────────────────────────────────────
 
@@ -217,7 +220,8 @@ export async function generatePlan(
   goals: AgentGoal[],
   sessionOverride?: string | null,
   crossProjectContext?: string | null,
-  urgencyScore?: number
+  urgencyScore?: number,
+  inboxBlock?: string
 ): Promise<AgentPlan | null> {
   const activeGoals = goals.filter((g) => g.status === 'active');
   if (activeGoals.length === 0) {
@@ -232,9 +236,12 @@ export async function generatePlan(
   const useCloud = autonomousUsesCloudForUrgency(score);
 
   const agentHistory = getRecentHistoryForProject(observation.projectId, 14, 20);
+  // What Atlas has ALREADY promised to chase. Without this it either promises
+  // the same follow-up twice, or acts now on the very thing it deferred.
+  const pendingIntents = await renderPendingIntentsForPrompt(observation.projectId).catch(() => '');
   const recentFeedback = await getRecentFeedback(20);
   const feedbackSection = formatFeedbackForPrompt(recentFeedback);
-  const userPrompt = buildUserPrompt(observation, activeGoals, agentHistory, sessionOverride, feedbackSection, crossProjectContext, maxActions);
+  const userPrompt = buildUserPrompt(observation, activeGoals, agentHistory, sessionOverride, feedbackSection, crossProjectContext, maxActions, pendingIntents, inboxBlock);
 
   try {
     let rawContent: string;
@@ -325,7 +332,9 @@ export function buildUserPrompt(
   sessionOverride?: string | null,
   feedbackSection?: string,
   crossProjectContext?: string | null,
-  maxActions = 1
+  maxActions = 1,
+  pendingIntents = '',
+  inboxBlock = ''
 ): string {
   const goalLines = goals.map((g) => `  • ${g.description}`).join('\n');
 
@@ -473,10 +482,76 @@ export function buildUserPrompt(
     );
   }
 
+
+  // ── Correspondence, meetings, deliverables, calendar ───────────────────────
+  // Every actionable row carries [id:…] — a signal Atlas can detect but not act
+  // on is a trap, and it is what drove it back to re-nudging tasks.
+  if (obs.emailSummary && obs.emailSummary.topSignals.length > 0) {
+    const es = obs.emailSummary;
+    const lines = es.topSignals
+      .map((e) => `  • [id:${e.id}] "${e.subject}" from ${e.sender} — ${e.daysOld}d old (${e.urgency})`)
+      .join('\n');
+    sections.push(
+      `\nCORRESPONDENCE AWAITING ACTION: ${es.actionRequiredCount} action-required, ${es.urgentCount} urgent\n${lines}` +
+      '\n  ACTION: These are logged emails that nobody has closed out. Use update_email with the [id:xxx] to mark one' +
+      ' handled, create_rfi if it needs a formal answer, or create_task for the work it implies. Do NOT re-log the email.'
+    );
+  }
+
+  if (obs.meetingSummary && obs.meetingSummary.openActionItems.length > 0) {
+    const ms = obs.meetingSummary;
+    const lines = ms.openActionItems
+      .map((a) => `  • ${a.meetingNo}: "${a.text}"${a.owner ? ` — owner ${a.owner}` : ''}`)
+      .join('\n');
+    sections.push(
+      `\nOPEN MEETING COMMITMENTS (${ms.recordedCount} minutes recorded` +
+      `${ms.daysSinceLast != null ? `, last ${ms.daysSinceLast}d ago` : ''}):\n${lines}` +
+      '\n  ACTION: These were agreed in a meeting and are not yet on the board. create_task for any that should be' +
+      ' tracked, or raise the blocker if one cannot proceed.'
+    );
+  }
+
+  if (obs.deliverableSummary && obs.deliverableSummary.overdueCount > 0) {
+    const ds = obs.deliverableSummary;
+    const lines = ds.topOverdue
+      .map((d) => `  • [id:${d.id}] ${d.code ? `${d.code} ` : ''}"${d.title}" — ${d.daysOverdue}d past planned issue`)
+      .join('\n');
+    sections.push(
+      `\nDELIVERABLES OVERDUE: ${ds.overdueCount} of ${ds.openCount} open\n${lines}` +
+      '\n  ACTION: Use update_deliverable with the [id:xxx] to move status or re-date. A drawing that is late is the' +
+      ' thing the client actually notices — treat it above a general task nudge.'
+    );
+  }
+
+  if (obs.calendarSummary && obs.calendarSummary.next7dCount > 0) {
+    const cs = obs.calendarSummary;
+    const lines = cs.upcoming
+      .map((e) => `  • [id:${e.id}] "${e.title}" — in ${e.daysUntil}d (${e.type})`)
+      .join('\n');
+    sections.push(
+      `\nCALENDAR — NEXT 7 DAYS (${cs.next7dCount}):\n${lines}` +
+      '\n  ACTION: Anything owed BEFORE one of these dates is now urgent. If a meeting has no agenda, update_event with' +
+      ' the [id:xxx] to add one. Do NOT create a duplicate event for something already listed here.'
+    );
+  }
+
+  // ── Known connections between records ─────────────────────────────────────
+  if (obs.linkSummary && obs.linkSummary.edges.length > 0) {
+    const lines = obs.linkSummary.edges
+      .map((e) => `  • ${e.fromType} "${e.fromLabel}" --${e.relation}--> ${e.toType} "${e.toLabel}"`)
+      .join('\n');
+    sections.push(
+      `\nKNOWN IMPACT LINKS (${obs.linkSummary.count}):\n${lines}` +
+      '\n  ACTION: Use these to reason about consequence, not just status. If something upstream' +
+      ' changed, whatever it points to is affected and probably needs re-dating or flagging.' +
+      ' When you learn of a NEW dependency, record it with link_entities so it is derivable next time.'
+    );
+  }
+
   // ── Change Orders / Tilkynningar (money awaiting a client decision) ─────────
   if (obs.changeOrderSummary && obs.changeOrderSummary.pendingCount > 0) {
     const cs = obs.changeOrderSummary;
-    const fmtIsk = (n: number) => `${n < 0 ? '−' : ''}${Math.abs(Math.round(n)).toLocaleString('is-IS')} kr.`;
+    const fmtIsk = (n: number) => formatCurrency(n);
     const staleLabel = cs.stalePendingCount > 0 ? ` — ${cs.stalePendingCount} awaiting client >14d` : '';
     const coLines = cs.topPending
       .map((c) => `  • [id:${c.id}] ${c.label}${c.isTilkynning ? ' [Tilkynning]' : ''}: ${fmtIsk(c.costImpact)}, ${c.daysWaiting}d awaiting client`)
@@ -630,10 +705,23 @@ export function buildUserPrompt(
     sections.push(`\n${feedbackSection}`);
   }
 
-  // ── Agent history (dedup guard) ───────────────────────────────────────────
+  // ── Agent history (advisory) ──────────────────────────────────────────────
   sections.push(
     `\nAGENT HISTORY — RECENT ACTIONS (do NOT repeat these):\n${agentHistory}`
   );
+
+  // ── Stuck actions (enforced by repeatGuard, restated here) ────────────────
+  // The advisory line above is a request, and the model ignores it: on the live
+  // register one task was "updated" fifteen times with an identical result.
+  // `repeatGuard` now blocks the repeat at execution time; this block tells the
+  // model WHAT it already tried, so it escalates instead of being silently
+  // muzzled — that is the difference between an operator and a chatbot.
+  const stuckBlock = renderStuckActionsForPrompt(obs.projectId);
+  if (stuckBlock) sections.push(stuckBlock);
+  if (pendingIntents) sections.push(pendingIntents);
+  // Mail that arrived since the last cycle. Placed with the other "what changed"
+  // signals so it is reasoned about, not appended as an afterthought.
+  if (inboxBlock) sections.push(inboxBlock);
 
   // Multi-action hint
   if (maxActions > 1) {

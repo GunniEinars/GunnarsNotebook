@@ -1,3 +1,4 @@
+import { formatCurrency } from '../../lib/currencyFormat';
 /**
  * Types and helpers for Tilkynning um breytingu í verkefni
  * (Project Change Notification — Verkís format, based on ÍST 35:2018)
@@ -311,7 +312,9 @@ export function parseTilkynning(notesJson: string): ChangeNotificationData | nul
 }
 
 export function formatIsk(n: number): string {
-  return n.toLocaleString('is-IS', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) + ' kr.';
+  // ICU-free: Intl.NumberFormat('is-IS') falls back to the machine locale on a
+  // WebView2 with trimmed ICU data. See currencyFormat.ts.
+  return formatCurrency(n);
 }
 
 export function newEmptyData(): ChangeNotificationData {

@@ -28,16 +28,20 @@ import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import type { ProjectRisk as RiskWire } from '../lib/bindings';
 import { formatDate } from '../lib/dateFormat';
+import { isOpenRisk, isCriticalOpenRisk, isHighOpenRisk, type RiskStatus } from '../lib/riskStatus';
 
 // Derived from the ts-rs–generated wire type (Rust ProjectRisk = source of truth).
 // Narrows status to its enum; keeps dueDate optional for form ergonomics.
 export interface Risk extends Omit<RiskWire, 'status' | 'dueDate'> {
-  status: 'open' | 'mitigated' | 'closed' | 'accepted';
+  status: RiskStatus;
   dueDate?: number | null;
 }
 
 const CATEGORIES = ['general', 'schedule', 'budget', 'quality', 'safety', 'regulatory', 'resource', 'scope', 'client', 'environmental'];
-const STATUSES: Risk['status'][] = ['open', 'mitigated', 'closed', 'accepted'];
+// `mitigating` was reachable in the DB — written by scheduleRiskService's own
+// enum and by Atlas through update_risk — but was missing from this list, so a
+// risk under active mitigation matched no filter and vanished from every count.
+const STATUSES: RiskStatus[] = ['open', 'mitigating', 'mitigated', 'accepted', 'closed'];
 
 function riskLevel(score: number): { label: string; color: string; bg: string } {
   if (score >= 15) return { label: 'Critical', color: 'text-red-400', bg: 'bg-red-500/15 border-red-500/30' };
@@ -176,7 +180,7 @@ function printRiskRegister(risks: Risk[], projectName = 'Project'): boolean {
       <td style="text-align:center">${r.likelihood}</td>
       <td style="text-align:center">${r.impact}</td>
       <td style="text-align:center;font-weight:700;color:${levelColor[lv.label]}">${r.riskScore}</td>
-      <td><span style="padding:2px 8px;border-radius:99px;font-size:8pt;font-weight:700;background:${r.status === 'open' ? '#fef9c3' : '#f0fdf4'};color:${r.status === 'open' ? '#854d0e' : '#166534'}">${r.status}</span></td>
+      <td><span style="padding:2px 8px;border-radius:99px;font-size:8pt;font-weight:700;background:${isOpenRisk(r) ? '#fef9c3' : '#f0fdf4'};color:${isOpenRisk(r) ? '#854d0e' : '#166534'}">${r.status}</span></td>
       <td>${r.owner || '—'}</td>
       <td style="font-size:8pt;color:#475569">${r.mitigation || '—'}</td>
       <td style="font-size:8pt;color:#94a3b8">${fmtDate(r.createdAt)}</td>
@@ -185,17 +189,17 @@ function printRiskRegister(risks: Risk[], projectName = 'Project'): boolean {
 
   const summary = {
     total: risks.length,
-    open: risks.filter((r) => r.status === 'open').length,
-    critical: risks.filter((r) => r.riskScore >= 15 && r.status === 'open').length,
-    high: risks.filter((r) => r.riskScore >= 9 && r.riskScore < 15 && r.status === 'open').length,
+    open: risks.filter(isOpenRisk).length,
+    critical: risks.filter(isCriticalOpenRisk).length,
+    high: risks.filter(isHighOpenRisk).length,
   };
 
   const html = `<!DOCTYPE html><html><head><meta charset="UTF-8">
 <title>Risk Register — ${projectName}</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
-  @page{size:A4 landscape;margin:15mm}
-  body{font-family:'Segoe UI',system-ui,sans-serif;font-size:9.5pt;color:#1e293b}
+  @page{size:A4 landscape;margin:0}
+  body{margin:15mm;font-family:'Segoe UI',system-ui,sans-serif;font-size:9.5pt;color:#1e293b}
   h1{font-size:18pt;font-weight:800;color:#0f172a;margin-bottom:4px}
   .meta{font-size:9pt;color:#64748b;margin-bottom:16px}
   .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:20px}
@@ -395,9 +399,9 @@ export function RiskRegister({ projectId }: Props) {
   };
 
   const summary = {
-    critical: risks.filter((r) => r.riskScore >= 15 && r.status === 'open').length,
-    high:     risks.filter((r) => r.riskScore >= 9 && r.riskScore < 15 && r.status === 'open').length,
-    open:     risks.filter((r) => r.status === 'open').length,
+    critical: risks.filter(isCriticalOpenRisk).length,
+    high:     risks.filter(isHighOpenRisk).length,
+    open:     risks.filter(isOpenRisk).length,
     total:    risks.length,
   };
 
@@ -546,7 +550,7 @@ export function RiskRegister({ projectId }: Props) {
                           {level.label} · {risk.riskScore}
                         </span>
                         <Badge variant="outline" className="text-xs py-0">{risk.category}</Badge>
-                        <Badge variant={risk.status === 'open' ? 'secondary' : 'outline'} className="text-xs py-0">
+                        <Badge variant={isOpenRisk(risk) ? 'secondary' : 'outline'} className="text-xs py-0">
                           {risk.status}
                         </Badge>
                         {risk.owner && <span className="text-xs text-muted-foreground">@ {risk.owner}</span>}

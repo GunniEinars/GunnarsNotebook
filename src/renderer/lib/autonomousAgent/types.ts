@@ -178,6 +178,57 @@ export interface AgentObservation {
     topSignals: string[];
   };
 
+  /**
+   * Correspondence health — from `email_intel` (schema v19).
+   *
+   * The loop observed nine registers and read NONE of these four, so "what will
+   * burn me this week?" was answered without ever looking at the inbox, the
+   * meeting record, the deliverables board or the calendar. On the live
+   * Menningarhúsið project that meant 18 email-intel rows and 34 notes were
+   * invisible to Atlas while it re-nudged the same task fifteen times.
+   */
+  emailSummary?: {
+    actionRequiredCount: number;
+    urgentCount: number;
+    /** Unactioned correspondence WITH ids, so update_* is callable on it. */
+    topSignals: Array<{ id: string; subject: string; sender: string; daysOld: number; urgency: string }>;
+  };
+
+  /** Meeting commitments — from `meeting_minutes` (schema v21). */
+  meetingSummary?: {
+    recordedCount: number;
+    daysSinceLast: number | null;
+    /** Open action items carried out of recent minutes. */
+    openActionItems: Array<{ meetingNo: string; text: string; owner: string }>;
+  };
+
+  /** Deliverables (Afurðir) — the drawings and documents actually owed. */
+  deliverableSummary?: {
+    openCount: number;
+    overdueCount: number;
+    topOverdue: Array<{ id: string; title: string; code: string; daysOverdue: number }>;
+  };
+
+  /** Calendar — meetings and milestones that are about to land. */
+  calendarSummary?: {
+    next7dCount: number;
+    /** Upcoming events WITH ids so Atlas can reschedule or add an agenda. */
+    upcoming: Array<{ id: string; title: string; daysUntil: number; type: string }>;
+  };
+
+  /**
+   * Recorded connections between records (schema v25 `entity_links`).
+   *
+   * Without this Atlas can CREATE a link and then never read one back, so
+   * downstream impact stays as inferable-from-prose as it was before the table
+   * existed. "This RFI answer affects Monday's pour" is only derivable if the
+   * edge is in front of it.
+   */
+  linkSummary?: {
+    count: number;
+    edges: Array<{ fromType: string; fromLabel: string; relation: string; toType: string; toLabel: string }>;
+  };
+
   /** Urgency score — used to prioritise which project to process first */
   urgencyScore: number;
 

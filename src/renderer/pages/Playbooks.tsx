@@ -42,7 +42,7 @@ import { ipc } from '../lib/ipc';
 import type { WorkflowRule, ConditionType, ActionType } from '../lib/autonomousAgent/ruleEngine';
 import { RULE_TEMPLATES } from '../lib/autonomousAgent/ruleEngine';
 import { v4 as uuidv4 } from 'uuid';
-import { formatDateShort } from '../lib/dateFormat';
+import { formatDateShort, formatTime } from '../lib/dateFormat';
 
 // ── Trigger badge config ─────────────────────────────────────────────────────
 
@@ -97,7 +97,7 @@ function ExecutionRow({ execution, playbookName }: { execution: PlaybookExecutio
       <div className="flex items-center gap-4 shrink-0 text-white/40 text-xs">
         <span>{execution.results.length} steps</span>
         <span>{durationStr}</span>
-        <span>{started.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+        <span>{formatTime(started)}</span>
       </div>
     </div>
   );

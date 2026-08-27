@@ -374,7 +374,7 @@ function DetailPanel({
         {justEnded && !minutesExistForDate && (
           <div className="mb-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 p-3">
             <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 mb-1.5">Meeting just ended</p>
-            <p className="text-xs text-amber-600 dark:text-amber-400 mb-2">No Fundargerð found for today. Create meeting minutes while it's fresh?</p>
+            <p className="text-xs text-amber-600 dark:text-amber-400 mb-2">No Fundargerð found for today. Create meeting minutes while it&rsquo;s fresh?</p>
             <Button
               size="sm"
               className="h-7 text-xs gap-1.5 bg-amber-600 hover:bg-amber-700 text-white border-0"

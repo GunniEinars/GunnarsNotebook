@@ -109,6 +109,18 @@ export interface AiSettings {
    *  Default: false (adds ~5-8s latency on Dashboard load, but provides intelligent recommendations). */
   morningBriefAiSynthesis: boolean;
 
+  // ── Inbox watcher (the one inbound sense, on a timer) ─────────────────────
+  /**
+   * Whether Atlas checks Outlook on a schedule for mail concerning a live
+   * project. OFF by default — reading your mailbox on a timer is opt-in, not a
+   * default. Requires CLASSIC Outlook (new Outlook exposes no COM interface).
+   * The watcher never files mail by itself; it only surfaces what looks
+   * relevant to the planning cycle, which then decides what to do.
+   */
+  inboxWatchEnabled: boolean;
+  /** How often to look, in minutes (default 30, min 10). */
+  inboxWatchMinutes: number;
+
   // ── Autonomous Agent (v1.7.0 Atlas mode) ──────────────────────────────────
   /** Whether the autonomous agent is enabled (disabled by default — opt-in). */
   autonomousAgentEnabled: boolean;
@@ -161,6 +173,8 @@ export const AI_SETTINGS_DEFAULTS: AiSettings = {
   aiTrustLevel: 'supervised' as const, // Default: AI can create/update, deletes need confirmation
   morningBriefEnabled: true, // Phase 8C: Show morning brief on Dashboard by default
   morningBriefAiSynthesis: false, // Risk 2: AI synthesis off by default (adds latency)
+  inboxWatchEnabled: false, // reading the mailbox on a timer is opt-in
+  inboxWatchMinutes: 30,
   autonomousAgentEnabled: false, // v1.7.0: Disabled by default — opt-in
   autonomousActionsPerHour: 2, // Conservative default
   autonomousActionsPerDay: 50, // Matches RATE_LIMITS.maxPerDay
@@ -226,7 +240,7 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
     }),
     {
       name: 'gunnars-ai-settings',
-      version: 24, // v24: directive grew (id-targeted updates) — budget raised with it
+      version: 25, // v25: inbox watcher settings added
       migrate: (persistedState: any, version: number) => {
         const state = { ...AI_SETTINGS_DEFAULTS, ...persistedState };
 

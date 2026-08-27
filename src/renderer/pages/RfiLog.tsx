@@ -205,8 +205,8 @@ function printRfiRegister(rfis: Rfi[], projectName = 'All Projects'): boolean {
 <title>RFI Log — ${projectName}</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
-  @page{size:A4 landscape;margin:12mm 14mm}
-  body{font-family:'Segoe UI',system-ui,Arial,sans-serif;font-size:9.5pt;color:#1e293b;background:#fff}
+  @page{size:A4 landscape;margin:0}
+  body{margin:12mm 14mm;font-family:'Segoe UI',system-ui,Arial,sans-serif;font-size:9.5pt;color:#1e293b;background:#fff}
   .report-header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;padding-bottom:12px;border-bottom:2px solid #4f46e5}
   .report-title{font-size:20pt;font-weight:800;color:#0f172a;letter-spacing:-0.5px}
   .report-sub{font-size:9.5pt;color:#64748b;margin-top:3px}
@@ -300,7 +300,7 @@ function printRfi(r: Rfi) {
   .section { margin-bottom: 16px; }
   .section-title { font-size: 10px; font-weight: 700; text-transform: uppercase; color: #888; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px; margin-bottom: 8px; }
   .cost-alert { background: #fff7ed; border: 1px solid #fdba74; border-radius: 6px; padding: 10px 14px; margin-top: 16px; color: #9a3412; font-weight: 600; }
-  @media print { @page { size: A4; margin: 20mm; } body { padding: 0; } button { display: none; } }
+  @media print { @page { size: A4; margin: 0; } body { padding: 20mm; } button { display: none; } }
 </style></head><body>
 <div class="header">
   <div>

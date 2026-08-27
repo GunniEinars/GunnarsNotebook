@@ -28,6 +28,7 @@ import { eventBus } from '../../lib/eventBus';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { cn } from '@/shared/utils/cn';
 import type { AgentActionLogEntry, AgentLoopState } from '../../lib/autonomousAgent/types';
+import { formatTime } from '../../lib/dateFormat';
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -229,7 +230,7 @@ export function AtlasBriefingCard() {
                       {entry.reasoning ? entry.reasoning.slice(0, 60) : (entry.argsSummary || entry.resultSummary)}
                     </span>
                     <span className="ml-auto shrink-0 text-muted-foreground/50">
-                      {new Date(entry.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {formatTime(new Date(entry.timestamp))}
                     </span>
                   </div>
                 ))}

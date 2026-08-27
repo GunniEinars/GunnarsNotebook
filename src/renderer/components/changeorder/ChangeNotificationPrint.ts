@@ -17,6 +17,7 @@ import { type ChangeNotificationData, computeTotals, lineAmount, formatIsk, getT
 
 // Vite resolves this PNG import to a tauri://localhost/... URL at runtime
 import verkisLogoUrl from '../../assets/verkis-logo.png';
+import { formatNumber } from '../../lib/currencyFormat';
 
 function esc(s: string | number): string {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
@@ -46,7 +47,7 @@ export function buildChangeNotificationHtml(data: ChangeNotificationData): strin
         ${l.lysing ? `<div style="font-size:7.5pt;color:#6b7280;margin-top:2px;white-space:pre-wrap">${esc(l.lysing)}</div>` : ''}
         ${isCost ? `<div style="font-size:7pt;color:#b45309;margin-top:2px;font-weight:600">Kostnaðarlína</div>` : ''}
       </td>
-      <td style="padding:6px 8px;border:1px solid #d1d5db;text-align:center;vertical-align:top;white-space:nowrap;color:${isCost ? '#9ca3af' : 'inherit'}">${isCost ? '—' : l.timar > 0 ? l.timar.toLocaleString('is-IS') : '—'}</td>
+      <td style="padding:6px 8px;border:1px solid #d1d5db;text-align:center;vertical-align:top;white-space:nowrap;color:${isCost ? '#9ca3af' : 'inherit'}">${isCost ? '—' : l.timar > 0 ? formatNumber(l.timar) : '—'}</td>
       <td style="padding:6px 8px;border:1px solid #d1d5db;text-align:right;vertical-align:top;white-space:nowrap;font-family:monospace;color:${isCost ? '#9ca3af' : 'inherit'}">${isCost ? '—' : l.timagjald > 0 ? formatIsk(l.timagjald) : '—'}</td>
       <td style="padding:6px 8px;border:1px solid #d1d5db;text-align:right;vertical-align:top;font-weight:600;white-space:nowrap;font-family:monospace">${amount > 0 ? formatIsk(amount) : '—'}</td>
     </tr>
@@ -216,7 +217,7 @@ export function buildChangeNotificationHtml(data: ChangeNotificationData): strin
     <table style="border-collapse:collapse;width:100%">
       <tr class="total-row">
         <td style="padding:6px 8px;border:1px solid #d1d5db;text-align:right;width:70%" colspan="2">
-          ${totalHours > 0 ? `<span style="font-weight:600">${totalHours.toLocaleString('is-IS')} ${L.printAllHours}</span>` : ''}
+          ${totalHours > 0 ? `<span style="font-weight:600">${formatNumber(totalHours)} ${L.printAllHours}</span>` : ''}
         </td>
         <td style="padding:6px 8px;border:1px solid #d1d5db;text-align:right;width:17%">${L.printTotalExVat}</td>
         <td style="padding:6px 8px;border:1px solid #d1d5db;text-align:right;font-family:monospace;white-space:nowrap;width:13%">${formatIsk(allsAnVsk)}</td>

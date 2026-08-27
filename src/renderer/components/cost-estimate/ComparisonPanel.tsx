@@ -9,6 +9,7 @@ import { GitCompare, ArrowUpDown, TrendingUp, TrendingDown, Minus } from 'lucide
 import { useEstimateStore } from '@/renderer/store/useEstimateStore';
 import type { EstimateDocument, EstimateRow } from '@/shared/types/estimate';
 import { cn } from '@/shared/utils/cn';
+import { formatCurrency } from '../../lib/currencyFormat';
 
 interface ComparisonPanelProps {
     className?: string;
@@ -131,11 +132,7 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                     <div className="text-center">
                         <p className="text-sm text-muted-foreground">{document.title}</p>
                         <p className="text-xl font-bold">
-                            {new Intl.NumberFormat('is-IS', {
-                                style: 'currency',
-                                currency: 'ISK',
-                                maximumFractionDigits: 0
-                            }).format(document.grandTotal || 0)}
+                            {formatCurrency(document.grandTotal || 0, 'ISK')}
                         </p>
                     </div>
                     <div className="text-center flex items-center justify-center">
@@ -146,21 +143,13 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                                 : 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300'
                         )}>
                             {getDifference(document.grandTotal || 0, comparisonDocument.grandTotal || 0) >= 0 ? '+' : ''}
-                            {new Intl.NumberFormat('is-IS', {
-                                style: 'currency',
-                                currency: 'ISK',
-                                maximumFractionDigits: 0
-                            }).format(getDifference(document.grandTotal || 0, comparisonDocument.grandTotal || 0))}
+                            {formatCurrency(getDifference(document.grandTotal || 0, comparisonDocument.grandTotal || 0), 'ISK')}
                         </div>
                     </div>
                     <div className="text-center">
                         <p className="text-sm text-muted-foreground">{comparisonDocument.title}</p>
                         <p className="text-xl font-bold">
-                            {new Intl.NumberFormat('is-IS', {
-                                style: 'currency',
-                                currency: 'ISK',
-                                maximumFractionDigits: 0
-                            }).format(comparisonDocument.grandTotal || 0)}
+                            {formatCurrency(comparisonDocument.grandTotal || 0, 'ISK')}
                         </p>
                     </div>
                 </div>
@@ -187,11 +176,7 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                                             {row.code && <span className="text-sm text-muted-foreground ml-2">({row.code})</span>}
                                         </div>
                                         <span className="font-mono text-sm">
-                                            {row.lineTotal ? new Intl.NumberFormat('is-IS', {
-                                                style: 'currency',
-                                                currency: 'ISK',
-                                                maximumFractionDigits: 0
-                                            }).format(row.lineTotal) : 'N/A'}
+                                            {row.lineTotal ? formatCurrency(row.lineTotal, 'ISK') : 'N/A'}
                                         </span>
                                     </div>
                                 ))}
@@ -217,11 +202,7 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                                             {row.code && <span className="text-sm text-muted-foreground ml-2">({row.code})</span>}
                                         </div>
                                         <span className="font-mono text-sm">
-                                            {row.lineTotal ? new Intl.NumberFormat('is-IS', {
-                                                style: 'currency',
-                                                currency: 'ISK',
-                                                maximumFractionDigits: 0
-                                            }).format(row.lineTotal) : 'N/A'}
+                                            {row.lineTotal ? formatCurrency(row.lineTotal, 'ISK') : 'N/A'}
                                         </span>
                                     </div>
                                 ))}
@@ -247,21 +228,13 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                                             <div>
                                                 <p className="text-muted-foreground mb-1">{document.title}</p>
                                                 <p className="font-mono">
-                                                    {change.left.lineTotal ? new Intl.NumberFormat('is-IS', {
-                                                        style: 'currency',
-                                                        currency: 'ISK',
-                                                        maximumFractionDigits: 0
-                                                    }).format(change.left.lineTotal) : 'N/A'}
+                                                    {change.left.lineTotal ? formatCurrency(change.left.lineTotal, 'ISK') : 'N/A'}
                                                 </p>
                                             </div>
                                             <div>
                                                 <p className="text-muted-foreground mb-1">{comparisonDocument.title}</p>
                                                 <p className="font-mono">
-                                                    {change.right.lineTotal ? new Intl.NumberFormat('is-IS', {
-                                                        style: 'currency',
-                                                        currency: 'ISK',
-                                                        maximumFractionDigits: 0
-                                                    }).format(change.right.lineTotal) : 'N/A'}
+                                                    {change.right.lineTotal ? formatCurrency(change.right.lineTotal, 'ISK') : 'N/A'}
                                                 </p>
                                             </div>
                                         </div>

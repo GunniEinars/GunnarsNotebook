@@ -15,7 +15,9 @@
 
 import { tauriAdapter } from './tauriAdapter';
 import { emitDataChanged } from './toolExecutor';
-import { formatDateTime, formatDate } from './dateFormat';
+import { formatDate } from './dateFormat';
+import { isOpenRisk } from './riskStatus';
+import { formatCurrency } from './currencyFormat';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -73,7 +75,7 @@ export function getRfiChainSuggestions(rfi: any): ChainSuggestion[] {
       id: `rfi_co_${rfi.id}`,
       action: 'create_change_order',
       title: 'Create Change Order',
-      description: `This RFI has a cost/programme impact (${rfi.costImpact > 0 ? '+' : ''}${Number(rfi.costImpact).toLocaleString()} ISK) — a formal Change Order should be raised.`,
+      description: `This RFI has a cost/programme impact (${rfi.costImpact > 0 ? '+' : ''}${formatCurrency(rfi.costImpact)}) — a formal Change Order should be raised.`,
       urgency: 'immediate',
       prefill: {
         title: `CO${rfiRef ? ` — RFI ${rfiRef}` : ''}: ${rfi.subject}`,
@@ -137,7 +139,7 @@ export function getRiskChainSuggestions(risk: any): ChainSuggestion[] {
   const suggestions: ChainSuggestion[] = [];
   const score = risk.riskScore ?? (risk.likelihood || 1) * (risk.impact || 1);
 
-  if (risk.status !== 'open') return suggestions;
+  if (!isOpenRisk(risk)) return suggestions;
 
   // Rule: Critical risk (≥15) → Create mitigation task
   if (score >= 15) {
@@ -214,7 +216,7 @@ export function getChangeOrderChainSuggestions(co: any): ChainSuggestion[] {
     if (daysWaiting >= 14) {
       const ref = co.coNumber || `#${String(co.id).slice(0, 6)}`;
       const valueStr = typeof co.costImpact === 'number' && co.costImpact !== 0
-        ? ` (${co.costImpact > 0 ? '+' : ''}${Number(co.costImpact).toLocaleString()} ISK)`
+        ? ` (${co.costImpact > 0 ? '+' : ''}${formatCurrency(co.costImpact)})`
         : '';
       suggestions.push({
         id: `co_followup_${co.id}`,
@@ -245,7 +247,7 @@ export function getChangeOrderChainSuggestions(co: any): ChainSuggestion[] {
       urgency: 'suggested',
       prefill: {
         title: `Approved CO: ${co.coNumber ? co.coNumber + ' — ' : ''}${co.title}`,
-        content: `Change Order approved.\n\nTitle: ${co.title}\nType: ${co.coType || 'N/A'}\nCost impact: ${co.costImpact ? formatDateTime(co.costImpact) + ' kr' : 'None'}\nSchedule impact: ${co.scheduleImpactDays ? co.scheduleImpactDays + ' days' : 'None'}\n\nUpdate Samningsáætlun in Tímayfirlit accordingly.`,
+        content: `Change Order approved.\n\nTitle: ${co.title}\nType: ${co.coType || 'N/A'}\nCost impact: ${co.costImpact ? formatCurrency(co.costImpact) : 'None'}\nSchedule impact: ${co.scheduleImpactDays ? co.scheduleImpactDays + ' days' : 'None'}\n\nUpdate Samningsáætlun in Tímayfirlit accordingly.`,
         projectId: co.projectId,
       },
     });
@@ -551,7 +553,7 @@ export async function executeChainAction(suggestion: ChainSuggestion): Promise<{
       const result = await tauriAdapter.invoke<any>('costEstimate:create', prefill);
       if (!result) throw new Error('Failed to create cost entry');
       emitDataChanged({ type: 'all', action: 'create', id: result.id });
-      return { id: result.id, message: `Cost entry "${prefill.title}" logged${prefill.grandTotal ? ` (${formatDateTime(prefill.grandTotal)})` : ''}` };
+      return { id: result.id, message: `Cost entry "${prefill.title}" logged${prefill.grandTotal ? ` (${formatCurrency(prefill.grandTotal)})` : ''}` };
     }
     default:
       throw new Error(`Unknown chain action: ${action}`);

@@ -1,4 +1,4 @@
-import { formatDateTime } from './dateFormat';
+import { formatNumber } from './currencyFormat';
 /**
  * RefTree Parser — Document Structural Analysis
  *
@@ -401,7 +401,7 @@ function mergeTinyParagraphs(sections: RefSection[]): RefSection[] {
 function buildCompactView(docId: string, title: string, sections: RefSection[]): string {
   const totalTokens = sections.reduce((s, sec) => s + sec.tokenCount, 0);
   const lines: string[] = [
-    `[DOCUMENT: ${title} | ${formatDateTime(totalTokens)}t | ${sections.length} sections | fetch any section: read_section {"docId":"${docId}","refs":["@H1"]}]`,
+    `[DOCUMENT: ${title} | ${formatNumber(totalTokens)}t | ${sections.length} sections | fetch any section: read_section {"docId":"${docId}","refs":["@H1"]}]`,
   ];
 
   // Group sections under their parent heading for indented display

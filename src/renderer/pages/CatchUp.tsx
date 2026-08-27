@@ -65,7 +65,7 @@ import type { PlaybookAction } from '../components/playbook/types';
 import type { Playbook } from '../lib/playbooks';
 import { ScaffoldReviewModal } from '../components/project/ScaffoldReviewModal';
 import { createAndExtractSession, type ScaffoldSession } from '../lib/scaffoldSessionService';
-import { formatDate } from '../lib/dateFormat';
+import { formatDate, formatTime } from '../lib/dateFormat';
 
 // Items with confidence below this threshold are held for user review instead of auto-executing.
 const CONFIDENCE_THRESHOLD = 0.75;
@@ -854,7 +854,7 @@ ${input}${fileSection}
 
             // Build the markdown summary
             const now = new Date();
-            const timeStr = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+            const timeStr = formatTime(now);
             const projectName = proj?.name || 'Unknown';
 
             let md = `# Catch-Up Summary — ${todayISO}\n\n`;

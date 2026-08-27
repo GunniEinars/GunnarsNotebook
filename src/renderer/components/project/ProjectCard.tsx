@@ -14,11 +14,12 @@ import { ConfirmDialog } from '../ui/confirm-dialog';
 import { EditProjectDialog } from './EditProjectDialog';
 import { useToast } from '../ui/toast';
 import type { Project } from '@/shared/types';
-import { Calendar, DollarSign, MoreVertical, Pencil, Trash2, CheckSquare, AlertTriangle } from 'lucide-react';
+import { Calendar, Coins, MoreVertical, Pencil, Trash2, CheckSquare, AlertTriangle } from 'lucide-react';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { useProjectHealthStore } from '../../store/useProjectHealthStore';
 import { cn } from '@/shared/utils/cn';
-import { formatDateTime, formatDate } from '../../lib/dateFormat';
+import { formatDate } from '../../lib/dateFormat';
+import { formatCurrency } from '../../lib/currencyFormat';
 
 interface ProjectTaskStats {
   total: number;
@@ -215,8 +216,8 @@ export function ProjectCard({
           >
             {project.budget && (
               <div className="flex items-center gap-1" role="listitem">
-                <DollarSign className="h-4 w-4" aria-hidden="true" />
-                <span>{formatDateTime(project.budget)}</span>
+                <Coins className="h-4 w-4" aria-hidden="true" />
+                <span>{formatCurrency(project.budget)}</span>
               </div>
             )}
             <div className="flex items-center gap-1" role="listitem">

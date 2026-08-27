@@ -26,6 +26,7 @@ import { detectLanguage } from './catchup/languageDetector';
 import { eventBus } from './eventBus';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { isOpenTask, isCompletedTask } from './taskStatus';
+import { formatDate } from './dateFormat';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -275,7 +276,7 @@ export class LivingProjectBrief {
       risks: Array<{ description: string; severity: string }>;
     }
   ): ProjectBrief {
-    let brief = this.briefs.get(projectId);
+    const brief = this.briefs.get(projectId);
     if (!brief) {
       // Will be created on next access
       return brief!;
@@ -533,7 +534,7 @@ export class LivingProjectBrief {
 
     let output = '';
     output += `# ${isIcelandic ? 'Verkefnalýsing' : 'Project Brief'}: ${brief.projectId}\n\n`;
-    output += `**${isIcelandic ? 'Síðast uppfært' : 'Last Updated'}:** ${new Date(brief.lastUpdated).toLocaleDateString(isIcelandic ? 'is-IS' : 'en-US')}\n`;
+    output += `**${isIcelandic ? 'Síðast uppfært' : 'Last Updated'}:** ${formatDate(brief.lastUpdated)}\n`;
     output += `**${isIcelandic ? 'Útgáfa' : 'Version'}:** ${brief.version}\n\n`;
 
     output += `## ${isIcelandic ? 'Yfirlit' : 'Overview'}\n\n${brief.overview}\n\n`;
@@ -570,7 +571,7 @@ export class LivingProjectBrief {
     if (brief.keyDecisions.length > 0) {
       output += `## ${isIcelandic ? 'Lykilákvarðanir' : 'Key Decisions'}\n\n`;
       for (const d of brief.keyDecisions.slice(0, 10)) {
-        output += `- ${d.decision} (${new Date(d.date).toLocaleDateString(isIcelandic ? 'is-IS' : 'en-US')})\n`;
+        output += `- ${d.decision} (${formatDate(d.date)})\n`;
       }
       output += '\n';
     }
@@ -609,7 +610,7 @@ export class LivingProjectBrief {
 
     output += `## ${isIcelandic ? 'Nýjustu uppfærslur' : 'Recent Updates'}\n\n`;
     for (const update of brief.recentUpdates.slice(0, 5)) {
-      const date = new Date(update.date).toLocaleDateString(isIcelandic ? 'is-IS' : 'en-US');
+      const date = formatDate(update.date);
       output += `**${date}** (${update.type}): ${update.summary.substring(0, 100)}\n\n`;
     }
 

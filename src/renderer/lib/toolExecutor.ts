@@ -34,8 +34,10 @@ import {
   rescheduleFrom as rescheduleFromDependencies,
   findViolations as findScheduleViolations,
 } from './scheduling';
-import { formatDate } from './dateFormat';
+import { formatDate, formatTime } from './dateFormat';
 import { isOpenTask, isCompletedTask } from './taskStatus';
+import { formatCurrency } from './currencyFormat';
+import { diffUpdate } from './updateDiff';
 
 // Re-export for backward compatibility with existing imports
 export { DATA_CHANGED_EVENT };
@@ -760,6 +762,7 @@ export class ToolExecutor {
 
         case 'update_note': {
           const { _noteTitle, ...rawUpdateArgs } = toolCall.args;
+          // eslint-disable-next-line prefer-const -- `id` is reassigned below by the title lookup
           let { id, ...updateData } = rawUpdateArgs;
           // Title-based lookup: model may not know the real UUID after just creating a note.
           // Fetch note list and find by title if id is missing or looks like a title (no hyphens).
@@ -956,9 +959,19 @@ export class ToolExecutor {
         }
 
         case 'create_event': {
-          const { _projectName, ...eventData } = toolCall.args;
+          const { _projectName, agenda, ...eventData } = toolCall.args;
           if (eventData.title)
             eventData.title = recoverTitle(eventData.title, context?.rawUserMessage);
+
+          // An agenda is what makes a booked meeting useful rather than a
+          // placeholder — "meeting with Jón" says nothing about why. Fold it
+          // into the description so it travels with the event everywhere.
+          if (agenda && String(agenda).trim()) {
+            const existing = String(eventData.description ?? '').trim();
+            eventData.description = existing
+              ? `${existing}\n\nAGENDA\n${String(agenda).trim()}`
+              : `AGENDA\n${String(agenda).trim()}`;
+          }
 
           // If startDate contains a time component (like "2026-03-30T16:00:00"), extract it to startTime
           if (
@@ -1149,7 +1162,14 @@ export class ToolExecutor {
           const endMins = result.endTime;
           const endTimeStr = `${String(Math.floor(endMins / 60)).padStart(2, '0')}:${String(endMins % 60).padStart(2, '0')}`;
           return {
-            content: `Event "${result.title}" scheduled for ${formatDate(result.startDate)} at ${startTimeStr}–${endTimeStr} (ID: ${result.id}).`,
+            // Read back what was actually written, including who is on it —
+            // a meeting booked "with Jon" that saved no attendee should not be
+            // confirmed as though it did.
+            content:
+              `Event "${result.title}" scheduled for ${formatDate(result.startDate)} at ${startTimeStr}–${endTimeStr}` +
+              (result.attendees && result.attendees.length ? ` with ${result.attendees.join(", ")}` : '') +
+              (result.location ? ` at ${result.location}` : '') +
+              ` (ID: ${result.id}).`,
           };
         }
 
@@ -1281,6 +1301,17 @@ export class ToolExecutor {
 
           // Capture previous state for undo support
           const prevTaskState = await this.fetchPreviousState('task', taskId);
+
+          // An update that changes nothing is not an action. On the live register
+          // one task was "updated" fifteen times to a status it already had —
+          // each write logged as a success, each emitting a data-changed event
+          // that woke the loop again, and the condition that triggered it never
+          // cleared. Refuse the write and say so plainly.
+          const taskDiff = diffUpdate(prevTaskState, taskData, titleBeforeWrite || (prevTaskState as any)?.title || 'task');
+          if (taskDiff.isNoOp) {
+            console.log(`[ToolExecutor] update_task → no-op on ${taskId}: ${taskDiff.message}`);
+            return { content: taskDiff.message, metadata: { notApplied: true } };
+          }
 
           result = await tauriAdapter.invoke<any>('task:update', { id: taskId, data: taskData });
           if (!result) return { content: `Error: Task with ID ${taskId} not found.` };
@@ -1788,7 +1819,7 @@ export class ToolExecutor {
           if (!result) return { content: 'Error: Failed to save cost estimate.' };
           emitDataChanged({ type: 'all', action: 'create', id: result.id });
           return {
-            content: `Saved cost estimate "${result.title}" (${new Intl.NumberFormat('is-IS', { style: 'currency', currency: 'ISK', maximumFractionDigits: 0 }).format(result.grandTotal)})`,
+            content: `Saved cost estimate "${result.title}" (${formatCurrency(result.grandTotal, 'ISK')})`,
           };
         }
 
@@ -1803,7 +1834,7 @@ export class ToolExecutor {
           const ceLines = estimates
             .map(
               (e: any) =>
-                `- [v${e.version}] ${e.title} — ${new Intl.NumberFormat('is-IS', { style: 'currency', currency: 'ISK', maximumFractionDigits: 0 }).format(e.grandTotal)} (${e.sheetCount} sheets, ${e.itemCount} items)`
+                `- [v${e.version}] ${e.title} — ${formatCurrency(e.grandTotal, 'ISK')} (${e.sheetCount} sheets, ${e.itemCount} items)`
             )
             .join('\n');
           return { content: `Found ${estimates.length} cost estimate(s):\n${ceLines}` };
@@ -1824,7 +1855,7 @@ export class ToolExecutor {
           if (!est) return { content: `Cost estimate ${seId} not found.` };
           let summary = `Cost Estimate: "${est.title}" (v${est.version})\n`;
           summary += `Status: ${est.status}\n`;
-          summary += `Grand Total: ${new Intl.NumberFormat('is-IS', { style: 'currency', currency: 'ISK', maximumFractionDigits: 0 }).format(est.grandTotal)}\n`;
+          summary += `Grand Total: ${formatCurrency(est.grandTotal, 'ISK')}\n`;
           summary += `Sheets: ${est.sheetCount} | Rows: ${est.rowCount} | Items: ${est.itemCount}\n`;
           if (est.notes) summary += `Notes: ${est.notes}\n`;
           // Parse dataJson for section breakdown if available
@@ -1833,7 +1864,7 @@ export class ToolExecutor {
             if (data.summaryTotals && data.summaryTotals.length > 0) {
               summary += '\nSection Breakdown:\n';
               for (const section of data.summaryTotals) {
-                summary += `  ${section.code} ${section.label}: ${new Intl.NumberFormat('is-IS', { style: 'currency', currency: 'ISK', maximumFractionDigits: 0 }).format(section.total)}\n`;
+                summary += `  ${section.code} ${section.label}: ${formatCurrency(section.total, 'ISK')}\n`;
               }
             }
           } catch {
@@ -3382,6 +3413,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (rfiResponse) updates.response = rfiResponse;
           if (rfiCostImpact !== undefined) updates.costImpact = rfiCostImpact;
           if (rfiCostNote) updates.costNote = rfiCostNote;
+          // An update that changes nothing is not an action — same rule as
+          // update_task. The resolved row is already in hand, so this costs
+          // nothing and stops a pointless write, a spurious data-changed event
+          // and a false success in the action log.
+          const noop = diffUpdate(rfiTarget.row, updates, registerLabel(rfiTarget.row?.rfiNo ?? rfiTarget.row?.rfiNumber, rfiTarget.row?.subject));
+          if (noop.isNoOp) return { content: noop.message, metadata: { notApplied: true } };
           const rfiRes = await tauriAdapter.invoke<any>('rfi:update', { id: rfiId, data: updates });
           emitDataChanged({ type: 'rfi', action: 'update', id: rfiId });
           const parts: string[] = [];
@@ -3468,6 +3505,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (coUpdRest.notes) updates.notes = coUpdRest.notes;
           if (coUpdRest.linkedRfiId !== undefined) updates.linkedRfiId = coUpdRest.linkedRfiId;
           if (coUpdRest.linkedTransmittalId !== undefined) updates.linkedTransmittalId = coUpdRest.linkedTransmittalId;
+          // An update that changes nothing is not an action — same rule as
+          // update_task. The resolved row is already in hand, so this costs
+          // nothing and stops a pointless write, a spurious data-changed event
+          // and a false success in the action log.
+          const noop = diffUpdate(coTarget.row, updates, registerLabel(coTarget.row?.coNumber ?? coTarget.row?.coNo, coTarget.row?.title));
+          if (noop.isNoOp) return { content: noop.message, metadata: { notApplied: true } };
           const coRes = await tauriAdapter.invoke<any>('co:update', { id: coId, data: updates });
           emitDataChanged({ type: 'change_order', action: 'update', id: coId });
           return {
@@ -3525,6 +3568,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (rMit !== undefined) updates.mitigation = rMit;
           if (rLh !== undefined) updates.likelihood = Number(rLh);
           if (rIm !== undefined) updates.impact = Number(rIm);
+          // An update that changes nothing is not an action — same rule as
+          // update_task. The resolved row is already in hand, so this costs
+          // nothing and stops a pointless write, a spurious data-changed event
+          // and a false success in the action log.
+          const noop = diffUpdate(riskTarget.row, updates, String(riskTarget.row?.title ?? 'risk'));
+          if (noop.isNoOp) return { content: noop.message, metadata: { notApplied: true } };
           const riskRes = await tauriAdapter.invoke<any>('risk:update', { id: rId, data: updates });
           emitDataChanged({ type: 'risk', action: 'update', id: rId });
           const riskScore = riskRes?.riskScore ?? riskRes?.risk_score;
@@ -3585,6 +3634,195 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           return { content: `Created submittal "${subTitle}"${submittalNumber ? ` (#${submittalNumber})` : ''}, type: ${submittalType || 'shop_drawing'}.` };
         }
 
+        case 'fetch_inbox': {
+          // The app's one inbound sense. Everything else Atlas knows was typed
+          // in by a human; this is the only path by which it learns something
+          // on its own.
+          const fiArgs = toolCall.args as Record<string, any>;
+          const inbox = await tauriAdapter
+            .invoke<any>('outlook_fetch_inbox', {
+              hoursBack: fiArgs.hoursBack ?? 24,
+              maxItems: fiArgs.maxItems ?? 25,
+              unreadOnly: fiArgs.unreadOnly ?? false,
+            })
+            .catch((e: unknown) => ({ ok: false, reason: String(e) }));
+
+          // The reader reports its own failures as a sentence rather than an
+          // exit code, so the user is told what to do about it.
+          if (!inbox || inbox.ok !== true) {
+            return {
+              content: `Could not read the inbox: ${inbox?.reason ?? 'unknown reason'}`,
+              metadata: { notApplied: true },
+            };
+          }
+
+          const msgs: any[] = Array.isArray(inbox.messages) ? inbox.messages : [];
+          if (msgs.length === 0) {
+            return { content: `No mail in the last ${inbox.hoursBack ?? 24} hours.` };
+          }
+
+          const note = inbox.startedOutlook
+            ? '\n(Classic Outlook was started in the background to read this — the mail API only exists there. It is minimised.)'
+            : '';
+
+          return {
+            content:
+              `${msgs.length} message(s) in the last ${inbox.hoursBack ?? 24}h:\n` +
+              msgs
+                .map(
+                  (m) =>
+                    `• [${m.receivedText}] ${m.senderName}${m.senderEmail ? ` <${m.senderEmail}>` : ''}\n` +
+                    `  SUBJECT: ${m.subject}\n` +
+                    `  ${String(m.body || '').slice(0, 400)}` +
+                    (m.hasAttachments ? `\n  ATTACHMENTS: ${(m.attachments || []).join(', ')}` : '')
+                )
+                .join('\n') +
+              note,
+          };
+        }
+
+        case 'log_email': {
+          const leaArgs = toolCall.args as Record<string, any>;
+          const leaProject = await resolveProjectRef(leaArgs.projectId, leaArgs._projectName);
+          const emailRow = await ipc.emailIntel.create({
+            projectId: leaProject ?? undefined,
+            subject: String(leaArgs.subject ?? '').trim(),
+            senderName: String(leaArgs.senderName ?? '').trim(),
+            senderEmail: String(leaArgs.senderEmail ?? '').trim(),
+            senderCompany: String(leaArgs.senderCompany ?? '').trim(),
+            body: String(leaArgs.body ?? '').trim(),
+            urgency: String(leaArgs.urgency ?? 'routine'),
+            receivedAt: Number(leaArgs.receivedAt) || Date.now(),
+          } as any);
+          emitDataChanged({ type: 'email_intel', action: 'create', id: (emailRow as any)?.id });
+          return {
+            content: `Logged email "${(emailRow as any)?.subject ?? leaArgs.subject}" to the Email Register (urgency ${(emailRow as any)?.urgency ?? leaArgs.urgency ?? 'routine'}).`,
+          };
+        }
+
+        case 'schedule_reminder': {
+          // Deferred, CONDITIONAL follow-up. The whole point is that it drops
+          // itself if the work gets done — an unconditional reminder that nags
+          // about a finished task is how people learn to ignore reminders.
+          const srArgs = toolCall.args as Record<string, any>;
+          const srProject = await resolveProjectRef(srArgs.projectId, srArgs._projectName);
+          const fireIso = await parseNaturalLanguageDate(String(srArgs.fireDate ?? ''));
+          const fireAt = fireIso ? new Date(fireIso).getTime() : NaN;
+          if (!Number.isFinite(fireAt)) {
+            return {
+              content: `I could not read "${srArgs.fireDate}" as a date, so no reminder was set. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          const srIntent = await ipc.scheduledIntent.create({
+            projectId: srProject ?? undefined,
+            kind: 'reminder',
+            title: String(srArgs.title ?? '').trim(),
+            detail: String(srArgs.detail ?? '').trim(),
+            fireAt,
+            conditionType: String(srArgs.conditionType ?? 'always'),
+            conditionTargetId: String(srArgs.conditionTargetId ?? ''),
+            action: 'notify',
+          });
+          const condNote =
+            srIntent.conditionType !== 'always'
+              ? ` — only if ${srIntent.conditionType.replace(/_/g, ' ')}`
+              : '';
+          return {
+            content: `Reminder set for ${formatDate(srIntent.fireAt)}: "${srIntent.title}"${condNote}.`,
+          };
+        }
+
+        case 'list_reminders': {
+          const lrArgs = toolCall.args as Record<string, any>;
+          const lrProject = await resolveProjectRef(lrArgs.projectId, lrArgs._projectName);
+          const lrRows =
+            (await ipc.scheduledIntent.list(lrProject ?? undefined, lrArgs.status ?? 'pending')) || [];
+          if (lrRows.length === 0) return { content: 'No reminders scheduled.' };
+          return {
+            content:
+              `${lrRows.length} reminder(s):\n` +
+              lrRows
+                .map(
+                  (r) =>
+                    `• ${formatDate(r.fireAt)} — "${r.title}" [${r.status}]` +
+                    (r.conditionType !== 'always' ? ` (only if ${r.conditionType.replace(/_/g, ' ')})` : '')
+                )
+                .join('\n'),
+          };
+        }
+
+        case 'link_entities': {
+          // The edge that made downstream impact derivable instead of guessed.
+          const leArgs = toolCall.args as Record<string, any>;
+          const leProject = await resolveProjectRef(leArgs.projectId, leArgs._projectName);
+          const link = await ipc.entityLink.create({
+            projectId: leProject ?? undefined,
+            fromType: leArgs.fromType,
+            fromId: leArgs.fromId,
+            toType: leArgs.toType,
+            toId: leArgs.toId,
+            relation: leArgs.relation ?? 'affects',
+            note: leArgs.note ?? '',
+          });
+          return {
+            content: `Linked ${link.fromType} → ${link.toType} (${link.relation}).${link.note ? ` ${link.note}` : ''}`,
+          };
+        }
+
+        case 'list_links': {
+          const llArgs = toolCall.args as Record<string, any>;
+          const llProject = await resolveProjectRef(llArgs.projectId, llArgs._projectName);
+          const links =
+            (await ipc.entityLink.list(llArgs.entityType, llArgs.entityId, llProject ?? undefined)) || [];
+          if (links.length === 0) return { content: 'No links recorded for that.' };
+          return {
+            content:
+              `${links.length} link(s):\n` +
+              links
+                .map((l) => `• ${l.fromType} ${l.fromId.slice(0, 8)} —${l.relation}→ ${l.toType} ${l.toId.slice(0, 8)}${l.note ? ` (${l.note})` : ''}`)
+                .join('\n'),
+          };
+        }
+
+        case 'update_email': {
+          // Emails were read-only, so an "action required" one stayed action-required
+          // forever and was re-flagged every cycle — the loop could see the problem
+          // and had no way to close it. Resolves by subject like every other register.
+          const { status: upEmSt, urgency: upEmUrg, notes: upEmNotes } = toolCall.args;
+          const emTarget = await resolveRegisterTarget({
+            channel: 'emailIntel:list',
+            entityLabel: 'email',
+            args: toolCall.args,
+            lookupKeys: ['subject'],
+            labelOf: (e) => registerLabel(e.senderName, e.subject),
+          });
+          if (!emTarget.ok) return { content: emTarget.message, metadata: { notApplied: true } };
+          const upEmData: Record<string, any> = {};
+          if (upEmSt !== undefined) upEmData.status = upEmSt;
+          if (upEmUrg !== undefined) upEmData.urgency = upEmUrg;
+          if (upEmNotes !== undefined) upEmData.notes = upEmNotes;
+          if (Object.keys(upEmData).length === 0) {
+            return {
+              content: 'No changes were supplied for that email. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          // An update that changes nothing is not an action — same rule as
+          // update_task. The resolved row is already in hand, so this costs
+          // nothing and stops a pointless write, a spurious data-changed event
+          // and a false success in the action log.
+          const noop = diffUpdate(emTarget.row, upEmData, registerLabel(emTarget.row?.senderName, emTarget.row?.subject));
+          if (noop.isNoOp) return { content: noop.message, metadata: { notApplied: true } };
+          const emRes = await tauriAdapter.invoke<any>('emailIntel:update', { id: emTarget.id, data: upEmData });
+          emitDataChanged({ type: 'email_intel', action: 'update', id: emTarget.id });
+          return {
+            content: `Updated email ${registerLabel(emRes?.senderName, emRes?.subject)}${
+              upEmSt ? ` → ${emRes?.status ?? upEmSt}` : ''
+            }${upEmUrg ? ` (urgency ${emRes?.urgency ?? upEmUrg})` : ''}.`,
+          };
+        }
+
         case 'update_submittal': {
           const { status: upSubSt, reviewComments: upSubRc, revision: upSubRev } = toolCall.args;
           const subTarget = await resolveRegisterTarget({
@@ -3600,6 +3838,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (upSubSt !== undefined) upSubData.status = upSubSt;
           if (upSubRc !== undefined) upSubData.reviewComments = upSubRc;
           if (upSubRev !== undefined) upSubData.revision = upSubRev;
+          // An update that changes nothing is not an action — same rule as
+          // update_task. The resolved row is already in hand, so this costs
+          // nothing and stops a pointless write, a spurious data-changed event
+          // and a false success in the action log.
+          const noop = diffUpdate(subTarget.row, upSubData, registerLabel(subTarget.row?.submittalNumber, subTarget.row?.title));
+          if (noop.isNoOp) return { content: noop.message, metadata: { notApplied: true } };
           const subRes = await tauriAdapter.invoke<any>('submittal:update', { id: upSubId, data: upSubData });
           emitDataChanged({ type: 'submittal', action: 'update', id: upSubId });
           return {
@@ -3695,6 +3939,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (upBidSub !== undefined) upBidData.bidSubmittedDate = upBidSub ? new Date(upBidSub).getTime() : null;
           if (upBidVal !== undefined) upBidData.originalBidValidity = upBidVal ? new Date(upBidVal).getTime() : null;
           if (upBidNotes !== undefined) upBidData.notes = upBidNotes;
+          // An update that changes nothing is not an action — same rule as
+          // update_task. The resolved row is already in hand, so this costs
+          // nothing and stops a pointless write, a spurious data-changed event
+          // and a false success in the action log.
+          const noop = diffUpdate(bidTarget.row, upBidData, String(bidTarget.row?.companyName ?? 'bidder'));
+          if (noop.isNoOp) return { content: noop.message, metadata: { notApplied: true } };
           const updated = await tauriAdapter.invoke<any>('procurementBidder:update', { id: upBidId, data: upBidData });
           emitDataChanged({ type: 'procurement', action: 'update', id: upBidId, projectId: updated?.projectId });
           return {
@@ -4012,6 +4262,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (txRest.title && !txTarget.usedTitleAsLookup) updates.title = txRest.title;
           if (Array.isArray(txUpdDrawings)) updates.drawings = JSON.stringify(txUpdDrawings);
           if (txUpdRfi !== undefined) updates.linkedRfiId = txUpdRfi || null;
+          // An update that changes nothing is not an action — same rule as
+          // update_task. The resolved row is already in hand, so this costs
+          // nothing and stops a pointless write, a spurious data-changed event
+          // and a false success in the action log.
+          const noop = diffUpdate(txTarget.row, updates, registerLabel(txTarget.row?.refNo, txTarget.row?.title));
+          if (noop.isNoOp) return { content: noop.message, metadata: { notApplied: true } };
           const txRes = await tauriAdapter.invoke<any>('transmittal:update', { id: txId, data: updates });
           emitDataChanged({ type: 'transmittal', action: 'update', id: txId });
           return {
@@ -4066,7 +4322,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             return { content: `No AI actions found for entity type "${entityType}".` };
           }
           const lines = filtered.map((op: any) => {
-            const time = new Date(op.ts).toLocaleTimeString();
+            const time = formatTime(new Date(op.ts));
             const undoneTag = op.undone ? ' [UNDONE]' : '';
             const entityInfo = op.entityId ? ` (ID: ${op.entityId.substring(0, 8)}...)` : '';
             return `- [#${op.id}] ${op.ts ? time + ' ' : ''}${op.action} ${op.entityType || ''}${entityInfo} via ${op.toolName}${undoneTag}`;
@@ -4166,7 +4422,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               if (proj?.metadata?.attachedFolder) {
                 rootFolder = proj.metadata.attachedFolder;
               }
-            } catch {}
+            } catch { /* best-effort: a failed cache write must not break the tool call */ }
           }
           try {
             const result = await tauriAdapter.invoke<{ content: string; warning?: string }>('system_fs_read_text', { path, root_folder: rootFolder || null });
@@ -4208,7 +4464,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               if (proj?.metadata?.attachedFolder) {
                 rootFolder = proj.metadata.attachedFolder;
               }
-            } catch {}
+            } catch { /* best-effort: a failed cache write must not break the tool call */ }
           }
           try {
             const result = await tauriAdapter.invoke<{ warning?: string }>('system_fs_write_text', { path, content: String(fileContent), root_folder: rootFolder || null });
@@ -4232,7 +4488,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               if (proj?.metadata?.attachedFolder) {
                 rootFolder = proj.metadata.attachedFolder;
               }
-            } catch {}
+            } catch { /* best-effort: a failed cache write must not break the tool call */ }
           }
           try {
             const result = await tauriAdapter.invoke<{ warning?: string }>('system_fs_mkdir', { path, root_folder: rootFolder || null });
@@ -4255,7 +4511,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               if (proj?.metadata?.attachedFolder) {
                 rootFolder = proj.metadata.attachedFolder;
               }
-            } catch {}
+            } catch { /* best-effort: a failed cache write must not break the tool call */ }
           }
           try {
             const result = await tauriAdapter.invoke<{ warning?: string }>('system_fs_delete', { path, root_folder: rootFolder || null });
@@ -4279,7 +4535,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               if (proj?.metadata?.attachedFolder) {
                 rootFolder = proj.metadata.attachedFolder;
               }
-            } catch {}
+            } catch { /* best-effort: a failed cache write must not break the tool call */ }
           }
           try {
             const result = await tauriAdapter.invoke<{ exists: boolean; isDirectory: boolean; size: number; warning?: string }>('system_fs_exists', { path, root_folder: rootFolder || null });

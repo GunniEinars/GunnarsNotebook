@@ -40,6 +40,9 @@ import { useProjectHealthStore } from '../../store/useProjectHealthStore';
 import { tauriAdapter } from '../tauriAdapter';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
+import { checkRepeat } from './repeatGuard';
+import { runDueIntents } from './intentRunner';
+import { pollInbox, renderInboxMatchesForPrompt, isPollDue, pollLookbackHours, type InboxMatch } from '../inboxWatcher';
 
 const STARTUP_DELAY_MS = 15_000;
 const REACTIVE_DEBOUNCE_MS = 5_000;
@@ -68,6 +71,10 @@ class AutonomousAgent {
 
   private reactiveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private dataChangedListener: ((e: Event) => void) | null = null;
+
+  /** Inbox watcher: last poll, and the matches held for the next planning cycle. */
+  private lastInboxPollAt = 0;
+  private inboxMatches: InboxMatch[] = [];
 
   // Self-trigger cooldown — when Atlas acts on a project, suppress reactive
   // cycles from that project's data-change events for 90s. This prevents
@@ -140,6 +147,8 @@ class AutonomousAgent {
     this.reactiveTimers.clear();
     this.pendingTriggers.clear();
     this.lastAtlasActionByProject.clear();
+    this.inboxMatches = [];
+    this.lastInboxPollAt = 0;
     this.sessionOverride = null;
 
     this.unsubscribeFromUserActivity();
@@ -221,6 +230,30 @@ class AutonomousAgent {
   private async tickInterval(): Promise<void> {
     if (this.loopState === 'stopped') return;
 
+    // Due reminders run BEFORE the rate-limit check and before planning.
+    // A commitment the user asked Atlas to keep ("chase this Friday if it is
+    // still open") must not be skipped because the planning budget happens to
+    // be exhausted — it costs no model call, and dropping it silently would
+    // make the feature untrustworthy the first time it mattered.
+    try {
+      const intents = await runDueIntents();
+      if (intents.fired > 0 || intents.expired > 0) {
+        appLog('[AutonomousAgent]', 'Scheduled follow-ups evaluated', {
+          fired: intents.fired,
+          expired: intents.expired,
+          failed: intents.failed,
+        });
+      }
+    } catch (e) {
+      appError('[AutonomousAgent]', 'Intent runner failed', { error: String(e) });
+    }
+
+    // Look for new mail before planning, so anything that just arrived is part
+    // of THIS cycle's reasoning rather than next hour's. Costs no model call —
+    // it is string matching over what Outlook already has — so it runs on its
+    // own cadence independently of the planning rate limit.
+    await this.pollInboxIfDue();
+
     if (!canExecuteNow() || this.isPaused) {
       this.scheduleNextTick();
       return;
@@ -261,6 +294,40 @@ class AutonomousAgent {
   }
 
   // ── Main Loop ──────────────────────────────────────────────────────────────
+
+  /**
+   * Check Outlook for mail concerning a live project, at most every
+   * `inboxWatchMinutes`. Matches are held for the planning cycle to reason
+   * about; the watcher itself never writes anything to a register.
+   */
+  private async pollInboxIfDue(): Promise<void> {
+    const { inboxWatchEnabled, inboxWatchMinutes } = useAiSettingsStore.getState();
+    if (!inboxWatchEnabled) return;
+
+    if (!isPollDue(this.lastInboxPollAt, inboxWatchMinutes)) return;
+    this.lastInboxPollAt = Date.now();
+
+    try {
+      const result = await pollInbox(pollLookbackHours(inboxWatchMinutes), 40);
+
+      if (!result.ok) {
+        // A closed Outlook is the normal case, not an incident — log it once
+        // per poll and carry on rather than nagging or disabling the feature.
+        appLog('[AutonomousAgent]', 'Inbox poll skipped', { reason: result.reason });
+        return;
+      }
+
+      this.inboxMatches = result.matches;
+      if (result.matches.length > 0) {
+        appLog('[AutonomousAgent]', `Inbox: ${result.matches.length} new message(s) concern a live project`);
+        // Anything that just arrived deserves a look now, not at the next
+        // scheduled tick — this is the "consultant answered at 16:40" case.
+        for (const m of result.matches) this.pendingTriggers.add(m.projectId);
+      }
+    } catch (e) {
+      appError('[AutonomousAgent]', 'Inbox poll failed', { error: String(e) });
+    }
+  }
 
   private async runLoopCycle(reactiveProjectId: string | null): Promise<void> {
     if (this.isLoopRunning || this.isPaused || this.loopState === 'stopped') return;
@@ -432,7 +499,8 @@ class AutonomousAgent {
           projectGoals,
           this.sessionOverride,
           crossProjectContext,
-          observation.urgencyScore
+          observation.urgencyScore,
+          renderInboxMatchesForPrompt(this.inboxMatches, projectId)
         );
         if (!plan) continue;
 
@@ -502,6 +570,29 @@ class AutonomousAgent {
         let rateLimitHit = false;
         for (const planStep of uniqueSteps) {
           if (actionsThisCycle >= maxActionsThisCycle) break;
+
+          // Cross-cycle repeat guard. `uniqueSteps` above only collapses
+          // duplicates WITHIN one plan; nothing stopped the next cycle from
+          // re-issuing the identical write 35 minutes later, which is how one
+          // task came to be "updated" 15 times with an identical result. The
+          // planning prompt asks the model not to repeat itself and the model
+          // ignores it — the note path already learned that. Suppress here, and
+          // log it as skipped so the behaviour stays visible.
+          const repeat = checkRepeat(planStep, projectId);
+          if (repeat.blocked) {
+            appLog('[AutonomousAgent]', 'Suppressed repeat action', {
+              tool: planStep.toolName,
+              priorCount: repeat.priorCount,
+              reason: repeat.reason,
+            });
+            reportResult(
+              { ...plan, steps: [planStep] },
+              { success: false, content: `Skipped — ${repeat.reason}` },
+              projectId,
+              observation.projectName
+            );
+            continue;
+          }
 
           const singleStepPlan = { ...plan, steps: [planStep] };
           // Steps 2+ are within an authorized multi-action cycle — skip the
