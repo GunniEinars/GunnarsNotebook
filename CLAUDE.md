@@ -783,6 +783,40 @@ vocabularies had **no value in common**: the register writes
 - **The guard states the invariant, not a ban:** an RFI status may only be compared against a
   value that exists. `=== 'answered'` is fine; `=== 'open'` is the silent-zero bug.
 
+### A status vocabulary belongs in `lib`, never in a page
+
+Propagated from the RFI fix, and the pattern is exact: **the registers whose
+vocabulary lived in a `lib` const were correct; the ones whose vocabulary lived only in a
+`.tsx` page had drifted.** `toolSchemas.ts` cannot import a page without pulling React into
+the tool layer, so those lists were retyped by hand — and hand-retyped lists drift.
+
+| Register | UI renders | Schema advertised |
+|---|---|---|
+| Transmittal | `superseded`, `cancelled` | neither — Atlas could not supersede or cancel |
+| Submittal | `revise_resubmit` | `resubmit` — unrenderable, fell out of every filter tab |
+| Change order | `withdrawn` | `cancelled` — one unreachable, one unrenderable |
+| Risk | `mitigating`, `occurred` | neither — the two `riskStatus.ts` exists for |
+| Project | `archived`, `cancelled` | neither — Atlas could not shelve a project |
+
+- **Never retype an enum.** Every `status` enum now spreads its vocabulary
+  (`enum: [...TRANSMITTAL_STATUSES]`). Guard: `registerStatusParity.test.ts` asserts each
+  tool's enum equals its vocabulary **and** that no enum is a literal. A new register tool
+  with a status enum and no vocabulary to check against fails the suite.
+- Vocabularies live in [`registerStatus.ts`](src/renderer/lib/registerStatus.ts) (transmittal,
+  submittal, change order, project), `rfiStatus.ts`, `riskStatus.ts`, `taskStatus.ts`,
+  `coordination/types.ts`, `procurement/types.ts`, `shared/types` (deliverable).
+- **An unrecognised status is REFUSED, never coerced.** The first version of `resolveStatus`
+  fell back to the vocabulary's first entry, which reads as safe and is not: on an update it
+  silently rewrites a live row — a `sent` transmittal quietly back to `draft`. It returns
+  `null`, and the executor refuses with the valid values and the `wasApplied()` sentence.
+  Downgrading a real row because a model produced an unknown word is worse than the drift.
+- **`on_hold` with an underscore is the truth on disk.** `run_migrations` ends with an
+  unconditional `UPDATE projects SET status='on_hold' WHERE status='on-hold'` that runs every
+  boot, so `ProjectStatus` declaring only the hyphen described a value no row keeps.
+- `registerTargeting.test.ts` was writing `status: 'acknowledged'` to a transmittal — a status
+  that has never existed — and passed, because nothing validated it. Same trap as the
+  hand-over's hand-written mocks. **A fixture that uses an invented value proves nothing.**
+
 ### The hand-over document must show everything, and lie about nothing
 
 [`handoverService.ts`](src/renderer/lib/handoverService.ts) is the ONE artefact a departing PM
@@ -1096,6 +1130,7 @@ downgrade in safety.
 | `src/renderer/lib/taskStatus.ts` | **What "open"/"done"/"overdue" mean.** Never compare `status` to a string |
 | `src/renderer/lib/dateFormat.ts` | **All user-facing date rendering (is-IS, day first).** Never call `toLocaleDateString` directly |
 | `src/renderer/lib/riskStatus.ts` | **What "open"/"critical" mean for a risk.** `mitigating` is OPEN — never compare `status` to a string |
+| `src/renderer/lib/registerStatus.ts` | Status vocabularies for transmittal / submittal / change order / project. **Never retype an enum in `toolSchemas`** |
 | `src/renderer/lib/rfiStatus.ts` | **What "awaiting a response" means for an RFI.** The register never writes `open` — never compare `status` to a string |
 | `src-tauri/src/text.rs` | **Character-safe truncation.** Never cut Icelandic text at a byte offset |
 | `src-tauri/src/backup.rs` | Whole-database backup/restore, coverage derived from `sqlite_master`. Never hand-list tables |
