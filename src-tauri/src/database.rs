@@ -347,6 +347,33 @@ pub fn init_database(db_path: &str) -> Result<()> {
     Ok(())
 }
 
+/// Advance `user_version` only when the migration genuinely succeeded.
+///
+/// "already exists" / "duplicate column" mean the change is already present, so
+/// the migration is idempotent and the version should advance. Anything else is
+/// a real failure: the version must stay where it is so the next launch retries.
+///
+/// Every one of these arms used to stamp the version regardless, which is how a
+/// transient failure became permanent — a lock, disk pressure or a partial batch
+/// recorded the migration as applied, it was never retried, and every later query
+/// against the missing table failed forever on that one database. Migrations here
+/// are written with IF NOT EXISTS, so a retry is safe and finishes whatever the
+/// failed run left half-done.
+///
+/// Returns false when the caller should stop applying further migrations: a later
+/// migration may depend on the one that just failed.
+fn advance_or_retry(conn: &Connection, version: i64, err: &str) -> bool {
+    if err.contains("already exists") || err.contains("duplicate column") {
+        let _ = conn.execute_batch(&format!("PRAGMA user_version = {};", version));
+        return true;
+    }
+    eprintln!(
+        "[Database] Schema v{} FAILED and was NOT marked applied - it will be retried on next launch: {}",
+        version, err
+    );
+    false
+}
+
 pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
     let migrations = vec![
         // Projects table
@@ -1301,10 +1328,9 @@ pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
                 println!("[Database] Schema v7 migration complete (ingest_jobs page progress added)");
             }
             (Err(e), _) | (_, Err(e)) => {
-                eprintln!("[Database] Schema v7 migration warning (non-fatal): {}", e);
-                // Still bump version so we don't retry on next start if it was a real
-                // but non-blocking error (e.g. table already has both columns).
-                let _ = conn.execute_batch("PRAGMA user_version = 7;");
+                if !advance_or_retry(conn, 7, &e.to_string()) {
+                    return Ok(());
+                }
             }
         }
     }
@@ -1423,10 +1449,9 @@ pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
             }
             Err(e) => {
                 let s = e.to_string();
-                if !s.contains("duplicate column") && !s.contains("already exists") {
-                    eprintln!("[Database] Schema v11 migration warning (non-fatal): {}", s);
+                if !advance_or_retry(conn, 11, &s) {
+                    return Ok(());
                 }
-                let _ = conn.execute_batch("PRAGMA user_version = 11;");
             }
         }
     }
@@ -1452,10 +1477,9 @@ pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
         );
         if let Err(e) = result {
             let s = e.to_string();
-            if !s.contains("already exists") {
-                eprintln!("[Database] Schema v12 migration warning (non-fatal): {}", s);
+            if !advance_or_retry(conn, 12, &s) {
+                return Ok(());
             }
-            let _ = conn.execute_batch("PRAGMA user_version = 12;");
         } else {
             println!("[Database] Schema v12 migration complete (workflow_rules added)");
         }
@@ -1480,8 +1504,9 @@ pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
                 println!("[Database] Schema v13 migration complete (embedding access tracking added)");
             }
             (Err(e), _) | (_, Err(e)) => {
-                eprintln!("[Database] Schema v13 warning (non-fatal): {}", e);
-                let _ = conn.execute_batch("PRAGMA user_version = 13;");
+                if !advance_or_retry(conn, 13, &e.to_string()) {
+                    return Ok(());
+                }
             }
         }
     }
@@ -1534,8 +1559,9 @@ pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
         match r {
             Ok(_) => println!("[Database] Schema v14 migration complete (discipline hours tracking)"),
             Err(e) => {
-                eprintln!("[Database] Schema v14 warning (non-fatal): {}", e);
-                let _ = conn.execute_batch("PRAGMA user_version = 14;");
+                if !advance_or_retry(conn, 14, &e.to_string()) {
+                    return Ok(());
+                }
             }
         }
     }
@@ -1577,10 +1603,9 @@ pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
             Ok(_) => println!("[Database] Schema v16 migration complete (project_health_history)"),
             Err(e) => {
                 let s = e.to_string();
-                if !s.contains("already exists") {
-                    eprintln!("[Database] Schema v16 warning (non-fatal): {}", s);
+                if !advance_or_retry(conn, 16, &s) {
+                    return Ok(());
                 }
-                let _ = conn.execute_batch("PRAGMA user_version = 16;");
             }
         }
     }
@@ -1609,10 +1634,9 @@ pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
             Ok(_) => println!("[Database] Schema v17 migration complete (project_contacts)"),
             Err(e) => {
                 let s = e.to_string();
-                if !s.contains("already exists") {
-                    eprintln!("[Database] Schema v17 warning (non-fatal): {}", s);
+                if !advance_or_retry(conn, 17, &s) {
+                    return Ok(());
                 }
-                let _ = conn.execute_batch("PRAGMA user_version = 17;");
             }
         }
     }
@@ -1665,10 +1689,9 @@ pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
             Ok(_) => println!("[Database] Schema v18 migration complete (transmittals table + data migration from notes)"),
             Err(e) => {
                 let s = e.to_string();
-                if !s.contains("already exists") {
-                    eprintln!("[Database] Schema v18 warning (non-fatal): {}", s);
+                if !advance_or_retry(conn, 18, &s) {
+                    return Ok(());
                 }
-                let _ = conn.execute_batch("PRAGMA user_version = 18;");
             }
         }
     }
@@ -1682,10 +1705,9 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
             Ok(_) => println!("[Database] Schema v19 migration complete (email_intel table + data migration from notes)"),
             Err(e) => {
                 let s = e.to_string();
-                if !s.contains("already exists") {
-                    eprintln!("[Database] Schema v19 warning (non-fatal): {}", s);
+                if !advance_or_retry(conn, 19, &s) {
+                    return Ok(());
                 }
-                let _ = conn.execute_batch("PRAGMA user_version = 19;");
             }
         }
     }
@@ -1698,10 +1720,9 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
             Ok(_) => println!("[Database] Schema v20 migration complete (atlas_memory table + data migration from notes)"),
             Err(e) => {
                 let s = e.to_string();
-                if !s.contains("already exists") {
-                    eprintln!("[Database] Schema v20 warning (non-fatal): {}", s);
+                if !advance_or_retry(conn, 20, &s) {
+                    return Ok(());
                 }
-                let _ = conn.execute_batch("PRAGMA user_version = 20;");
             }
         }
     }
@@ -1714,10 +1735,9 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
             Ok(_) => println!("[Database] Schema v21 migration complete (meeting_minutes table + data migration from notes)"),
             Err(e) => {
                 let s = e.to_string();
-                if !s.contains("already exists") {
-                    eprintln!("[Database] Schema v21 warning (non-fatal): {}", s);
+                if !advance_or_retry(conn, 21, &s) {
+                    return Ok(());
                 }
-                let _ = conn.execute_batch("PRAGMA user_version = 21;");
             }
         }
     }
@@ -1729,10 +1749,9 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
             Ok(_) => println!("[Database] Schema v22 migration complete (procurement_packages + procurement_bidders)"),
             Err(e) => {
                 let s = e.to_string();
-                if !s.contains("already exists") {
-                    eprintln!("[Database] Schema v22 warning (non-fatal): {}", s);
+                if !advance_or_retry(conn, 22, &s) {
+                    return Ok(());
                 }
-                let _ = conn.execute_batch("PRAGMA user_version = 22;");
             }
         }
     }
@@ -1744,10 +1763,9 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
             Ok(_) => println!("[Database] Schema v23 migration complete (coordination_milestones + coordination_interfaces)"),
             Err(e) => {
                 let s = e.to_string();
-                if !s.contains("already exists") {
-                    eprintln!("[Database] Schema v23 warning (non-fatal): {}", s);
+                if !advance_or_retry(conn, 23, &s) {
+                    return Ok(());
                 }
-                let _ = conn.execute_batch("PRAGMA user_version = 23;");
             }
         }
     }
@@ -1759,10 +1777,9 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
             Ok(_) => println!("[Database] Schema v24 migration complete (coordination_readiness)"),
             Err(e) => {
                 let s = e.to_string();
-                if !s.contains("already exists") {
-                    eprintln!("[Database] Schema v24 warning (non-fatal): {}", s);
+                if !advance_or_retry(conn, 24, &s) {
+                    return Ok(());
                 }
-                let _ = conn.execute_batch("PRAGMA user_version = 24;");
             }
         }
     }
@@ -1772,8 +1789,9 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
         match r {
             Ok(_) => println!("[Database] Schema v25 migration complete (scheduled_intents, entity_links)"),
             Err(e) => {
-                eprintln!("[Database] v25 migration failed: {}", e);
-                let _ = conn.execute_batch("PRAGMA user_version = 25;");
+                if !advance_or_retry(conn, 25, &e.to_string()) {
+                    return Ok(());
+                }
             }
         }
     }
@@ -2030,6 +2048,91 @@ fn json_to_rusqlite_params(params: &[serde_json::Value]) -> Vec<Box<dyn rusqlite
             _ => Box::new(v.to_string()) as Box<dyn rusqlite::ToSql>,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod migration_versioning_tests {
+    use super::*;
+
+    /// A migration that fails for a transient reason must NOT be recorded as
+    /// applied. Every failure arm used to stamp `user_version` anyway, so one
+    /// bad run left a table missing forever on that database and every query
+    /// against it failed for good — invisible to everyone else.
+    #[test]
+    fn a_real_failure_does_not_advance_the_version() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA user_version = 24;").unwrap();
+
+        let advanced = advance_or_retry(&conn, 25, "database is locked");
+        assert!(!advanced, "caller must be told to stop applying migrations");
+
+        let v: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, 24, "a failed migration must be retried on next launch");
+    }
+
+    /// The idempotent case: the change is already there, so the version should
+    /// advance. ALTER TABLE ADD COLUMN and CREATE TABLE both report this way,
+    /// and refusing to advance would loop forever on an already-migrated DB.
+    #[test]
+    fn an_already_applied_change_does_advance() {
+        for err in ["table rfis already exists", "duplicate column name: reasoning"] {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch("PRAGMA user_version = 10;").unwrap();
+
+            assert!(advance_or_retry(&conn, 11, err), "should advance for: {}", err);
+            let v: i64 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(v, 11, "idempotent migration must not be retried forever");
+        }
+    }
+
+    /// Migrations must be safe to run twice, because that is now what happens
+    /// after a partial failure: the next launch re-runs from the last good
+    /// version and finishes whatever was left half-done.
+    #[test]
+    fn running_every_migration_twice_is_a_no_op() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).expect("first run");
+        let first: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+
+        run_migrations(&conn).expect("second run must not fail");
+        let second: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+
+        assert_eq!(first, second);
+        assert!(first >= 25, "expected schema v25 or later, got v{}", first);
+    }
+
+    /// A half-applied v25 must complete on the next run rather than being
+    /// stranded. This is the exact shape of the bug: two CREATE TABLEs in one
+    /// batch, the first succeeding and the version stamped regardless.
+    #[test]
+    fn a_half_applied_migration_completes_on_the_next_run() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).expect("migrate");
+
+        // Simulate the damage the old code could leave behind: one of the v25
+        // tables gone, but the version still claiming v25 was done.
+        conn.execute_batch("DROP TABLE entity_links; PRAGMA user_version = 24;")
+            .unwrap();
+
+        run_migrations(&conn).expect("re-migrate");
+
+        let exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='entity_links'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(exists, 1, "the retry must recreate the missing table");
+    }
 }
 
 #[cfg(test)]
