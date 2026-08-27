@@ -674,6 +674,115 @@ stayed on screen forever, however many times you pressed Save.** `handleSave`
 folds them back into the draft. Any field added to `AI_SETTINGS_DEFAULTS` must be
 either in `aiDraft` or written back to it on save.
 
+### There is ONE assistant, and now ONE executor
+
+The app shipped **two**. In-app chat ran through `toolExecutor` with every guard the incident
+log produced. The Telegram bot chats through `POST /v1/notebook/chat/completions` in
+`api_server.rs`, which parsed its own action blocks and ran them through
+`execute_crud_action` — a second implementation that took `args.id` **on faith** (the Ölgerðin
+shape, still live), knew **seven** verb families and **none of the nine registers**, and had no
+notion of a refusal. Telegram is how a PM works from site: every safety fix had landed on the
+surface they were not using.
+
+- **The objection to routing into the renderer was false.** `api_server` runs **in-process**,
+  so Telegram already requires the app to be running. There is no headless mode to preserve.
+  Porting the guards to Rust meant ~1,000 lines duplicating `targetResolution.ts`, and two
+  copies of a safety rule drift — the exact failure being fixed.
+- **[`renderer_bridge.rs`](src-tauri/src/renderer_bridge.rs) ⇄
+  [`rendererToolBridge.ts`](src/renderer/lib/rendererToolBridge.ts).** Rust emits
+  `atlas:tool-request`; the renderer runs the ONE executor and replies via
+  `renderer_tool_result`. All three Rust call sites are routed: the action loop, the follow-up
+  loop, and **Catch-Up**, which creates rows from pasted text and is where a fabricated id does
+  most damage.
+- **The `ToolResult` travels whole.** `metadata.notApplied` is how the Rust side tells "done"
+  from "declined" — strip it and every refusal is narrated as a success again.
+- **A timeout fails loudly and is never retried against the old executor.** A write that
+  skipped target resolution is precisely what must not happen.
+- **The tool catalogue is published UP by the renderer** from `toolSchemas.ts`, never
+  hand-written in Rust. A hand-maintained second list is how Rust came to know seven verbs
+  while the renderer knew 86.
+- **Still local-only, and it now says so.** This endpoint ignores `aiProvider` by design (no
+  cost, works offline), but reported `Ollama error: connection refused` to users who had never
+  chosen Ollama. `describe_local_backend_failure()` names the real cause and which server to
+  start. Routing the chat **turn** through the renderer is the remaining half — Rust has no
+  cloud text backend, only vision.
+- Guards: `oneAssistant.test.ts` (metadata survives, no live `execute_crud_action` on that
+  path, both channels registered, bridge started at boot) + Rust `renderer_bridge::tests`.
+
+### The backup must contain the thing you are backing up
+
+`export_backup` was labelled *"Export a full backup of your data"* and saved projects, tasks,
+notes, events, settings, time entries, knowledge bases and document **metadata**. It omitted
+**every register the app exists to keep**. `import_backup` restored five collections, so it was
+not even the inverse. This is the `handoverService` lesson where the consequence is not a poor
+document but **permanent loss of the contractual record**.
+
+- **Coverage is derived, never listed.** [`backup.rs`](src-tauri/src/backup.rs) asks
+  `sqlite_master` what tables exist and dumps all of them generically. A table added in v26 is
+  in the backup the day it is created. Only **exclusions** are named — derived vectors and two
+  transient caches — and each carries a reason that ships inside the file.
+  `coverage_is_derived_from_the_schema` fails if a table is neither dumped nor excused.
+- **Restore is additive and idempotent** (`INSERT OR IGNORE`): safe against a live database,
+  safe to run twice. Foreign keys are suspended because a generic dump has no dependency order;
+  `foreign_key_check` reports anything dangling.
+- The file is written to `.part` and renamed, and the envelope is built **before** the save
+  dialog opens so a failure is reported before the user picks a destination.
+- The legacy v1.1 importer is kept and dispatched to by shape — a backup already on disk must
+  not be stranded by a format improvement.
+
+### A failed migration must not mark itself as applied
+
+Fourteen of twenty-four migration blocks stamped `PRAGMA user_version = N` in their **failure**
+arm; v7 said so in a comment. A migration that failed for a transient reason was recorded as
+complete and never retried, and every later query against the missing table failed forever on
+that one database.
+
+- `advance_or_retry()` owns the decision. `"already exists"` / `"duplicate column"` mean the
+  change **is** present, so the version advances — that is what the original tolerance was for.
+  Anything else leaves the version put, logs that it will be retried, and **stops the run** so a
+  later migration cannot build on a missing table.
+- Every migration is `IF NOT EXISTS`, so the retry is safe and finishes what the failed run left
+  half-done. **Running every migration twice is now a load-bearing property**, with a test.
+- Deliberately **not** wrapped in an outer transaction: several migrations carry their own
+  `BEGIN/COMMIT` in the SQL and SQLite has no nested transactions.
+
+### Icelandic text must never be cut at a byte offset
+
+Every one of `á é í ó ú ý þ æ ö ð` is **two bytes** in UTF-8, so `&text[..60]` lands
+mid-character about as often as not and panics with *byte index N is not a char boundary*. Eight
+sites did it, two on paths every message crosses: a preview of **every inbound Telegram message**
+and of **every model reply** on the endpoint the bot chats through. Note embedding cut at 2000
+and 300 bytes, so long Icelandic notes silently stopped being indexed for RAG.
+
+- The blast radius is wider than one request: a panic while a `std::sync::Mutex` guard is held
+  **poisons that mutex**, and all 30 `.lock().unwrap()` sites then panic too.
+- [`text.rs`](src-tauri/src/text.rs) owns it: `truncate_chars`, `truncate_ellipsis`,
+  `capitalize_first`. Cutting at a `find()` or `char_indices()` offset is already safe.
+- `capitalize_first` also fixes a quieter one: `get_mut(0..1)` returns `None` for a multi-byte
+  first letter, so exactly the Icelandic titles needing capitalisation were skipped.
+- The tests assert the **old** byte slice really panics on the same input, so they cannot go
+  vacuous — and the chunker got its first Icelandic fixture, ASCII having hidden the class
+  entirely.
+
+### RFI status — the third register to need one predicate
+
+`riskStatus.ts`'s lesson on the register the whole ÍST 35 workflow turns on, and this time the
+vocabularies had **no value in common**: the register writes
+`draft|submitted|under_review|answered|closed|rejected`, `agentContext` declared
+`open|answered|closed`, and `toolSchemas` advertised `draft|open|answered|closed|cancelled`.
+
+- The register **never** writes `open`, so five reads filtered on a value no RFI has ever held
+  and reported **zero open RFIs on every real project** — Atlas's own context, the insight
+  agent, the risk agent and two caches.
+- `toolSchemas` offered Atlas `open` and `cancelled`, which `RfiLog` cannot render (the RFI
+  fell out of every filter tab), while hiding the three the register uses.
+- [`rfiStatus.ts`](src/renderer/lib/rfiStatus.ts): `isAwaitingResponse` (the replacement for
+  `=== 'open'`), `isOpenRfi`, `isOverdueRfi` (the field is **`responseDue`**, not `dueDate`),
+  `normalizeRfiStatus`. `open` normalises to `submitted`, never `draft` — `draft` asserts the
+  RFI was never sent, which would tell a PM to issue one the consultant already has.
+- **The guard states the invariant, not a ban:** an RFI status may only be compared against a
+  value that exists. `=== 'answered'` is fine; `=== 'open'` is the silent-zero bug.
+
 ### The hand-over document must show everything, and lie about nothing
 
 [`handoverService.ts`](src/renderer/lib/handoverService.ts) is the ONE artefact a departing PM
@@ -952,7 +1061,16 @@ downgrade in safety.
    silent outcomes are bugs); it handles failure gracefully (errors surfaced, never swallowed).
 5. **Exports** — verify iframe (not popup), `downloadCSV` helper, toast feedback. Every time.
 6. New Rust command in `generate_handler![]`; new Tauri capability in `tauri.conf.json`.
-7. **New AI prompt?** It must come from `buildAtlasAgentPrompt` / `buildAtlasChatPrompt` /
+7. **New table?** It is in the backup automatically (coverage is derived) — but run
+   `cargo test backup::` to confirm, and add it to `handoverService` by hand.
+8. **Rust string cut?** Use `text.rs`. A fixed byte offset on user, document or model text
+   is a crash on Icelandic content, not a style preference.
+9. **New tool?** Telegram gets it for free through the bridge — but check it appears in
+   `renderToolCatalog('cloud')`, which is what the Rust prompt advertises.
+10. **Ran `cargo test`?** Use `-- --skip export_bindings`, or run `npm run gen:bindings`
+   afterwards. Bare `cargo test` regenerates `lib/bindings/*` WITHOUT the `bigint→number`
+   fix step and breaks `tsc`.
+11. **New AI prompt?** It must come from `buildAtlasAgentPrompt` / `buildAtlasChatPrompt` /
    `buildAtlasLoopPrompt` — never a fresh `You are a …` string. New tool? Add it to
    `toolSchemas.ts` only; the directive's tool list is generated.
 
@@ -978,6 +1096,11 @@ downgrade in safety.
 | `src/renderer/lib/taskStatus.ts` | **What "open"/"done"/"overdue" mean.** Never compare `status` to a string |
 | `src/renderer/lib/dateFormat.ts` | **All user-facing date rendering (is-IS, day first).** Never call `toLocaleDateString` directly |
 | `src/renderer/lib/riskStatus.ts` | **What "open"/"critical" mean for a risk.** `mitigating` is OPEN — never compare `status` to a string |
+| `src/renderer/lib/rfiStatus.ts` | **What "awaiting a response" means for an RFI.** The register never writes `open` — never compare `status` to a string |
+| `src-tauri/src/text.rs` | **Character-safe truncation.** Never cut Icelandic text at a byte offset |
+| `src-tauri/src/backup.rs` | Whole-database backup/restore, coverage derived from `sqlite_master`. Never hand-list tables |
+| `src-tauri/src/renderer_bridge.rs` | Rust hands tool calls to the renderer executor. **One assistant** — never add a second executor |
+| `src/renderer/lib/rendererToolBridge.ts` | The renderer half: runs the call, returns `metadata` whole, publishes the tool catalogue |
 | `src/renderer/lib/currencyFormat.ts` | **All user-facing money and number rendering (ISK, ICU-free).** Never call `Intl.NumberFormat` directly |
 | `src/renderer/lib/handoverService.ts` | The hand-over PDF — all 14 registers. Adding a register to the app means adding it here |
 | `src/renderer/lib/autonomousAgent/repeatGuard.ts` | **Hard** repeat suppression + stuck-action escalation. The prompt asking nicely never worked |
