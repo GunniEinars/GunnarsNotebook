@@ -17,6 +17,7 @@ import { AppEvent } from '../eventBus';
 import { MODELS } from '../models';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
 import { isOpenTask, isCompletedTask } from '../taskStatus';
+import { isAwaitingResponse } from '../rfiStatus';
 
 const RISK_AGENT_CONFIG: AgentConfig = {
     id: 'risk-agent',
@@ -419,7 +420,7 @@ export class RiskAgent extends BaseAgent {
      */
     private summarizeRFIs(rfis: any[]): string {
         if (rfis.length === 0) return 'No RFIs';
-        const open = rfis.filter((r) => r.status === 'open').length;
+        const open = rfis.filter((r) => isAwaitingResponse(r)).length;
         const answered = rfis.filter((r) => r.status === 'answered').length;
         return `${rfis.length} total: ${open} open, ${answered} answered`;
     }

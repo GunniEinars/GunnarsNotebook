@@ -10,6 +10,7 @@
 import { eventBus } from './eventBus';
 import { tauriAdapter } from './tauriAdapter';
 import { isCompletedTask } from './taskStatus';
+import { isAwaitingResponse } from './rfiStatus';
 
 // ============================================================================
 // Types
@@ -328,7 +329,7 @@ export function getContextSummary(context: CachedProjectContext): string {
   }
 
   // Open RFIs
-  const openRfis = context.rfis.filter((r: any) => r.status === 'open');
+  const openRfis = context.rfis.filter((r: any) => isAwaitingResponse(r));
   if (openRfis.length > 0) {
     parts.push(`Open RFIs: ${openRfis.length}`);
   }

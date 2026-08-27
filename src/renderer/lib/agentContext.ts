@@ -8,6 +8,7 @@
 import { eventBus, AppEvent } from './eventBus';
 import { tauriAdapter } from './tauriAdapter';
 import { isOpenTask, isCompletedTask } from './taskStatus';
+import { isAwaitingResponse, type RfiStatus } from './rfiStatus';
 
 // Type definitions for context data
 export interface Project {
@@ -55,7 +56,9 @@ export interface RFI {
   projectId: string;
   subject: string;
   question: string;
-  status: 'open' | 'answered' | 'closed';
+  // The register's real vocabulary (see lib/rfiStatus.ts). This declared
+  // `'open' | 'answered' | 'closed'`, a set the register never writes.
+  status: RfiStatus | string;
   createdAt: number;
   updatedAt: number;
   response?: string;
@@ -481,7 +484,9 @@ getRFIs: async (projectId: string) => {
             }
 
             // Check for unanswered RFIs
-            const openRfis = rfis.filter((r: RFI) => r.status === 'open');
+            // `status === 'open'` matched nothing — the register writes
+            // draft/submitted/under_review, never 'open'.
+            const openRfis = rfis.filter((r: RFI) => isAwaitingResponse(r));
             const oldRfis = openRfis.filter((r: RFI) => {
               const daysOpen = (now - r.createdAt) / (1000 * 60 * 60 * 24);
               return daysOpen > 5;

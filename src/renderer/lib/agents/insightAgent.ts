@@ -16,6 +16,7 @@ import { AppEvent } from '../eventBus';
 import { MODELS } from '../models';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
 import { formatDate } from '../dateFormat';
+import { isAwaitingResponse } from '../rfiStatus';
 import { isOpenTask, isCompletedTask } from '../taskStatus';
 
 const INSIGHT_AGENT_CONFIG: AgentConfig = {
@@ -264,7 +265,7 @@ export class InsightAgent extends BaseAgent {
     ).length;
 
     // Open RFIs
-    const openRfis = rfis.filter((r) => r.status === 'open').length;
+    const openRfis = rfis.filter((r) => isAwaitingResponse(r)).length;
 
     return {
       completionRate,

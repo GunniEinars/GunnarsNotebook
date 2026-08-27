@@ -30,6 +30,7 @@ import { DATA_CHANGED_EVENT } from './constants';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { recordListing } from './workingSet';
 import { normalizeTaskStatus } from './taskStatus';
+import { normalizeRfiStatus } from './rfiStatus';
 import {
   rescheduleFrom as rescheduleFromDependencies,
   findViolations as findScheduleViolations,
@@ -3409,7 +3410,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (!rfiTarget.ok) return { content: rfiTarget.message, metadata: { notApplied: true } };
           const rfiId = rfiTarget.id;
           const updates: Record<string, any> = {};
-          if (rfiStatus) updates.status = rfiStatus;
+          // Normalise before the diff, so "Answered"/"in review"/"open" land on
+          // a status the register can actually render. Passed through raw, a
+          // model saying "open" wrote a value that fell out of every filter tab.
+          if (rfiStatus) updates.status = normalizeRfiStatus(rfiStatus);
           if (rfiResponse) updates.response = rfiResponse;
           if (rfiCostImpact !== undefined) updates.costImpact = rfiCostImpact;
           if (rfiCostNote) updates.costNote = rfiCostNote;

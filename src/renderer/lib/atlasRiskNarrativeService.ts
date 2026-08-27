@@ -14,6 +14,7 @@ import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { tauriAdapter } from './tauriAdapter';
+import { isAwaitingResponse } from './rfiStatus';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { isOpenTask } from './taskStatus';
 import { isCriticalOpenRisk, isHighOpenRisk } from './riskStatus';
@@ -49,7 +50,7 @@ RULES:
 async function fetchProjectSnapshot(projectId: string) {
   const now = Date.now();
   const staleCutoff = now - 14 * 24 * 60 * 60 * 1000;
-  const openRfiStatuses = new Set(['draft', 'submitted', 'under_review']);
+  // Was a hand-rolled copy of the open set; now shared so it cannot drift.
   const openCoStatuses  = new Set(['draft', 'submitted', 'under_review', 'pending_approval']);
 
   const [tasks, rfis, risks, transmittals, cos] = await Promise.all([
@@ -65,7 +66,7 @@ async function fetchProjectSnapshot(projectId: string) {
   const blockedTasks = openTasks.filter((t: any) => t.status === 'blocked');
   const criticalTasks = openTasks.filter((t: any) => t.priority === 'critical' || t.priority === 'urgent');
 
-  const openRfis    = (rfis || []).filter((r: any) => openRfiStatuses.has(r.status));
+  const openRfis    = (rfis || []).filter((r: any) => isAwaitingResponse(r));
   const overdueRfis = openRfis.filter((r: any) => r.responseDue && r.responseDue < now);
   const staleRfis   = openRfis.filter((r: any) => r.createdAt && r.createdAt < staleCutoff);
 

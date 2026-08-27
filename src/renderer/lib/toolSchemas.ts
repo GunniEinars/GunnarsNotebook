@@ -1026,7 +1026,11 @@ const CHAT_TOOLS: ToolSchema[] = [
         type: 'object',
         properties: {
           id: { type: 'string', description: 'RFI ID' },
-          status: { type: 'string', enum: ['draft', 'open', 'answered', 'closed', 'cancelled'] },
+          // The register's real vocabulary. This used to offer `open` and
+          // `cancelled`, which RfiLog cannot render (an RFI Atlas set to
+          // either fell out of every status filter tab), while hiding
+          // `submitted`, `under_review` and `rejected`, which it does use.
+          status: { type: 'string', enum: ['draft', 'submitted', 'under_review', 'answered', 'closed', 'rejected'] },
           response: { type: 'string', description: 'Written response received' },
           costImpact: { type: 'boolean' },
           costNote: { type: 'string', description: 'Cost impact notes' },

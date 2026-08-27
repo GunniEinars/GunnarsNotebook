@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { isAwaitingResponse } from '../../lib/rfiStatus';
 import type { Task, Project } from '@/shared/types';
 import { formatDateShort } from '../../lib/dateFormat';
 import { isOpenTask, isCompletedTask } from '../../lib/taskStatus';
@@ -281,7 +282,9 @@ function DetailPanel({ task, projects, onEdit, onDelete, onStatusChange, onDesel
       // Open RFIs (up to 3)
       const rfiList = rfis.status === 'fulfilled' ? (rfis.value ?? []) : [];
       rfiList
-        .filter((r: any) => !['closed', 'answered'].includes(r.status))
+        // Was ![closed,answered], which let a REJECTED RFI show as
+        // still needing attention. Ask the shared predicate instead.
+        .filter((r: any) => isAwaitingResponse(r))
         .slice(0, 3)
         .forEach((r: any) => items.push({
           kind: 'rfi', id: r.id,

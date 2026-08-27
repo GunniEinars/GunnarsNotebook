@@ -20,6 +20,7 @@ import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, Clock, Ban, CalendarDays, CheckCircle2, HelpCircle, Send, Layers, Sparkles, ShieldAlert, FileWarning } from 'lucide-react';
 import { DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { isOverdueRfi } from '../../lib/rfiStatus';
 import { getProjectBrief } from '../../lib/livingProjectBrief';
 import type { Task } from '@/shared/types';
 import { isOpenTask } from '../../lib/taskStatus';
@@ -79,9 +80,9 @@ async function fetchBriefingData(): Promise<BriefingData> {
   });
   const blocked = openTasks.filter((t) => t.status === 'blocked');
 
-  const openRfiStatuses = new Set(['draft', 'submitted', 'under_review']);
+  // Was a hand-rolled copy of the open set; now shared so it cannot drift.
   const overdueRfis = (rfis || []).filter((r: any) =>
-    openRfiStatuses.has(r.status) && r.responseDue && r.responseDue < Date.now()
+    isOverdueRfi(r)
   ).length;
 
   const criticalRisks = (allRisks || []).filter(isCriticalOpenRisk).length;

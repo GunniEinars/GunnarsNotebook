@@ -13,6 +13,7 @@
 import { tauriAdapter } from './tauriAdapter';
 import { ragService } from './ragService';
 import { isOpenTask, isCompletedTask } from './taskStatus';
+import { isAwaitingResponse } from './rfiStatus';
 
 // ============================================================================
 // Types
@@ -235,7 +236,7 @@ class ProjectStateCache {
         (t) => t.dueDate && t.dueDate < now && isOpenTask(t)
       ).length;
       const rfiCount = rfiList.length;
-      const openRfiCount = rfiList.filter((r) => r.status === 'open').length;
+      const openRfiCount = rfiList.filter((r) => isAwaitingResponse(r)).length;
 
       // Get recent items
       const recentTasks = taskList
