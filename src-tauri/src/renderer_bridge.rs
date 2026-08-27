@@ -1,0 +1,206 @@
+//! One assistant, one executor.
+//!
+//! Gunnars Notebook shipped **two** assistants. The renderer's Atlas has 86
+//! tools and every guard the incident log produced — `resolveWriteTarget`,
+//! `wasApplied`, `diffUpdate`, `repeatGuard`, `workingSet`. The Telegram bot
+//! chats through `POST /v1/notebook/chat/completions`, which parsed its own
+//! action blocks and ran them through `execute_crud_action` in Rust: a separate
+//! executor that
+//!
+//!   * took `args.id` **on faith** — no resolution, no ambiguity refusal, no
+//!     candidate list. That is the exact shape of the Olgerdin incident, in
+//!     which sixteen title-only updates all wrote to one row and reported
+//!     success under sixteen different names — fixed on the renderer path only;
+//!   * knew seven verb families (projects, tasks, notes, events, deliverables,
+//!     finance rows, knowledge bases) and **none of the nine registers**, so
+//!     over Telegram Atlas could not touch an RFI, risk, change order,
+//!     transmittal, submittal, procurement package, coordination interface,
+//!     contact or meeting minute;
+//!   * had no `wasApplied`, so a refusal could still be narrated as a success.
+//!
+//! Telegram is how a PM uses this from site. Every safety fix had landed on the
+//! surface they were not using.
+//!
+//! The objection to routing into the renderer turns out to be false: this API
+//! server runs **in-process** with the Tauri app, so Telegram already requires
+//! the app to be running. There is no headless mode to preserve. Porting the
+//! guards into Rust would have meant ~1,000 lines duplicating
+//! `targetResolution.ts` and friends, and two copies of a safety rule drift —
+//! which is the failure this whole module exists to end.
+//!
+//! So a tool call travels: Rust parses the action block -> emits
+//! `atlas:tool-request` -> the renderer runs it through the ONE `toolExecutor`
+//! -> replies via the `renderer_tool_result` command -> the waiting Rust task
+//! resolves. If the renderer does not answer, the call **fails loudly**; it is
+//! never quietly retried against the old executor, because a write that skipped
+//! target resolution is precisely what must not happen.
+
+use once_cell::sync::Lazy;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::{command, Emitter};
+use tokio::sync::oneshot;
+
+/// How long to wait for the renderer before giving up on one tool call.
+///
+/// Generous because a tool call can hit SQLite, the vector store and an IPC
+/// round trip. Bounded because a wedged renderer must not hold a Telegram
+/// message open forever — the bot has its own timeouts and the user is waiting.
+const RENDERER_TIMEOUT: Duration = Duration::from_secs(45);
+
+static PENDING: Lazy<Mutex<HashMap<String, oneshot::Sender<serde_json::Value>>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// The model-facing tool catalogue, pushed up by the renderer at boot.
+///
+/// `toolSchemas.ts` is the single source of truth for what Atlas can call, and
+/// it is TypeScript — Rust cannot read it at compile time. Rather than
+/// hand-maintaining a second list here (which is how the Rust executor came to
+/// know seven verbs while the renderer knew 86), the renderer renders the
+/// catalogue with `renderToolCatalog()` and sends it up. Empty until it does,
+/// and the caller falls back to the built-in examples.
+static TOOL_CATALOG: Lazy<Mutex<String>> = Lazy::new(|| Mutex::new(String::new()));
+
+#[derive(Serialize, Clone)]
+struct ToolRequest {
+    #[serde(rename = "requestId")]
+    request_id: String,
+    tool: String,
+    args: serde_json::Value,
+    /// Which surface asked, so the renderer can record it in the AI audit log.
+    source: String,
+}
+
+/// Run one tool call through the renderer's `toolExecutor` and wait for it.
+///
+/// Returns the `ToolResult` as JSON: `{ content, metadata? }`. `metadata`
+/// carries `notApplied: true` when a write was refused, which is how the caller
+/// tells "done" from "declined" — see `toolOutcome.wasApplied`.
+pub async fn execute_via_renderer(
+    tool: &str,
+    args: serde_json::Value,
+    source: &str,
+) -> Result<serde_json::Value, String> {
+    let app = crate::api_server::get_app_handle()
+        .ok_or_else(|| "The app is still starting up — try again in a moment.".to_string())?;
+
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let (tx, rx) = oneshot::channel();
+
+    PENDING
+        .lock()
+        .map_err(|_| "tool bridge is unavailable".to_string())?
+        .insert(request_id.clone(), tx);
+
+    let payload = ToolRequest {
+        request_id: request_id.clone(),
+        tool: tool.to_string(),
+        args,
+        source: source.to_string(),
+    };
+
+    if let Err(e) = app.emit("atlas:tool-request", payload) {
+        PENDING.lock().ok().and_then(|mut p| p.remove(&request_id));
+        return Err(format!("Could not reach the app window: {}", e));
+    }
+
+    match tokio::time::timeout(RENDERER_TIMEOUT, rx).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(_)) => {
+            // Sender dropped without a value.
+            PENDING.lock().ok().and_then(|mut p| p.remove(&request_id));
+            Err(format!("The app window did not answer the '{}' call.", tool))
+        }
+        Err(_) => {
+            PENDING.lock().ok().and_then(|mut p| p.remove(&request_id));
+            Err(format!(
+                "'{}' timed out after {}s. Nothing was changed.",
+                tool,
+                RENDERER_TIMEOUT.as_secs()
+            ))
+        }
+    }
+}
+
+/// The renderer's reply to one `atlas:tool-request`.
+#[command]
+pub fn renderer_tool_result(
+    request_id: String,
+    result: serde_json::Value,
+) -> Result<(), String> {
+    let sender = PENDING
+        .lock()
+        .map_err(|_| "tool bridge is unavailable".to_string())?
+        .remove(&request_id);
+
+    match sender {
+        // A late reply after the timeout is normal, not an error — the waiting
+        // task has already given up and told the user.
+        None => Ok(()),
+        Some(tx) => {
+            let _ = tx.send(result);
+            Ok(())
+        }
+    }
+}
+
+/// The renderer publishes its tool catalogue so the Rust-side prompt can
+/// advertise exactly what the one executor implements.
+#[command]
+pub fn set_tool_catalog(markdown: String) -> Result<(), String> {
+    let len = markdown.len();
+    *TOOL_CATALOG
+        .lock()
+        .map_err(|_| "tool catalogue is unavailable".to_string())? = markdown;
+    println!("[Bridge] Tool catalogue published by the renderer ({} bytes)", len);
+    Ok(())
+}
+
+/// The catalogue, or empty if the renderer has not published one yet.
+pub fn tool_catalog() -> String {
+    TOOL_CATALOG.lock().map(|c| c.clone()).unwrap_or_default()
+}
+
+/// Is the renderer able to run tools right now?
+pub fn is_ready() -> bool {
+    crate::api_server::get_app_handle().is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_with_no_waiter_is_not_an_error() {
+        // The 45s timeout fires, the user is told, and the renderer replies
+        // anyway. That is a normal race, not a failure to report.
+        assert!(renderer_tool_result("never-registered".into(), serde_json::json!({})).is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_reply_resolves_the_waiting_call() {
+        let id = "test-request".to_string();
+        let (tx, rx) = oneshot::channel();
+        PENDING.lock().unwrap().insert(id.clone(), tx);
+
+        renderer_tool_result(id.clone(), serde_json::json!({ "content": "Created RFI-004." }))
+            .unwrap();
+
+        let got = rx.await.unwrap();
+        assert_eq!(got["content"], "Created RFI-004.");
+        assert!(
+            !PENDING.lock().unwrap().contains_key(&id),
+            "the pending entry must be removed so it cannot leak"
+        );
+    }
+
+    #[test]
+    fn the_catalog_round_trips() {
+        set_tool_catalog("## Tools\n- create_rfi(subject)".into()).unwrap();
+        assert!(tool_catalog().contains("create_rfi"));
+        set_tool_catalog(String::new()).unwrap();
+        assert_eq!(tool_catalog(), "");
+    }
+}

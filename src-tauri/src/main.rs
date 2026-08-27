@@ -18,6 +18,7 @@ mod llama_server_manager;
 mod ollama_client;
 mod openrouter_client;
 mod reminders;
+mod renderer_bridge;
 mod telegram_bot;
 mod text;
 
@@ -327,6 +328,10 @@ fn main() {
             commands::ai_stream_chat,
             // Backup/Export commands
             commands::export_backup,
+            // One-assistant bridge: Rust hands tool calls to the renderer
+            // executor so Telegram gets the same guards as in-app chat.
+            renderer_bridge::renderer_tool_result,
+            renderer_bridge::set_tool_catalog,
             commands::import_backup,
             // Knowledge Base commands
             commands::knowledgebase_create,

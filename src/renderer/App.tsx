@@ -48,6 +48,7 @@ import { ReminderManager } from './components/ReminderManager';
 import { JobTracker } from './components/JobTracker';
 import { CommandPalette } from './components/CommandPalette';
 import { initializeAgents, shutdownAgents } from './lib/agents/initAgents';
+import { initRendererToolBridge, shutdownRendererToolBridge } from './lib/rendererToolBridge';
 import { ollamaService } from './lib/ollamaService';
 import { aiMonitor } from './lib/aiMonitor';
 import { tauriAdapter } from './lib/tauriAdapter';
@@ -107,6 +108,11 @@ function App() {
         console.error('[App] Failed to initialize AI agents:', err);
       });
 
+    // Telegram and any other Rust-side surface execute their tool calls through
+    // THIS executor, so they inherit target resolution, wasApplied and the
+    // no-op guard instead of a second implementation that had none of them.
+    initRendererToolBridge();
+
     // Phase 8B: Start background AI monitor for overdue tasks and deadline checks
     aiMonitor.start();
 
@@ -122,6 +128,7 @@ function App() {
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      shutdownRendererToolBridge();
       shutdownAgents();
       aiMonitor.stop();
       console.log('[App] AI Agents shut down');

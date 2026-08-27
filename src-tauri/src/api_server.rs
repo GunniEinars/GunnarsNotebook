@@ -408,6 +408,22 @@ async fn handle_aog_chat_completions(
         // 'auto' = no instruction
     }
 
+    // The tool catalogue the renderer published from toolSchemas.ts — the same
+    // single source of truth in-app chat uses. Without it the prompt could only
+    // advertise the handful of action blocks hand-written above, which is how
+    // Telegram came to be unable to touch any of the nine registers.
+    let catalog = crate::renderer_bridge::tool_catalog();
+    if !catalog.trim().is_empty() {
+        system_content.push_str("\n\n");
+        system_content.push_str(&catalog);
+    } else if !crate::renderer_bridge::is_ready() {
+        // Be explicit rather than letting the model emit action blocks that
+        // cannot run: nothing is executable until the app window is up.
+        system_content.push_str(
+            "\n\nNOTE: the app window is still starting. Answer questions, but do not emit action blocks yet - they cannot be executed."
+        );
+    }
+
     let mut ollama_messages: Vec<serde_json::Value> =
         vec![serde_json::json!({ "role": "system", "content": system_content })];
 
@@ -437,17 +453,15 @@ async fn handle_aog_chat_completions(
     // Call backend via abstraction
     let router = crate::inference_backend::get_backend_router();
     let backend = router.get_backend(crate::constants::AI_BACKEND);
-    let raw_response = backend.chat_completion(
-        ollama_messages.clone(),
-        &model,
-        Some(2000),
-        Some(0.7),
-    ).await
+    let raw_response = backend
+        .chat_completion(ollama_messages.clone(), &model, Some(2000), Some(0.7))
+        .await
         .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Ollama error: {}", e),
-            )
+            // A failure must name its own cause. "Ollama error: <connect
+            // refused>" told a user with a perfectly good cloud key nothing
+            // useful, and this endpoint is local-only BY DESIGN, so the true
+            // cause is almost always that the local server is not up. Say which.
+            (StatusCode::INTERNAL_SERVER_ERROR, describe_local_backend_failure(&e, &model))
         })?;
 
     // Semaphore is automatically released when _permit goes out of scope
@@ -488,6 +502,52 @@ async fn handle_aog_chat_completions(
 }
 
 /// Notebook handler — full notebook assistant with action blocks and CRUD
+/// Turn a local inference failure into something a user can act on.
+///
+/// This endpoint — the one the Telegram bot chats through — runs against the
+/// LOCAL model on purpose, so that a message from site costs nothing and works
+/// without a network. The cost of that choice is that it ignores the cloud
+/// provider settings entirely, and the old error text ("Ollama error: ...")
+/// gave no hint of it: a user on a cloud-primary setup, with a valid key and
+/// credit, saw a connection error naming a service they had not chosen.
+///
+/// Related: `cloudErrors.ts` does the same job on the renderer side. Unknown
+/// errors show what was actually thrown rather than a confident wrong guess.
+fn describe_local_backend_failure(err: &str, model: &str) -> String {
+    let e = err.to_lowercase();
+    let backend = crate::constants::AI_BACKEND;
+    let where_ = if backend == "llamacpp" {
+        "llama-server (port 8080)"
+    } else {
+        "Ollama (port 11434)"
+    };
+
+    if e.contains("connection refused")
+        || e.contains("connect")
+        || e.contains("os error 10061")
+        || e.contains("tcp")
+    {
+        return format!(
+            "The local model server is not running. Telegram and Catch-Up always use the LOCAL model \
+             ({}) regardless of your cloud provider settings, so start {} and try again.",
+            model, where_
+        );
+    }
+    if e.contains("not found") || e.contains("no such model") || e.contains("404") {
+        return format!(
+            "{} does not have the model \"{}\" loaded. Pull or point it at the model, then try again.",
+            where_, model
+        );
+    }
+    if e.contains("timed out") || e.contains("timeout") {
+        return format!(
+            "The local model did not answer in time. On CPU a long message can exceed the limit; \
+             try a shorter one, or check {} is not still loading the model.",
+            where_
+        );
+    }
+    format!("Local model request failed ({}): {}", where_, err)
+}
 async fn handle_notebook_chat_completions(
     body: axum::body::Bytes,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
@@ -620,8 +680,42 @@ async fn handle_notebook_chat_completions(
             args
         );
 
-        match crate::commands::execute_crud_action(tool_name, args, &default_project_id) {
+        // ONE executor. This used to call execute_crud_action, a second
+        // implementation that trusted args.id, knew none of the nine
+        // registers, and had no wasApplied — so a refusal could be narrated
+        // as a success. See renderer_bridge for the full account.
+        let mut args = args;
+        if let Some(default_pid) = default_project_id.as_ref() {
+            // Give the executor the same project default the old path had, but
+            // only as a fallback — never overriding what the model named.
+            if args.get("projectId").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                if let Some(obj) = args.as_object_mut() {
+                    obj.insert("projectId".into(), serde_json::json!(default_pid));
+                }
+            }
+        }
+
+        match crate::renderer_bridge::execute_via_renderer(tool_name, args, "telegram").await {
             Ok(result) => {
+                // A refused write is NOT a success. The renderer marks one with
+                // metadata.notApplied, the same flag wasApplied() reads in-app,
+                // so the follow-up prose cannot claim a change that never
+                // happened — which is the bug this endpoint had from birth.
+                let not_applied = result
+                    .get("metadata")
+                    .and_then(|m| m.get("notApplied"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if not_applied {
+                    let reason = result
+                        .get("content")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Nothing was changed.")
+                        .to_string();
+                    println!("[ApiServer] Action '{}' was REFUSED: {}", tool_name, reason);
+                    action_errors.push(format!("{}: {}", tool_name, reason));
+                    continue;
+                }
                 println!("[ApiServer] Action '{}' succeeded: {:?}", tool_name, result);
                 action_results.push(serde_json::json!({
                     "action_index": i,
@@ -629,28 +723,11 @@ async fn handle_notebook_chat_completions(
                     "result": result.clone()
                 }));
 
-                // Emit event to frontend to refresh UI
-                if let Some(app) = get_app_handle() {
-                    // Determine the data type based on the tool name
-                    let data_type = match tool_name {
-                        "create_project" | "update_project" | "delete_project" => "project",
-                        "create_note" | "update_note" | "delete_note" => "note",
-                        "create_task" | "update_task" | "delete_task" => "task",
-                        "create_event" | "update_event" | "delete_event" => "event",
-                        "create_knowledgebase" | "link_knowledgebase" => "knowledgebase",
-                        _ => "all",
-                    };
-                    let _ = app.emit(
-                        "gunnars:data-changed",
-                        serde_json::json!({
-                            "type": data_type,
-                            "action": "created",
-                            "tool": tool_name,
-                            "result": result
-                        }),
-                    );
-                    println!("[ApiServer] Emitted data-changed event for {}", tool_name);
-                }
+                // No data-changed emit here any more: toolExecutor calls
+                // emitDataChanged() itself, with the right entity type and the
+                // real row id. This hand-rolled version guessed the type from
+                // the tool name, fell back to "all", and always reported
+                // action "created" even for an update or a delete.
 
                 // If there are more actions, ask AI what to do with this result
                 if i + 1 < action_blocks.len() {
@@ -713,12 +790,35 @@ async fn handle_notebook_chat_completions(
                             follow_up_tool, follow_up_args
                         );
 
-                        match crate::commands::execute_crud_action(
+                        // Same one executor as the first pass. A follow-up
+                        // action is still a write, and it had exactly the same
+                        // problem: no target resolution, no notApplied.
+                        match crate::renderer_bridge::execute_via_renderer(
                             follow_up_tool,
                             follow_up_args,
-                            &default_project_id,
-                        ) {
+                            "telegram",
+                        )
+                        .await
+                        {
                             Ok(follow_up_result) => {
+                                let refused = follow_up_result
+                                    .get("metadata")
+                                    .and_then(|m| m.get("notApplied"))
+                                    .and_then(|v| v.as_bool())
+                                    .unwrap_or(false);
+                                if refused {
+                                    let reason = follow_up_result
+                                        .get("content")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("Nothing was changed.")
+                                        .to_string();
+                                    eprintln!(
+                                        "[ApiServer] Follow-up '{}' was REFUSED: {}",
+                                        follow_up_tool, reason
+                                    );
+                                    action_errors.push(format!("{}: {}", follow_up_tool, reason));
+                                    break;
+                                }
                                 println!(
                                     "[ApiServer] Follow-up action '{}' succeeded: {:?}",
                                     follow_up_tool, follow_up_result
@@ -998,10 +1098,35 @@ async fn handle_catchup_analysis(
             .unwrap_or("");
         let args = block.get("args").cloned().unwrap_or(serde_json::json!({}));
 
-        match crate::commands::execute_crud_action(tool_name, args, &project_id) {
-            Ok(item) => items_created.push(item),
+        // Catch-Up writes go through the one executor too. This endpoint
+        // creates tasks and events from a wall of pasted text, which is
+        // precisely where a fabricated id or a silent no-op does most damage.
+        let mut args = args;
+        if let Some(obj) = args.as_object_mut() {
+            if obj.get("projectId").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                obj.insert("projectId".into(), serde_json::json!(project_id));
+            }
+        }
+        match crate::renderer_bridge::execute_via_renderer(tool_name, args, "catchup").await {
+            Ok(item) => {
+                let refused = item
+                    .get("metadata")
+                    .and_then(|m| m.get("notApplied"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if refused {
+                    let reason = item
+                        .get("content")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Nothing was changed.")
+                        .to_string();
+                    errors.push(format!("{}: {}", tool_name, reason));
+                } else {
+                    items_created.push(item);
+                }
+            }
             Err(e) => {
-                eprintln!("[ApiServer] CRUD action '{}' failed: {}", tool_name, e);
+                eprintln!("[ApiServer] Action '{}' failed: {}", tool_name, e);
                 errors.push(format!("{}: {}", tool_name, e));
             }
         }

@@ -317,6 +317,10 @@ const channelMap: Record<string, string> = {
   'db:query': 'db_query',
   'db:execute': 'db_execute',
 
+  // One-assistant bridge: Rust hands a tool call to the renderer executor
+  'bridge:toolResult': 'renderer_tool_result',
+  'bridge:setToolCatalog': 'set_tool_catalog',
+
   // Backup/Export
   'export:backup': 'export_backup',
   'import:backup': 'import_backup',
