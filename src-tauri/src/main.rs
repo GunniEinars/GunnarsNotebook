@@ -18,6 +18,7 @@ mod ollama_client;
 mod openrouter_client;
 mod reminders;
 mod telegram_bot;
+mod text;
 
 use crate::encryption::initialize as init_encryption;
 use crate::health_monitor::start_health_monitor;

@@ -1319,11 +1319,18 @@ fn chunk_text(text: &str, target_chunk_size: usize) -> Vec<String> {
         }
 
         // Forced advance: single paragraph larger than target — include it anyway
-        // (the sentence-splitter below will break it up)
+        // (the sentence-splitter below will break it up).
+        //
+        // NOTE: this branch is currently UNREACHABLE. `current` is reset to empty
+        // at the top of every outer pass and the inner loop only breaks when
+        // `!current.is_empty()`, so the first paragraph is always consumed and
+        // `para_count` is never 0. Kept because the outer loop may be refactored,
+        // and the cut is character-safe either way: para.len() is BYTES while
+        // target_chars counts CHARACTERS, so the old `&para[..take]` would have
+        // split an Icelandic character the moment this branch became live.
         if para_count == 0 {
             let para = paragraphs[para_idx];
-            let take = para.len().min(target_chars * 3);
-            current.push_str(&para[..take]);
+            current.push_str(crate::text::truncate_chars(para, target_chars * 3));
             para_idx += 1;
             para_count = 1;
         }
@@ -1767,6 +1774,50 @@ mod tests {
         let chunks = chunk_text(text, 500);
         for chunk in &chunks {
             assert!(chunk.trim().len() >= 20, "chunk too short: '{}'", chunk);
+        }
+    }
+
+    #[test]
+    /// The chunker had no Icelandic coverage at all — every fixture was ASCII,
+    /// where one byte is one character and this whole class of cut bug is
+    /// invisible. Asserts the REACHABLE paths (accumulation, the overlap rewind,
+    /// and the sentence-splitting second pass) carry multi-byte text intact.
+    #[test]
+    fn test_chunk_text_icelandic_survives_every_reachable_path() {
+        let sentence = "Þakvinna á Menningarhúsinu í Skagafirði tefst vegna ósvaraðrar fyrirspurnar RFI-004. ";
+        assert!(
+            sentence.len() > sentence.chars().count(),
+            "fixture must be multi-byte or this test proves nothing"
+        );
+
+        // One giant paragraph drives the second-pass sentence splitter; the
+        // many-paragraph document drives accumulation and the overlap rewind.
+        let many = vec![sentence.repeat(4); 60].join("
+
+");
+        for text in [sentence.repeat(300), many] {
+            let chunks = chunk_text(&text, 500);
+            assert!(!chunks.is_empty(), "Icelandic input produced no chunks");
+            assert!(
+                !chunks.iter().any(|c| c.contains(char::REPLACEMENT_CHARACTER)),
+                "a cut split a character and produced U+FFFD"
+            );
+            // The second pass reassembles sentences and normalises whitespace,
+            // so a chunk is not a verbatim substring — but the Icelandic
+            // characters themselves must all survive the trip. A byte-split
+            // would have panicked before reaching this assertion at all.
+            let src_eth = text.matches('ð').count();
+            let out_eth: usize = chunks.iter().map(|c| c.matches('ð').count()).sum();
+            assert!(src_eth > 0, "fixture lost its multi-byte characters");
+            assert!(
+                out_eth >= src_eth,
+                "multi-byte characters were dropped: {} in, {} out",
+                src_eth,
+                out_eth
+            );
+            for c in &chunks {
+                assert!(c.chars().count() > 0);
+            }
         }
     }
 

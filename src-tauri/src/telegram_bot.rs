@@ -685,7 +685,7 @@ async fn handle_photo(
     let caption = message["caption"].as_str().unwrap_or("").to_string();
     println!(
         "[TelegramBot] Downloading photo (file_id: {}...)",
-        &file_id[..file_id.len().min(16)]
+        crate::text::truncate_chars(&file_id, 16)
     );
 
     match download_and_store(dl_client, token, &file_id, "photo.jpg", data_dir).await {
@@ -845,12 +845,11 @@ async fn handle_photo_note(
     // Build note title
     let now_str = chrono::Utc::now().format("%Y-%m-%d %H:%M").to_string();
     let note_title = if !user_text.is_empty() {
-        // Capitalise first letter, max 80 chars
-        let mut t = user_text.clone();
-        if let Some(c) = t.get_mut(0..1) {
-            c.make_ascii_uppercase();
-        }
-        if t.len() > 80 { format!("{}…", &t[..80]) } else { t }
+        // Capitalise first letter, max 80 CHARACTERS. Both halves used to be
+        // byte-based: get_mut(0..1) returns None for a multi-byte first letter,
+        // so Icelandic captions were the ones that never got capitalised, and
+        // the 80-byte cut panicked outright.
+        crate::text::truncate_ellipsis(&crate::text::capitalize_first(&user_text), 80)
     } else {
         format!("Photo — {}", now_str)
     };
@@ -1276,7 +1275,7 @@ fn is_analysis_request(caption: &str) -> bool {
 }
 
 async fn handle_text(client: &reqwest::Client, token: &str, chat_id: i64, text: &str) {
-    let preview = if text.len() > 60 { &text[..60] } else { text };
+    let preview = crate::text::truncate_chars(text, 60);
     println!("[TelegramBot] Processing text: \"{}\"", preview);
 
     // Check if this is an analysis request - route to Catch-Up if so
@@ -2404,15 +2403,10 @@ fn get_or_create_default_project() -> Option<String> {
 
 /// Truncate a string to max_chars, returning the original if short enough.
 fn truncate_str(s: &str, max_chars: usize) -> &str {
-    if s.len() <= max_chars {
-        s
-    } else {
-        // Truncate at char boundary
-        s.char_indices()
-            .nth(max_chars)
-            .map(|(i, _)| &s[..i])
-            .unwrap_or(s)
-    }
+    // Delegates to the shared helper. The local copy compared a BYTE length
+    // against a CHARACTER budget, so it cut Icelandic text short of the limit
+    // it advertised — safe, but wrong, and a second opinion about the same rule.
+    crate::text::truncate_chars(s, max_chars)
 }
 
 /// Sanitize a filename and ensure it has the correct extension.

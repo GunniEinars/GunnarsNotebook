@@ -1723,11 +1723,7 @@ pub async fn note_update_embedding(note_id: String) -> Result<bool, String> {
         note_data.ok_or_else(|| format!("Note {} not found", note_id))?;
 
     // Use plain_text for embedding (cleaner, no markdown/HTML noise)
-    let text_for_embedding = if plain_text.len() > 2000 {
-        &plain_text[..2000]
-    } else {
-        &plain_text
-    };
+    let text_for_embedding = crate::text::truncate_chars(&plain_text, 2000);
 
     if text_for_embedding.trim().is_empty() {
         println!("[NoteEmbedding] Note {} has empty content, skipping embedding", note_id);
@@ -1751,11 +1747,7 @@ pub async fn note_update_embedding(note_id: String) -> Result<bool, String> {
 
     // 3. Upsert into document_embeddings (synchronous — no await)
     let source = format!("note:{}", id);
-    let content_preview = if plain_text.len() > 300 {
-        &plain_text[..300]
-    } else {
-        &plain_text
-    };
+    let content_preview = crate::text::truncate_chars(&plain_text, 300);
     let now = chrono::Utc::now().timestamp_millis();
 
     // Convert f32 embedding to bytes

@@ -596,7 +596,7 @@ async fn handle_notebook_chat_completions(
         "[ApiServer] Found {} action blocks in response",
         action_blocks.len()
     );
-    println!("[ApiServer] Raw LLM response (first 200 chars): {}", &raw_response[..raw_response.len().min(200)]);
+    println!("[ApiServer] Raw LLM response (first 200 chars): {}", crate::text::truncate_chars(&raw_response, 200));
 
     let mut action_results: Vec<serde_json::Value> = vec![];
     let mut action_errors: Vec<String> = vec![];

@@ -1363,7 +1363,7 @@ pub fn project_export_doc(
             md.push_str(&format!("### {}\n\n", title));
             if !text.is_empty() {
                 let preview = if text.len() > 500 {
-                    &text[..500]
+                    crate::text::truncate_chars(&text, 500)
                 } else {
                     text.as_str()
                 };

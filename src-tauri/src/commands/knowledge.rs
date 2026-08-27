@@ -929,7 +929,7 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
                     "assetId": result.asset_id,
                     "name": result.section_title.unwrap_or_else(|| "Document Section".to_string()),
                     "score": result.score as i64,
-                    "preview": if result.text.len() > 300 { format!("{}...", &result.text[..300]) } else { result.text },
+                    "preview": crate::text::truncate_ellipsis(&result.text, 300),
                     "pageNumber": result.page_number,
                     "tokenEstimate": result.token_estimate,
                     "source": "semantic_chunk"
@@ -973,7 +973,7 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
                     "id": doc.id,
                     "name": doc.name,
                     "score": score,
-                    "preview": if doc.content.len() > 200 { format!("{}...", &doc.content[..200]) } else { doc.content.clone() },
+                    "preview": crate::text::truncate_ellipsis(&doc.content, 200),
                     "source": "legacy_document"
                 }));
             }
