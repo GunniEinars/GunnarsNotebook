@@ -960,6 +960,23 @@ async fn handle_notebook_chat_completions(
 }
 
 /// Catch-Up Analysis handler — extracts tasks, events, notes from text/image
+/// Which entity a tool creates, for counting.
+///
+/// The old Rust executor returned a payload carrying its own `"type"`. The
+/// renderer returns a ToolResult, which does not — so the count has to come
+/// from the tool name. Anything unrecognised counts as "other" rather than
+/// silently landing in one of the three named buckets.
+fn entity_type_for_tool(tool: &str) -> &str {
+    match tool {
+        t if t.ends_with("_task") || t == "create_tasks" || t == "update_tasks" => "task",
+        t if t.ends_with("_event") => "event",
+        t if t.ends_with("_note") => "note",
+        t if t.ends_with("_project") => "project",
+        t if t.ends_with("_rfi") => "rfi",
+        t if t.ends_with("_risk") => "risk",
+        _ => "other",
+    }
+}
 async fn handle_catchup_analysis(
     Json(req): Json<AnalyzeRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<AnalyzeResponse>)> {
@@ -1122,7 +1139,17 @@ async fn handle_catchup_analysis(
                         .to_string();
                     errors.push(format!("{}: {}", tool_name, reason));
                 } else {
-                    items_created.push(item);
+                    // Shape the result so the summary below can still count by
+                    // entity. The renderer returns a ToolResult {content,
+                    // metadata}, which has no `type` — pushing it raw would make
+                    // task_count/event_count/note_count all zero and report
+                    // "no items" after creating them. Derive the type from the
+                    // tool name, which is the thing that actually knows.
+                    items_created.push(serde_json::json!({
+                        "type": entity_type_for_tool(tool_name),
+                        "tool": tool_name,
+                        "content": item.get("content").cloned().unwrap_or(serde_json::Value::Null),
+                    }));
                 }
             }
             Err(e) => {

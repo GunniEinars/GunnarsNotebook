@@ -164,6 +164,18 @@ describe('the Rust side does not keep a second executor', () => {
     expect(apiServer).toContain('notApplied');
   });
 
+  it('Catch-Up still counts what it created', () => {
+    // The old Rust executor returned a payload carrying its own "type"; the
+    // renderer returns a ToolResult, which does not. Pushing that raw made
+    // task_count/event_count/note_count all zero, so Catch-Up would report
+    // "no actionable items" straight after creating them — the exact
+    // report-a-success-as-nothing failure this work exists to stop.
+    expect(apiServer).toContain('entity_type_for_tool');
+    const loop = apiServer.slice(apiServer.indexOf('handle_catchup_analysis'));
+    expect(loop).not.toContain('items_created.push(item)');
+    expect(loop).toContain('"type": entity_type_for_tool(tool_name)');
+  });
+
   it('the bridge replies are registered as commands', () => {
     const main = fs.readFileSync(path.join(RUST, '..', 'src', 'main.rs'), 'utf8');
     expect(main).toContain('renderer_bridge::renderer_tool_result');
