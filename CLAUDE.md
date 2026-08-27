@@ -54,7 +54,7 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
 |---|---|
 | Frontend | React 18 (TypeScript), Tailwind, Framer Motion, Zustand |
 | Desktop shell | Tauri v2 (Rust) — **NEVER Electron** |
-| Database | SQLite via Tauri plugins — **schema v24** |
+| Database | SQLite via Tauri plugins — **schema v25** |
 | Build | Vite (frontend), Tauri CLI |
 | Charts / UI | Recharts, Shadcn UI + Radix |
 
@@ -238,6 +238,32 @@ validity — so an ambiguous one is a hazard, and `3/4/2026` is simply unreadabl
 that wrapped `toLocaleDateString` became self-recursive when the body was rewritten, so
 `DeliverablesTracker` recursed until the stack blew. If a file needs a date, import it.
 
+### Money — [`currencyFormat.ts`](src/renderer/lib/currencyFormat.ts)
+
+The date rule, applied to money, and for the same reason. **Every user-facing amount goes
+through `formatCurrency` / `formatNumber`** — they assemble the digits (`486.500.000 kr.`)
+and never ask Intl for a locale. `Intl.NumberFormat('is-IS', { currency: 'ISK' })` does not
+throw on a WebView2 with trimmed ICU data; it silently renders the machine locale's format.
+Guard: `currencyFormat.test.ts` asserts the **literal** output, and `localeDiscipline.test.ts`
+fails on any `Intl.NumberFormat` outside the module.
+
+- **Project money is ISK.** The hand-over PDF formatted `en-US`/`USD`, printing a 486.500.000 kr.
+  budget as `$486,500,000` on a Verkís contract document. `costTrackingService.formatCurrency`
+  and `timeTrackingService.formatCost` both defaulted to USD as well — those are project budget
+  and labour cost, not billing. **`pricingConfig.ts` is the one place USD is correct** (AI API
+  pricing is quoted in dollars by the provider) and is allowlisted in the guard.
+- **The date sweep damaged money.** It was a codemod over `toLocaleString()`, which caught
+  `Number.prototype.toLocaleString` alongside `Date.prototype.toLocaleString`. Ten places ended
+  up rendering money and counts through `formatDateTime`: project budgets on `ProjectCard`,
+  `ProjectDetail`, `HandoverView` and the exported report all showed a **date in 1985**, and
+  `atlasRiskNarrativeService` handed Atlas `"07.01.1970 03:47"` as a project's pending cost
+  impact to reason about. `tsc` cannot see this — both sides are `number`. `localeDiscipline.test.ts`
+  has a rule for it specifically.
+- **Times were never swept at all.** 21 `toLocaleTimeString([], …)` calls followed the machine
+  locale, so every timestamp read `2:30 PM` on an en-US install instead of `14:30`. Use
+  `formatTime`. `formatDateLong` exists for the two client-facing places that want
+  `15. október 2026`, and `MONTHS_IS_SHORT` is exported for callers building their own label.
+
 ### Export / print
 
 Every export must have: **(1)** `printHtmlReport(html)` from `exportUtils.ts` — iframe, not popup;
@@ -251,7 +277,7 @@ the table into a `no-break` div.
 ## 5. PROJECT CONTEXT
 
 Engineering PM app for **Verkís hf.** (Icelandic engineering consultancy). Icelandic-language content,
-ÍST 35:2018 construction contract workflows. Schema **v24** (history: `src-tauri/CLAUDE.md`).
+ÍST 35:2018 construction contract workflows. Schema **v25** (history: `src-tauri/CLAUDE.md`).
 
 ### Registers
 
@@ -557,6 +583,34 @@ that were never done**, quietly corrupting completion metrics and health history
   model actually uses (archived/shelved/cancelled/dropped).
 - Guard: `taskStatus.test.ts`.
 
+### A risk being mitigated is still a risk — ask [`riskStatus.ts`](src/renderer/lib/riskStatus.ts)
+
+`taskStatus.ts`'s lesson, repeated on a register that had no guard. `risk.status === 'open'`
+was written out ~15 times — the register's own counters, the dashboard summary row, the PM
+briefing, the task intel panel, the weekly client report, the daily digest, Atlas's urgency
+scoring, the risk→task chain rule and the hand-over PDF.
+
+Rust stores `status` as free text, and **two different enums were declared for it**:
+`RiskRegister.tsx` said `'open' | 'mitigated' | 'closed' | 'accepted'`, while
+`scheduleRiskService.ts` said `'open' | 'mitigating' | 'closed' | 'occurred'`. So `mitigating`
+— reachable, and written by Atlas through `update_risk` — matched **none** of those fifteen
+checks. On the live Menningarhúsið í Skagafirði register that hid the highest-scoring risk in
+the project (score 25, *"Mikil vexti á fjárfærslum vegna frammáttu á samningi"*): counted as
+neither open nor critical, absent from Atlas's urgency score, the weekly report and the
+hand-over. The register read `7 total · 0 open · 0 critical` on a project with a live 25.
+
+- `isOpenRisk(r)` / `isClosedRisk(r)` / `isCriticalOpenRisk(r)` / `isHighOpenRisk(r)`.
+- **`mitigating` is NOT terminal** — mitigation in progress is unfinished work with an owner.
+  Nor is `occurred`: a risk that materialised needs more attention, not less. Terminal is
+  exactly `mitigated | accepted | closed`.
+- An unknown status counts as **open**, same asymmetry as tasks: losing a risk off the
+  register is worse than showing one too many.
+- `riskScoreOf(r)` reads `riskScore ?? risk_score` — six of the fifteen call sites hand-wrote
+  that fallback and the rest did not, so a legacy row scored 0 in some widgets only.
+- Score bands (`riskLevel`, `RISK_LEVEL_LABEL`, `RISK_LEVEL_COLOR`) live here too, so the
+  register, the PDF and Atlas cannot drift apart.
+- Guard: `riskStatus.test.ts`, which replays the seven real Menningarhúsið rows.
+
 ### A failure must name its own cause
 
 Reported live: Gemini began failing with *"check your API key and model"* — the
@@ -619,6 +673,194 @@ held the new value while `aiDraft` still held the old one: **"Unsaved changes"
 stayed on screen forever, however many times you pressed Save.** `handleSave`
 folds them back into the draft. Any field added to `AI_SETTINGS_DEFAULTS` must be
 either in `aiDraft` or written back to it on save.
+
+### The hand-over document must show everything, and lie about nothing
+
+[`handoverService.ts`](src/renderer/lib/handoverService.ts) is the ONE artefact a departing PM
+hands to whoever takes over, and it had no test at all — so it drifted badly. It rendered six
+registers while the app maintained fourteen, and an absent section is indistinguishable from an
+empty one, so it *looked* complete. **When a register is added to the app, it is added here**;
+`handoverCoverage.test.ts` fails otherwise.
+
+- **Every section renders even when empty**, saying so. A reader must be able to tell "nothing
+  recorded" from "left out of the document". The cover carries a contents index with counts.
+- **Hand-written mock data validated nothing.** The tests used the *declared* type names and
+  passed while the document was broken against every real row. Field names verified against live
+  IPC output: a change order carries **`coNumber`, `costImpact`, `dateRaised`/`dateApproved`** —
+  there is no `coNo`, no `value`, no `dateSubmitted`. A task carries **`assignee`**, not
+  `assignedTo`. Reading the wrong ones printed a UUID fragment, a `—` date, and a
+  change-order total of **`0 kr.`** — a lie about money on a contract document.
+- **`||`, not `??`, for identifier fallbacks.** Eight live change orders carry `coNumber: ''`,
+  and `??` passes an empty string through, so those rows printed a blank reference cell.
+  `rowRef()` takes the first non-blank candidate.
+- **Recipient fields hold either a name or a JSON array** — two live transmittals store
+  `["Arkís ehf.-Birgir Teitsson", …]`. `peopleList()` renders names, never raw brackets.
+- Use `isOpenTask` / `isOpenRisk`, never a string compare: the old `status !== 'done'` listed
+  shelved work to the incoming owner, and `archived` is excluded from the completion denominator.
+- Everything is HTML-escaped (`esc`). An unescaped `&` in a project name silently truncated the
+  rest of the document.
+- Priority-action cards are earned by a row — a card that fires at zero ("0 Blocked tasks —
+  unblock immediately") teaches the reader to skip the section.
+- The confirmation toast says **"Print dialog opened"**, not "PDF downloaded": nothing is saved
+  until the user picks a destination, and the dialog's contents list is kept in step with the
+  sections it actually renders.
+
+### Atlas must escalate, not repeat — [`repeatGuard.ts`](src/renderer/lib/autonomousAgent/repeatGuard.ts)
+
+Replayed from the live Menningarhúsið action log: **191 actions over ten weeks, 156 of them
+(82%) `update_task`.** One task was "updated" **fifteen times** with an identical result
+summary; others 14×, 13×, 9×, 8×, 7×, 5×. On 18 June the same task was re-updated **eight times
+in one day at exactly 35-minute intervals** — the loop's own minimum cycle — each time
+re-asserting a status the row already had. Only **five** actions in the whole period created
+anything new, and 16 near-identical Telegram alerts went out, 10 of them inside `alertQuality`'s
+own 6h window (it fingerprints the message TEXT, and the model rewords it every cycle).
+
+The only thing standing in the way was a line of prompt text: `AGENT HISTORY — RECENT ACTIONS
+(do NOT repeat these)`. That is a request, not a rule. The `create_note` path had already learned
+this and been given a hard guard — the comment on it literally reads *"AI sometimes ignores the
+advisory text"* — but the lesson was never generalised to writes.
+
+- **`checkRepeat()` is a hard filter at execution time**, not a hint. Windows per family:
+  `update_*` 24h, `create_*` 72h, `send_telegram_message` 12h keyed on the PROJECT, not the prose.
+- **Suppression is logged as `skipped` with its reason.** A silently dropped action would hide
+  exactly the behaviour the guard exists to expose.
+- **`getStuckActions()` / `renderStuckActionsForPrompt()` escalate.** After `STUCK_THRESHOLD` (3)
+  attempts the planner is told what it already tried and instructed to do something different —
+  raise a risk, raise an RFI, ask the user. Going quiet is not the goal; changing approach is.
+- Only **successful** actions count. A failed write changed nothing, so retrying it is legitimate.
+- Guard: `repeatGuard.test.ts`, which replays the eight-in-one-day run.
+
+**Compounding fix: [`updateDiff.ts`](src/renderer/lib/updateDiff.ts).** An update that changes
+nothing is not an action. `diffUpdate()` compares the patch against the current row and refuses
+with `notApplied` when every supplied field already matches — killing the write, the data-changed
+event that woke the loop again, and the false "success" in the action log. Deliberately
+conservative: it only reports a no-op when EVERY field provably matches, ignores `kanbanColumn`
+(derived from status), compares an ISO date against its epoch equivalent, and compares tag arrays
+by content. Its refusal message ends with the `wasApplied()` contract sentence.
+
+### Atlas can act in the future — [`intentRunner.ts`](src/renderer/lib/autonomousAgent/intentRunner.ts)
+
+Nothing in the app could act later. The one future-facing mechanism was `snoozeService`, which is
+the **inverse** — it hides a task from the agent. So "chase this Friday if it is still open" had
+nowhere to live, which is part of why Atlas kept re-nudging *now*.
+
+`scheduled_intents` (schema **v25**) stores a deferred, **conditional** commitment. The condition
+is evaluated in TypeScript, never SQL, because what "still open" means lives in `taskStatus.ts`
+and the database must not grow a second opinion about it.
+
+- Conditions: `always`, `task_open`, `rfi_unanswered`, `deliverable_not_issued`.
+- **An intent whose reason has cleared expires with a recorded reason — it never fires.** A
+  reminder that nags about finished work teaches the user to ignore reminders.
+- An **unrecognised** condition fires rather than being dropped: losing a commitment the user
+  asked for is worse than one redundant reminder.
+- Runs **before** the rate-limit check in `tickInterval` — a promise the user asked Atlas to keep
+  must not be skipped because the planning budget ran out. It costs no model call.
+- `renderPendingIntentsForPrompt()` tells the planner what it has already promised, so it neither
+  double-promises nor acts now on something it deliberately deferred.
+- Tools: `schedule_reminder`, `list_reminders`. Guard: `intentRunner.test.ts`.
+
+### The graph needs edges — `entity_links` (v25)
+
+The only cross-register links in the schema were `change_orders.linked_rfi_id` and
+`transmittals.linked_rfi_id`. **There was no RFI→task link at all**, so "this RFI answer affects
+Monday's pour" could only ever be inferred from prose, never derived. `entity_links` is one
+generic edge table (`from_type/from_id → to_type/to_id`, `relation`) serving that and the
+conversation→entity links. `entity_link_list` matches in BOTH directions — an RFI asks what it
+affects, a task asks what is blocking it, and neither should have to ask twice. Re-asserting the
+same edge is idempotent (`INSERT OR IGNORE`), because refusing would make the caller handle a
+non-problem. Tools: `link_entities`, `list_links`.
+
+### Atlas has one inbound sense — `outlook_fetch_inbox`
+
+Until this existed the ONLY way information entered the app was a human typing or pasting it.
+Atlas could reason across nine registers and learn nothing on its own. `scripts/outlook_inbox.ps1`
+reads classic Outlook over COM and emits JSON; `outlook_fetch_inbox` (in `system.rs`) runs it.
+
+- **Classic Outlook only.** `Outlook.Application` resolves to `OUTLOOK.EXE`; new Outlook
+  (`olk.exe`) is a web wrapper with **no COM/MAPI surface**, so having it open does not help.
+- **Format filter dates with `InvariantCulture`.** This machine is is-IS, where `MM/dd/yyyy`
+  renders with dots and Outlook silently reads the date back wrong.
+- **`Restrict()` is not trustworthy on this mailbox** — it returns items outside the window. The
+  list is sorted newest-first and the scan stops at the first item past the cutoff instead.
+- **Resolve PowerShell by ABSOLUTE path.** The packaged app inherits no shell PATH; a bare
+  `powershell.exe` failed with "program not found" — found by testing through the built app, not
+  the script. The script itself is embedded with `include_str!` so it behaves identically in dev
+  and packaged and cannot go missing from an install.
+- **Strictly read-only**: never sends, moves, deletes or marks read. Reading is safe to retry;
+  everything else needs a human decision. Bounded at 90s so a wedged COM call cannot hang the app.
+- Tools: `fetch_inbox`, then `log_email` to file it into the Email Register.
+
+### The inbound sense runs on a timer — [`inboxWatcher.ts`](src/renderer/lib/inboxWatcher.ts)
+
+`fetch_inbox` lets Atlas read mail when it decides to. That still leaves the interesting case
+impossible: a consultant answers an RFI at 16:40 and nobody finds out until someone thinks to ask.
+The watcher polls (opt-in, default OFF — `inboxWatchEnabled` / `inboxWatchMinutes`) and hands
+anything relevant to the planning cycle.
+
+- **It never files mail by itself.** The Email Register is a user-visible project record, and
+  auto-filing every message would flood it. The watcher only decides "this concerns project X" and
+  lets the planning cycle choose `log_email` / `create_rfi` / `create_task` / ignore.
+- **Relevance is matched, not guessed** — project number, full name, a distinctive token, an
+  abbreviation, or a sender already on that project's correspondence. No model call, so it is cheap
+  enough to run often.
+- **The abbreviation rule reads FROM the message, not from the project name.** Real mail says
+  "RE: M-hús, loftræsing í varðveisluhúsi", never "Menningarhúsið í Skagafirði". Generating a guess
+  from the token fails, because the abbreviation takes a syllable from the MIDDLE of the compound
+  ("menningar-HÚS-ið"). And `norm()` must strip **commas**: with only `-_.` stripped, "m hús," is
+  followed by a comma and the match silently fails. Both bugs were caught by
+  `inboxWatcher.test.ts` using the real subject lines — and a watcher that matches nothing looks
+  exactly like one that works, which is why the tests use live mail rather than invented examples.
+- Seen messages are remembered by Outlook **EntryID**, so nothing is raised twice.
+- A match queues a reactive trigger for that project, so mail that just landed is reasoned about in
+  THIS cycle rather than next hour's.
+
+**Impact links are read back, not only written.** `observationLayer` resolves `entity_links` into
+labelled edges (`RFI-007 --affects--> task "Steypuvinna"`) and the planner is instructed to reason
+about consequence from them. Writing edges that nobody reads would leave downstream impact exactly
+as inferable-from-prose as it was before the table existed.
+
+### Atlas now sees the whole board
+
+The loop observed nine registers and read **none** of: the inbox, the meeting record, the
+deliverables board, or the calendar. So "what will burn me this week?" was answered without
+looking at any of them — on the live project that hid 18 email-intel rows and 34 notes while the
+agent re-nudged one task fifteen times. `observationLayer` now also produces `emailSummary`,
+`meetingSummary`, `deliverableSummary` and `calendarSummary`, and **every actionable row carries
+`[id:…]`** (the `planningPromptIds.test.ts` rule) so the signal is reachable, not just visible.
+`update_email` was added at the same time — an email that could be flagged but never closed out
+gets re-flagged every cycle forever.
+
+### A setting you cannot change is not a setting
+
+`NumericField` in `Settings.tsx` was a controlled input that propagated a keystroke only when
+the value was ALREADY in range:
+
+```ts
+const n = parseInt(e.target.value, 10);
+if (!isNaN(n) && n >= min && n <= max) onChange(n);   // the ONLY commit path
+```
+
+To type any multi-digit number you must pass through a shorter prefix, and that prefix is below
+the minimum — so it is rejected and the box snaps back before you finish. **Seven of the ten
+numeric AI settings could not be edited at all**: chat max output (min 128), deep analysis output
+(min 256), tool output (min 64) and actions-per-day (min 10) were entirely un-typeable; only the
+fields with min ≤ 1 worked, which is why actions-per-HOUR seemed fine and actions-per-DAY did not.
+
+The field now keeps its raw text locally, commits live only when the text is already valid, and
+**clamps on blur/Enter**. An empty or nonsense box reverts to the last good value rather than
+writing NaN into settings. Guards: `numericField.test.ts` (which also asserts the OLD rule blocked
+each case, so the test cannot go vacuous) and `settingsCoverage.test.ts`.
+
+**`settingsCoverage.test.ts` is the end-to-end guard**: every key in `AI_SETTINGS_DEFAULTS` must be
+referenced somewhere in `Settings.tsx`, the save path must spread `...aiDraft` rather than listing
+fields by hand, and the dirty check must derive from the settings keys. Adding a setting with no
+way to change it is otherwise invisible until a user reports it.
+
+**Checking is not acting.** `inboxWatchMinutes` controls how often Atlas LOOKS at Outlook (no AI
+call, no writes). `autonomousActionsPerHour` caps what it may CHANGE — it becomes a minimum
+interval between writes (`3_600_000 / actionsPerHour`), so 2/hour means one write every 30 min.
+Two numbers next to each other invite the reading that they are the same budget; the Settings copy
+now says outright that they are not.
 
 ### No function may call itself with no way out
 
@@ -735,6 +977,14 @@ downgrade in safety.
 | `src/renderer/lib/scheduling.ts` | Forward-pass re-baseline from task dependencies; refuses cycles. Pure |
 | `src/renderer/lib/taskStatus.ts` | **What "open"/"done"/"overdue" mean.** Never compare `status` to a string |
 | `src/renderer/lib/dateFormat.ts` | **All user-facing date rendering (is-IS, day first).** Never call `toLocaleDateString` directly |
+| `src/renderer/lib/riskStatus.ts` | **What "open"/"critical" mean for a risk.** `mitigating` is OPEN — never compare `status` to a string |
+| `src/renderer/lib/currencyFormat.ts` | **All user-facing money and number rendering (ISK, ICU-free).** Never call `Intl.NumberFormat` directly |
+| `src/renderer/lib/handoverService.ts` | The hand-over PDF — all 14 registers. Adding a register to the app means adding it here |
+| `src/renderer/lib/autonomousAgent/repeatGuard.ts` | **Hard** repeat suppression + stuck-action escalation. The prompt asking nicely never worked |
+| `src/renderer/lib/autonomousAgent/intentRunner.ts` | Deferred CONDITIONAL follow-up. Expires quietly if the reason cleared |
+| `src/renderer/lib/updateDiff.ts` | `diffUpdate()` — an update that changes nothing is not an action |
+| `scripts/outlook_inbox.ps1` | The one inbound sense. Classic Outlook COM, read-only, ICU-safe dates |
+| `src/renderer/lib/inboxWatcher.ts` | Polls that sense, matches mail to a live project, hands it to the planner |
 | `src/renderer/lib/workingSet.ts` | Ids from this conversation`s `list_*` calls, injected into the live-context tail so a follow-up turn can address a row |
 | `src/renderer/lib/toolOutcome.ts` | `wasApplied()` — did the tool change anything? **Check before composing any confirmation**; a refused write must never be announced as done |
 | `src/renderer/lib/notebookTemplates.ts` | **All notebook templates + the shared grounding frame.** Never inline a prompt in a component |

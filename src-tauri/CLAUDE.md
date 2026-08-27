@@ -112,6 +112,21 @@ Rules:
 - **v24 readiness** — `UNIQUE(project_id, discipline_label, milestone_id, recorded_date)` makes
   `coordination_readiness_upsert` (`ON CONFLICT DO UPDATE`) idempotent within a day while keeping one
   row per day for the trend. Same pattern as `project_health_history`. Gate FK `ON DELETE CASCADE`.
+- **v25 operator** — two tables that let Atlas act in the future and reason across registers.
+  `scheduled_intents` stores a deferred CONDITIONAL commitment; `scheduled_intent_due` returns
+  rows whose time has come, and the **condition is evaluated caller-side** because what "still
+  open" means lives in `taskStatus.ts` and SQL must not grow a second opinion about it. A fired
+  intent is never deleted — it is marked `fired`/`expired` with a `result_summary`, so what the
+  agent did (or declined to do) in your absence stays auditable.
+  `entity_links` is one generic edge table; before it the ONLY cross-register links in the whole
+  schema were `change_orders.linked_rfi_id` and `transmittals.linked_rfi_id`, so there was no
+  RFI→task edge and downstream impact could only be inferred from prose. `entity_link_list`
+  matches in BOTH directions, and re-asserting the same edge is idempotent (`INSERT OR IGNORE`).
+- **`events.attendees` was never writable.** The column has existed since v1 and round-trips on
+  read, but `event_create` hardcoded `vec![]` and `event_update` dropped any incoming value AND
+  omitted the column from its UPDATE — exactly the `task_create` `dependencies` bug, on a
+  different column. Fixed with `parse_attendees`, which accepts an array, a single string, or a
+  comma/semicolon list, because a 4B local model produces all three.
 
 Only the notes-based pattern that remains is **Tilkynning** — it lives in `change_orders.notes` JSON
 with `subtype:'tilkynning'`. Re-serialize the entire metadata blob on every save, never partially.
