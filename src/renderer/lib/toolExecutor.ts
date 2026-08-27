@@ -30,7 +30,19 @@ import { DATA_CHANGED_EVENT } from './constants';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { recordListing } from './workingSet';
 import { normalizeTaskStatus } from './taskStatus';
-import { normalizeRfiStatus } from './rfiStatus';
+import { normalizeRfiStatus, RFI_STATUSES } from './rfiStatus';
+import { RISK_STATUSES } from './riskStatus';
+import {
+  resolveStatus,
+  PROJECT_STATUSES,
+  TRANSMITTAL_STATUSES,
+  SUBMITTAL_STATUSES,
+  CHANGE_ORDER_STATUSES,
+  normalizeProjectStatus,
+  normalizeTransmittalStatus,
+  normalizeSubmittalStatus,
+  normalizeChangeOrderStatus,
+} from './registerStatus';
 import {
   rescheduleFrom as rescheduleFromDependencies,
   findViolations as findScheduleViolations,
@@ -309,6 +321,24 @@ function recoverTitle(modelTitle: string, rawMessage?: string): string {
     return userTitle;
   }
   return modelTitle;
+}
+
+/**
+ * Refuse an update whose status is not in the register's vocabulary.
+ *
+ * Never coerce. Mapping an unrecognised word onto a default would rewrite a live
+ * row — a `sent` transmittal quietly back to `draft` — which is worse than the
+ * schema drift this guards. Same contract as `targetResolution.ts`: resolve it
+ * exactly, or change nothing and say so, ending with the sentence
+ * `wasApplied()` reads.
+ */
+function statusRefusal(raw: string, vocabulary: readonly string[], entity: string): ToolResult {
+  return {
+    content:
+      `"${raw}" is not a ${entity} status. Valid values: ${vocabulary.join(', ')}. ` +
+      'Nothing was changed.',
+    metadata: { notApplied: true },
+  };
 }
 
 export class ToolExecutor {
@@ -1372,6 +1402,14 @@ export class ToolExecutor {
           // Capture previous state for undo support
           const prevProjectState = await this.fetchPreviousState('project', projectId);
 
+          // run_migrations rewrites on-hold to on_hold on every boot, so the
+          // underscore is what a stored row settles on. Normalising here also
+          // lets a model say "paused" or "shelved" and land somewhere real.
+          if (projectData.status) {
+            const resolved = normalizeProjectStatus(projectData.status);
+            if (!resolved) return statusRefusal(String(projectData.status), PROJECT_STATUSES, 'project');
+            projectData.status = resolved;
+          }
           result = await tauriAdapter.invoke<any>('project:update', {
             id: projectId,
             data: projectData,
@@ -3413,7 +3451,11 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // Normalise before the diff, so "Answered"/"in review"/"open" land on
           // a status the register can actually render. Passed through raw, a
           // model saying "open" wrote a value that fell out of every filter tab.
-          if (rfiStatus) updates.status = normalizeRfiStatus(rfiStatus);
+          if (rfiStatus) {
+            const resolved = normalizeRfiStatus(rfiStatus);
+            if (!resolved) return statusRefusal(String(rfiStatus), RFI_STATUSES, 'RFI');
+            updates.status = resolved;
+          }
           if (rfiResponse) updates.response = rfiResponse;
           if (rfiCostImpact !== undefined) updates.costImpact = rfiCostImpact;
           if (rfiCostNote) updates.costNote = rfiCostNote;
@@ -3502,7 +3544,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (!coTarget.ok) return { content: coTarget.message, metadata: { notApplied: true } };
           const coId = coTarget.id;
           const updates: Record<string, any> = {};
-          if (coUpdStatus) updates.status = coUpdStatus;
+          // Normalise before the diff. The schema used to advertise `cancelled`,
+          // which this register cannot render; that value now maps to `withdrawn`.
+          if (coUpdStatus) {
+            const resolved = normalizeChangeOrderStatus(coUpdStatus);
+            if (!resolved) return statusRefusal(String(coUpdStatus), CHANGE_ORDER_STATUSES, 'change order');
+            updates.status = resolved;
+          }
           if (coUpdCost !== undefined) updates.costImpact = typeof coUpdCost === 'number' ? coUpdCost : (parseFloat(String(coUpdCost)) || 0);
           if (coUpdApproved) updates.dateApproved = new Date(coUpdApproved).getTime();
           if (coUpdRest.scheduleImpactDays !== undefined) updates.scheduleImpactDays = typeof coUpdRest.scheduleImpactDays === 'number' ? coUpdRest.scheduleImpactDays : (parseInt(String(coUpdRest.scheduleImpactDays), 10) || 0);
@@ -3568,7 +3616,19 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const rId = riskTarget.id;
           const { status: rSt, mitigation: rMit, likelihood: rLh, impact: rIm } = a;
           const updates: Record<string, any> = {};
-          if (rSt !== undefined) updates.status = rSt;
+          // `mitigating` and `occurred` are real, non-terminal statuses that the
+          // schema omitted for a long time — normalise rather than write raw.
+          if (rSt !== undefined) {
+            const resolved = resolveStatus(String(rSt), RISK_STATUSES, {
+              mitigating: 'mitigating', in_mitigation: 'mitigating', treating: 'mitigating',
+              controlled: 'mitigated', treated: 'mitigated',
+              tolerated: 'accepted', resolved: 'closed', retired: 'closed',
+              realised: 'occurred', realized: 'occurred',
+              materialised: 'occurred', materialized: 'occurred',
+            });
+            if (!resolved) return statusRefusal(String(rSt), RISK_STATUSES, 'risk');
+            updates.status = resolved;
+          }
           if (rMit !== undefined) updates.mitigation = rMit;
           if (rLh !== undefined) updates.likelihood = Number(rLh);
           if (rIm !== undefined) updates.impact = Number(rIm);
@@ -3839,7 +3899,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (!subTarget.ok) return { content: subTarget.message, metadata: { notApplied: true } };
           const upSubId = subTarget.id;
           const upSubData: Record<string, any> = {};
-          if (upSubSt !== undefined) upSubData.status = upSubSt;
+          // The schema advertised `resubmit`; the register renders
+          // `revise_resubmit`. Rows may carry either.
+          if (upSubSt !== undefined) {
+            const resolved = normalizeSubmittalStatus(String(upSubSt));
+            if (!resolved) return statusRefusal(String(upSubSt), SUBMITTAL_STATUSES, 'submittal');
+            upSubData.status = resolved;
+          }
           if (upSubRc !== undefined) upSubData.reviewComments = upSubRc;
           if (upSubRev !== undefined) upSubData.revision = upSubRev;
           // An update that changes nothing is not an action — same rule as
@@ -4258,7 +4324,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (!txTarget.ok) return { content: txTarget.message, metadata: { notApplied: true } };
           const txId = txTarget.id;
           const updates: Record<string, any> = {};
-          if (txStatus) updates.status = txStatus;
+          // `superseded` and `cancelled` were unreachable to Atlas until the
+          // schema derived its enum from the register vocabulary.
+          if (txStatus) {
+            const resolved = normalizeTransmittalStatus(txStatus);
+            if (!resolved) return statusRefusal(String(txStatus), TRANSMITTAL_STATUSES, 'transmittal');
+            updates.status = resolved;
+          }
           if (txSentDate) updates.sentDate = new Date(txSentDate).getTime();
           if (txRest.sentTo) updates.sentTo = txRest.sentTo;
           if (txRest.revision) updates.revision = txRest.revision;

@@ -452,15 +452,22 @@ export type DeliverableType =
   | 'meeting_output'
   | 'other';
 
-export type DeliverableStatus =
-  | 'planned'
-  | 'in_progress'
-  | 'internal_review'
-  | 'external_review'
-  | 'revision_required'
-  | 'approved'
-  | 'delivered'
-  | 'cancelled';
+/**
+ * Deliverable statuses as a const array, so `toolSchemas.ts` can derive its
+ * enum from the vocabulary instead of retyping it. Every register whose list
+ * was retyped by hand had drifted — see `renderer/lib/registerStatus.ts`.
+ */
+export const DELIVERABLE_STATUSES = [
+  'planned',
+  'in_progress',
+  'internal_review',
+  'external_review',
+  'revision_required',
+  'approved',
+  'delivered',
+  'cancelled',
+] as const;
+export type DeliverableStatus = (typeof DELIVERABLE_STATUSES)[number];
 
 export type DeliverablePriority = 'low' | 'medium' | 'high' | 'critical';
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';

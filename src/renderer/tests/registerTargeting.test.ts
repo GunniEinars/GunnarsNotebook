@@ -107,10 +107,27 @@ describe('register updates resolve by human reference', () => {
   });
 
   it('finds a transmittal by its reference', async () => {
-    await run('update_transmittal', { id: 'TR-012', status: 'acknowledged' });
+    // 'acknowledged' was the fixture here, and it is not a transmittal status —
+    // the register renders draft/sent/under_review/approved/rejected/superseded/
+    // cancelled. The test passed because nothing validated the value, which is
+    // the same "hand-written mock data validated nothing" trap the hand-over
+    // document fell into. Use a real one.
+    await run('update_transmittal', { id: 'TR-012', status: 'approved' });
 
-    expect(transmittals[1].status).toBe('acknowledged');
+    expect(transmittals[1].status).toBe('approved');
     expect(transmittals[0].status).toBe('pending');
+  });
+
+  it('refuses a status the register cannot render, and lists the real ones', async () => {
+    const before = transmittals[1].status;
+    const res = await run('update_transmittal', { id: 'TR-012', status: 'acknowledged' });
+
+    // Never coerced to a default: silently rewriting a sent transmittal back to
+    // draft because a model produced an unknown word is worse than refusing.
+    expect(transmittals[1].status).toBe(before);
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.content).toContain('superseded');
+    expect(res.content).toMatch(/Nothing was changed.$/);
   });
 
   it('still accepts a real UUID', async () => {
@@ -152,9 +169,9 @@ describe('register updates refuse rather than guess', () => {
   it('does not apply a lookup title as a rename', async () => {
     // `title` names the row here; applying it as a rename is what corrupted the
     // row in the original incident.
-    await run('update_transmittal', { title: 'Lagnateikningar', status: 'acknowledged' });
+    await run('update_transmittal', { title: 'Lagnateikningar', status: 'approved' });
 
-    expect(transmittals[1].status).toBe('acknowledged');
+    expect(transmittals[1].status).toBe('approved');
     expect(transmittals[1].title).toBe('Lagnateikningar'); // not re-written
     expect(transmittals[0].title).toBe('Burðarþolsteikningar');
   });

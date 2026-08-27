@@ -194,15 +194,17 @@ describe('rfiStatus — no second opinion survives in the tree', () => {
     expect(hits).toEqual(['open']);
   });
 
-  it('the tool schema advertises exactly the statuses that exist', () => {
+  it('the tool schema derives its enum rather than repeating it', () => {
+    // The enum used to be typed out here as a literal, which is exactly how it
+    // came to offer 'open' and 'cancelled'. It now spreads RFI_STATUSES, and
+    // registerStatusParity.test.ts asserts the resulting values for every
+    // register at once.
     const schemas = fs.readFileSync(path.join(SRC, 'lib', 'toolSchemas.ts'), 'utf8');
-    // Anchor on the update_rfi tool — several registers share 'under_review',
-    // and an unanchored match picks up the submittal enum instead.
-    const block = schemas.slice(schemas.indexOf("name: 'update_rfi'"));
-    expect(block, 'update_rfi not found in toolSchemas').toBeTruthy();
-    const m = block.match(/status: \{ type: 'string', enum: \[([^\]]+)\]/);
-    expect(m, 'no status enum under update_rfi').toBeTruthy();
-    const advertised = m![1].match(/'([a-z_]+)'/g)!.map((x) => x.replace(/'/g, ''));
-    expect(advertised.slice().sort()).toEqual([...RFI_STATUSES].sort());
+    const block = schemas.slice(
+      schemas.indexOf("name: 'update_rfi'"),
+      schemas.indexOf("name: 'list_rfis'")
+    );
+    expect(block, 'update_rfi block not found').toBeTruthy();
+    expect(block).toContain('enum: [...RFI_STATUSES]');
   });
 });

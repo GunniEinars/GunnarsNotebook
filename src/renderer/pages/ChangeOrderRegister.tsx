@@ -1,3 +1,4 @@
+import type { ChangeOrderStatus } from '../lib/registerStatus';
 import { useState, useEffect, useCallback } from 'react';
 import { printHtmlReport, downloadCSV } from '../lib/exportUtils';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -35,7 +36,10 @@ import { formatCurrency, formatNumber } from '../lib/currencyFormat';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-export type CoStatus = 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'withdrawn';
+// Derived from the shared vocabulary so toolSchemas and this page cannot
+// disagree — the schema used to advertise `cancelled`, which has never
+// existed here, while `withdrawn` was unreachable to Atlas.
+export type CoStatus = ChangeOrderStatus;
 export type CoType = 'addition' | 'omission' | 'substitution' | 'acceleration' | 'variation' | 'other';
 
 // Derived from the ts-rs–generated wire type (single source of truth from the Rust

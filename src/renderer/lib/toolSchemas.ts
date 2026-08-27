@@ -15,6 +15,25 @@
  * agentController detects this sentinel and dispatches the tool calls.
  */
 
+
+// Status vocabularies come from the register that renders them — never retyped
+// here. Every register whose vocabulary lived only in a .tsx page had drifted:
+// transmittals could not be superseded or cancelled, submittals were offered
+// `resubmit` where the register renders `revise_resubmit`, change orders were
+// offered `cancelled` where the register renders `withdrawn`, and risks were
+// missing `mitigating` — the one status riskStatus.ts exists to handle.
+import { RFI_STATUSES } from './rfiStatus';
+import { TASK_STATUSES } from './taskStatus';
+import { DELIVERABLE_STATUSES } from '@/shared/types';
+import { RISK_STATUSES } from './riskStatus';
+import {
+  PROJECT_STATUSES,
+  TRANSMITTAL_STATUSES,
+  SUBMITTAL_STATUSES,
+  CHANGE_ORDER_STATUSES,
+} from './registerStatus';
+import { INTERFACE_STATUSES, MILESTONE_STATUSES } from './coordination/types';
+import { PACKAGE_STATUSES, BIDDER_STATUSES } from './procurement/types';
 export interface ToolSchema {
   type: 'function';
   function: {
@@ -87,7 +106,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           status: {
             type: 'string',
-            enum: ['active', 'planning', 'on_hold', 'completed'],
+            enum: [...PROJECT_STATUSES],
             description: 'Project status',
           },
           description: { type: 'string', description: 'Optional project description' },
@@ -113,7 +132,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           description: { type: 'string', description: 'New description' },
           status: {
             type: 'string',
-            enum: ['active', 'planning', 'on_hold', 'completed'],
+            enum: [...PROJECT_STATUSES],
           },
         },
         required: ['id'],
@@ -130,7 +149,7 @@ const CHAT_TOOLS: ToolSchema[] = [
         properties: {
           status: {
             type: 'string',
-            enum: ['active', 'planning', 'on_hold', 'completed'],
+            enum: [...PROJECT_STATUSES],
             description: 'Filter by status (optional)',
           },
         },
@@ -185,7 +204,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           status: {
             type: 'string',
-            enum: ['todo', 'in-progress', 'review', 'blocked', 'done', 'archived'],
+            enum: [...TASK_STATUSES],
             description: 'Task status',
           },
           dueDate: { type: 'string', description: 'Due date in YYYY-MM-DD format' },
@@ -254,7 +273,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           status: {
             type: 'string',
-            enum: ['todo', 'in-progress', 'review', 'blocked', 'done', 'archived'],
+            enum: [...TASK_STATUSES],
           },
           dueDate: { type: 'string', description: 'New due date in YYYY-MM-DD format' },
           startDate: { type: 'string', description: 'New start date in YYYY-MM-DD format' },
@@ -374,7 +393,7 @@ const CHAT_TOOLS: ToolSchema[] = [
                 title: { type: 'string', description: 'NEW title — this RENAMES the task.' },
                 status: {
                   type: 'string',
-                  enum: ['todo', 'in-progress', 'review', 'blocked', 'done', 'archived'],
+                  enum: [...TASK_STATUSES],
                 },
                 priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
                 dueDate: { type: 'string', description: 'New due date, YYYY-MM-DD' },
@@ -405,7 +424,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           projectId: { type: 'string', description: 'Filter by project ID or name' },
           status: {
             type: 'string',
-            enum: ['todo', 'in-progress', 'review', 'blocked', 'done', 'archived'],
+            enum: [...TASK_STATUSES],
           },
           priority: {
             type: 'string',
@@ -951,7 +970,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           type: { type: 'string', description: 'Type of transmittal (e.g. "For Approval", "For Information", "For Construction")' },
           sentTo: { type: 'string', description: 'Recipient name(s) and company, comma-separated' },
           sentDate: { type: 'string', description: 'Date sent (YYYY-MM-DD)' },
-          status: { type: 'string', enum: ['draft', 'sent', 'under_review', 'approved', 'rejected'], description: 'Current status' },
+          status: { type: 'string', enum: [...TRANSMITTAL_STATUSES], description: 'Current status' },
           description: { type: 'string', description: 'Additional notes or description' },
           projectId: { type: 'string', description: 'Project ID (use if known)' },
           _projectName: { type: 'string', description: 'Project name for fuzzy lookup (use instead of projectId when ID unknown)' },
@@ -969,7 +988,7 @@ const CHAT_TOOLS: ToolSchema[] = [
         type: 'object',
         properties: {
           id: { type: 'string', description: 'Transmittal note ID' },
-          status: { type: 'string', enum: ['draft', 'sent', 'under_review', 'approved', 'rejected'] },
+          status: { type: 'string', enum: [...TRANSMITTAL_STATUSES] },
           sentDate: { type: 'string', description: 'Date sent (YYYY-MM-DD)' },
           sentTo: { type: 'string', description: 'Updated recipient' },
           revision: { type: 'string', description: 'Updated revision' },
@@ -988,7 +1007,7 @@ const CHAT_TOOLS: ToolSchema[] = [
         type: 'object',
         properties: {
           projectId: { type: 'string', description: 'Project ID to filter by' },
-          status: { type: 'string', enum: ['draft', 'sent', 'under_review', 'approved', 'rejected'] },
+          status: { type: 'string', enum: [...TRANSMITTAL_STATUSES] },
         },
       },
     },
@@ -1030,7 +1049,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           // `cancelled`, which RfiLog cannot render (an RFI Atlas set to
           // either fell out of every status filter tab), while hiding
           // `submitted`, `under_review` and `rejected`, which it does use.
-          status: { type: 'string', enum: ['draft', 'submitted', 'under_review', 'answered', 'closed', 'rejected'] },
+          status: { type: 'string', enum: [...RFI_STATUSES] },
           response: { type: 'string', description: 'Written response received' },
           costImpact: { type: 'boolean' },
           costNote: { type: 'string', description: 'Cost impact notes' },
@@ -1066,7 +1085,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           category: { type: 'string', description: 'Risk category (e.g. "Programme", "Cost", "Safety", "Design", "Procurement", "Regulatory", "Weather", "Subcontractor")' },
           likelihood: { type: 'number', description: 'Likelihood score 1–5 (1=rare, 5=almost certain)' },
           impact: { type: 'number', description: 'Impact score 1–5 (1=negligible, 5=catastrophic)' },
-          status: { type: 'string', enum: ['open', 'mitigated', 'closed', 'accepted'], description: 'Risk status' },
+          status: { type: 'string', enum: [...RISK_STATUSES], description: 'Risk status' },
           mitigation: { type: 'string', description: 'Mitigation or contingency plan' },
           owner: { type: 'string', description: 'Person responsible for managing this risk' },
           projectId: { type: 'string', description: 'Project ID' },
@@ -1085,7 +1104,7 @@ const CHAT_TOOLS: ToolSchema[] = [
         type: 'object',
         properties: {
           id: { type: 'string', description: 'Risk ID' },
-          status: { type: 'string', enum: ['open', 'mitigated', 'closed', 'accepted'] },
+          status: { type: 'string', enum: [...RISK_STATUSES] },
           mitigation: { type: 'string' },
           likelihood: { type: 'number' },
           impact: { type: 'number' },
@@ -1120,7 +1139,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           submittalNumber: { type: 'string', description: 'Submittal number (e.g. "SUB-023")' },
           revision: { type: 'string', description: 'Revision code (default: A)' },
           submittalType: { type: 'string', enum: ['shop_drawing', 'product_data', 'sample', 'mock_up', 'certificate', 'other'], description: 'Type of submittal' },
-          status: { type: 'string', enum: ['draft', 'submitted', 'under_review', 'approved', 'approved_as_noted', 'rejected', 'resubmit'], description: 'Current status' },
+          status: { type: 'string', enum: [...SUBMITTAL_STATUSES], description: 'Current status' },
           submittedBy: { type: 'string', description: 'Submitting party (contractor, subcontractor)' },
           submittedTo: { type: 'string', description: 'Reviewing party (architect, engineer, client)' },
           dueDate: { type: 'string', description: 'Review due date (YYYY-MM-DD)' },
@@ -1141,7 +1160,7 @@ const CHAT_TOOLS: ToolSchema[] = [
         type: 'object',
         properties: {
           id: { type: 'string', description: 'Submittal ID' },
-          status: { type: 'string', enum: ['draft', 'submitted', 'under_review', 'approved', 'approved_as_noted', 'rejected', 'resubmit'] },
+          status: { type: 'string', enum: [...SUBMITTAL_STATUSES] },
           reviewComments: { type: 'string', description: 'Review comments from the reviewer' },
           revision: { type: 'string' },
         },
@@ -1175,7 +1194,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           packageNo: { type: 'string', description: 'Package number (e.g. "02-02")' },
           category: { type: 'string', description: 'Discipline/category (e.g. Water, Power, Oxygen)' },
           respLead: { type: 'string', description: 'Responsible lead' },
-          status: { type: 'string', enum: ['Planning', 'Pre-Bid', 'Bidding', 'Evaluation', 'Award', 'Contract', 'Complete', 'On Hold', 'Cancelled'], description: 'Package status' },
+          status: { type: 'string', enum: [...PACKAGE_STATUSES], description: 'Package status' },
           estimatedValue: { type: 'number', description: 'Estimated package value' },
           currency: { type: 'string', description: 'Currency (default ISK)' },
           bidInvitationDate: { type: 'string', description: 'Bid invitation date (YYYY-MM-DD)' },
@@ -1201,7 +1220,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           contactPerson: { type: 'string', description: 'Contact person' },
           email: { type: 'string' },
           phone: { type: 'string' },
-          status: { type: 'string', enum: ['Invited', 'Confirmed', 'No Bid', 'Submitted', 'Under Evaluation', 'Shortlisted', 'Winning', 'Non-Winning', 'Disqualified'] },
+          status: { type: 'string', enum: [...BIDDER_STATUSES] },
           bidAmount: { type: 'number', description: 'Submitted bid amount' },
           currency: { type: 'string' },
           bidSubmittedDate: { type: 'string', description: 'Date bid was submitted (YYYY-MM-DD)' },
@@ -1221,7 +1240,7 @@ const CHAT_TOOLS: ToolSchema[] = [
         type: 'object',
         properties: {
           id: { type: 'string', description: 'Bidder ID' },
-          status: { type: 'string', enum: ['Invited', 'Confirmed', 'No Bid', 'Submitted', 'Under Evaluation', 'Shortlisted', 'Winning', 'Non-Winning', 'Disqualified'] },
+          status: { type: 'string', enum: [...BIDDER_STATUSES] },
           bidAmount: { type: 'number' },
           bidSubmittedDate: { type: 'string', description: 'YYYY-MM-DD' },
           originalBidValidity: { type: 'string', description: 'YYYY-MM-DD' },
@@ -1266,7 +1285,7 @@ const CHAT_TOOLS: ToolSchema[] = [
         type: 'object',
         properties: {
           id: { type: 'string', description: 'Interface ID' },
-          status: { type: 'string', enum: ['not_started', 'in_progress', 'provided', 'accepted', 'blocked'], description: 'Handoff status' },
+          status: { type: 'string', enum: [...INTERFACE_STATUSES], description: 'Handoff status' },
           neededBy: { type: 'string', description: 'Date the handoff is needed by (YYYY-MM-DD)' },
           owner: { type: 'string', description: 'Responsible person' },
           notes: { type: 'string', description: 'Update note (e.g. from a standup)' },
@@ -1290,7 +1309,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           consumerLabel: { type: 'string', description: 'Discipline that needs it (e.g. "Lagnir")' },
           title: { type: 'string', description: 'What is handed over (e.g. "Göt og hulsur í plötum")' },
           milestoneId: { type: 'string', description: 'Gate this handoff is due before' },
-          status: { type: 'string', enum: ['not_started', 'in_progress', 'provided', 'accepted', 'blocked'] },
+          status: { type: 'string', enum: [...INTERFACE_STATUSES] },
           criticality: { type: 'number', description: 'Criticality 1-5 (default 3)' },
           neededBy: { type: 'string', description: 'Needed-by date (YYYY-MM-DD)' },
           owner: { type: 'string' },
@@ -1313,7 +1332,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           name: { type: 'string', description: 'Gate name (e.g. "Verkhönnun")' },
           sequence: { type: 'number', description: 'Gate order' },
           targetDate: { type: 'string', description: 'Gate date (YYYY-MM-DD)' },
-          status: { type: 'string', enum: ['upcoming', 'active', 'passed', 'closed'] },
+          status: { type: 'string', enum: [...MILESTONE_STATUSES] },
           projectId: { type: 'string', description: 'Project ID' },
           _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
         },
@@ -1435,10 +1454,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           status: {
             type: 'string',
-            enum: [
-              'planned', 'in_progress', 'internal_review', 'external_review',
-              'delivered', 'approved', 'revision_required', 'cancelled',
-            ],
+            enum: [...DELIVERABLE_STATUSES],
           },
           priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
           plannedDue: { type: 'string', description: 'Planned delivery date, YYYY-MM-DD' },
@@ -1467,10 +1483,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           title: { type: 'string', description: 'NEW title — this RENAMES the deliverable' },
           status: {
             type: 'string',
-            enum: [
-              'planned', 'in_progress', 'internal_review', 'external_review',
-              'delivered', 'approved', 'revision_required', 'cancelled',
-            ],
+            enum: [...DELIVERABLE_STATUSES],
           },
           priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
           plannedDue: { type: 'string', description: 'New planned delivery date, YYYY-MM-DD' },
@@ -1742,7 +1755,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           coNumber: { type: 'string', description: 'Change order number (e.g. "CO-007")' },
           description: { type: 'string', description: 'Full description of the scope change' },
           coType: { type: 'string', description: 'Type (e.g. "Variation", "Instruction", "Daywork", "Provisional Sum")' },
-          status: { type: 'string', enum: ['draft', 'submitted', 'under_review', 'approved', 'rejected', 'cancelled'] },
+          status: { type: 'string', enum: [...CHANGE_ORDER_STATUSES] },
           raisedBy: { type: 'string', description: 'Who raised the change order' },
           submittedTo: { type: 'string', description: 'Who it was submitted to for approval' },
           costImpact: { type: 'number', description: 'Cost impact in project currency (positive = addition, negative = omission). MUST be a number. If unknown, omit this field entirely — never pass a string.' },
@@ -1764,7 +1777,7 @@ const CHAT_TOOLS: ToolSchema[] = [
         type: 'object',
         properties: {
           id: { type: 'string', description: 'Change order ID' },
-          status: { type: 'string', enum: ['draft', 'submitted', 'under_review', 'approved', 'rejected', 'cancelled'] },
+          status: { type: 'string', enum: [...CHANGE_ORDER_STATUSES] },
           costImpact: { type: 'number' },
           scheduleImpactDays: { type: 'number' },
           notes: { type: 'string' },
