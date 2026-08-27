@@ -1498,3 +1498,130 @@ pub fn trace_clear() -> Result<(), String> {
     guard.clear();
     Ok(())
 }
+
+// ============================================================================
+// OUTLOOK INBOX (the app's one inbound sense)
+// ============================================================================
+
+/// Read recent mail from classic Outlook and return it as structured JSON.
+///
+/// Until this existed, the ONLY way information entered Gunnars Notebook was a
+/// human typing or pasting it. Atlas could reason across nine registers and
+/// learn nothing on its own, which is the difference between an assistant that
+/// answers questions about a project and one that notices things.
+///
+/// The script is embedded with `include_str!` rather than shipped as a resource:
+/// it then behaves identically in `dev:tauri` and in the packaged build, cannot
+/// go missing from an install, and needs no bundling configuration.
+///
+/// STRICTLY READ-ONLY. It never sends, moves, deletes or marks anything read —
+/// reading can be retried safely, and everything else needs a human decision.
+#[command]
+pub fn outlook_fetch_inbox(
+    hours_back: Option<i64>,
+    max_items: Option<i64>,
+    unread_only: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    const SCRIPT: &str = include_str!("../../../scripts/outlook_inbox.ps1");
+
+    // Write to a per-run temp file. `-Command -` via stdin would avoid the file,
+    // but a script this size hits PowerShell's command-line parsing limits and
+    // mangles the here-strings.
+    let mut path = std::env::temp_dir();
+    path.push(format!("gn_outlook_inbox_{}.ps1", std::process::id()));
+    {
+        let mut f = std::fs::File::create(&path).map_err(|e| format!("Could not stage the Outlook script: {}", e))?;
+        f.write_all(SCRIPT.as_bytes())
+            .map_err(|e| format!("Could not stage the Outlook script: {}", e))?;
+    }
+
+    // Resolve PowerShell by ABSOLUTE path. The packaged app does not inherit a
+    // shell PATH, so a bare "powershell.exe" fails with "program not found" —
+    // verified against the real build before this was added.
+    let ps_exe = {
+        let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        let candidates = [
+            format!(r"{}\System32\WindowsPowerShell\v1.0\powershell.exe", sysroot),
+            format!(r"{}\SysWOW64\WindowsPowerShell\v1.0\powershell.exe", sysroot),
+        ];
+        candidates
+            .iter()
+            .find(|c| std::path::Path::new(c).exists())
+            .cloned()
+            .unwrap_or_else(|| "powershell.exe".to_string())
+    };
+
+    let mut cmd = Command::new(&ps_exe);
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+    ])
+    .arg(&path)
+    .arg("-HoursBack")
+    .arg(hours_back.unwrap_or(24).to_string())
+    .arg("-MaxItems")
+    .arg(max_items.unwrap_or(25).to_string())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+
+    if unread_only.unwrap_or(false) {
+        cmd.arg("-UnreadOnly");
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW — no console flash
+    }
+
+    let child = cmd.spawn().map_err(|e| format!("Could not start PowerShell: {}", e))?;
+
+    // A wedged Outlook COM call can block past the script's own bounds, and this
+    // runs on a Tauri command thread — so wait with a ceiling rather than
+    // letting a stuck mailbox hang the app.
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+
+    let output = match rx.recv_timeout(Duration::from_secs(90)) {
+        Ok(Ok(o)) => o,
+        Ok(Err(e)) => {
+            let _ = std::fs::remove_file(&path);
+            return Err(format!("PowerShell failed: {}", e));
+        }
+        Err(_) => {
+            let _ = std::fs::remove_file(&path);
+            return Err(
+                "Outlook did not respond within 90 seconds. It may be showing a prompt that nothing can see \
+                 — open classic Outlook, clear any dialog, and try again."
+                    .to_string(),
+            );
+        }
+    };
+    let _ = std::fs::remove_file(&path);
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let trimmed = stdout.trim();
+
+    if trimmed.is_empty() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "The Outlook reader produced no output. {}",
+            if stderr.trim().is_empty() { "No error was reported." } else { stderr.trim() }
+        ));
+    }
+
+    // The script reports its own failures as `{ ok: false, reason }` and exits 0,
+    // so the caller always gets a sentence it can show rather than an exit code.
+    serde_json::from_str::<serde_json::Value>(trimmed)
+        .map_err(|e| format!("Could not parse the Outlook reader's output ({}): {}", e, trimmed.chars().take(300).collect::<String>()))
+}

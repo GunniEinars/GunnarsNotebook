@@ -256,6 +256,53 @@ pub(crate) const COORDINATION_READINESS_V24_MIGRATION: &str = "CREATE TABLE IF N
 CREATE INDEX IF NOT EXISTS idx_coord_ready_project ON coordination_readiness(project_id);
 CREATE INDEX IF NOT EXISTS idx_coord_ready_milestone ON coordination_readiness(milestone_id);";
 
+/// v25 — the two things that stopped Atlas being an operator rather than a reporter.
+///
+/// `scheduled_intents` is deferred, CONDITIONAL action. Nothing in the app could
+/// act in the future: the only future-facing thing was `snoozeService`, which is
+/// the inverse (it HIDES a task from the agent). So "remind me Friday if this is
+/// still open" had nowhere to live, and Atlas could only ever act on now.
+///
+/// `entity_links` is the missing edge. The only cross-register links in the schema
+/// were `change_orders.linked_rfi_id` and `transmittals.linked_rfi_id` — there was
+/// no RFI-to-task link at all, so "this RFI answer affects Monday's pour" could
+/// only ever be inferred from prose, never derived. One generic edge table serves
+/// that and the conversation-to-entity links (email/meeting -> the work it concerns).
+pub(crate) const OPERATOR_V25_MIGRATION: &str = "CREATE TABLE IF NOT EXISTS scheduled_intents (
+  id TEXT PRIMARY KEY,
+  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'reminder',
+  title TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',
+  fire_at INTEGER NOT NULL,
+  condition_type TEXT NOT NULL DEFAULT 'always',
+  condition_target_id TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL DEFAULT 'notify',
+  action_payload TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'pending',
+  fired_at INTEGER,
+  result_summary TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_intents_due ON scheduled_intents(status, fire_at);
+CREATE INDEX IF NOT EXISTS idx_intents_project ON scheduled_intents(project_id);
+CREATE TABLE IF NOT EXISTS entity_links (
+  id TEXT PRIMARY KEY,
+  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  from_type TEXT NOT NULL,
+  from_id TEXT NOT NULL,
+  to_type TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  relation TEXT NOT NULL DEFAULT 'affects',
+  note TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  UNIQUE(from_type, from_id, to_type, to_id, relation)
+);
+CREATE INDEX IF NOT EXISTS idx_links_from ON entity_links(from_type, from_id);
+CREATE INDEX IF NOT EXISTS idx_links_to ON entity_links(to_type, to_id);
+CREATE INDEX IF NOT EXISTS idx_links_project ON entity_links(project_id);";
+
 pub fn init_database(db_path: &str) -> Result<()> {
     let conn = Connection::open(db_path)?;
 
@@ -1716,6 +1763,17 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
                     eprintln!("[Database] Schema v24 warning (non-fatal): {}", s);
                 }
                 let _ = conn.execute_batch("PRAGMA user_version = 24;");
+            }
+        }
+    }
+
+    if schema_version < 25 {
+        let r = conn.execute_batch(&format!("{}\nPRAGMA user_version = 25;", OPERATOR_V25_MIGRATION));
+        match r {
+            Ok(_) => println!("[Database] Schema v25 migration complete (scheduled_intents, entity_links)"),
+            Err(e) => {
+                eprintln!("[Database] v25 migration failed: {}", e);
+                let _ = conn.execute_batch("PRAGMA user_version = 25;");
             }
         }
     }

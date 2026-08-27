@@ -1163,6 +1163,28 @@ pub fn note_search(query: String) -> Result<Vec<Note>, String> {
 // EVENT COMMANDS
 // ============================================================================
 
+/// Attendee names as the model actually supplies them.
+///
+/// Accepts a JSON array (["Jon", "Anna"]), a single string ("Jon"), or a
+/// comma/semicolon separated list ("Jon, Anna") — a 4B local model produces all
+/// three, and dropping the ones it got "wrong" is how a meeting ends up with no
+/// attendees at all.
+fn parse_attendees(v: &serde_json::Value) -> Vec<String> {
+    match v {
+        serde_json::Value::Array(items) => items
+            .iter()
+            .filter_map(|i| i.as_str().map(|s| s.trim().to_string()))
+            .filter(|s| !s.is_empty())
+            .collect(),
+        serde_json::Value::String(s) => s
+            .split([',', ';'])
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 #[command]
 pub fn event_create(data: serde_json::Value) -> Result<CalendarEvent, String> {
     let now = chrono::Utc::now().timestamp_millis();
@@ -1305,7 +1327,14 @@ pub fn event_create(data: serde_json::Value) -> Result<CalendarEvent, String> {
             Some(serde_json::Value::Null) | None => None,
             Some(v) => Some(v.clone()),
         },
-        attendees: vec![],
+        // The `attendees` column has existed since v1 and round-trips on read, but
+        // this was hardcoded empty — so no event ever had an attendee and Atlas
+        // could not book "a meeting with Jon". Same shape as the task `dependencies`
+        // bug. Accepts ["Jon"] or a comma-separated string.
+        attendees: data
+            .get("attendees")
+            .map(parse_attendees)
+            .unwrap_or_default(),
         location: data
             .get("location")
             .and_then(|v| v.as_str())
@@ -1320,7 +1349,7 @@ pub fn event_create(data: serde_json::Value) -> Result<CalendarEvent, String> {
 
     database::execute(
         "INSERT INTO events (id, project_id, task_id, title, description, type, start_date, end_date, start_time, end_time, all_day, recurrence, attendees, location, color, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
-        &[&event.id, &event.project_id, &event.task_id, &event.title, &event.description, &event.event_type, &event.start_date, &event.end_date, &event.start_time, &event.end_time, &(event.all_day as i32), &serde_json::to_string(&event.recurrence).unwrap(), &"[]", &event.location, &event.color, &event.created_at, &event.updated_at]
+        &[&event.id, &event.project_id, &event.task_id, &event.title, &event.description, &event.event_type, &event.start_date, &event.end_date, &event.start_time, &event.end_time, &(event.all_day as i32), &serde_json::to_string(&event.recurrence).unwrap(), &serde_json::to_string(&event.attendees).unwrap(), &event.location, &event.color, &event.created_at, &event.updated_at]
     ).map_err(|e| e.to_string())?;
 
     Ok(event)
@@ -1494,7 +1523,12 @@ pub fn event_update(id: String, data: serde_json::Value) -> Result<CalendarEvent
         } else {
             current.recurrence
         },
-        attendees: current.attendees,
+        // Incoming attendees were dropped here, so an event could never gain or
+        // change one after creation.
+        attendees: match data.get("attendees") {
+            Some(v) => parse_attendees(v),
+            None => current.attendees,
+        },
         location: data
             .get("location")
             .and_then(|v| v.as_str())
@@ -1510,8 +1544,8 @@ pub fn event_update(id: String, data: serde_json::Value) -> Result<CalendarEvent
     };
 
     database::execute(
-        "UPDATE events SET title=?1, description=?2, type=?3, start_date=?4, end_date=?5, start_time=?6, end_time=?7, all_day=?8, location=?9, color=?10, updated_at=?11, project_id=?12, recurrence=?13 WHERE id=?14",
-        &[&updated.title, &updated.description, &updated.event_type, &updated.start_date, &updated.end_date, &updated.start_time, &updated.end_time, &(updated.all_day as i32), &updated.location, &updated.color, &updated.updated_at, &updated.project_id, &serde_json::to_string(&updated.recurrence).unwrap(), &real_id]
+        "UPDATE events SET title=?1, description=?2, type=?3, start_date=?4, end_date=?5, start_time=?6, end_time=?7, all_day=?8, location=?9, color=?10, updated_at=?11, project_id=?12, recurrence=?13, attendees=?14 WHERE id=?15",
+        &[&updated.title, &updated.description, &updated.event_type, &updated.start_date, &updated.end_date, &updated.start_time, &updated.end_time, &(updated.all_day as i32), &updated.location, &updated.color, &updated.updated_at, &updated.project_id, &serde_json::to_string(&updated.recurrence).unwrap(), &serde_json::to_string(&updated.attendees).unwrap(), &real_id]
     ).map_err(|e| e.to_string())?;
 
     Ok(updated)

@@ -451,6 +451,16 @@ fn main() {
             commands::coordination_interface_delete,
             commands::coordination_readiness_upsert,
             commands::coordination_readiness_list,
+            // Deferred intents + entity links (schema v25)
+            commands::scheduled_intent_create,
+            commands::scheduled_intent_list,
+            commands::scheduled_intent_due,
+            commands::scheduled_intent_resolve,
+            commands::scheduled_intent_delete,
+            commands::entity_link_create,
+            commands::entity_link_list,
+            commands::entity_link_delete,
+            commands::outlook_fetch_inbox,
             // Contact Registry commands (schema v17)
             commands::contact_create,
             commands::contact_list,
