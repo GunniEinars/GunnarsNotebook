@@ -27,6 +27,7 @@
 import { tauriAdapter } from './tauriAdapter';
 import { toolExecutor } from './toolExecutor';
 import { renderToolCatalog } from './toolCatalog';
+import { routedChat } from './routedChat';
 import { appError } from '../store/useLogStore';
 
 interface ToolRequest {
@@ -37,13 +38,14 @@ interface ToolRequest {
 }
 
 let unlisten: (() => void) | null = null;
+let unlistenChat: (() => void) | null = null;
 
 /**
  * Reply to one request. Any failure to execute still gets a reply — a silent
  * drop would leave the Telegram user waiting out the Rust-side timeout with no
  * idea why, which is worse than an error they can read.
  */
-async function reply(requestId: string, result: { content: string; metadata?: Record<string, unknown> }) {
+async function reply(requestId: string, result: Record<string, unknown>) {
   try {
     await tauriAdapter.invoke('bridge:toolResult', { requestId, result });
   } catch (e) {
@@ -82,6 +84,50 @@ async function handleRequest(req: ToolRequest): Promise<void> {
   }
 }
 
+interface ChatRequest {
+  requestId: string;
+  system: string;
+  prompt: string;
+  source: string;
+  maxTokens: number;
+  temperature: number;
+}
+
+/**
+ * Run one chat turn with the user's configured provider.
+ *
+ * The tool bridge fixed half the two-assistant problem — Telegram's writes go
+ * through the one executor. This is the other half: the endpoint used to resolve
+ * its own model and always call the local backend, so a cloud-primary user got
+ * the local 4B for every message from site, and got nothing at all when
+ * llama-server was down.
+ *
+ * Rust still composes the prompt; this only decides which backend answers, which
+ * keeps prompt assembly in one place and routing in another.
+ */
+async function handleChatRequest(req: ChatRequest): Promise<void> {
+  if (!req?.requestId) return;
+
+  try {
+    const result = await routedChat(req.prompt, req.system, {
+      source: req.source || 'telegram',
+      maxTokens: req.maxTokens || 2000,
+      temperature: typeof req.temperature === 'number' ? req.temperature : 0.7,
+    });
+    await reply(req.requestId, {
+      text: result.text,
+      usedCloud: result.usedCloud,
+      // Carried, not swallowed: a fallback answer the user cannot explain is
+      // how "check your API key" came to be shown for a rate limit.
+      cloudError: result.cloudError,
+    } as any);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    appError('[ToolBridge]', 'Chat turn failed', { error: message });
+    await reply(req.requestId, { error: message } as any);
+  }
+}
+
 /**
  * Publish the model-facing tool catalogue to Rust.
  *
@@ -111,6 +157,9 @@ export async function initRendererToolBridge(): Promise<void> {
       // request, and each reply carries its own requestId.
       void handleRequest(event.payload);
     });
+    unlistenChat = await tauriAdapter.listen<ChatRequest>('atlas:chat-request', (event) => {
+      void handleChatRequest(event.payload);
+    });
     await publishCatalog();
     console.log('[ToolBridge] Listening — Telegram now runs through the one executor');
   } catch (e) {
@@ -121,10 +170,12 @@ export async function initRendererToolBridge(): Promise<void> {
 export function shutdownRendererToolBridge(): void {
   try {
     unlisten?.();
+    unlistenChat?.();
   } finally {
     unlisten = null;
+    unlistenChat = null;
   }
 }
 
 /** Exposed for the guard test. */
-export const __testing = { handleRequest, publishCatalog };
+export const __testing = { handleRequest, handleChatRequest, publishCatalog };

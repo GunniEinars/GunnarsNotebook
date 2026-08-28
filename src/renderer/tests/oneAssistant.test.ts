@@ -33,6 +33,19 @@ vi.mock('../lib/tauriAdapter', () => ({
   },
 }));
 
+let chatResult: { text: string; usedCloud: boolean; cloudError?: string } = {
+  text: 'ok',
+  usedCloud: false,
+};
+let chatThrows = false;
+
+vi.mock('../lib/routedChat', () => ({
+  routedChat: vi.fn(async () => {
+    if (chatThrows) throw new Error('no backend answered');
+    return chatResult;
+  }),
+}));
+
 vi.mock('../lib/toolExecutor', () => ({
   toolExecutor: {
     execute: vi.fn(async (call: any, ctx: any) => {
@@ -51,6 +64,8 @@ beforeEach(() => {
   executed.length = 0;
   shouldThrow = false;
   nextResult = { content: 'ok' };
+  chatResult = { text: 'ok', usedCloud: false };
+  chatThrows = false;
 });
 
 const RUST = path.resolve(__dirname, '../../../src-tauri/src');
@@ -143,6 +158,61 @@ describe('the bridge runs Telegram through the one executor', () => {
   });
 });
 
+describe('the chat turn is routed too, not just the tools', () => {
+  it('runs the turn and returns the text', async () => {
+    chatResult = { text: 'Þakvinna tefst um þrjár vikur.', usedCloud: true };
+
+    await __testing.handleChatRequest({
+      requestId: 'c1',
+      system: 'You are Atlas.',
+      prompt: 'Hvernig gengur?',
+      source: 'telegram',
+      maxTokens: 2000,
+      temperature: 0.7,
+    });
+
+    const reply = invoked.find((i) => i.channel === 'bridge:toolResult')!;
+    expect(reply.payload.requestId).toBe('c1');
+    expect(reply.payload.result.text).toContain('Þakvinna');
+    expect(reply.payload.result.usedCloud).toBe(true);
+  });
+
+  it('carries the reason when cloud failed and local answered', async () => {
+    // A fallback answer the user cannot explain is how 'check your API key'
+    // came to be shown for a rate limit.
+    chatResult = {
+      text: 'local answer',
+      usedCloud: false,
+      cloudError: 'The provider rate-limited the request (429).',
+    };
+
+    await __testing.handleChatRequest({
+      requestId: 'c2', system: 's', prompt: 'p', source: 'telegram',
+      maxTokens: 100, temperature: 0.5,
+    });
+
+    const reply = invoked.find((i) => i.channel === 'bridge:toolResult')!;
+    expect(reply.payload.result.cloudError).toContain('429');
+  });
+
+  it('replies with an error rather than leaving the caller to time out', async () => {
+    chatThrows = true;
+
+    await __testing.handleChatRequest({
+      requestId: 'c3', system: 's', prompt: 'p', source: 'telegram',
+      maxTokens: 100, temperature: 0.5,
+    });
+
+    const reply = invoked.find((i) => i.channel === 'bridge:toolResult')!;
+    expect(reply.payload.result.error).toContain('no backend answered');
+  });
+
+  it('ignores a malformed request', async () => {
+    await __testing.handleChatRequest({ requestId: '' } as any);
+    expect(invoked).toHaveLength(0);
+  });
+});
+
 describe('the Rust side does not keep a second executor', () => {
   const apiServer = fs.readFileSync(path.join(RUST, 'api_server.rs'), 'utf8');
 
@@ -174,6 +244,16 @@ describe('the Rust side does not keep a second executor', () => {
     const loop = apiServer.slice(apiServer.indexOf('handle_catchup_analysis'));
     expect(loop).not.toContain('items_created.push(item)');
     expect(loop).toContain('"type": entity_type_for_tool(tool_name)');
+  });
+
+  it('the chat turn goes through the renderer, not straight to a backend', () => {
+    // The endpoint used to resolve its own model and always call the local
+    // backend, so a cloud-primary user got the local 4B for every message from
+    // site — and nothing at all when llama-server was down.
+    expect(apiServer).toContain('renderer_bridge::chat_via_renderer');
+    // The local backend survives only as the fallback for a window still booting.
+    const fallbackOnly = apiServer.slice(apiServer.indexOf('chat_via_renderer'));
+    expect(fallbackOnly).toContain('chat bridge unavailable');
   });
 
   it('the bridge replies are registered as commands', () => {

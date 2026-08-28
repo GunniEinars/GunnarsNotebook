@@ -452,17 +452,47 @@ async fn handle_aog_chat_completions(
 
     // Call backend via abstraction
     let router = crate::inference_backend::get_backend_router();
-    let backend = router.get_backend(crate::constants::AI_BACKEND);
-    let raw_response = backend
-        .chat_completion(ollama_messages.clone(), &model, Some(2000), Some(0.7))
-        .await
-        .map_err(|e| {
-            // A failure must name its own cause. "Ollama error: <connect
-            // refused>" told a user with a perfectly good cloud key nothing
-            // useful, and this endpoint is local-only BY DESIGN, so the true
-            // cause is almost always that the local server is not up. Say which.
-            (StatusCode::INTERNAL_SERVER_ERROR, describe_local_backend_failure(&e, &model))
-        })?;
+    // Run the turn through the RENDERER, so this surface uses the provider the
+    // user configured instead of being hardwired to the local model. Rust still
+    // composed the prompt above; the renderer only decides which backend answers.
+    //
+    // This is the second half of the one-assistant work: the tool bridge already
+    // routes the writes. Falling back to the local backend keeps the endpoint
+    // alive while the window is still booting.
+    let user_prompt = ollama_messages
+        .iter()
+        .filter(|m| m.get("role").and_then(|r| r.as_str()) != Some("system"))
+        .filter_map(|m| m.get("content").and_then(|c| c.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+
+    let raw_response = match crate::renderer_bridge::chat_via_renderer(
+        &system_content,
+        &user_prompt,
+        "telegram",
+        2000,
+        0.7,
+    )
+    .await
+    {
+        Ok(text) => text,
+        Err(bridge_err) => {
+            // The window is not up yet, or it failed. Fall back to the local
+            // backend rather than losing the message — and if THAT fails too,
+            // report the local cause, which is the actionable one.
+            eprintln!("[ApiServer] chat bridge unavailable ({}) — using the local backend", bridge_err);
+            let backend = router.get_backend(crate::constants::AI_BACKEND);
+            backend
+                .chat_completion(ollama_messages.clone(), &model, Some(2000), Some(0.7))
+                .await
+                .map_err(|e| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        describe_local_backend_failure(&e, &model),
+                    )
+                })?
+        }
+    };
 
     // Semaphore is automatically released when _permit goes out of scope
 
@@ -504,12 +534,17 @@ async fn handle_aog_chat_completions(
 /// Notebook handler — full notebook assistant with action blocks and CRUD
 /// Turn a local inference failure into something a user can act on.
 ///
-/// This endpoint — the one the Telegram bot chats through — runs against the
-/// LOCAL model on purpose, so that a message from site costs nothing and works
-/// without a network. The cost of that choice is that it ignores the cloud
-/// provider settings entirely, and the old error text ("Ollama error: ...")
-/// gave no hint of it: a user on a cloud-primary setup, with a valid key and
-/// credit, saw a connection error naming a service they had not chosen.
+/// This is now the FALLBACK path. The turn normally goes through the renderer
+/// (`chat_via_renderer`), which uses whichever provider the user configured —
+/// so reaching here means the app window could not run it AND the local server
+/// is unavailable too. Both halves have failed, and the local one is the
+/// actionable half.
+///
+/// The old text said the opposite, and said it confidently: "Telegram always
+/// uses the LOCAL model regardless of your cloud provider settings." That was
+/// true when it was written and became false the moment the chat bridge landed.
+/// A message that describes behaviour the code no longer has is worse than a
+/// generic one, because the user acts on it.
 ///
 /// Related: `cloudErrors.ts` does the same job on the renderer side. Unknown
 /// errors show what was actually thrown rather than a confident wrong guess.
@@ -528,8 +563,9 @@ fn describe_local_backend_failure(err: &str, model: &str) -> String {
         || e.contains("tcp")
     {
         return format!(
-            "The local model server is not running. Telegram and Catch-Up always use the LOCAL model \
-             ({}) regardless of your cloud provider settings, so start {} and try again.",
+            "Could not reach the app window, and the local model server is not running either. \
+             This surface prefers your configured provider and falls back to the local model ({}), \
+             so either open the app window or start {}.",
             model, where_
         );
     }

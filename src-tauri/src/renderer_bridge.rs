@@ -124,6 +124,96 @@ pub async fn execute_via_renderer(
     }
 }
 
+/// A chat turn the renderer should run with the USER'S configured provider.
+///
+/// The tool bridge fixed half the two-assistant problem: Telegram's writes now
+/// go through the one executor. This is the other half. The endpoint resolved
+/// its own model and always used the local backend, so a user on a cloud-primary
+/// setup got the local 4B for every message from site — and when llama-server was
+/// not running, got nothing at all, with an error naming a service they had never
+/// chosen.
+///
+/// Rust still composes the prompt (identity, projects, tool catalogue); the
+/// renderer only decides which backend answers and how a failure is explained.
+/// That split keeps prompt assembly in one place and routing in one place.
+#[derive(Serialize, Clone)]
+struct ChatRequest {
+    #[serde(rename = "requestId")]
+    request_id: String,
+    system: String,
+    prompt: String,
+    source: String,
+    #[serde(rename = "maxTokens")]
+    max_tokens: u32,
+    temperature: f32,
+}
+
+/// Longer than the tool timeout: a cloud turn on a large prompt legitimately
+/// takes far longer than a SQLite write, and a local turn on CPU longer still.
+const CHAT_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Run one chat turn through the renderer. Returns the reply text.
+pub async fn chat_via_renderer(
+    system: &str,
+    prompt: &str,
+    source: &str,
+    max_tokens: u32,
+    temperature: f32,
+) -> Result<String, String> {
+    let app = crate::api_server::get_app_handle()
+        .ok_or_else(|| "The app is still starting up — try again in a moment.".to_string())?;
+
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let (tx, rx) = oneshot::channel();
+    PENDING
+        .lock()
+        .map_err(|_| "chat bridge is unavailable".to_string())?
+        .insert(request_id.clone(), tx);
+
+    let payload = ChatRequest {
+        request_id: request_id.clone(),
+        system: system.to_string(),
+        prompt: prompt.to_string(),
+        source: source.to_string(),
+        max_tokens,
+        temperature,
+    };
+
+    if let Err(e) = app.emit("atlas:chat-request", payload) {
+        PENDING.lock().ok().and_then(|mut p| p.remove(&request_id));
+        return Err(format!("Could not reach the app window: {}", e));
+    }
+
+    match tokio::time::timeout(CHAT_TIMEOUT, rx).await {
+        Ok(Ok(value)) => {
+            if let Some(err) = value.get("error").and_then(|v| v.as_str()) {
+                return Err(err.to_string());
+            }
+            // A cloud failure that fell back still produced an answer; surface
+            // the reason in the log rather than discarding it.
+            if let Some(note) = value.get("cloudError").and_then(|v| v.as_str()) {
+                eprintln!("[Bridge] chat fell back to local — {}", note);
+            }
+            Ok(value
+                .get("text")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string())
+        }
+        Ok(Err(_)) => {
+            PENDING.lock().ok().and_then(|mut p| p.remove(&request_id));
+            Err("The app window did not answer the chat request.".to_string())
+        }
+        Err(_) => {
+            PENDING.lock().ok().and_then(|mut p| p.remove(&request_id));
+            Err(format!(
+                "The model did not answer within {}s.",
+                CHAT_TIMEOUT.as_secs()
+            ))
+        }
+    }
+}
+
 /// The renderer's reply to one `atlas:tool-request`.
 #[command]
 pub fn renderer_tool_result(
