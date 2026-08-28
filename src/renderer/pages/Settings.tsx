@@ -2122,8 +2122,13 @@ export function Settings() {
                 <p className="text-xs text-muted-foreground mt-0.5">
                   Every project, register and setting — RFIs, change orders, risks,
                   transmittals, submittals, procurement, coordination, contacts,
-                  meetings, finance and hours — as a single JSON file. Uploaded
-                  files and generated documents live on disk and are not included.
+                  meetings, finance and hours — as a single JSON file.
+                  <span className="block mt-1 text-amber-600 dark:text-amber-500">
+                    Not included: site photos, and uploaded or generated documents.
+                    Those live on disk — copy the <code>photos</code> and{' '}
+                    <code>library</code> folders from the app data directory alongside
+                    this file.
+                  </span>
                 </p>
               </div>
               <Button variant="outline" size="sm" onClick={handleExportData}>
