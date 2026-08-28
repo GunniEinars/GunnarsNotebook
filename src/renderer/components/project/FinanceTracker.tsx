@@ -13,6 +13,7 @@
  */
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { appError } from '../../store/useLogStore';
 import {
   Bar, LineChart, Line, XAxis, YAxis, CartesianGrid,
   Tooltip, Legend, ResponsiveContainer, ComposedChart,
@@ -722,7 +723,11 @@ export function FinanceTracker({ projectId, projectName }: FinanceTrackerProps) 
       setDisciplines(discs || []);
       setMonthlyPlan(plan || []);
       setMonthlyActuals(actuals || []);
-    } catch (e) { console.error('[FinanceTracker] load failed:', e); }
+    } catch (e) {
+      // Reaches the in-app log viewer. Silent here meant an empty hours
+      // table was indistinguishable from a load that failed.
+      appError('[FinanceTracker]', 'Could not load discipline hours', { error: String(e) });
+    }
     finally { setLoading(false); }
   }, [projectId]);
 

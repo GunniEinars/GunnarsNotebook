@@ -5,12 +5,14 @@
  */
 
 import { useState, useMemo, useCallback } from 'react';
+import { useToast } from '../components/ui/toast';
+import { downloadCSV } from '../lib/exportUtils';
 import { Activity, Download, CheckCircle2, XCircle, AlertTriangle, Clock, MinusCircle } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
 import { AtlasActivityStream } from '../components/atlas/AtlasActivityStream';
 import { getActionLog } from '../lib/autonomousAgent/reportingLayer';
-import { formatDateShort, formatTime } from '../lib/dateFormat';
+import { formatDateShort, formatTime, toIsoDate } from '../lib/dateFormat';
 
 function StatCard({ label, value, color }: { label: string; value: number; color: string }) {
   return (
@@ -24,6 +26,7 @@ function StatCard({ label, value, color }: { label: string; value: number; color
 export default function AtlasActivity() {
   const [refreshKey, setRefreshKey] = useState(0);
 
+  const toast = useToast();
   const log = useMemo(() => getActionLog(), [refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const totalActions = log.length;
@@ -43,26 +46,31 @@ export default function AtlasActivity() {
     : 'Never';
 
   const handleExportCsv = useCallback(() => {
+    // Hand-rolled before: no UTF-8 BOM, so every Icelandic character in a
+    // project name or an Atlas reasoning line arrived in Excel as mojibake;
+    // LF instead of CRLF; embedded quotes unescaped, which produces malformed
+    // rows; and commas were DESTROYED with .replace(/,/g, ';') rather than
+    // quoted, silently altering the log it exists to preserve. It also
+    // reported nothing either way. downloadCSV handles all of it.
     const headers = ['Timestamp', 'Project', 'Tool', 'Args Summary', 'Result', 'Summary', 'Reasoning'];
     const rows = log.map((e) => [
-      new Date(e.timestamp).toISOString(),
+      `${formatDateShort(e.timestamp)} ${formatTime(e.timestamp)}`,
       e.projectName,
       e.toolName,
       e.argsSummary,
       e.result,
-      e.resultSummary.replace(/,/g, ';'),
-      (e.reasoning ?? '').replace(/,/g, ';'),
+      e.resultSummary,
+      e.reasoning ?? '',
     ]);
 
-    const csv = [headers, ...rows].map((r) => r.map((v) => `"${v}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `atlas-activity-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }, [log]);
+    const ok = downloadCSV(
+      headers,
+      rows,
+      `atlas-activity-${toIsoDate(Date.now())}.csv`
+    );
+    if (ok) toast.success('Activity log exported', `${rows.length} action(s)`);
+    else toast.error('Export failed', 'The file could not be written.');
+  }, [log, toast]);
 
   return (
     <div className="flex flex-col h-full overflow-y-auto">

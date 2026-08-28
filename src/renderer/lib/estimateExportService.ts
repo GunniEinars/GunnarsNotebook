@@ -189,7 +189,12 @@ export async function exportEstimateToCSV(
     const worksheet = XLSX.utils.aoa_to_sheet(data);
     const csv = XLSX.utils.sheet_to_csv(worksheet);
 
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    // Excel needs a UTF-8 BOM or it reads the file in the machine codepage,
+    // and every Icelandic character in a cost estimate — Kostnaðaráætlun,
+    // Þakvinna, Uppsteypa — arrives as mojibake. Same reason downloadCSV
+    // prepends one.
+    const BOM = '\ufeff';
+    const blob = new Blob([BOM + csv], { type: 'text/csv;charset=utf-8' });
     const filename = `${document.title || 'Kostnaðaráætlun'}_${new Date().toISOString().split('T')[0]}.csv`;
 
     saveAs(blob, filename);

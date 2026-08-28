@@ -1,4 +1,6 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
+import { appError } from '../store/useLogStore';
+import { wasApplied } from '../lib/toolOutcome';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -65,7 +67,7 @@ import type { PlaybookAction } from '../components/playbook/types';
 import type { Playbook } from '../lib/playbooks';
 import { ScaffoldReviewModal } from '../components/project/ScaffoldReviewModal';
 import { createAndExtractSession, type ScaffoldSession } from '../lib/scaffoldSessionService';
-import { formatDate, formatTime } from '../lib/dateFormat';
+import { formatDate, formatTime, toIsoDate } from '../lib/dateFormat';
 
 // Items with confidence below this threshold are held for user review instead of auto-executing.
 const CONFIDENCE_THRESHOLD = 0.75;
@@ -1797,18 +1799,43 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                           className="h-6 px-2.5 text-[10px] gap-1 border-amber-500/30 text-amber-600 hover:bg-amber-500/10"
                           onClick={async () => {
                             const ctx = { aiSource: 'CatchUp' };
+                            // Every failure used to be swallowed and the queue
+                            // cleared regardless, so an item the user accepted
+                            // could silently never exist while the list it came
+                            // from disappeared. A refused write also counted as
+                            // a success, because nothing asked wasApplied.
+                            const failed: string[] = [];
+                            let created = 0;
                             for (const item of reviewQueue) {
                               try {
+                                let res;
                                 if (item.type === 'task') {
-                                  await toolExecutor.execute({ name: 'create_task', args: { title: item.title, priority: item.priority || 'medium', status: item.status || 'todo', assignee: item.assignee, dueDate: item.date, projectId: reviewQueueProjectId } }, ctx);
+                                  res = await toolExecutor.execute({ name: 'create_task', args: { title: item.title, priority: item.priority || 'medium', status: item.status || 'todo', assignee: item.assignee, dueDate: item.date, projectId: reviewQueueProjectId } }, ctx);
                                 } else if (item.type === 'event') {
-                                  await toolExecutor.execute({ name: 'create_event', args: { title: item.title, startDate: item.date || new Date().toISOString().split('T')[0], projectId: reviewQueueProjectId } }, ctx);
+                                  res = await toolExecutor.execute({ name: 'create_event', args: { title: item.title, startDate: item.date || toIsoDate(Date.now()), projectId: reviewQueueProjectId } }, ctx);
                                 } else if (item.type === 'note') {
-                                  await toolExecutor.execute({ name: 'create_note', args: { title: item.title, content: item.content || '', projectId: reviewQueueProjectId } }, ctx);
+                                  res = await toolExecutor.execute({ name: 'create_note', args: { title: item.title, content: item.content || '', projectId: reviewQueueProjectId } }, ctx);
                                 }
-                              } catch (e) { console.error('[CatchUp] Review accept-all error:', e); }
+                                if (res && !wasApplied(res.content, res.metadata)) failed.push(item.title);
+                                else if (res) created += 1;
+                              } catch (e) {
+                                appError('[CatchUp]', 'Accept-all item failed', { title: item.title, error: String(e) });
+                                failed.push(item.title);
+                              }
                             }
-                            setReviewQueue([]);
+
+                            if (failed.length === 0) {
+                              toast.success('Added to the project', `${created} item(s)`);
+                              setReviewQueue([]);
+                            } else {
+                              // Keep what did NOT land, so the user can retry or
+                              // edit it rather than losing it off the screen.
+                              toast.error(
+                                `${failed.length} item(s) were not added`,
+                                `${created} added. Still pending: ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? '…' : ''}`
+                              );
+                              setReviewQueue((q) => q.filter((i) => failed.includes(i.title)));
+                            }
                           }}
                         >
                           <ThumbsUp className="h-3 w-3" />

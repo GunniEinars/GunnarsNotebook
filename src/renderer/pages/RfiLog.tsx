@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { isOverdueRfi } from '../lib/rfiStatus';
 import { printHtmlReport, downloadCSV } from '../lib/exportUtils';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -958,9 +959,11 @@ export function RfiLog() {
                 {filtered.map((r) => {
                   const sc = statusCfg(r.status);
                   const StatusIcon = sc.icon;
-                  const isOverdue = r.responseDue && r.responseDue < Date.now() && !['answered','closed'].includes(r.status);
+                  // Was hand-rolled: `!['answered','closed'].includes(status)`,
+                  // which counts a REJECTED RFI — and any unknown status — as
+                  // still overdue. Ask the shared predicate.
+                  const isOverdue = isOverdueRfi(r);
                   return (
-                    <>
                       <motion.tr
                         key={r.id}
                         initial={{ opacity: 0 }}
@@ -1021,7 +1024,6 @@ export function RfiLog() {
                           </div>
                         </td>
                       </motion.tr>
-                    </>
                   );
                 })}
               </AnimatePresence>

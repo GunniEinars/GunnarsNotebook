@@ -14,6 +14,7 @@
  */
 
 import { useState, useEffect, useRef } from 'react';
+import { appError } from '../../store/useLogStore';
 import { printHtmlReport } from '../../lib/exportUtils';
 import { Button } from '../ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
@@ -167,7 +168,9 @@ export function MeetingIntelligence({ projectId, projectName = '', projectNr = '
                 });
             meetings.sort((a, b) => b.date.localeCompare(a.date));
             setSavedMeetings(meetings);
-        } catch (e) { console.error('[MeetingIntelligence] loadSavedMeetings error:', e); }
+        } catch (e) {
+            appError('[MeetingIntelligence]', 'Could not load saved meetings', { error: String(e) });
+        }
     };
 
     const loadKnowledgeBases = async () => {
