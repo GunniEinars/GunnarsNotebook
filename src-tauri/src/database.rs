@@ -293,6 +293,28 @@ CREATE INDEX IF NOT EXISTS idx_coord_ready_milestone ON coordination_readiness(m
 /// Same shape as `meeting_minutes`: the columns worth querying are real, and
 /// the rest of the record rides in a `data` JSON blob, so the service keeps one
 /// source of truth for its own type.
+/// Renderer state that is real user data but has no table of its own.
+///
+/// Several services kept their records in **localStorage alone** — the decision
+/// and action tracker (`gunnars_notebook_decisions_actions`), and the project
+/// state manager's decisions and action items (`gunnars_notebook_projects`).
+/// Both are written from `aiIntegration.processMeetingNotes`, which Atlas can
+/// reach through `toolExecutor`, so they are agent-authored records of what a
+/// meeting decided and who owes what.
+///
+/// localStorage is per-install browser storage. It is in no backup, survives no
+/// reinstall, and is invisible to every Rust-side reader. This is a generic
+/// key/value home so those islands land in the backup like everything else —
+/// coverage is derived from `sqlite_master`, so adding the table was enough.
+///
+/// For genuinely UI-local preferences (a collapsed group, a view mode) keep
+/// using localStorage: this is for data whose loss would cost the user work.
+pub(crate) const APP_STATE_V28_MIGRATION: &str = "CREATE TABLE IF NOT EXISTS app_state (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
+);";
+
 pub(crate) const SITE_PHOTOS_V27_MIGRATION: &str = "CREATE TABLE IF NOT EXISTS site_photos (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL DEFAULT '',
@@ -1877,6 +1899,23 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
             Ok(_) => println!("[Database] Schema v27 migration complete (site_photos)"),
             Err(e) => {
                 if !advance_or_retry(conn, 27, &e.to_string()) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    // v28: app_state — a home for renderer records that were localStorage-only
+    // and therefore in no backup. See the constant above.
+    if schema_version < 28 {
+        let r = conn.execute_batch(&format!(
+            "{}\nPRAGMA user_version = 28;",
+            APP_STATE_V28_MIGRATION
+        ));
+        match r {
+            Ok(_) => println!("[Database] Schema v28 migration complete (app_state)"),
+            Err(e) => {
+                if !advance_or_retry(conn, 28, &e.to_string()) {
                     return Ok(());
                 }
             }

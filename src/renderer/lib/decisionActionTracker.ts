@@ -9,6 +9,7 @@
  */
 
 import { Decision, ActionItem } from './meetingNoteProcessor';
+import { readDurable, writeDurable, DURABLE_KEYS } from './durableState';
 import { formatDate } from './dateFormat';
 
 export interface TrackedDecision {
@@ -446,7 +447,9 @@ class DecisionActionTracker {
                 decisions: Array.from(this.decisions.entries()),
                 actions: Array.from(this.actions.entries()),
             };
-            localStorage.setItem('gunnars_notebook_decisions_actions', JSON.stringify(data));
+            // Mirrored to the database: these are agent-authored records of what a
+            // meeting decided and who owes what, and localStorage is in no backup.
+            writeDurable(DURABLE_KEYS.decisionsActions, JSON.stringify(data));
         } catch (error) {
             console.error('[DecisionTracker] Error saving to storage:', error);
         }
@@ -454,7 +457,7 @@ class DecisionActionTracker {
 
     private loadFromStorage(): void {
         try {
-            const data = localStorage.getItem('gunnars_notebook_decisions_actions');
+            const data = readDurable(DURABLE_KEYS.decisionsActions);
             if (data) {
                 const parsed = JSON.parse(data);
                 this.decisions = new Map(parsed.decisions || []);

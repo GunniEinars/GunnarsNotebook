@@ -6,6 +6,7 @@
  */
 
 import { MeetingAnalysis, ActionItem, Decision } from './meetingNoteProcessor';
+import { readDurable, writeDurable, DURABLE_KEYS } from './durableState';
 
 export interface ProjectMetadata {
     id: string;
@@ -300,7 +301,9 @@ class ProjectStateManager {
                 projects: Array.from(this.projects.entries()),
                 activeProjectId: this.activeProjectId,
             };
-            localStorage.setItem('gunnars_notebook_projects', JSON.stringify(data));
+            // Mirrored to the database — this holds decisions and action items
+            // that exist nowhere else.
+            writeDurable(DURABLE_KEYS.projectState, JSON.stringify(data));
         } catch (error) {
             console.error('[ProjectState] Error saving to storage:', error);
         }
@@ -308,7 +311,7 @@ class ProjectStateManager {
 
     private loadFromStorage(): void {
         try {
-            const data = localStorage.getItem('gunnars_notebook_projects');
+            const data = readDurable(DURABLE_KEYS.projectState);
             if (data) {
                 const parsed = JSON.parse(data);
                 this.projects = new Map(parsed.projects || []);

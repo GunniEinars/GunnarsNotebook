@@ -321,6 +321,10 @@ const channelMap: Record<string, string> = {
   'sitePhoto:sync': 'site_photo_sync',
   'sitePhoto:list': 'site_photo_list',
 
+  // Durable renderer state (v28) — records that were localStorage-only
+  'appState:set': 'app_state_set',
+  'appState:get': 'app_state_get',
+
   // One-assistant bridge: Rust hands a tool call to the renderer executor
   'bridge:toolResult': 'renderer_tool_result',
   'bridge:setToolCatalog': 'set_tool_catalog',

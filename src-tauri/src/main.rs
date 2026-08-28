@@ -336,6 +336,9 @@ fn main() {
             // are in the backup and visible outside the renderer.
             commands::site_photo_sync,
             commands::site_photo_list,
+            // Renderer records that had no table and were in no backup.
+            commands::app_state_set,
+            commands::app_state_get,
             commands::import_backup,
             // Knowledge Base commands
             commands::knowledgebase_create,

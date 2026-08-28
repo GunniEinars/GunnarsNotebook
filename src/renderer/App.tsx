@@ -49,6 +49,7 @@ import { JobTracker } from './components/JobTracker';
 import { CommandPalette } from './components/CommandPalette';
 import { initializeAgents, shutdownAgents } from './lib/agents/initAgents';
 import { initRendererToolBridge, shutdownRendererToolBridge } from './lib/rendererToolBridge';
+import { hydrateAllDurableState } from './lib/durableState';
 import { ollamaService } from './lib/ollamaService';
 import { aiMonitor } from './lib/aiMonitor';
 import { tauriAdapter } from './lib/tauriAdapter';
@@ -111,6 +112,11 @@ function App() {
     // Telegram and any other Rust-side surface execute their tool calls through
     // THIS executor, so they inherit target resolution, wasApplied and the
     // no-op guard instead of a second implementation that had none of them.
+    // Pull durable renderer records out of the database before anything reads
+    // the localStorage cache, so a restored install sees its own data rather
+    // than whatever this machine happened to have.
+    hydrateAllDurableState();
+
     initRendererToolBridge();
 
     // Phase 8B: Start background AI monitor for overdue tasks and deadline checks

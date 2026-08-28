@@ -430,3 +430,46 @@ pub fn site_photo_list() -> Result<Vec<serde_json::Value>, String> {
     }
     Ok(out)
 }
+
+// ── App state (schema v28) ───────────────────────────────────────────────────
+//
+// A generic key/value home for renderer records that had no table and were
+// therefore in no backup. Deliberately dumb: the renderer owns the shape, this
+// owns durability.
+
+/// Store one key. An empty value deletes it rather than leaving a tombstone.
+#[command]
+pub fn app_state_set(key: String, value: String) -> Result<(), String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let now = chrono::Utc::now().timestamp_millis();
+
+    if value.is_empty() {
+        conn.execute("DELETE FROM app_state WHERE key = ?1", rusqlite::params![key])
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT INTO app_state (key, value, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        rusqlite::params![key, value, now],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Read one key. `None` when absent — the caller decides what a missing value
+/// means, rather than being handed an empty string that could be a real value.
+#[command]
+pub fn app_state_get(key: String) -> Result<Option<String>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let mut stmt = conn
+        .prepare("SELECT value FROM app_state WHERE key = ?1")
+        .map_err(|e| e.to_string())?;
+    let mut rows = stmt.query(rusqlite::params![key]).map_err(|e| e.to_string())?;
+    match rows.next().map_err(|e| e.to_string())? {
+        Some(r) => Ok(Some(r.get(0).map_err(|e| e.to_string())?)),
+        None => Ok(None),
+    }
+}
