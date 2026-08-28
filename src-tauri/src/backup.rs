@@ -1112,6 +1112,15 @@ mod restore_drill {
             mismatches.join("\n  ")
         );
 
+        // ── 3b. Tables added by a migration the user has just upgraded through ──
+        for t in ["site_photos", "app_state", "meeting_intelligence"] {
+            if src_tables.iter().any(|s| s == t) {
+                println!("[drill]   {:<26} {} rows  (post-upgrade table)", t, count(&src, t));
+            } else {
+                println!("[drill]   {:<26} MISSING — the migration did not run", t);
+            }
+        }
+
         // ── 4. The registers specifically — the ones the old backup dropped ────
         for t in [
             "rfis", "change_orders", "transmittals", "project_risks",
@@ -1185,11 +1194,23 @@ mod restore_drill {
         }
 
         // ── 6. Restoring twice changes nothing ─────────────────────────────────
+        //
+        // Except the config singletons, which are REPLACE by design (see
+        // REPLACE_ON_RESTORE) and are re-written every time. The JSON drill was
+        // corrected for this when settings restore was fixed; this one was not,
+        // so it failed on a database that was otherwise perfectly healthy.
         let again = super::restore(&dst, &envelope).expect("second restore");
+        let replaced: u64 = again
+            .tables
+            .iter()
+            .filter(|(t, _, _, _)| super::REPLACE_ON_RESTORE.contains(&t.as_str()))
+            .map(|(_, i, _, _)| *i)
+            .sum();
         assert_eq!(
-            again.inserted, 0,
-            "a second restore inserted {} rows — it is not idempotent",
-            again.inserted
+            again.inserted - replaced,
+            0,
+            "a second restore inserted {} non-config rows — it is not idempotent",
+            again.inserted - replaced
         );
 
         println!("[drill] PASS — {} tables, {} rows, round trip clean", carried.len(), rows);
