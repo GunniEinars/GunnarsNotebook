@@ -25,6 +25,13 @@ import {
   Printer,
 } from 'lucide-react';
 import { formatDate } from '../lib/dateFormat';
+import {
+  displayEmailStatus,
+  displayEmailUrgency,
+  isPendingEmail,
+  isResolvedEmail,
+  isUrgentEmail,
+} from '../lib/emailStatus';
 
 interface EmailRegisterProps {
   /** When provided, locks the view to a single project (used in ProjectDetail tab) */
@@ -45,13 +52,13 @@ function buildEmailRegisterHtml(emails: EmailIntel[], projectName?: string): str
   };
   const esc = (s: string) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
 
-  const urgentCount = emails.filter(e => e.urgency === 'urgent').length;
-  const actionCount = emails.filter(e => e.urgency === 'action_required').length;
-  const resolvedCount = emails.filter(e => e.status === 'resolved').length;
+  const urgentCount = emails.filter(e => isUrgentEmail(e.urgency)).length;
+  const actionCount = emails.filter(e => displayEmailUrgency(e.urgency) === 'action_required').length;
+  const resolvedCount = emails.filter(e => isResolvedEmail(e.status)).length;
 
   const cards = emails.map(e => {
-    const urg = e.urgency || 'routine';
-    const sts = e.status || 'new';
+    const urg = displayEmailUrgency(e.urgency);
+    const sts = displayEmailStatus(e.status);
     const actions = (e.suggestedActions || []).filter(a => a.reason);
     const linked = (e.linkedItems || []);
     const fmtDate = (ts: number | null) => ts ? formatDate(ts) : '—';
@@ -176,8 +183,8 @@ export function EmailRegister({ lockedProjectId }: EmailRegisterProps) {
   // Filtered list
   const filtered = emails.filter((e) => {
     if (filterProject !== 'all' && e.projectId !== filterProject) return false;
-    if (filterUrgency !== 'all' && e.urgency !== filterUrgency) return false;
-    if (filterStatus !== 'all' && e.status !== filterStatus) return false;
+    if (filterUrgency !== 'all' && displayEmailUrgency(e.urgency) !== filterUrgency) return false;
+    if (filterStatus !== 'all' && displayEmailStatus(e.status) !== filterStatus) return false;
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       return (
@@ -219,9 +226,9 @@ export function EmailRegister({ lockedProjectId }: EmailRegisterProps) {
   // Stats
   const stats = {
     total: emails.length,
-    urgent: emails.filter((e) => e.urgency === 'urgent').length,
-    actionRequired: emails.filter((e) => e.urgency === 'action_required').length,
-    pending: emails.filter((e) => e.status === 'action_pending' || e.status === 'new').length,
+    urgent: emails.filter((e) => isUrgentEmail(e.urgency)).length,
+    actionRequired: emails.filter((e) => displayEmailUrgency(e.urgency) === 'action_required').length,
+    pending: emails.filter((e) => isPendingEmail(e.status)).length,
   };
 
   const allProjects = projects;
@@ -256,8 +263,8 @@ export function EmailRegister({ lockedProjectId }: EmailRegisterProps) {
                     e.senderEmail || '',
                     e.senderCompany || '',
                     proj,
-                    e.urgency.replace('_', ' '),
-                    e.status.replace('_', ' '),
+                    displayEmailUrgency(e.urgency).replace('_', ' '),
+                    displayEmailStatus(e.status).replace('_', ' '),
                     actionRequired,
                     emailDate,
                   ];

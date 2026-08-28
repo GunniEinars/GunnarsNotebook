@@ -40,6 +40,7 @@ import {
   normalizeProjectStatus,
 } from '../lib/registerStatus';
 import { TASK_STATUSES } from '../lib/taskStatus';
+import { EMAIL_STATUSES, EMAIL_URGENCIES } from '../lib/emailStatus';
 import { DELIVERABLE_STATUSES } from '@/shared/types';
 import { INTERFACE_STATUSES, MILESTONE_STATUSES } from '../lib/coordination/types';
 import { PACKAGE_STATUSES, BIDDER_STATUSES } from '../lib/procurement/types';
@@ -67,6 +68,7 @@ const EXPECTED: Record<string, readonly string[]> = {
   // derive from; it is not a register and never reaches a register page.
   list_reminders: ['pending', 'fired', 'expired', 'cancelled'],
   update_change_order: CHANGE_ORDER_STATUSES,
+  update_email: EMAIL_STATUSES,
   create_interface: INTERFACE_STATUSES,
   update_interface: INTERFACE_STATUSES,
   create_coordination_milestone: MILESTONE_STATUSES,
@@ -167,4 +169,27 @@ describe('an unrecognised status is refused, never coerced', () => {
     expect(normalizeSubmittalStatus('APPROVED_AS_NOTED')).toBe('approved_as_noted');
     expect(normalizeTransmittalStatus('  Sent ')).toBe('sent');
   });
+});
+
+describe('email urgency is a vocabulary too, and it crashed a page', () => {
+  // The Email Register was missed by every earlier sweep because its vocabulary
+  // lives in `components/email/types.ts` — a lib-shaped module in a component
+  // folder, so it looked like it already had a home. It had no normaliser, and
+  // `update_email.status` had NO enum at all while its description advertised
+  // "handled", "archived" and "pending" — none of which the register can render.
+  //
+  // The consequence was worse than a grey chip: `EmailCard` indexed its config
+  // map directly, so one row logged with `urgency: "medium"` made that
+  // `undefined.icon` and took the WHOLE /emails page to the error boundary.
+  function urgencyEnumOf(toolName: string): string[] | null {
+    const tool = getChatTools().find((t) => t.function.name === toolName);
+    const props = tool?.function.parameters?.properties as Record<string, any> | undefined;
+    return Array.isArray(props?.urgency?.enum) ? (props!.urgency.enum as string[]) : null;
+  }
+
+  for (const tool of ['log_email', 'update_email']) {
+    it(`${tool} advertises exactly the urgencies the register renders`, () => {
+      expect(urgencyEnumOf(tool)?.slice().sort()).toEqual([...EMAIL_URGENCIES].slice().sort());
+    });
+  }
 });

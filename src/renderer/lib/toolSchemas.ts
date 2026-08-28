@@ -32,6 +32,7 @@ import {
   SUBMITTAL_STATUSES,
   CHANGE_ORDER_STATUSES,
 } from './registerStatus';
+import { EMAIL_STATUSES, EMAIL_URGENCIES } from './emailStatus';
 import { INTERFACE_STATUSES, MILESTONE_STATUSES } from './coordination/types';
 import { PACKAGE_STATUSES, BIDDER_STATUSES } from './procurement/types';
 export interface ToolSchema {
@@ -1556,7 +1557,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           body: { type: 'string', description: 'The content, summarised if long' },
           urgency: {
             type: 'string',
-            enum: ['urgent', 'action_required', 'routine'],
+            enum: [...EMAIL_URGENCIES],
             description: 'How this should be triaged',
           },
           receivedAt: { type: 'number', description: 'Epoch ms the mail arrived' },
@@ -1676,11 +1677,15 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           status: {
             type: 'string',
-            description: 'New status, e.g. "handled", "archived", "pending"',
+            // This had NO enum and its description advertised "handled",
+            // "archived" and "pending" — three values the register cannot
+            // render. Derived from the vocabulary now, like every other register.
+            enum: [...EMAIL_STATUSES],
+            description: 'New status. Use `resolved` once the email has been acted on.',
           },
           urgency: {
             type: 'string',
-            enum: ['urgent', 'action_required', 'routine'],
+            enum: [...EMAIL_URGENCIES],
             description: 'Re-classify how urgent this correspondence is',
           },
           notes: { type: 'string', description: 'What was done about it' },

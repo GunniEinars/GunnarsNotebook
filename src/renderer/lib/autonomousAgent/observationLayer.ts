@@ -14,6 +14,7 @@ import { isTaskSnoozed, purgeSnoozedTasks } from './snoozeService';
 import { appLog, appWarn } from '../../store/useLogStore';
 import { isCompletedTask } from '../taskStatus';
 import { isOpenRisk, riskScoreOf } from '../riskStatus';
+import { displayEmailUrgency, isActionableEmail, isUrgentEmail } from '../emailStatus';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -368,18 +369,22 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
   // fifteen times. Each block renders ids, so the signal is actionable.
   try {
     const emails: any[] = await tauriAdapter.invoke<any[]>('emailIntel:list', { projectId }).catch(() => []) || [];
-    const live = emails.filter((e) => e.urgency === 'action_required' || e.urgency === 'urgent');
+    // Via `emailStatus.ts`, not a string compare: a row carrying `medium` (or
+    // any other unrecognised urgency) was counted as neither action-required nor
+    // urgent, so it dropped out of the loop's urgency score entirely — the same
+    // silent zero `riskStatus.ts` and `rfiStatus.ts` were written to stop.
+    const live = emails.filter((e) => isActionableEmail(e.urgency));
     if (emails.length > 0) {
       observation.emailSummary = {
-        actionRequiredCount: emails.filter((e) => e.urgency === 'action_required').length,
-        urgentCount: emails.filter((e) => e.urgency === 'urgent').length,
+        actionRequiredCount: emails.filter((e) => displayEmailUrgency(e.urgency) === 'action_required').length,
+        urgentCount: emails.filter((e) => isUrgentEmail(e.urgency)).length,
         topSignals: live
           .map((e) => ({
             id: e.id,
             subject: e.subject || '(no subject)',
             sender: e.senderName || e.senderCompany || 'unknown sender',
             daysOld: Math.max(0, Math.floor((now - (e.receivedAt ?? e.createdAt ?? now)) / DAY_MS)),
-            urgency: e.urgency || 'routine',
+            urgency: displayEmailUrgency(e.urgency),
           }))
           .sort((a, b) => b.daysOld - a.daysOld)
           .slice(0, 5),

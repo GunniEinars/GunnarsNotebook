@@ -25,6 +25,7 @@ import { updateEmailIntel } from './types';
 import { ChainSuggestionBanner } from '../registers/ChainSuggestionBanner';
 import { getEmailChainSuggestions } from '../../lib/registerChainService';
 import { formatDate } from '../../lib/dateFormat';
+import { displayEmailStatus, displayEmailUrgency, isResolvedEmail } from '../../lib/emailStatus';
 
 interface EmailCardProps {
   email: EmailIntel;
@@ -100,8 +101,13 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
   const [executingId, setExecutingId] = useState<string | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
-  const urgencyCfg = URGENCY_CONFIG[email.urgency];
-  const statusCfg = STATUS_CONFIG[email.status];
+  // Resolve through the vocabulary rather than indexing the map directly. A row
+  // carrying a value the register cannot render — `urgency: "medium"` was logged
+  // by a tool call that did not validate — made this an `undefined.icon` and took
+  // the ENTIRE /emails page to the error boundary, hiding the 17 healthy rows
+  // along with the one bad one. A row we cannot classify must still be visible.
+  const urgencyCfg = URGENCY_CONFIG[displayEmailUrgency(email.urgency)];
+  const statusCfg = STATUS_CONFIG[displayEmailStatus(email.status)];
   const UrgencyIcon = urgencyCfg.icon;
 
   const setStatus = async (status: EmailStatus) => {
@@ -426,7 +432,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
           </Button>
 
           <div className="flex items-center gap-1">
-            {email.status !== 'noted' && email.status !== 'resolved' && (
+            {displayEmailStatus(email.status) !== 'noted' && !isResolvedEmail(email.status) && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -438,7 +444,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
                 Mark noted
               </Button>
             )}
-            {email.status !== 'resolved' && (
+            {!isResolvedEmail(email.status) && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -450,7 +456,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
                 Resolve
               </Button>
             )}
-            {email.status === 'resolved' && (
+            {isResolvedEmail(email.status) && (
               <Button
                 variant="ghost"
                 size="sm"

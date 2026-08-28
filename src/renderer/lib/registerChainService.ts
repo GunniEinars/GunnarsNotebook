@@ -18,6 +18,7 @@ import { emitDataChanged } from './toolExecutor';
 import { formatDate } from './dateFormat';
 import { isOpenRisk } from './riskStatus';
 import { formatCurrency } from './currencyFormat';
+import { isActionableEmail, isUrgentEmail } from './emailStatus';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -181,7 +182,7 @@ export function getRiskChainSuggestions(risk: any): ChainSuggestion[] {
 /** Evaluate chain suggestions for an Email Intel item. */
 export function getEmailChainSuggestions(email: any): ChainSuggestion[] {
   const suggestions: ChainSuggestion[] = [];
-  if (!['action_required', 'urgent'].includes(email.urgency)) return suggestions;
+  if (!isActionableEmail(email.urgency)) return suggestions;
 
   // Rule: action_required email → raise as RFI
   suggestions.push({
@@ -195,7 +196,7 @@ export function getEmailChainSuggestions(email: any): ChainSuggestion[] {
       question: email.summary || email.rawText?.slice(0, 300) || '',
       raisedBy: email.senderName || '',
       sentTo: '',
-      priority: email.urgency === 'urgent' ? 'high' : 'medium',
+      priority: isUrgentEmail(email.urgency) ? 'high' : 'medium',
       projectId: email.projectId,
     },
   });

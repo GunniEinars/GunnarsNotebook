@@ -44,6 +44,12 @@ import {
   normalizeChangeOrderStatus,
 } from './registerStatus';
 import {
+  EMAIL_STATUSES,
+  EMAIL_URGENCIES,
+  normalizeEmailStatus,
+  normalizeEmailUrgency,
+} from './emailStatus';
+import {
   rescheduleFrom as rescheduleFromDependencies,
   findViolations as findScheduleViolations,
 } from './scheduling';
@@ -3748,6 +3754,18 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         case 'log_email': {
           const leaArgs = toolCall.args as Record<string, any>;
           const leaProject = await resolveProjectRef(leaArgs.projectId, leaArgs._projectName);
+          // Urgency used to be written through as `String(args.urgency ?? 'routine')`
+          // with no check. A row logged `medium` (the high/medium/low vocabulary a
+          // model reaches for) is unrenderable, and `EmailCard`'s unguarded config
+          // lookup took the WHOLE register down on it. Resolve it or refuse, the
+          // same contract every other register write already had.
+          const leaUrgency =
+            leaArgs.urgency === undefined || leaArgs.urgency === null || leaArgs.urgency === ''
+              ? 'routine'
+              : normalizeEmailUrgency(String(leaArgs.urgency));
+          if (!leaUrgency) {
+            return statusRefusal(String(leaArgs.urgency), EMAIL_URGENCIES, 'email urgency');
+          }
           const emailRow = await ipc.emailIntel.create({
             projectId: leaProject ?? undefined,
             subject: String(leaArgs.subject ?? '').trim(),
@@ -3755,7 +3773,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             senderEmail: String(leaArgs.senderEmail ?? '').trim(),
             senderCompany: String(leaArgs.senderCompany ?? '').trim(),
             body: String(leaArgs.body ?? '').trim(),
-            urgency: String(leaArgs.urgency ?? 'routine'),
+            urgency: leaUrgency,
             receivedAt: Number(leaArgs.receivedAt) || Date.now(),
           } as any);
           emitDataChanged({ type: 'email_intel', action: 'create', id: (emailRow as any)?.id });
@@ -3863,8 +3881,20 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           });
           if (!emTarget.ok) return { content: emTarget.message, metadata: { notApplied: true } };
           const upEmData: Record<string, any> = {};
-          if (upEmSt !== undefined) upEmData.status = upEmSt;
-          if (upEmUrg !== undefined) upEmData.urgency = upEmUrg;
+          // The schema used to advertise `handled`/`archived`/`pending` with no
+          // enum at all, and nothing checked the value on the way in — so Atlas
+          // could write a status the register cannot render, exactly the drift
+          // `registerStatus.ts` exists to stop.
+          if (upEmSt !== undefined) {
+            const resolved = normalizeEmailStatus(String(upEmSt));
+            if (!resolved) return statusRefusal(String(upEmSt), EMAIL_STATUSES, 'email');
+            upEmData.status = resolved;
+          }
+          if (upEmUrg !== undefined) {
+            const resolved = normalizeEmailUrgency(String(upEmUrg));
+            if (!resolved) return statusRefusal(String(upEmUrg), EMAIL_URGENCIES, 'email urgency');
+            upEmData.urgency = resolved;
+          }
           if (upEmNotes !== undefined) upEmData.notes = upEmNotes;
           if (Object.keys(upEmData).length === 0) {
             return {

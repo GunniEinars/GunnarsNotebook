@@ -27,6 +27,7 @@ import type { EmailSuggestedAction } from './types';
 import { ipc } from '../../lib/ipc';
 import { cloudEnabled } from '../../lib/aiRouting';
 import { formatDate } from '../../lib/dateFormat';
+import { normalizeEmailUrgency } from '../../lib/emailStatus';
 
 interface EmailImportDialogProps {
   open: boolean;
@@ -214,9 +215,10 @@ function parseAnalysis(raw: string): ParsedAnalysis {
     subject: String(parsed.subject || ''),
     emailDate: parsed.emailDate || null,
     summary: String(parsed.summary || ''),
-    urgency: (['routine', 'action_required', 'urgent'].includes(parsed.urgency)
-      ? parsed.urgency
-      : 'routine') as ParsedAnalysis['urgency'],
+    // Was a hand-written membership test that dropped anything unrecognised to
+    // `routine`. `medium`/`high`/`low` is what a model actually returns, and
+    // silently filing an urgent email as routine is the wrong direction to fail.
+    urgency: (normalizeEmailUrgency(parsed.urgency) ?? 'routine') as ParsedAnalysis['urgency'],
     suggestedActions: Array.isArray(parsed.suggestedActions)
       ? parsed.suggestedActions.filter(
           (a: any) =>
