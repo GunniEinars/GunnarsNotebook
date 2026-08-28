@@ -1,9 +1,26 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-08-28
-**Version:** 3.33.0
+**Version:** 3.34.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
 **Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 840/840 · Rust suite 61/61 · native WebView2 e2e PASS · restore drill on a real exported backup PASS
+
+---
+
+## v3.34.0 (2026-08-28) — A backup result you can still read tomorrow
+
+Reported from real use: *"the message stays for a short time so I couldn't remember everything."*
+
+The restore summary is the single fact that says whether a recovery worked — rows restored, files
+restored, anything rejected, any table this build has no schema for. Putting it in a five-second
+toast is the transient cousin of the silent-outcome bug this whole arc has been about: the
+information exists, but only while you happen to be looking at it.
+
+Both outcomes are recorded to the `app_state` table and rendered in the backup panel. A rejection or an
+unknown table stays on screen until the next restore replaces it, because a rejection is data that
+did not come back. A clean restore says so explicitly rather than leaving the absence of a warning
+to be interpreted. Recording is best-effort — failing to WRITE the record must never turn a
+successful backup into a reported failure.
 
 ---
 

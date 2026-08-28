@@ -1,6 +1,6 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.33.0
+**Version:** 3.34.0
 **Last Updated:** 2026-08-28
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
 **Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 840/840 · Rust suite 61/61 · native WebView2 e2e PASS · restore drill on a real exported backup PASS (`npm run test:e2e:tauri`)
