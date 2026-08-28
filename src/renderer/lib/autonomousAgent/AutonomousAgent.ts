@@ -535,7 +535,14 @@ class AutonomousAgent {
             }
             appLog('[AutonomousAgent]', `Asked user: ${plan.question.slice(0, 80)}`);
             // Log as approval_needed so AtlasTodayCard counts it
-            reportResult(plan, { success: false, content: 'approval_needed: question sent to user' }, projectId, observation.projectName);
+            reportResult(
+              plan,
+              // Same rule: `approval_needed` is classified from the metadata flag,
+              // not from the content text. Without it this was logged as `failed`.
+              { success: false, content: 'approval_needed: question sent to user', metadata: { requiresApproval: true } },
+              projectId,
+              observation.projectName
+            );
           } catch (qErr) {
             appError('[AutonomousAgent]', 'Failed to save question', { error: String(qErr) });
           }
@@ -587,7 +594,11 @@ class AutonomousAgent {
             });
             reportResult(
               { ...plan, steps: [planStep] },
-              { success: false, content: `Skipped — ${repeat.reason}` },
+              // `metadata.skipped` is what BOTH readers classify on: the action log
+              // (reportingLayer) and the toast gate (useAgentNotifications). Without
+              // it a deliberate suppression was recorded as `failed` and shown as
+              // "Agent action failed" — the guard working correctly, reported as a bug.
+              { success: false, content: `Skipped — ${repeat.reason}`, metadata: { skipped: true } },
               projectId,
               observation.projectName
             );

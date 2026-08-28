@@ -146,3 +146,37 @@ describe('every actionable row the planner sees can be acted on', () => {
     expect(planning).not.toMatch(/aiProvider === 'openrouter'\s*\|\|/);
   });
 });
+
+describe('a deliberate outcome is never reported as a failure', () => {
+  const src = read('AutonomousAgent.ts');
+
+  // Both readers classify on `result.metadata`, never on the content text:
+  //   reportingLayer  → 'skipped' / 'approval_needed' / 'failed' in the action log
+  //   useAgentNotifications → whether to raise an "Agent action failed" toast
+  //
+  // The repeat guard's own suppression was reported with a `Skipped — …` STRING
+  // and no metadata, so the guard working exactly as designed reached the user
+  // as `Agent action failed / Skipped — Already did this 1× in the last 12h`.
+  // The same omission on the ask-the-user branch logged a question awaiting an
+  // answer as a failed action, despite a comment saying otherwise.
+  it('a repeat suppression carries metadata.skipped', () => {
+    const at = src.indexOf('Skipped — ${repeat.reason}');
+    expect(at, 'repeat suppression result not found').toBeGreaterThan(-1);
+    const stmt = src.slice(at, at + 200);
+    expect(stmt, 'suppression is reported without metadata.skipped').toMatch(/skipped:\s*true/);
+  });
+
+  it('a question sent to the user carries metadata.requiresApproval', () => {
+    const at = src.indexOf('approval_needed: question sent to user');
+    expect(at, 'ask-user result not found').toBeGreaterThan(-1);
+    const stmt = src.slice(at, at + 200);
+    expect(stmt, 'the question is reported without metadata.requiresApproval')
+      .toMatch(/requiresApproval:\s*true/);
+  });
+
+  it('the toast gate still suppresses both, so the flags are load-bearing', () => {
+    const notif = fs.readFileSync(path.join(AGENT, 'useAgentNotifications.ts'), 'utf8');
+    expect(notif).toMatch(/metadata\?\.skipped/);
+    expect(notif).toMatch(/metadata\?\.requiresApproval/);
+  });
+});
