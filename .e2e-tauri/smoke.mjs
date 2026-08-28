@@ -9,7 +9,9 @@
  * an ISOLATED temp database (GUNNARS_DB_PATH), so it never touches real data.
  *
  * Flow: boot -> create project + coordination gate + interface via IPC -> navigate to
- * #/coordination -> assert the created handoff renders in the table -> add a second
+ * #/coordination -> assert the created handoff renders in the table -> write a row in
+ * each register at a status that used to be unreachable or unrenderable and assert the
+ * label appears -> add a second
  * project and assert register isolation -> write a generated document into the notebook
  * library and read it back off disk.
  *
@@ -173,6 +175,82 @@ async function main() {
     const stopp = await driver.findElements(By.xpath("//*[contains(text(), 'Stopp')]"));
     console.log(`[e2e] handoff rendered ✓ (blocked/Stopp badge present: ${stopp.length > 0})`);
 
+    // ── Register status vocabularies, through the real render path ──
+    //
+    // Five registers advertised statuses they could not render. Nothing caught
+    // it because both sides are `string` at the IPC boundary — tsc sees
+    // nothing, and the register just shows a grey chip with a raw value in it,
+    // or a filter tab counts zero. A static test can assert the vocabularies
+    // match; only this can assert the LABEL actually appears on screen.
+    console.log('[e2e] writing a row in each register at a real status and asserting the label renders …');
+
+    const REGISTERS = [
+      {
+        name: 'RFI',
+        cmd: 'rfi_create',
+        // `under_review` is one of the three the schema used to hide.
+        data: { subject: 'E2E — Loftræsing í varðveisluhúsi', rfiNo: 'RFI-E2E', status: 'under_review' },
+        route: '#/rfis',
+        expectLabel: 'Under Review',
+      },
+      {
+        name: 'Change order',
+        cmd: 'co_create',
+        // `withdrawn` was unreachable: the schema offered `cancelled` instead.
+        data: { coNumber: 'CO-E2E', title: 'E2E — Aukaverk í kjallara', status: 'withdrawn' },
+        route: '#/change-orders',
+        expectLabel: 'E2E — Aukaverk',
+      },
+      {
+        name: 'Transmittal',
+        cmd: 'transmittal_create',
+        // `superseded` was not offered at all.
+        data: { refNo: 'TR-E2E', title: 'E2E — Lagnateikningar', status: 'superseded' },
+        route: '#/transmittals',
+        expectLabel: 'E2E — Lagnateikningar',
+      },
+      {
+        name: 'Risk',
+        cmd: 'risk_create',
+        // `mitigating` is the status riskStatus.ts exists for — a live one on
+        // the real Menningarhúsið register scored 25 and counted nowhere.
+        data: { title: 'E2E — Mikil vexti á fjárfærslum', status: 'mitigating', likelihood: 5, impact: 5 },
+        route: '#/risks',
+        expectLabel: 'E2E — Mikil vexti',
+      },
+      {
+        name: 'Submittal',
+        cmd: 'submittal_create',
+        // The schema said `resubmit`; the register renders `revise_resubmit`.
+        data: { title: 'E2E — Steypublanda', status: 'revise_resubmit' },
+        route: '#/submittals',
+        expectLabel: 'E2E — Steypublanda',
+      },
+    ];
+
+    for (const reg of REGISTERS) {
+      const row = await invoke(driver, reg.cmd, { data: { ...reg.data, projectId: project.id } });
+      if (!row?.id) throw new Error(`${reg.name}: create returned no row`);
+
+      // Read it back and assert the status survived VERBATIM. Normalising it on
+      // the way through is how a register comes to read "0 open".
+      if (row.status !== reg.data.status) {
+        throw new Error(
+          `${reg.name}: status was rewritten on write — sent "${reg.data.status}", stored "${row.status}"`,
+        );
+      }
+
+      await driver.executeScript(`window.location.hash = '${reg.route}';`);
+      await driver.wait(
+        until.elementLocated(
+          By.xpath(`//*[contains(normalize-space(.), ${JSON.stringify(reg.expectLabel)})]`),
+        ),
+        20000,
+        `${reg.name} row did not render at status "${reg.data.status}" — the register cannot display what the schema advertises`,
+      );
+      console.log(`[e2e]   ${reg.name.padEnd(14)} ${reg.data.status.padEnd(16)} rendered ✓`);
+    }
+
     // ── Multi-project isolation ──
     // Everything above passes with exactly one project, which is the state that hid a whole
     // class of bugs: code that quietly assumed projects[0]. Add a SECOND project and assert
@@ -245,7 +323,7 @@ async function main() {
     }
     console.log(`[e2e] document library ✓ (${written.fileName}, ${written.bytes} bytes, listed back)`);
 
-    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render + multi-project isolation + generated-document library verified end-to-end.');
+    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation and the generated-document library verified end-to-end.');
   } catch (err) {
     failed = true;
     console.error('\n[e2e] ❌ SMOKE TEST FAILED:', err?.message || err);
