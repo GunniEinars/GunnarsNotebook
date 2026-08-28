@@ -26,7 +26,17 @@ const EMPTY_FORM: Partial<Contact> = {
   name: '', company: '', email: '', phone: '', role: '', notes: '',
 };
 
-export function ContactsRegister() {
+interface Props {
+  /**
+   * Scope to one project. Every other register takes this and renders as a
+   * project tab; contacts did not, so from inside a project there was no way to
+   * see who was on it — you had to leave for the global register and filter by
+   * eye. `projects` is a JSON array of ids on the row.
+   */
+  projectId?: string;
+}
+
+export function ContactsRegister({ projectId }: Props = {}) {
   const toast = useToast();
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(true);
@@ -44,13 +54,27 @@ export function ContactsRegister() {
   const load = useCallback(async () => {
     try {
       const data = await tauriAdapter.invoke<Contact[]>('contact:list', {});
-      setContacts(data || []);
+      const all = data || [];
+      // Filtered here rather than in SQL: `projects` is a JSON array on the row,
+      // and a contact with no project links belongs to none rather than all.
+      setContacts(
+        projectId
+          ? all.filter((c) => {
+              try {
+                const ids: unknown = JSON.parse(c.projects || '[]');
+                return Array.isArray(ids) && ids.includes(projectId);
+              } catch {
+                return false;
+              }
+            })
+          : all
+      );
     } catch (err) {
       toast.error('Failed to load contacts', String(err));
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [toast, projectId]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -64,7 +88,9 @@ export function ContactsRegister() {
   const openCreate = () => {
     setEditingContact(null);
     setForm(EMPTY_FORM);
-    setLinkedProjectIds([]);
+    // Pre-link to the project being viewed — creating a contact from a project
+    // tab and having it belong to no project is a small, repeated annoyance.
+    setLinkedProjectIds(projectId ? [projectId] : []);
     setDialogOpen(true);
   };
 

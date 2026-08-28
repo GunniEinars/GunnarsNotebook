@@ -16,6 +16,7 @@ import { RFITracker } from '../components/project/RFITracker';
 import { ChangeOrderRegister } from './ChangeOrderRegister';
 import { RiskRegister } from './RiskRegister';
 import { SubmittalRegister } from './SubmittalRegister';
+import { ContactsRegister } from './ContactsRegister';
 import { ProcurementRegister } from './ProcurementRegister';
 import CoordinationRegister from './CoordinationRegister';
 import { TransmittalRegister } from './TransmittalRegister';
@@ -73,6 +74,7 @@ import {
   FileCheck,
   Gavel,
   GitMerge,
+  Users,
 } from 'lucide-react';
 import { ScaffoldReviewModal } from '../components/project/ScaffoldReviewModal';
 import { createAndExtractSession, listSessions, type ScaffoldSession } from '../lib/scaffoldSessionService';
@@ -591,6 +593,10 @@ export function ProjectDetail() {
             <FileCheck className="h-4 w-4" />
             Submittals
           </TabsTrigger>
+          <TabsTrigger value="contacts" className="gap-2">
+            <Users className="h-4 w-4" />
+            Contacts
+          </TabsTrigger>
           <TabsTrigger value="procurement" className="gap-2">
             <Gavel className="h-4 w-4" />
             Procurement
@@ -962,6 +968,10 @@ export function ProjectDetail() {
 
         <TabsContent value="submittals" className="space-y-4">
           <SubmittalRegister projectId={project.id} />
+        </TabsContent>
+
+        <TabsContent value="contacts" className="space-y-4">
+          <ContactsRegister projectId={project.id} />
         </TabsContent>
 
         <TabsContent value="procurement" className="space-y-4">
