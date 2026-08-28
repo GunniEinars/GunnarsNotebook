@@ -54,7 +54,7 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
 |---|---|
 | Frontend | React 18 (TypeScript), Tailwind, Framer Motion, Zustand |
 | Desktop shell | Tauri v2 (Rust) — **NEVER Electron** |
-| Database | SQLite via Tauri plugins — **schema v26** |
+| Database | SQLite via Tauri plugins — **schema v28** |
 | Build | Vite (frontend), Tauri CLI |
 | Charts / UI | Recharts, Shadcn UI + Radix |
 
@@ -277,7 +277,7 @@ the table into a `no-break` div.
 ## 5. PROJECT CONTEXT
 
 Engineering PM app for **Verkís hf.** (Icelandic engineering consultancy). Icelandic-language content,
-ÍST 35:2018 construction contract workflows. Schema **v26** (history: `src-tauri/CLAUDE.md`).
+ÍST 35:2018 construction contract workflows. Schema **v28** (history: `src-tauri/CLAUDE.md`).
 
 ### Registers
 
@@ -894,6 +894,76 @@ unreachable or unrenderable** and asserts the label appears on screen — `under
 write verbatim. `registerStatusParity` asserts the vocabularies agree; only WebView2 can show
 the chip renders with a label instead of a raw grey value. Both halves are needed.
 
+### Records go in the database; preferences may stay in the browser
+
+Three services kept real user data in **localStorage alone**, which is per-install browser
+storage: in no backup, surviving no reinstall, invisible to every Rust-side reader.
+
+- **Site photos** (v27, `site_photos`) — the images were on disk and the RECORDS were not
+  anywhere durable: category, status, caption, tags, GPS and the entire AI analysis with its
+  safety concerns. A user could restore a "full backup" and find every safety finding Atlas had
+  made on a photo gone, with the images still sitting there and nothing to say what they were.
+- **The decision/action tracker and the project state manager** (v28, `app_state`) — written by
+  `aiIntegration.processMeetingNotes`, which Atlas reaches through `toolExecutor`, so they are
+  agent-authored records of what a meeting decided and who owes what.
+
+[`durableState.ts`](src/renderer/lib/durableState.ts) mirrors a key to `app_state` while keeping
+localStorage as the synchronous cache the callers were written against. **The database wins on
+read** — that is what makes a restore work; when it has nothing and the cache does, the cache is
+pushed down, so older records are adopted rather than stranded. Hydrated at boot, before anything
+reads the cache.
+
+**A collapsed group, a view mode, a dismissed hint stay in localStorage.** Losing them costs
+nothing and backing them up would carry one machine's habits onto another.
+`durableState.test.ts` enumerates every localStorage key and fails on any that is neither a
+known preference nor a known cache, so the next one has to justify itself when it is added.
+
+### A backup carries the files, and runs on its own
+
+- **Photos and documents ride beside the JSON**, in a `<name>-files/` folder — deliberately not
+  base64 inside it, which would mean holding an entire backup in memory to read or write it.
+  A missing companion folder on import is **reported**, never passed over.
+- **`REPLACE_ON_RESTORE`** exists because `run_migrations` seeds a default `settings` row, so
+  `INSERT OR IGNORE` silently discarded the backup's real one: theme, language, provider, models
+  and the encrypted keys all stayed at defaults while the restore reported success. Config is
+  replaced; **records stay additive**, and the guard asserts no register ever joins that list.
+- **[`scheduled_backup.rs`](src-tauri/src/scheduled_backup.rs)** finally reads
+  `backup_enabled`/`backup_frequency`/`backup_location`, which had been in the schema since v1
+  with nothing reading them — so the app said it was backing up weekly and never did. A missed
+  window runs at the next opportunity (the test is "is the newest backup older than the
+  interval", not a wall-clock alarm); retention is bounded at five and only prunes files it
+  wrote; an unknown frequency falls back to weekly rather than meaning *never*; and a failure is
+  recorded and shown, because a backup system that fails quietly turns "I have no backups" into
+  "I believe I have backups".
+
+### The drill is the test — everything before it is a rehearsal
+
+```bash
+GNN_DRILL_DB=/path/to/copy.db     cargo test restore_drill -- --ignored --nocapture
+GNN_DRILL_JSON=/path/to/backup.json cargo test restore_drill -- --ignored --nocapture
+```
+
+Every backup test passed against synthetic rows while the real thing was broken three separate
+ways. Only a run against real data found: **1,444 rows rejected and reported as "already
+present"** (alphabetical table order inserts children before parents); a **live table no
+migration creates** (`meeting_intelligence`); and a restore that **silently kept the default
+settings**. The JSON drill also asserts the envelope header agrees with its own body — a count
+written from a different variable than the data is how a backup reassures you while holding less
+than it says.
+
+### One assistant means one ROUTER too
+
+The tool bridge routed Telegram's writes; the endpoint still resolved its own model and always
+called the local backend, so a cloud-primary user got the local 4B for every message from site.
+`chat_via_renderer` sends the turn to the renderer, which answers with the configured provider.
+**Rust composes the prompt, the renderer picks the backend** — assembly in one place, routing in
+another. Local survives as the fallback for a window still booting.
+
+[`routedChat.ts`](src/renderer/lib/routedChat.ts) owns "cloud if configured, else local, fall
+back on failure", which had been hand-written in five services — each swallowing or rethrowing
+differently, none reporting which backend answered or why cloud failed. It returns `usedCloud`
+and an explained `cloudError`.
+
 ### The hand-over document must show everything, and lie about nothing
 
 [`handoverService.ts`](src/renderer/lib/handoverService.ts) is the ONE artefact a departing PM
@@ -1214,6 +1284,9 @@ downgrade in safety.
 | `src/renderer/lib/registerStatus.ts` | Status vocabularies for transmittal / submittal / change order / project. **Never retype an enum in `toolSchemas`** |
 | `src/renderer/lib/rfiStatus.ts` | **What "awaiting a response" means for an RFI.** The register never writes `open` — never compare `status` to a string |
 | `src-tauri/src/text.rs` | **Character-safe truncation.** Never cut Icelandic text at a byte offset |
+| `src/renderer/lib/durableState.ts` | **Records go in the database, preferences stay in the browser.** Never add a localStorage key for user data |
+| `src/renderer/lib/routedChat.ts` | **One routed chat turn.** Never hand-write "cloud if configured, else local" again |
+| `src-tauri/src/scheduled_backup.rs` | Automatic backups. A missed window runs at the next opportunity; failures are shown, not logged |
 | `src-tauri/src/backup.rs` | Whole-database backup/restore, coverage derived from `sqlite_master`. Never hand-list tables |
 | `src/renderer/lib/aiRouting.ts` | **The one cloud-routing policy.** `cloudAvailable()` / `providerUsesCloud()` — never re-derive it |
 | `src-tauri/src/renderer_bridge.rs` | Rust hands tool calls to the renderer executor. **One assistant** — never add a second executor |

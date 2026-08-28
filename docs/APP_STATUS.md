@@ -1,9 +1,11 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.32.0
+**Version:** 3.33.0
 **Last Updated:** 2026-08-28
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 790/790 · Rust suite 52/52 · native WebView2 e2e PASS · restore drill on a live-database copy PASS (`npm run test:e2e:tauri`)
+**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 840/840 · Rust suite 61/61 · native WebView2 e2e PASS · restore drill on a real exported backup PASS (`npm run test:e2e:tauri`)
+
+> **v3.33.0 (2026-08-28) — Closing the five gaps, and a sixth the real backup found.** Running the drill against the user's own 19.3 MB export restored 4,164 of 4,165 rows: the missing one was `settings`, because migrations seed a placeholder row that `INSERT OR IGNORE` collided with — so a restore silently kept default theme, language, provider, models and keys while reporting success. Fixed with `REPLACE_ON_RESTORE` (config replaced, records still additive). Then the five: (1) **photos are in the backup**, records via schema v27 and the image/document files in a folder beside the JSON, with a missing companion folder reported rather than passed over; (2) **automatic backups run**, reading the `backup_enabled`/`backup_frequency` columns that had been in the schema since v1 with nothing reading them — bounded retention, a missed window runs at the next opportunity, failures shown not logged; (3) **the Telegram chat TURN is routed** through the renderer so it uses the configured provider instead of always the local 4B, with `routedChat.ts` replacing five hand-written copies of the same fallback; (4) **Contacts got a project tab**, the last register you had to leave a project to see, plus a matrix guard that requires every register to be observed by the loop or carry a written reason why not; (5) **no user record lives only in the browser** — schema v28 `app_state` plus `durableState.ts`, with a guard that every localStorage key is a known preference or a known cache. Unit suite 790→840, Rust 52→61. See `BUILD_STATUS.md` → v3.32.0–3.33.0.
 
 > **v3.32.0 (2026-08-28) — Pre-production sweep: fourteen defects fixed across ten phases.** Run before real use, with all four gates already green — which was the point: every guard here was written *after* an incident, so the suite encodes history, not coverage. (1) **The backup did not contain the app** — "Export a full backup" saved seven collections and omitted every register; coverage is now derived from `sqlite_master` so a new table is included the day it is created, and restore is additive, idempotent and crash-safe. (2) **Icelandic text was cut at byte offsets** in eight places, two on paths every Telegram message and model reply crossed; a panic there poisons the mutex it holds, so one bad character could take the database handle down for a session. New `text.rs`. (3) **There were two assistants** — Telegram ran a separate Rust executor that trusted `args.id`, knew none of the nine registers and could narrate a refusal as success. It now runs through the ONE `toolExecutor` via `renderer_bridge`. (4) **A failed migration marked itself applied** in fourteen blocks, so a transient error became permanent. (5) **Six registers advertised statuses they could not render** — the RFI register never writes `open`, yet five reads filtered on it and reported zero on every real project. Every enum now spreads its vocabulary, and an unrecognised status is refused rather than coerced. (6) **The restore drill, run against a copy of the live 40 MB database**, found 1,444 real rows rejected and reported as "already present", plus a live table (`meeting_intelligence`) that no migration created — schema **v26**. (7) Routing unified across 13 sites; loop orderings guarded; four UI defects including two CSV exports that corrupted every Icelandic character and a Catch-Up button that cleared its queue whether or not anything was created. Unit suite 693→790, Rust 35→52, native e2e extended to prove five register statuses render in WebView2. See `BUILD_STATUS.md` → v3.31.0–3.32.0.
 
@@ -57,7 +59,7 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 
 ---
 
-## Feature Matrix (Current — 3.32.0)
+## Feature Matrix (Current — 3.33.0)
 
 ### Project Management
 
@@ -158,7 +160,7 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 
 ---
 
-## Database Schema (v26)
+## Database Schema (v28)
 
 **Tables:** projects (+ `project_nr`), tasks, notes (+ metadata), events, settings, knowledge_bases, knowledge_base_documents, project_knowledge_bases, ai_contexts, ai_conversations, document_embeddings, time_entries, ref_trees, user_preferences, rfis, project_risks, project_submittals, change_orders, agent_action_log, agent_approvals, agent_feedback, agent_questions, workflow_rules, scaffold_sessions, project_templates, project_briefs, project_disciplines, discipline_monthly_plan, discipline_monthly_actuals, **project_contacts (v17), transmittals (v18), email_intel (v19), atlas_memory (v20), meeting_minutes (v21)**
 

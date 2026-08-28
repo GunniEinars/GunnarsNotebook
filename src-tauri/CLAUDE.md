@@ -65,12 +65,15 @@ start_date: if data.get("startDate").is_some() {
 
 ## Schema migrations — `database.rs`
 
-**PRAGMA user_version = 24.**
+**PRAGMA user_version = 28.**
 
 Rules:
 - All migrations use `CREATE TABLE IF NOT EXISTS`.
 - `ALTER TABLE` errors for duplicate columns are caught and logged (non-fatal).
-- `PRAGMA user_version` is bumped at the end of every migration block.
+- `PRAGMA user_version` is bumped **only on success**. `advance_or_retry()` advances it for an
+  idempotent error ("already exists" / "duplicate column") and leaves it alone for anything else,
+  so a transient failure is retried on the next launch instead of being recorded as done forever.
+  Fourteen blocks used to stamp it in the failure arm.
 - Checked at startup: `if schema_version < N { run migration }`.
 - Each v19+ migration's SQL is extracted to a `*_MIGRATION` const and unit-tested.
 
@@ -89,6 +92,10 @@ Rules:
 | 22 | `procurement_packages` + `procurement_bidders` | new, no backfill. `PROCUREMENT_V22_MIGRATION` |
 | 23 | `coordination_milestones` + `coordination_interfaces` | new, no backfill. `COORDINATION_V23_MIGRATION` |
 | 24 | `coordination_readiness` | new. `COORDINATION_READINESS_V24_MIGRATION` |
+| 25 | `scheduled_intents` + `entity_links` | deferred conditional action + the cross-register edge table. `OPERATOR_V25_MIGRATION` |
+| 26 | `meeting_intelligence` | a table that had only ever been created LAZILY by its own command. `MEETING_INTELLIGENCE_V26_MIGRATION` |
+| 27 | `site_photos` | photo records left localStorage. `SITE_PHOTOS_V27_MIGRATION` |
+| 28 | `app_state` | key/value home for renderer records that had no table. `APP_STATE_V28_MIGRATION` |
 
 ### Detail worth knowing before editing these
 
@@ -129,6 +136,18 @@ Rules:
   no synthetic fixture could have. **A table created outside `run_migrations` does not exist as
   far as backup, restore or a fresh install is concerned.** Column types match the lazy CREATE
   exactly (`updated_at` is TEXT, not an epoch) so existing databases are untouched.
+- **v27 site_photos** — photo RECORDS (category, status, caption, tags, GPS, the whole AI
+  analysis with its safety concerns) lived in **localStorage** while the images sat in
+  `photos/<projectId>/`. In no backup, surviving no reinstall, invisible to every Rust reader.
+  Same shape as `meeting_minutes`: queryable columns real, the rest in a `data` JSON blob.
+  `site_photo_sync` mirrors the whole-set semantics the localStorage write always had — upsert
+  everything given, delete what is gone — which is what made the swap safe.
+- **v28 app_state** — a generic key/value home for renderer records that had no table:
+  the decision/action tracker and the project state manager, both written by
+  `aiIntegration.processMeetingNotes`, which Atlas reaches through `toolExecutor`. **A table per
+  island would have been four migrations and the same problem again the next time.** The
+  renderer mirrors through `durableState.ts`; the database wins on read, which is what makes a
+  restore work.
 - **`events.attendees` was never writable.** The column has existed since v1 and round-trips on
   read, but `event_create` hardcoded `vec![]` and `event_update` dropped any incoming value AND
   omitted the column from its UPDATE — exactly the `task_create` `dependencies` bug, on a

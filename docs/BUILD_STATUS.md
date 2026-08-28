@@ -1,9 +1,86 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-08-28
-**Version:** 3.32.0
+**Version:** 3.33.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 790/790 · Rust suite 52/52 · native WebView2 e2e PASS · restore drill on a live-database copy PASS
+**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 840/840 · Rust suite 61/61 · native WebView2 e2e PASS · restore drill on a real exported backup PASS
+
+---
+
+## v3.32.0 → v3.33.0 (2026-08-28) — Closing the five gaps, and what a real backup found
+
+The pre-production sweep ended with five things named as unfinished rather than fixed. This
+closes all five — and running the drill against a **real exported backup** first found a sixth
+that no synthetic test could.
+
+### 0. The drill, on the user's own file
+
+19.3 MB, 64 tables, 4,165 rows. It restored **4,164**. The one row that did not was `settings`.
+
+`run_migrations` seeds a default settings row on every fresh install, so the placeholder is
+always present, and the restore's `INSERT OR IGNORE` collided with it and was discarded: theme,
+language, AI provider, every model choice, the encrypted API keys and the backup preferences all
+silently stayed at defaults while the restore reported success. The app would look recovered and
+be configured as a fresh install. `REPLACE_ON_RESTORE` now names config singletons; records stay
+additive, and the guard asserts no register ever joins that list. After the fix: **4,165 of
+4,165, nothing skipped, nothing rejected, idempotent.**
+
+### 1. Photos and documents are in the backup — records and files
+
+Site photos were a register in every sense except persistence. The images sat in
+`photos/<projectId>/` and the RECORDS lived in **localStorage**: category, status, caption, tags,
+GPS, and the whole AI analysis with its safety concerns. Schema **v27** gives them a table; because
+backup coverage is derived from `sqlite_master`, they were in the backup the moment it existed.
+
+The files themselves now ride in a `<name>-files/` folder beside the JSON — deliberately not
+base64 inside it, which would mean holding an entire backup in memory. A missing companion folder
+on import is reported, never passed over.
+
+### 2. The schedule the settings promised since v1
+
+`backup_enabled` and `backup_frequency` have defaulted to `true`/`weekly` since v1 with
+**nothing reading them**, and the controls were not even on screen. That is worse than a silent
+no-op, because the setting actively reassures. `scheduled_backup.rs` runs it: a missed window
+runs at the next opportunity, retention is bounded at five and never prunes a manual backup, an
+unknown frequency falls back to weekly rather than meaning *never*, and a failure is recorded and
+shown — a backup system that fails quietly turns "I have no backups" into "I believe I have
+backups".
+
+### 3. One assistant means one router too
+
+The tool bridge had routed Telegram's writes; the endpoint still always called the local backend,
+so a cloud-primary user got the local 4B for every message from site. `chat_via_renderer` sends
+the turn to the renderer, which answers with the configured provider — Rust composes the prompt,
+the renderer picks the backend. `routedChat.ts` was extracted on the way, because "cloud if
+configured, else local, fall back on failure" had been hand-written in five services, each
+subtly its own and none reporting why cloud had failed.
+
+It also broke a message and had to fix it: the local-failure text said "Telegram always uses the
+LOCAL model regardless of your cloud provider settings" — true when written, false the moment
+this landed. **A message that confidently describes behaviour the code no longer has is worse
+than a generic one**, because the user acts on it.
+
+### 4. The last register you had to leave a project to see
+
+Contacts had a global page and no project tab. It scopes like every other register now, and a
+contact created from a project tab belongs to that project. `registerMatrix.test.ts` closes the
+columns that had no guard — project tab, read tool, loop observation — for all thirteen. The
+useful part is the third check's shape: a register is either observed by the loop **or carries a
+written reason why not**, and the test requires that sentence to exist. "Nobody noticed" and "we
+decided" look identical in a codebase until someone writes it down.
+
+### 5. No user record lives only in the browser
+
+The decision/action tracker turned out not to be dead code: `aiIntegration.processMeetingNotes`
+writes to it and `toolExecutor` reaches that, so it holds agent-authored records of what a
+meeting decided and who owes what. Schema **v28** adds `app_state`, and `durableState.ts`
+mirrors those keys to it while keeping localStorage as the synchronous cache. The line is drawn
+and guarded: records in the database, preferences in the browser.
+
+### Verification
+
+Unit suite **790 → 840**. Rust **52 → 61**. Restore drill green against both a live-database copy
+and the user's own exported file.
 
 ---
 
