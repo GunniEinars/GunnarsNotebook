@@ -1,9 +1,141 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-08-25
-**Version:** 3.23.0
+**Build Date:** 2026-08-28
+**Version:** 3.32.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean · unit tests 362/362 · Rust ingest-sync 4/4 · native WebView2 e2e PASS
+**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 790/790 · Rust suite 52/52 · native WebView2 e2e PASS · restore drill on a live-database copy PASS
+
+---
+
+## v3.31.0 → v3.32.0 (2026-08-28) — Pre-production sweep: fourteen defects, one assistant, and a backup that contains the app
+
+A ten-phase audit run before real use, ordered so each phase cleared the ground the next stood on.
+The framing matters more than the list: **all four gates were green when it started** — 0 TypeScript
+errors, 693 passing tests, 0 `cargo` warnings, 0 lint errors. Every guard test in this repo was
+written *after* an incident, so the suite encodes history, not coverage. The defects that remained
+were, by definition, in the classes that had not bitten yet.
+
+### 1. The backup did not contain the app (F1)
+
+`export_backup` was labelled *"Export a full backup of your data"* and saved projects, tasks, notes,
+events, settings, time entries, knowledge bases and document **metadata**. It omitted **every register
+the app exists to keep** — RFIs, change orders, transmittals, risks, submittals, procurement,
+coordination, email intel, meeting minutes, contacts, deliverables, disciplines and monthly hours,
+finance rows, Atlas memory, scheduled intents, entity links, cost estimates, health history, workflow
+rules. `import_backup` restored five collections, so it was not even the inverse of the export.
+
+The fix is not a longer list. **`src-tauri/src/backup.rs` asks `sqlite_master` what tables exist** and
+dumps all of them generically, so a table added in a future migration is in the backup the day it is
+created. Only *exclusions* are named — derived vectors and two transient caches — each with a reason
+that ships inside the file. `coverage_is_derived_from_the_schema` fails if a table is neither dumped
+nor excused. Restore is additive and idempotent, the file is written to `.part` and renamed so an
+interrupted write cannot replace a good backup with a truncated one, and the legacy v1.1 importer is
+kept and dispatched to by shape.
+
+### 2. Icelandic text cut at byte offsets (F2)
+
+Every one of `á é í ó ú ý þ æ ö ð` is two bytes in UTF-8, so a fixed *byte* cut lands mid-character
+about as often as not and panics with *byte index N is not a char boundary*. Eight sites did it, two
+on paths every message crosses: a preview of **every inbound Telegram message** and of **every model
+reply** on the endpoint the bot chats through. Note embedding cut at 2000 and 300 bytes, so long
+Icelandic notes had silently stopped being indexed for RAG.
+
+The blast radius is wider than one request: a panic while a `std::sync::Mutex` guard is held **poisons
+that mutex**, and all 30 later `.lock().unwrap()` calls panic too. New `src-tauri/src/text.rs` owns
+character-safe truncation, with tests over real Icelandic prose including one that asserts the *old*
+byte slice still panics on the same input, so the suite cannot go vacuous. The document chunker got
+its first Icelandic fixture — ASCII, where one byte is one character, had hidden the entire class.
+
+### 3. There were two assistants; now there is one (F3)
+
+In-app chat ran through `toolExecutor` with every guard the incident log produced. The Telegram bot
+chatted through `POST /v1/notebook/chat/completions`, which parsed its own action blocks and ran them
+through `execute_crud_action` in Rust — a second implementation that took `args.id` **on faith** (the
+Ölgerðin shape, still live), knew seven verb families and **none of the nine registers**, and had no
+notion of a refusal. Telegram is how a PM works from site: every safety fix had landed on the surface
+they were not using.
+
+The objection to routing into the renderer turned out to be false — `api_server` runs **in-process**,
+so Telegram already required the app to be running. New `renderer_bridge.rs` ⇄ `rendererToolBridge.ts`:
+Rust emits `atlas:tool-request`, the renderer runs the ONE executor and replies. All three call sites
+routed — the action loop, the follow-up loop and Catch-Up. `metadata.notApplied` travels whole, so a
+refusal stays a refusal. The tool catalogue is published **up** from `toolSchemas.ts` rather than
+hand-maintained in Rust, which is how the Rust side came to know seven verbs while the renderer knew 86.
+
+### 4. A failed migration marked itself as applied (F4)
+
+Fourteen of twenty-four migration blocks stamped `PRAGMA user_version = N` in their **failure** arm —
+v7 said so in a comment. A migration that failed for any transient reason was recorded as complete and
+never retried, and every later query against the missing table failed forever on that one database.
+`advance_or_retry()` now advances only on success or a genuinely idempotent error; anything else leaves
+the version put, says it will be retried, and stops the run so a later migration cannot build on a
+missing table. Proven by dropping `entity_links`, resetting the version, re-running, and asserting the
+table returns.
+
+### 5. Status vocabularies: six registers, one rule (F5, F7)
+
+The RFI register never writes `open`, yet five reads filtered on `status === 'open'` and therefore
+reported **zero open RFIs on every real project** — Atlas's own context, the insight agent, the risk
+agent and two caches. `toolSchemas` meanwhile offered Atlas `open` and `cancelled`, neither of which
+`RfiLog` can render, while hiding the three it uses.
+
+The propagation sweep found the same fracture on five more, and the pattern was exact: **registers
+whose vocabulary lived in a `lib` const were correct; those whose vocabulary lived only in a `.tsx`
+page had drifted**, because `toolSchemas.ts` cannot import a page and the list was retyped by hand.
+Transmittals could not be superseded or cancelled; submittals were offered `resubmit` where the
+register renders `revise_resubmit`; change orders were offered `cancelled` where it renders
+`withdrawn`; risks were missing `mitigating`, the one status `riskStatus.ts` exists for; projects were
+missing `archived` and `cancelled`. Every `status` enum now **spreads its vocabulary** rather than
+repeating it, and an unrecognised value is **refused, never coerced** — an earlier version of the
+resolver fell back to the vocabulary's first entry, which on an update silently downgrades a `sent`
+transmittal to `draft`.
+
+### 6. The restore drill found what fixtures could not (F9, F10)
+
+Every backup test passed against synthetic rows. Run once against a **copy of the live 40 MB
+database**, the drill found two things:
+
+**1,444 rows rejected and reported as "already present."** Tables come out of `sqlite_master`
+alphabetically, so children insert before parents — `ai_conversations` before `projects`. With foreign
+keys enforced every child failed, and `restore` counted an `Err` the same as a no-op `INSERT OR
+IGNORE`. On real data that was 12 change orders, 41 notes, 51 documents, 18 email-intel rows, 7 events
+and 1,254 chunk questions. `RestoreSummary` now separates `failed` from `skipped`, and `restore` retries
+deferred rows once so ordering is its own problem rather than the caller's.
+
+**A live table no migration creates.** `meeting_intelligence` holds the Meeting Intelligence panel's
+AI analysis and was created *lazily*, inside its own command — so on a fresh install it did not exist
+until somebody opened that panel, and a restore silently dropped it. **Schema v26** creates it.
+
+### 7. AI stack, loop and UI (F11–F14)
+
+The cloud-routing policy had been written out by hand in **thirteen** places; all now ask
+`aiRouting`. Guards added for failure classification (four causes must give four answers, and a rate
+limit must never blame the API key), the local directive budget, and the reasoning cap.
+`loopInvariants.test.ts` asserts the orderings that read as arbitrary and are load-bearing — due
+reminders and the inbox poll run *before* the rate-limit gate, the 90s self-trigger cooldown exists,
+repeat windows differ per verb family.
+
+The UI sweep found four: two CSV exports written without a UTF-8 BOM, so every Icelandic project name
+opened in Excel as mojibake (the activity log also destroyed commas with `.replace(/,/g, ';')` rather
+than quoting, silently altering the log it exists to preserve); **Catch-Up's "Accept All" cleared its
+queue whether or not the items were created**, and counted a refused write as success; a bare `<>`
+inside a mapped `AnimatePresence` cannot hold a key; and `RfiLog` hand-rolled the overdue test in a way
+that counts a *rejected* RFI as overdue.
+
+### Verification
+
+Unit suite **693 → 790**. Rust suite **35 → 52**. The native WebView2 harness now writes a row in five
+registers **at a status that was previously unreachable or unrenderable** — `under_review`,
+`withdrawn`, `superseded`, `mitigating`, `revise_resubmit` — and asserts the label renders and the
+status survived the write verbatim. A static test can assert the vocabularies agree; only WebView2 can
+show the chip renders with a label rather than a raw grey value.
+
+### Two corrections recorded deliberately
+
+A fix that would have corrupted live rows was caught by an existing test (the coercing resolver above),
+and five assertions in the first AI-stack audit failed for reasons that were entirely the *test's*
+fault — wrong fixtures, wrong constant file, wrong export name, a rule that flagged comments. Both are
+written down, because a green suite built on wrong assumptions is worse than no suite.
 
 ---
 

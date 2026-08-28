@@ -1,9 +1,11 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.23.0
-**Last Updated:** 2026-08-25
+**Version:** 3.32.0
+**Last Updated:** 2026-08-28
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · Vite build clean · unit suite 362/362 · Rust ingest-sync 4/4 · native WebView2 e2e PASS (`npm run test:e2e:tauri`)
+**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 790/790 · Rust suite 52/52 · native WebView2 e2e PASS · restore drill on a live-database copy PASS (`npm run test:e2e:tauri`)
+
+> **v3.32.0 (2026-08-28) — Pre-production sweep: fourteen defects fixed across ten phases.** Run before real use, with all four gates already green — which was the point: every guard here was written *after* an incident, so the suite encodes history, not coverage. (1) **The backup did not contain the app** — "Export a full backup" saved seven collections and omitted every register; coverage is now derived from `sqlite_master` so a new table is included the day it is created, and restore is additive, idempotent and crash-safe. (2) **Icelandic text was cut at byte offsets** in eight places, two on paths every Telegram message and model reply crossed; a panic there poisons the mutex it holds, so one bad character could take the database handle down for a session. New `text.rs`. (3) **There were two assistants** — Telegram ran a separate Rust executor that trusted `args.id`, knew none of the nine registers and could narrate a refusal as success. It now runs through the ONE `toolExecutor` via `renderer_bridge`. (4) **A failed migration marked itself applied** in fourteen blocks, so a transient error became permanent. (5) **Six registers advertised statuses they could not render** — the RFI register never writes `open`, yet five reads filtered on it and reported zero on every real project. Every enum now spreads its vocabulary, and an unrecognised status is refused rather than coerced. (6) **The restore drill, run against a copy of the live 40 MB database**, found 1,444 real rows rejected and reported as "already present", plus a live table (`meeting_intelligence`) that no migration created — schema **v26**. (7) Routing unified across 13 sites; loop orderings guarded; four UI defects including two CSV exports that corrupted every Icelandic character and a Catch-Up button that cleared its queue whether or not anything was created. Unit suite 693→790, Rust 35→52, native e2e extended to prove five register statuses render in WebView2. See `BUILD_STATUS.md` → v3.31.0–3.32.0.
 
 > **v3.19.0–3.23.0 (2026-08-25) — Atlas identity rework, real document output, and three silent-write bugs.** (1) **One identity.** The app had ~30 independent `You are …` prompts and only five said "Atlas"; "who are you" never reached a model at all. Rebuilt as layered directives (`src/renderer/directives/`) assembled by `lib/atlasPrompt.ts` — identity for every surface including the autonomous loop and the Rust Telegram endpoint (via `include_str!`), standards for anything that writes records, behaviour for chat only. Static-first ordering so llama.cpp reuses the KV cache. Agents, playbooks, services and the tool follow-up all compose from it; ten Icelandic personas were caught in a second sweep. (2) **Local chat was sending `"..."`** — the directive (13.5 KB) exceeded the 8000-char budget, `remaining` went negative, and `substring(0, negative)` erased every local user message. Fixed in `lib/promptBudget.ts`; the question always survives and an oversized directive logs loudly. (3) **Tool catalogue generated** from `toolSchemas.ts` (`lib/toolCatalog.ts`) — the hand-written prose copies had drifted, leaving coordination/procurement/contacts unreachable on local. (4) **Real files** — `create_document` produces genuine PDF/DOCX/XLSX from Markdown into a notebook library folder (`{app_data_dir}/library/{kbId}/`) and files the Markdown as a searchable source; the working generator had been tree-shaken out of every production build, and the Rust "PDF" export was writing HTML. (5) **Templates** consolidated into `lib/notebookTemplates.ts` behind a shared grounding frame; two had explicitly instructed the model to invent a drawings register / programme. Nine register templates added (RFI log, change orders, transmittals, submittals, bid comparison, interface matrix, site inspection, handover index, drawings register). (6) **"Set up from documents" now works** — it created nothing and dropped you on an unlinked notebook whose Scaffold button could never render. (7) **The Ölgerðin incident** — 16 `update_task` calls all wrote to one row because the resolver fell back to "most recently updated", which each write made true again; `lib/targetResolution.ts` now resolves positively or refuses, and `title` is a rename, never a selector. (8) **Uploaded images produced 0 KB documents** — the ingest worker never wrote its vision result back to the notebook document, and its cloud-vision fallback read an env var while real keys live in SQLite, so every image went to local CPU vision regardless of provider. Both fixed; Gemini vision added. Frontend suite 273→362. See `BUILD_STATUS.md` → v3.19.0–3.23.0.
 
@@ -55,7 +57,7 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 
 ---
 
-## Feature Matrix (Current — v3.11.22)
+## Feature Matrix (Current — 3.32.0)
 
 ### Project Management
 
@@ -156,7 +158,7 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 
 ---
 
-## Database Schema (v21)
+## Database Schema (v26)
 
 **Tables:** projects (+ `project_nr`), tasks, notes (+ metadata), events, settings, knowledge_bases, knowledge_base_documents, project_knowledge_bases, ai_contexts, ai_conversations, document_embeddings, time_entries, ref_trees, user_preferences, rfis, project_risks, project_submittals, change_orders, agent_action_log, agent_approvals, agent_feedback, agent_questions, workflow_rules, scaffold_sessions, project_templates, project_briefs, project_disciplines, discipline_monthly_plan, discipline_monthly_actuals, **project_contacts (v17), transmittals (v18), email_intel (v19), atlas_memory (v20), meeting_minutes (v21)**
 
