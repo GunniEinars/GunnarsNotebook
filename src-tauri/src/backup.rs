@@ -206,12 +206,27 @@ pub fn collect(conn: &Connection) -> Result<Value, String> {
 }
 
 /// Outcome of a restore, per table.
+///
+/// `skipped` and `failed` are deliberately separate. The first version folded
+/// them together, and a drill against a real database then reported "1445
+/// already present" for rows that had in fact been REJECTED. A restore that
+/// quietly loses rows while reporting a friendly number is the same failure as
+/// the backup that omitted every register — it just moves to the other end of
+/// the round trip.
 #[derive(Debug, Default)]
 pub struct RestoreSummary {
+    /// Rows written.
     pub inserted: u64,
+    /// Rows whose id was already present — the additive, idempotent case.
     pub skipped: u64,
-    pub tables: Vec<(String, u64, u64)>,
+    /// Rows SQLite refused. Never silent: the caller must surface these.
+    pub failed: u64,
+    /// Per table: (name, inserted, skipped, failed).
+    pub tables: Vec<(String, u64, u64, u64)>,
+    /// Tables in the backup that this build has no schema for.
     pub missing_tables: Vec<String>,
+    /// One example error per table that had failures, for the log.
+    pub failures: Vec<String>,
 }
 
 /// Insert every row in the envelope, skipping rows whose id already exists.
@@ -231,6 +246,9 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
 
     let existing = all_table_names(conn)?;
     let mut sum = RestoreSummary::default();
+
+    // Rows that could not go in on the first pass, kept for a retry.
+    let mut deferred: Vec<(String, &Map<String, Value>)> = Vec::new();
 
     for (table, rows) in tables {
         let rows = match rows.as_array() {
@@ -253,36 +271,101 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
             if obj.is_empty() {
                 continue;
             }
-            let cols: Vec<&String> = obj.keys().collect();
-            let placeholders: Vec<String> =
-                (1..=cols.len()).map(|i| format!("?{}", i)).collect();
-            let sql = format!(
-                "INSERT OR IGNORE INTO \"{}\" ({}) VALUES ({})",
-                table,
-                cols.iter()
-                    .map(|c| format!("\"{}\"", c))
-                    .collect::<Vec<_>>()
-                    .join(","),
-                placeholders.join(",")
-            );
-            let values: Vec<rusqlite::types::Value> =
-                cols.iter().map(|c| json_to_sql(&obj[*c])).collect();
-            let params: Vec<&dyn rusqlite::ToSql> =
-                values.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
-
-            match conn.execute(&sql, params.as_slice()) {
-                Ok(n) if n > 0 => ins += 1,
-                Ok(_) => skp += 1,
-                // One malformed row must not abandon the rest of the restore.
-                Err(_) => skp += 1,
+            match insert_row(conn, table, obj) {
+                Ok(true) => ins += 1,
+                Ok(false) => skp += 1,
+                Err(_) => deferred.push((table.clone(), obj)),
             }
         }
         sum.inserted += ins;
         sum.skipped += skp;
-        sum.tables.push((table.clone(), ins, skp));
+        sum.tables.push((table.clone(), ins, skp, 0));
+    }
+
+    // ── Second pass ────────────────────────────────────────────────────────
+    //
+    // A generic dump has no dependency order — tables come out of
+    // `sqlite_master` alphabetically, so `ai_conversations` is inserted long
+    // before `projects`. With foreign keys enforced, every child row therefore
+    // fails on the first pass. A drill against a real database rejected **1,444
+    // rows** that way: 12 change orders, 41 notes, 51 documents, 18 email-intel
+    // rows — real work, silently gone.
+    //
+    // The command that calls this disables foreign keys for the duration, which
+    // hides the problem there. Relying on that is exactly the kind of caller
+    // obligation that gets forgotten by the next caller, so `restore` fixes it
+    // itself: retry the deferred rows once, by which time every parent has been
+    // inserted. Anything that still fails is a genuine problem and is reported.
+    if !deferred.is_empty() {
+        let mut still_failing: Vec<(String, String)> = Vec::new();
+        for (table, obj) in deferred {
+            match insert_row(conn, &table, obj) {
+                Ok(true) => {
+                    sum.inserted += 1;
+                    if let Some(e) = sum.tables.iter_mut().find(|(t, _, _, _)| *t == table) {
+                        e.1 += 1;
+                    }
+                }
+                Ok(false) => {
+                    sum.skipped += 1;
+                    if let Some(e) = sum.tables.iter_mut().find(|(t, _, _, _)| *t == table) {
+                        e.2 += 1;
+                    }
+                }
+                Err(e) => {
+                    sum.failed += 1;
+                    if let Some(entry) = sum.tables.iter_mut().find(|(t, _, _, _)| *t == table) {
+                        entry.3 += 1;
+                    }
+                    still_failing.push((table.clone(), e));
+                }
+            }
+        }
+        // One example per table, so the log names the cause without repeating
+        // the same message a thousand times.
+        let mut seen: Vec<String> = Vec::new();
+        for (table, err) in still_failing {
+            if seen.contains(&table) {
+                continue;
+            }
+            let n = sum
+                .tables
+                .iter()
+                .find(|(t, _, _, _)| *t == table)
+                .map(|e| e.3)
+                .unwrap_or(0);
+            sum.failures.push(format!("{} ({} row(s)): {}", table, n, err));
+            seen.push(table);
+        }
     }
 
     Ok(sum)
+}
+
+/// Insert one row. `Ok(true)` wrote it, `Ok(false)` means the id was already
+/// present (INSERT OR IGNORE), `Err` is a real rejection.
+fn insert_row(
+    conn: &Connection,
+    table: &str,
+    obj: &Map<String, Value>,
+) -> Result<bool, String> {
+    let cols: Vec<&String> = obj.keys().collect();
+    let placeholders: Vec<String> = (1..=cols.len()).map(|i| format!("?{}", i)).collect();
+    let sql = format!(
+        "INSERT OR IGNORE INTO \"{}\" ({}) VALUES ({})",
+        table,
+        cols.iter()
+            .map(|c| format!("\"{}\"", c))
+            .collect::<Vec<_>>()
+            .join(","),
+        placeholders.join(",")
+    );
+    let values: Vec<rusqlite::types::Value> = cols.iter().map(|c| json_to_sql(&obj[*c])).collect();
+    let params: Vec<&dyn rusqlite::ToSql> = values.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+
+    conn.execute(&sql, params.as_slice())
+        .map(|n| n > 0)
+        .map_err(|e| e.to_string())
 }
 
 /// Is this envelope the generic v2 shape, or the legacy hand-listed one?
@@ -462,6 +545,87 @@ mod tests {
         assert_eq!(name, "Live edit that must not be clobbered");
     }
 
+    /// Tables come out of `sqlite_master` alphabetically, so a child is
+    /// inserted long before its parent — `ai_conversations` before `projects`.
+    /// With foreign keys enforced, every child row fails on the first pass.
+    ///
+    /// A drill against a real database rejected **1,444 rows** that way: 12
+    /// change orders, 41 notes, 51 documents, 18 email-intel rows. Real work,
+    /// silently gone, while the summary reported them as "already present".
+    ///
+    /// The import command disables foreign keys for the duration, which hid it
+    /// there. `restore` must not depend on the caller remembering that, so it
+    /// retries deferred rows itself. This asserts the retry works with foreign
+    /// keys fully ON — a stronger condition than the real path.
+    #[test]
+    fn a_child_row_restored_before_its_parent_still_lands() {
+        let src = migrated_db();
+        src.execute(
+            "INSERT INTO projects (id,name,type,status,created_at,updated_at)
+             VALUES ('p1','Menningarhúsið','general','active',1,1)",
+            [],
+        )
+        .unwrap();
+        // `change_orders` sorts BEFORE `projects`, so it is inserted first.
+        src.execute(
+            "INSERT INTO change_orders (id,project_id,co_number,title,status,created_at,updated_at)
+             VALUES ('c1','p1','CO-009','Aukaverk í kjallara','submitted',1,1)",
+            [],
+        )
+        .unwrap();
+
+        let envelope = collect(&src).unwrap();
+        let keys: Vec<&String> = envelope["tables"].as_object().unwrap().keys().collect();
+        let co = keys.iter().position(|k| *k == "change_orders").unwrap();
+        let pr = keys.iter().position(|k| *k == "projects").unwrap();
+        assert!(co < pr, "fixture is pointless unless the child comes first");
+
+        let dst = migrated_db();
+        dst.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+
+        let sum = restore(&dst, &envelope).unwrap();
+        assert_eq!(
+            sum.failed, 0,
+            "rows were rejected: {:?}",
+            sum.failures
+        );
+
+        let title: String = dst
+            .query_row("SELECT title FROM change_orders WHERE id='c1'", [], |r| r.get(0))
+            .expect("the change order was lost — it was inserted before its project");
+        assert_eq!(title, "Aukaverk í kjallara");
+    }
+
+    /// A row whose parent genuinely does not exist anywhere must be REPORTED,
+    /// not absorbed. Reporting a friendly number while losing data is the same
+    /// failure as the backup that omitted every register, at the other end of
+    /// the round trip.
+    #[test]
+    fn a_genuinely_orphaned_row_is_reported_not_swallowed() {
+        let dst = migrated_db();
+        dst.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+
+        let envelope = serde_json::json!({
+            "format": BACKUP_FORMAT,
+            "tables": {
+                "change_orders": [{
+                    "id": "c9", "project_id": "does-not-exist", "co_number": "CO-001",
+                    "title": "Munaðarlaus", "status": "draft",
+                    "created_at": 1, "updated_at": 1
+                }]
+            }
+        });
+
+        let sum = restore(&dst, &envelope).unwrap();
+        assert_eq!(sum.inserted, 0);
+        assert_eq!(sum.failed, 1, "an orphan must count as failed, never as skipped");
+        assert_eq!(sum.skipped, 0, "a rejection is not 'already present'");
+        assert!(
+            sum.failures.iter().any(|f| f.contains("change_orders")),
+            "the failure must name its table: {:?}",
+            sum.failures
+        );
+    }
     #[test]
     fn blobs_survive_as_base64() {
         assert_eq!(
@@ -473,4 +637,283 @@ mod tests {
             other => panic!("expected a blob, got {:?}", other),
         }
     }
+}
+
+/// The restore drill — the acceptance test for this module, run against a COPY
+/// of a real database rather than synthetic rows.
+///
+/// Round-tripping fixtures proves the mechanism. It does not prove the thing
+/// that actually matters: that a real database, with a real project's registers,
+/// real Icelandic text, real money and whatever historical oddities have
+/// accumulated in it, survives intact. The OLD backup passed every test it had
+/// and still omitted every register.
+///
+/// Ignored by default and gated on `GNN_DRILL_DB`, because a test that depends on
+/// one machine's file has no business failing CI. Point it at a COPY:
+///
+/// ```text
+/// cp "$APPDATA/com.gunnar.notebook/database/gunnars.db" /tmp/copy.db
+/// GNN_DRILL_DB=/tmp/copy.db cargo test restore_drill -- --ignored --nocapture
+/// ```
+#[cfg(test)]
+mod restore_drill {
+    /// The restore drill — the acceptance test for the backup rewrite.
+    ///
+    /// Round-tripping synthetic rows in a unit test proves the mechanism. It does
+    /// not prove the thing that actually matters: that a **real** database, with a
+    /// real project's registers, real Icelandic text, real money and whatever
+    /// historical oddities have accumulated in it, survives export and import
+    /// intact. The old backup passed every test it had, and still omitted every
+    /// register.
+    ///
+    /// So this drill runs against a copy of a live database. It is `#[ignore]`d by
+    /// default and reads its path from `GNN_DRILL_DB`, because a test that depends
+    /// on one machine's file has no business failing CI:
+    ///
+    /// ```text
+    /// # ALWAYS point it at a COPY. It opens read-only, but never risk the original.
+    /// cp "$APPDATA/com.gunnar.notebook/database/gunnars.db" /tmp/copy.db
+    /// GNN_DRILL_DB=/tmp/copy.db cargo test --test restore_drill -- --ignored --nocapture
+    /// ```
+    ///
+    /// What it asserts, in the order a real recovery would fail:
+    ///   1. every table in the source is carried;
+    ///   2. every row count matches after a restore into an empty database;
+    ///   3. the values themselves survive — Icelandic text, money, and the
+    ///      statuses whose vocabularies this work spent so long reconciling;
+    ///   4. re-running the restore changes nothing.
+
+        use rusqlite::Connection;
+
+    /// Open the drill database read-only so the drill can never write to it, even
+    /// if pointed at the original by mistake.
+    fn open_source() -> Option<Connection> {
+        let path = std::env::var("GNN_DRILL_DB").ok()?;
+        let uri = format!("file:{}?mode=ro", path.replace('\\', "/"));
+        match Connection::open_with_flags(
+            &uri,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+        ) {
+            Ok(c) => Some(c),
+            Err(e) => panic!("GNN_DRILL_DB is set but could not be opened read-only: {}", e),
+        }
+    }
+
+    fn table_names(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT name FROM sqlite_master
+                 WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+            )
+            .unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+        rows.map(|r| r.unwrap()).collect()
+    }
+
+    fn count(conn: &Connection, table: &str) -> i64 {
+        conn.query_row(&format!("SELECT COUNT(*) FROM \"{}\"", table), [], |r| r.get(0))
+            .unwrap_or(-1)
+    }
+
+    #[test]
+    #[ignore = "needs GNN_DRILL_DB pointing at a COPY of a real database"]
+    fn a_real_database_survives_export_and_restore() {
+        let Some(src) = open_source() else {
+            eprintln!("GNN_DRILL_DB not set — skipping");
+            return;
+        };
+
+        let src_tables = table_names(&src);
+        println!("[drill] source has {} tables", src_tables.len());
+        assert!(
+            src_tables.len() > 40,
+            "this does not look like a real Gunnars Notebook database ({} tables)",
+            src_tables.len()
+        );
+
+        // ── 1. Export ──────────────────────────────────────────────────────────
+        let envelope = super::collect(&src).expect("collect");
+        let carried: Vec<String> = envelope["tables"]
+            .as_object()
+            .expect("tables")
+            .keys()
+            .cloned()
+            .collect();
+
+        let excluded: Vec<String> = envelope["excluded"]
+            .as_object()
+            .expect("excluded")
+            .keys()
+            .cloned()
+            .collect();
+
+        let missing: Vec<&String> = src_tables
+            .iter()
+            .filter(|t| !carried.contains(t) && !excluded.contains(t))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "tables in the database but neither backed up nor excused: {:?}",
+            missing
+        );
+
+        let rows = envelope["rowCount"].as_u64().unwrap_or(0);
+        println!("[drill] exported {} tables / {} rows", carried.len(), rows);
+        assert!(rows > 0, "a real database exported zero rows");
+
+        // ── 2. Restore into an empty database ──────────────────────────────────
+        let dst = Connection::open_in_memory().expect("dst");
+        crate::database::run_migrations(&dst).expect("migrate dst");
+        let summary = super::restore(&dst, &envelope).expect("restore");
+        println!(
+            "[drill] restored {} rows ({} already present, {} REJECTED)",
+            summary.inserted, summary.skipped, summary.failed
+        );
+        for f in &summary.failures {
+            println!("[drill]   rejected: {}", f);
+        }
+        assert_eq!(
+            summary.failed, 0,
+            "the restore REJECTED rows — a recovery would silently lose them:
+  {}",
+            summary.failures.join("
+  ")
+        );
+        assert!(
+            summary.missing_tables.is_empty(),
+            "the backup carries tables this build cannot hold: {:?}",
+            summary.missing_tables
+        );
+
+        // ── 3. Every row count matches ─────────────────────────────────────────
+        let mut mismatches = Vec::new();
+        for t in &carried {
+            let before = count(&src, t);
+            let after = count(&dst, t);
+            if before != after {
+                mismatches.push(format!("{}: {} → {}", t, before, after));
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "row counts changed across the round trip:\n  {}",
+            mismatches.join("\n  ")
+        );
+
+        // ── 4. The registers specifically — the ones the old backup dropped ────
+        for t in [
+            "rfis", "change_orders", "transmittals", "project_risks",
+            "project_submittals", "procurement_packages", "coordination_interfaces",
+            "email_intel", "meeting_minutes", "project_contacts",
+            "project_deliverables", "project_finance_rows",
+        ] {
+            if !src_tables.iter().any(|s| s == t) {
+                continue;
+            }
+            let n = count(&src, t);
+            assert_eq!(count(&dst, t), n, "{} lost rows in the round trip", t);
+            if n > 0 {
+                println!("[drill]   {:<26} {} rows", t, n);
+            }
+        }
+
+        // ── 5. Values, not just counts ─────────────────────────────────────────
+        // A count can match while every field is null. Compare the actual content
+        // of the largest project row, which is where Icelandic text and money live.
+        if count(&src, "projects") > 0 {
+            let (id, name, budget): (String, String, Option<f64>) = src
+                .query_row(
+                    "SELECT id, name, budget FROM projects ORDER BY COALESCE(budget,0) DESC LIMIT 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .expect("read source project");
+            let (name2, budget2): (String, Option<f64>) = dst
+                .query_row("SELECT name, budget FROM projects WHERE id=?1", [&id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .expect("restored project not found");
+            assert_eq!(name, name2, "project name did not survive");
+            assert_eq!(budget, budget2, "project budget did not survive");
+            println!("[drill] verified project \"{}\" budget={:?}", name2, budget2);
+        }
+
+        // Status values must survive VERBATIM. Normalising one on the way through
+        // is how a register comes to read "0 open" on a project with live rows.
+        for (table, col) in [("project_risks", "status"), ("rfis", "status")] {
+            if !src_tables.iter().any(|s| s == table) || count(&src, table) == 0 {
+                continue;
+            }
+            let mut stmt = src
+                .prepare(&format!(
+                    "SELECT \"{}\", COUNT(*) FROM \"{}\" GROUP BY 1 ORDER BY 1",
+                    col, table
+                ))
+                .unwrap();
+            let before: Vec<(String, i64)> = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+
+            let mut stmt2 = dst
+                .prepare(&format!(
+                    "SELECT \"{}\", COUNT(*) FROM \"{}\" GROUP BY 1 ORDER BY 1",
+                    col, table
+                ))
+                .unwrap();
+            let after: Vec<(String, i64)> = stmt2
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+
+            assert_eq!(before, after, "{}.{} distribution changed", table, col);
+            println!("[drill] {}.{} distribution preserved: {:?}", table, col, after);
+        }
+
+        // ── 6. Restoring twice changes nothing ─────────────────────────────────
+        let again = super::restore(&dst, &envelope).expect("second restore");
+        assert_eq!(
+            again.inserted, 0,
+            "a second restore inserted {} rows — it is not idempotent",
+            again.inserted
+        );
+
+        println!("[drill] PASS — {} tables, {} rows, round trip clean", carried.len(), rows);
+    }
+
+    /// The other half of a recovery: a database that is BEHIND the backup's schema
+    /// must still be migrated up and take the data, rather than silently dropping
+    /// the tables it does not yet know.
+    #[test]
+    #[ignore = "needs GNN_DRILL_DB pointing at a COPY of a real database"]
+    fn a_restore_into_an_older_schema_migrates_first() {
+        let Some(src) = open_source() else { return };
+        let envelope = super::collect(&src).expect("collect");
+
+        // A fresh database that has NOT been migrated at all.
+        let dst = Connection::open_in_memory().expect("dst");
+        let before = super::restore(&dst, &envelope).expect("restore");
+        assert_eq!(
+            before.inserted, 0,
+            "an unmigrated database should accept nothing, not partially fill"
+        );
+        assert!(
+            !before.missing_tables.is_empty(),
+            "every table should be reported as unknown on an unmigrated database"
+        );
+
+        // Migrate, then restore: now it must take everything.
+        crate::database::run_migrations(&dst).expect("migrate");
+        let after = super::restore(&dst, &envelope).expect("restore");
+        assert!(after.inserted > 0, "nothing restored after migrating");
+        assert!(
+            after.missing_tables.is_empty(),
+            "still unknown after migrating: {:?}",
+            after.missing_tables
+        );
+        println!("[drill] migrate-then-restore PASS — {} rows", after.inserted);
+    }
+
 }

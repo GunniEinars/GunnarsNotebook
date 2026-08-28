@@ -268,6 +268,26 @@ CREATE INDEX IF NOT EXISTS idx_coord_ready_milestone ON coordination_readiness(m
 /// no RFI-to-task link at all, so "this RFI answer affects Monday's pour" could
 /// only ever be inferred from prose, never derived. One generic edge table serves
 /// that and the conversation-to-entity links (email/meeting -> the work it concerns).
+/// `meeting_intelligence` was created LAZILY, inside the command that writes to
+/// it, and never by a migration. It is live data — the Meeting Intelligence panel
+/// stores its AI analysis there — but it was invisible to the schema, which means
+/// invisible to recovery: restoring a backup onto a fresh install silently
+/// dropped it, because the table did not exist until somebody happened to open
+/// that panel.
+///
+/// Found by the restore drill running against a copy of a real database, which
+/// is the only thing that could have found it. Column types match the lazy
+/// CREATE exactly (updated_at is TEXT, not an epoch) so an existing database is
+/// unaffected.
+pub(crate) const MEETING_INTELLIGENCE_V26_MIGRATION: &str = "CREATE TABLE IF NOT EXISTS meeting_intelligence (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  notebook_id TEXT NOT NULL,
+  analysis TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_meeting_intel_project ON meeting_intelligence(project_id);";
+
 pub(crate) const OPERATOR_V25_MIGRATION: &str = "CREATE TABLE IF NOT EXISTS scheduled_intents (
   id TEXT PRIMARY KEY,
   project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
@@ -1790,6 +1810,24 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
             Ok(_) => println!("[Database] Schema v25 migration complete (scheduled_intents, entity_links)"),
             Err(e) => {
                 if !advance_or_retry(conn, 25, &e.to_string()) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    // v26: meeting_intelligence — see the constant above. The table has existed
+    // in real databases for a long time; this exists so a FRESH install has it
+    // too, and can therefore receive it from a backup.
+    if schema_version < 26 {
+        let r = conn.execute_batch(&format!(
+            "{}\nPRAGMA user_version = 26;",
+            MEETING_INTELLIGENCE_V26_MIGRATION
+        ));
+        match r {
+            Ok(_) => println!("[Database] Schema v26 migration complete (meeting_intelligence)"),
+            Err(e) => {
+                if !advance_or_retry(conn, 26, &e.to_string()) {
                     return Ok(());
                 }
             }

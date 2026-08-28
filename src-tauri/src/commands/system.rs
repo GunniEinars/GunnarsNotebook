@@ -850,18 +850,24 @@ pub async fn import_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
     let per_table: serde_json::Map<String, serde_json::Value> = summary
         .tables
         .iter()
-        .filter(|(_, ins, skp)| *ins > 0 || *skp > 0)
-        .map(|(t, ins, skp)| {
+        .filter(|(_, ins, skp, fail)| *ins > 0 || *skp > 0 || *fail > 0)
+        .map(|(t, ins, skp, fail)| {
             (
                 t.clone(),
-                serde_json::json!({ "imported": ins, "skipped": skp }),
+                serde_json::json!({ "imported": ins, "skipped": skp, "failed": fail }),
             )
         })
         .collect();
 
+    // A rejected row is NOT "already present". Folding the two together is how a
+    // restore reports a friendly number while having quietly lost data.
+    for f in &summary.failures {
+        eprintln!("[Backup] restore rejected rows — {}", f);
+    }
+
     println!(
-        "[Backup] Import complete from: {} | {} imported, {} already present",
-        path_str, summary.inserted, summary.skipped
+        "[Backup] Import complete from: {} | {} imported, {} already present, {} REJECTED",
+        path_str, summary.inserted, summary.skipped, summary.failed
     );
 
     Ok(serde_json::json!({
@@ -869,6 +875,8 @@ pub async fn import_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
         "format": "2.0",
         "imported": summary.inserted,
         "skipped": summary.skipped,
+        "failed": summary.failed,
+        "failures": summary.failures,
         "tables": per_table,
         "unknownTables": summary.missing_tables,
     }))
