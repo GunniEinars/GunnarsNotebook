@@ -63,6 +63,32 @@ pub const EXCLUDED_TABLES: &[(&str, &str)] = &[
     ),
 ];
 
+/// Tables whose rows a restore must REPLACE rather than skip.
+///
+/// `restore` is additive by design — `INSERT OR IGNORE`, so importing into a
+/// live database never overwrites work in progress. For `settings` that rule
+/// produces exactly the wrong outcome, because **`run_migrations` seeds a
+/// default settings row** (`INSERT OR IGNORE INTO settings (id, updated_at)
+/// VALUES (1, ...)`). On a fresh install the placeholder is therefore always
+/// present, the backup's real row collides with it, and the import is ignored:
+/// theme, language, AI provider, every model choice, the encrypted API keys and
+/// the backup preferences all silently stay at defaults while the restore
+/// reports success.
+///
+/// A restore that quietly keeps the wrong configuration is the same failure as
+/// a backup that quietly omits a register. So configuration is replaced, and
+/// the UI says so. The trade is deliberate: restoring an older backup onto a
+/// configured app reverts its settings — but that is a visible consequence of
+/// an explicit action, where the alternative was a silent one.
+///
+/// Only singleton CONFIG rows belong here. Never a register: replacing user
+/// records on restore is how you lose the newer of two edits.
+pub const REPLACE_ON_RESTORE: &[&str] = &["settings"];
+
+fn replaces_on_restore(table: &str) -> bool {
+    REPLACE_ON_RESTORE.contains(&table)
+}
+
 fn is_excluded(name: &str) -> Option<&'static str> {
     EXCLUDED_TABLES
         .iter()
@@ -343,7 +369,11 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
 }
 
 /// Insert one row. `Ok(true)` wrote it, `Ok(false)` means the id was already
-/// present (INSERT OR IGNORE), `Err` is a real rejection.
+/// present and this table is additive, `Err` is a real rejection.
+///
+/// Config singletons (see `REPLACE_ON_RESTORE`) use `INSERT OR REPLACE`, because
+/// migrations seed a placeholder for them and `OR IGNORE` would silently discard
+/// the backup's real values.
 fn insert_row(
     conn: &Connection,
     table: &str,
@@ -351,8 +381,10 @@ fn insert_row(
 ) -> Result<bool, String> {
     let cols: Vec<&String> = obj.keys().collect();
     let placeholders: Vec<String> = (1..=cols.len()).map(|i| format!("?{}", i)).collect();
+    let verb = if replaces_on_restore(table) { "REPLACE" } else { "IGNORE" };
     let sql = format!(
-        "INSERT OR IGNORE INTO \"{}\" ({}) VALUES ({})",
+        "INSERT OR {} INTO \"{}\" ({}) VALUES ({})",
+        verb,
         table,
         cols.iter()
             .map(|c| format!("\"{}\"", c))
@@ -536,8 +568,18 @@ mod tests {
         let first = restore(&dst, &envelope).unwrap();
         let second = restore(&dst, &envelope).unwrap();
 
-        assert_eq!(first.inserted, 0, "existing id must be skipped, not replaced");
-        assert_eq!(second.inserted, 0, "second run must change nothing");
+        // `settings` is replaced by design (see REPLACE_ON_RESTORE), so the
+        // global count is 1. What this test is about is the PROJECT: a live row
+        // must never be overwritten by a restore.
+        let projects_inserted = |s: &RestoreSummary| {
+            s.tables
+                .iter()
+                .find(|(t, _, _, _)| t == "projects")
+                .map(|(_, i, _, _)| *i)
+                .unwrap_or(0)
+        };
+        assert_eq!(projects_inserted(&first), 0, "existing id must be skipped, not replaced");
+        assert_eq!(projects_inserted(&second), 0, "second run must change nothing");
 
         let name: String = dst
             .query_row("SELECT name FROM projects WHERE id='p1'", [], |r| r.get(0))
@@ -626,6 +668,87 @@ mod tests {
             sum.failures
         );
     }
+    /// Restoring must bring back the user's CONFIGURATION, not silently keep
+    /// the placeholder a fresh install seeds.
+    ///
+    /// Found by running the drill against a real exported backup: 4,164 of 4,165
+    /// rows restored, and the one that did not was `settings`. `run_migrations`
+    /// seeds a default row (`INSERT OR IGNORE INTO settings (id, updated_at)
+    /// VALUES (1, ...)`), so on every fresh install the placeholder is already
+    /// there, the backup's real row collides with it, and `INSERT OR IGNORE`
+    /// discards it — theme, language, AI provider, every model choice, the
+    /// encrypted API keys and the backup preferences all stay at defaults while
+    /// the restore reports success. The app looks recovered and is configured as
+    /// a fresh install.
+    #[test]
+    fn a_restore_brings_back_configuration_not_the_placeholder() {
+        let src = migrated_db();
+        src.execute(
+            "UPDATE settings SET theme='dark', language='is', ai_provider='openrouter',
+             open_router_api_key='enc:xxxx', open_router_model='google/gemini-3.1-flash-lite'
+             WHERE id=1",
+            [],
+        )
+        .unwrap();
+        let envelope = collect(&src).unwrap();
+
+        // A FRESH install: migrations have already seeded the placeholder row.
+        let dst = migrated_db();
+        let seeded: i64 = dst
+            .query_row("SELECT COUNT(*) FROM settings", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            seeded, 1,
+            "the fixture is pointless unless migrations seed a settings row"
+        );
+        let before: String = dst
+            .query_row("SELECT theme FROM settings WHERE id=1", [], |r| r.get(0))
+            .unwrap();
+        assert_ne!(before, "dark", "the placeholder already matches — nothing to prove");
+
+        let sum = restore(&dst, &envelope).unwrap();
+        assert_eq!(sum.failed, 0, "{:?}", sum.failures);
+
+        let (theme, lang, provider, key, model): (String, String, String, Option<String>, Option<String>) =
+            dst.query_row(
+                "SELECT theme, language, ai_provider, open_router_api_key, open_router_model
+                 FROM settings WHERE id=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+
+        assert_eq!(theme, "dark", "theme was not restored");
+        assert_eq!(lang, "is", "language was not restored");
+        assert_eq!(provider, "openrouter", "AI provider was not restored");
+        assert_eq!(key.as_deref(), Some("enc:xxxx"), "the API key was not restored");
+        assert_eq!(
+            model.as_deref(),
+            Some("google/gemini-3.1-flash-lite"),
+            "the model choice was not restored"
+        );
+
+        // Still exactly one settings row — REPLACE must not duplicate it.
+        let n: i64 = dst
+            .query_row("SELECT COUNT(*) FROM settings", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
+    }
+
+    /// The replace rule is for singleton CONFIG only. Applying it to a register
+    /// would silently overwrite the newer of two edits on a live database.
+    #[test]
+    fn only_config_singletons_are_replaced() {
+        assert_eq!(REPLACE_ON_RESTORE, &["settings"]);
+        for t in ["projects", "tasks", "rfis", "change_orders", "notes", "project_risks"] {
+            assert!(
+                !REPLACE_ON_RESTORE.contains(&t),
+                "{} is user data — a restore must never overwrite it",
+                t
+            );
+        }
+    }
+
     #[test]
     fn blobs_survive_as_base64() {
         assert_eq!(
@@ -886,6 +1009,116 @@ mod restore_drill {
     /// The other half of a recovery: a database that is BEHIND the backup's schema
     /// must still be migrated up and take the data, rather than silently dropping
     /// the tables it does not yet know.
+    /// Restore a backup file the USER actually exported, not one this test made.
+    ///
+    /// The drill above proves collect+restore round-trips a live database. This
+    /// proves the artefact that leaves the app — the JSON on their Desktop, written
+    /// through the real save path — restores completely. They are different claims:
+    /// the envelope could serialise correctly in memory and still be written wrong.
+    ///
+    /// ```text
+    /// GNN_DRILL_JSON=/path/to/gunnars-backup-YYYYMMDD-HHMMSS.json \
+    ///   cargo test restore_drill -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "needs GNN_DRILL_JSON pointing at an exported backup file"]
+    fn an_exported_backup_file_restores_completely() {
+        let Ok(path) = std::env::var("GNN_DRILL_JSON") else {
+            eprintln!("GNN_DRILL_JSON not set — skipping");
+            return;
+        };
+        let raw = std::fs::read_to_string(&path).expect("read the backup file");
+        let envelope: serde_json::Value = serde_json::from_str(&raw).expect("parse the backup file");
+
+        assert!(super::is_v2(&envelope), "not a v2 envelope — the legacy importer handles those");
+        let claimed_tables = envelope["tableCount"].as_u64().unwrap_or(0);
+        let claimed_rows = envelope["rowCount"].as_u64().unwrap_or(0);
+        println!(
+            "[drill] file claims {} tables / {} rows, schema v{}",
+            claimed_tables,
+            claimed_rows,
+            envelope["schemaVersion"].as_u64().unwrap_or(0)
+        );
+
+        // The header must agree with the body. A count written from a different
+        // variable than the data is exactly how a backup reassures you while
+        // holding less than it says.
+        let tables = envelope["tables"].as_object().expect("tables");
+        let actual_rows: u64 = tables
+            .values()
+            .map(|v| v.as_array().map(|a| a.len() as u64).unwrap_or(0))
+            .sum();
+        assert_eq!(
+            actual_rows, claimed_rows,
+            "the header says {} rows but the file contains {}",
+            claimed_rows, actual_rows
+        );
+        assert_eq!(tables.len() as u64, claimed_tables, "tableCount disagrees with the body");
+
+        // Restore into a fresh, fully migrated database.
+        let dst = Connection::open_in_memory().expect("dst");
+        crate::database::run_migrations(&dst).expect("migrate");
+        dst.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+
+        let summary = super::restore(&dst, &envelope).expect("restore");
+        println!(
+            "[drill] restored {} rows ({} already present, {} REJECTED)",
+            summary.inserted, summary.skipped, summary.failed
+        );
+        for f in &summary.failures {
+            println!("[drill]   rejected: {}", f);
+        }
+        assert_eq!(
+            summary.failed, 0,
+            "the restore REJECTED rows — a real recovery would lose them:\n  {}",
+            summary.failures.join("\n  ")
+        );
+        assert!(
+            summary.missing_tables.is_empty(),
+            "this build has no schema for: {:?}",
+            summary.missing_tables
+        );
+        // Per-table parity FIRST: a shortfall names its table, a wrong total
+        // only says a number is off.
+        let mut mismatches = Vec::new();
+        for (table, rows) in tables {
+            let want = rows.as_array().map(|a| a.len() as i64).unwrap_or(0);
+            let got: i64 = dst
+                .query_row(&format!("SELECT COUNT(*) FROM \"{}\"", table), [], |r| r.get(0))
+                .unwrap_or(-1);
+            if want != got {
+                mismatches.push(format!("{}: file has {}, restored {}", table, want, got));
+            } else if want > 0 {
+                println!("[drill]   {:<30} {} rows", table, got);
+            }
+        }
+        assert!(mismatches.is_empty(), "per-table shortfall:\n  {}", mismatches.join("\n  "));
+
+        assert_eq!(
+            summary.inserted, claimed_rows,
+            "restored {} of {} rows",
+            summary.inserted, claimed_rows
+        );
+
+        // Restoring the same file twice must change nothing — except the config
+        // singletons, which are REPLACE by design and are re-written each time.
+        let again = super::restore(&dst, &envelope).expect("second restore");
+        let replaced: u64 = again
+            .tables
+            .iter()
+            .filter(|(t, _, _, _)| super::REPLACE_ON_RESTORE.contains(&t.as_str()))
+            .map(|(_, i, _, _)| *i)
+            .sum();
+        assert_eq!(
+            again.inserted - replaced,
+            0,
+            "a second restore inserted {} non-config rows",
+            again.inserted - replaced
+        );
+
+        println!("[drill] PASS — the exported file restores completely and is idempotent");
+    }
+
     #[test]
     #[ignore = "needs GNN_DRILL_DB pointing at a COPY of a real database"]
     fn a_restore_into_an_older_schema_migrates_first() {

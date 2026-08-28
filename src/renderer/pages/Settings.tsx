@@ -2140,8 +2140,14 @@ export function Settings() {
               <div>
                 <p className="text-sm font-medium">Restore from backup</p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Adds anything missing and never overwrites what is already here,
-                  so it is safe to run against a live database and safe to run twice.
+                  Adds anything missing and never overwrites existing records, so it
+                  is safe against a live database and safe to run twice.
+                  <span className="block mt-1 text-amber-600 dark:text-amber-500">
+                    Your settings ARE replaced — theme, language, AI provider, models
+                    and keys come from the backup. A fresh install seeds a default
+                    settings row, so anything else would silently leave you
+                    unconfigured after a restore.
+                  </span>
                 </p>
               </div>
               <Button variant="outline" size="sm" onClick={handleImportData}>
