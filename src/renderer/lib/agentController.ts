@@ -20,6 +20,7 @@
  */
 
 import { ollamaService } from './ollamaService';
+import { providerUsesCloud } from './aiRouting';
 import { tauriAdapter } from './tauriAdapter';
 import { NAVIGATE_EVENT } from './constants';
 import { wasApplied } from './toolOutcome';
@@ -2855,7 +2856,7 @@ User's original request: "${message}"`;
     const { aiProvider } = useAiSettingsStore.getState();
     const cloudSvc = getCloudService();
     const useCloud =
-      (aiProvider === 'openrouter' || aiProvider === 'hybrid') && cloudSvc.isConfigured();
+      providerUsesCloud(aiProvider) && cloudSvc.isConfigured();
     const policy = getModePolicy(aiProvider, useCloud);
 
     // If cloud should be used, try cloud first; fall back to Ollama only if cloud fails
@@ -3178,7 +3179,7 @@ User's original request: "${message}"`;
     const { aiProvider, compressionThreshold, keepRecentMessages } = useAiSettingsStore.getState();
     const histCloudSvc = getCloudService();
     const histUseCloud =
-      (aiProvider === 'openrouter' || aiProvider === 'hybrid') && histCloudSvc.isConfigured();
+      providerUsesCloud(aiProvider) && histCloudSvc.isConfigured();
     const histPolicy = getModePolicy(aiProvider, histUseCloud);
     // maxHistoryTurns drives everything: local=6 turns, hybrid=6, cloud=10
     const maxTurns = histPolicy.maxHistoryTurns; // from models.ts

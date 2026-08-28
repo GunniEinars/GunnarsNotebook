@@ -10,6 +10,7 @@
  */
 
 import { ollamaService } from '../ollamaService';
+import { cloudAvailable } from '../aiRouting';
 import { getCloudService, isAnyCloudConfigured } from '../cloudProviderFactory';
 import { MODELS } from '../models';
 import { getRecentHistoryForProject, getRecentNoteCountForProject } from './reportingLayer';
@@ -170,14 +171,15 @@ CRITICAL: Return ONLY the JSON. No markdown fences. No explanation outside the J
  *   'inherit' → legacy behaviour: follow the chat provider
  */
 export function autonomousUsesCloud(): boolean {
-  const { aiProvider, autonomousAgentEngine } = useAiSettingsStore.getState() as {
-    aiProvider: string;
+  const { autonomousAgentEngine } = useAiSettingsStore.getState() as {
     autonomousAgentEngine?: 'local' | 'cloud' | 'inherit';
   };
   const engine = autonomousAgentEngine ?? 'local';
   if (engine === 'local') return false;
   if (engine === 'cloud') return isAnyCloudConfigured();
-  return (aiProvider === 'openrouter' || aiProvider === 'hybrid') && isAnyCloudConfigured();
+  // 'inherit' means: whatever chat is configured to do. That is exactly
+  // cloudAvailable(), so ask it rather than restating the policy here.
+  return cloudAvailable();
 }
 
 /**
@@ -189,16 +191,14 @@ export function autonomousUsesCloud(): boolean {
  * Cloud is only ever chosen when a provider is actually configured; otherwise stays local.
  */
 export function autonomousUsesCloudForUrgency(urgencyScore: number): boolean {
-  const { aiProvider, autonomousAgentEngine, autonomousCloudUrgencyThreshold } =
+  const { autonomousAgentEngine, autonomousCloudUrgencyThreshold } =
     useAiSettingsStore.getState() as {
-      aiProvider: string;
       autonomousAgentEngine?: 'local' | 'cloud' | 'inherit';
       autonomousCloudUrgencyThreshold?: number;
     };
   const engine = autonomousAgentEngine ?? 'local';
   if (engine === 'cloud') return isAnyCloudConfigured();
-  if (engine === 'inherit')
-    return (aiProvider === 'openrouter' || aiProvider === 'hybrid') && isAnyCloudConfigured();
+  if (engine === 'inherit') return cloudAvailable();
   // engine === 'local' → urgency-gated hybrid escalation
   const threshold =
     typeof autonomousCloudUrgencyThreshold === 'number' ? autonomousCloudUrgencyThreshold : 10;

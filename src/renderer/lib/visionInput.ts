@@ -20,6 +20,7 @@
  */
 
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
+import { providerUsesCloud } from './aiRouting';
 import { getCloudService } from './cloudProviderFactory';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
@@ -55,7 +56,7 @@ export async function describeImagesForChat(dataUrls: string[]): Promise<string>
     cloudConfigured = false;
   }
 
-  const useCloud = (aiProvider === 'openrouter' || aiProvider === 'hybrid') && cloudConfigured;
+  const useCloud = providerUsesCloud(aiProvider) && cloudConfigured;
   // Only Gemini and OpenRouter accept images natively; openai-compatible + ollama-cloud do not.
   const cloudSupportsImages = cloudProvider === 'gemini' || cloudProvider === 'openrouter';
 

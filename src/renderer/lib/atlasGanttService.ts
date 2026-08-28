@@ -9,10 +9,10 @@
  * It uses the same cloud/local routing pattern as planningLayer.ts.
  */
 
-import { getCloudService, isAnyCloudConfigured } from './cloudProviderFactory';
+import { getCloudService } from './cloudProviderFactory';
+import { cloudAvailable } from './aiRouting';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
-import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import type { Task } from '../../shared/types';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { isOpenTask } from './taskStatus';
@@ -117,8 +117,9 @@ export async function analyzeTaskSchedule(
 ): Promise<ProposedDependency[]> {
   if (tasks.length < 2) return [];
 
-  const { aiProvider } = useAiSettingsStore.getState() as { aiProvider: string };
-  const useCloud = (aiProvider === 'openrouter' || aiProvider === 'hybrid') && isAnyCloudConfigured();
+  // Ask aiRouting rather than re-deriving the policy. cloudAvailable() is
+  // exactly this expression, and hand-copies of it are how routing drifts.
+  const useCloud = cloudAvailable();
   const prompt = buildPrompt(tasks, projectName);
 
   let raw: string;

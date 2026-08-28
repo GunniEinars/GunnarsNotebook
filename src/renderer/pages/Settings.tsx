@@ -1,5 +1,6 @@
 ﻿import { useState, useEffect, useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/card';
+import { providerUsesCloud } from '../lib/aiRouting';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -634,7 +635,7 @@ export function Settings() {
     setSaving(true);
     try {
       // 0. Validate the active cloud provider has the required key BEFORE saving
-      if (aiProvider === 'openrouter' || aiProvider === 'hybrid') {
+      if (providerUsesCloud(aiProvider)) {
         if (cloudProvider === 'gemini' && !geminiApiKey) {
           toast.error(
             'Missing API key',
@@ -1113,7 +1114,7 @@ export function Settings() {
               </div>
 
               {/* ── Cloud provider selector (shown for openrouter AND hybrid) ──── */}
-              {(aiProvider === 'openrouter' || aiProvider === 'hybrid') && (
+              {providerUsesCloud(aiProvider) && (
                 <div className="grid gap-2 max-w-xs mt-3">
                   <Label>Cloud Provider</Label>
                   <Select
@@ -1155,7 +1156,7 @@ export function Settings() {
               )}
 
               {/* ── Cloud model config (shown for openrouter AND hybrid) ──── */}
-              {(aiProvider === 'openrouter' || aiProvider === 'hybrid') && (
+              {providerUsesCloud(aiProvider) && (
                   <div className="grid gap-3 p-3 rounded-lg bg-primary/5 border border-primary/20 max-w-sm">
                     <div>
                       <Label htmlFor="orApiKey" className="text-xs mb-1 block">

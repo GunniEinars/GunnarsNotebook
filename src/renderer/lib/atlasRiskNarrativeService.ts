@@ -9,10 +9,10 @@
  * Uses the same cloud/local routing as atlasGanttService.ts.
  */
 
-import { getCloudService, isAnyCloudConfigured } from './cloudProviderFactory';
+import { getCloudService } from './cloudProviderFactory';
+import { cloudAvailable } from './aiRouting';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
-import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { tauriAdapter } from './tauriAdapter';
 import { isAwaitingResponse } from './rfiStatus';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
@@ -152,8 +152,8 @@ export async function generateRiskNarrative(input: RiskNarrativeInput): Promise<
   const snap   = await fetchProjectSnapshot(input.projectId);
   const prompt = buildPrompt(input.projectName, snap, input.language ?? 'en');
 
-  const { aiProvider } = useAiSettingsStore.getState() as { aiProvider: string };
-  const useCloud = (aiProvider === 'openrouter' || aiProvider === 'hybrid') && isAnyCloudConfigured();
+  // Ask aiRouting rather than re-deriving the policy.
+  const useCloud = cloudAvailable();
 
   let narrative: string;
 

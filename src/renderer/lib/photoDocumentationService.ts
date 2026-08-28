@@ -11,6 +11,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
+import { providerUsesCloud } from './aiRouting';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
@@ -353,7 +354,7 @@ async function runVisionAnalysis(
     };
     let cloudConfigured = false;
     try { cloudConfigured = getCloudService().isConfigured(); } catch { cloudConfigured = false; }
-    const useCloud = (aiProvider === 'openrouter' || aiProvider === 'hybrid') && cloudConfigured;
+    const useCloud = providerUsesCloud(aiProvider) && cloudConfigured;
     const cloudSupportsImages = cloudProvider === 'gemini' || cloudProvider === 'openrouter';
 
     let cloudError: string | null = null;

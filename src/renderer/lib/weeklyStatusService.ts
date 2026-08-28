@@ -10,6 +10,7 @@
  */
 
 import { getCloudService, isAnyCloudConfigured } from './cloudProviderFactory';
+import { providerUsesCloud } from './aiRouting';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
@@ -246,7 +247,7 @@ export async function generateWeeklyStatus(
   const system = language === 'is' ? SYSTEM_IS : SYSTEM_EN;
 
   const { aiProvider } = useAiSettingsStore.getState() as { aiProvider: string };
-  const useCloud = (aiProvider === 'openrouter' || aiProvider === 'hybrid') && isAnyCloudConfigured();
+  const useCloud = providerUsesCloud(aiProvider) && isAnyCloudConfigured();
 
   let raw: string;
 

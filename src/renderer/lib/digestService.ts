@@ -12,6 +12,7 @@
  */
 
 import { ollamaService } from './ollamaService';
+import { providerUsesCloud } from './aiRouting';
 import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { getCloudService } from './cloudProviderFactory';
@@ -267,7 +268,7 @@ class DigestService {
     const { aiProvider, foregroundModel } = useAiSettingsStore.getState();
     const localModel = foregroundModel || MODELS.foreground;
     const cloudService = getCloudService();
-    const useCloud = (aiProvider === 'openrouter' || aiProvider === 'hybrid') && cloudService.isConfigured();
+    const useCloud = providerUsesCloud(aiProvider) && cloudService.isConfigured();
 
     console.log(`[DigestService] Routing: provider=${aiProvider} useCloud=${useCloud} localModel=${localModel}`);
 
