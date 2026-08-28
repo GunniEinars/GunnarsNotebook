@@ -279,6 +279,36 @@ CREATE INDEX IF NOT EXISTS idx_coord_ready_milestone ON coordination_readiness(m
 /// is the only thing that could have found it. Column types match the lazy
 /// CREATE exactly (updated_at is TEXT, not an epoch) so an existing database is
 /// unaffected.
+/// Site photos were a register in every sense except persistence: the images
+/// sat in `photos/<projectId>/` on disk and the RECORDS — category, status,
+/// caption, tags, GPS, the whole AI analysis with its safety concerns and
+/// quality issues — lived in **localStorage**, keyed `gunnars_notebook_photos`.
+///
+/// That put them outside the database, which means outside the backup: a user
+/// could export a "full backup", lose the machine, restore, and find every
+/// safety finding Atlas had ever made on a site photo simply gone. It also put
+/// them outside every Rust-side reader, so nothing but the renderer could see
+/// them.
+///
+/// Same shape as `meeting_minutes`: the columns worth querying are real, and
+/// the rest of the record rides in a `data` JSON blob, so the service keeps one
+/// source of truth for its own type.
+pub(crate) const SITE_PHOTOS_V27_MIGRATION: &str = "CREATE TABLE IF NOT EXISTS site_photos (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL DEFAULT '',
+  task_id TEXT,
+  file_name TEXT NOT NULL DEFAULT '',
+  file_path TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'other',
+  status TEXT NOT NULL DEFAULT 'pending',
+  captured_at INTEGER,
+  data TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_site_photos_project ON site_photos(project_id);
+CREATE INDEX IF NOT EXISTS idx_site_photos_status ON site_photos(status);";
+
 pub(crate) const MEETING_INTELLIGENCE_V26_MIGRATION: &str = "CREATE TABLE IF NOT EXISTS meeting_intelligence (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL,
@@ -1828,6 +1858,25 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
             Ok(_) => println!("[Database] Schema v26 migration complete (meeting_intelligence)"),
             Err(e) => {
                 if !advance_or_retry(conn, 26, &e.to_string()) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    // v27: site_photos — see the constant above. Photo RECORDS lived in
+    // localStorage, so they were in no backup and visible to nothing outside
+    // the renderer. The renderer migrates its localStorage rows in on first
+    // read; this only has to make the table exist.
+    if schema_version < 27 {
+        let r = conn.execute_batch(&format!(
+            "{}\nPRAGMA user_version = 27;",
+            SITE_PHOTOS_V27_MIGRATION
+        ));
+        match r {
+            Ok(_) => println!("[Database] Schema v27 migration complete (site_photos)"),
+            Err(e) => {
+                if !advance_or_retry(conn, 27, &e.to_string()) {
                     return Ok(());
                 }
             }

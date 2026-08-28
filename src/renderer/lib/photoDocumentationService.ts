@@ -11,6 +11,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
+import { appLog, appError } from '../store/useLogStore';
 import { providerUsesCloud } from './aiRouting';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
@@ -228,9 +229,9 @@ export async function createPhoto(data: {
     };
 
     // Store in localStorage (would be database in production)
-    const photos = getStoredPhotos();
+    const photos = await getStoredPhotos();
     photos.push(photo);
-    storePhotos(photos);
+    await storePhotos(photos);
 
     return photo;
 }
@@ -239,7 +240,7 @@ export async function createPhoto(data: {
  * List photos with optional filtering
  */
 export async function listPhotos(filter?: PhotoFilter): Promise<SitePhoto[]> {
-    let photos = getStoredPhotos();
+    let photos = await getStoredPhotos();
 
     if (filter) {
         if (filter.projectId) {
@@ -292,7 +293,7 @@ export async function listPhotos(filter?: PhotoFilter): Promise<SitePhoto[]> {
  * Get a single photo by ID
  */
 export async function getPhoto(id: string): Promise<SitePhoto | null> {
-    const photos = getStoredPhotos();
+    const photos = await getStoredPhotos();
     return photos.find(p => p.id === id) || null;
 }
 
@@ -300,7 +301,7 @@ export async function getPhoto(id: string): Promise<SitePhoto | null> {
  * Update a photo
  */
 export async function updatePhoto(id: string, data: Partial<SitePhoto>): Promise<SitePhoto> {
-    const photos = getStoredPhotos();
+    const photos = await getStoredPhotos();
     const index = photos.findIndex(p => p.id === id);
 
     if (index === -1) {
@@ -312,7 +313,7 @@ export async function updatePhoto(id: string, data: Partial<SitePhoto>): Promise
         ...data,
         updatedAt: new Date()
     };
-    storePhotos(photos);
+    await storePhotos(photos);
 
     return photos[index];
 }
@@ -321,9 +322,9 @@ export async function updatePhoto(id: string, data: Partial<SitePhoto>): Promise
  * Delete a photo
  */
 export async function deletePhoto(id: string): Promise<void> {
-    const photos = getStoredPhotos();
+    const photos = await getStoredPhotos();
     const filtered = photos.filter(p => p.id !== id);
-    storePhotos(filtered);
+    await storePhotos(filtered);
 }
 
 // ============================================================================
@@ -948,37 +949,97 @@ export async function getPhotosWithQualityIssues(projectId?: string): Promise<Si
 
 const PHOTO_STORAGE_KEY = 'gunnars_notebook_photos';
 
-function getStoredPhotos(): SitePhoto[] {
+/**
+ * Photo RECORDS live in SQLite (`site_photos`, schema v27); localStorage is now
+ * only a cache and a migration source.
+ *
+ * They used to live in localStorage alone, which put them outside the database
+ * — and therefore outside the backup. A user could export a "full backup", lose
+ * the machine, restore, and find every safety concern and quality issue Atlas
+ * had ever recorded against a site photo simply gone, with the images still
+ * sitting on disk and nothing to say what they were. It also made them
+ * invisible to everything outside the renderer.
+ *
+ * The read path prefers SQLite, falls back to localStorage, and migrates
+ * whatever localStorage still holds on first use. The write path writes both,
+ * so a downgrade to an older build does not strand the records.
+ */
+
+/** Dates survive JSON as strings; the service works in Date objects. */
+function hydratePhoto(photo: any): SitePhoto {
+    return {
+        ...photo,
+        capturedAt: new Date(photo.capturedAt),
+        uploadedAt: new Date(photo.uploadedAt),
+        reviewedAt: photo.reviewedAt ? new Date(photo.reviewedAt) : undefined,
+        updatedAt: new Date(photo.updatedAt),
+        aiAnalysis: photo.aiAnalysis
+            ? { ...photo.aiAnalysis, analyzedAt: new Date(photo.aiAnalysis.analyzedAt) }
+            : undefined,
+    };
+}
+
+function readLocalStoragePhotos(): SitePhoto[] {
     try {
         const stored = localStorage.getItem(PHOTO_STORAGE_KEY);
-        if (stored) {
-            const parsed = JSON.parse(stored);
-            return parsed.map((photo: SitePhoto) => ({
-                ...photo,
-                capturedAt: new Date(photo.capturedAt),
-                uploadedAt: new Date(photo.uploadedAt),
-                reviewedAt: photo.reviewedAt ? new Date(photo.reviewedAt) : undefined,
-                updatedAt: new Date(photo.updatedAt),
-                aiAnalysis: photo.aiAnalysis ? {
-                    ...photo.aiAnalysis,
-                    analyzedAt: new Date(photo.aiAnalysis.analyzedAt),
-                } : undefined,
-            }));
-        }
+        if (stored) return JSON.parse(stored).map(hydratePhoto);
     } catch (error) {
-        console.error('Error loading photos from storage:', error);
+        appError('[Photos]', 'Could not read the localStorage cache', { error: String(error) });
     }
     return [];
 }
 
-function storePhotos(photos: SitePhoto[]): void {
+/** Has this session already folded any legacy localStorage rows into SQLite? */
+let migratedFromLocalStorage = false;
+
+async function getStoredPhotos(): Promise<SitePhoto[]> {
     try {
-        localStorage.setItem(PHOTO_STORAGE_KEY, JSON.stringify(photos));
+        const rows = (await tauriAdapter.invoke<any[]>('sitePhoto:list', undefined)) ?? [];
+
+        // One-time lift of anything still only in localStorage. Done once per
+        // session and only when the local cache holds ids the database does not,
+        // so it cannot resurrect a photo the user deleted on another build.
+        if (!migratedFromLocalStorage) {
+            migratedFromLocalStorage = true;
+            const local = readLocalStoragePhotos();
+            const known = new Set(rows.map((r: any) => r.id));
+            const missing = local.filter((p) => !known.has(p.id));
+            if (missing.length > 0) {
+                const merged = [...rows.map(hydratePhoto), ...missing];
+                await storePhotos(merged);
+                appLog('[Photos]', 'Migrated photo records out of localStorage', {
+                    migrated: missing.length,
+                });
+                return merged;
+            }
+        }
+
+        return rows.map(hydratePhoto);
     } catch (error) {
-        console.error('Error storing photos:', error);
+        // The backend is the source of truth, but losing the panel entirely
+        // because one IPC call failed is worse than showing the cache.
+        appError('[Photos]', 'Could not read photos from the database — using the cache', {
+            error: String(error),
+        });
+        return readLocalStoragePhotos();
     }
 }
 
+async function storePhotos(photos: SitePhoto[]): Promise<void> {
+    // localStorage first: it cannot fail in a way that loses the write, and it
+    // keeps an older build readable.
+    try {
+        localStorage.setItem(PHOTO_STORAGE_KEY, JSON.stringify(photos));
+    } catch (error) {
+        appError('[Photos]', 'Could not update the localStorage cache', { error: String(error) });
+    }
+    try {
+        await tauriAdapter.invoke('sitePhoto:sync', { photos });
+    } catch (error) {
+        appError('[Photos]', 'Could not persist photos to the database', { error: String(error) });
+        throw error;
+    }
+}
 // ============================================================================
 // Utility Functions
 // ============================================================================

@@ -317,6 +317,10 @@ const channelMap: Record<string, string> = {
   'db:query': 'db_query',
   'db:execute': 'db_execute',
 
+  // Site photos (v27) — records left localStorage so they land in a backup
+  'sitePhoto:sync': 'site_photo_sync',
+  'sitePhoto:list': 'site_photo_list',
+
   // One-assistant bridge: Rust hands a tool call to the renderer executor
   'bridge:toolResult': 'renderer_tool_result',
   'bridge:setToolCatalog': 'set_tool_catalog',

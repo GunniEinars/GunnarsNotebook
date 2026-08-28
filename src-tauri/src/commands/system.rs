@@ -754,15 +754,35 @@ pub async fn export_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
             std::fs::rename(&tmp_path, &path_str)
                 .map_err(|e| format!("Failed to finalise backup file: {}", e))?;
 
+            // Site photos and documents are real user content that no amount of
+            // SQL recovers. They ride in a sibling folder rather than base64 in
+            // the JSON, so neither writing nor reading a backup has to hold the
+            // whole of it in memory.
+            let files = match app.path().app_data_dir() {
+                Ok(dir) => crate::backup::export_files(&dir, &path_str),
+                Err(e) => {
+                    let mut f = crate::backup::FileCopySummary::default();
+                    f.errors.push(format!("could not locate the app data directory: {}", e));
+                    f
+                }
+            };
+            for e in &files.errors {
+                eprintln!("[Backup] file copy problem — {}", e);
+            }
+
             println!(
-                "[Backup] Exported {} tables / {} rows to: {}",
-                table_count, row_count, path_str
+                "[Backup] Exported {} tables / {} rows + {} file(s) to: {}",
+                table_count, row_count, files.files, path_str
             );
             Ok(serde_json::json!({
                 "success": true,
                 "path": path_str,
                 "tableCount": table_count,
                 "rowCount": row_count,
+                "fileCount": files.files,
+                "fileBytes": files.bytes,
+                "fileErrors": files.errors,
+                "filesPath": crate::backup::companion_dir(&path_str).to_string_lossy(),
                 "rowCounts": backup_data.get("rowCounts").cloned().unwrap_or(serde_json::json!({})),
                 "excluded": backup_data.get("excluded").cloned().unwrap_or(serde_json::json!({})),
             }))
@@ -865,9 +885,24 @@ pub async fn import_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
         eprintln!("[Backup] restore rejected rows — {}", f);
     }
 
+    // Bring the documents and site photos back too. A missing companion folder
+    // is reported rather than passed over — a restore that silently recovers
+    // half the project is the failure this whole path exists to prevent.
+    let files = match app.path().app_data_dir() {
+        Ok(dir) => crate::backup::import_files(&dir, &path_str),
+        Err(e) => {
+            let mut f = crate::backup::FileCopySummary::default();
+            f.errors.push(format!("could not locate the app data directory: {}", e));
+            f
+        }
+    };
+    for e in &files.errors {
+        eprintln!("[Backup] file restore problem — {}", e);
+    }
+
     println!(
-        "[Backup] Import complete from: {} | {} imported, {} already present, {} REJECTED",
-        path_str, summary.inserted, summary.skipped, summary.failed
+        "[Backup] Import complete from: {} | {} imported, {} already present, {} REJECTED, {} file(s) restored",
+        path_str, summary.inserted, summary.skipped, summary.failed, files.files
     );
 
     Ok(serde_json::json!({
@@ -877,6 +912,8 @@ pub async fn import_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
         "skipped": summary.skipped,
         "failed": summary.failed,
         "failures": summary.failures,
+        "fileCount": files.files,
+        "fileErrors": files.errors,
         "tables": per_table,
         "unknownTables": summary.missing_tables,
     }))

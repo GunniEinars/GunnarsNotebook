@@ -765,10 +765,26 @@ export function Settings() {
         // the one number that tells the user whether it worked.
         const rows = Number(result.rowCount ?? 0);
         const tables = Number(result.tableCount ?? 0);
-        toast.success(
-          'Backup saved',
-          `${formatNumber(rows)} rows across ${tables} tables → ${result.path}`
-        );
+        const files = Number(result.fileCount ?? 0);
+        const fileErrors: string[] = result.fileErrors ?? [];
+
+        // Say what the file holds. The old backup called itself full while
+        // saving seven collections, so the count is the one number that tells
+        // the user whether it worked.
+        const what =
+          `${formatNumber(rows)} rows across ${tables} tables` +
+          (files > 0 ? ` + ${formatNumber(files)} file(s)` : '');
+
+        if (fileErrors.length > 0) {
+          // The database is saved but the documents are not all there. That is
+          // a partial backup and must never read as a clean one.
+          toast.error(
+            'Backup saved, but some files were not copied',
+            `${what}. ${fileErrors.length} problem(s): ${fileErrors[0]}`
+          );
+        } else {
+          toast.success('Backup saved', `${what} → ${result.path}`);
+        }
       } else if (result && result.reason !== 'cancelled') {
         toast.error('Backup failed', 'The file could not be written. Check the destination is writable.');
       }
@@ -806,8 +822,20 @@ export function Settings() {
             'Restored, but not completely',
             `This backup contains ${unknown.length} table(s) this version does not know: ${unknown.join(', ')}. Update the app and import again.`
           );
+        } else if ((result.fileErrors ?? []).length > 0) {
+          // A missing companion folder means the documents and site photos did
+          // not come back. The database restoring cleanly must not disguise that.
+          toast.error(
+            'Database restored — files were not',
+            `${summary}. ${result.fileErrors[0]}`
+          );
         } else {
-          toast.success('Restore complete', summary || 'Everything in this backup was already present');
+          const files = Number(result.fileCount ?? 0);
+          toast.success(
+            'Restore complete',
+            (summary || 'Everything in this backup was already present') +
+              (files > 0 ? `, ${formatNumber(files)} file(s) restored` : '')
+          );
         }
       } else if (result && result.reason !== 'cancelled') {
         toast.error('Restore failed', 'The backup file could not be read.');
@@ -2123,11 +2151,10 @@ export function Settings() {
                   Every project, register and setting — RFIs, change orders, risks,
                   transmittals, submittals, procurement, coordination, contacts,
                   meetings, finance and hours — as a single JSON file.
-                  <span className="block mt-1 text-amber-600 dark:text-amber-500">
-                    Not included: site photos, and uploaded or generated documents.
-                    Those live on disk — copy the <code>photos</code> and{' '}
-                    <code>library</code> folders from the app data directory alongside
-                    this file.
+                  <span className="block mt-1 text-muted-foreground">
+                    Site photos and documents are written to a folder beside the file
+                    (<code>…-files</code>). Keep the two together — the restore looks
+                    for it there.
                   </span>
                 </p>
               </div>

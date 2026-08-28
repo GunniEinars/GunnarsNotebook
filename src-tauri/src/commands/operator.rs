@@ -323,3 +323,110 @@ pub fn entity_link_delete(id: String) -> Result<bool, String> {
         .map_err(|e| e.to_string())?;
     Ok(true)
 }
+
+// ── Site photos (schema v27) ─────────────────────────────────────────────────
+//
+// Photo RECORDS used to live in localStorage while the images sat on disk, so
+// they were in no backup and invisible to everything outside the renderer. The
+// service reads and writes the whole set at once (it always did, against
+// localStorage), so `site_photo_sync` mirrors exactly that: upsert everything
+// given, delete anything no longer present. Same semantics as the localStorage
+// write it replaces, which is what makes the swap safe.
+
+/// Replace the stored photo set with `photos`.
+///
+/// Deliberately whole-set rather than per-row: the caller has always had the
+/// full array in hand, and a partial upsert would leave deletions to a second
+/// call that could fail independently.
+#[command]
+pub fn site_photo_sync(photos: Vec<serde_json::Value>) -> Result<usize, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let now = chrono::Utc::now().timestamp_millis();
+
+    let mut keep: Vec<String> = Vec::with_capacity(photos.len());
+    for photo in &photos {
+        let id = photo.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if id.is_empty() {
+            continue;
+        }
+        let str_of = |k: &str, d: &str| {
+            photo.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string()
+        };
+        // capturedAt arrives as an ISO string from the renderer Date; keep it
+        // sortable as epoch ms and fall back to now rather than dropping a photo
+        // because its timestamp is unparseable.
+        let captured = photo
+            .get("capturedAt")
+            .and_then(|v| v.as_str())
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| d.timestamp_millis())
+            .or_else(|| photo.get("capturedAt").and_then(|v| v.as_i64()))
+            .unwrap_or(now);
+
+        conn.execute(
+            "INSERT INTO site_photos
+               (id, project_id, task_id, file_name, file_path, category, status,
+                captured_at, data, created_at, updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+             ON CONFLICT(id) DO UPDATE SET
+               project_id=excluded.project_id, task_id=excluded.task_id,
+               file_name=excluded.file_name, file_path=excluded.file_path,
+               category=excluded.category, status=excluded.status,
+               captured_at=excluded.captured_at, data=excluded.data,
+               updated_at=excluded.updated_at",
+            rusqlite::params![
+                id,
+                str_of("projectId", ""),
+                photo.get("taskId").and_then(|v| v.as_str()),
+                str_of("fileName", ""),
+                str_of("filePath", ""),
+                str_of("category", "other"),
+                str_of("status", "pending"),
+                captured,
+                serde_json::to_string(photo).unwrap_or_else(|_| "{}".to_string()),
+                now,
+                now,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        keep.push(id);
+    }
+
+    // Delete anything the caller no longer has. Done last so a failure above
+    // cannot remove a row whose replacement never landed.
+    if keep.is_empty() {
+        conn.execute("DELETE FROM site_photos", []).map_err(|e| e.to_string())?;
+    } else {
+        let placeholders = keep.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let sql = format!("DELETE FROM site_photos WHERE id NOT IN ({})", placeholders);
+        let params: Vec<&dyn rusqlite::ToSql> =
+            keep.iter().map(|k| k as &dyn rusqlite::ToSql).collect();
+        conn.execute(&sql, params.as_slice()).map_err(|e| e.to_string())?;
+    }
+
+    Ok(keep.len())
+}
+
+/// Every stored photo record, newest first.
+#[command]
+pub fn site_photo_list() -> Result<Vec<serde_json::Value>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let mut stmt = conn
+        .prepare("SELECT data FROM site_photos ORDER BY captured_at DESC")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+
+    let mut out = Vec::new();
+    for r in rows {
+        let raw = r.map_err(|e| e.to_string())?;
+        // A single unparseable row must not hide every other photo.
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            out.push(v);
+        }
+    }
+    Ok(out)
+}

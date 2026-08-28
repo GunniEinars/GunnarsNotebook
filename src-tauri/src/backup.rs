@@ -231,6 +231,109 @@ pub fn collect(conn: &Connection) -> Result<Value, String> {
     }))
 }
 
+// ── Files on disk ────────────────────────────────────────────────────────────
+//
+// Two folders under the app data directory hold real user content that no
+// amount of SQL will recover:
+//
+//   photos/<projectId>/   site photographs
+//   library/<kbId>/       uploaded and generated documents
+//
+// They are deliberately NOT embedded in the JSON. Base64 inside a single file
+// means the whole backup has to be held in memory to read or write it, and
+// photos are the part most likely to reach hundreds of megabytes. Instead the
+// export writes a sibling folder next to the chosen file — `<name>-files/` —
+// and the import looks for it. One user action, two artefacts, neither of them
+// unbounded in memory.
+//
+// If that folder is missing on import the restore still succeeds and SAYS the
+// files were not found, because a silent partial recovery is the failure this
+// module exists to prevent.
+
+/// The folders carried alongside a backup.
+pub const BACKUP_FILE_DIRS: &[&str] = &["photos", "library"];
+
+#[derive(Debug, Default)]
+pub struct FileCopySummary {
+    pub files: u64,
+    pub bytes: u64,
+    pub errors: Vec<String>,
+}
+
+/// Recursively copy `from` into `to`, counting what lands.
+fn copy_tree(from: &std::path::Path, to: &std::path::Path, sum: &mut FileCopySummary) {
+    if !from.exists() {
+        return;
+    }
+    if let Err(e) = std::fs::create_dir_all(to) {
+        sum.errors.push(format!("{}: {}", to.display(), e));
+        return;
+    }
+    let entries = match std::fs::read_dir(from) {
+        Ok(e) => e,
+        Err(e) => {
+            sum.errors.push(format!("{}: {}", from.display(), e));
+            return;
+        }
+    };
+    for entry in entries.flatten() {
+        let src = entry.path();
+        let dst = to.join(entry.file_name());
+        if src.is_dir() {
+            copy_tree(&src, &dst, sum);
+        } else {
+            match std::fs::copy(&src, &dst) {
+                Ok(n) => {
+                    sum.files += 1;
+                    sum.bytes += n;
+                }
+                // One unreadable file must not abandon the rest of the copy,
+                // but it must be reported.
+                Err(e) => sum.errors.push(format!("{}: {}", src.display(), e)),
+            }
+        }
+    }
+}
+
+/// The sibling folder that carries a backup's files.
+///
+/// `gunnars-backup-20260828.json` -> `gunnars-backup-20260828-files/`
+pub fn companion_dir(backup_path: &str) -> std::path::PathBuf {
+    let p = std::path::Path::new(backup_path);
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let parent = p.parent().unwrap_or_else(|| std::path::Path::new("."));
+    parent.join(format!("{}-files", stem))
+}
+
+/// Copy `photos/` and `library/` out of the app data dir, next to the backup.
+pub fn export_files(app_data: &std::path::Path, backup_path: &str) -> FileCopySummary {
+    let dest_root = companion_dir(backup_path);
+    let mut sum = FileCopySummary::default();
+    for dir in BACKUP_FILE_DIRS {
+        copy_tree(&app_data.join(dir), &dest_root.join(dir), &mut sum);
+    }
+    sum
+}
+
+/// Copy them back in. Existing files are overwritten by the backup's copy —
+/// unlike table rows, a file of the same name at the same path IS the same
+/// artefact, and half-restoring a document is worse than replacing it.
+pub fn import_files(app_data: &std::path::Path, backup_path: &str) -> FileCopySummary {
+    let src_root = companion_dir(backup_path);
+    let mut sum = FileCopySummary::default();
+    if !src_root.exists() {
+        sum.errors.push(format!(
+            "no companion folder at {} — documents and site photos were not restored",
+            src_root.display()
+        ));
+        return sum;
+    }
+    for dir in BACKUP_FILE_DIRS {
+        copy_tree(&src_root.join(dir), &app_data.join(dir), &mut sum);
+    }
+    sum
+}
+
 /// Outcome of a restore, per table.
 ///
 /// `skipped` and `failed` are deliberately separate. The first version folded
@@ -474,6 +577,8 @@ mod tests {
             "cost_estimates",
             "project_health_history",
             "workflow_rules",
+            // Photo records lived in localStorage until v27, so no backup held them.
+            "site_photos",
         ] {
             assert!(
                 backed.contains(&t.to_string()),
@@ -747,6 +852,90 @@ mod tests {
                 t
             );
         }
+    }
+
+    /// Site photos and documents are the part of a project that SQL cannot
+    /// recover. They ride beside the JSON rather than inside it, so this checks
+    /// the whole round trip — out of the app data dir, and back into a different
+    /// one, with the tree intact.
+    #[test]
+    fn files_travel_with_the_backup_and_come_home() {
+        let root = std::env::temp_dir().join(format!("gn_files_{}", std::process::id()));
+        let app_data = root.join("appdata");
+        let restored_to = root.join("appdata_restored");
+        let backup_json = root.join("gunnars-backup-test.json");
+        let _ = std::fs::remove_dir_all(&root);
+
+        // A photo nested under a project, and a generated document.
+        let photo_dir = app_data.join("photos").join("proj-1");
+        std::fs::create_dir_all(&photo_dir).unwrap();
+        std::fs::write(photo_dir.join("þakvinna.jpg"), b"\xFF\xD8\xFFnot-really-a-jpeg").unwrap();
+        let lib_dir = app_data.join("library").join("kb-1");
+        std::fs::create_dir_all(&lib_dir).unwrap();
+        std::fs::write(lib_dir.join("Áfangaskýrsla.md"), "# Skýrsla").unwrap();
+
+        let out = export_files(&app_data, backup_json.to_str().unwrap());
+        assert_eq!(out.files, 2, "errors: {:?}", out.errors);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(out.bytes > 0);
+
+        // The companion folder is named from the backup, beside it.
+        let companion = companion_dir(backup_json.to_str().unwrap());
+        assert_eq!(companion.file_name().unwrap(), "gunnars-backup-test-files");
+        assert_eq!(companion.parent().unwrap(), root.as_path());
+
+        // Restore into a DIFFERENT app data dir, as a new machine would.
+        let back = import_files(&restored_to, backup_json.to_str().unwrap());
+        assert_eq!(back.files, 2, "errors: {:?}", back.errors);
+        assert!(back.errors.is_empty(), "{:?}", back.errors);
+
+        // The tree, not just the count — a photo restored to the wrong project
+        // folder is lost as surely as one not restored at all. Icelandic names
+        // must survive too.
+        assert!(restored_to.join("photos/proj-1/þakvinna.jpg").exists());
+        assert_eq!(
+            std::fs::read_to_string(restored_to.join("library/kb-1/Áfangaskýrsla.md")).unwrap(),
+            "# Skýrsla"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A missing companion folder must be REPORTED, never passed over. A restore
+    /// that silently recovers the database and none of the documents is the
+    /// failure this module exists to prevent, one layer up.
+    #[test]
+    fn a_missing_companion_folder_is_reported() {
+        let root = std::env::temp_dir().join(format!("gn_nofiles_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let backup_json = root.join("lonely-backup.json");
+
+        let back = import_files(&root.join("appdata"), backup_json.to_str().unwrap());
+        assert_eq!(back.files, 0);
+        assert_eq!(back.errors.len(), 1, "the absence must be stated");
+        assert!(
+            back.errors[0].contains("were not restored"),
+            "the message must say what the user did not get: {}",
+            back.errors[0]
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Exporting from an app data dir that has neither folder is not an error —
+    /// a project with no photos and no documents is perfectly ordinary.
+    #[test]
+    fn nothing_to_carry_is_not_a_failure() {
+        let root = std::env::temp_dir().join(format!("gn_empty_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let out = export_files(&root.join("appdata"), root.join("b.json").to_str().unwrap());
+        assert_eq!(out.files, 0);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

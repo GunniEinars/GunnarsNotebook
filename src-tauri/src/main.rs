@@ -332,6 +332,10 @@ fn main() {
             // executor so Telegram gets the same guards as in-app chat.
             renderer_bridge::renderer_tool_result,
             renderer_bridge::set_tool_catalog,
+            // Site photos — records moved out of localStorage in v27 so they
+            // are in the backup and visible outside the renderer.
+            commands::site_photo_sync,
+            commands::site_photo_list,
             commands::import_backup,
             // Knowledge Base commands
             commands::knowledgebase_create,
