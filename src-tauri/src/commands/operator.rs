@@ -473,3 +473,37 @@ pub fn app_state_get(key: String) -> Result<Option<String>, String> {
         None => Ok(None),
     }
 }
+
+// ── Automatic backup status (schema v28 keys) ────────────────────────────────
+
+/// What the scheduler has done, for the Settings panel.
+///
+/// A backup system that fails quietly is worse than none — it converts "I have
+/// no backups" into "I believe I have backups" — so the last error is surfaced
+/// rather than only logged.
+#[command]
+pub fn backup_status() -> Result<serde_json::Value, String> {
+    let get = |k: &str| app_state_get(k.to_string()).ok().flatten();
+    Ok(serde_json::json!({
+        "lastRunAt": get(crate::scheduled_backup::KEY_LAST_RUN)
+            .and_then(|s| s.parse::<i64>().ok()),
+        "lastPath": get(crate::scheduled_backup::KEY_LAST_PATH),
+        "lastError": get(crate::scheduled_backup::KEY_LAST_ERROR)
+            .filter(|s| !s.is_empty()),
+    }))
+}
+
+/// Write an automatic-style backup immediately, to the configured folder.
+///
+/// Separate from `export_backup`, which asks for a destination: this is the
+/// "prove the schedule works" button, and it must exercise the same path the
+/// scheduler does rather than a parallel one.
+#[command]
+pub fn backup_run_now(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let settings = crate::commands::settings_get()?;
+    let dir = tauri::Manager::path(&app)
+        .app_data_dir()
+        .map_err(|e| format!("could not locate the app data directory: {}", e))?;
+    let path = crate::scheduled_backup::run_now(&dir, settings.backup_location.as_deref())?;
+    Ok(serde_json::json!({ "success": true, "path": path }))
+}

@@ -55,6 +55,7 @@ import {
   type AiSettings,
 } from '../store/useAiSettingsStore';
 import { useSettingsStore } from '../store/useSettingsStore';
+import { appError } from '../store/useLogStore';
 import {
   MODELS,
   getModelDisplayName,
@@ -137,6 +138,12 @@ export function Settings() {
   const [dateFormat, setDateFormat] = useState('MMM dd, yyyy');
   const [timeFormat, setTimeFormat] = useState('24h');
   const [language, setLanguage] = useState('auto');
+  // Automatic backups. These three columns have been in the settings schema
+  // since v1 with sensible defaults and NOTHING reading them, so the app told
+  // the user it was backing up weekly and never did.
+  const [backupEnabled, setBackupEnabled] = useState(false);
+  const [backupFrequency, setBackupFrequency] = useState('weekly');
+  const [backupLocation, setBackupLocation] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
 
@@ -515,6 +522,9 @@ export function Settings() {
         setDateFormat(settings.dateFormat || 'MMM dd, yyyy');
         setTimeFormat(settings.timeFormat || '24h');
         setLanguage(settings.language || 'auto');
+        setBackupEnabled(!!settings.backupEnabled);
+        setBackupFrequency(settings.backupFrequency || 'weekly');
+        setBackupLocation(settings.backupLocation ?? null);
         setIsLoaded(true);
       }
       if (prefs?.telegramAllowlist) {
@@ -688,6 +698,9 @@ export function Settings() {
         dateFormat,
         timeFormat: timeFormat as any,
         language,
+        backupEnabled,
+        backupFrequency,
+        backupLocation,
       });
 
       // 2. Apply theme change immediately
@@ -753,6 +766,47 @@ export function Settings() {
       toast.error('Failed to save settings', 'Check console for details');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const [backupStatus, setBackupStatus] = useState<{
+    lastRunAt?: number | null;
+    lastPath?: string | null;
+    lastError?: string | null;
+  }>({});
+  const [runningBackup, setRunningBackup] = useState(false);
+
+  const refreshBackupStatus = async () => {
+    try {
+      const st = await tauriAdapter.invoke<any>('backup:status', undefined);
+      setBackupStatus(st ?? {});
+    } catch (e) {
+      appError('[Settings]', 'Could not read the backup status', { error: String(e) });
+    }
+  };
+
+  useEffect(() => { void refreshBackupStatus(); }, []);
+
+  const handleBackupNow = async () => {
+    setRunningBackup(true);
+    try {
+      const r = await tauriAdapter.invoke<any>('backup:runNow', undefined);
+      if (r?.success) toast.success('Backup written', r.path);
+      else toast.error('Backup failed', 'The scheduler could not write a backup.');
+    } catch (e) {
+      toast.error('Backup failed', e instanceof Error ? e.message : String(e));
+    } finally {
+      setRunningBackup(false);
+      void refreshBackupStatus();
+    }
+  };
+
+  const handlePickBackupFolder = async () => {
+    try {
+      const dir = await tauriAdapter.invoke<string | null>('dialog:openFolder', undefined);
+      if (dir) setBackupLocation(dir);
+    } catch (e) {
+      toast.error('Could not open the folder picker', e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -2138,6 +2192,84 @@ export function Settings() {
         {/* ── DATA TAB ──────────────────────────────────────────────────────── */}
         <TabsContent value="data" className="space-y-6">
         {/* ── DATA MANAGEMENT ────────────────────────────────────────────────── */}
+        {/* ── AUTOMATIC BACKUPS ─────────────────────────────────────────── */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Automatic backups</CardTitle>
+            <CardDescription>
+              Written on a schedule to a folder you choose, with photos and
+              documents alongside. The five most recent are kept.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
+              <div>
+                <p className="text-sm font-medium">Back up automatically</p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Checked every 30 minutes. A missed window runs at the next
+                  opportunity, so a laptop that was closed still gets its backup.
+                </p>
+              </div>
+              <Switch
+                checked={backupEnabled}
+                onCheckedChange={setBackupEnabled}
+              />
+            </div>
+
+            {backupEnabled && (
+              <>
+                <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
+                  <div>
+                    <p className="text-sm font-medium">How often</p>
+                  </div>
+                  <Select
+                    value={backupFrequency}
+                    onValueChange={setBackupFrequency}
+                  >
+                    <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="daily">Daily</SelectItem>
+                      <SelectItem value="weekly">Weekly</SelectItem>
+                      <SelectItem value="monthly">Monthly</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
+                  <div className="min-w-0 mr-3">
+                    <p className="text-sm font-medium">Where</p>
+                    <p className="text-xs text-muted-foreground mt-0.5 truncate">
+                      {backupLocation || 'App data folder (backups)'}
+                    </p>
+                  </div>
+                  <Button variant="outline" size="sm" onClick={handlePickBackupFolder}>
+                    Choose…
+                  </Button>
+                </div>
+              </>
+            )}
+
+            <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
+              <div className="min-w-0 mr-3">
+                <p className="text-sm font-medium">Last backup</p>
+                <p className="text-xs text-muted-foreground mt-0.5 truncate">
+                  {backupStatus.lastRunAt
+                    ? `${formatDateTime(backupStatus.lastRunAt)} — ${backupStatus.lastPath ?? ''}`
+                    : 'Never'}
+                </p>
+                {backupStatus.lastError && (
+                  <p className="text-xs text-destructive mt-1">
+                    Last attempt failed: {backupStatus.lastError}
+                  </p>
+                )}
+              </div>
+              <Button variant="outline" size="sm" onClick={handleBackupNow} disabled={runningBackup}>
+                {runningBackup ? 'Working…' : 'Back up now'}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
         <Card>
           <CardHeader>
             <CardTitle>Data Management</CardTitle>

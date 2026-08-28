@@ -19,6 +19,7 @@ mod ollama_client;
 mod openrouter_client;
 mod reminders;
 mod renderer_bridge;
+mod scheduled_backup;
 mod telegram_bot;
 mod text;
 
@@ -187,7 +188,11 @@ fn main() {
                 log_msg("[Tauri] AI backend is llama.cpp — starting llama-server");
                 log_msg(&format!("[Tauri]   exe: {:?}", crate::constants::llama_server_exe()));
                 log_msg(&format!("[Tauri]   model: {:?}", crate::constants::default_gguf_model_path()));
-                tauri::async_runtime::spawn(async move {
+                // Automatic backups. backup_enabled/backup_frequency have been in
+            // the settings schema since v1 with nothing reading them.
+            scheduled_backup::start();
+
+            tauri::async_runtime::spawn(async move {
                     match llama_server_manager::ensure_llama_server_started().await {
                         Ok(_) => {
                             println!("[Tauri] llama-server started and healthy");
@@ -339,6 +344,8 @@ fn main() {
             // Renderer records that had no table and were in no backup.
             commands::app_state_set,
             commands::app_state_get,
+            commands::backup_status,
+            commands::backup_run_now,
             commands::import_backup,
             // Knowledge Base commands
             commands::knowledgebase_create,

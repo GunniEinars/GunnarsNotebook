@@ -325,6 +325,10 @@ const channelMap: Record<string, string> = {
   'appState:set': 'app_state_set',
   'appState:get': 'app_state_get',
 
+  // Automatic backups
+  'backup:status': 'backup_status',
+  'backup:runNow': 'backup_run_now',
+
   // One-assistant bridge: Rust hands a tool call to the renderer executor
   'bridge:toolResult': 'renderer_tool_result',
   'bridge:setToolCatalog': 'set_tool_catalog',
