@@ -46,7 +46,10 @@ describe('CSV leaves the app readable', () => {
       const src = fs.readFileSync(f, 'utf8');
       src.split('\n').forEach((line, i) => {
         if (!/new Blob\(\[[^\]]*\],\s*\{\s*type:\s*'text\/csv/.test(line)) return;
-        if (/BOM|\\ufeff|﻿/.test(line)) return;
+        // Matches the identifier and both escape spellings. A LITERAL BOM here
+        // would itself be irregular whitespace — which is how this line first
+        // failed lint, in the test whose whole subject is stray BOM handling.
+        if (/BOM|\\ufeff|\\uFEFF/.test(line)) return;
         offenders.push(`${rel(f)}:${i + 1}`);
       });
     }

@@ -122,6 +122,13 @@ Rules:
   schema were `change_orders.linked_rfi_id` and `transmittals.linked_rfi_id`, so there was no
   RFI→task edge and downstream impact could only be inferred from prose. `entity_link_list`
   matches in BOTH directions, and re-asserting the same edge is idempotent (`INSERT OR IGNORE`).
+- **v26 meeting_intelligence** — a table that had existed in real databases for years and in the
+  schema never. It was created *lazily*, inside `meeting_intelligence_save`, so it did not exist
+  on a fresh install until somebody happened to open that panel — which meant a backup restore
+  silently dropped it. Found by running the restore drill against a copy of a live database;
+  no synthetic fixture could have. **A table created outside `run_migrations` does not exist as
+  far as backup, restore or a fresh install is concerned.** Column types match the lazy CREATE
+  exactly (`updated_at` is TEXT, not an epoch) so existing databases are untouched.
 - **`events.attendees` was never writable.** The column has existed since v1 and round-trips on
   read, but `event_create` hardcoded `vec![]` and `event_update` dropped any incoming value AND
   omitted the column from its UPDATE — exactly the `task_create` `dependencies` bug, on a

@@ -54,7 +54,7 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
 |---|---|
 | Frontend | React 18 (TypeScript), Tailwind, Framer Motion, Zustand |
 | Desktop shell | Tauri v2 (Rust) — **NEVER Electron** |
-| Database | SQLite via Tauri plugins — **schema v25** |
+| Database | SQLite via Tauri plugins — **schema v26** |
 | Build | Vite (frontend), Tauri CLI |
 | Charts / UI | Recharts, Shadcn UI + Radix |
 
@@ -277,7 +277,7 @@ the table into a `no-break` div.
 ## 5. PROJECT CONTEXT
 
 Engineering PM app for **Verkís hf.** (Icelandic engineering consultancy). Icelandic-language content,
-ÍST 35:2018 construction contract workflows. Schema **v25** (history: `src-tauri/CLAUDE.md`).
+ÍST 35:2018 construction contract workflows. Schema **v26** (history: `src-tauri/CLAUDE.md`).
 
 ### Registers
 
@@ -718,7 +718,7 @@ not even the inverse. This is the `handoverService` lesson where the consequence
 document but **permanent loss of the contractual record**.
 
 - **Coverage is derived, never listed.** [`backup.rs`](src-tauri/src/backup.rs) asks
-  `sqlite_master` what tables exist and dumps all of them generically. A table added in v26 is
+  `sqlite_master` what tables exist and dumps all of them generically. A table added in a future migration is
   in the backup the day it is created. Only **exclusions** are named — derived vectors and two
   transient caches — and each carries a reason that ships inside the file.
   `coverage_is_derived_from_the_schema` fails if a table is neither dumped nor excused.
@@ -816,6 +816,83 @@ the tool layer, so those lists were retyped by hand — and hand-retyped lists d
 - `registerTargeting.test.ts` was writing `status: 'acknowledged'` to a transmittal — a status
   that has never existed — and passed, because nothing validated it. Same trap as the
   hand-over's hand-written mocks. **A fixture that uses an invented value proves nothing.**
+
+### The restore drill — run it against real data, or it proves nothing
+
+Round-tripping synthetic rows proves the mechanism. It does not prove that a real database
+survives, and the old backup passed every test it had while omitting every register. A drill
+against a **copy** of the live 40 MB database found two ways to lose data that fixtures could
+not:
+
+- **A live table no migration creates.** `meeting_intelligence` was created *lazily*, inside
+  the command that writes to it. Real data, invisible to the schema, therefore invisible to
+  recovery: a restore onto a fresh install dropped it, because the table did not exist until
+  somebody opened that panel. Schema **v26** creates it. `user_preferences` was the only other
+  lazily-created table and `database.rs` already had it. **A table created outside
+  `run_migrations` does not exist as far as backup, restore or any fresh install is concerned.**
+- **1,444 rows rejected and reported as "already present."** Tables come out of
+  `sqlite_master` alphabetically, so a child is inserted long before its parent —
+  `ai_conversations` before `projects`. With foreign keys on, every child failed, and
+  `restore` counted an `Err` the same as a no-op `INSERT OR IGNORE`. On the real database
+  that was 12 change orders, 41 notes, 51 documents, 18 email-intel rows. **A rejection is never
+  "already there"** — `RestoreSummary` separates `failed`, keeps one example error per table,
+  and `restore` retries deferred rows once so ordering is its own problem, not the caller's.
+
+```bash
+# ALWAYS a copy. It opens read-only, but never point it at the original.
+GNN_DRILL_DB=/path/to/copy.db cargo test restore_drill -- --ignored --nocapture
+```
+
+### The AI stack's invariants
+
+- **Ask `aiRouting`, never re-derive.** The provider half of the cloud policy had been written
+  out by hand in **thirteen** places. Four were exactly `cloudAvailable()`; the rest paired it
+  with a different configured-check, which is legitimate — but the provider test is one rule.
+  Use `cloudAvailable()` or `providerUsesCloud(aiProvider)`. Guard: `aiStackAudit.test.ts`.
+- **Four causes must give four answers.** A 429, a 402, a 404 and a dead network rendering
+  identically is what cost a working day. And a rate limit must never mention the API key.
+- **The slack above `LOCAL_DIRECTIVE_RESERVE_CHARS` is the RAG budget.** Raising the reserve
+  means raising `DEFAULT_LOCAL_CONTEXT_CHARS` by the same amount, or the catalogue is bought
+  with the user's documents.
+- **Local stays a strict subset of cloud and keeps every register write** — offline is a
+  fallback, not a downgrade.
+
+### The loop's orderings are load-bearing
+
+`loopInvariants.test.ts` exists because the behaviour is correct and nothing stopped it being
+silently reversed — which is how the loop reached 191 actions in ten weeks with one task
+"updated" fifteen times. Due reminders and the inbox poll run **before** the rate-limit gate,
+because a commitment the user asked Atlas to keep costs no model call and must not be dropped
+for a budget it does not spend. The 90s self-trigger cooldown stops Atlas re-observing its own
+writes. Repeat windows differ per verb family and the Telegram one keys on the **project**, not
+the prose, because `alertQuality` fingerprints the text and the model rewords it every cycle.
+
+### Every export leaves the app readable
+
+`uiDiscipline.test.ts` enforces the Definition of Done mechanically. Four defects it found:
+
+- **A CSV without a UTF-8 BOM opens in Excel as mojibake** — for an Icelandic register that is
+  every project name. Two exports wrote one without it. `AtlasActivity` also used LF, left
+  quotes unescaped, reported nothing either way, and **destroyed commas** with
+  `.replace(/,/g, ';')` rather than quoting, silently altering the action log it exists to
+  preserve. Use `downloadCSV`.
+- **Catch-Up "Accept All" cleared its queue whether or not the items were created**, and counted
+  a refused write as a success because nothing asked `wasApplied`. It now keeps what did not
+  land so it can be retried.
+- **A bare `<>` cannot hold a key**, so a mapped `AnimatePresence` child wrapped in one is an
+  unkeyed list. `RfiLog` had a redundant one; the same line hand-rolled the overdue test as
+  `!['answered','closed'].includes(status)`, which counts a **rejected** RFI as overdue.
+- **A `catch` that only reaches `console.error` is a silent outcome.** For a load that re-runs
+  on `DATA_CHANGED_EVENT`, use `appError` (the in-app log viewer) rather than a toast, which
+  would spam.
+
+### The native harness proves what static tests cannot
+
+`npm run test:e2e:tauri` writes a row in five registers **at a status that used to be
+unreachable or unrenderable** and asserts the label appears on screen — `under_review`,
+`withdrawn`, `superseded`, `mitigating`, `revise_resubmit` — and that the status survived the
+write verbatim. `registerStatusParity` asserts the vocabularies agree; only WebView2 can show
+the chip renders with a label instead of a raw grey value. Both halves are needed.
 
 ### The hand-over document must show everything, and lie about nothing
 
@@ -1134,6 +1211,7 @@ downgrade in safety.
 | `src/renderer/lib/rfiStatus.ts` | **What "awaiting a response" means for an RFI.** The register never writes `open` — never compare `status` to a string |
 | `src-tauri/src/text.rs` | **Character-safe truncation.** Never cut Icelandic text at a byte offset |
 | `src-tauri/src/backup.rs` | Whole-database backup/restore, coverage derived from `sqlite_master`. Never hand-list tables |
+| `src/renderer/lib/aiRouting.ts` | **The one cloud-routing policy.** `cloudAvailable()` / `providerUsesCloud()` — never re-derive it |
 | `src-tauri/src/renderer_bridge.rs` | Rust hands tool calls to the renderer executor. **One assistant** — never add a second executor |
 | `src/renderer/lib/rendererToolBridge.ts` | The renderer half: runs the call, returns `metadata` whole, publishes the tool catalogue |
 | `src/renderer/lib/currencyFormat.ts` | **All user-facing money and number rendering (ISK, ICU-free).** Never call `Intl.NumberFormat` directly |
