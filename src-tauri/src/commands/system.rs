@@ -774,6 +774,24 @@ pub async fn export_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
                 "[Backup] Exported {} tables / {} rows + {} file(s) to: {}",
                 table_count, row_count, files.files, path_str
             );
+
+            // Record it. The toast that reports this is gone in five seconds,
+            // and it carries the one fact that says whether the backup is any
+            // good. A consequential outcome that exists only while you happen
+            // to be looking is the transient cousin of a silent one.
+            record_backup_event(
+                "backup.lastExport",
+                serde_json::json!({
+                    "at": chrono::Utc::now().timestamp_millis(),
+                    "path": path_str,
+                    "tableCount": table_count,
+                    "rowCount": row_count,
+                    "fileCount": files.files,
+                    "fileBytes": files.bytes,
+                    "fileErrors": files.errors,
+                }),
+            );
+
             Ok(serde_json::json!({
                 "success": true,
                 "path": path_str,
@@ -905,6 +923,23 @@ pub async fn import_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
         path_str, summary.inserted, summary.skipped, summary.failed, files.files
     );
 
+    // A restore result is the single fact that says whether a recovery worked.
+    // It must be readable after the fact, not only in the moment.
+    record_backup_event(
+        "backup.lastRestore",
+        serde_json::json!({
+            "at": chrono::Utc::now().timestamp_millis(),
+            "path": path_str,
+            "imported": summary.inserted,
+            "skipped": summary.skipped,
+            "failed": summary.failed,
+            "failures": summary.failures,
+            "fileCount": files.files,
+            "fileErrors": files.errors,
+            "unknownTables": summary.missing_tables,
+        }),
+    );
+
     Ok(serde_json::json!({
         "success": true,
         "format": "2.0",
@@ -917,6 +952,16 @@ pub async fn import_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
         "tables": per_table,
         "unknownTables": summary.missing_tables,
     }))
+}
+
+/// Store one backup/restore outcome in `app_state` so the panel can show it
+/// later. Deliberately best-effort: failing to RECORD a successful backup must
+/// never turn it into a reported failure.
+fn record_backup_event(key: &str, value: serde_json::Value) {
+    let json = serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string());
+    if let Err(e) = crate::commands::app_state_set(key.to_string(), json) {
+        eprintln!("[Backup] could not record {}: {}", key, e);
+    }
 }
 
 // ---- Legacy (v1.1) import helpers ----------------------------------------

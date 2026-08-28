@@ -484,12 +484,21 @@ pub fn app_state_get(key: String) -> Result<Option<String>, String> {
 #[command]
 pub fn backup_status() -> Result<serde_json::Value, String> {
     let get = |k: &str| app_state_get(k.to_string()).ok().flatten();
+    // The two manual outcomes are stored as JSON blobs; parse failure yields
+    // null rather than an error, because a corrupt record must not stop the
+    // panel showing the other two.
+    let parse = |k: &str| {
+        get(k).and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+    };
+
     Ok(serde_json::json!({
         "lastRunAt": get(crate::scheduled_backup::KEY_LAST_RUN)
             .and_then(|s| s.parse::<i64>().ok()),
         "lastPath": get(crate::scheduled_backup::KEY_LAST_PATH),
         "lastError": get(crate::scheduled_backup::KEY_LAST_ERROR)
             .filter(|s| !s.is_empty()),
+        "lastExport": parse("backup.lastExport"),
+        "lastRestore": parse("backup.lastRestore"),
     }))
 }
 

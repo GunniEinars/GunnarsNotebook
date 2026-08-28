@@ -769,10 +769,21 @@ export function Settings() {
     }
   };
 
+  // The panel is the DURABLE record. A toast reports these for five seconds and
+  // then the one fact that says whether your recovery worked is gone — the
+  // transient cousin of a silent outcome.
   const [backupStatus, setBackupStatus] = useState<{
     lastRunAt?: number | null;
     lastPath?: string | null;
     lastError?: string | null;
+    lastExport?: {
+      at: number; path: string; tableCount: number; rowCount: number;
+      fileCount: number; fileBytes: number; fileErrors: string[];
+    } | null;
+    lastRestore?: {
+      at: number; path: string; imported: number; skipped: number; failed: number;
+      failures: string[]; fileCount: number; fileErrors: string[]; unknownTables: string[];
+    } | null;
   }>({});
   const [runningBackup, setRunningBackup] = useState(false);
 
@@ -839,6 +850,7 @@ export function Settings() {
         } else {
           toast.success('Backup saved', `${what} → ${result.path}`);
         }
+        void refreshBackupStatus();
       } else if (result && result.reason !== 'cancelled') {
         toast.error('Backup failed', 'The file could not be written. Check the destination is writable.');
       }
@@ -891,6 +903,7 @@ export function Settings() {
               (files > 0 ? `, ${formatNumber(files)} file(s) restored` : '')
           );
         }
+        void refreshBackupStatus();
       } else if (result && result.reason !== 'cancelled') {
         toast.error('Restore failed', 'The backup file could not be read.');
       }
@@ -2314,6 +2327,80 @@ export function Settings() {
                 Import
               </Button>
             </div>
+
+            {/* The durable record. Everything below was previously visible only
+                in a toast that vanished before it could be read. */}
+            {backupStatus.lastExport && (
+              <div className="p-3 rounded-lg border border-border">
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                  Last backup taken
+                </p>
+                <p className="text-sm mt-1">
+                  {formatDateTime(backupStatus.lastExport.at)} —{' '}
+                  {formatNumber(backupStatus.lastExport.rowCount)} rows across{' '}
+                  {backupStatus.lastExport.tableCount} tables
+                  {backupStatus.lastExport.fileCount > 0 &&
+                    `, ${formatNumber(backupStatus.lastExport.fileCount)} file(s)`}
+                </p>
+                <p className="text-xs text-muted-foreground mt-0.5 break-all">
+                  {backupStatus.lastExport.path}
+                </p>
+                {backupStatus.lastExport.fileErrors?.length > 0 && (
+                  <p className="text-xs text-destructive mt-1">
+                    {backupStatus.lastExport.fileErrors.length} file(s) could not be copied:{' '}
+                    {backupStatus.lastExport.fileErrors[0]}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {backupStatus.lastRestore && (
+              <div className="p-3 rounded-lg border border-border">
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                  Last restore
+                </p>
+                <p className="text-sm mt-1">
+                  {formatDateTime(backupStatus.lastRestore.at)} —{' '}
+                  {formatNumber(backupStatus.lastRestore.imported)} rows restored
+                  {backupStatus.lastRestore.skipped > 0 &&
+                    `, ${formatNumber(backupStatus.lastRestore.skipped)} already present`}
+                  {backupStatus.lastRestore.fileCount > 0 &&
+                    `, ${formatNumber(backupStatus.lastRestore.fileCount)} file(s)`}
+                </p>
+                <p className="text-xs text-muted-foreground mt-0.5 break-all">
+                  {backupStatus.lastRestore.path}
+                </p>
+
+                {/* Anything that went wrong stays on screen until the next
+                    restore replaces it. A rejection is data that did not come
+                    back, and it must not scroll past in five seconds. */}
+                {backupStatus.lastRestore.failed > 0 && (
+                  <p className="text-xs text-destructive mt-1">
+                    {formatNumber(backupStatus.lastRestore.failed)} row(s) REJECTED —{' '}
+                    {backupStatus.lastRestore.failures?.[0] ?? 'see the app log'}
+                  </p>
+                )}
+                {backupStatus.lastRestore.unknownTables?.length > 0 && (
+                  <p className="text-xs text-destructive mt-1">
+                    This build has no schema for:{' '}
+                    {backupStatus.lastRestore.unknownTables.join(', ')} — update the app and
+                    import again.
+                  </p>
+                )}
+                {backupStatus.lastRestore.fileErrors?.length > 0 && (
+                  <p className="text-xs text-destructive mt-1">
+                    {backupStatus.lastRestore.fileErrors[0]}
+                  </p>
+                )}
+                {backupStatus.lastRestore.failed === 0 &&
+                  !backupStatus.lastRestore.unknownTables?.length &&
+                  !backupStatus.lastRestore.fileErrors?.length && (
+                    <p className="text-xs text-green-600 dark:text-green-500 mt-1">
+                      Nothing rejected, nothing unknown — the backup restored completely.
+                    </p>
+                  )}
+              </div>
+            )}
           </CardContent>
         </Card>
         </TabsContent>
