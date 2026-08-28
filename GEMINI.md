@@ -1104,8 +1104,12 @@ including after a SECOND sweep.** The second sweep is the one that shipped.
 
 ### Can the local model run all of this?
 
-Measured on 3.30.0: **79 cloud tools, 62 local**, local directive **13.5 KB** against a
-15.5 KB budget. It fits, and every register Atlas is responsible for is reachable offline.
+Measured on **3.32.0**: **86 cloud tools, 60 local**. The generated local tool catalogue is
+**6,236 chars**, inside a `LOCAL_DIRECTIVE_RESERVE_CHARS` of 14,500 and a
+`DEFAULT_LOCAL_CONTEXT_CHARS` of 16,500 — so ~2,000 chars of slack remain above the reserve,
+and that slack IS the RAG/summary budget. It fits, and every register Atlas is responsible for
+is reachable offline. Re-measure rather than assuming: `aiStackAudit.test.ts` fails if the
+catalogue outgrows the reserve or the slack drops below 2,000.
 
 What is deliberately **cloud-only** (17): `delete_project`, `link_notebook_to_project`,
 `list_photos`, `list_emails`, `list_finance_rows`, `web_search`, `get_dashboard_insights`,
