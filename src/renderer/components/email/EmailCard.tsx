@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent } from '../ui/card';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
@@ -34,41 +35,41 @@ interface EmailCardProps {
 
 const URGENCY_CONFIG = {
   routine: {
-    label: 'Routine',
+    labelKey: 'registers:emailUrgencyRoutine',
     className: 'bg-muted text-muted-foreground border-border',
     icon: null,
   },
   action_required: {
-    label: 'Action Required',
+    labelKey: 'registers:emailUrgencyActionRequired',
     className:
       'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-800',
     icon: Clock,
   },
   urgent: {
-    label: 'Urgent',
+    labelKey: 'registers:emailUrgencyUrgent',
     className:
       'bg-red-100 text-red-800 border-red-200 dark:bg-red-900/40 dark:text-red-300 dark:border-red-800',
     icon: AlertTriangle,
   },
 };
 
-const STATUS_CONFIG: Record<EmailStatus, { label: string; className: string }> = {
+const STATUS_CONFIG: Record<EmailStatus, { labelKey: string; className: string }> = {
   new: {
-    label: 'New',
+    labelKey: 'registers:emailStatusNew',
     className:
       'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-900/40 dark:text-blue-300 dark:border-blue-800',
   },
   noted: {
-    label: 'Noted',
+    labelKey: 'registers:emailStatusNoted',
     className: 'bg-muted text-muted-foreground border-border',
   },
   action_pending: {
-    label: 'Action Pending',
+    labelKey: 'registers:emailStatusActionPending',
     className:
       'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-800',
   },
   resolved: {
-    label: 'Resolved',
+    labelKey: 'registers:emailStatusResolved',
     className:
       'bg-green-100 text-green-800 border-green-200 dark:bg-green-900/40 dark:text-green-300 dark:border-green-800',
   },
@@ -81,22 +82,23 @@ const ACTION_ICONS: Record<string, React.ComponentType<any>> = {
   event: CalendarDays,
 };
 
-const ACTION_LABELS: Record<string, string> = {
-  task: 'Create Task',
-  rfi: 'Raise RFI',
-  risk: 'Flag Risk',
-  event: 'Add to Calendar',
+const ACTION_LABEL_KEY: Record<string, string> = {
+  task: 'registers:emailActionCreateTask',
+  rfi: 'registers:emailActionRaiseRfi',
+  risk: 'registers:emailActionFlagRisk',
+  event: 'registers:emailActionAddToCalendar',
 };
 
-const LINKED_LABELS: Record<string, string> = {
-  task: 'Task',
-  rfi: 'RFI',
-  risk: 'Risk',
-  event: 'Event',
+const LINKED_LABEL_KEY: Record<string, string> = {
+  task: 'registers:linkedTypeTask',
+  rfi: 'registers:linkedTypeRfi',
+  risk: 'registers:linkedTypeRisk',
+  event: 'registers:linkedTypeEvent',
 };
 
 export function EmailCard({ email, onUpdated }: EmailCardProps) {
   const toast = useToast();
+  const { t } = useTranslation(['registers', 'common']);
   const [expanded, setExpanded] = useState(false);
   const [executingId, setExecutingId] = useState<string | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
@@ -116,7 +118,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
       await updateEmailIntel(email.id, { status });
       onUpdated();
     } catch {
-      toast.error('Update failed', 'Could not update status');
+      toast.error(t('registers:updateFailedToast'), t('registers:couldNotUpdateStatus'));
     } finally {
       setUpdatingStatus(false);
     }
@@ -124,7 +126,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
 
   const executeAction = async (action: EmailSuggestedAction) => {
     if (!email.projectId && action.type !== 'event') {
-      toast.error('No project linked', 'Link this email to a project before executing actions.');
+      toast.error(t('registers:noProjectLinkedTitle'), t('registers:linkEmailToProjectFirst'));
       return;
     }
     setExecutingId(action.id);
@@ -136,7 +138,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
         const pf = action.prefilled;
         const taskData: Record<string, any> = {
           projectId: email.projectId,
-          title: pf.title || 'Email follow-up',
+          title: pf.title || t('registers:emailFollowUpDefaultTitle'),
           status: 'todo',
           priority: pf.priority || 'medium',
           description: pf.description || email.summary,
@@ -148,8 +150,8 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
         }
         const created = await tauriAdapter.invoke<any>('task:create', taskData);
         createdId = created?.id || '';
-        createdLabel = pf.title || 'Task';
-        toast.success('Task created', `"${createdLabel}" added`);
+        createdLabel = pf.title || t('registers:linkedTypeTask');
+        toast.success(t('registers:taskCreatedToast'), t('registers:itemAddedDetail', { label: createdLabel }));
       }
 
       else if (action.type === 'rfi') {
@@ -162,7 +164,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
         const created = await tauriAdapter.invoke<any>('rfi:create', {
           projectId: email.projectId,
           rfiNo,
-          subject: pf.subject || 'Email-originated RFI',
+          subject: pf.subject || t('registers:emailOriginatedRfiDefaultSubject'),
           question: pf.question || '',
           priority: pf.priority || 'medium',
           status: 'draft',
@@ -175,8 +177,8 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
           specRef: '',
         });
         createdId = created?.id || '';
-        createdLabel = `${rfiNo}: ${pf.subject || 'RFI'}`;
-        toast.success('RFI created', `"${createdLabel}" added`);
+        createdLabel = `${rfiNo}: ${pf.subject || t('registers:linkedTypeRfi')}`;
+        toast.success(t('registers:rfiCreatedToast'), t('registers:itemAddedDetail', { label: createdLabel }));
       }
 
       else if (action.type === 'risk') {
@@ -184,7 +186,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
         const created = await tauriAdapter.invoke<any>('risk:create', {
           data: {
             projectId: email.projectId,
-            title: pf.title || 'Email-flagged risk',
+            title: pf.title || t('registers:emailFlaggedRiskDefaultTitle'),
             description: pf.description || email.summary,
             category: pf.category || 'other',
             likelihood: pf.likelihood || 2,
@@ -195,8 +197,8 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
           },
         });
         createdId = created?.id || '';
-        createdLabel = pf.title || 'Risk';
-        toast.success('Risk flagged', `"${createdLabel}" added to Risk Register`);
+        createdLabel = pf.title || t('registers:linkedTypeRisk');
+        toast.success(t('registers:riskFlaggedToast'), t('registers:itemAddedToRiskRegisterDetail', { label: createdLabel }));
       }
 
       // 'event' actions are handled via CreateEventDialog — see renderActionButton()
@@ -228,7 +230,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
       onUpdated();
     } catch (err: any) {
       console.error('[EmailCard] Action failed:', err);
-      toast.error('Action failed', err?.message || 'Could not complete the action');
+      toast.error(t('registers:actionFailedTitle'), err?.message || t('registers:couldNotCompleteAction'));
     } finally {
       setExecutingId(null);
     }
@@ -236,7 +238,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
 
   // Called by CreateEventDialog's onEventCreated when the user confirms the event form
   const markEventExecuted = async (action: EmailSuggestedAction) => {
-    const createdLabel = action.prefilled?.title || 'Event';
+    const createdLabel = action.prefilled?.title || t('registers:eventDefaultTitle');
     const updatedActions = email.suggestedActions.map((a) =>
       a.id === action.id ? { ...a, executed: true, createdLabel } : a
     );
@@ -268,10 +270,10 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
           <div className="flex items-center gap-2 flex-wrap">
             <Badge className={`text-xs border ${urgencyCfg.className}`}>
               {UrgencyIcon && <UrgencyIcon className="h-3 w-3 mr-1" />}
-              {urgencyCfg.label}
+              {t(urgencyCfg.labelKey)}
             </Badge>
             <Badge className={`text-xs border ${statusCfg.className}`}>
-              {statusCfg.label}
+              {t(statusCfg.labelKey)}
             </Badge>
             {email.projectName && (
               <Badge variant="outline" className="text-xs">
@@ -289,7 +291,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
           </div>
           <div className="min-w-0">
             <p className="text-sm font-medium truncate">
-              {email.senderName || email.senderEmail || 'Unknown sender'}
+              {email.senderName || email.senderEmail || t('registers:unknownSenderFallback')}
             </p>
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               {email.senderEmail && (
@@ -336,10 +338,10 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
               const ButtonLabel = () => (
                 <span className="flex flex-col items-start text-left min-w-0 max-w-[180px]">
                   <span className="text-[10px] opacity-60 leading-none font-normal">
-                    {ACTION_LABELS[action.type]}
+                    {t(ACTION_LABEL_KEY[action.type])}
                   </span>
                   <span className="text-xs font-medium leading-snug truncate w-full">
-                    {actionTitle || action.reason || ACTION_LABELS[action.type]}
+                    {actionTitle || action.reason || t(ACTION_LABEL_KEY[action.type])}
                   </span>
                 </span>
               );
@@ -396,7 +398,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
         {/* Linked items (created artifacts) */}
         {email.linkedItems.length > 0 && (
           <div className="flex flex-wrap gap-1.5 mb-3">
-            <span className="text-xs text-muted-foreground self-center">Linked:</span>
+            <span className="text-xs text-muted-foreground self-center">{t('registers:linkedColonLabel')}</span>
             {email.linkedItems.map((item, i) => (
               <Badge
                 key={i}
@@ -404,7 +406,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
                 className="text-xs gap-1 cursor-default"
               >
                 <ExternalLink className="h-2.5 w-2.5" />
-                {LINKED_LABELS[item.type]}: {item.label}
+                {t(LINKED_LABEL_KEY[item.type])}: {item.label}
               </Badge>
             ))}
           </div>
@@ -421,12 +423,12 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
             {expanded ? (
               <>
                 <ChevronUp className="h-3 w-3" />
-                Hide email
+                {t('registers:hideEmailButton')}
               </>
             ) : (
               <>
                 <ChevronDown className="h-3 w-3" />
-                View email
+                {t('registers:viewEmailButton')}
               </>
             )}
           </Button>
@@ -441,7 +443,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
                 onClick={() => setStatus('noted')}
               >
                 <CheckCircle2 className="h-3 w-3" />
-                Mark noted
+                {t('registers:markNotedButton')}
               </Button>
             )}
             {!isResolvedEmail(email.status) && (
@@ -453,7 +455,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
                 onClick={() => setStatus('resolved')}
               >
                 <CheckCircle2 className="h-3 w-3" />
-                Resolve
+                {t('registers:resolveButton')}
               </Button>
             )}
             {isResolvedEmail(email.status) && (
@@ -464,7 +466,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
                 disabled={updatingStatus}
                 onClick={() => setStatus('new')}
               >
-                Reopen
+                {t('registers:reopenButton')}
               </Button>
             )}
           </div>
@@ -480,7 +482,7 @@ export function EmailCard({ email, onUpdated }: EmailCardProps) {
         {expanded && (
           <div className="mt-3 rounded-md bg-muted/50 border border-border p-3">
             <p className="text-xs text-muted-foreground uppercase tracking-wide mb-2">
-              Original Email
+              {t('registers:originalEmailTitle')}
             </p>
             <pre className="text-xs text-muted-foreground whitespace-pre-wrap font-mono leading-relaxed max-h-64 overflow-y-auto">
               {email.rawText}

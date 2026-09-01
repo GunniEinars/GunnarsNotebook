@@ -5,6 +5,7 @@
  */
 
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { X, FileText, Table, FileSpreadsheet, Cloud, Download } from 'lucide-react';
 import type { Project, Task, Note, TimeSummary } from '../../../shared/types';
 import { exportProjectData, type ExportFormat, type ExportOptions } from '../../lib/exportService';
@@ -18,38 +19,6 @@ interface ExportDialogProps {
   timeSummary?: TimeSummary;
 }
 
-const formatOptions: {
-  value: ExportFormat;
-  label: string;
-  icon: React.ReactNode;
-  description: string;
-}[] = [
-  {
-    value: 'pdf',
-    label: 'PDF Report',
-    icon: <FileText className="w-5 h-5" />,
-    description: 'Formatted report ready for printing or sharing',
-  },
-  {
-    value: 'csv',
-    label: 'CSV Spreadsheet',
-    icon: <Table className="w-5 h-5" />,
-    description: 'Data in comma-separated format for Excel or other tools',
-  },
-  {
-    value: 'json',
-    label: 'JSON Data',
-    icon: <FileSpreadsheet className="w-5 h-5" />,
-    description: 'Raw data export for developers or backup',
-  },
-  {
-    value: 'google-sheets',
-    label: 'Google Sheets',
-    icon: <Cloud className="w-5 h-5" />,
-    description: 'Export directly to Google Sheets (requires setup)',
-  },
-];
-
 export function ExportDialog({
   isOpen,
   onClose,
@@ -58,6 +27,38 @@ export function ExportDialog({
   notes,
   timeSummary,
 }: ExportDialogProps) {
+  const { t } = useTranslation(['project', 'common']);
+  const formatOptions: {
+    value: ExportFormat;
+    label: string;
+    icon: React.ReactNode;
+    description: string;
+  }[] = [
+    {
+      value: 'pdf',
+      label: t('project:exportFormatPdfLabel'),
+      icon: <FileText className="w-5 h-5" />,
+      description: t('project:exportFormatPdfDescription'),
+    },
+    {
+      value: 'csv',
+      label: t('project:exportFormatCsvLabel'),
+      icon: <Table className="w-5 h-5" />,
+      description: t('project:exportFormatCsvDescription'),
+    },
+    {
+      value: 'json',
+      label: t('project:exportFormatJsonLabel'),
+      icon: <FileSpreadsheet className="w-5 h-5" />,
+      description: t('project:exportFormatJsonDescription'),
+    },
+    {
+      value: 'google-sheets',
+      label: t('project:exportFormatGoogleSheetsLabel'),
+      icon: <Cloud className="w-5 h-5" />,
+      description: t('project:exportFormatGoogleSheetsDescription'),
+    },
+  ];
   const [format, setFormat] = useState<ExportFormat>('pdf');
   const [includeTasks, setIncludeTasks] = useState(true);
   const [includeNotes, setIncludeNotes] = useState(true);
@@ -85,7 +86,7 @@ export function ExportDialog({
       await exportProjectData(project, tasks, notes, timeSummary, options);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Export failed');
+      setError(err instanceof Error ? err.message : t('project:exportFailed'));
     } finally {
       setExporting(false);
     }
@@ -98,7 +99,7 @@ export function ExportDialog({
       <div className="bg-white rounded-lg shadow-xl w-full max-w-lg">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-          <h2 className="text-lg font-semibold text-gray-900">Export Project Data</h2>
+          <h2 className="text-lg font-semibold text-gray-900">{t('project:exportDialogTitle')}</h2>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 transition-colors">
             <X className="w-5 h-5" />
           </button>
@@ -108,7 +109,7 @@ export function ExportDialog({
         <div className="px-6 py-4">
           {/* Format Selection */}
           <div className="mb-6">
-            <label className="block text-sm font-medium text-gray-700 mb-3">Export Format</label>
+            <label className="block text-sm font-medium text-gray-700 mb-3">{t('project:exportFormatLabel')}</label>
             <div className="grid grid-cols-2 gap-3">
               {formatOptions.map((option) => (
                 <button
@@ -141,7 +142,7 @@ export function ExportDialog({
           {/* Include Options */}
           <div className="mb-6">
             <label className="block text-sm font-medium text-gray-700 mb-3">
-              Include in Export
+              {t('project:includeInExportLabel')}
             </label>
             <div className="space-y-2">
               <label className="flex items-center gap-3">
@@ -151,7 +152,7 @@ export function ExportDialog({
                   onChange={(e) => setIncludeTasks(e.target.checked)}
                   className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                 />
-                <span className="text-sm text-gray-700">Tasks ({tasks.length} items)</span>
+                <span className="text-sm text-gray-700">{t('project:exportTasksLabel', { n: tasks.length })}</span>
               </label>
               <label className="flex items-center gap-3">
                 <input
@@ -160,7 +161,7 @@ export function ExportDialog({
                   onChange={(e) => setIncludeNotes(e.target.checked)}
                   className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                 />
-                <span className="text-sm text-gray-700">Notes ({notes.length} items)</span>
+                <span className="text-sm text-gray-700">{t('project:exportNotesLabel', { n: notes.length })}</span>
               </label>
               <label className="flex items-center gap-3">
                 <input
@@ -171,7 +172,7 @@ export function ExportDialog({
                   disabled={!timeSummary}
                 />
                 <span className={`text-sm ${timeSummary ? 'text-gray-700' : 'text-gray-400'}`}>
-                  Time Entries {timeSummary ? `(${timeSummary.entries.length} items)` : '(no data)'}
+                  {timeSummary ? t('project:exportTimeEntriesLabel', { n: timeSummary.entries.length }) : t('project:exportTimeEntriesNoData')}
                 </span>
               </label>
             </div>
@@ -187,8 +188,7 @@ export function ExportDialog({
           {/* Info Box */}
           {format === 'google-sheets' && (
             <div className="mb-4 p-3 bg-yellow-50 dark:bg-yellow-950 border border-yellow-200 dark:border-yellow-800 rounded-lg text-sm text-yellow-700 dark:text-yellow-300">
-              Google Sheets export requires OAuth2 setup. The data will be downloaded as CSV
-              instead.
+              {t('project:googleSheetsInfo')}
             </div>
           )}
         </div>
@@ -200,7 +200,7 @@ export function ExportDialog({
             className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
             disabled={exporting}
           >
-            Cancel
+            {t('common:cancel')}
           </button>
           <button
             onClick={handleExport}
@@ -210,12 +210,12 @@ export function ExportDialog({
             {exporting ? (
               <>
                 <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                Exporting...
+                {t('project:exporting')}
               </>
             ) : (
               <>
                 <Download className="w-4 h-4" />
-                Export
+                {t('common:export')}
               </>
             )}
           </button>

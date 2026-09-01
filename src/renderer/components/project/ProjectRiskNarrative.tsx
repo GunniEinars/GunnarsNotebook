@@ -7,6 +7,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Sparkles, RefreshCw, ChevronDown, ChevronUp, Loader2, Shield } from 'lucide-react';
 import { Button } from '../ui/button';
 import { generateRiskNarrative, type RiskNarrativeResult } from '../../lib/atlasRiskNarrativeService';
@@ -20,19 +21,20 @@ interface Props {
   projectName: string;
 }
 
-const RISK_STYLES: Record<RiskNarrativeResult['riskLevel'], { border: string; badge: string; label: string }> = {
-  low:      { border: 'border-emerald-500/30', badge: 'bg-emerald-500/15 text-emerald-400', label: 'Low Risk' },
-  medium:   { border: 'border-amber-500/30',   badge: 'bg-amber-500/15  text-amber-400',   label: 'Medium Risk' },
-  high:     { border: 'border-orange-500/30',  badge: 'bg-orange-500/15 text-orange-400',  label: 'High Risk' },
-  critical: { border: 'border-red-500/40',     badge: 'bg-red-500/15    text-red-400',     label: 'Critical Risk' },
-};
-
 export function ProjectRiskNarrative({ projectId, projectName }: Props) {
   const toast    = useToast();
+  const { t }    = useTranslation(['project', 'common']);
   const language = useSettingsStore((s) => s.language) === 'is' ? 'is' as const : 'en' as const;
   const [loading, setLoading]       = useState(false);
   const [expanded, setExpanded]     = useState(false);
   const [result, setResult]         = useState<RiskNarrativeResult | null>(null);
+
+  const RISK_STYLES: Record<RiskNarrativeResult['riskLevel'], { border: string; badge: string; label: string }> = {
+    low:      { border: 'border-emerald-500/30', badge: 'bg-emerald-500/15 text-emerald-400', label: t('project:riskLevelLow') },
+    medium:   { border: 'border-amber-500/30',   badge: 'bg-amber-500/15  text-amber-400',   label: t('project:riskLevelMedium') },
+    high:     { border: 'border-orange-500/30',  badge: 'bg-orange-500/15 text-orange-400',  label: t('project:riskLevelHigh') },
+    critical: { border: 'border-red-500/40',     badge: 'bg-red-500/15    text-red-400',     label: t('project:riskLevelCritical') },
+  };
 
   const generate = async () => {
     setLoading(true);
@@ -41,7 +43,7 @@ export function ProjectRiskNarrative({ projectId, projectName }: Props) {
       setResult(r);
       setExpanded(true);
     } catch (err) {
-      toast.error('Risk assessment failed', String(err));
+      toast.error(t('project:riskAssessmentFailed'), String(err));
     } finally {
       setLoading(false);
     }
@@ -55,7 +57,7 @@ export function ProjectRiskNarrative({ projectId, projectName }: Props) {
       <div className="flex items-center justify-between px-4 py-2.5">
         <div className="flex items-center gap-2">
           <Shield className="h-4 w-4 text-primary shrink-0" />
-          <span className="text-sm font-medium">Risk Assessment</span>
+          <span className="text-sm font-medium">{t('project:riskAssessmentLabel')}</span>
           {result && (
             <span className={cn('text-xs px-2 py-0.5 rounded-full font-medium', style?.badge)}>
               {style?.label}
@@ -76,7 +78,7 @@ export function ProjectRiskNarrative({ projectId, projectName }: Props) {
               className="h-7 px-2 text-xs gap-1 text-muted-foreground"
               onClick={generate}
               disabled={loading}
-              title="Refresh risk assessment"
+              title={t('project:refreshRiskAssessmentTooltip')}
             >
               {loading
                 ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -93,8 +95,8 @@ export function ProjectRiskNarrative({ projectId, projectName }: Props) {
               disabled={loading}
             >
               {loading
-                ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />Analysing…</>
-                : <><Sparkles className="h-3.5 w-3.5" />Generate</>}
+                ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />{t('project:analysing')}</>
+                : <><Sparkles className="h-3.5 w-3.5" />{t('project:generate')}</>}
             </Button>
           ) : (
             <Button

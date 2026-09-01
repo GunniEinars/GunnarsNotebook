@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -52,6 +53,7 @@ export function DigestModal({
   documents,
   onComplete,
 }: DigestModalProps) {
+  const { t } = useTranslation(['notebook']);
   const candidateDocs = documents.filter(
     (d) => !isArchived(d) && !isProjectState(d)
   );
@@ -138,7 +140,7 @@ export function DigestModal({
       if (e?.message?.includes('cancel') || e?.message?.includes('Abort')) {
         setStep('select');
       } else {
-        setError(e?.message || 'Generation failed');
+        setError(e?.message || t('notebook:digestGenerationFailed'));
       }
     }
   }, [kbId, kbName, selectedIds, documents, customTitle]);
@@ -217,12 +219,12 @@ export function DigestModal({
                 <Brain className="h-4 w-4 text-primary" />
               </div>
               <div>
-                <DialogTitle className="text-base">Create Knowledge Digest</DialogTitle>
+                <DialogTitle className="text-base">{t('notebook:digestCreateTitle')}</DialogTitle>
                 <DialogDescription className="text-xs mt-0.5">
-                  {step === 'select' && `Select documents to synthesize — "${kbName}"`}
-                  {step === 'generating' && 'Generating structured digest...'}
-                  {step === 'review' && 'Review digest and choose what to do with originals'}
-                  {step === 'done' && 'Digest created successfully'}
+                  {step === 'select' && t('notebook:digestSelectDescription', { kbName })}
+                  {step === 'generating' && t('notebook:digestGeneratingDescription')}
+                  {step === 'review' && t('notebook:digestReviewDescription')}
+                  {step === 'done' && t('notebook:digestDoneDescription')}
                 </DialogDescription>
               </div>
             </div>
@@ -237,7 +239,7 @@ export function DigestModal({
                     htmlFor="digest-title"
                     className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-1.5"
                   >
-                    Digest Name
+                    {t('notebook:digestNameLabel')}
                   </label>
                   <Input
                     id="digest-title"
@@ -249,29 +251,29 @@ export function DigestModal({
                     aria-label="Digest name (optional)"
                   />
                   <p className="text-[10px] text-muted-foreground mt-1">
-                    Leave blank to use the default name.
+                    {t('notebook:digestNameHint')}
                   </p>
                 </div>
 
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                    Source Documents ({candidateDocs.length})
+                    {t('notebook:digestSourceDocuments', { n: candidateDocs.length })}
                   </span>
                   <button
                     onClick={toggleAll}
                     className="text-[10px] text-primary hover:underline"
                     title={
                       selectedIds.size === candidateDocs.length
-                        ? 'Deselect all documents'
-                        : 'Select all documents'
+                        ? t('notebook:digestDeselectAll')
+                        : t('notebook:digestSelectAll')
                     }
                     aria-label={
                       selectedIds.size === candidateDocs.length
-                        ? 'Deselect all documents'
-                        : 'Select all documents'
+                        ? t('notebook:digestDeselectAll')
+                        : t('notebook:digestSelectAll')
                     }
                   >
-                    {selectedIds.size === candidateDocs.length ? 'Deselect all' : 'Select all'}
+                    {selectedIds.size === candidateDocs.length ? t('notebook:digestDeselectAllShort') : t('notebook:digestSelectAllShort')}
                   </button>
                 </div>
 
@@ -297,7 +299,7 @@ export function DigestModal({
                           <p className="text-xs font-medium truncate">{doc.name}</p>
                           {isDigest(doc) && (
                             <Badge variant="outline" className="text-[9px] h-3.5 px-1 text-primary border-primary/30 shrink-0">
-                              Digest
+                              {t('notebook:digestBadge')}
                             </Badge>
                           )}
                         </div>

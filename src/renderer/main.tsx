@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import './styles/globals.css';
+import './i18n';
 import { ToastProvider } from './components/ui/toast';
 
 console.log('[Main] Starting application...');

@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useDrag } from 'react-dnd';
 import { Card, CardContent } from '../ui/card';
 import { Badge } from '../ui/badge';
@@ -15,13 +16,23 @@ import { priorityColors } from '../../lib/statusColors';
 import { formatDate } from '../../lib/dateFormat';
 import { isOpenTask } from '../../lib/taskStatus';
 
-const priorityConfig = priorityColors;
+const PRIORITY_LABEL_KEY: Record<string, string> = {
+  low: 'tasks:priorityLow',
+  medium: 'tasks:priorityMedium',
+  high: 'tasks:priorityHigh',
+  critical: 'tasks:priorityCritical',
+  urgent: 'tasks:priorityUrgent',
+};
+const PRIORITY_EMOJI: Record<string, string> = {
+  low: '🟢', medium: '🟡', high: '🟠', critical: '🔴', urgent: '🔴',
+};
 
 export const KanbanCard = memo(function KanbanCard({
   task,
   setIsDragging,
   onTaskClick,
 }: KanbanCardProps) {
+  const { t } = useTranslation(['tasks', 'common']);
   const [{ isDragging }, drag] = useDrag({
     type: 'TASK',
     item: () => {
@@ -36,7 +47,9 @@ export const KanbanCard = memo(function KanbanCard({
     }),
   });
 
-  const priority = priorityConfig[task.priority] || priorityConfig.medium;
+  const priority = priorityColors[task.priority] || priorityColors.medium;
+  const priorityKey = PRIORITY_LABEL_KEY[task.priority] ? task.priority : 'medium';
+  const priorityLabel = `${PRIORITY_EMOJI[priorityKey]} ${t(PRIORITY_LABEL_KEY[priorityKey])}`;
   const isOverdue = task.dueDate && new Date(task.dueDate) < new Date() && isOpenTask(task);
 
   const handleClick = (_e: React.MouseEvent) => {
@@ -49,7 +62,7 @@ export const KanbanCard = memo(function KanbanCard({
     <div ref={drag as any} style={{ touchAction: 'none' }}>
       <Card
         role="article"
-        aria-label={`Task: ${task.title}, Priority: ${priority.label}${task.dueDate ? ', Due: ' + formatDate(task.dueDate) : ''}`}
+        aria-label={`${t('tasks:kanbanTaskPrefix')}: ${task.title}, ${t('common:priority')}: ${priorityLabel}${task.dueDate ? ', ' + t('tasks:printColDue') + ': ' + formatDate(task.dueDate) : ''}`}
         className={`cursor-grab active:cursor-grabbing transition-all hover:shadow-md select-none ${
           isDragging ? 'opacity-50 rotate-2 scale-95 shadow-lg' : 'opacity-100'
         } ${onTaskClick ? 'cursor-pointer hover:border-primary/50' : ''}`}
@@ -68,9 +81,9 @@ export const KanbanCard = memo(function KanbanCard({
               <Badge
                 className={priority.color}
                 variant="outline"
-                aria-label={`Priority: ${priority.label}`}
+                aria-label={`${t('common:priority')}: ${priorityLabel}`}
               >
-                {priority.label}
+                {priorityLabel}
               </Badge>
             </div>
 
@@ -81,7 +94,7 @@ export const KanbanCard = memo(function KanbanCard({
             <div
               className="flex items-center gap-3 text-xs text-muted-foreground pt-2 pl-6"
               role="list"
-              aria-label="Task details"
+              aria-label={t('tasks:taskDetailsLabel')}
             >
               {task.dueDate && (
                 <div
@@ -91,7 +104,7 @@ export const KanbanCard = memo(function KanbanCard({
                   <Calendar className="h-3 w-3" aria-hidden="true" />
                   <span>{formatDate(task.dueDate)}</span>
                   {isOverdue && (
-                    <span className="text-red-500" aria-label="Overdue">
+                    <span className="text-red-500" aria-label={t('tasks:overdueOption')}>
                       ⚠️
                     </span>
                   )}

@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { CalendarEvent } from '@/shared/types';
 import { format } from 'date-fns';
 
 import { tauriAdapter } from '../lib/tauriAdapter';
 export function ReminderManager() {
+  const { t } = useTranslation(['shell']);
   const notifiedEventsRef = useRef<Set<string>>(new Set());
   const intervalRef = useRef<NodeJS.Timeout>();
 
@@ -64,8 +66,8 @@ export function ReminderManager() {
 
   const sendNotification = (event: CalendarEvent) => {
     const timeString = format(new Date(event.startDate), 'HH:mm');
-    const notification = new Notification(`Upcoming: ${event.title}`, {
-      body: `${timeString} - ${event.description || 'No description'}`,
+    const notification = new Notification(t('shell:upcomingEventPrefix', { title: event.title }), {
+      body: `${timeString} - ${event.description || t('shell:noDescriptionFallback')}`,
       icon: '/icons/icon.ico', // Adjust path if needed
       silent: false,
     });

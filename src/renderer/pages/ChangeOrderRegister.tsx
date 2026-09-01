@@ -1,5 +1,6 @@
 import type { ChangeOrderStatus } from '../lib/registerStatus';
 import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { printHtmlReport, downloadCSV } from '../lib/exportUtils';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -42,6 +43,10 @@ import { formatCurrency, formatNumber } from '../lib/currencyFormat';
 export type CoStatus = ChangeOrderStatus;
 export type CoType = 'addition' | 'omission' | 'substitution' | 'acceleration' | 'variation' | 'other';
 
+// Translation function shape — module-level helpers (print/CSV/status label
+// lookups) run outside React so they take `t` as a parameter rather than the hook.
+type TFn = (key: string, options?: Record<string, unknown>) => string;
+
 // Derived from the ts-rs–generated wire type (single source of truth from the Rust
 // ChangeOrder struct). Narrows coType/status to enums + UI-only projectName.
 // A Rust field rename/retype now fails compilation here.
@@ -54,30 +59,44 @@ export interface ChangeOrder extends Omit<ChangeOrderWire, 'coType' | 'status' |
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
-const STATUS_CONFIG: Record<CoStatus, { label: string; color: string; icon: React.ComponentType<any> }> = {
-  draft:        { label: 'Draft',        color: 'bg-muted text-muted-foreground border-border',                      icon: FileText },
-  submitted:    { label: 'Submitted',    color: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300',     icon: Clock },
-  under_review: { label: 'Under Review', color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300', icon: AlertTriangle },
-  approved:     { label: 'Approved',     color: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300', icon: CheckCircle2 },
-  rejected:     { label: 'Rejected',     color: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300',         icon: XCircle },
-  withdrawn:    { label: 'Withdrawn',    color: 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400',     icon: RotateCcw },
+const STATUS_CONFIG: Record<CoStatus, { color: string; icon: React.ComponentType<any> }> = {
+  draft:        { color: 'bg-muted text-muted-foreground border-border',                      icon: FileText },
+  submitted:    { color: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300',     icon: Clock },
+  under_review: { color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300', icon: AlertTriangle },
+  approved:     { color: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300', icon: CheckCircle2 },
+  rejected:     { color: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300',         icon: XCircle },
+  withdrawn:    { color: 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400',     icon: RotateCcw },
+};
+
+const STATUS_LABEL_KEY: Record<CoStatus, string> = {
+  draft: 'registers:coStatusDraft',
+  submitted: 'registers:coStatusSubmitted',
+  under_review: 'registers:coStatusUnderReview',
+  approved: 'registers:coStatusApproved',
+  rejected: 'registers:coStatusRejected',
+  withdrawn: 'registers:coStatusWithdrawn',
 };
 
 // Safe accessor — a change order whose status isn't in STATUS_CONFIG (legacy/dirty data)
 // must not crash the page; fall back to a neutral chip showing the raw status string.
-function statusCfg(status: string): { label: string; color: string; icon: React.ComponentType<any> } {
-  return STATUS_CONFIG[status as CoStatus]
-    ?? { label: status || 'Unknown', color: 'bg-muted text-muted-foreground border-border', icon: STATUS_CONFIG.draft.icon };
+function statusCfg(status: string, t: TFn): { label: string; color: string; icon: React.ComponentType<any> } {
+  const known = STATUS_CONFIG[status as CoStatus];
+  if (known) return { ...known, label: t(STATUS_LABEL_KEY[status as CoStatus]) };
+  return { label: status || t('common:unknown'), color: 'bg-muted text-muted-foreground border-border', icon: STATUS_CONFIG.draft.icon };
 }
 
-const TYPE_LABELS: Record<CoType, string> = {
-  addition:     'Addition',
-  omission:     'Omission',
-  substitution: 'Substitution',
-  acceleration: 'Acceleration',
-  variation:    'Variation',
-  other:        'Other',
+const TYPE_LABEL_KEY: Record<CoType, string> = {
+  addition:     'registers:coTypeAddition',
+  omission:     'registers:coTypeOmission',
+  substitution: 'registers:coTypeSubstitution',
+  acceleration: 'registers:coTypeAcceleration',
+  variation:    'registers:coTypeVariation',
+  other:        'registers:coTypeOther',
 };
+
+function typeLabel(coType: CoType, t: TFn): string {
+  return t(TYPE_LABEL_KEY[coType]);
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -106,12 +125,14 @@ function formatCost(n: number) {
   return (n > 0 ? '+' : '') + formatCurrency(n);
 }
 
-function exportCOsToCSV(cos: ChangeOrder[]): boolean {
-  const headers = ['CO No.', 'Title', 'Type', 'Status', 'Raised By', 'Submitted To',
-    'Date Raised', 'Date Required', 'Date Approved', 'Cost Impact', 'Schedule Impact (days)',
-    'Contract Ref', 'Linked RFI', 'Project'];
+function exportCOsToCSV(cos: ChangeOrder[], t: TFn): boolean {
+  const headers = [
+    t('registers:coNo'), t('common:title'), t('common:type'), t('common:status'), t('registers:raisedBy'), t('registers:submittedTo'),
+    t('registers:dateRaised'), t('registers:dateRequired'), t('registers:dateApproved'), t('registers:costImpact'), t('registers:scheduleImpactDaysLabel'),
+    t('registers:contractRef'), t('registers:linkedRfi'), t('common:project'),
+  ];
   const rows = cos.map(c => [
-    c.coNumber, c.title, TYPE_LABELS[c.coType], statusCfg(c.status).label,
+    c.coNumber, c.title, typeLabel(c.coType, t), statusCfg(c.status, t).label,
     c.raisedBy, c.submittedTo,
     c.dateRaised ? formatDate(c.dateRaised) : '',
     c.dateRequired ? formatDate(c.dateRequired) : '',
@@ -122,7 +143,7 @@ function exportCOsToCSV(cos: ChangeOrder[]): boolean {
   return downloadCSV(headers, rows, `change-orders-${new Date().toISOString().slice(0, 10)}.csv`);
 }
 
-function printCORegister(cos: ChangeOrder[], projectName = 'All Projects'): boolean {
+function printCORegister(cos: ChangeOrder[], projectName: string, t: TFn): boolean {
   const fmtDate = (ms: number | null) => ms ? formatDate(ms) : '—';
   const now = formatDate(Date.now());
 
@@ -159,8 +180,8 @@ function printCORegister(cos: ChangeOrder[], projectName = 'All Projects'): bool
     <tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'}">
       <td style="font-weight:700;font-family:monospace;color:#0f172a;white-space:nowrap">${c.coNumber || '—'}</td>
       <td style="font-weight:600;color:#0f172a">${c.title}</td>
-      <td><span style="padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${typeColor[c.coType]}18;color:${typeColor[c.coType]};border:1px solid ${typeColor[c.coType]}40">${TYPE_LABELS[c.coType]}</span></td>
-      <td><span style="padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[c.status]};color:${statusColor[c.status]};border:1px solid ${statusColor[c.status]}40">${statusCfg(c.status).label}</span></td>
+      <td><span style="padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${typeColor[c.coType]}18;color:${typeColor[c.coType]};border:1px solid ${typeColor[c.coType]}40">${typeLabel(c.coType, t)}</span></td>
+      <td><span style="padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[c.status]};color:${statusColor[c.status]};border:1px solid ${statusColor[c.status]}40">${statusCfg(c.status, t).label}</span></td>
       <td style="color:#475569;font-size:8.5pt">${c.raisedBy || '—'}</td>
       <td style="color:#475569;font-size:8.5pt">${c.submittedTo || '—'}</td>
       <td style="color:#64748b;white-space:nowrap;font-size:8.5pt">${fmtDate(c.dateRaised)}</td>
@@ -178,29 +199,29 @@ function printCORegister(cos: ChangeOrder[], projectName = 'All Projects'): bool
           <span class="detail-ref">${c.coNumber || '—'}</span>
           <span class="detail-subject">${c.title}</span>
           <span style="margin-left:auto;display:flex;gap:6px;align-items:center">
-            <span style="padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${typeColor[c.coType]}18;color:${typeColor[c.coType]};border:1px solid ${typeColor[c.coType]}40">${TYPE_LABELS[c.coType]}</span>
-            <span style="padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[c.status]};color:${statusColor[c.status]};border:1px solid ${statusColor[c.status]}40">${statusCfg(c.status).label}</span>
+            <span style="padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${typeColor[c.coType]}18;color:${typeColor[c.coType]};border:1px solid ${typeColor[c.coType]}40">${typeLabel(c.coType, t)}</span>
+            <span style="padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[c.status]};color:${statusColor[c.status]};border:1px solid ${statusColor[c.status]}40">${statusCfg(c.status, t).label}</span>
           </span>
         </div>
         <div class="detail-meta">
-          Raised by: <strong>${c.raisedBy || '—'}</strong> &nbsp;·&nbsp;
-          Submitted to: <strong>${c.submittedTo || '—'}</strong> &nbsp;·&nbsp;
-          Date raised: <strong>${fmtDate(c.dateRaised)}</strong>
-          ${c.dateRequired ? ` &nbsp;·&nbsp; Required by: <strong>${fmtDate(c.dateRequired)}</strong>` : ''}
-          ${c.dateApproved ? ` &nbsp;·&nbsp; Approved: <strong>${fmtDate(c.dateApproved)}</strong>` : ''}
-          ${c.costImpact !== 0 ? ` &nbsp;·&nbsp; <span style="color:${c.costImpact > 0 ? '#dc2626' : '#16a34a'};font-weight:700">Cost: ${fmtCost(c.costImpact)}</span>` : ''}
-          ${c.scheduleImpactDays !== 0 ? ` &nbsp;·&nbsp; <span style="color:#ea580c;font-weight:700">Schedule: ${c.scheduleImpactDays > 0 ? '+' : ''}${c.scheduleImpactDays} day${Math.abs(c.scheduleImpactDays) !== 1 ? 's' : ''}</span>` : ''}
-          ${c.contractRef ? ` &nbsp;·&nbsp; Contract Ref: <strong>${c.contractRef}</strong>` : ''}
-          ${c.linkedRfiId ? ` &nbsp;·&nbsp; Linked RFI: <strong>${c.linkedRfiId}</strong>` : ''}
+          ${t('registers:raisedByColon')} <strong>${c.raisedBy || '—'}</strong> &nbsp;·&nbsp;
+          ${t('registers:submittedToColon')} <strong>${c.submittedTo || '—'}</strong> &nbsp;·&nbsp;
+          ${t('registers:dateRaisedColon')} <strong>${fmtDate(c.dateRaised)}</strong>
+          ${c.dateRequired ? ` &nbsp;·&nbsp; ${t('registers:requiredByColon')} <strong>${fmtDate(c.dateRequired)}</strong>` : ''}
+          ${c.dateApproved ? ` &nbsp;·&nbsp; ${t('registers:approvedColon')} <strong>${fmtDate(c.dateApproved)}</strong>` : ''}
+          ${c.costImpact !== 0 ? ` &nbsp;·&nbsp; <span style="color:${c.costImpact > 0 ? '#dc2626' : '#16a34a'};font-weight:700">${t('registers:costColon')} ${fmtCost(c.costImpact)}</span>` : ''}
+          ${c.scheduleImpactDays !== 0 ? ` &nbsp;·&nbsp; <span style="color:#ea580c;font-weight:700">${t('registers:scheduleColon')} ${c.scheduleImpactDays > 0 ? '+' : ''}${c.scheduleImpactDays > 0 || c.scheduleImpactDays < -1 || c.scheduleImpactDays > 1 || c.scheduleImpactDays < -1 ? '' : ''}${Math.abs(c.scheduleImpactDays) === 1 ? t('registers:dayCountOne', { n: c.scheduleImpactDays }) : t('registers:dayCountOther', { n: c.scheduleImpactDays })}</span>` : ''}
+          ${c.contractRef ? ` &nbsp;·&nbsp; ${t('registers:contractRefColon')} <strong>${c.contractRef}</strong>` : ''}
+          ${c.linkedRfiId ? ` &nbsp;·&nbsp; ${t('registers:linkedRfiColon')} <strong>${c.linkedRfiId}</strong>` : ''}
         </div>
-        ${c.description ? `<div class="detail-section"><div class="detail-label">Description / Scope of Change</div><div class="detail-text">${c.description}</div></div>` : ''}
-        ${c.notes ? `<div class="detail-section" style="background:#fffbeb;border-left-color:#f59e0b"><div class="detail-label" style="color:#92400e">Notes</div><div class="detail-text">${c.notes}</div></div>` : ''}
+        ${c.description ? `<div class="detail-section"><div class="detail-label">${t('registers:descriptionScopeOfChange')}</div><div class="detail-text">${c.description}</div></div>` : ''}
+        ${c.notes ? `<div class="detail-section" style="background:#fffbeb;border-left-color:#f59e0b"><div class="detail-label" style="color:#92400e">${t('common:notes')}</div><div class="detail-text">${c.notes}</div></div>` : ''}
       </div>
     `).join('');
 
   const html = `<!DOCTYPE html><html lang="en"><head>
 <meta charset="UTF-8">
-<title>Change Order Register — ${projectName}</title>
+<title>${t('registers:coRegisterTitle')} — ${projectName}</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   @page{size:A4 landscape;margin:0}
@@ -233,44 +254,44 @@ function printCORegister(cos: ChangeOrder[], projectName = 'All Projects'): bool
 
 <div class="report-header">
   <div>
-    <div class="report-title">Change Order Register</div>
+    <div class="report-title">${t('registers:coRegisterTitle')}</div>
     <div class="report-sub">${projectName}</div>
   </div>
-  <div class="report-date">Generated ${now}<br>${cos.length} change order${cos.length !== 1 ? 's' : ''}</div>
+  <div class="report-date">${t('registers:generatedOn', { date: now })}<br>${cos.length === 1 ? t('registers:coCountOne', { n: cos.length }) : t('registers:coCountOther', { n: cos.length })}</div>
 </div>
 
 <div class="stats">
-  <div class="stat"><div class="stat-val">${summary.total}</div><div class="stat-lbl">Total COs</div></div>
-  <div class="stat" style="background:#f0fdf4;border-color:#bbf7d0"><div class="stat-val" style="color:#16a34a">${summary.approved}</div><div class="stat-lbl">Approved</div></div>
-  <div class="stat" style="background:#eff6ff;border-color:#bfdbfe"><div class="stat-val" style="color:#2563eb">${summary.pending}</div><div class="stat-lbl">Pending</div></div>
+  <div class="stat"><div class="stat-val">${summary.total}</div><div class="stat-lbl">${t('registers:totalCos')}</div></div>
+  <div class="stat" style="background:#f0fdf4;border-color:#bbf7d0"><div class="stat-val" style="color:#16a34a">${summary.approved}</div><div class="stat-lbl">${t('registers:coStatusApproved')}</div></div>
+  <div class="stat" style="background:#eff6ff;border-color:#bfdbfe"><div class="stat-val" style="color:#2563eb">${summary.pending}</div><div class="stat-lbl">${t('registers:pendingLabel')}</div></div>
   <div class="stat" style="background:${totalCost >= 0 ? '#fef2f2' : '#f0fdf4'};border-color:${totalCost >= 0 ? '#fecaca' : '#bbf7d0'}">
     <div class="stat-val" style="color:${totalCost >= 0 ? '#dc2626' : '#16a34a'};font-size:14pt">${fmtCost(totalCost)}</div>
-    <div class="stat-lbl">Total Cost Impact</div>
+    <div class="stat-lbl">${t('registers:totalCostImpact')}</div>
   </div>
   <div class="stat" style="background:#fff7ed;border-color:#fed7aa">
     <div class="stat-val" style="color:#ea580c">${totalDays >= 0 ? (totalDays > 0 ? '+' : '') : ''}${totalDays}</div>
-    <div class="stat-lbl">Schedule Days</div>
+    <div class="stat-lbl">${t('registers:scheduleDays')}</div>
   </div>
 </div>
 
-<div class="section-title">Change Order Register</div>
+<div class="section-title">${t('registers:coRegisterTitle')}</div>
 <table>
   <thead><tr>
-    <th style="width:65px">CO No.</th>
-    <th>Title</th>
-    <th style="width:90px">Type</th>
-    <th style="width:95px">Status</th>
-    <th style="width:95px">Raised By</th>
-    <th style="width:105px">Submitted To</th>
-    <th style="width:72px">Date Raised</th>
-    <th style="width:72px">Required By</th>
-    <th style="width:80px;text-align:right">Cost Impact</th>
-    <th style="width:55px;text-align:center">Days</th>
+    <th style="width:65px">${t('registers:coNo')}</th>
+    <th>${t('common:title')}</th>
+    <th style="width:90px">${t('common:type')}</th>
+    <th style="width:95px">${t('common:status')}</th>
+    <th style="width:95px">${t('registers:raisedBy')}</th>
+    <th style="width:105px">${t('registers:submittedTo')}</th>
+    <th style="width:72px">${t('registers:dateRaised')}</th>
+    <th style="width:72px">${t('registers:requiredBy')}</th>
+    <th style="width:80px;text-align:right">${t('registers:costImpact')}</th>
+    <th style="width:55px;text-align:center">${t('registers:daysShort')}</th>
   </tr></thead>
   <tbody>
-    ${tableRows || '<tr><td colspan="10" style="text-align:center;color:#94a3b8;font-style:italic;padding:16px">No change orders logged.</td></tr>'}
+    ${tableRows || `<tr><td colspan="10" style="text-align:center;color:#94a3b8;font-style:italic;padding:16px">${t('registers:noChangeOrdersLogged')}</td></tr>`}
     ${cos.length > 0 ? `<tr class="totals-row">
-      <td colspan="8" style="text-align:right;font-size:8pt;color:#64748b;text-transform:uppercase;letter-spacing:.05em">Totals</td>
+      <td colspan="8" style="text-align:right;font-size:8pt;color:#64748b;text-transform:uppercase;letter-spacing:.05em">${t('registers:totalsLabel')}</td>
       <td style="text-align:right;font-family:monospace;color:${totalCost >= 0 ? '#dc2626' : '#16a34a'}">${fmtCost(totalCost)}</td>
       <td style="text-align:center;color:#ea580c">${totalDays >= 0 ? (totalDays > 0 ? '+' : '') : ''}${totalDays}</td>
     </tr>` : ''}
@@ -279,13 +300,13 @@ function printCORegister(cos: ChangeOrder[], projectName = 'All Projects'): bool
 
 ${detailSections ? `
   <div style="margin-top:20px">
-    <div class="section-title">Change Order Details</div>
+    <div class="section-title">${t('registers:coDetailsSectionTitle')}</div>
     ${detailSections}
   </div>
 ` : ''}
 
 <div class="footer">
-  <span>Change Order Register — ${projectName}</span>
+  <span>${t('registers:coRegisterTitle')} — ${projectName}</span>
   <span>GunnarsNotebook · ${now}</span>
 </div>
 </body></html>`;
@@ -306,6 +327,7 @@ interface CoFormProps {
 
 function CoForm({ open, onOpenChange, initial, projects, defaultProjectId, onSaved }: CoFormProps) {
   const toast = useToast();
+  const { t } = useTranslation(['registers', 'common']);
   const [loading, setLoading] = useState(false);
   const [projectId, setProjectId] = useState('');
   const [coNumber, setCoNumber] = useState('');
@@ -370,16 +392,16 @@ function CoForm({ open, onOpenChange, initial, projects, defaultProjectId, onSav
       if (initial) {
         await tauriAdapter.invoke('co:update', { id: initial.id, data: payload });
         emitDataChanged({ type: 'change_order', action: 'update', id: initial.id });
-        toast.success('Change order updated');
+        toast.success(t('registers:changeOrderUpdated'));
       } else {
         const co = await tauriAdapter.invoke<any>('co:create', payload);
         if (co) emitDataChanged({ type: 'change_order', action: 'create', id: co.id });
-        toast.success('Change order created');
+        toast.success(t('registers:changeOrderCreated'));
       }
       onOpenChange(false); onSaved();
     } catch (err) {
       console.error('[CoForm] save failed:', err);
-      toast.error('Failed to save change order');
+      toast.error(t('registers:changeOrderSaveFailed'));
     } finally { setLoading(false); }
   };
 
@@ -387,105 +409,105 @@ function CoForm({ open, onOpenChange, initial, projects, defaultProjectId, onSav
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[680px] max-h-[92vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{initial ? 'Edit Change Order' : 'New Change Order'}</DialogTitle>
+          <DialogTitle>{initial ? t('registers:editChangeOrder') : t('registers:newChangeOrder')}</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="grid gap-3 py-2">
           <div className="grid gap-1.5">
-            <Label>Project *</Label>
+            <Label>{t('registers:projectRequired')}</Label>
             <Select value={projectId} onValueChange={setProjectId}>
-              <SelectTrigger><SelectValue placeholder="Select project" /></SelectTrigger>
+              <SelectTrigger><SelectValue placeholder={t('registers:selectProject')} /></SelectTrigger>
               <SelectContent>{projects.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
             </Select>
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div className="grid gap-1.5">
-              <Label>CO Number</Label>
+              <Label>{t('registers:coNumberLabel')}</Label>
               <Input value={coNumber} onChange={e => setCoNumber(e.target.value)} placeholder="CO-001" />
             </div>
             <div className="grid gap-1.5 col-span-2">
-              <Label>Title *</Label>
-              <Input value={title} onChange={e => setTitle(e.target.value)} placeholder="Change order title" required />
+              <Label>{t('registers:titleRequired')}</Label>
+              <Input value={title} onChange={e => setTitle(e.target.value)} placeholder={t('registers:changeOrderTitlePlaceholder')} required />
             </div>
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div className="grid gap-1.5">
-              <Label>Type</Label>
+              <Label>{t('common:type')}</Label>
               <Select value={coType} onValueChange={v => setCoType(v as CoType)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>{Object.entries(TYPE_LABELS).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
+                <SelectContent>{Object.keys(TYPE_LABEL_KEY).map((k) => <SelectItem key={k} value={k}>{t(TYPE_LABEL_KEY[k as CoType])}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div className="grid gap-1.5">
-              <Label>Status</Label>
+              <Label>{t('common:status')}</Label>
               <Select value={status} onValueChange={v => setStatus(v as CoStatus)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>{Object.entries(STATUS_CONFIG).map(([k, v]) => <SelectItem key={k} value={k}>{v.label}</SelectItem>)}</SelectContent>
+                <SelectContent>{Object.keys(STATUS_CONFIG).map((k) => <SelectItem key={k} value={k}>{t(STATUS_LABEL_KEY[k as CoStatus])}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div className="grid gap-1.5">
-              <Label>Contract Ref</Label>
-              <Input value={contractRef} onChange={e => setContractRef(e.target.value)} placeholder="Clause / Item" />
+              <Label>{t('registers:contractRef')}</Label>
+              <Input value={contractRef} onChange={e => setContractRef(e.target.value)} placeholder={t('registers:clauseItemPlaceholder')} />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5">
-              <Label>Raised By</Label>
-              <Input value={raisedBy} onChange={e => setRaisedBy(e.target.value)} placeholder="Name / Company" />
+              <Label>{t('registers:raisedBy')}</Label>
+              <Input value={raisedBy} onChange={e => setRaisedBy(e.target.value)} placeholder={t('registers:nameCompanyPlaceholder')} />
             </div>
             <div className="grid gap-1.5">
-              <Label>Submitted To</Label>
-              <Input value={submittedTo} onChange={e => setSubmittedTo(e.target.value)} placeholder="Recipient" />
+              <Label>{t('registers:submittedTo')}</Label>
+              <Input value={submittedTo} onChange={e => setSubmittedTo(e.target.value)} placeholder={t('registers:recipientPlaceholder')} />
             </div>
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div className="grid gap-1.5">
-              <Label>Date Raised</Label>
-              <DatePicker date={dateRaised} setDate={setDateRaised} placeholder="Pick date" />
+              <Label>{t('registers:dateRaised')}</Label>
+              <DatePicker date={dateRaised} setDate={setDateRaised} placeholder={t('registers:pickDate')} />
             </div>
             <div className="grid gap-1.5">
-              <Label>Date Required</Label>
-              <DatePicker date={dateRequired} setDate={setDateRequired} placeholder="Pick date" />
+              <Label>{t('registers:dateRequired')}</Label>
+              <DatePicker date={dateRequired} setDate={setDateRequired} placeholder={t('registers:pickDate')} />
             </div>
             <div className="grid gap-1.5">
-              <Label>Date Approved</Label>
-              <DatePicker date={dateApproved} setDate={setDateApproved} placeholder="Pick date" />
+              <Label>{t('registers:dateApproved')}</Label>
+              <DatePicker date={dateApproved} setDate={setDateApproved} placeholder={t('registers:pickDate')} />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5">
-              <Label className="flex items-center gap-1.5"><DollarSign className="h-3.5 w-3.5" />Cost Impact</Label>
-              <Input type="number" value={costImpact} onChange={e => setCostImpact(e.target.value)} placeholder="e.g. 15000 or -5000" />
-              <p className="text-xs text-muted-foreground">Positive = addition, negative = omission</p>
+              <Label className="flex items-center gap-1.5"><DollarSign className="h-3.5 w-3.5" />{t('registers:costImpact')}</Label>
+              <Input type="number" value={costImpact} onChange={e => setCostImpact(e.target.value)} placeholder={t('registers:costImpactExamplePlaceholder')} />
+              <p className="text-xs text-muted-foreground">{t('registers:costImpactHelperText')}</p>
             </div>
             <div className="grid gap-1.5">
-              <Label className="flex items-center gap-1.5"><CalendarDays className="h-3.5 w-3.5" />Schedule Impact (days)</Label>
-              <Input type="number" value={scheduleImpactDays} onChange={e => setScheduleImpactDays(e.target.value)} placeholder="e.g. 7" />
+              <Label className="flex items-center gap-1.5"><CalendarDays className="h-3.5 w-3.5" />{t('registers:scheduleImpactDaysLabel')}</Label>
+              <Input type="number" value={scheduleImpactDays} onChange={e => setScheduleImpactDays(e.target.value)} placeholder={t('registers:scheduleImpactExamplePlaceholder')} />
             </div>
           </div>
           {projectRfis.length > 0 && (
             <div className="grid gap-1.5">
-              <Label className="flex items-center gap-1.5"><Link2 className="h-3.5 w-3.5" />Linked RFI (optional)</Label>
+              <Label className="flex items-center gap-1.5"><Link2 className="h-3.5 w-3.5" />{t('registers:linkedRfiOptional')}</Label>
               <Select value={linkedRfiId || '__none__'} onValueChange={v => setLinkedRfiId(v === '__none__' ? '' : v)}>
-                <SelectTrigger><SelectValue placeholder="None" /></SelectTrigger>
+                <SelectTrigger><SelectValue placeholder={t('common:none')} /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__none__">None</SelectItem>
+                  <SelectItem value="__none__">{t('common:none')}</SelectItem>
                   {projectRfis.map(r => <SelectItem key={r.id} value={r.id}>{r.rfiNo}{r.subject ? ` — ${r.subject}` : ''}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
           )}
           <div className="grid gap-1.5">
-            <Label>Description / Scope</Label>
-            <Textarea value={description} onChange={e => setDescription(e.target.value)} rows={2} placeholder="Describe the change…" />
+            <Label>{t('registers:descriptionScope')}</Label>
+            <Textarea value={description} onChange={e => setDescription(e.target.value)} rows={2} placeholder={t('registers:describeChangePlaceholder')} />
           </div>
           <div className="grid gap-1.5">
-            <Label>Notes</Label>
-            <Textarea value={notes} onChange={e => setNotes(e.target.value)} rows={2} placeholder="Internal notes, references…" />
+            <Label>{t('common:notes')}</Label>
+            <Textarea value={notes} onChange={e => setNotes(e.target.value)} rows={2} placeholder={t('registers:internalNotesPlaceholder')} />
           </div>
           <DialogFooter className="mt-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t('common:cancel')}</Button>
             <Button type="submit" disabled={loading || !title.trim() || !projectId}>
-              {loading ? 'Saving…' : initial ? 'Save Changes' : 'Create Change Order'}
+              {loading ? t('common:saving') : initial ? t('registers:saveChanges') : t('registers:createChangeOrder')}
             </Button>
           </DialogFooter>
         </form>
@@ -507,8 +529,9 @@ function Field({ label, value, block }: { label: string; value?: string | number
 }
 
 function CoDetailDialog({ co, onClose, onEdit }: { co: ChangeOrder | null; onClose: () => void; onEdit: (c: ChangeOrder) => void }) {
+  const { t } = useTranslation(['registers', 'common']);
   if (!co) return null;
-  const sc = statusCfg(co.status);
+  const sc = statusCfg(co.status, t);
   const StatusIcon = sc.icon;
   return (
     <Dialog open={!!co} onOpenChange={(v) => !v && onClose()}>
@@ -522,40 +545,40 @@ function CoDetailDialog({ co, onClose, onEdit }: { co: ChangeOrder | null; onClo
                   <StatusIcon className="h-3 w-3" />{sc.label}
                 </span>
                 <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium border bg-muted text-muted-foreground border-border">
-                  {TYPE_LABELS[co.coType]}
+                  {typeLabel(co.coType, t)}
                 </span>
               </div>
             </div>
             <Button size="sm" variant="outline" className="shrink-0 mt-0.5" onClick={() => { onEdit(co); onClose(); }}>
-              <Edit2 className="h-3.5 w-3.5 mr-1.5" />Edit
+              <Edit2 className="h-3.5 w-3.5 mr-1.5" />{t('common:edit')}
             </Button>
           </div>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-2">
-          <Field label="CO Number" value={co.coNumber} />
-          <Field label="Type" value={TYPE_LABELS[co.coType]} />
-          <Field label="Status" value={sc.label} />
-          <Field label="Raised By" value={co.raisedBy} />
-          <Field label="Submitted To" value={co.submittedTo} />
-          <Field label="Date Raised" value={co.dateRaised ? formatDate(co.dateRaised) : null} />
-          <Field label="Date Required" value={co.dateRequired ? formatDate(co.dateRequired) : null} />
-          <Field label="Date Approved" value={co.dateApproved ? formatDate(co.dateApproved) : null} />
-          <Field label="Cost Impact" value={co.costImpact !== 0 ? formatCost(co.costImpact) : '—'} />
-          <Field label="Schedule Impact" value={co.scheduleImpactDays !== 0 ? `${co.scheduleImpactDays} days` : null} />
-          <Field label="Contract Ref" value={co.contractRef} />
-          <Field label="Project" value={co.projectName || co.projectId} />
-          <Field label="Description" value={co.description} block />
+          <Field label={t('registers:coNumberLabel')} value={co.coNumber} />
+          <Field label={t('common:type')} value={typeLabel(co.coType, t)} />
+          <Field label={t('common:status')} value={sc.label} />
+          <Field label={t('registers:raisedBy')} value={co.raisedBy} />
+          <Field label={t('registers:submittedTo')} value={co.submittedTo} />
+          <Field label={t('registers:dateRaised')} value={co.dateRaised ? formatDate(co.dateRaised) : null} />
+          <Field label={t('registers:dateRequired')} value={co.dateRequired ? formatDate(co.dateRequired) : null} />
+          <Field label={t('registers:dateApproved')} value={co.dateApproved ? formatDate(co.dateApproved) : null} />
+          <Field label={t('registers:costImpact')} value={co.costImpact !== 0 ? formatCost(co.costImpact) : '—'} />
+          <Field label={t('registers:scheduleImpactLabel')} value={co.scheduleImpactDays !== 0 ? (Math.abs(co.scheduleImpactDays) === 1 ? t('registers:dayCountOne', { n: co.scheduleImpactDays }) : t('registers:dayCountOther', { n: co.scheduleImpactDays })) : null} />
+          <Field label={t('registers:contractRef')} value={co.contractRef} />
+          <Field label={t('common:project')} value={co.projectName || co.projectId} />
+          <Field label={t('common:description')} value={co.description} block />
           {/* Notes: hide raw JSON for Tilkynning items — they have their own view */}
-          {!isTilkynning(co.notes) && <Field label="Notes" value={co.notes} block />}
+          {!isTilkynning(co.notes) && <Field label={t('common:notes')} value={co.notes} block />}
           {isTilkynning(co.notes) && (
             <div className="col-span-2 text-xs text-muted-foreground italic">
-              Tilkynning um breytingu — open via Edit to view full form
+              {t('registers:tilkynningOpenViaEditHint')}
             </div>
           )}
           {co.linkedRfiId && (
             <div className="col-span-2">
               <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-300 border border-orange-300">
-                <Link2 className="h-3 w-3" />Linked RFI: {co.linkedRfiId}
+                <Link2 className="h-3 w-3" />{t('registers:linkedRfiValue', { id: co.linkedRfiId })}
               </span>
             </div>
           )}
@@ -573,6 +596,7 @@ function CoDetailDialog({ co, onClose, onEdit }: { co: ChangeOrder | null; onClo
 
 export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?: string } = {}) {
   const toast = useToast();
+  const { t } = useTranslation(['registers', 'common']);
   const [cos, setCos] = useState<ChangeOrder[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
@@ -622,8 +646,8 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
     try {
       await tauriAdapter.invoke('co:delete', deleting.id);
       emitDataChanged({ type: 'change_order', action: 'delete', id: deleting.id });
-      toast.success('Change order deleted'); setDeleting(null); load();
-    } catch { toast.error('Failed to delete'); }
+      toast.success(t('registers:changeOrderDeleted')); setDeleting(null); load();
+    } catch { toast.error(t('common:deleteFailed')); }
   };
 
   const filtered = cos.filter(c => {
@@ -654,11 +678,11 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
     try {
       await Promise.all([...selectedIds].map((id) => tauriAdapter.invoke('co:delete', id)));
       emitDataChanged({ type: 'change_order', action: 'delete', id: '' });
-      toast.success(`Deleted ${selectedIds.size} change order${selectedIds.size !== 1 ? 's' : ''}`);
+      toast.success(selectedIds.size === 1 ? t('registers:deletedCoCountOne', { n: selectedIds.size }) : t('registers:deletedCoCountOther', { n: selectedIds.size }));
       setSelectedIds(new Set());
       load();
     } catch (err) {
-      toast.error('Failed to delete selected change orders');
+      toast.error(t('registers:bulkDeleteCoFailed'));
     } finally {
       setBulkDeleting(false);
     }
@@ -680,10 +704,10 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
     if (!d) return;
     try {
       await exportChangeNotificationDocx(d);
-      toast.success('Word skjal sótt');
+      toast.success(t('registers:wordDocDownloaded'));
     } catch (err: any) {
       console.error('[ChangeOrderRegister] Word export failed:', err);
-      toast.error('Word útflutningur mistókst');
+      toast.error(t('registers:wordExportFailed'));
     }
   };
 
@@ -704,8 +728,8 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
         <div className="flex items-center gap-3">
           <DollarSign className="h-5 w-5 text-primary" />
           <div>
-            <h1 className="text-lg font-semibold">Change Order Register</h1>
-            <p className="text-xs text-muted-foreground">Contract variations — track, approve, and close</p>
+            <h1 className="text-lg font-semibold">{t('registers:coRegisterTitle')}</h1>
+            <p className="text-xs text-muted-foreground">{t('registers:coRegisterSubtitle')}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -714,15 +738,15 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
               ? projects.find(p => p.id === fixedProjectId)?.name
               : projectFilter !== 'all'
                 ? projects.find(p => p.id === projectFilter)?.name
-                : 'All Projects';
-            const ok = printCORegister(filtered, pName);
-            if (ok) toast.success('Report sent to printer'); else toast.error('Could not open print dialog');
+                : t('registers:allProjects');
+            const ok = printCORegister(filtered, pName || t('registers:allProjects'), t);
+            if (ok) toast.success(t('registers:reportSentToPrinter')); else toast.error(t('registers:printDialogFailed'));
           }} disabled={filtered.length === 0}>
-            <Printer className="h-3.5 w-3.5" />Report
+            <Printer className="h-3.5 w-3.5" />{t('registers:reportButton')}
           </Button>
           <Button variant="outline" size="sm" className="gap-1.5 h-8 text-xs" onClick={() => {
-            const ok = exportCOsToCSV(filtered);
-            if (ok) toast.success(`Exported ${filtered.length} change order${filtered.length !== 1 ? 's' : ''} to CSV`); else toast.error('CSV export failed');
+            const ok = exportCOsToCSV(filtered, t);
+            if (ok) toast.success(filtered.length === 1 ? t('registers:exportedCoToCsvOne', { n: filtered.length }) : t('registers:exportedCoToCsvOther', { n: filtered.length })); else toast.error(t('registers:csvExportFailed'));
           }} disabled={filtered.length === 0}>
             <Download className="h-3.5 w-3.5" />CSV
           </Button>
@@ -730,7 +754,7 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
             <Sparkles className="h-4 w-4" />Tilkynning
           </Button>
           <Button onClick={() => { setEditing(null); setFormOpen(true); }} size="sm" className="gap-1.5">
-            <Plus className="h-4 w-4" />New Change Order
+            <Plus className="h-4 w-4" />{t('registers:newChangeOrder')}
           </Button>
         </div>
       </div>
@@ -743,81 +767,81 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
           return (
             <button key={s} onClick={() => { setStatusFilter(statusFilter === s ? 'all' : s); setSelectedIds(new Set()); }}
               className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium border transition-all ${statusFilter === s ? 'ring-2 ring-primary' : ''} ${cfg.color}`}>
-              <Icon className="h-3 w-3" />{cfg.label}<span className="font-bold ml-0.5">{counts[s] || 0}</span>
+              <Icon className="h-3 w-3" />{t(STATUS_LABEL_KEY[s])}<span className="font-bold ml-0.5">{counts[s] || 0}</span>
             </button>
           );
         })}
         <div className="ml-auto flex items-center gap-4 text-xs text-muted-foreground self-center whitespace-nowrap">
           {totalCostApproved !== 0 && (
             <span className={totalCostApproved >= 0 ? 'text-green-600 dark:text-green-400 font-medium' : 'text-red-600 dark:text-red-400 font-medium'}>
-              Approved: {formatCost(totalCostApproved)}
+              {t('registers:approvedColonValue', { amount: formatCost(totalCostApproved) })}
             </span>
           )}
           {totalCostPending !== 0 && (
-            <span className="text-yellow-600 dark:text-yellow-400 font-medium">Pending: {formatCost(totalCostPending)}</span>
+            <span className="text-yellow-600 dark:text-yellow-400 font-medium">{t('registers:pendingColonValue', { amount: formatCost(totalCostPending) })}</span>
           )}
-          <span>{cos.length} total</span>
+          <span>{t('registers:totalCount', { n: cos.length })}</span>
         </div>
       </div>
 
       {/* Filter bar */}
       <div className="flex items-center gap-2 px-6 py-2 border-b shrink-0 flex-wrap">
         <Filter className="h-3.5 w-3.5 text-muted-foreground" />
-        <Input value={search} onChange={e => { setSearch(e.target.value); setSelectedIds(new Set()); }} placeholder="Search title, CO no…" className="h-7 w-52 text-sm" />
+        <Input value={search} onChange={e => { setSearch(e.target.value); setSelectedIds(new Set()); }} placeholder={t('registers:coSearchPlaceholder')} className="h-7 w-52 text-sm" />
         {!fixedProjectId && (
           <Select value={projectFilter} onValueChange={(v) => { setProjectFilter(v); setSelectedIds(new Set()); }}>
-            <SelectTrigger className="h-7 w-40 text-xs"><SelectValue placeholder="All Projects" /></SelectTrigger>
+            <SelectTrigger className="h-7 w-40 text-xs"><SelectValue placeholder={t('registers:allProjects')} /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Projects</SelectItem>
+              <SelectItem value="all">{t('registers:allProjects')}</SelectItem>
               {projects.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
             </SelectContent>
           </Select>
         )}
         <Select value={typeFilter} onValueChange={(v) => { setTypeFilter(v); setSelectedIds(new Set()); }}>
-          <SelectTrigger className="h-7 w-36 text-xs"><SelectValue placeholder="All Types" /></SelectTrigger>
+          <SelectTrigger className="h-7 w-36 text-xs"><SelectValue placeholder={t('registers:allTypes')} /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Types</SelectItem>
-            {Object.entries(TYPE_LABELS).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
+            <SelectItem value="all">{t('registers:allTypes')}</SelectItem>
+            {Object.keys(TYPE_LABEL_KEY).map((k) => <SelectItem key={k} value={k}>{t(TYPE_LABEL_KEY[k as CoType])}</SelectItem>)}
           </SelectContent>
         </Select>
         <Select value={subtypeFilter} onValueChange={(v) => { setSubtypeFilter(v as typeof subtypeFilter); setSelectedIds(new Set()); }}>
-          <SelectTrigger className="h-7 w-36 text-xs"><SelectValue placeholder="All Records" /></SelectTrigger>
+          <SelectTrigger className="h-7 w-36 text-xs"><SelectValue placeholder={t('registers:allRecords')} /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Records</SelectItem>
-            <SelectItem value="manual">Manual COs</SelectItem>
+            <SelectItem value="all">{t('registers:allRecords')}</SelectItem>
+            <SelectItem value="manual">{t('registers:manualCos')}</SelectItem>
             <SelectItem value="tilkynning">Tilkynningar</SelectItem>
           </SelectContent>
         </Select>
         {hasFilters && (
           <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={() => { setProjectFilter('all'); setStatusFilter('all'); setTypeFilter('all'); setSubtypeFilter('all'); setSearch(''); setSelectedIds(new Set()); }}>
-            <X className="h-3 w-3" />Clear
+            <X className="h-3 w-3" />{t('common:clear')}
           </Button>
         )}
-        <span className="ml-auto text-xs text-muted-foreground">{filtered.length} of {cos.length}</span>
+        <span className="ml-auto text-xs text-muted-foreground">{t('registers:filteredOfTotal', { filtered: filtered.length, total: cos.length })}</span>
       </div>
 
       {/* Table */}
       <div className="flex-1 overflow-y-auto">
         {loading ? (
-          <div className="flex items-center justify-center h-40 text-muted-foreground text-sm">Loading…</div>
+          <div className="flex items-center justify-center h-40 text-muted-foreground text-sm">{t('common:loading')}</div>
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-60 gap-3 text-muted-foreground">
             <DollarSign className="h-10 w-10 opacity-30" />
-            <p className="text-sm">{hasFilters ? 'No change orders match your filters.' : 'No change orders yet. Create your first one.'}</p>
-            {!hasFilters && <Button size="sm" onClick={() => { setEditing(null); setFormOpen(true); }}>New Change Order</Button>}
+            <p className="text-sm">{hasFilters ? t('registers:noCosMatchFilters') : t('registers:noCosYet')}</p>
+            {!hasFilters && <Button size="sm" onClick={() => { setEditing(null); setFormOpen(true); }}>{t('registers:newChangeOrder')}</Button>}
           </div>
         ) : (
           <>
           {selectedIds.size > 0 && (
             <div className="mb-3 flex items-center gap-3 px-3 py-2 rounded-lg bg-primary/5 border border-primary/20 mx-4 mt-3">
-              <span className="text-sm font-medium text-primary">{selectedIds.size} selected</span>
+              <span className="text-sm font-medium text-primary">{t('registers:selectedCount', { n: selectedIds.size })}</span>
               <Button size="sm" variant="outline" onClick={toggleSelectAll} className="h-7 gap-1 text-xs">
                 {allSelected ? <Square className="h-3 w-3" /> : <CheckSquare2 className="h-3 w-3" />}
-                {allSelected ? 'Deselect all' : 'Select all'}
+                {allSelected ? t('registers:deselectAll') : t('registers:selectAll')}
               </Button>
               <Button size="sm" variant="destructive" onClick={handleBulkDelete} disabled={bulkDeleting} className="h-7 gap-1 text-xs ml-auto">
                 <Trash2 className="h-3 w-3" />
-                {bulkDeleting ? 'Deleting…' : `Delete ${selectedIds.size}`}
+                {bulkDeleting ? t('common:deleting') : t('registers:deleteCount', { n: selectedIds.size })}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())} className="h-7 w-7 p-0">
                 <X className="h-3 w-3" />
@@ -828,23 +852,23 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
             <thead className="sticky top-0 bg-background border-b">
               <tr className="text-xs text-muted-foreground uppercase">
                 <th className="w-8 px-2">
-                  <input type="checkbox" className="rounded border-border" checked={allSelected} onChange={toggleSelectAll} aria-label="Select all" />
+                  <input type="checkbox" className="rounded border-border" checked={allSelected} onChange={toggleSelectAll} aria-label={t('registers:selectAll')} />
                 </th>
-                <th className="text-left px-4 py-2 w-24">CO No.</th>
-                <th className="text-left px-4 py-2">Title</th>
-                <th className="text-left px-4 py-2 w-28">Type</th>
-                <th className="text-left px-4 py-2 w-28">Raised By</th>
-                <th className="text-left px-4 py-2 w-28">Date Raised</th>
-                <th className="text-right px-4 py-2 w-28">Cost Impact</th>
-                <th className="text-right px-4 py-2 w-20">Days</th>
-                <th className="text-left px-4 py-2 w-36">Status</th>
+                <th className="text-left px-4 py-2 w-24">{t('registers:coNo')}</th>
+                <th className="text-left px-4 py-2">{t('common:title')}</th>
+                <th className="text-left px-4 py-2 w-28">{t('common:type')}</th>
+                <th className="text-left px-4 py-2 w-28">{t('registers:raisedBy')}</th>
+                <th className="text-left px-4 py-2 w-28">{t('registers:dateRaised')}</th>
+                <th className="text-right px-4 py-2 w-28">{t('registers:costImpact')}</th>
+                <th className="text-right px-4 py-2 w-20">{t('registers:daysShort')}</th>
+                <th className="text-left px-4 py-2 w-36">{t('common:status')}</th>
                 <th className="px-4 py-2 w-16"></th>
               </tr>
             </thead>
             <tbody>
               <AnimatePresence initial={false}>
                 {filtered.map(c => {
-                  const sc = statusCfg(c.status);
+                  const sc = statusCfg(c.status, t);
                   const StatusIcon = sc.icon;
                   const costColor = c.costImpact > 0 ? 'text-red-600 dark:text-red-400' : c.costImpact < 0 ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground';
                   return (
@@ -880,7 +904,7 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
                         </div>
                         {c.projectName && !fixedProjectId && <div className="text-xs text-muted-foreground">{c.projectName}</div>}
                       </td>
-                      <td className="px-4 py-2.5 text-xs text-muted-foreground">{TYPE_LABELS[c.coType]}</td>
+                      <td className="px-4 py-2.5 text-xs text-muted-foreground">{typeLabel(c.coType, t)}</td>
                       <td className="px-4 py-2.5 text-xs">{c.raisedBy || '—'}</td>
                       <td className="px-4 py-2.5 text-xs text-muted-foreground">
                         {c.dateRaised ? formatDate(c.dateRaised) : '—'}
@@ -899,19 +923,19 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
                       <td className="px-4 py-2.5">
                         <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                           {isTilkynning(c.notes) && (
-                            <Button variant="ghost" size="icon" className="h-6 w-6" title="Prenta tilkynningu" onClick={(e) => {
+                            <Button variant="ghost" size="icon" className="h-6 w-6" title={t('registers:printTilkynningTooltip')} onClick={(e) => {
                               e.stopPropagation();
                               const d = parseTilkynning(c.notes);
                               if (d) {
                                 const ok = printHtmlReport(buildChangeNotificationHtml(d));
-                                if (ok) toast.success('Sent til prentara'); else toast.error('Gat ekki opnað prentglugga');
+                                if (ok) toast.success(t('registers:tilkynningSentToPrinter')); else toast.error(t('registers:tilkynningPrintDialogFailed'));
                               }
                             }}>
                               <Printer className="h-3.5 w-3.5" />
                             </Button>
                           )}
                           {isTilkynning(c.notes) && (
-                            <Button variant="ghost" size="icon" className="h-6 w-6" title="Sækja sem Word skjal" onClick={(e) => {
+                            <Button variant="ghost" size="icon" className="h-6 w-6" title={t('registers:downloadAsWordDoc')} onClick={(e) => {
                               e.stopPropagation();
                               exportTilkynningWord(c);
                             }}>
@@ -953,9 +977,9 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
 
       <ConfirmDialog
         open={!!deleting} onOpenChange={v => !v && setDeleting(null)}
-        title="Delete Change Order"
-        description={`Delete "${deleting?.title}"? This cannot be undone.`}
-        confirmText="Delete" variant="destructive" onConfirm={handleDelete}
+        title={t('registers:deleteChangeOrderTitle')}
+        description={t('registers:deleteChangeOrderConfirmDescription', { title: deleting?.title })}
+        confirmText={t('common:delete')} variant="destructive" onConfirm={handleDelete}
       />
     </div>
   );

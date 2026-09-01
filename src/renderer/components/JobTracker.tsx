@@ -4,6 +4,7 @@
  */
 
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useJobStore } from '../store/useJobStore';
 import { useToast } from './ui/toast';
 import { emitDataChanged } from '../lib/toolExecutor';
@@ -25,6 +26,7 @@ interface JobFailedPayload {
 export function JobTracker() {
   const { completeJob, failJob } = useJobStore();
   const toast = useToast();
+  const { t } = useTranslation(['shell']);
 
   useEffect(() => {
     let unlistenComplete: (() => void) | null = null;
@@ -37,13 +39,13 @@ export function JobTracker() {
           const { id, jobType, summary, actionsExecuted } = event.payload;
           completeJob(id, summary);
 
-          const label = jobType === 'extract_catchup' ? 'Extraction complete' : 'Job complete';
+          const label = jobType === 'extract_catchup' ? t('shell:extractionCompleteLabel') : t('shell:jobCompleteLabel');
           if (actionsExecuted > 0) {
             toast.success(label, summary);
             // Trigger data refresh so Kanban/list views update
             emitDataChanged({ type: 'all', action: 'create' });
           } else {
-            toast.info(label, summary || 'No items were created.');
+            toast.info(label, summary || t('shell:noItemsCreated'));
           }
         }
       );
@@ -53,8 +55,8 @@ export function JobTracker() {
         (event: { payload: JobFailedPayload }) => {
           const { id, jobType, error } = event.payload;
           failJob(id, error);
-          const label = jobType === 'extract_catchup' ? 'Extraction failed' : 'Job failed';
-          toast.error(label, error || 'An unknown error occurred.');
+          const label = jobType === 'extract_catchup' ? t('shell:extractionFailedLabel') : t('shell:jobFailedLabel');
+          toast.error(label, error || t('shell:unknownErrorOccurred'));
         }
       );
     })();

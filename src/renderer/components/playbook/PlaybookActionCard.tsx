@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { cn } from '@/shared/utils/cn';
 import { Card, CardContent } from '@/renderer/components/ui/card';
 import { Badge } from '@/renderer/components/ui/badge';
@@ -16,17 +17,17 @@ const priorityConfig = {
   high: {
     badge: 'bg-red-100 text-red-700 border-red-200',
     dot: 'bg-red-500',
-    label: 'High',
+    labelKey: 'tasks:priorityHigh',
   },
   medium: {
     badge: 'bg-amber-100 text-amber-700 border-amber-200',
     dot: 'bg-amber-500',
-    label: 'Medium',
+    labelKey: 'tasks:priorityMedium',
   },
   low: {
     badge: 'bg-emerald-100 text-emerald-700 border-emerald-200',
     dot: 'bg-emerald-500',
-    label: 'Low',
+    labelKey: 'tasks:priorityLow',
   },
 };
 
@@ -47,6 +48,7 @@ export function PlaybookActionCard({
   onDismiss,
   className,
 }: PlaybookActionCardProps) {
+  const { t } = useTranslation(['misc', 'tasks']);
   const priority = priorityConfig[action.priority] || priorityConfig.medium;
   const categoryColor = categoryColors[action.category] || categoryColors.Default;
 
@@ -83,7 +85,9 @@ export function PlaybookActionCard({
               <h4 className="font-medium text-sm leading-tight line-clamp-2">{action.title}</h4>
               {daysOverdue !== null && (
                 <p className="text-xs text-red-600 font-medium">
-                  {daysOverdue} day{daysOverdue !== 1 ? 's' : ''} overdue
+                  {daysOverdue === 1
+                    ? t('misc:playbookActionDaysOverdueOne', { n: daysOverdue })
+                    : t('misc:playbookActionDaysOverdueOther', { n: daysOverdue })}
                 </p>
               )}
             </div>
@@ -97,7 +101,7 @@ export function PlaybookActionCard({
             {action.suggestedAction && (
               <div className="rounded-md bg-muted/50 p-2.5 border border-border/50">
                 <p className="text-xs text-muted-foreground">
-                  <span className="font-medium text-foreground">Suggested:</span>{' '}
+                  <span className="font-medium text-foreground">{t('misc:playbookActionSuggested')}</span>{' '}
                   {action.suggestedAction}
                 </p>
               </div>
@@ -107,14 +111,14 @@ export function PlaybookActionCard({
           <div className="flex flex-col items-end gap-1.5 shrink-0">
             <div className="flex items-center gap-1.5">
               <span className={cn('h-2 w-2 rounded-full', priority.dot)} />
-              <span className="text-xs font-medium text-muted-foreground">{priority.label}</span>
+              <span className="text-xs font-medium text-muted-foreground">{t(priority.labelKey)}</span>
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-2 mt-4 pt-3 border-t border-border/50 flex-wrap">
           <Button size="sm" className="h-7 text-xs" onClick={() => onApprove(action.id)}>
-            Execute
+            {t('misc:playbookActionExecute')}
           </Button>
           <Button
             size="sm"
@@ -122,7 +126,7 @@ export function PlaybookActionCard({
             className="h-7 text-xs"
             onClick={() => onViewDetails(action.id)}
           >
-            View Details
+            {t('misc:playbookActionViewDetails')}
           </Button>
           <Button
             size="sm"
@@ -130,7 +134,7 @@ export function PlaybookActionCard({
             className="h-7 text-xs text-muted-foreground hover:text-foreground"
             onClick={() => onDismiss(action.id)}
           >
-            Dismiss
+            {t('misc:playbookActionDismiss')}
           </Button>
         </div>
       </CardContent>

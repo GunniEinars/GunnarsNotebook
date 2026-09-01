@@ -5,6 +5,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { FileOutput, Loader2, Printer } from 'lucide-react';
 import { Button } from '../ui/button';
 import {
@@ -26,8 +27,10 @@ interface HandoverDialogProps {
 }
 
 export function HandoverDialog({ isOpen, onClose, projectId, projectName }: HandoverDialogProps) {
+  const { t } = useTranslation(['project', 'common']);
   const [generating, setGenerating] = useState(false);
   const [status, setStatus] = useState<string>('');
+  const [isError, setIsError] = useState(false);
   const toast = useToast();
 
   const handleGenerate = async () => {
@@ -37,7 +40,8 @@ export function HandoverDialog({ isOpen, onClose, projectId, projectName }: Hand
     }
 
     setGenerating(true);
-    setStatus('Starting...');
+    setIsError(false);
+    setStatus(t('project:handoverStarting'));
 
     try {
       await exportHandoverAsPDF(projectId, (progress) => {
@@ -46,13 +50,14 @@ export function HandoverDialog({ isOpen, onClose, projectId, projectName }: Hand
       // Nothing has been downloaded at this point — the print dialog is open and
       // the user still has to choose "Save as PDF" (or cancel). Saying otherwise
       // is the Save-banner-lying failure mode all over again.
-      toast.success('Print dialog opened', 'Choose "Save as PDF" as the destination.');
+      toast.success(t('project:printDialogOpened'), t('project:printDialogOpenedDetail'));
       onClose();
     } catch (error) {
       console.error('Failed to generate handover:', error);
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      setStatus('Error: ' + errorMessage);
-      toast.error('Failed to generate PDF: ' + errorMessage);
+      const errorMessage = error instanceof Error ? error.message : t('project:unknownError');
+      setStatus(t('project:handoverErrorPrefix', { message: errorMessage }));
+      setIsError(true);
+      toast.error(t('project:handoverGenerateFailed', { message: errorMessage }));
     } finally {
       setGenerating(false);
     }
@@ -67,10 +72,9 @@ export function HandoverDialog({ isOpen, onClose, projectId, projectName }: Hand
     >
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Generate Hand-Over Document</DialogTitle>
+          <DialogTitle>{t('project:handoverDialogTitle')}</DialogTitle>
           <DialogDescription>
-            Generate a comprehensive PDF document summarizing &ldquo;{projectName}&rdquo; for
-            handover to another person.
+            {t('project:handoverDialogDescription', { name: projectName })}
           </DialogDescription>
         </DialogHeader>
 
@@ -80,8 +84,8 @@ export function HandoverDialog({ isOpen, onClose, projectId, projectName }: Hand
               <FileOutput className="w-6 h-6 text-primary" />
             </div>
             <div>
-              <h3 className="font-medium">Project Hand-Over</h3>
-              <p className="text-sm text-muted-foreground mt-1">This document includes:</p>
+              <h3 className="font-medium">{t('project:handoverSectionTitle')}</h3>
+              <p className="text-sm text-muted-foreground mt-1">{t('project:handoverIncludesLabel')}</p>
             </div>
           </div>
 
@@ -89,16 +93,16 @@ export function HandoverDialog({ isOpen, onClose, projectId, projectName }: Hand
             {/* Keep this list in step with the sections in handoverService.ts —
                 a reader uses it to decide whether the document is complete. */}
             <ul className="text-sm text-muted-foreground space-y-1">
-              <li>Cover page, completion bar &amp; document contents</li>
-              <li>Priority actions for the incoming owner</li>
-              <li>Key contacts linked to the project</li>
-              <li>Tímayfirlit — hours, progress, CPI &amp; EAC</li>
-              <li>Deliverables (Afurðir) and open tasks</li>
-              <li>RFI, change order, transmittal &amp; submittal registers</li>
-              <li>Risk register with mitigations</li>
-              <li>Procurement (Útboð) with bid traffic lights</li>
-              <li>Design coordination (Samræming) gates &amp; interfaces</li>
-              <li>Meeting minutes, upcoming events &amp; key notes</li>
+              <li>{t('project:handoverItemCover')}</li>
+              <li>{t('project:handoverItemActions')}</li>
+              <li>{t('project:handoverItemContacts')}</li>
+              <li>{t('project:handoverItemHours')}</li>
+              <li>{t('project:handoverItemDeliverables')}</li>
+              <li>{t('project:handoverItemRegisters')}</li>
+              <li>{t('project:handoverItemRisk')}</li>
+              <li>{t('project:handoverItemProcurement')}</li>
+              <li>{t('project:handoverItemCoordination')}</li>
+              <li>{t('project:handoverItemMeetings')}</li>
             </ul>
           </div>
 
@@ -109,25 +113,25 @@ export function HandoverDialog({ isOpen, onClose, projectId, projectName }: Hand
             </div>
           )}
 
-          {status.startsWith('Error') && !generating && (
+          {isError && !generating && (
             <div className="text-sm text-destructive">{status}</div>
           )}
         </div>
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={generating}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button onClick={handleGenerate} disabled={generating} className="gap-2">
             {generating ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Generating...
+                {t('project:generating')}
               </>
             ) : (
               <>
                 <Printer className="w-4 h-4" />
-                Generate PDF
+                {t('project:generatePdfButton')}
               </>
             )}
           </Button>

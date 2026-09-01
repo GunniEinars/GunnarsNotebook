@@ -1,4 +1,5 @@
 import { useMemo, useState, useRef, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ChevronLeft, ChevronRight, ZoomIn, ZoomOut,
   Bookmark, BookmarkX, Diamond, Download, Printer,
@@ -34,6 +35,12 @@ const ZOOM_CONFIG: Record<ZoomLevel, { pixelsPerDay: number; labelFormat: string
 };
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+const ZOOM_LABEL_KEY: Record<ZoomLevel, string> = {
+  day: 'project:zoomDay',
+  week: 'project:zoomWeek',
+  month: 'project:zoomMonth',
+};
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -88,38 +95,40 @@ function priorityRing(priority: string | undefined): string {
 
 // ── Export helpers (unchanged) ────────────────────────────────────────────────
 
-function exportGanttToCSV(tasks: Task[], pName = 'Project'): boolean {
-  const headers = ['Task', 'Start Date', 'Due Date', 'Duration (days)', 'Status', 'Priority', 'Critical', 'Milestone'];
-  const rows = tasks.map((t) => {
-    const start = t.startDate ? new Date(t.startDate) : null;
-    const end   = t.dueDate   ? new Date(t.dueDate)   : null;
+type TFn = (key: string, options?: Record<string, unknown>) => string;
+
+function exportGanttToCSV(tasks: Task[], t: TFn, pName = 'Project'): boolean {
+  const headers = [t('project:ganttCsvTask'), t('project:ganttCsvStartDate'), t('project:ganttCsvDueDate'), t('project:ganttCsvDuration'), t('common:status'), t('common:priority'), t('project:ganttCsvCritical'), t('project:ganttCsvMilestone')];
+  const rows = tasks.map((t2) => {
+    const start = t2.startDate ? new Date(t2.startDate) : null;
+    const end   = t2.dueDate   ? new Date(t2.dueDate)   : null;
     const days  = start && end ? Math.round((end.getTime() - start.getTime()) / MS_PER_DAY) : '';
     const ms    = start && end && start.getTime() === end.getTime();
     return [
-      t.title || '',
+      t2.title || '',
       start ? formatDate(start) : '',
       end   ? formatDate(end)   : '',
       String(days),
-      t.status   || '',
-      t.priority || '',
-      ms ? 'No' : (t as any).isCritical ? 'Yes' : 'No',
-      ms ? 'Yes' : 'No',
+      t2.status   || '',
+      t2.priority || '',
+      ms ? t('common:no') : (t2 as any).isCritical ? t('common:yes') : t('common:no'),
+      ms ? t('common:yes') : t('common:no'),
     ];
   });
   return downloadCSV(headers, rows, `Gantt_${pName.replace(/[^a-z0-9]/gi, '_')}_${new Date().toISOString().slice(0, 10)}.csv`);
 }
 
-function printGanttReport(tasksWithDeps: (Task & { isCritical?: boolean })[], pName = 'Project'): boolean {
+function printGanttReport(tasksWithDeps: (Task & { isCritical?: boolean })[], t: TFn, pName = 'Project'): boolean {
   const fmtDate = (d?: string | number | Date | null) =>
     d ? formatDate(d) : '—';
   const now = formatDate(Date.now());
   const total      = tasksWithDeps.length;
-  const critical   = tasksWithDeps.filter((t) => (t as any).isCritical).length;
-  const done       = tasksWithDeps.filter((t) => isCompletedTask(t)).length;
-  const inProgress = tasksWithDeps.filter((t) => t.status === 'in-progress').length;
-  const milestones = tasksWithDeps.filter((t) => {
-    if (!t.startDate || !t.dueDate) return false;
-    return new Date(t.startDate).getTime() === new Date(t.dueDate).getTime();
+  const critical   = tasksWithDeps.filter((tk) => (tk as any).isCritical).length;
+  const done       = tasksWithDeps.filter((tk) => isCompletedTask(tk)).length;
+  const inProgress = tasksWithDeps.filter((tk) => tk.status === 'in-progress').length;
+  const milestones = tasksWithDeps.filter((tk) => {
+    if (!tk.startDate || !tk.dueDate) return false;
+    return new Date(tk.startDate).getTime() === new Date(tk.dueDate).getTime();
   }).length;
 
   const statusColors: Record<string, { bg: string; color: string }> = {
@@ -128,34 +137,34 @@ function printGanttReport(tasksWithDeps: (Task & { isCritical?: boolean })[], pN
     done: { bg: '#dcfce7', color: '#166534' },
   };
 
-  const rows = tasksWithDeps.map((t, i) => {
-    const isMilestoneRow = t.startDate && t.dueDate && new Date(t.startDate).getTime() === new Date(t.dueDate).getTime();
-    const isCritical = (t as any).isCritical;
-    const sc = statusColors[t.status] || statusColors.todo;
-    const start = t.startDate ? new Date(t.startDate) : null;
-    const end   = t.dueDate   ? new Date(t.dueDate)   : null;
+  const rows = tasksWithDeps.map((tk, i) => {
+    const isMilestoneRow = tk.startDate && tk.dueDate && new Date(tk.startDate).getTime() === new Date(tk.dueDate).getTime();
+    const isCritical = (tk as any).isCritical;
+    const sc = statusColors[tk.status] || statusColors.todo;
+    const start = tk.startDate ? new Date(tk.startDate) : null;
+    const end   = tk.dueDate   ? new Date(tk.dueDate)   : null;
     const days  = start && end ? Math.round((end.getTime() - start.getTime()) / MS_PER_DAY) : '—';
     return `<tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'}">
-      <td style="font-weight:600;color:#0f172a">${t.title || '—'}</td>
-      <td style="color:#475569;white-space:nowrap">${fmtDate(t.startDate)}</td>
-      <td style="color:#475569;white-space:nowrap">${fmtDate(t.dueDate)}</td>
+      <td style="font-weight:600;color:#0f172a">${tk.title || '—'}</td>
+      <td style="color:#475569;white-space:nowrap">${fmtDate(tk.startDate)}</td>
+      <td style="color:#475569;white-space:nowrap">${fmtDate(tk.dueDate)}</td>
       <td style="text-align:center;color:#64748b">${isMilestoneRow ? '—' : days}</td>
-      <td><span style="display:inline-block;padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${sc.bg};color:${sc.color}">${t.status === 'in-progress' ? 'In Progress' : isCompletedTask(t) ? 'Done' : 'Todo'}</span></td>
+      <td><span style="display:inline-block;padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${sc.bg};color:${sc.color}">${tk.status === 'in-progress' ? t('project:ganttStatusInProgressBadge') : isCompletedTask(tk) ? t('project:ganttStatusDoneBadge') : t('project:ganttStatusTodoBadge')}</span></td>
       <td style="text-align:center;color:${isCritical ? '#dc2626' : '#94a3b8'};font-weight:${isCritical ? '700' : '400'}">${isCritical ? '●' : ''}</td>
       <td style="text-align:center">${isMilestoneRow ? '◆' : ''}</td>
     </tr>`;
   }).join('');
 
   const html = `<!DOCTYPE html><html lang="en"><head>
-<meta charset="UTF-8"><title>Gantt Chart — ${pName}</title>
+<meta charset="UTF-8"><title>${t('project:ganttPrintTitle')} — ${pName}</title>
 <style>*{box-sizing:border-box;margin:0;padding:0}@page{size:A4 landscape;margin:0}body{margin:12mm 14mm;font-family:'Segoe UI',system-ui,Arial,sans-serif;font-size:9.5pt;color:#1e293b;background:#fff}.report-header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;padding-bottom:12px;border-bottom:2px solid #0f172a}.report-title{font-size:20pt;font-weight:800;color:#0f172a;letter-spacing:-0.5px}.report-sub{font-size:9.5pt;color:#64748b;margin-top:3px}.report-date{font-size:8.5pt;color:#94a3b8;text-align:right;margin-top:4px}.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:18px}.stat{padding:8px 12px;border-radius:6px;border:1px solid #e2e8f0;background:#f8fafc}.stat-val{font-size:18pt;font-weight:800;line-height:1;color:#0f172a}.stat-lbl{font-size:7.5pt;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:#94a3b8;margin-top:2px}table{width:100%;border-collapse:collapse}th{background:#0f172a;color:#fff;text-align:left;padding:5px 8px;font-size:7.5pt;font-weight:600;letter-spacing:.07em;text-transform:uppercase;white-space:nowrap}td{padding:5px 8px;border-bottom:1px solid #f1f5f9;vertical-align:middle}.footer{margin-top:20px;padding-top:8px;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;font-size:7.5pt;color:#94a3b8}.legend{display:flex;gap:16px;margin-bottom:14px;font-size:8pt;color:#64748b}.legend-item{display:flex;align-items:center;gap:4px}@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style>
 </head><body>
-<div class="report-header"><div><div class="report-title">Gantt Chart</div><div class="report-sub">${pName}</div></div><div class="report-date">Generated ${now}<br>${total} task${total !== 1 ? 's' : ''}</div></div>
-<div class="stats"><div class="stat"><div class="stat-val">${total}</div><div class="stat-lbl">Total</div></div><div class="stat" style="background:#fef2f2;border-color:#fecaca"><div class="stat-val" style="color:#dc2626">${critical}</div><div class="stat-lbl">Critical</div></div><div class="stat" style="background:#dbeafe;border-color:#bfdbfe"><div class="stat-val" style="color:#2563eb">${inProgress}</div><div class="stat-lbl">In Progress</div></div><div class="stat" style="background:#dcfce7;border-color:#bbf7d0"><div class="stat-val" style="color:#16a34a">${done}</div><div class="stat-lbl">Done</div></div><div class="stat" style="background:#fef9c3;border-color:#fde68a"><div class="stat-val" style="color:#ca8a04">${milestones}</div><div class="stat-lbl">Milestones</div></div></div>
-<div class="legend"><div class="legend-item"><span style="color:#dc2626">●</span> Critical path</div><div class="legend-item"><span style="color:#ca8a04">◆</span> Milestone</div></div>
-<table><thead><tr><th>Task</th><th style="width:80px">Start</th><th style="width:80px">Due</th><th style="width:60px;text-align:center">Days</th><th style="width:90px">Status</th><th style="width:50px;text-align:center">Critical</th><th style="width:50px;text-align:center">Milestone</th></tr></thead>
-<tbody>${rows || '<tr><td colspan="7" style="text-align:center;color:#94a3b8;font-style:italic;padding:16px">No tasks.</td></tr>'}</tbody></table>
-<div class="footer"><span>Gantt Chart — ${pName}</span><span>GunnarsNotebook · ${now}</span></div>
+<div class="report-header"><div><div class="report-title">${t('project:ganttPrintTitle')}</div><div class="report-sub">${pName}</div></div><div class="report-date">${t('project:ganttPrintGeneratedLine', { date: now })}<br>${total === 1 ? t('project:ganttPrintTaskCountOne', { n: total }) : t('project:ganttPrintTaskCountOther', { n: total })}</div></div>
+<div class="stats"><div class="stat"><div class="stat-val">${total}</div><div class="stat-lbl">${t('common:total')}</div></div><div class="stat" style="background:#fef2f2;border-color:#fecaca"><div class="stat-val" style="color:#dc2626">${critical}</div><div class="stat-lbl">${t('project:ganttStatCriticalLabel')}</div></div><div class="stat" style="background:#dbeafe;border-color:#bfdbfe"><div class="stat-val" style="color:#2563eb">${inProgress}</div><div class="stat-lbl">${t('project:ganttStatInProgress')}</div></div><div class="stat" style="background:#dcfce7;border-color:#bbf7d0"><div class="stat-val" style="color:#16a34a">${done}</div><div class="stat-lbl">${t('project:ganttStatDone')}</div></div><div class="stat" style="background:#fef9c3;border-color:#fde68a"><div class="stat-val" style="color:#ca8a04">${milestones}</div><div class="stat-lbl">${t('project:ganttStatMilestones')}</div></div></div>
+<div class="legend"><div class="legend-item"><span style="color:#dc2626">●</span> ${t('project:ganttLegendCriticalPath')}</div><div class="legend-item"><span style="color:#ca8a04">◆</span> ${t('project:ganttPrintMilestoneColumn')}</div></div>
+<table><thead><tr><th>${t('project:ganttCsvTask')}</th><th style="width:80px">${t('project:ganttPrintStartColumn')}</th><th style="width:80px">${t('project:ganttPrintDueColumn')}</th><th style="width:60px;text-align:center">${t('project:ganttPrintDaysColumn')}</th><th style="width:90px">${t('common:status')}</th><th style="width:50px;text-align:center">${t('project:ganttCsvCritical')}</th><th style="width:50px;text-align:center">${t('project:ganttPrintMilestoneColumn')}</th></tr></thead>
+<tbody>${rows || `<tr><td colspan="7" style="text-align:center;color:#94a3b8;font-style:italic;padding:16px">${t('project:ganttNoTasks')}</td></tr>`}</tbody></table>
+<div class="footer"><span>${t('project:ganttPrintTitle')} — ${pName}</span><span>GunnarsNotebook · ${now}</span></div>
 </body></html>`;
   return printHtmlReport(html);
 }
@@ -172,6 +181,7 @@ export function GanttChart({
   onTaskUpdate,
   onRefresh,
 }: GanttChartProps) {
+  const { t } = useTranslation(['project', 'common']);
   const toast = useToast();
   const [zoom, setZoom] = useState<ZoomLevel>('week');
   const [scrollOffset, setScrollOffset] = useState(0);
@@ -320,9 +330,9 @@ export function GanttChart({
     const entries: BaselineEntry[] = tasks.map((t) => ({ id: t.id, startDate: t.startDate ? String(t.startDate) : undefined, dueDate: t.dueDate ? String(t.dueDate) : undefined }));
     localStorage.setItem(baselineKey(projectId), JSON.stringify(entries));
     setBaseline(entries);
-    toast.success('Baseline saved');
+    toast.success(t('project:baselineSavedToast'));
   };
-  const handleClearBaseline = () => { localStorage.removeItem(baselineKey(projectId)); setBaseline(null); toast.success('Baseline cleared'); };
+  const handleClearBaseline = () => { localStorage.removeItem(baselineKey(projectId)); setBaseline(null); toast.success(t('project:baselineClearedToast')); };
 
   // ── Scroll / Zoom ─────────────────────────────────────────────────────────
   const handleScroll = (dir: 'left' | 'right') => {
@@ -343,16 +353,16 @@ export function GanttChart({
     try {
       const result = await analyzeTaskSchedule(tasks, projectName || 'Project');
       if (result.length === 0) {
-        toast.success('Atlas analysis complete', 'No dependencies are needed — all tasks can run in parallel.');
+        toast.success(t('project:atlasAnalysisCompleteToast'), t('project:noDependenciesNeededDetail'));
         setProposals([]);
       } else {
         setProposals(result);
         // Pre-accept all by default — user can deselect
         setAccepted(new Set(result.map((p) => `${p.fromTaskId}→${p.toTaskId}`)));
-        toast.success(`Atlas found ${result.length} dependency suggestion${result.length !== 1 ? 's' : ''}`);
+        toast.success(result.length === 1 ? t('project:atlasFoundDependenciesOne', { n: result.length }) : t('project:atlasFoundDependenciesOther', { n: result.length }));
       }
     } catch (err) {
-      toast.error('Atlas scheduling failed', String(err));
+      toast.error(t('project:atlasSchedulingFailedToast'), String(err));
     } finally {
       setAtlasLoading(false);
     }
@@ -369,7 +379,7 @@ export function GanttChart({
   const handleApplyDependencies = async () => {
     if (!proposals) return;
     const toApply = proposals.filter((p) => accepted.has(`${p.fromTaskId}→${p.toTaskId}`));
-    if (toApply.length === 0) { toast.error('No dependencies selected'); return; }
+    if (toApply.length === 0) { toast.error(t('project:noDependenciesSelectedToast')); return; }
 
     setApplyingDeps(true);
     let applied = 0;
@@ -387,12 +397,12 @@ export function GanttChart({
     setApplyingDeps(false);
 
     if (applied > 0) {
-      toast.success(`Applied ${applied} of ${toApply.length} dependencies`);
+      toast.success(t('project:appliedDependenciesToast', { applied, total: toApply.length }));
       setProposals(null);
       onRefresh?.();
     }
     if (errors.length > 0) {
-      toast.error(`${errors.length} failed`, errors[0]);
+      toast.error(t('project:failedCountToast', { n: errors.length }), errors[0]);
     }
   };
 
@@ -402,7 +412,7 @@ export function GanttChart({
 
       {/* Toolbar */}
       <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-muted flex-wrap gap-2">
-        <h3 className="font-medium text-card-foreground">Gantt Chart</h3>
+        <h3 className="font-medium text-card-foreground">{t('project:ganttChartTitle')}</h3>
         <div className="flex items-center gap-2 flex-wrap">
 
           {/* Atlas Schedule button */}
@@ -412,33 +422,33 @@ export function GanttChart({
             className="h-7 px-2.5 text-xs gap-1.5 border-violet-500/40 text-violet-400 hover:bg-violet-500/10 hover:text-violet-300"
             onClick={handleAtlasSchedule}
             disabled={atlasLoading || tasks.length < 2}
-            title="Atlas analyses your tasks and proposes logical dependencies"
+            title={t('project:atlasScheduleTooltip')}
           >
             {atlasLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-            {atlasLoading ? 'Analysing…' : 'Schedule with Atlas'}
+            {atlasLoading ? t('project:analysing') : t('project:scheduleWithAtlasButton')}
           </Button>
 
           <div className="w-px h-4 bg-border" />
 
           {/* Baseline */}
           {baseline ? (
-            <button onClick={handleClearBaseline} className="flex items-center gap-1 px-2 py-1 text-xs rounded bg-muted-foreground/20 hover:bg-muted-foreground/30 text-muted-foreground" title="Remove baseline">
-              <BookmarkX className="w-3.5 h-3.5" />Clear Baseline
+            <button onClick={handleClearBaseline} className="flex items-center gap-1 px-2 py-1 text-xs rounded bg-muted-foreground/20 hover:bg-muted-foreground/30 text-muted-foreground" title={t('project:removeBaselineTooltip')}>
+              <BookmarkX className="w-3.5 h-3.5" />{t('project:clearBaselineButton')}
             </button>
           ) : (
-            <button onClick={handleSetBaseline} className="flex items-center gap-1 px-2 py-1 text-xs rounded bg-muted-foreground/20 hover:bg-muted-foreground/30 text-muted-foreground" title="Save current schedule as baseline">
-              <Bookmark className="w-3.5 h-3.5" />Set Baseline
+            <button onClick={handleSetBaseline} className="flex items-center gap-1 px-2 py-1 text-xs rounded bg-muted-foreground/20 hover:bg-muted-foreground/30 text-muted-foreground" title={t('project:saveBaselineTooltip')}>
+              <Bookmark className="w-3.5 h-3.5" />{t('project:setBaselineButton')}
             </button>
           )}
 
           <div className="w-px h-4 bg-border" />
 
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs gap-1" onClick={() => { const ok = printGanttReport(tasksWithDeps, projectName || 'Project'); if (ok) toast.success('Report sent to printer'); else toast.error('Could not open print dialog'); }} disabled={tasks.length === 0}><Printer className="h-3.5 w-3.5" />Report</Button>
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs gap-1" onClick={() => { const ok = exportGanttToCSV(tasks, projectName || 'Project'); if (ok) toast.success(`Exported ${tasks.length} tasks`); else toast.error('CSV export failed'); }} disabled={tasks.length === 0}><Download className="h-3.5 w-3.5" />CSV</Button>
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs gap-1" onClick={() => { const ok = printGanttReport(tasksWithDeps, t, projectName || 'Project'); if (ok) toast.success(t('project:reportSentToPrinter')); else toast.error(t('project:printDialogFailed')); }} disabled={tasks.length === 0}><Printer className="h-3.5 w-3.5" />{t('project:ganttReportButton')}</Button>
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs gap-1" onClick={() => { const ok = exportGanttToCSV(tasks, t, projectName || 'Project'); if (ok) toast.success(tasks.length === 1 ? t('project:exportedTasksToastOne', { n: tasks.length }) : t('project:exportedTasksToastOther', { n: tasks.length })); else toast.error(t('project:ganttCsvExportFailedToast')); }} disabled={tasks.length === 0}><Download className="h-3.5 w-3.5" />CSV</Button>
 
           <div className="w-px h-4 bg-border" />
           <button onClick={() => handleZoom('in')} disabled={zoom === 'day'} className="p-1 text-muted-foreground hover:bg-muted-foreground/20 rounded disabled:opacity-50"><ZoomIn className="w-4 h-4" /></button>
-          <span className="text-sm text-muted-foreground capitalize">{zoom}</span>
+          <span className="text-sm text-muted-foreground">{t(ZOOM_LABEL_KEY[zoom])}</span>
           <button onClick={() => handleZoom('out')} disabled={zoom === 'month'} className="p-1 text-muted-foreground hover:bg-muted-foreground/20 rounded disabled:opacity-50"><ZoomOut className="w-4 h-4" /></button>
           <div className="w-px h-4 bg-border" />
           <button onClick={() => handleScroll('left')} className="p-1 text-muted-foreground hover:bg-muted-foreground/20 rounded"><ChevronLeft className="w-4 h-4" /></button>
@@ -448,16 +458,16 @@ export function GanttChart({
 
       {/* Legend */}
       <div className="flex items-center gap-4 px-4 py-2 border-b border-border text-xs text-muted-foreground flex-wrap">
-        <div className="flex items-center gap-1"><div className="w-4 h-2 bg-emerald-500 rounded" /><span>Done</span></div>
-        <div className="flex items-center gap-1"><div className="w-4 h-2 bg-blue-500 rounded" /><span>In Progress</span></div>
-        <div className="flex items-center gap-1"><div className="w-4 h-2 bg-violet-500 rounded" /><span>Review</span></div>
-        <div className="flex items-center gap-1"><div className="w-4 h-2 bg-slate-500 rounded" /><span>Todo</span></div>
-        <div className="flex items-center gap-1"><div className="w-4 h-2 bg-orange-500 rounded" /><span>Blocked</span></div>
-        <div className="flex items-center gap-1"><div className="w-4 h-2 bg-red-500 rounded" /><span>Critical path</span></div>
-        <div className="flex items-center gap-1"><div className="w-3.5 h-3.5 border-2 border-red-400 rounded-sm opacity-70" /><span>Urgent/Critical priority</span></div>
-        <div className="flex items-center gap-1"><Diamond className="w-3 h-3 text-yellow-500 fill-yellow-500" /><span>Milestone</span></div>
-        {baseline && <div className="flex items-center gap-1"><div className="w-4 h-2 bg-muted-foreground/20 border border-dashed border-muted-foreground/50 rounded" /><span>Baseline</span></div>}
-        {onTaskUpdate && <span className="ml-auto text-muted-foreground/60 italic">Drag bars to reschedule</span>}
+        <div className="flex items-center gap-1"><div className="w-4 h-2 bg-emerald-500 rounded" /><span>{t('project:legendDone')}</span></div>
+        <div className="flex items-center gap-1"><div className="w-4 h-2 bg-blue-500 rounded" /><span>{t('project:legendInProgress')}</span></div>
+        <div className="flex items-center gap-1"><div className="w-4 h-2 bg-violet-500 rounded" /><span>{t('project:legendReview')}</span></div>
+        <div className="flex items-center gap-1"><div className="w-4 h-2 bg-slate-500 rounded" /><span>{t('project:legendTodo')}</span></div>
+        <div className="flex items-center gap-1"><div className="w-4 h-2 bg-orange-500 rounded" /><span>{t('project:legendBlocked')}</span></div>
+        <div className="flex items-center gap-1"><div className="w-4 h-2 bg-red-500 rounded" /><span>{t('project:ganttLegendCriticalPath')}</span></div>
+        <div className="flex items-center gap-1"><div className="w-3.5 h-3.5 border-2 border-red-400 rounded-sm opacity-70" /><span>{t('project:legendUrgentCriticalPriority')}</span></div>
+        <div className="flex items-center gap-1"><Diamond className="w-3 h-3 text-yellow-500 fill-yellow-500" /><span>{t('project:legendMilestone')}</span></div>
+        {baseline && <div className="flex items-center gap-1"><div className="w-4 h-2 bg-muted-foreground/20 border border-dashed border-muted-foreground/50 rounded" /><span>{t('project:legendBaseline')}</span></div>}
+        {onTaskUpdate && <span className="ml-auto text-muted-foreground/60 italic">{t('project:dragBarsHint')}</span>}
       </div>
 
       {/* Atlas proposals panel */}
@@ -466,8 +476,8 @@ export function GanttChart({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-violet-400" />
-              <span className="text-sm font-semibold text-violet-300">Atlas Proposed Dependencies</span>
-              <span className="text-xs text-muted-foreground">— review and accept/reject each connection</span>
+              <span className="text-sm font-semibold text-violet-300">{t('project:atlasProposedDependenciesTitle')}</span>
+              <span className="text-xs text-muted-foreground">{t('project:reviewAcceptRejectHint')}</span>
             </div>
             <div className="flex items-center gap-2">
               <Button
@@ -476,7 +486,7 @@ export function GanttChart({
                 className="h-7 text-xs border-muted-foreground/30"
                 onClick={() => setProposals(null)}
               >
-                <X className="h-3 w-3 mr-1" />Dismiss
+                <X className="h-3 w-3 mr-1" />{t('project:dismissButton')}
               </Button>
               <Button
                 size="sm"
@@ -485,7 +495,7 @@ export function GanttChart({
                 disabled={applyingDeps || accepted.size === 0}
               >
                 {applyingDeps ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : <Check className="h-3 w-3 mr-1" />}
-                Apply {accepted.size} selected
+                {t('project:applyNSelectedButton', { n: accepted.size })}
               </Button>
             </div>
           </div>
@@ -616,7 +626,7 @@ export function GanttChart({
                   style={{ left: `${visualLeft}px`, width: `${task.width}px`, top: `${i * 32 + 4}px` }}
                   onMouseDown={(e) => handleBarMouseDown(e, task)}
                   onClick={() => !dragging.current && onTaskClick?.(task)}
-                  title={`${task.title}\n${task.startDate ? `Start: ${formatDate(task.startDate)}` : task.createdAt ? `Created: ${formatDate(task.createdAt)}` : ''}\n${task.dueDate ? `Due: ${formatDate(task.dueDate)}` : ''}`}
+                  title={`${task.title}\n${task.startDate ? t('project:barStartLabel', { date: formatDate(task.startDate) }) : task.createdAt ? t('project:barCreatedLabel', { date: formatDate(task.createdAt) }) : ''}\n${task.dueDate ? t('project:barDueLabel', { date: formatDate(task.dueDate) }) : ''}`}
                 >
                   {/* Background track (60% opacity — clearly visible) */}
                   <div className={`h-full rounded ${bg} opacity-60`} />
@@ -641,9 +651,11 @@ export function GanttChart({
       {/* Summary */}
       <div className="flex items-center justify-between px-4 py-2 border-t border-border bg-muted text-sm">
         <div className="text-muted-foreground">
-          {tasks.length} tasks &nbsp;·&nbsp;
-          {tasksWithDeps.filter((t) => isInDependencyGraph(t) && t.isCritical).length} on critical path &nbsp;·&nbsp;
-          {taskPositions.filter((t) => t.milestone).length} milestones
+          {t('project:ganttSummaryLine', {
+            n: tasks.length,
+            critical: tasksWithDeps.filter((tk) => isInDependencyGraph(tk) && tk.isCritical).length,
+            milestones: taskPositions.filter((tk) => tk.milestone).length,
+          })}
         </div>
         <div className="text-muted-foreground">
           {formatDate(dateRange.start)} – {formatDate(dateRange.end)}

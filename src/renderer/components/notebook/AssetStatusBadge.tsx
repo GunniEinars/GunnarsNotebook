@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Badge } from '../ui/badge';
 import { Loader2, CheckCircle, AlertCircle, Clock } from 'lucide-react';
 import type { KnowledgeBaseDocument } from '@/shared/types';
@@ -24,6 +25,7 @@ interface AssetStatusInfo {
 }
 
 export function AssetStatusBadge({ document }: AssetStatusBadgeProps) {
+    const { t } = useTranslation(['notebook']);
     const [statusInfo, setStatusInfo] = useState<AssetStatusInfo | null>(null);
     const [loading, setLoading] = useState(false);
     // Ref tracks current status so interval callback sees latest value without being a dep
@@ -75,7 +77,7 @@ export function AssetStatusBadge({ document }: AssetStatusBadgeProps) {
         return (
             <Badge variant="outline" className="text-xs">
                 <Loader2 className="h-3 w-3 mr-1 animate-spin" />
-                Checking...
+                {t('notebook:assetChecking')}
             </Badge>
         );
     }
@@ -89,7 +91,7 @@ export function AssetStatusBadge({ document }: AssetStatusBadgeProps) {
         return (
             <Badge variant="secondary" className="text-xs">
                 <CheckCircle className="h-3 w-3 mr-1" />
-                Ready
+                {t('notebook:assetReady')}
             </Badge>
         );
     }
@@ -100,7 +102,7 @@ export function AssetStatusBadge({ document }: AssetStatusBadgeProps) {
             return (
                 <Badge variant="outline" className={`text-xs ${assetStatusColors.pending}`}>
                     <Clock className="h-3 w-3 mr-1" />
-                    Queued
+                    {t('notebook:assetQueued')}
                 </Badge>
             );
 
@@ -108,7 +110,7 @@ export function AssetStatusBadge({ document }: AssetStatusBadgeProps) {
             return (
                 <Badge variant="outline" className={`text-xs ${assetStatusColors.processing}`}>
                     <Loader2 className="h-3 w-3 mr-1 animate-spin" />
-                    Processing
+                    {t('notebook:assetProcessing')}
                 </Badge>
             );
 
@@ -116,7 +118,7 @@ export function AssetStatusBadge({ document }: AssetStatusBadgeProps) {
             return (
                 <Badge variant="outline" className={`text-xs ${assetStatusColors.searchable}`}>
                     <CheckCircle className="h-3 w-3 mr-1" />
-                    Searchable
+                    {t('notebook:assetSearchable')}
                 </Badge>
             );
 
@@ -124,7 +126,7 @@ export function AssetStatusBadge({ document }: AssetStatusBadgeProps) {
             return (
                 <Badge variant="outline" className={`text-xs ${assetStatusColors.failed}`}>
                     <AlertCircle className="h-3 w-3 mr-1" />
-                    Failed
+                    {t('notebook:assetFailed')}
                 </Badge>
             );
 

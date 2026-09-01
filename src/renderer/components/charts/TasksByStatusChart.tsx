@@ -1,4 +1,5 @@
 import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip } from 'recharts';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 
 interface TasksByStatusChartProps {
@@ -14,10 +15,11 @@ const COLORS: Record<string, string> = {
 };
 
 export function TasksByStatusChart({ data }: TasksByStatusChartProps) {
+  const { t } = useTranslation(['dashboard']);
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Tasks by Status</CardTitle>
+        <CardTitle>{t('dashboard:chartTasksByStatusTitle')}</CardTitle>
       </CardHeader>
       <CardContent>
         <ResponsiveContainer width="100%" height={300}>

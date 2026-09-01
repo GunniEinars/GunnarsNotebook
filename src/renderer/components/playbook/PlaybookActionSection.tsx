@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { PlaybookActionCard } from './PlaybookActionCard';
 import { PlaybookAction, PlaybookActionSectionProps } from './types';
 import { Card, CardContent } from '@/renderer/components/ui/card';
@@ -38,6 +39,7 @@ export function PlaybookActionSection({
   onDismiss,
   isLoading = false,
 }: PlaybookActionSectionProps) {
+  const { t } = useTranslation(['misc']);
   const groupedActions = actions.reduce(
     (acc, action) => {
       const priority = action.priority;
@@ -57,7 +59,7 @@ export function PlaybookActionSection({
       <div className="space-y-4">
         <div className="flex items-center gap-2">
           <Zap className="h-4 w-4 text-amber-500" />
-          <h3 className="text-sm font-semibold">Actions Recommended</h3>
+          <h3 className="text-sm font-semibold">{t('misc:playbookActionRecommendedHeader')}</h3>
           <Skeleton className="h-5 w-6" />
         </div>
         <div className="space-y-3">
@@ -79,10 +81,10 @@ export function PlaybookActionSection({
             </div>
             <div>
               <p className="text-sm font-medium text-foreground">
-                No actions recommended right now
+                {t('misc:playbookActionNoneTitle')}
               </p>
               <p className="text-xs text-muted-foreground mt-1">
-                Your playbooks are running smoothly
+                {t('misc:playbookActionNoneDesc')}
               </p>
             </div>
           </div>
@@ -95,7 +97,7 @@ export function PlaybookActionSection({
     <div className="space-y-6">
       <div className="flex items-center gap-2">
         <Zap className="h-4 w-4 text-amber-500" />
-        <h3 className="text-sm font-semibold">Actions Recommended</h3>
+        <h3 className="text-sm font-semibold">{t('misc:playbookActionRecommendedHeader')}</h3>
         <Badge variant="secondary" className="h-5 w-5 p-0 flex items-center justify-center text-xs">
           {actions.length}
         </Badge>
@@ -118,7 +120,11 @@ export function PlaybookActionSection({
                   )}
                 />
                 <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  {priority} Priority
+                  {priority === 'high'
+                    ? t('misc:playbookActionPriorityHeaderHigh')
+                    : priority === 'medium'
+                      ? t('misc:playbookActionPriorityHeaderMedium')
+                      : t('misc:playbookActionPriorityHeaderLow')}
                 </span>
                 <Badge variant="outline" className="h-5 text-[10px]">
                   {priorityActions.length}

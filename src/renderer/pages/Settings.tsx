@@ -1,6 +1,8 @@
 ﻿import { useState, useEffect, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/card';
 import { providerUsesCloud } from '../lib/aiRouting';
+import { useLocaleStore, type UiLanguage } from '../store/useLocaleStore';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -138,6 +140,11 @@ export function Settings() {
   const [dateFormat, setDateFormat] = useState('MMM dd, yyyy');
   const [timeFormat, setTimeFormat] = useState('24h');
   const [language, setLanguage] = useState('auto');
+  // Interface (UI chrome) language — distinct from the AI Response Language above,
+  // which controls what language Atlas replies in, not what the app displays.
+  const { t } = useTranslation(['settings', 'common']);
+  const uiLanguage = useLocaleStore((s) => s.uiLanguage);
+  const setUiLanguage = useLocaleStore((s) => s.setUiLanguage);
   // Automatic backups. These three columns have been in the settings schema
   // since v1 with sensible defaults and NOTHING reading them, so the app told
   // the user it was backing up weekly and never did.
@@ -1011,13 +1018,26 @@ export function Settings() {
         {/* ── GENERAL ────────────────────────────────────────────────────────── */}
         <Card>
           <CardHeader>
-            <CardTitle>General</CardTitle>
-            <CardDescription>Language and project defaults</CardDescription>
+            <CardTitle>{t('settings:generalTitle')}</CardTitle>
+            <CardDescription>{t('settings:generalDescription')}</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-2 gap-x-6 gap-y-4">
               <div className="grid gap-2">
-                <Label htmlFor="language">AI Response Language</Label>
+                <Label htmlFor="uiLanguage">{t('settings:interfaceLanguage')}</Label>
+                <Select value={uiLanguage} onValueChange={(val) => setUiLanguage(val as UiLanguage)}>
+                  <SelectTrigger id="uiLanguage">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="en">{t('settings:languageEnglish')}</SelectItem>
+                    <SelectItem value="is">{t('settings:languageIcelandic')}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">{t('settings:interfaceLanguageHint')}</p>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="language">{t('settings:aiResponseLanguage')}</Label>
                 <Select
                   value={language}
                   onValueChange={(val) => {
@@ -1029,24 +1049,24 @@ export function Settings() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="auto">Auto-detect</SelectItem>
-                    <SelectItem value="en">English</SelectItem>
-                    <SelectItem value="is">Icelandic (Íslenska)</SelectItem>
+                    <SelectItem value="auto">{t('settings:languageAuto')}</SelectItem>
+                    <SelectItem value="en">{t('settings:languageEnglish')}</SelectItem>
+                    <SelectItem value="is">{t('settings:languageIcelandic')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="grid gap-2">
-                <Label htmlFor="defaultProjectType">Default project type</Label>
+                <Label htmlFor="defaultProjectType">{t('settings:defaultProjectType')}</Label>
                 <Select value={defaultProjectType} onValueChange={setDefaultProjectType}>
                   <SelectTrigger id="defaultProjectType">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="construction">🏗️ Construction</SelectItem>
-                    <SelectItem value="software">💻 Software</SelectItem>
-                    <SelectItem value="general">📋 General</SelectItem>
-                    <SelectItem value="research">🔬 Research</SelectItem>
-                    <SelectItem value="design">🎨 Design</SelectItem>
+                    <SelectItem value="construction">{t('settings:projectTypeConstruction')}</SelectItem>
+                    <SelectItem value="software">{t('settings:projectTypeSoftware')}</SelectItem>
+                    <SelectItem value="general">{t('settings:projectTypeGeneral')}</SelectItem>
+                    <SelectItem value="research">{t('settings:projectTypeResearch')}</SelectItem>
+                    <SelectItem value="design">{t('settings:projectTypeDesign')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

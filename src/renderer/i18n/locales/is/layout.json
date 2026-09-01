@@ -1,0 +1,12 @@
+{
+  "mainNavigation": "Aðalvalmynd",
+  "more": "Meira",
+  "moreNavigation": "Meiri leiðsögn",
+  "closeAtlasPanel": "Loka Atlas spjaldi",
+  "openAtlasPanel": "Opna Atlas spjald",
+  "closeAtlas": "Loka Atlas",
+  "userAvatarAria": "Notandatákn fyrir {{name}}",
+  "closeMenu": "Loka valmynd",
+  "openMenu": "Opna valmynd",
+  "atlasSidebar": "Atlas hliðarspjald"
+}

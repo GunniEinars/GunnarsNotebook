@@ -1,4 +1,5 @@
 import { useRef, useState, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Card, CardContent } from '../ui/card';
@@ -34,6 +35,7 @@ export function RichTextEditor({
   images = [],
   onImagesChange,
 }: RichTextEditorProps) {
+  const { t } = useTranslation(['misc']);
   const [focused, setFocused] = useState(false);
   const [preview, setPreview] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -131,7 +133,7 @@ export function RichTextEditor({
                 variant="ghost"
                 size="sm"
                 className="h-8 w-8 p-0"
-                title="Bold (Ctrl+B)"
+                title={t('misc:richTextBold')}
                 type="button"
                 onClick={() => insertMarkdown('**', '**')}
               >
@@ -141,7 +143,7 @@ export function RichTextEditor({
                 variant="ghost"
                 size="sm"
                 className="h-8 w-8 p-0"
-                title="Italic (Ctrl+I)"
+                title={t('misc:richTextItalic')}
                 type="button"
                 onClick={() => insertMarkdown('*', '*')}
               >
@@ -151,7 +153,7 @@ export function RichTextEditor({
                 variant="ghost"
                 size="sm"
                 className="h-8 w-8 p-0"
-                title="Heading 1"
+                title={t('misc:richTextHeading1')}
                 type="button"
                 onClick={() => insertLinePrefix('# ')}
               >
@@ -161,7 +163,7 @@ export function RichTextEditor({
                 variant="ghost"
                 size="sm"
                 className="h-8 w-8 p-0"
-                title="Heading 2"
+                title={t('misc:richTextHeading2')}
                 type="button"
                 onClick={() => insertLinePrefix('## ')}
               >
@@ -171,7 +173,7 @@ export function RichTextEditor({
                 variant="ghost"
                 size="sm"
                 className="h-8 w-8 p-0"
-                title="List"
+                title={t('misc:richTextList')}
                 type="button"
                 onClick={() => insertLinePrefix('- ')}
               >

@@ -1,4 +1,5 @@
 import React, { useState, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -44,10 +45,10 @@ const priorityColors = {
   low: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
 };
 
-const priorityLabels = {
-  high: 'High',
-  medium: 'Medium',
-  low: 'Low',
+const PRIORITY_LABEL_KEY = {
+  high: 'tasks:priorityHigh',
+  medium: 'tasks:priorityMedium',
+  low: 'tasks:priorityLow',
 };
 
 interface ActionItemCardProps {
@@ -58,6 +59,7 @@ interface ActionItemCardProps {
   onStartEdit: () => void;
   onSaveEdit: (updated: ActionItem) => void;
   onCancelEdit: () => void;
+  t: (key: string, options?: Record<string, unknown>) => string;
 }
 
 const ActionItemCard: React.FC<ActionItemCardProps> = ({
@@ -68,6 +70,7 @@ const ActionItemCard: React.FC<ActionItemCardProps> = ({
   onStartEdit,
   onSaveEdit,
   onCancelEdit,
+  t,
 }) => {
   const [editedAction, setEditedAction] = useState<ActionItem>(action);
 
@@ -89,7 +92,7 @@ const ActionItemCard: React.FC<ActionItemCardProps> = ({
       <Card className="mb-3 border-blue-500 bg-blue-50 dark:bg-blue-950">
         <CardContent className="pt-4 space-y-3">
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Title</label>
+            <label className="text-xs font-medium text-muted-foreground">{t('common:title')}</label>
             <Input
               value={editedAction.title}
               onChange={(e) => setEditedAction({ ...editedAction, title: e.target.value })}
@@ -99,7 +102,7 @@ const ActionItemCard: React.FC<ActionItemCardProps> = ({
           </div>
           <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="text-xs font-medium text-muted-foreground">Owner</label>
+              <label className="text-xs font-medium text-muted-foreground">{t('common:owner')}</label>
               <Input
                 value={editedAction.owner}
                 onChange={(e) => setEditedAction({ ...editedAction, owner: e.target.value })}
@@ -108,7 +111,7 @@ const ActionItemCard: React.FC<ActionItemCardProps> = ({
               />
             </div>
             <div>
-              <label className="text-xs font-medium text-muted-foreground">Deadline</label>
+              <label className="text-xs font-medium text-muted-foreground">{t('misc:approvalModalDeadlineLabel')}</label>
               <Input
                 type="date"
                 value={editedAction.deadline}
@@ -118,7 +121,7 @@ const ActionItemCard: React.FC<ActionItemCardProps> = ({
               />
             </div>
             <div>
-              <label className="text-xs font-medium text-muted-foreground">Priority</label>
+              <label className="text-xs font-medium text-muted-foreground">{t('misc:approvalModalPriorityLabel')}</label>
               <select
                 value={editedAction.priority}
                 onChange={(e) =>
@@ -129,20 +132,20 @@ const ActionItemCard: React.FC<ActionItemCardProps> = ({
                 }
                 className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
-                <option value="high">High</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
+                <option value="high">{t('tasks:priorityHigh')}</option>
+                <option value="medium">{t('tasks:priorityMedium')}</option>
+                <option value="low">{t('tasks:priorityLow')}</option>
               </select>
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button size="sm" variant="ghost" onClick={onCancelEdit}>
               <X className="h-4 w-4 mr-1" />
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button size="sm" onClick={handleSave}>
               <Check className="h-4 w-4 mr-1" />
-              Save
+              {t('common:save')}
             </Button>
           </div>
         </CardContent>
@@ -165,12 +168,12 @@ const ActionItemCard: React.FC<ActionItemCardProps> = ({
               <span
                 className={`text-xs px-2 py-0.5 rounded-full ${priorityColors[action.priority]}`}
               >
-                {priorityLabels[action.priority]}
+                {t(PRIORITY_LABEL_KEY[action.priority])}
               </span>
             </div>
             <div className="text-sm text-muted-foreground">
-              {action.owner && <span className="mr-3">Owner: {action.owner}</span>}
-              {action.deadline && <span>Deadline: {action.deadline}</span>}
+              {action.owner && <span className="mr-3">{t('misc:approvalModalOwnerPrefix', { owner: action.owner })}</span>}
+              {action.deadline && <span>{t('misc:approvalModalDeadlinePrefix', { deadline: action.deadline })}</span>}
             </div>
           </div>
           <Button size="sm" variant="ghost" onClick={onStartEdit}>
@@ -191,6 +194,7 @@ export const ApprovalModal = React.memo<ApprovalModalProps>(function ApprovalMod
   onReject,
   isLoading = false,
 }) {
+  const { t } = useTranslation(['misc', 'common', 'tasks']);
   const [actions, setActions] = useState<ActionItem[]>(extractedData.actions || []);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -245,8 +249,13 @@ export const ApprovalModal = React.memo<ApprovalModalProps>(function ApprovalMod
       ...extractedData,
       actions,
     });
-    toast.success('Approved', `All ${actions.length} action items approved`);
-  }, [actions, extractedData, onApprove]);
+    toast.success(
+      t('misc:approvalModalToastApprovedTitle'),
+      actions.length === 1
+        ? t('misc:approvalModalToastApprovedAllDescOne', { n: actions.length })
+        : t('misc:approvalModalToastApprovedAllDescOther', { n: actions.length })
+    );
+  }, [actions, extractedData, onApprove, t]);
 
   const handleApproveSelected = useCallback(() => {
     const selectedActions = actions.filter((_, i) => selectedIds.has(i));
@@ -254,13 +263,18 @@ export const ApprovalModal = React.memo<ApprovalModalProps>(function ApprovalMod
       ...extractedData,
       actions: selectedActions,
     });
-    toast.success('Approved', `${selectedActions.length} action items approved`);
-  }, [actions, selectedIds, extractedData, onApprove]);
+    toast.success(
+      t('misc:approvalModalToastApprovedTitle'),
+      selectedActions.length === 1
+        ? t('misc:approvalModalToastApprovedSelectedDescOne', { n: selectedActions.length })
+        : t('misc:approvalModalToastApprovedSelectedDescOther', { n: selectedActions.length })
+    );
+  }, [actions, selectedIds, extractedData, onApprove, t]);
 
   const handleReject = useCallback(() => {
     onReject();
-    toast.warning('Rejected', 'Playbook step has been rejected');
-  }, [onReject]);
+    toast.warning(t('misc:approvalModalToastRejectedTitle'), t('misc:approvalModalToastRejectedDesc'));
+  }, [onReject, t]);
 
   const handleClose = useCallback(() => {
     if (!isLoading) {
@@ -282,8 +296,9 @@ export const ApprovalModal = React.memo<ApprovalModalProps>(function ApprovalMod
             {stepName}
           </DialogTitle>
           <DialogDescription>
-            I found {actions.length} action item{actions.length !== 1 ? 's' : ''} from this step.
-            Please review and approve:
+            {actions.length === 1
+              ? t('misc:approvalModalDescriptionOne', { n: actions.length })
+              : t('misc:approvalModalDescriptionOther', { n: actions.length })}
           </DialogDescription>
         </DialogHeader>
 
@@ -292,14 +307,14 @@ export const ApprovalModal = React.memo<ApprovalModalProps>(function ApprovalMod
             <>
               <div className="flex items-center justify-between">
                 <span className="text-sm font-medium">
-                  {selectedCount} of {actions.length} selected
+                  {t('misc:approvalModalSelectedOfTotal', { selected: selectedCount, total: actions.length })}
                 </span>
                 <div className="flex gap-2">
                   <Button size="sm" variant="ghost" onClick={selectAll}>
-                    Select All
+                    {t('misc:approvalModalSelectAll')}
                   </Button>
                   <Button size="sm" variant="ghost" onClick={deselectAll}>
-                    Deselect All
+                    {t('misc:approvalModalDeselectAll')}
                   </Button>
                 </div>
               </div>
@@ -315,6 +330,7 @@ export const ApprovalModal = React.memo<ApprovalModalProps>(function ApprovalMod
                     onStartEdit={() => handleEdit(index)}
                     onSaveEdit={(updated) => handleSaveEdit(index, updated)}
                     onCancelEdit={handleCancelEdit}
+                    t={t}
                   />
                 ))}
               </div>
@@ -326,7 +342,7 @@ export const ApprovalModal = React.memo<ApprovalModalProps>(function ApprovalMod
               <CardHeader className="pb-3">
                 <CardTitle className="text-base flex items-center gap-2">
                   <FileText className="h-4 w-4" />
-                  Decisions
+                  {t('misc:approvalModalDecisions')}
                 </CardTitle>
               </CardHeader>
               <CardContent>
@@ -347,7 +363,7 @@ export const ApprovalModal = React.memo<ApprovalModalProps>(function ApprovalMod
               <CardHeader className="pb-3">
                 <CardTitle className="text-base flex items-center gap-2 text-yellow-700 dark:text-yellow-400">
                   <AlertTriangle className="h-4 w-4" />
-                  Risks Identified
+                  {t('misc:approvalModalRisksIdentified')}
                 </CardTitle>
               </CardHeader>
               <CardContent>
@@ -363,7 +379,7 @@ export const ApprovalModal = React.memo<ApprovalModalProps>(function ApprovalMod
                               : 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
                         }`}
                       >
-                        {risk.severity}
+                        {t(PRIORITY_LABEL_KEY[risk.severity])}
                       </span>
                       <span className="text-muted-foreground">{risk.description}</span>
                     </li>
@@ -375,17 +391,17 @@ export const ApprovalModal = React.memo<ApprovalModalProps>(function ApprovalMod
 
           {!hasActions && !hasDecisions && !hasRisks && (
             <div className="text-center py-8 text-muted-foreground">
-              No data to review for this step.
+              {t('misc:approvalModalNoData')}
             </div>
           )}
         </div>
 
         <DialogFooter className="gap-2 sm:gap-0">
           <Button variant="outline" onClick={handleClose} disabled={isLoading}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button variant="destructive" onClick={handleReject} disabled={isLoading}>
-            Reject
+            {t('misc:approvalModalReject')}
           </Button>
           {hasActions && (
             <Button
@@ -393,11 +409,11 @@ export const ApprovalModal = React.memo<ApprovalModalProps>(function ApprovalMod
               onClick={handleApproveSelected}
               disabled={isLoading || selectedCount === 0}
             >
-              Approve Selected ({selectedCount})
+              {t('misc:approvalModalApproveSelected', { n: selectedCount })}
             </Button>
           )}
           <Button onClick={handleApproveAll} disabled={isLoading || !hasActions}>
-            Approve All
+            {t('misc:approvalModalApproveAll')}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -6,6 +6,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { History, ChevronDown, ChevronRight, RotateCcw, Eye, RefreshCw } from 'lucide-react';
 import { useEstimateStore } from '@/renderer/store/useEstimateStore';
 import type { EstimateDocument } from '@/shared/types/estimate';
@@ -39,6 +40,7 @@ interface VersionInfo {
 const ISK = { format: (v: number) => formatCurrency(v, 'ISK') };
 
 export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps) {
+  const { t } = useTranslation(['costEstimate', 'common']);
   const { document, setDocument } = useEstimateStore();
   const toast = useToast();
   const [versions, setVersions] = useState<VersionInfo[]>([]);
@@ -71,11 +73,11 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
       versionList.sort((a, b) => b.version - a.version);
       setVersions(versionList);
     } catch {
-      toast.error('Failed to load version history');
+      toast.error(t('costEstimate:loadVersionHistoryFailed'));
     } finally {
       setIsLoading(false);
     }
-  }, [document?.projectId, toast]);
+  }, [document?.projectId, toast, t]);
 
   useEffect(() => {
     if (document?.projectId) loadVersions();
@@ -99,10 +101,10 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
           sourceFiles: parsed.sourceFiles || [],
         };
         setDocument(estimateDoc);
-        toast.success(`Restored version ${vd.version}`, vd.title);
+        toast.success(t('costEstimate:restoredVersionMessage', { version: vd.version }), vd.title);
       }
     } catch {
-      toast.error('Failed to restore version');
+      toast.error(t('costEstimate:restoreVersionFailed'));
     } finally {
       setRestoring(false);
       setPendingRestoreId(null);
@@ -114,12 +116,20 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
       const vd = await tauriAdapter.invoke<any>('costEstimate:get', versionId);
       if (vd) {
         toast.info(
-          `Version ${vd.version}: ${vd.title}`,
-          `${ISK.format(vd.grandTotal ?? 0)} · ${vd.sheetCount ?? 0} sheets · ${vd.itemCount ?? 0} items`
+          t('costEstimate:versionDetailMessage', { version: vd.version, title: vd.title }),
+          `${ISK.format(vd.grandTotal ?? 0)} · ${
+            (vd.sheetCount ?? 0) === 1
+              ? t('costEstimate:sheetsCountOne', { n: vd.sheetCount ?? 0 })
+              : t('costEstimate:sheetsCountOther', { n: vd.sheetCount ?? 0 })
+          } · ${
+            (vd.itemCount ?? 0) === 1
+              ? t('costEstimate:itemsCountOne', { n: vd.itemCount ?? 0 })
+              : t('costEstimate:itemsCountOther', { n: vd.itemCount ?? 0 })
+          }`
         );
       }
     } catch {
-      toast.error('Failed to load version details');
+      toast.error(t('costEstimate:loadVersionDetailsFailed'));
     }
   };
 
@@ -137,8 +147,8 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
     return (
       <div className={cn('text-center py-12 text-muted-foreground', className)}>
         <History className="h-12 w-12 mx-auto mb-4 opacity-50" />
-        <p className="font-medium">No estimate loaded</p>
-        <p className="text-sm mt-1">Load an estimate to view version history</p>
+        <p className="font-medium">{t('costEstimate:noEstimateLoadedVersion')}</p>
+        <p className="text-sm mt-1">{t('costEstimate:loadEstimateToViewHistory')}</p>
       </div>
     );
   }
@@ -150,10 +160,10 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
         <div>
           <h3 className="text-lg font-semibold flex items-center gap-2">
             <History className="h-5 w-5" />
-            Version History
+            {t('costEstimate:versionHistoryTitle')}
           </h3>
           <p className="text-sm text-muted-foreground">
-            Track changes and restore previous versions of {document.title}
+            {t('costEstimate:versionHistorySubtitle', { title: document.title })}
           </p>
         </div>
         <Button
@@ -164,7 +174,7 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
           className="gap-1.5"
         >
           <RefreshCw className={cn('h-3.5 w-3.5', isLoading && 'animate-spin')} />
-          {isLoading ? 'Loading…' : 'Refresh'}
+          {isLoading ? t('common:loading') : t('common:refresh')}
         </Button>
       </div>
 
@@ -176,7 +186,7 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
         <div className="flex items-center justify-between">
           <div>
             <h4 className="font-medium text-blue-900 dark:text-blue-100">
-              Current Version (v{document.metadata?.version || 1})
+              {t('costEstimate:currentVersionBadge', { n: document.metadata?.version || 1 })}
             </h4>
             <p className="text-sm text-blue-700 dark:text-blue-300 mt-0.5">
               {ISK.format(document.grandTotal || 0)}
@@ -186,7 +196,7 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
             'px-2 py-1 text-xs rounded-full font-medium',
             isDark ? 'bg-blue-800 text-blue-100' : 'bg-blue-200 text-blue-800'
           )}>
-            Latest
+            {t('costEstimate:latestBadge')}
           </span>
         </div>
       </div>
@@ -216,7 +226,7 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
                       onClick={() => setExpandedVersion(isExpanded ? null : version.id)}
                       className="text-muted-foreground hover:text-foreground transition-colors"
                       aria-expanded={isExpanded}
-                      aria-label={isExpanded ? 'Collapse version details' : 'Expand version details'}
+                      aria-label={isExpanded ? t('costEstimate:collapseVersionDetails') : t('costEstimate:expandVersionDetails')}
                     >
                       {isExpanded
                         ? <ChevronDown className="h-4 w-4" />
@@ -224,16 +234,16 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
                     </button>
                     <div>
                       <h4 className="font-medium flex items-center gap-2">
-                        Version {version.version}
+                        {t('costEstimate:versionLabel', { n: version.version })}
                         {isCurrent && (
                           <span className="px-2 py-0.5 text-xs bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200 rounded-full font-medium">
-                            Current
+                            {t('costEstimate:currentBadge')}
                           </span>
                         )}
                       </h4>
                       <p className="text-xs text-muted-foreground mt-0.5">
                         {formatDate(version.createdAt)}{' '}
-                        at {formatTime(version.createdAt)}
+                        {t('costEstimate:dateAtTimeConnector')} {formatTime(version.createdAt)}
                       </p>
                     </div>
                   </div>
@@ -247,7 +257,7 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
                       size="sm"
                       variant="ghost"
                       className="h-7 w-7 p-0"
-                      title="View version details"
+                      title={t('costEstimate:viewVersionDetailsTitle')}
                       onClick={() => handleViewVersion(version.id)}
                     >
                       <Eye className="h-3.5 w-3.5" />
@@ -258,7 +268,7 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
                         size="sm"
                         variant="ghost"
                         className="h-7 w-7 p-0 hover:text-emerald-600"
-                        title="Restore this version"
+                        title={t('costEstimate:restoreVersionTitle')}
                         onClick={() => setPendingRestoreId(version.id)}
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
@@ -277,17 +287,17 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
                     )}
                     {diff.sheetCount !== 0 && (
                       <span className="text-muted-foreground">
-                        Sheets {diff.sheetCount > 0 ? '+' : ''}{diff.sheetCount}
+                        {t('costEstimate:summarySheetsLabel')} {diff.sheetCount > 0 ? '+' : ''}{diff.sheetCount}
                       </span>
                     )}
                     {diff.rowCount !== 0 && (
                       <span className="text-muted-foreground">
-                        Rows {diff.rowCount > 0 ? '+' : ''}{diff.rowCount}
+                        {t('costEstimate:wordRowsLabel')} {diff.rowCount > 0 ? '+' : ''}{diff.rowCount}
                       </span>
                     )}
                     {diff.itemCount !== 0 && (
                       <span className="text-muted-foreground">
-                        Items {diff.itemCount > 0 ? '+' : ''}{diff.itemCount}
+                        {t('costEstimate:wordItemsLabel')} {diff.itemCount > 0 ? '+' : ''}{diff.itemCount}
                       </span>
                     )}
                   </div>
@@ -299,25 +309,25 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
                 <div className="px-4 pb-4 border-t border-border">
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-3 text-sm">
                     <div>
-                      <p className="text-xs text-muted-foreground">Status</p>
+                      <p className="text-xs text-muted-foreground">{t('common:status')}</p>
                       <p className="font-medium capitalize mt-0.5">{version.status}</p>
                     </div>
                     <div>
-                      <p className="text-xs text-muted-foreground">Sheets</p>
+                      <p className="text-xs text-muted-foreground">{t('costEstimate:summarySheetsLabel')}</p>
                       <p className="font-medium mt-0.5">{version.sheetCount}</p>
                     </div>
                     <div>
-                      <p className="text-xs text-muted-foreground">Total Rows</p>
+                      <p className="text-xs text-muted-foreground">{t('costEstimate:summaryTotalRowsLabel')}</p>
                       <p className="font-medium mt-0.5">{version.rowCount}</p>
                     </div>
                     <div>
-                      <p className="text-xs text-muted-foreground">Line Items</p>
+                      <p className="text-xs text-muted-foreground">{t('costEstimate:summaryLineItemsLabel')}</p>
                       <p className="font-medium mt-0.5">{version.itemCount}</p>
                     </div>
                   </div>
                   {version.notes && (
                     <div className="mt-3">
-                      <p className="text-xs text-muted-foreground mb-1">Notes</p>
+                      <p className="text-xs text-muted-foreground mb-1">{t('common:notes')}</p>
                       <p className="text-sm bg-muted/50 p-2 rounded-md leading-relaxed">
                         {version.notes}
                       </p>
@@ -334,8 +344,8 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
       {versions.length === 0 && !isLoading && (
         <div className="text-center py-8 text-muted-foreground">
           <History className="h-8 w-8 mx-auto mb-2 opacity-50" />
-          <p className="font-medium text-sm">No version history available</p>
-          <p className="text-xs mt-1">Save this estimate to start tracking versions</p>
+          <p className="font-medium text-sm">{t('costEstimate:noVersionHistory')}</p>
+          <p className="text-xs mt-1">{t('costEstimate:saveToStartTracking')}</p>
         </div>
       )}
 
@@ -344,9 +354,9 @@ export function VersionHistoryPanel({ className = '' }: VersionHistoryPanelProps
         open={!!pendingRestoreId}
         onOpenChange={(v) => { if (!v && !restoring) setPendingRestoreId(null); }}
         onConfirm={handleRestoreConfirmed}
-        title="Restore this version?"
-        description="This will replace the current estimate with the selected version. Any unsaved changes to the current version will be lost."
-        confirmText={restoring ? 'Restoring…' : 'Restore'}
+        title={t('costEstimate:restoreConfirmTitle')}
+        description={t('costEstimate:restoreConfirmDescription')}
+        confirmText={restoring ? t('costEstimate:restoringLabel') : t('costEstimate:restoreButton')}
         variant="destructive"
         loading={restoring}
       />

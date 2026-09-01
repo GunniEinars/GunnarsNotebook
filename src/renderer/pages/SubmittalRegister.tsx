@@ -4,6 +4,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { downloadCSV, printHtmlReport } from '../lib/exportUtils';
 import {
   Plus, Edit2, Trash2, X, Download, Printer,
@@ -36,20 +37,20 @@ interface Submittal extends SubmittalWire {
   projectName?: string;
 }
 
-const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.ElementType }> = {
-  draft:         { label: 'Draft',          color: 'bg-gray-100 text-gray-700 border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600', icon: FileCheck },
-  submitted:     { label: 'Submitted',      color: 'bg-blue-100 text-blue-700 border-blue-300 dark:bg-blue-900/40 dark:text-blue-300 dark:border-blue-700', icon: Clock },
-  under_review:  { label: 'Under Review',   color: 'bg-amber-100 text-amber-700 border-amber-300 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-700', icon: AlertTriangle },
-  approved:      { label: 'Approved',       color: 'bg-green-100 text-green-700 border-green-300 dark:bg-green-900/40 dark:text-green-300 dark:border-green-700', icon: CheckCircle2 },
-  approved_as_noted: { label: 'Approved as Noted', color: 'bg-teal-100 text-teal-700 border-teal-300 dark:bg-teal-900/40 dark:text-teal-300 dark:border-teal-700', icon: CheckCircle2 },
-  rejected:      { label: 'Rejected',       color: 'bg-red-100 text-red-700 border-red-300 dark:bg-red-900/40 dark:text-red-300 dark:border-red-700', icon: XCircle },
-  revise_resubmit: { label: 'Revise & Resubmit', color: 'bg-orange-100 text-orange-700 border-orange-300 dark:bg-orange-900/40 dark:text-orange-300 dark:border-orange-700', icon: Edit2 },
+const STATUS_CONFIG: Record<string, { labelKey: string; color: string; icon: React.ElementType }> = {
+  draft:         { labelKey: 'registers:submittalStatusDraft',          color: 'bg-gray-100 text-gray-700 border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600', icon: FileCheck },
+  submitted:     { labelKey: 'registers:submittalStatusSubmitted',      color: 'bg-blue-100 text-blue-700 border-blue-300 dark:bg-blue-900/40 dark:text-blue-300 dark:border-blue-700', icon: Clock },
+  under_review:  { labelKey: 'registers:submittalStatusUnderReview',   color: 'bg-amber-100 text-amber-700 border-amber-300 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-700', icon: AlertTriangle },
+  approved:      { labelKey: 'registers:submittalStatusApproved',       color: 'bg-green-100 text-green-700 border-green-300 dark:bg-green-900/40 dark:text-green-300 dark:border-green-700', icon: CheckCircle2 },
+  approved_as_noted: { labelKey: 'registers:submittalStatusApprovedAsNoted', color: 'bg-teal-100 text-teal-700 border-teal-300 dark:bg-teal-900/40 dark:text-teal-300 dark:border-teal-700', icon: CheckCircle2 },
+  rejected:      { labelKey: 'registers:submittalStatusRejected',       color: 'bg-red-100 text-red-700 border-red-300 dark:bg-red-900/40 dark:text-red-300 dark:border-red-700', icon: XCircle },
+  revise_resubmit: { labelKey: 'registers:submittalStatusReviseResubmit', color: 'bg-orange-100 text-orange-700 border-orange-300 dark:bg-orange-900/40 dark:text-orange-300 dark:border-orange-700', icon: Edit2 },
 };
 
-const TYPE_LABELS: Record<string, string> = {
-  shop_drawing: 'Shop Drawing', specification: 'Specification',
-  material_sample: 'Material Sample', method_statement: 'Method Statement',
-  calculation: 'Calculation', other: 'Other',
+const TYPE_LABEL_KEY: Record<string, string> = {
+  shop_drawing: 'registers:submittalTypeShopDrawing', specification: 'registers:submittalTypeSpecification',
+  material_sample: 'registers:submittalTypeMaterialSample', method_statement: 'registers:submittalTypeMethodStatement',
+  calculation: 'registers:submittalTypeCalculation', other: 'registers:submittalTypeOther',
 };
 
 function isOverdue(s: Submittal): boolean {
@@ -81,11 +82,12 @@ function SubmittalForm({
   const [projectId, setProjectId] = useState(fixedProjectId || initial?.projectId || '');
   const [saving, setSaving] = useState(false);
   const toast = useToast();
+  const { t } = useTranslation(['registers', 'common']);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) { toast.error('Title is required'); return; }
-    if (!projectId) { toast.error('Project is required'); return; }
+    if (!title.trim()) { toast.error(t('registers:submittalTitleRequiredError')); return; }
+    if (!projectId) { toast.error(t('registers:submittalProjectRequiredError')); return; }
     setSaving(true);
     try {
       await onSave({ title, submittalNumber, description, submittalType, status, revision, submittedBy, submittedTo, dueDate: dueDate?.getTime(), reviewComments, projectId });
@@ -97,9 +99,9 @@ function SubmittalForm({
       <div className="grid grid-cols-2 gap-4">
         {!fixedProjectId && (
           <div className="col-span-2 space-y-1.5">
-            <Label>Project *</Label>
+            <Label>{t('registers:projectRequired')}</Label>
             <Select value={projectId} onValueChange={setProjectId}>
-              <SelectTrigger><SelectValue placeholder="Select project" /></SelectTrigger>
+              <SelectTrigger><SelectValue placeholder={t('registers:selectProject')} /></SelectTrigger>
               <SelectContent>
                 {projects.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
               </SelectContent>
@@ -107,59 +109,59 @@ function SubmittalForm({
           </div>
         )}
         <div className="space-y-1.5">
-          <Label htmlFor="subNo">Submittal No.</Label>
-          <Input id="subNo" value={submittalNumber} onChange={e => setSubmittalNumber(e.target.value)} placeholder="SUB-001" />
+          <Label htmlFor="subNo">{t('registers:submittalNoLabel')}</Label>
+          <Input id="subNo" value={submittalNumber} onChange={e => setSubmittalNumber(e.target.value)} placeholder={t('registers:submittalNoPlaceholder')} />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="rev">Revision</Label>
-          <Input id="rev" value={revision} onChange={e => setRevision(e.target.value)} placeholder="A" />
+          <Label htmlFor="rev">{t('registers:revisionLabel')}</Label>
+          <Input id="rev" value={revision} onChange={e => setRevision(e.target.value)} placeholder={t('registers:revisionPlaceholder')} />
         </div>
         <div className="col-span-2 space-y-1.5">
-          <Label htmlFor="title">Title *</Label>
+          <Label htmlFor="title">{t('registers:titleRequired')}</Label>
           <Input id="title" value={title} onChange={e => setTitle(e.target.value)} placeholder="Burðarþolsteikningar — Þak" required />
         </div>
         <div className="space-y-1.5">
-          <Label>Type</Label>
+          <Label>{t('common:type')}</Label>
           <Select value={submittalType} onValueChange={setSubmittalType}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
-              {Object.entries(TYPE_LABELS).map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
+              {Object.keys(TYPE_LABEL_KEY).map((v) => <SelectItem key={v} value={v}>{t(TYPE_LABEL_KEY[v])}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
         <div className="space-y-1.5">
-          <Label>Status</Label>
+          <Label>{t('common:status')}</Label>
           <Select value={status} onValueChange={setStatus}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
-              {Object.entries(STATUS_CONFIG).map(([v, c]) => <SelectItem key={v} value={v}>{c.label}</SelectItem>)}
+              {Object.keys(STATUS_CONFIG).map((v) => <SelectItem key={v} value={v}>{t(STATUS_CONFIG[v].labelKey)}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="subBy">Submitted By</Label>
-          <Input id="subBy" value={submittedBy} onChange={e => setSubmittedBy(e.target.value)} placeholder="Verkís hf." />
+          <Label htmlFor="subBy">{t('registers:submittedByLabel')}</Label>
+          <Input id="subBy" value={submittedBy} onChange={e => setSubmittedBy(e.target.value)} placeholder={t('registers:submittedByPlaceholder')} />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="subTo">Submitted To</Label>
-          <Input id="subTo" value={submittedTo} onChange={e => setSubmittedTo(e.target.value)} placeholder="Aðalverktaki" />
+          <Label htmlFor="subTo">{t('registers:submittedTo')}</Label>
+          <Input id="subTo" value={submittedTo} onChange={e => setSubmittedTo(e.target.value)} placeholder={t('registers:submittedToPlaceholder')} />
         </div>
         <div className="space-y-1.5">
-          <Label>Due Date</Label>
+          <Label>{t('common:dueDate')}</Label>
           <DatePicker date={dueDate} setDate={setDueDate} />
         </div>
         <div className="col-span-2 space-y-1.5">
-          <Label htmlFor="desc">Description</Label>
+          <Label htmlFor="desc">{t('common:description')}</Label>
           <Textarea id="desc" value={description} onChange={e => setDescription(e.target.value)} rows={2} />
         </div>
         <div className="col-span-2 space-y-1.5">
-          <Label htmlFor="rc">Review Comments</Label>
-          <Textarea id="rc" value={reviewComments} onChange={e => setReviewComments(e.target.value)} rows={2} placeholder="Reviewer notes..." />
+          <Label htmlFor="rc">{t('registers:reviewCommentsLabel')}</Label>
+          <Textarea id="rc" value={reviewComments} onChange={e => setReviewComments(e.target.value)} rows={2} placeholder={t('registers:reviewerNotesPlaceholder')} />
         </div>
       </div>
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
-        <Button type="submit" disabled={saving}>{saving ? 'Saving…' : initial?.id ? 'Update' : 'Create'}</Button>
+        <Button type="button" variant="outline" onClick={onCancel}>{t('common:cancel')}</Button>
+        <Button type="submit" disabled={saving}>{saving ? t('common:saving') : initial?.id ? t('common:update') : t('common:create')}</Button>
       </DialogFooter>
     </form>
   );
@@ -171,6 +173,7 @@ interface Props { projectId?: string; }
 
 export function SubmittalRegister({ projectId: fixedProjectId }: Props = {}) {
   const toast = useToast();
+  const { t } = useTranslation(['registers', 'common']);
   const [submittals, setSubmittals] = useState<Submittal[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
@@ -192,9 +195,9 @@ export function SubmittalRegister({ projectId: fixedProjectId }: Props = {}) {
       const enriched = (subs || []).map(s => ({ ...s, projectName: projMap[s.projectId] || s.projectId }));
       setSubmittals(enriched);
       setProjects(projs || []);
-    } catch { toast.error('Failed to load submittals'); }
+    } catch { toast.error(t('registers:loadSubmittalsFailed')); }
     finally { setLoading(false); }
-  }, [fixedProjectId]);
+  }, [fixedProjectId, t]);
 
   useEffect(() => {
     loadData();
@@ -226,10 +229,10 @@ export function SubmittalRegister({ projectId: fixedProjectId }: Props = {}) {
       const result = await tauriAdapter.invoke<Submittal>('submittal:create', { data });
       if (!result) throw new Error('No result');
       emitDataChanged({ type: 'submittal', action: 'create', id: result.id });
-      toast.success(`Submittal "${data.title}" created`);
+      toast.success(t('registers:submittalCreatedToast', { title: data.title }));
       setFormOpen(false);
       loadData();
-    } catch (e) { toast.error(`Failed: ${e}`); throw e; }
+    } catch (e) { toast.error(t('registers:submittalFailedToast', { error: e })); throw e; }
   };
 
   const handleUpdate = async (data: Partial<Submittal>) => {
@@ -237,10 +240,10 @@ export function SubmittalRegister({ projectId: fixedProjectId }: Props = {}) {
     try {
       await tauriAdapter.invoke('submittal:update', { id: editing.id, data });
       emitDataChanged({ type: 'submittal', action: 'update', id: editing.id });
-      toast.success('Submittal updated');
+      toast.success(t('registers:submittalUpdatedToast'));
       setEditing(null);
       loadData();
-    } catch (e) { toast.error(`Failed: ${e}`); throw e; }
+    } catch (e) { toast.error(t('registers:submittalFailedToast', { error: e })); throw e; }
   };
 
   const handleDelete = async () => {
@@ -248,27 +251,30 @@ export function SubmittalRegister({ projectId: fixedProjectId }: Props = {}) {
     try {
       await tauriAdapter.invoke('submittal:delete', { id: deleting.id });
       emitDataChanged({ type: 'submittal', action: 'delete', id: deleting.id });
-      toast.success('Submittal deleted');
+      toast.success(t('registers:submittalDeletedToast'));
       setDeleting(null);
       loadData();
-    } catch (e) { toast.error(`Failed: ${e}`); }
+    } catch (e) { toast.error(t('registers:submittalFailedToast', { error: e })); }
   };
 
   const handleExportCSV = () => {
     const rows = filtered.map(s => [
-      s.submittalNumber, s.title, TYPE_LABELS[s.submittalType] || s.submittalType,
-      STATUS_CONFIG[s.status]?.label || s.status, s.revision,
+      s.submittalNumber, s.title, t(TYPE_LABEL_KEY[s.submittalType] ?? 'registers:submittalTypeOther'),
+      t(STATUS_CONFIG[s.status]?.labelKey ?? 'registers:submittalStatusDraft'), s.revision,
       s.submittedBy, s.submittedTo,
       s.dueDate ? formatDate(s.dueDate) : '',
       s.projectName || s.projectId,
-      isOverdue(s) ? 'Yes' : 'No',
+      isOverdue(s) ? t('common:yes') : t('common:no'),
     ]);
-    downloadCSV(['No.','Title','Type','Status','Rev','From','To','Due Date','Project','Overdue'], rows, 'submittals.csv');
-    toast.success('CSV exported');
+    downloadCSV([
+      t('registers:submittalNoColumn'), t('common:title'), t('common:type'), t('common:status'), t('registers:revColumn'),
+      t('registers:fromColumnShort'), t('registers:toColumnShort'), t('registers:dueDateColumn'), t('common:project'), t('registers:overdue'),
+    ], rows, 'submittals.csv');
+    toast.success(t('registers:csvExportedToast'));
   };
 
   const handlePrint = () => {
-    const html = `<!DOCTYPE html><html><head><title>Submittal Register</title>
+    const html = `<!DOCTYPE html><html><head><title>${t('registers:submittalRegisterTitle')}</title>
 <style>
   @page{margin:0}body{margin:16mm;font-family:Arial,sans-serif;font-size:11px}
   h1{font-size:16px;margin-bottom:4px}p{color:#666;margin:0 0 12px}
@@ -278,16 +284,16 @@ export function SubmittalRegister({ projectId: fixedProjectId }: Props = {}) {
   tr:nth-child(even)td{background:#f8fafc}
   .overdue{color:#dc2626;font-weight:700}
 </style></head><body>
-<h1>Submittal Register</h1>
-<p>Generated ${formatDate(Date.now())} · ${filtered.length} submittals</p>
+<h1>${t('registers:submittalRegisterTitle')}</h1>
+<p>${t('registers:printGeneratedSubmittalsCount', { date: formatDate(Date.now()), n: filtered.length })}</p>
 <table><thead><tr>
-  <th>No.</th><th>Title</th><th>Type</th><th>Status</th><th>Rev</th><th>Submitted By</th><th>Submitted To</th><th>Due</th><th>Project</th>
+  <th>${t('registers:submittalNoColumn')}</th><th>${t('common:title')}</th><th>${t('common:type')}</th><th>${t('common:status')}</th><th>${t('registers:revColumn')}</th><th>${t('registers:submittedByLabel')}</th><th>${t('registers:submittedTo')}</th><th>${t('registers:dueColumnShort')}</th><th>${t('common:project')}</th>
 </tr></thead><tbody>
 ${filtered.map(s => `<tr>
   <td>${s.submittalNumber}</td>
   <td>${s.title}</td>
-  <td>${TYPE_LABELS[s.submittalType] || s.submittalType}</td>
-  <td>${STATUS_CONFIG[s.status]?.label || s.status}</td>
+  <td>${t(TYPE_LABEL_KEY[s.submittalType] ?? 'registers:submittalTypeOther')}</td>
+  <td>${t(STATUS_CONFIG[s.status]?.labelKey ?? 'registers:submittalStatusDraft')}</td>
   <td>${s.revision}</td>
   <td>${s.submittedBy}</td>
   <td>${s.submittedTo}</td>
@@ -296,7 +302,7 @@ ${filtered.map(s => `<tr>
 </tr>`).join('')}
 </tbody></table></body></html>`;
     printHtmlReport(html);
-    toast.success('Sent to printer');
+    toast.success(t('registers:sentToPrinterToast'));
   };
 
   return (
@@ -306,14 +312,14 @@ ${filtered.map(s => `<tr>
           <div>
             <h1 className="text-2xl font-bold flex items-center gap-2">
               <FileCheck className="h-6 w-6 text-primary" />
-              Submittal Register
+              {t('registers:submittalRegisterTitle')}
             </h1>
             <p className="text-sm text-muted-foreground mt-0.5">
-              Shop drawings, specifications, samples and technical approvals
+              {t('registers:submittalRegisterSubtitle')}
             </p>
           </div>
           <Button onClick={() => setFormOpen(true)} className="gap-2">
-            <Plus className="h-4 w-4" />New Submittal
+            <Plus className="h-4 w-4" />{t('registers:newSubmittalButton')}
           </Button>
         </div>
       )}
@@ -321,10 +327,10 @@ ${filtered.map(s => `<tr>
       {/* Stats */}
       <div className="grid grid-cols-4 gap-3">
         {[
-          { label: 'Total', value: submittals.length, cls: '' },
-          { label: 'Pending Review', value: submittals.filter(s => ['submitted','under_review'].includes(s.status)).length, cls: 'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30' },
-          { label: 'Approved', value: submittals.filter(s => s.status.startsWith('approved')).length, cls: 'border-green-300 bg-green-50 dark:border-green-800 dark:bg-green-950/30' },
-          { label: 'Overdue', value: overdueCount, cls: overdueCount > 0 ? 'border-red-300 bg-red-50 dark:border-red-800 dark:bg-red-950/30' : '' },
+          { label: t('common:total'), value: submittals.length, cls: '' },
+          { label: t('registers:pendingReviewLabel'), value: submittals.filter(s => ['submitted','under_review'].includes(s.status)).length, cls: 'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30' },
+          { label: t('registers:submittalStatusApproved'), value: submittals.filter(s => s.status.startsWith('approved')).length, cls: 'border-green-300 bg-green-50 dark:border-green-800 dark:bg-green-950/30' },
+          { label: t('registers:overdue'), value: overdueCount, cls: overdueCount > 0 ? 'border-red-300 bg-red-50 dark:border-red-800 dark:bg-red-950/30' : '' },
         ].map(stat => (
           <div key={stat.label} className={`rounded-lg border p-3 text-center ${stat.cls}`}>
             <div className="text-2xl font-bold">{stat.value}</div>
@@ -335,54 +341,54 @@ ${filtered.map(s => `<tr>
 
       {/* Toolbar */}
       <div className="flex items-center gap-2 flex-wrap">
-        <Input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search submittals…" className="h-9 w-60" />
+        <Input value={search} onChange={e => setSearch(e.target.value)} placeholder={t('registers:searchSubmittalsPlaceholder')} className="h-9 w-60" />
         {!fixedProjectId && (
           <Select value={projectFilter} onValueChange={setProjectFilter}>
-            <SelectTrigger className="h-9 w-44"><SelectValue placeholder="All Projects" /></SelectTrigger>
+            <SelectTrigger className="h-9 w-44"><SelectValue placeholder={t('registers:allProjects')} /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Projects</SelectItem>
+              <SelectItem value="all">{t('registers:allProjects')}</SelectItem>
               {projects.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
             </SelectContent>
           </Select>
         )}
         <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="h-9 w-44"><SelectValue placeholder="All Statuses" /></SelectTrigger>
+          <SelectTrigger className="h-9 w-44"><SelectValue placeholder={t('registers:allStatusesTitleCase')} /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Statuses</SelectItem>
-            {Object.entries(STATUS_CONFIG).map(([v, c]) => <SelectItem key={v} value={v}>{c.label}</SelectItem>)}
+            <SelectItem value="all">{t('registers:allStatusesTitleCase')}</SelectItem>
+            {Object.keys(STATUS_CONFIG).map((v) => <SelectItem key={v} value={v}>{t(STATUS_CONFIG[v].labelKey)}</SelectItem>)}
           </SelectContent>
         </Select>
         {(projectFilter !== 'all' || statusFilter !== 'all' || search) && (
           <Button variant="ghost" size="sm" onClick={() => { setProjectFilter('all'); setStatusFilter('all'); setSearch(''); }} className="h-9 gap-1">
-            <X className="h-3 w-3" />Clear
+            <X className="h-3 w-3" />{t('common:clear')}
           </Button>
         )}
         <div className="ml-auto flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">{filtered.length} of {submittals.length}</span>
+          <span className="text-xs text-muted-foreground">{t('registers:filteredOfTotal', { filtered: filtered.length, total: submittals.length })}</span>
           <Button variant="outline" size="sm" onClick={handleExportCSV} className="gap-1.5"><Download className="h-4 w-4" />CSV</Button>
-          <Button variant="outline" size="sm" onClick={handlePrint} className="gap-1.5"><Printer className="h-4 w-4" />Print</Button>
-          {fixedProjectId && <Button size="sm" onClick={() => setFormOpen(true)} className="gap-1.5"><Plus className="h-4 w-4" />New</Button>}
+          <Button variant="outline" size="sm" onClick={handlePrint} className="gap-1.5"><Printer className="h-4 w-4" />{t('registers:printButton')}</Button>
+          {fixedProjectId && <Button size="sm" onClick={() => setFormOpen(true)} className="gap-1.5"><Plus className="h-4 w-4" />{t('common:newButton')}</Button>}
         </div>
       </div>
 
       {/* Table */}
       {loading ? (
-        <div className="text-center py-10 text-muted-foreground text-sm">Loading…</div>
+        <div className="text-center py-10 text-muted-foreground text-sm">{t('common:loading')}</div>
       ) : filtered.length === 0 ? (
         <div className="text-center py-16 text-muted-foreground text-sm">
-          {submittals.length === 0 ? 'No submittals yet — create the first one.' : 'No submittals match your filters.'}
+          {submittals.length === 0 ? t('registers:noSubmittalsYet') : t('registers:noSubmittalsMatchFilters')}
         </div>
       ) : (
         <div className="rounded-lg border overflow-hidden">
           <table className="w-full text-sm">
             <thead className="bg-muted/60">
               <tr className="text-xs text-muted-foreground font-semibold uppercase tracking-wide">
-                <th className="text-left p-3">No. / Title</th>
-                <th className="text-left p-3">Type</th>
-                <th className="text-left p-3">Status</th>
-                <th className="text-left p-3">Submitted To</th>
-                <th className="text-left p-3">Due</th>
-                {!fixedProjectId && <th className="text-left p-3">Project</th>}
+                <th className="text-left p-3">{t('registers:noTitleColumn')}</th>
+                <th className="text-left p-3">{t('common:type')}</th>
+                <th className="text-left p-3">{t('common:status')}</th>
+                <th className="text-left p-3">{t('registers:submittedTo')}</th>
+                <th className="text-left p-3">{t('registers:dueColumnShort')}</th>
+                {!fixedProjectId && <th className="text-left p-3">{t('common:project')}</th>}
                 <th className="p-3"></th>
               </tr>
             </thead>
@@ -397,10 +403,10 @@ ${filtered.map(s => `<tr>
                       <div className="font-medium">{s.submittalNumber ? `${s.submittalNumber} — ` : ''}{s.title}</div>
                       {s.description && <div className="text-xs text-muted-foreground line-clamp-1 mt-0.5">{s.description}</div>}
                     </td>
-                    <td className="p-3 text-xs text-muted-foreground">{TYPE_LABELS[s.submittalType] || s.submittalType}</td>
+                    <td className="p-3 text-xs text-muted-foreground">{t(TYPE_LABEL_KEY[s.submittalType] ?? 'registers:submittalTypeOther')}</td>
                     <td className="p-3">
                       <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium border ${sc.color}`}>
-                        <StatusIcon className="h-3 w-3" />{sc.label}
+                        <StatusIcon className="h-3 w-3" />{t(sc.labelKey)}
                       </span>
                     </td>
                     <td className="p-3 text-xs text-muted-foreground">{s.submittedTo || '—'}</td>
@@ -433,7 +439,7 @@ ${filtered.map(s => `<tr>
       {/* Create dialog */}
       <Dialog open={formOpen} onOpenChange={v => !v && setFormOpen(false)}>
         <DialogContent className="sm:max-w-[560px] max-h-[90vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>New Submittal</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{t('registers:newSubmittalButton')}</DialogTitle></DialogHeader>
           <SubmittalForm projects={projects} fixedProjectId={fixedProjectId} onSave={handleCreate} onCancel={() => setFormOpen(false)} />
         </DialogContent>
       </Dialog>
@@ -441,7 +447,7 @@ ${filtered.map(s => `<tr>
       {/* Edit dialog */}
       <Dialog open={!!editing} onOpenChange={v => !v && setEditing(null)}>
         <DialogContent className="sm:max-w-[560px] max-h-[90vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>Edit Submittal</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{t('registers:editSubmittalDialogTitle')}</DialogTitle></DialogHeader>
           {editing && <SubmittalForm initial={editing} projects={projects} fixedProjectId={fixedProjectId} onSave={handleUpdate} onCancel={() => setEditing(null)} />}
         </DialogContent>
       </Dialog>
@@ -450,10 +456,10 @@ ${filtered.map(s => `<tr>
       <ConfirmDialog
         open={!!deleting}
         onOpenChange={v => !v && setDeleting(null)}
-        title="Delete Submittal"
-        description={`Delete "${deleting?.title}"? This cannot be undone.`}
+        title={t('registers:deleteSubmittalTitle')}
+        description={t('registers:deleteSubmittalConfirmDescription', { title: deleting?.title })}
         onConfirm={handleDelete}
-        confirmText="Delete"
+        confirmText={t('common:delete')}
         variant="destructive"
       />
     </div>

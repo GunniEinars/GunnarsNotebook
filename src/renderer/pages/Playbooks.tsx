@@ -6,6 +6,7 @@
  */
 
 import { useState, useCallback, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Workflow,
   Play,
@@ -48,37 +49,38 @@ import { formatDateShort, formatTime } from '../lib/dateFormat';
 
 const TRIGGER_META: Record<
   PlaybookTriggerType,
-  { label: string; icon: React.ComponentType<{ className?: string }>; color: string }
+  { labelKey: string; icon: React.ComponentType<{ className?: string }>; color: string }
 > = {
-  scheduled: { label: 'Scheduled',  icon: Clock,      color: 'bg-blue-500/15 text-blue-400 border-blue-500/30' },
-  event:      { label: 'Event',      icon: Zap,        color: 'bg-purple-500/15 text-purple-400 border-purple-500/30' },
-  threshold:  { label: 'Threshold',  icon: GitBranch,  color: 'bg-amber-500/15 text-amber-400 border-amber-500/30' },
-  manual:     { label: 'Manual',     icon: Hand,       color: 'bg-slate-500/15 text-slate-400 border-slate-500/30' },
+  scheduled: { labelKey: 'misc:playbooksTriggerScheduled', icon: Clock,      color: 'bg-blue-500/15 text-blue-400 border-blue-500/30' },
+  event:      { labelKey: 'misc:playbooksTriggerEvent',      icon: Zap,        color: 'bg-purple-500/15 text-purple-400 border-purple-500/30' },
+  threshold:  { labelKey: 'misc:playbooksTriggerThreshold',  icon: GitBranch,  color: 'bg-amber-500/15 text-amber-400 border-amber-500/30' },
+  manual:     { labelKey: 'misc:playbooksTriggerManual',     icon: Hand,       color: 'bg-slate-500/15 text-slate-400 border-slate-500/30' },
 };
 
 // ── Status badge config ──────────────────────────────────────────────────────
 
-function StatusBadge({ status }: { status: PlaybookExecutionStatus }) {
-  const cfg: Record<PlaybookExecutionStatus, { icon: React.ComponentType<{ className?: string }>; label: string; color: string }> = {
-    running:   { icon: Loader2,      label: 'Running',   color: 'text-blue-400' },
-    completed: { icon: CheckCircle2, label: 'Completed', color: 'text-emerald-400' },
-    failed:    { icon: XCircle,      label: 'Failed',    color: 'text-red-400' },
-    cancelled: { icon: XCircle,      label: 'Cancelled', color: 'text-slate-400' },
-    paused:    { icon: PauseCircle,  label: 'Paused',    color: 'text-amber-400' },
-    pending:   { icon: AlertCircle,  label: 'Pending',   color: 'text-slate-400' },
-  };
-  const { icon: Icon, label, color } = cfg[status] ?? cfg.pending;
+const STATUS_CFG: Record<PlaybookExecutionStatus, { icon: React.ComponentType<{ className?: string }>; labelKey: string; color: string }> = {
+  running:   { icon: Loader2,      labelKey: 'misc:playbooksStatusRunning',   color: 'text-blue-400' },
+  completed: { icon: CheckCircle2, labelKey: 'misc:playbooksStatusCompleted', color: 'text-emerald-400' },
+  failed:    { icon: XCircle,      labelKey: 'misc:playbooksStatusFailed',    color: 'text-red-400' },
+  cancelled: { icon: XCircle,      labelKey: 'misc:playbooksStatusCancelled', color: 'text-slate-400' },
+  paused:    { icon: PauseCircle,  labelKey: 'misc:playbooksStatusPaused',    color: 'text-amber-400' },
+  pending:   { icon: AlertCircle,  labelKey: 'misc:playbooksStatusPending',   color: 'text-slate-400' },
+};
+
+function StatusBadge({ status, t }: { status: PlaybookExecutionStatus; t: (key: string) => string }) {
+  const { icon: Icon, labelKey, color } = STATUS_CFG[status] ?? STATUS_CFG.pending;
   return (
     <span className={`flex items-center gap-1 text-xs ${color}`}>
       <Icon className={`w-3.5 h-3.5 ${status === 'running' ? 'animate-spin' : ''}`} />
-      {label}
+      {t(labelKey)}
     </span>
   );
 }
 
 // ── Execution History Row ────────────────────────────────────────────────────
 
-function ExecutionRow({ execution, playbookName }: { execution: PlaybookExecution; playbookName: string }) {
+function ExecutionRow({ execution, playbookName, t }: { execution: PlaybookExecution; playbookName: string; t: (key: string, options?: Record<string, unknown>) => string }) {
   const started = new Date(execution.startedAt);
   const updated = new Date(execution.updatedAt);
   const durationMs = updated.getTime() - started.getTime();
@@ -90,12 +92,12 @@ function ExecutionRow({ execution, playbookName }: { execution: PlaybookExecutio
   return (
     <div className="flex items-center justify-between py-2 px-3 rounded-lg bg-white/3 hover:bg-white/5 transition-colors text-sm">
       <div className="flex items-center gap-3 min-w-0">
-        <StatusBadge status={execution.status} />
+        <StatusBadge status={execution.status} t={t} />
         <span className="font-medium text-white/80 truncate">{playbookName}</span>
         <span className="text-white/40 text-xs shrink-0">{execution.context.trigger ?? 'manual'}</span>
       </div>
       <div className="flex items-center gap-4 shrink-0 text-white/40 text-xs">
-        <span>{execution.results.length} steps</span>
+        <span>{t('misc:playbooksStepsCount', { n: execution.results.length })}</span>
         <span>{durationStr}</span>
         <span>{formatTime(started)}</span>
       </div>
@@ -105,15 +107,17 @@ function ExecutionRow({ execution, playbookName }: { execution: PlaybookExecutio
 
 // ── Playbook Card ────────────────────────────────────────────────────────────
 
-const CATEGORY_LABELS: Record<string, string> = {
-  rfi: 'RFI', submittal: 'Submittal', meeting: 'Meeting',
-  project: 'Project', weekly: 'Weekly', catchup: 'CatchUp',
+// 'rfi' has no translation key — RFI is a proper-noun acronym, not translated chrome.
+const CATEGORY_LABEL_KEY: Record<string, string | undefined> = {
+  submittal: 'misc:playbooksCategorySubmittal', meeting: 'misc:playbooksCategoryMeeting',
+  project: 'misc:playbooksCategoryProject', weekly: 'misc:playbooksCategoryWeekly', catchup: 'misc:playbooksCategoryCatchup',
 };
 
 function PlaybookCard({ playbook, executions }: {
   playbook: import('../lib/playbooks').Playbook;
   executions: PlaybookExecution[];
 }) {
+  const { t } = useTranslation(['misc']);
   const { success, error } = useToast();
   const [running, setRunning] = useState(false);
   const [showSteps, setShowSteps] = useState(false);
@@ -128,22 +132,24 @@ function PlaybookCard({ playbook, executions }: {
 
   const handleToggle = useCallback(() => {
     registerPlaybook({ ...playbook, enabled: !playbook.enabled });
-    success(playbook.enabled ? `"${playbook.name}" disabled` : `"${playbook.name}" enabled`);
-  }, [playbook, registerPlaybook, success]);
+    success(playbook.enabled
+      ? t('misc:playbooksToastDisabled', { name: playbook.name })
+      : t('misc:playbooksToastEnabled', { name: playbook.name }));
+  }, [playbook, registerPlaybook, success, t]);
 
   const handleRunNow = useCallback(async () => {
     const engine = getPlaybookEngine();
-    if (!engine) { error('Playbook engine not ready. Wait a few seconds after startup.'); return; }
+    if (!engine) { error(t('misc:playbooksEngineNotReady')); return; }
     setRunning(true);
     try {
       await engine.executePlaybook(playbook.id, { trigger: 'manual' });
-      success(`"${playbook.name}" started`);
+      success(t('misc:playbooksToastStarted', { name: playbook.name }));
     } catch (err) {
-      error(`Failed: ${err instanceof Error ? err.message : String(err)}`);
+      error(t('misc:playbooksToastFailed', { error: err instanceof Error ? err.message : String(err) }));
     } finally {
       setRunning(false);
     }
-  }, [playbook, success, error]);
+  }, [playbook, success, error, t]);
 
   return (
     <Card className={`border transition-colors ${playbook.enabled ? 'border-white/10 bg-white/4' : 'border-white/5 bg-white/2 opacity-60'}`}>
@@ -154,48 +160,54 @@ function PlaybookCard({ playbook, executions }: {
               <span className="font-semibold text-white/90 text-sm">{playbook.name}</span>
               <Badge variant="outline" className={`text-[10px] px-1.5 py-0 border ${triggerMeta.color}`}>
                 <TriggerIcon className="w-2.5 h-2.5 mr-1" />
-                {triggerMeta.label}
+                {t(triggerMeta.labelKey)}
               </Badge>
               {playbook.category && (
                 <Badge variant="outline" className="text-[10px] px-1.5 py-0 border border-white/15 text-white/40">
-                  {CATEGORY_LABELS[playbook.category] ?? playbook.category}
+                  {playbook.category === 'rfi'
+                    ? 'RFI'
+                    : CATEGORY_LABEL_KEY[playbook.category]
+                      ? t(CATEGORY_LABEL_KEY[playbook.category]!)
+                      : playbook.category}
                 </Badge>
               )}
             </div>
             <p className="text-white/50 text-xs mt-1 leading-relaxed">{playbook.description}</p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <button onClick={handleToggle} className="text-white/50 hover:text-white/80 transition-colors" title={playbook.enabled ? 'Disable' : 'Enable'}>
+            <button onClick={handleToggle} className="text-white/50 hover:text-white/80 transition-colors" title={playbook.enabled ? t('misc:playbooksDisable') : t('misc:playbooksEnable')}>
               {playbook.enabled ? <ToggleRight className="w-5 h-5 text-emerald-400" /> : <ToggleLeft className="w-5 h-5" />}
             </button>
             <Button size="sm" variant="outline" onClick={handleRunNow} disabled={running || !playbook.enabled} className="h-7 px-2 text-xs border-white/15 hover:border-white/30">
               {running ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
-              <span className="ml-1">{running ? 'Running…' : 'Run Now'}</span>
+              <span className="ml-1">{running ? t('misc:playbooksRunning') : t('misc:playbooksRunNow')}</span>
             </Button>
           </div>
         </div>
         <div className="mt-3 flex items-center justify-between text-xs text-white/35 border-t border-white/5 pt-3">
           <div className="flex items-center gap-3">
             {playbook.trigger.config.schedule && (
-              <span>Schedule: <code className="text-white/50">{playbook.trigger.config.schedule}</code></span>
+              <span>{t('misc:playbooksScheduleLabel')} <code className="text-white/50">{playbook.trigger.config.schedule}</code></span>
             )}
             {playbook.trigger.config.event && (
-              <span>Event: <code className="text-white/50">{playbook.trigger.config.event}</code></span>
+              <span>{t('misc:playbooksEventLabel')} <code className="text-white/50">{playbook.trigger.config.event}</code></span>
             )}
             {playbook.trigger.config.threshold && (
               <span>
-                When <code className="text-white/50">{playbook.trigger.config.threshold.field}</code>
-                {' '}{playbook.trigger.config.threshold.operator}{' '}
-                <code className="text-white/50">{playbook.trigger.config.threshold.value}</code>
+                {t('misc:playbooksThresholdWhen', {
+                  field: playbook.trigger.config.threshold.field,
+                  operator: playbook.trigger.config.threshold.operator,
+                  value: playbook.trigger.config.threshold.value,
+                })}
               </span>
             )}
             <button onClick={() => setShowSteps(!showSteps)} className="flex items-center gap-0.5 hover:text-white/60 transition-colors">
-              {playbook.steps.length} steps
+              {t('misc:playbooksStepsCount', { n: playbook.steps.length })}
               {showSteps ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
             </button>
           </div>
           <div>
-            {lastExec ? <span>Last: <StatusBadge status={lastExec.status} /></span> : <span>Never run</span>}
+            {lastExec ? <span>{t('misc:playbooksLastPrefix')} <StatusBadge status={lastExec.status} t={t} /></span> : <span>{t('misc:playbooksNeverRun')}</span>}
           </div>
         </div>
         {showSteps && (
@@ -208,7 +220,7 @@ function PlaybookCard({ playbook, executions }: {
                   {step.type.replace('_', ' ')}
                 </Badge>
                 {step.requiresApproval && (
-                  <Badge variant="outline" className="text-[10px] px-1 py-0 border-amber-500/30 text-amber-400">approval</Badge>
+                  <Badge variant="outline" className="text-[10px] px-1 py-0 border-amber-500/30 text-amber-400">{t('misc:playbooksApprovalBadge')}</Badge>
                 )}
               </div>
             ))}
@@ -221,19 +233,19 @@ function PlaybookCard({ playbook, executions }: {
 
 // ── Rule Card ─────────────────────────────────────────────────────────────────
 
-const CONDITION_LABELS: Record<ConditionType, string> = {
-  task_overdue:      'Task overdue by ≥ X days',
-  rfi_overdue:       'RFI unanswered ≥ X days',
-  budget_overrun:    'Budget overrun > X%',
-  submittal_overdue: 'Submittal overdue for review',
-  risk_critical:     'Critical risk detected (score ≥ 15)',
+const CONDITION_LABEL_KEY: Record<ConditionType, string> = {
+  task_overdue:      'misc:playbooksConditionTaskOverdue',
+  rfi_overdue:       'misc:playbooksConditionRfiOverdue',
+  budget_overrun:    'misc:playbooksConditionBudgetOverrun',
+  submittal_overdue: 'misc:playbooksConditionSubmittalOverdue',
+  risk_critical:     'misc:playbooksConditionRiskCritical',
 };
 
-const ACTION_LABELS: Record<ActionType, string> = {
-  create_task:   'Create follow-up task',
-  create_risk:   'Create risk item',
-  create_note:   'Create status note',
-  send_telegram: 'Send Telegram alert',
+const ACTION_LABEL_KEY: Record<ActionType, string> = {
+  create_task:   'misc:playbooksActionCreateTask',
+  create_risk:   'misc:playbooksActionCreateRisk',
+  create_note:   'misc:playbooksActionCreateNote',
+  send_telegram: 'misc:playbooksActionSendTelegram',
 };
 
 function RuleCard({ rule, onDelete, onToggle }: {
@@ -241,9 +253,10 @@ function RuleCard({ rule, onDelete, onToggle }: {
   onDelete: (id: string) => void;
   onToggle: (id: string, enabled: boolean) => void;
 }) {
+  const { t } = useTranslation(['misc']);
   const lastTriggeredStr = rule.lastTriggered
     ? formatDateShort(rule.lastTriggered)
-    : 'Never';
+    : t('misc:playbooksNever');
 
   return (
     <div className={`flex items-start gap-3 p-3 rounded-lg border text-sm transition-colors ${rule.enabled ? 'border-white/10 bg-white/4' : 'border-white/5 bg-white/2 opacity-55'}`}>
@@ -254,18 +267,18 @@ function RuleCard({ rule, onDelete, onToggle }: {
         <div className="flex items-center gap-2 flex-wrap">
           <span className="font-medium text-white/85">{rule.name}</span>
           {rule.projectId && (
-            <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-white/15 text-white/40">project-scoped</Badge>
+            <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-white/15 text-white/40">{t('misc:playbooksProjectScoped')}</Badge>
           )}
         </div>
         <p className="text-white/40 text-xs mt-0.5">{rule.description}</p>
         <div className="flex items-center gap-3 mt-1.5 text-[11px] text-white/30 flex-wrap">
           <span>
-            <span className="text-white/45">When:</span> {CONDITION_LABELS[rule.conditionType]?.replace('X', String(rule.conditionThreshold)) ?? rule.conditionType}
+            <span className="text-white/45">{t('misc:playbooksWhenColon')}</span> {CONDITION_LABEL_KEY[rule.conditionType] ? t(CONDITION_LABEL_KEY[rule.conditionType]).replace('X', String(rule.conditionThreshold)) : rule.conditionType}
           </span>
           <span>
-            <span className="text-white/45">Then:</span> {ACTION_LABELS[rule.actionType] ?? rule.actionType}
+            <span className="text-white/45">{t('misc:playbooksThenColon')}</span> {ACTION_LABEL_KEY[rule.actionType] ? t(ACTION_LABEL_KEY[rule.actionType]) : rule.actionType}
           </span>
-          <span className="ml-auto">Last triggered: {lastTriggeredStr} · {rule.triggerCount}×</span>
+          <span className="ml-auto">{t('misc:playbooksLastTriggered', { date: lastTriggeredStr, n: rule.triggerCount })}</span>
         </div>
       </div>
       <button onClick={() => onDelete(rule.id)} className="mt-0.5 shrink-0 text-white/25 hover:text-red-400 transition-colors">
@@ -283,26 +296,27 @@ interface NewRuleFormProps {
 }
 
 function NewRuleForm({ onSave, onCancel }: NewRuleFormProps) {
+  const { t } = useTranslation(['misc', 'common']);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [conditionType, setConditionType] = useState<ConditionType>('task_overdue');
   const [threshold, setThreshold] = useState(7);
   const [actionType, setActionType] = useState<ActionType>('create_task');
-  const [actionTitle, setActionTitle] = useState('Follow-up task');
+  const [actionTitle, setActionTitle] = useState(t('misc:playbooksDefaultTaskTitle'));
 
   const conditionOptions: { value: ConditionType; label: string }[] = [
-    { value: 'task_overdue',      label: 'Any task is overdue by more than X days' },
-    { value: 'rfi_overdue',       label: 'Any RFI has no response for more than X days' },
-    { value: 'budget_overrun',    label: 'Budget overrun exceeds X%' },
-    { value: 'submittal_overdue', label: 'Any submittal is overdue for review' },
-    { value: 'risk_critical',     label: 'Any risk is rated Critical (score ≥ 15)' },
+    { value: 'task_overdue',      label: t('misc:playbooksConditionOptionTaskOverdue') },
+    { value: 'rfi_overdue',       label: t('misc:playbooksConditionOptionRfiOverdue') },
+    { value: 'budget_overrun',    label: t('misc:playbooksConditionOptionBudgetOverrun') },
+    { value: 'submittal_overdue', label: t('misc:playbooksConditionOptionSubmittalOverdue') },
+    { value: 'risk_critical',     label: t('misc:playbooksConditionOptionRiskCritical') },
   ];
 
   const actionOptions: { value: ActionType; label: string }[] = [
-    { value: 'create_task',   label: 'Create a follow-up task' },
-    { value: 'create_note',   label: 'Create a status note' },
-    { value: 'create_risk',   label: 'Create a risk item' },
-    { value: 'send_telegram', label: 'Send me a Telegram alert' },
+    { value: 'create_task',   label: t('misc:playbooksActionOptionCreateTask') },
+    { value: 'create_note',   label: t('misc:playbooksActionOptionCreateNote') },
+    { value: 'create_risk',   label: t('misc:playbooksActionOptionCreateRisk') },
+    { value: 'send_telegram', label: t('misc:playbooksActionOptionSendTelegram') },
   ];
 
   const showThreshold = conditionType !== 'submittal_overdue' && conditionType !== 'risk_critical';
@@ -335,31 +349,31 @@ function NewRuleForm({ onSave, onCancel }: NewRuleFormProps) {
 
   return (
     <div className="border border-white/15 rounded-xl bg-white/5 p-4 space-y-3">
-      <h3 className="text-sm font-semibold text-white/80">New Workflow Rule</h3>
+      <h3 className="text-sm font-semibold text-white/80">{t('misc:playbooksNewRuleFormHeader')}</h3>
 
       <div className="grid grid-cols-2 gap-3">
         <div className="col-span-2">
-          <label className="block text-xs text-white/45 mb-1">Rule name</label>
+          <label className="block text-xs text-white/45 mb-1">{t('misc:playbooksRuleNameLabel')}</label>
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Chase overdue RFIs"
+            placeholder={t('misc:playbooksRuleNamePlaceholder')}
             className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-sm text-white/85 placeholder:text-white/25 focus:outline-none focus:border-white/25"
           />
         </div>
 
         <div className="col-span-2">
-          <label className="block text-xs text-white/45 mb-1">Description (optional)</label>
+          <label className="block text-xs text-white/45 mb-1">{t('misc:playbooksDescriptionOptionalLabel')}</label>
           <input
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="What does this rule do?"
+            placeholder={t('misc:playbooksDescriptionPlaceholder')}
             className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-sm text-white/85 placeholder:text-white/25 focus:outline-none focus:border-white/25"
           />
         </div>
 
         <div className={showThreshold ? '' : 'col-span-2'}>
-          <label className="block text-xs text-white/45 mb-1">When (condition)</label>
+          <label className="block text-xs text-white/45 mb-1">{t('misc:playbooksConditionLabel')}</label>
           <select
             value={conditionType}
             onChange={(e) => setConditionType(e.target.value as ConditionType)}
@@ -373,7 +387,7 @@ function NewRuleForm({ onSave, onCancel }: NewRuleFormProps) {
 
         {showThreshold && (
           <div>
-            <label className="block text-xs text-white/45 mb-1">Threshold (X)</label>
+            <label className="block text-xs text-white/45 mb-1">{t('misc:playbooksThresholdLabel')}</label>
             <input
               type="number"
               min={1}
@@ -386,7 +400,7 @@ function NewRuleForm({ onSave, onCancel }: NewRuleFormProps) {
         )}
 
         <div className={showActionTitle ? '' : 'col-span-2'}>
-          <label className="block text-xs text-white/45 mb-1">Then (action)</label>
+          <label className="block text-xs text-white/45 mb-1">{t('misc:playbooksActionLabel')}</label>
           <select
             value={actionType}
             onChange={(e) => setActionType(e.target.value as ActionType)}
@@ -401,12 +415,12 @@ function NewRuleForm({ onSave, onCancel }: NewRuleFormProps) {
         {showActionTitle && (
           <div>
             <label className="block text-xs text-white/45 mb-1">
-              {actionType === 'create_task' ? 'Task title' : actionType === 'create_note' ? 'Note title' : 'Risk title'}
+              {actionType === 'create_task' ? t('misc:playbooksTaskTitleLabel') : actionType === 'create_note' ? t('misc:playbooksNoteTitleLabel') : t('misc:playbooksRiskTitleLabel')}
             </label>
             <input
               value={actionTitle}
               onChange={(e) => setActionTitle(e.target.value)}
-              placeholder="Title…"
+              placeholder={t('misc:playbooksTitlePlaceholder')}
               className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-sm text-white/85 placeholder:text-white/25 focus:outline-none focus:border-white/25"
             />
           </div>
@@ -415,10 +429,10 @@ function NewRuleForm({ onSave, onCancel }: NewRuleFormProps) {
 
       <div className="flex gap-2 pt-1">
         <Button size="sm" onClick={handleSave} disabled={!name.trim()} className="h-8 text-xs">
-          Save Rule
+          {t('misc:playbooksSaveRule')}
         </Button>
         <Button size="sm" variant="ghost" onClick={onCancel} className="h-8 text-xs text-white/50">
-          Cancel
+          {t('common:cancel')}
         </Button>
       </div>
     </div>
@@ -428,6 +442,7 @@ function NewRuleForm({ onSave, onCancel }: NewRuleFormProps) {
 // ── Main Page ────────────────────────────────────────────────────────────────
 
 export default function Playbooks() {
+  const { t } = useTranslation(['misc', 'common']);
   const playbooks = usePlaybooks();
   const executions = useActiveExecutions();
   const pendingApprovals = usePendingApprovals();
@@ -485,31 +500,31 @@ export default function Playbooks() {
         created_at: rule.createdAt,
       });
       setShowNewRuleForm(false);
-      success(`Rule "${rule.name}" created`);
+      success(t('misc:playbooksRuleCreated', { name: rule.name }));
       void loadRules();
     } catch (err) {
-      error(`Failed to save rule: ${String(err)}`);
+      error(t('misc:playbooksRuleSaveFailed', { error: String(err) }));
     }
-  }, [loadRules, success, error]);
+  }, [loadRules, success, error, t]);
 
   const handleDeleteRule = useCallback(async (id: string) => {
     try {
       await ipc.rule.delete(id);
-      success('Rule deleted');
+      success(t('misc:playbooksRuleDeleted'));
       void loadRules();
     } catch (err) {
-      error(`Failed to delete rule: ${String(err)}`);
+      error(t('misc:playbooksRuleDeleteFailed', { error: String(err) }));
     }
-  }, [loadRules, success, error]);
+  }, [loadRules, success, error, t]);
 
   const handleToggleRule = useCallback(async (id: string, enabled: boolean) => {
     try {
       await ipc.rule.toggle(id, enabled);
       void loadRules();
     } catch (err) {
-      error(`Failed to toggle rule: ${String(err)}`);
+      error(t('misc:playbooksRuleToggleFailed', { error: String(err) }));
     }
-  }, [loadRules, error]);
+  }, [loadRules, error, t]);
 
   const handleAddTemplate = useCallback(async (template: typeof RULE_TEMPLATES[number]) => {
     const rule: WorkflowRule = {
@@ -542,17 +557,24 @@ export default function Playbooks() {
               <Workflow className="w-4 h-4 text-purple-400" />
             </div>
             <div>
-              <h1 className="text-lg font-semibold text-white/90">Automations</h1>
+              <h1 className="text-lg font-semibold text-white/90">{t('misc:playbooksHeaderTitle')}</h1>
               <p className="text-xs text-white/40">
-                {enabledCount} of {playbooks.length} playbooks · {rules.filter((r) => r.enabled).length} of {rules.length} rules active
-                {runningCount > 0 && <span className="ml-2 text-blue-400 font-medium">· {runningCount} running</span>}
+                {t('misc:playbooksSubtitleCounts', {
+                  enabled: enabledCount,
+                  total: playbooks.length,
+                  rulesEnabled: rules.filter((r) => r.enabled).length,
+                  rulesTotal: rules.length,
+                })}
+                {runningCount > 0 && <span className="ml-2 text-blue-400 font-medium">{t('misc:playbooksRunningSuffix', { n: runningCount })}</span>}
               </p>
             </div>
           </div>
 
           {pendingApprovals.length > 0 && (
             <Badge className="bg-amber-500/15 text-amber-400 border-amber-500/30 border">
-              {pendingApprovals.length} pending approval{pendingApprovals.length !== 1 ? 's' : ''}
+              {pendingApprovals.length === 1
+                ? t('misc:playbooksPendingApprovalOne', { n: pendingApprovals.length })
+                : t('misc:playbooksPendingApprovalOther', { n: pendingApprovals.length })}
             </Badge>
           )}
         </div>
@@ -565,7 +587,7 @@ export default function Playbooks() {
           <section>
             <h2 className="text-sm font-semibold text-amber-400 mb-3 flex items-center gap-2">
               <AlertCircle className="w-4 h-4" />
-              Needs Approval
+              {t('misc:playbooksNeedsApproval')}
             </h2>
             <div className="space-y-2">
               {pendingApprovals.map((approval) => {
@@ -581,12 +603,12 @@ export default function Playbooks() {
                       </div>
                       <div className="flex gap-2 shrink-0">
                         <Button size="sm" variant="outline" className="h-7 text-xs border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10"
-                          onClick={() => { engine?.approveStep(approval.executionId, approval.step.id); success('Step approved'); }}>
-                          Approve
+                          onClick={() => { engine?.approveStep(approval.executionId, approval.step.id); success(t('misc:playbooksStepApproved')); }}>
+                          {t('misc:playbooksApprove')}
                         </Button>
                         <Button size="sm" variant="outline" className="h-7 text-xs border-red-500/30 text-red-400 hover:bg-red-500/10"
                           onClick={() => engine?.rejectStep(approval.executionId, approval.step.id)}>
-                          Reject
+                          {t('misc:approvalModalReject')}
                         </Button>
                       </div>
                     </CardContent>
@@ -599,13 +621,13 @@ export default function Playbooks() {
 
         {/* ── Registered Playbooks ── */}
         <section>
-          <h2 className="text-sm font-semibold text-white/60 mb-3">Registered Playbooks</h2>
+          <h2 className="text-sm font-semibold text-white/60 mb-3">{t('misc:playbooksRegisteredHeader')}</h2>
           {sortedPlaybooks.length === 0 ? (
             <Card className="border-white/8 bg-white/3">
               <CardContent className="p-8 text-center">
                 <Workflow className="w-10 h-10 text-white/15 mx-auto mb-3" />
-                <p className="text-white/40 text-sm">No playbooks registered yet.</p>
-                <p className="text-white/25 text-xs mt-1">Playbooks initialize 12 seconds after startup.</p>
+                <p className="text-white/40 text-sm">{t('misc:playbooksNoneRegistered')}</p>
+                <p className="text-white/25 text-xs mt-1">{t('misc:playbooksInitHint')}</p>
               </CardContent>
             </Card>
           ) : (
@@ -625,7 +647,7 @@ export default function Playbooks() {
               className="flex items-center gap-2 text-sm font-semibold text-white/60 hover:text-white/80 transition-colors text-left"
             >
               {rulesExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-              Workflow Rules
+              {t('misc:playbooksWorkflowRulesHeader')}
               {rules.length > 0 && (
                 <span className="text-white/30 font-normal text-xs ml-1">({rules.length})</span>
               )}
@@ -635,7 +657,7 @@ export default function Playbooks() {
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingRules ? 'animate-spin' : ''}`} />
               </button>
               <Button size="sm" variant="outline" onClick={() => setShowNewRuleForm(true)} className="h-7 px-2 text-xs border-white/15 hover:border-white/30">
-                <Plus className="w-3 h-3 mr-1" /> New Rule
+                <Plus className="w-3 h-3 mr-1" /> {t('misc:playbooksNewRule')}
               </Button>
             </div>
           </div>
@@ -651,8 +673,8 @@ export default function Playbooks() {
 
               {rules.length === 0 && !showNewRuleForm ? (
                 <div className="text-center py-6 text-white/30 text-xs">
-                  <p>No custom rules yet.</p>
-                  <p className="mt-1">Add a rule or use a template below to automate repetitive PM tasks.</p>
+                  <p>{t('misc:playbooksNoRulesYet')}</p>
+                  <p className="mt-1">{t('misc:playbooksAddRuleHint')}</p>
                 </div>
               ) : (
                 rules.map((rule) => (
@@ -672,7 +694,7 @@ export default function Playbooks() {
         {availableTemplates.length > 0 && (
           <section className="border border-white/6 rounded-xl p-4 bg-white/2">
             <h3 className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-3">
-              Suggested Rules
+              {t('misc:playbooksSuggestedRules')}
             </h3>
             <div className="space-y-2">
               {availableTemplates.map((template) => (
@@ -687,7 +709,7 @@ export default function Playbooks() {
                     onClick={() => void handleAddTemplate(template)}
                     className="h-6 px-2 text-[11px] border-white/10 text-white/45 hover:border-white/25 shrink-0"
                   >
-                    Add
+                    {t('common:add')}
                   </Button>
                 </div>
               ))}
@@ -702,18 +724,18 @@ export default function Playbooks() {
             className="flex items-center gap-2 text-sm font-semibold text-white/60 hover:text-white/80 transition-colors mb-3 w-full text-left"
           >
             {historyExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-            Execution History
+            {t('misc:playbooksExecutionHistory')}
             {recentExecutions.length > 0 && (
-              <span className="text-white/30 font-normal text-xs ml-1">({recentExecutions.length} recent)</span>
+              <span className="text-white/30 font-normal text-xs ml-1">{t('misc:playbooksRecentSuffix', { n: recentExecutions.length })}</span>
             )}
           </button>
           {historyExpanded && (
             recentExecutions.length === 0 ? (
-              <p className="text-white/30 text-xs py-4 text-center">No executions yet. Run a playbook or wait for a trigger.</p>
+              <p className="text-white/30 text-xs py-4 text-center">{t('misc:playbooksNoExecutions')}</p>
             ) : (
               <div className="space-y-1">
                 {recentExecutions.map((exec) => (
-                  <ExecutionRow key={exec.id} execution={exec} playbookName={getPlaybookName(exec.playbookId)} />
+                  <ExecutionRow key={exec.id} execution={exec} playbookName={getPlaybookName(exec.playbookId)} t={t} />
                 ))}
               </div>
             )
@@ -722,16 +744,16 @@ export default function Playbooks() {
 
         {/* ── Built-in Automations reference ── */}
         <section className="border border-white/6 rounded-xl p-4 bg-white/2">
-          <h3 className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-3">Built-in Automations</h3>
+          <h3 className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-3">{t('misc:playbooksBuiltInHeader')}</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-white/40">
             {[
-              { name: 'Meeting Minutes',  desc: 'Extracts action items from meeting notes automatically' },
-              { name: 'Overdue Chase',    desc: 'Flags overdue tasks and creates follow-up reminders' },
-              { name: 'Submittal Chase',  desc: 'Tracks overdue submittal reviews and notifies you' },
-              { name: 'RFI Workflow',     desc: 'Processes new RFIs and routes them for response' },
-              { name: 'Health Check',     desc: 'Weekly project health score and risk summary' },
-              { name: 'Doc Scaffold',     desc: 'Auto-creates project tasks when a new project is added' },
-              { name: 'Weekly Digest',    desc: "Monday briefing: last week's activity + this week's focus" },
+              { name: t('misc:playbooksBuiltInMeetingMinutes'),  desc: t('misc:playbooksBuiltInMeetingMinutesDesc') },
+              { name: t('misc:playbooksBuiltInOverdueChase'),    desc: t('misc:playbooksBuiltInOverdueChaseDesc') },
+              { name: t('misc:playbooksBuiltInSubmittalChase'),  desc: t('misc:playbooksBuiltInSubmittalChaseDesc') },
+              { name: t('misc:playbooksBuiltInRfiWorkflow'),     desc: t('misc:playbooksBuiltInRfiWorkflowDesc') },
+              { name: t('misc:playbooksBuiltInHealthCheck'),     desc: t('misc:playbooksBuiltInHealthCheckDesc') },
+              { name: t('misc:playbooksBuiltInDocScaffold'),     desc: t('misc:playbooksBuiltInDocScaffoldDesc') },
+              { name: t('misc:playbooksBuiltInWeeklyDigest'),    desc: t('misc:playbooksBuiltInWeeklyDigestDesc') },
             ].map(({ name, desc }) => (
               <div key={name} className="flex gap-2">
                 <CheckCircle2 className="w-3.5 h-3.5 text-white/20 shrink-0 mt-0.5" />

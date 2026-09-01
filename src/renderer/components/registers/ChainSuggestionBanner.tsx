@@ -6,6 +6,7 @@
  */
 
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Zap, X, Loader2, CheckCircle2, AlertTriangle, ChevronRight } from 'lucide-react';
 import { Button } from '../ui/button';
@@ -41,13 +42,19 @@ const URGENCY_STYLES: Record<ChainUrgency, { container: string; icon: React.Reac
   },
 };
 
-const ACTION_LABELS: Record<string, string> = {
-  create_change_order: 'Create CO',
-  create_rfi: 'Raise RFI',
-  create_task: 'Create Task',
-  create_risk: 'Log Risk',
-  create_note: 'Save Note',
-  update_risk: 'Update Risk',
+const ACTION_LABEL_KEY: Record<string, string> = {
+  create_change_order: 'registers:chainActionCreateCo',
+  create_rfi: 'registers:chainActionCreateRfi',
+  create_task: 'registers:chainActionCreateTask',
+  create_risk: 'registers:chainActionCreateRisk',
+  create_note: 'registers:chainActionCreateNote',
+  update_risk: 'registers:chainActionUpdateRisk',
+};
+
+const URGENCY_LABEL_KEY: Record<ChainUrgency, string> = {
+  immediate: 'registers:chainUrgencyImmediate',
+  suggested: 'registers:chainUrgencySuggested',
+  optional: 'registers:chainUrgencyOptional',
 };
 
 /**
@@ -91,6 +98,7 @@ async function checkAlreadyFulfilled(suggestions: ChainSuggestion[]): Promise<Se
 
 export function ChainSuggestionBanner({ suggestions, onExecuted }: Props) {
   const toast = useToast();
+  const { t } = useTranslation(['registers']);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [executing, setExecuting] = useState<string | null>(null);
   const [done, setDone] = useState<Set<string>>(new Set());
@@ -112,10 +120,10 @@ export function ChainSuggestionBanner({ suggestions, onExecuted }: Props) {
     try {
       const result = await executeChainAction(s);
       setDone(prev => new Set([...prev, s.id]));
-      toast.success('Done', result.message);
+      toast.success(t('registers:chainDoneToastTitle'), result.message);
       onExecuted?.(s, result.id);
     } catch (err) {
-      toast.error('Failed', String(err));
+      toast.error(t('registers:chainFailedToastTitle'), String(err));
     } finally {
       setExecuting(null);
     }
@@ -125,7 +133,7 @@ export function ChainSuggestionBanner({ suggestions, onExecuted }: Props) {
     <div className="space-y-2 mt-3">
       <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
         <Zap className="h-3 w-3" />
-        Atlas suggests
+        {t('registers:atlasSuggestsHeading')}
       </div>
       <AnimatePresence initial={false}>
         {visible.map(s => {
@@ -146,7 +154,7 @@ export function ChainSuggestionBanner({ suggestions, onExecuted }: Props) {
                   <div className="flex items-center gap-2 mb-1 flex-wrap">
                     <span className="text-xs font-semibold">{s.title}</span>
                     <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${style.badge}`}>
-                      {s.urgency}
+                      {t(URGENCY_LABEL_KEY[s.urgency])}
                     </span>
                   </div>
                   <p className="text-xs text-muted-foreground leading-relaxed">{s.description}</p>
@@ -171,7 +179,7 @@ export function ChainSuggestionBanner({ suggestions, onExecuted }: Props) {
                   ) : (
                     <CheckCircle2 className="h-3 w-3" />
                   )}
-                  {ACTION_LABELS[s.action] ?? 'Execute'}
+                  {ACTION_LABEL_KEY[s.action] ? t(ACTION_LABEL_KEY[s.action]) : t('registers:chainActionExecuteFallback')}
                 </Button>
               </div>
             </motion.div>

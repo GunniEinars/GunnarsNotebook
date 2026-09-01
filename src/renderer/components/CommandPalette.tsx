@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -27,11 +28,11 @@ interface SearchResult {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function getText(obj: any, ...keys: string[]): string {
+function getText(obj: any, untitledFallback: string, ...keys: string[]): string {
   for (const key of keys) {
     if (obj && typeof obj[key] === 'string' && obj[key].trim()) return obj[key].trim();
   }
-  return '(Untitled)';
+  return untitledFallback;
 }
 
 function matchesQuery(text: string | undefined, query: string): boolean {
@@ -47,6 +48,7 @@ function filterToResults(
   primaryKeys: string[],
   secondaryKeys: string[],
   searchKeys: string[],
+  untitledFallback: string,
 ): SearchResult[] {
   return items
     .filter((item) => searchKeys.some((k) => matchesQuery(item[k], query)))
@@ -54,8 +56,8 @@ function filterToResults(
     .map((item) => ({
       id: String(item.id ?? item.uuid ?? Math.random()),
       type,
-      primary: getText(item, ...primaryKeys),
-      secondary: getText(item, ...secondaryKeys) || undefined,
+      primary: getText(item, untitledFallback, ...primaryKeys),
+      secondary: getText(item, untitledFallback, ...secondaryKeys) || undefined,
       route: routeFn(item),
     }));
 }
@@ -76,9 +78,19 @@ const TYPE_META: Record<
 
 const CATEGORY_ORDER: ResultType[] = ['Project', 'Task', 'RFI', 'CO', 'Note', 'Contact'];
 
+const CATEGORY_LABEL_KEY: Record<ResultType, string> = {
+  Project: 'shell:categoryProjects',
+  Task: 'shell:categoryTasks',
+  RFI: 'shell:categoryRfis',
+  CO: 'shell:categoryChangeOrders',
+  Note: 'shell:categoryNotes',
+  Contact: 'shell:categoryContacts',
+};
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function CommandPalette() {
+  const { t } = useTranslation(['shell']);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -142,6 +154,7 @@ export function CommandPalette() {
         tauriAdapter.invoke<any[]>('contact:list', {}).catch(() => []),
       ]);
 
+      const untitled = t('shell:untitledFallback');
       const combined: SearchResult[] = [
         ...filterToResults(
           projects, 'Project', q,
@@ -149,6 +162,7 @@ export function CommandPalette() {
           ['name', 'title'],
           ['status', 'client'],
           ['name', 'title', 'client', 'description'],
+          untitled,
         ),
         ...filterToResults(
           tasks, 'Task', q,
@@ -156,6 +170,7 @@ export function CommandPalette() {
           ['title', 'name', 'subject'],
           ['status', 'project_name'],
           ['title', 'name', 'subject', 'description'],
+          untitled,
         ),
         ...filterToResults(
           rfis, 'RFI', q,
@@ -163,6 +178,7 @@ export function CommandPalette() {
           ['subject', 'title', 'name'],
           ['status', 'rfiNo'],
           ['subject', 'title', 'name', 'description'],
+          untitled,
         ),
         ...filterToResults(
           cos, 'CO', q,
@@ -170,6 +186,7 @@ export function CommandPalette() {
           ['title', 'name', 'subject'],
           ['status', 'coNumber'],
           ['title', 'name', 'subject', 'description'],
+          untitled,
         ),
         ...filterToResults(
           notes, 'Note', q,
@@ -177,6 +194,7 @@ export function CommandPalette() {
           ['title', 'content', 'subject'],
           ['project_name', 'tags'],
           ['title', 'content', 'subject'],
+          untitled,
         ),
         ...filterToResults(
           contacts, 'Contact', q,
@@ -184,6 +202,7 @@ export function CommandPalette() {
           ['name', 'company'],
           ['company', 'role'],
           ['name', 'company', 'email', 'role'],
+          untitled,
         ),
       ];
 
@@ -192,7 +211,7 @@ export function CommandPalette() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   // Debounce query changes
   useEffect(() => {
@@ -283,7 +302,7 @@ export function CommandPalette() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={handlePaletteKey}
-                placeholder="Search projects, tasks, RFIs…"
+                placeholder={t('shell:searchPlaceholder')}
                 className="flex-1 bg-transparent border-none outline-none text-base placeholder:text-muted-foreground/60"
               />
             </div>
@@ -292,7 +311,7 @@ export function CommandPalette() {
             <div className="max-h-[60vh] overflow-y-auto">
               {!hasQuery && (
                 <div className="flex flex-col items-center justify-center gap-3 py-10 text-muted-foreground">
-                  <span className="text-sm">Type to search…</span>
+                  <span className="text-sm">{t('shell:typeToSearchHint')}</span>
                   <div className="flex items-center gap-2 flex-wrap justify-center">
                     {CATEGORY_ORDER.map((type) => {
                       const meta = TYPE_META[type];
@@ -303,7 +322,7 @@ export function CommandPalette() {
                           className={`flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full border ${meta.colour} border-current/20 bg-current/5`}
                         >
                           <Icon className="w-3 h-3" />
-                          {type === 'CO' ? 'Change Orders' : `${type}s`}
+                          {t(CATEGORY_LABEL_KEY[type])}
                         </span>
                       );
                     })}
@@ -313,7 +332,7 @@ export function CommandPalette() {
 
               {hasQuery && !loading && !hasResults && (
                 <div className="flex items-center justify-center py-10 text-sm text-muted-foreground">
-                  No results for &ldquo;{query}&rdquo;
+                  {t('shell:noResultsForQuery', { query })}
                 </div>
               )}
 
@@ -325,7 +344,7 @@ export function CommandPalette() {
                     return (
                       <div key={type}>
                         <div className="px-4 py-1.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground bg-muted/30">
-                          {type === 'CO' ? 'Change Orders' : `${type}s`}
+                          {t(CATEGORY_LABEL_KEY[type])}
                         </div>
                         {items.map((result) => {
                           const flatIdx = flatList.indexOf(result);
@@ -347,7 +366,7 @@ export function CommandPalette() {
                                 <p className="text-sm font-medium leading-tight truncate">
                                   {result.primary}
                                 </p>
-                                {result.secondary && result.secondary !== '(Untitled)' && (
+                                {result.secondary && result.secondary !== t('shell:untitledFallback') && (
                                   <p className="text-xs text-muted-foreground leading-tight truncate mt-0.5">
                                     {result.secondary}
                                   </p>
@@ -370,9 +389,9 @@ export function CommandPalette() {
 
             {/* Footer */}
             <div className="border-t px-4 py-2 flex items-center gap-3 text-[11px] text-muted-foreground">
-              <span><kbd className="font-mono">↑↓</kbd> navigate</span>
-              <span><kbd className="font-mono">↵</kbd> open</span>
-              <span><kbd className="font-mono">esc</kbd> close</span>
+              <span><kbd className="font-mono">↑↓</kbd> {t('shell:navigateHint')}</span>
+              <span><kbd className="font-mono">↵</kbd> {t('shell:openHint')}</span>
+              <span><kbd className="font-mono">esc</kbd> {t('shell:closeHint')}</span>
             </div>
           </motion.div>
         </motion.div>

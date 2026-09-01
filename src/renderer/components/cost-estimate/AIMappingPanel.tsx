@@ -5,6 +5,7 @@
  */
 
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Brain, CheckCircle, XCircle, AlertTriangle, Sparkles, RefreshCw, Zap } from 'lucide-react';
 import { useEstimateStore } from '@/renderer/store/useEstimateStore';
 import { cn } from '@/shared/utils/cn';
@@ -28,6 +29,7 @@ interface MappingSuggestion {
 export function AIMappingPanel({ className = '' }: AIMappingPanelProps) {
     const { document } = useEstimateStore();
     const toast = useToast();
+    const { t } = useTranslation(['costEstimate', 'common']);
     const [suggestions, setSuggestions] = useState<MappingSuggestion[]>([]);
     const [isAnalyzing, setIsAnalyzing] = useState(false);
     const [selectedSuggestion, setSelectedSuggestion] = useState<string | null>(null);
@@ -51,7 +53,7 @@ export function AIMappingPanel({ className = '' }: AIMappingPanelProps) {
             setSuggestions(aiSuggestions);
         } catch (error) {
             console.error('AI analysis failed:', error);
-            toast.error('Failed to generate AI mapping suggestions');
+            toast.error(t('costEstimate:aiFailedToGenerate'));
         } finally {
             setIsAnalyzing(false);
         }
@@ -144,7 +146,7 @@ export function AIMappingPanel({ className = '' }: AIMappingPanelProps) {
         // Remove from suggestions
         setSuggestions(prev => prev.filter(s => s.id !== suggestion.id));
 
-        toast.success(`Applied AI suggestion: ${suggestion.field} → ${suggestion.suggestedValue}`);
+        toast.success(t('costEstimate:aiSuggestionApplied', { field: suggestion.field, value: suggestion.suggestedValue }));
     };
 
     const handleRejectSuggestion = (suggestion: MappingSuggestion) => {
@@ -171,8 +173,8 @@ export function AIMappingPanel({ className = '' }: AIMappingPanelProps) {
         return (
             <div className={cn('text-center py-12', isDark ? 'text-gray-500' : 'text-gray-400', className)}>
                 <Brain className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                <p>No estimate to analyze</p>
-                <p className="text-sm">Import and parse an estimate first</p>
+                <p>{t('costEstimate:aiNoEstimateTitle')}</p>
+                <p className="text-sm">{t('costEstimate:aiNoEstimateHint')}</p>
             </div>
         );
     }
@@ -184,10 +186,10 @@ export function AIMappingPanel({ className = '' }: AIMappingPanelProps) {
                 <div>
                     <h3 className="text-lg font-semibold flex items-center gap-2">
                         <Brain className="h-5 w-5" />
-                        AI Mapping Assistant
+                        {t('costEstimate:aiMappingAssistantTitle')}
                     </h3>
                     <p className="text-sm text-muted-foreground">
-                        Intelligent suggestions to standardize and validate your cost estimate
+                        {t('costEstimate:aiMappingAssistantSubtitle')}
                     </p>
                 </div>
                 <button
@@ -203,12 +205,12 @@ export function AIMappingPanel({ className = '' }: AIMappingPanelProps) {
                     {isAnalyzing ? (
                         <>
                             <RefreshCw className="h-4 w-4 animate-spin" />
-                            Analyzing...
+                            {t('costEstimate:aiAnalyzing')}
                         </>
                     ) : (
                         <>
                             <Sparkles className="h-4 w-4" />
-                            Re-analyze
+                            {t('costEstimate:aiReAnalyze')}
                         </>
                     )}
                 </button>
@@ -222,20 +224,20 @@ export function AIMappingPanel({ className = '' }: AIMappingPanelProps) {
                 <div className="flex items-center gap-4">
                     <div className="flex items-center gap-2">
                         <Zap className="h-5 w-5 text-blue-600" />
-                        <span className="font-medium">AI Analysis Complete</span>
+                        <span className="font-medium">{t('costEstimate:aiAnalysisComplete')}</span>
                     </div>
                     <div className="flex gap-4 text-sm">
                         <span className="flex items-center gap-1">
                             <CheckCircle className="h-4 w-4 text-green-600" />
-                            {appliedSuggestions.filter(s => s.applied).length} Applied
+                            {t('costEstimate:aiAppliedCount', { n: appliedSuggestions.filter(s => s.applied).length })}
                         </span>
                         <span className="flex items-center gap-1">
                             <XCircle className="h-4 w-4 text-red-600" />
-                            {appliedSuggestions.filter(s => !s.applied).length} Rejected
+                            {t('costEstimate:aiRejectedCount', { n: appliedSuggestions.filter(s => !s.applied).length })}
                         </span>
                         <span className="flex items-center gap-1">
                             <AlertTriangle className="h-4 w-4 text-yellow-600" />
-                            {suggestions.length} Pending
+                            {t('costEstimate:aiPendingCount', { n: suggestions.length })}
                         </span>
                     </div>
                 </div>
@@ -261,20 +263,20 @@ export function AIMappingPanel({ className = '' }: AIMappingPanelProps) {
                             <div className="flex-1">
                                 <div className="flex items-center gap-2 mb-2">
                                     <span className="font-medium text-sm">
-                                        {suggestion.field.charAt(0).toUpperCase() + suggestion.field.slice(1)} Mapping
+                                        {t('costEstimate:aiFieldMappingLabel', { field: suggestion.field.charAt(0).toUpperCase() + suggestion.field.slice(1) })}
                                     </span>
                                     <span className={cn(
                                         'text-xs px-2 py-1 rounded-full font-medium',
                                         getConfidenceColor(suggestion.confidence)
                                     )}>
-                                        {Math.round(suggestion.confidence * 100)}% confidence
+                                        {t('costEstimate:aiConfidenceLabel', { n: Math.round(suggestion.confidence * 100) })}
                                     </span>
                                 </div>
 
                                 <div className="text-sm mb-2">
-                                    <span className="text-muted-foreground">Current: </span>
+                                    <span className="text-muted-foreground">{t('costEstimate:aiCurrentLabel')} </span>
                                     <span className="font-mono bg-gray-100 dark:bg-gray-800 px-1 py-0.5 rounded text-xs">
-                                        {suggestion.currentValue || 'empty'}
+                                        {suggestion.currentValue || t('costEstimate:aiEmptyValue')}
                                     </span>
                                     <span className="text-muted-foreground mx-2">→</span>
                                     <span className="font-mono bg-green-100 dark:bg-green-900 px-1 py-0.5 rounded text-xs text-green-800 dark:text-green-200">
@@ -292,7 +294,7 @@ export function AIMappingPanel({ className = '' }: AIMappingPanelProps) {
                                         handleApproveSuggestion(suggestion);
                                     }}
                                     className="p-1 text-green-600 hover:bg-green-100 dark:hover:bg-green-900 rounded"
-                                    title="Apply suggestion"
+                                    title={t('costEstimate:aiApplySuggestion')}
                                 >
                                     <CheckCircle className="h-4 w-4" />
                                 </button>
@@ -302,7 +304,7 @@ export function AIMappingPanel({ className = '' }: AIMappingPanelProps) {
                                         handleRejectSuggestion(suggestion);
                                     }}
                                     className="p-1 text-red-600 hover:bg-red-100 dark:hover:bg-red-900 rounded"
-                                    title="Reject suggestion"
+                                    title={t('costEstimate:aiRejectSuggestion')}
                                 >
                                     <XCircle className="h-4 w-4" />
                                 </button>
@@ -317,13 +319,13 @@ export function AIMappingPanel({ className = '' }: AIMappingPanelProps) {
                             )}>
                                 <div className="text-sm space-y-2">
                                     <div>
-                                        <span className="font-medium">Row ID:</span> {suggestion.rowId}
+                                        <span className="font-medium">{t('costEstimate:aiRowIdLabel')}</span> {suggestion.rowId}
                                     </div>
                                     <div>
-                                        <span className="font-medium">Field:</span> {suggestion.field}
+                                        <span className="font-medium">{t('costEstimate:aiFieldLabel')}</span> {suggestion.field}
                                     </div>
                                     <div>
-                                        <span className="font-medium">AI Confidence:</span> {Math.round(suggestion.confidence * 100)}%
+                                        <span className="font-medium">{t('costEstimate:aiConfidenceDetailLabel')}</span> {Math.round(suggestion.confidence * 100)}%
                                     </div>
                                 </div>
                             </div>
@@ -335,8 +337,8 @@ export function AIMappingPanel({ className = '' }: AIMappingPanelProps) {
             {suggestions.length === 0 && !isAnalyzing && (
                 <div className="text-center py-8 text-muted-foreground">
                     <Sparkles className="h-8 w-8 mx-auto mb-2 opacity-50" />
-                    <p className="font-medium">No AI suggestions available</p>
-                    <p className="text-sm">Your estimate appears to be well-structured, or try re-analyzing</p>
+                    <p className="font-medium">{t('costEstimate:aiNoSuggestions')}</p>
+                    <p className="text-sm">{t('costEstimate:aiNoSuggestionsHint')}</p>
                 </div>
             )}
 
@@ -346,7 +348,7 @@ export function AIMappingPanel({ className = '' }: AIMappingPanelProps) {
                     'p-4 rounded-lg border',
                     isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
                 )}>
-                    <h4 className="font-medium mb-3">Applied Suggestions</h4>
+                    <h4 className="font-medium mb-3">{t('costEstimate:aiAppliedSuggestionsTitle')}</h4>
                     <div className="space-y-2 max-h-32 overflow-y-auto">
                         {appliedSuggestions.filter(s => s.applied).map((suggestion) => (
                             <div key={suggestion.id} className="text-sm flex justify-between">

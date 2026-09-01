@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
@@ -36,33 +37,37 @@ interface ProjectCardProps {
 }
 
 /** Health score → color band (matches ProjectHealthCard on the Dashboard). */
-function healthStyle(score: number): { dot: string; text: string; label: string } {
-  if (score >= 80) return { dot: 'bg-emerald-500', text: 'text-emerald-500', label: 'Healthy' };
-  if (score >= 60) return { dot: 'bg-amber-500', text: 'text-amber-500', label: 'Watch' };
-  if (score >= 40) return { dot: 'bg-orange-500', text: 'text-orange-500', label: 'At Risk' };
-  return { dot: 'bg-red-500', text: 'text-red-500', label: 'Critical' };
+function healthStyle(score: number, t: (key: string) => string): { dot: string; text: string; label: string } {
+  if (score >= 80) return { dot: 'bg-emerald-500', text: 'text-emerald-500', label: t('project:healthHealthy') };
+  if (score >= 60) return { dot: 'bg-amber-500', text: 'text-amber-500', label: t('project:healthWatch') };
+  if (score >= 40) return { dot: 'bg-orange-500', text: 'text-orange-500', label: t('project:healthAtRisk') };
+  return { dot: 'bg-red-500', text: 'text-red-500', label: t('project:healthCritical') };
 }
 
-const projectTypeLabels: Record<string, string> = {
-  construction: '🏗️ Construction',
-  software: '💻 Software',
-  general: '📋 General',
-  research: '🔬 Research',
-  design: '🎨 Design',
-};
+function getProjectTypeLabels(t: (key: string) => string): Record<string, string> {
+  return {
+    construction: t('project:projectTypeConstruction'),
+    software: t('project:projectTypeSoftware'),
+    general: t('project:projectTypeGeneral'),
+    research: t('project:projectTypeResearch'),
+    design: t('project:projectTypeDesign'),
+  };
+}
 
-const statusLabels: Record<
+function getStatusLabels(t: (key: string) => string): Record<
   string,
   { label: string; variant: 'default' | 'secondary' | 'destructive' | 'outline' }
-> = {
-  planning: { label: 'Planning', variant: 'secondary' },
-  active: { label: 'Active', variant: 'default' },
-  'on-hold': { label: 'On Hold', variant: 'outline' },
-  on_hold: { label: 'On Hold', variant: 'outline' },
-  completed: { label: 'Completed', variant: 'outline' },
-  archived: { label: 'Archived', variant: 'outline' },
-  cancelled: { label: 'Cancelled', variant: 'destructive' },
-};
+> {
+  return {
+    planning: { label: t('project:projectStatusPlanning'), variant: 'secondary' },
+    active: { label: t('project:projectStatusActive'), variant: 'default' },
+    'on-hold': { label: t('project:projectStatusOnHold'), variant: 'outline' },
+    on_hold: { label: t('project:projectStatusOnHold'), variant: 'outline' },
+    completed: { label: t('project:projectStatusCompleted'), variant: 'outline' },
+    archived: { label: t('project:projectStatusArchived'), variant: 'outline' },
+    cancelled: { label: t('project:projectStatusCancelled'), variant: 'destructive' },
+  };
+}
 
 export function ProjectCard({
   project,
@@ -72,12 +77,15 @@ export function ProjectCard({
   onProjectDeleted,
 }: ProjectCardProps) {
   const toast = useToast();
+  const { t } = useTranslation(['project', 'common']);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const healthEntry = useProjectHealthStore((s) => s.scores[project.id]);
 
+  const projectTypeLabels = getProjectTypeLabels(t);
+  const statusLabels = getStatusLabels(t);
   const statusInfo = statusLabels[project.status] || {
     label: project.status,
     variant: 'outline' as const,
@@ -87,17 +95,17 @@ export function ProjectCard({
     taskStats && taskStats.total > 0
       ? Math.round((taskStats.done / taskStats.total) * 100)
       : 0;
-  const health = healthEntry ? healthStyle(healthEntry.healthScore) : null;
+  const health = healthEntry ? healthStyle(healthEntry.healthScore, t) : null;
 
   const handleDelete = async () => {
     setDeleting(true);
     try {
       await tauriAdapter.invoke<any>('project:delete', project.id);
-      toast.success('Project deleted', 'The project has been removed');
+      toast.success(t('project:projectDeleted'), t('project:projectDeletedDetail'));
       onProjectDeleted?.();
     } catch (error) {
       console.error('Failed to delete project:', error);
-      toast.error('Delete failed', 'Could not delete project');
+      toast.error(t('common:deleteFailed'), t('project:deleteProjectFailedDetail'));
     } finally {
       setDeleting(false);
     }
@@ -115,7 +123,7 @@ export function ProjectCard({
     <>
       <Card
         role="article"
-        aria-label={`Project: ${project.name}`}
+        aria-label={t('project:projectAriaLabel', { name: project.name })}
         className="cursor-pointer transition-all hover:shadow-md hover:scale-[1.02] relative"
         onClick={handleCardClick}
         style={{ borderLeftColor: project.color || '#6366f1', borderLeftWidth: '4px' }}
@@ -127,7 +135,7 @@ export function ProjectCard({
               {project.projectNr && (
                 <p className="text-xs font-mono text-muted-foreground mt-0.5">#{project.projectNr}</p>
               )}
-              <div className="flex gap-2 mt-2 flex-wrap" role="list" aria-label="Project badges">
+              <div className="flex gap-2 mt-2 flex-wrap" role="list" aria-label={t('project:projectBadgesAriaLabel')}>
                 <Badge variant="secondary">{projectTypeLabels[project.type] || project.type}</Badge>
                 <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
               </div>
@@ -137,8 +145,8 @@ export function ProjectCard({
               {health && healthEntry && (
                 <div
                   className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-muted/50"
-                  title={`Health: ${healthEntry.healthScore}/100 (${health.label})`}
-                  aria-label={`Health score ${healthEntry.healthScore} of 100`}
+                  title={t('project:healthScoreTooltip', { score: healthEntry.healthScore, label: health.label })}
+                  aria-label={t('project:healthScoreAriaLabel', { score: healthEntry.healthScore })}
                 >
                   <span className={cn('h-2 w-2 rounded-full', health.dot)} />
                   <span className={cn('text-xs font-bold', health.text)}>{healthEntry.healthScore}</span>
@@ -151,7 +159,7 @@ export function ProjectCard({
                     size="icon"
                     className="h-8 w-8"
                     onClick={(e) => e.stopPropagation()}
-                    aria-label="Project actions"
+                    aria-label={t('project:projectActionsAriaLabel')}
                   >
                     <MoreVertical className="h-4 w-4" aria-hidden="true" />
                   </Button>
@@ -164,7 +172,7 @@ export function ProjectCard({
                     }}
                   >
                     <Pencil className="h-4 w-4 mr-2" aria-hidden="true" />
-                    Edit Project
+                    {t('project:editProject')}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
@@ -175,7 +183,7 @@ export function ProjectCard({
                     className="text-destructive focus:text-destructive"
                   >
                     <Trash2 className="h-4 w-4 mr-2" aria-hidden="true" />
-                    Delete Project
+                    {t('project:deleteProject')}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -192,13 +200,13 @@ export function ProjectCard({
               <div className="flex items-center justify-between text-xs mb-1.5">
                 <span className="flex items-center gap-1 text-muted-foreground">
                   <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                  {taskStats.done}/{taskStats.total} tasks
+                  {t('project:taskProgressLabel', { done: taskStats.done, total: taskStats.total })}
                 </span>
                 <div className="flex items-center gap-2">
                   {taskStats.overdue > 0 && (
                     <span className="flex items-center gap-1 font-medium text-red-500">
                       <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                      {taskStats.overdue} overdue
+                      {t('project:overdueCount', { n: taskStats.overdue })}
                     </span>
                   )}
                   <span className="text-muted-foreground">{taskPct}%</span>
@@ -212,7 +220,7 @@ export function ProjectCard({
           <div
             className="flex items-center gap-4 text-sm text-muted-foreground"
             role="list"
-            aria-label="Project details"
+            aria-label={t('project:projectDetailsAriaLabel')}
           >
             {project.budget && (
               <div className="flex items-center gap-1" role="listitem">
@@ -238,9 +246,9 @@ export function ProjectCard({
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        title="Delete Project"
-        description={`Are you sure you want to delete "${project.name}"? This will also delete all associated tasks, notes, and events. This action cannot be undone.`}
-        confirmText="Delete"
+        title={t('project:deleteProject')}
+        description={t('project:deleteProjectConfirmDescription', { name: project.name })}
+        confirmText={t('common:delete')}
         variant="destructive"
         onConfirm={handleDelete}
         loading={deleting}

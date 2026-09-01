@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Progress } from '../ui/progress';
 import { Button } from '../ui/button';
@@ -36,6 +37,7 @@ interface Asset extends Pick<AssetWire, 'id' | 'name' | 'status'> {
 }
 
 export function JobProgressPanel() {
+  const { t } = useTranslation(['notebook']);
   const [jobs, setJobs] = useState<IngestJob[]>([]);
   const [assets, setAssets] = useState<Record<string, Asset>>({});
   const [loading, setLoading] = useState(false);
@@ -146,7 +148,7 @@ export function JobProgressPanel() {
       <CardHeader className="pb-3">
         <CardTitle className="text-sm font-medium flex items-center gap-2">
           <Loader2 className="h-4 w-4 animate-spin" />
-          Processing Documents ({jobs.length})
+          {t('notebook:jobProcessingDocuments', { n: jobs.length })}
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -161,7 +163,7 @@ export function JobProgressPanel() {
                     {asset && getAssetIcon(asset.asset_type)}
                   </span>
                   <span className="text-sm font-medium truncate min-w-0">
-                    {asset?.name || 'Unknown file'}
+                    {asset?.name || t('notebook:jobUnknownFile')}
                   </span>
                 </div>
                 <Button
@@ -169,7 +171,7 @@ export function JobProgressPanel() {
                   size="icon"
                   className="h-6 w-6 shrink-0"
                   onClick={() => handleCancelJob(job.id)}
-                  title="Cancel job"
+                  title={t('notebook:jobCancelJob')}
                 >
                   <X className="h-3 w-3" />
                 </Button>
@@ -179,11 +181,11 @@ export function JobProgressPanel() {
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
                   <span className="flex items-center gap-1.5">
                     <span className="inline-block w-1.5 h-1.5 bg-primary rounded-full animate-pulse shrink-0" />
-                    {job.current_step || 'Initializing…'}
+                    {job.current_step || t('notebook:jobInitializing')}
                   </span>
                   {showPageProgress && (
                     <span className="shrink-0 font-mono tabular-nums">
-                      Page {job.current_page}/{job.total_pages}
+                      {t('notebook:jobPageProgress', { current: job.current_page, total: job.total_pages })}
                     </span>
                   )}
                 </div>
@@ -192,7 +194,7 @@ export function JobProgressPanel() {
                   {job.progress}%
                   {showPageProgress && (
                     <span className="ml-1">
-                      · {Math.round((job.current_page / job.total_pages) * 100)}% of pages OCR&rsquo;d
+                      · {Math.round((job.current_page / job.total_pages) * 100)}% {t('notebook:jobPagesOcrdSuffix')}
                     </span>
                   )}
                 </p>

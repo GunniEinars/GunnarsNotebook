@@ -5,6 +5,7 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
     createPhoto,
     listPhotos,
@@ -12,9 +13,7 @@ import {
     deletePhoto,
     getPhotoSummary,
     analyzePhoto,
-    getCategoryText,
     getCategoryColor,
-    getStatusText,
     getStatusColor,
     formatFileSize,
     isImageFile,
@@ -56,7 +55,28 @@ function escapeHtml(s: string): string {
     );
 }
 
+const CATEGORY_LABEL_KEY: Record<PhotoCategory, string> = {
+    progress: 'project:photoCategoryProgress',
+    safety: 'project:photoCategorySafety',
+    quality: 'project:photoCategoryQuality',
+    issue: 'project:photoCategoryIssue',
+    inspection: 'project:photoCategoryInspection',
+    material: 'project:photoCategoryMaterial',
+    equipment: 'project:photoCategoryEquipment',
+    'site-condition': 'project:photoCategorySiteCondition',
+    other: 'project:photoCategoryOther',
+};
+
+const STATUS_LABEL_KEY: Record<PhotoStatus, string> = {
+    pending: 'project:photoStatusPending',
+    reviewed: 'project:photoStatusReviewed',
+    approved: 'project:photoStatusApproved',
+    flagged: 'project:photoStatusFlagged',
+    archived: 'project:photoStatusArchived',
+};
+
 export function PhotoDocumentation({ project, currentUser = 'Project Manager' }: PhotoDocumentationProps) {
+    const { t } = useTranslation(['project', 'common']);
     const toast = useToast();
     const [photos, setPhotos] = useState<SitePhoto[]>([]);
     const [summary, setSummary] = useState<PhotoSummary | null>(null);
@@ -138,7 +158,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
 
         for (const file of Array.from(files)) {
             if (!isImageFile(file.type)) {
-                toast.warning('Invalid file', `${file.name} is not an image file`);
+                toast.warning(t('project:photoInvalidFileToast'), t('project:photoInvalidFileDetail', { name: file.name }));
                 continue;
             }
 
@@ -174,7 +194,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                 });
             } catch (error) {
                 console.error('Error uploading photo:', error);
-                toast.error('Upload failed', `Could not upload ${file.name}`);
+                toast.error(t('project:photoUploadFailedToast'), t('project:photoUploadFailedDetail', { name: file.name }));
             }
         }
 
@@ -198,7 +218,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
             }
         } catch (error) {
             console.error('Error analyzing photo:', error);
-            toast.error('Analysis failed', 'Make sure Ollama is running with qwen3-vl:4b model.');
+            toast.error(t('project:photoAnalysisFailedToast'), t('project:photoAnalysisFailedDetail'));
         } finally {
             setIsAnalyzing(false);
         }
@@ -226,10 +246,10 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
             setPhotos(prev => prev.filter(p => p.id !== deletingPhoto.id));
             setSelectedPhoto(null);
             setViewMode('grid');  // Navigate back to gallery view
-            toast.success('Photo deleted');
+            toast.success(t('project:photoDeletedToast'));
         } catch (error) {
             console.error('Failed to delete photo:', error);
-            toast.error('Failed to delete photo');
+            toast.error(t('project:photoDeleteFailedToast'));
         } finally {
             setDeletingPhoto(null);
         }
@@ -254,23 +274,23 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
             <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
                 <div className="bg-card rounded-lg border border-border shadow p-4">
                     <div className="text-2xl font-bold text-card-foreground">{summary.total}</div>
-                    <div className="text-sm text-muted-foreground">Total Photos</div>
+                    <div className="text-sm text-muted-foreground">{t('project:photoTotalLabel')}</div>
                 </div>
                 <div className="bg-card rounded-lg border border-border shadow p-4">
                     <div className="text-2xl font-bold text-blue-600">{summary.recentPhotos}</div>
-                    <div className="text-sm text-muted-foreground">Last 7 Days</div>
+                    <div className="text-sm text-muted-foreground">{t('project:photoLast7DaysLabel')}</div>
                 </div>
                 <div className="bg-card rounded-lg border border-border shadow p-4">
                     <div className="text-2xl font-bold text-red-600">{summary.withSafetyConcerns}</div>
-                    <div className="text-sm text-muted-foreground">Safety Concerns</div>
+                    <div className="text-sm text-muted-foreground">{t('project:photoSafetyConcernsLabel')}</div>
                 </div>
                 <div className="bg-card rounded-lg border border-border shadow p-4">
                     <div className="text-2xl font-bold text-orange-600">{summary.withQualityIssues}</div>
-                    <div className="text-sm text-muted-foreground">Quality Issues</div>
+                    <div className="text-sm text-muted-foreground">{t('project:photoQualityIssuesLabel')}</div>
                 </div>
                 <div className="bg-card rounded-lg border border-border shadow p-4">
                     <div className="text-2xl font-bold text-purple-600">{summary.pendingAnalysis}</div>
-                    <div className="text-sm text-muted-foreground">Pending Analysis</div>
+                    <div className="text-sm text-muted-foreground">{t('project:photoPendingAnalysisLabel')}</div>
                 </div>
             </div>
         );
@@ -284,15 +304,15 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                 value={filter.category as string || ''}
                 onChange={(e) => setFilter({ ...filter, category: e.target.value as PhotoCategory || undefined })}
             >
-                <option value="">All Categories</option>
-                <option value="progress">Progress</option>
-                <option value="safety">Safety</option>
-                <option value="quality">Quality</option>
-                <option value="issue">Issue</option>
-                <option value="inspection">Inspection</option>
-                <option value="material">Material</option>
-                <option value="equipment">Equipment</option>
-                <option value="site-condition">Site Condition</option>
+                <option value="">{t('project:photoAllCategoriesOption')}</option>
+                <option value="progress">{t('project:photoCategoryProgress')}</option>
+                <option value="safety">{t('project:photoCategorySafety')}</option>
+                <option value="quality">{t('project:photoCategoryQuality')}</option>
+                <option value="issue">{t('project:photoCategoryIssue')}</option>
+                <option value="inspection">{t('project:photoCategoryInspection')}</option>
+                <option value="material">{t('project:photoCategoryMaterial')}</option>
+                <option value="equipment">{t('project:photoCategoryEquipment')}</option>
+                <option value="site-condition">{t('project:photoCategorySiteCondition')}</option>
             </select>
 
             <select
@@ -300,11 +320,11 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                 value={filter.status as string || ''}
                 onChange={(e) => setFilter({ ...filter, status: e.target.value as PhotoStatus || undefined })}
             >
-                <option value="">All Statuses</option>
-                <option value="pending">Pending</option>
-                <option value="reviewed">Reviewed</option>
-                <option value="approved">Approved</option>
-                <option value="flagged">Flagged</option>
+                <option value="">{t('project:photoAllStatusesOption')}</option>
+                <option value="pending">{t('project:photoStatusPending')}</option>
+                <option value="reviewed">{t('project:photoStatusReviewed')}</option>
+                <option value="approved">{t('project:photoStatusApproved')}</option>
+                <option value="flagged">{t('project:photoStatusFlagged')}</option>
             </select>
 
             <label className="flex items-center gap-2 px-3 py-2 border rounded-lg text-sm cursor-pointer bg-background text-foreground border-input">
@@ -313,7 +333,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                     checked={filter.hasSafetyConcerns || false}
                     onChange={(e) => setFilter({ ...filter, hasSafetyConcerns: e.target.checked || undefined })}
                 />
-                Safety Concerns
+                {t('project:photoSafetyConcernsLabel')}
             </label>
 
             <label className="flex items-center gap-2 px-3 py-2 border rounded-lg text-sm cursor-pointer bg-background text-foreground border-input">
@@ -322,14 +342,14 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                     checked={filter.hasQualityIssues || false}
                     onChange={(e) => setFilter({ ...filter, hasQualityIssues: e.target.checked || undefined })}
                 />
-                Quality Issues
+                {t('project:photoQualityIssuesLabel')}
             </label>
 
             <button
                 className="px-3 py-2 text-sm text-muted-foreground hover:text-foreground"
                 onClick={() => setFilter({ projectId: project.id })}
             >
-                Clear Filters
+                {t('project:photoClearFiltersButton')}
             </button>
         </div>
     );
@@ -339,7 +359,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
             {photos.length === 0 ? (
                 <div className="col-span-full text-center py-8 text-muted-foreground">
-                    No photos found. Upload your first site photo to get started.
+                    {t('project:photoNoPhotosFound')}
                 </div>
             ) : (
                 photos.map((photo) => (
@@ -369,7 +389,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                         <div className="p-3">
                             <div className="flex items-center gap-2 mb-1">
                                 <span className={`px-2 py-0.5 rounded text-xs font-medium ${getCategoryColor(photo.category)}`}>
-                                    {getCategoryText(photo.category)}
+                                    {t(CATEGORY_LABEL_KEY[photo.category])}
                                 </span>
                                 {photo.aiAnalysis && photo.aiAnalysis.safetyConcerns.length > 0 && (
                                     <span className="px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800">
@@ -393,66 +413,66 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
     // Render upload form
     const renderUploadForm = () => (
         <div className="bg-card rounded-lg shadow p-6">
-            <h2 className="text-lg font-semibold mb-4">Upload Site Photos</h2>
+            <h2 className="text-lg font-semibold mb-4">{t('project:photoUploadTitle')}</h2>
 
             <div className="space-y-4">
                 <div>
                     <label className="block text-sm font-medium text-card-foreground mb-1">
-                        Category
+                        {t('project:photoCategoryFieldLabel')}
                     </label>
                     <select
                         className="w-full px-3 py-2 border-input bg-background text-foreground placeholder:text-muted-foreground rounded-lg"
                         value={uploadData.category}
                         onChange={(e) => setUploadData({ ...uploadData, category: e.target.value as PhotoCategory })}
                     >
-                        <option value="progress">Progress</option>
-                        <option value="safety">Safety</option>
-                        <option value="quality">Quality</option>
-                        <option value="issue">Issue</option>
-                        <option value="inspection">Inspection</option>
-                        <option value="material">Material</option>
-                        <option value="equipment">Equipment</option>
-                        <option value="site-condition">Site Condition</option>
-                        <option value="other">Other</option>
+                        <option value="progress">{t('project:photoCategoryProgress')}</option>
+                        <option value="safety">{t('project:photoCategorySafety')}</option>
+                        <option value="quality">{t('project:photoCategoryQuality')}</option>
+                        <option value="issue">{t('project:photoCategoryIssue')}</option>
+                        <option value="inspection">{t('project:photoCategoryInspection')}</option>
+                        <option value="material">{t('project:photoCategoryMaterial')}</option>
+                        <option value="equipment">{t('project:photoCategoryEquipment')}</option>
+                        <option value="site-condition">{t('project:photoCategorySiteCondition')}</option>
+                        <option value="other">{t('project:photoCategoryOther')}</option>
                     </select>
                 </div>
 
                 <div>
                     <label className="block text-sm font-medium text-card-foreground mb-1">
-                        Caption
+                        {t('project:photoCaptionLabel')}
                     </label>
                     <input
                         type="text"
                         className="w-full px-3 py-2 border-input bg-background text-foreground placeholder:text-muted-foreground rounded-lg"
                         value={uploadData.caption}
                         onChange={(e) => setUploadData({ ...uploadData, caption: e.target.value })}
-                        placeholder="Brief description of the photo"
+                        placeholder={t('project:photoCaptionPlaceholder')}
                     />
                 </div>
 
                 <div>
                     <label className="block text-sm font-medium text-card-foreground mb-1">
-                        Description
+                        {t('common:description')}
                     </label>
                     <textarea
                         className="w-full px-3 py-2 border-input bg-background text-foreground placeholder:text-muted-foreground rounded-lg"
                         rows={3}
                         value={uploadData.description}
                         onChange={(e) => setUploadData({ ...uploadData, description: e.target.value })}
-                        placeholder="Detailed description of what's shown in the photo"
+                        placeholder={t('project:photoDescriptionPlaceholder')}
                     />
                 </div>
 
                 <div>
                     <label className="block text-sm font-medium text-card-foreground mb-1">
-                        Tags (comma-separated)
+                        {t('project:photoTagsLabel')}
                     </label>
                     <input
                         type="text"
                         className="w-full px-3 py-2 border-input bg-background text-foreground placeholder:text-muted-foreground rounded-lg"
                         value={uploadData.tags}
                         onChange={(e) => setUploadData({ ...uploadData, tags: e.target.value })}
-                        placeholder="foundation, concrete, inspection"
+                        placeholder={t('project:photoTagsPlaceholder')}
                     />
                 </div>
 
@@ -474,16 +494,16 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                         <path d="M28 8H12a4 4 0 00-4 4v20m32-12v8m0 0v8a4 4 0 01-4 4H12a4 4 0 01-4-4v-4m32-4l-3.172-3.172a4 4 0 00-5.656 0L28 28M8 32l9.172-9.172a4 4 0 015.656 0L28 28m0 0l4 4m4-24h8m-4-4v8m-12 4h.02" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                     </svg>
                     <p className="mt-2 text-sm text-muted-foreground">
-                        Drag and drop photos here, or{' '}
+                        {t('project:photoDragDropText')}{' '}
                         <button
                             className="text-blue-600 hover:text-blue-700 font-medium"
                             onClick={() => fileInputRef.current?.click()}
                         >
-                            browse
+                            {t('project:photoBrowseLink')}
                         </button>
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                        PNG, JPG, GIF up to 10MB
+                        {t('project:photoFileSizeHint')}
                     </p>
                 </div>
             </div>
@@ -496,7 +516,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                         resetUploadForm();
                     }}
                 >
-                    Cancel
+                    {t('common:cancel')}
                 </button>
             </div>
         </div>
@@ -507,27 +527,27 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
     // ========================================================================
 
     const getAnalysisModeName = (mode?: AnalysisMode): string => {
-        const names: Record<AnalysisMode, string> = {
-            construction: 'Construction Site',
-            general: 'General',
-            document: 'Document / Text',
-            receipt: 'Receipt / Invoice',
+        const keys: Record<AnalysisMode, string> = {
+            construction: 'project:photoModeConstruction',
+            general: 'project:photoModeGeneral',
+            document: 'project:photoModeDocument',
+            receipt: 'project:photoModeReceipt',
         };
-        return names[mode || 'construction'];
+        return t(keys[mode || 'construction']);
     };
 
     const renderAnalysisModeSelector = () => (
         <div className="flex items-center gap-2">
-            <span className="text-sm text-muted-foreground">Mode:</span>
+            <span className="text-sm text-muted-foreground">{t('project:photoModeLabel')}</span>
             <Select value={analysisMode} onValueChange={(v) => setAnalysisMode(v as AnalysisMode)}>
                 <SelectTrigger className="w-52 h-9">
                     <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                    <SelectItem value="construction">Construction Site</SelectItem>
-                    <SelectItem value="general">General Description</SelectItem>
-                    <SelectItem value="document">Document / Text</SelectItem>
-                    <SelectItem value="receipt">Receipt / Invoice</SelectItem>
+                    <SelectItem value="construction">{t('project:photoModeConstruction')}</SelectItem>
+                    <SelectItem value="general">{t('project:photoModeGeneralDescription')}</SelectItem>
+                    <SelectItem value="document">{t('project:photoModeDocument')}</SelectItem>
+                    <SelectItem value="receipt">{t('project:photoModeReceipt')}</SelectItem>
                 </SelectContent>
             </Select>
         </div>
@@ -556,7 +576,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
             {/* Detected Elements */}
             {analysis.detectedElements.length > 0 && (
                 <div className="mb-3">
-                    <h4 className="text-sm font-medium text-muted-foreground mb-1">Detected Elements</h4>
+                    <h4 className="text-sm font-medium text-muted-foreground mb-1">{t('project:photoDetectedElementsLabel')}</h4>
                     <div className="flex flex-wrap gap-1">
                         {analysis.detectedElements.map((element, i) => (
                             <span key={i} className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded text-xs">
@@ -570,7 +590,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
             {/* Safety Concerns */}
             {analysis.safetyConcerns.length > 0 && (
                 <div className="mb-3 p-3 bg-red-50 rounded-lg">
-                    <h4 className="text-sm font-medium text-red-800 mb-2">Safety Concerns</h4>
+                    <h4 className="text-sm font-medium text-red-800 mb-2">{t('project:photoSafetyConcernsLabel')}</h4>
                     {analysis.safetyConcerns.map((concern, i) => (
                         <div key={i} className="mb-2 last:mb-0">
                             <div className="flex items-center gap-2">
@@ -593,7 +613,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
             {/* Quality Issues */}
             {analysis.qualityIssues.length > 0 && (
                 <div className="mb-3 p-3 bg-orange-50 rounded-lg">
-                    <h4 className="text-sm font-medium text-orange-800 mb-2">Quality Issues</h4>
+                    <h4 className="text-sm font-medium text-orange-800 mb-2">{t('project:photoQualityIssuesLabel')}</h4>
                     {analysis.qualityIssues.map((issue, i) => (
                         <div key={i} className="mb-2 last:mb-0">
                             <div className="flex items-center gap-2">
@@ -615,7 +635,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
             {/* Progress Assessment */}
             {analysis.progressAssessment && (
                 <div className="p-3 bg-blue-50 rounded-lg">
-                    <h4 className="text-sm font-medium text-blue-800 mb-2">Progress Assessment</h4>
+                    <h4 className="text-sm font-medium text-blue-800 mb-2">{t('project:photoProgressAssessmentLabel')}</h4>
                     <div className="flex items-center gap-4">
                         <div className="text-2xl font-bold text-blue-600">
                             {analysis.progressAssessment.estimatedCompletion}%
@@ -625,7 +645,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                                 {analysis.progressAssessment.workType}
                             </div>
                             <div className="text-sm text-blue-700">
-                                Quality: {analysis.progressAssessment.quality}
+                                {t('project:photoQualityColonLabel', { quality: analysis.progressAssessment.quality })}
                             </div>
                         </div>
                     </div>
@@ -641,7 +661,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
             )}
             {analysis.generatedDescription && (
                 <div className="p-3 bg-background rounded-lg">
-                    <h4 className="text-sm font-medium text-muted-foreground mb-2">Description</h4>
+                    <h4 className="text-sm font-medium text-muted-foreground mb-2">{t('common:description')}</h4>
                     <p className="text-card-foreground text-sm leading-relaxed whitespace-pre-wrap">
                         {analysis.generatedDescription}
                     </p>
@@ -657,7 +677,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
             )}
             {analysis.extractedText && (
                 <div className="p-3 bg-background rounded-lg">
-                    <h4 className="text-sm font-medium text-muted-foreground mb-2">Extracted Text</h4>
+                    <h4 className="text-sm font-medium text-muted-foreground mb-2">{t('project:photoExtractedTextLabel')}</h4>
                     <pre className="text-card-foreground text-sm leading-relaxed whitespace-pre-wrap font-mono bg-muted p-3 rounded overflow-x-auto">
                         {analysis.extractedText}
                     </pre>
@@ -669,7 +689,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
     const renderReceiptResults = (analysis: PhotoAnalysis) => {
         const receipt = analysis.receiptData;
         if (!receipt) {
-            return <p className="text-muted-foreground text-sm">No receipt data extracted.</p>;
+            return <p className="text-muted-foreground text-sm">{t('project:photoNoReceiptData')}</p>;
         }
         return (
             <div className="space-y-3">
@@ -681,31 +701,31 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                 <div className="grid grid-cols-2 gap-3 p-3 bg-background rounded-lg">
                     {receipt.vendor && (
                         <div>
-                            <span className="text-xs text-muted-foreground">Vendor</span>
+                            <span className="text-xs text-muted-foreground">{t('project:photoVendorLabel')}</span>
                             <p className="text-sm font-medium text-card-foreground">{receipt.vendor}</p>
                         </div>
                     )}
                     {receipt.date && (
                         <div>
-                            <span className="text-xs text-muted-foreground">Date</span>
+                            <span className="text-xs text-muted-foreground">{t('common:date')}</span>
                             <p className="text-sm font-medium text-card-foreground">{receipt.date}</p>
                         </div>
                     )}
                     {receipt.total && (
                         <div>
-                            <span className="text-xs text-muted-foreground">Total</span>
+                            <span className="text-xs text-muted-foreground">{t('project:photoTotalReceiptLabel')}</span>
                             <p className="text-lg font-bold text-green-700">{receipt.total}</p>
                         </div>
                     )}
                     {receipt.taxAmount && (
                         <div>
-                            <span className="text-xs text-muted-foreground">Tax</span>
+                            <span className="text-xs text-muted-foreground">{t('project:photoTaxLabel')}</span>
                             <p className="text-sm text-card-foreground">{receipt.taxAmount}</p>
                         </div>
                     )}
                     {receipt.paymentMethod && (
                         <div>
-                            <span className="text-xs text-muted-foreground">Payment</span>
+                            <span className="text-xs text-muted-foreground">{t('project:photoPaymentLabel')}</span>
                             <p className="text-sm text-card-foreground">{receipt.paymentMethod}</p>
                         </div>
                     )}
@@ -714,13 +734,13 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                 {/* Line items table */}
                 {receipt.lineItems.length > 0 && (
                     <div className="p-3 bg-background rounded-lg">
-                        <h4 className="text-sm font-medium text-muted-foreground mb-2">Line Items</h4>
+                        <h4 className="text-sm font-medium text-muted-foreground mb-2">{t('project:photoLineItemsLabel')}</h4>
                         <table className="w-full text-sm">
                             <thead>
                                 <tr className="border-b border-border">
-                                    <th className="text-left py-1 text-muted-foreground font-medium">Item</th>
-                                    <th className="text-right py-1 text-muted-foreground font-medium w-16">Qty</th>
-                                    <th className="text-right py-1 text-muted-foreground font-medium w-24">Amount</th>
+                                    <th className="text-left py-1 text-muted-foreground font-medium">{t('project:photoItemColumn')}</th>
+                                    <th className="text-right py-1 text-muted-foreground font-medium w-16">{t('project:photoQtyColumn')}</th>
+                                    <th className="text-right py-1 text-muted-foreground font-medium w-24">{t('project:photoAmountColumn')}</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -750,10 +770,10 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                     <div>
                         <div className="flex items-center gap-2 mb-2">
                             <span className={`px-2 py-1 rounded text-sm font-medium ${getCategoryColor(selectedPhoto.category)}`}>
-                                {getCategoryText(selectedPhoto.category)}
+                                {t(CATEGORY_LABEL_KEY[selectedPhoto.category])}
                             </span>
                             <span className={`px-2 py-1 rounded text-sm font-medium ${getStatusColor(selectedPhoto.status)}`}>
-                                {getStatusText(selectedPhoto.status)}
+                                {t(STATUS_LABEL_KEY[selectedPhoto.status])}
                             </span>
                         </div>
                         <h2 className="text-xl font-semibold text-card-foreground">
@@ -790,19 +810,19 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                     {/* Metadata */}
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
                         <div>
-                            <div className="text-sm text-muted-foreground">File Name</div>
+                            <div className="text-sm text-muted-foreground">{t('project:photoFileNameLabel')}</div>
                             <div className="font-medium">{selectedPhoto.fileName}</div>
                         </div>
                         <div>
-                            <div className="text-sm text-muted-foreground">File Size</div>
+                            <div className="text-sm text-muted-foreground">{t('project:photoFileSizeLabel')}</div>
                             <div className="font-medium">{formatFileSize(selectedPhoto.fileSize)}</div>
                         </div>
                         <div>
-                            <div className="text-sm text-muted-foreground">Captured</div>
+                            <div className="text-sm text-muted-foreground">{t('project:photoCapturedLabel')}</div>
                             <div className="font-medium">{formatDate(selectedPhoto.capturedAt)}</div>
                         </div>
                         <div>
-                            <div className="text-sm text-muted-foreground">Uploaded By</div>
+                            <div className="text-sm text-muted-foreground">{t('project:photoUploadedByLabel')}</div>
                             <div className="font-medium">{selectedPhoto.uploadedBy}</div>
                         </div>
                     </div>
@@ -810,7 +830,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                     {/* Description */}
                     {selectedPhoto.description && (
                         <div className="mb-4">
-                            <h3 className="text-sm font-medium text-muted-foreground mb-1">Description</h3>
+                            <h3 className="text-sm font-medium text-muted-foreground mb-1">{t('common:description')}</h3>
                             <p className="text-card-foreground">{selectedPhoto.description}</p>
                         </div>
                     )}
@@ -818,7 +838,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                     {/* Tags */}
                     {selectedPhoto.tags.length > 0 && (
                         <div className="mb-4">
-                            <h3 className="text-sm font-medium text-muted-foreground mb-2">Tags</h3>
+                            <h3 className="text-sm font-medium text-muted-foreground mb-2">{t('project:photoTagsHeading')}</h3>
                             <div className="flex flex-wrap gap-2">
                                 {selectedPhoto.tags.map((tag, i) => (
                                     <span key={i} className="px-2 py-1 bg-muted text-muted-foreground rounded text-sm">{tag}</span>
@@ -832,7 +852,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                         <div className="border rounded-lg p-4 bg-muted">
                             <div className="flex items-center justify-between mb-3">
                                 <div className="flex items-center gap-2">
-                                    <h3 className="font-medium text-card-foreground">AI Analysis</h3>
+                                    <h3 className="font-medium text-card-foreground">{t('project:photoAiAnalysisTitle')}</h3>
                                     <span className="px-2 py-0.5 rounded text-xs bg-purple-100 text-purple-800">
                                         {getAnalysisModeName(selectedPhoto.aiAnalysis.analysisMode)}
                                     </span>
@@ -859,20 +879,20 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                                     onClick={() => handleAnalyze(selectedPhoto.id)}
                                     disabled={isAnalyzing}
                                 >
-                                    {isAnalyzing ? 'Re-analyzing...' : 'Re-analyze'}
+                                    {isAnalyzing ? t('project:photoReAnalyzingEllipsis') : t('project:photoReAnalyzeButton')}
                                 </button>
                             </div>
                         </div>
                     ) : (
                         <div className="border rounded-lg p-4 bg-muted">
-                            <p className="text-muted-foreground mb-3">This photo has not been analyzed yet.</p>
+                            <p className="text-muted-foreground mb-3">{t('project:photoNotAnalyzedYet')}</p>
                             {renderAnalysisModeSelector()}
                             <button
                                 className="mt-3 px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:opacity-50"
                                 onClick={() => handleAnalyze(selectedPhoto.id)}
                                 disabled={isAnalyzing}
                             >
-                                {isAnalyzing ? 'Analyzing...' : 'Analyze'}
+                                {isAnalyzing ? t('project:photoAnalyzingEllipsis') : t('project:photoAnalyzeButton')}
                             </button>
                         </div>
                     )}
@@ -886,11 +906,11 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                             value={selectedPhoto.status}
                             onChange={(e) => handleStatusChange(selectedPhoto.id, e.target.value as PhotoStatus)}
                         >
-                            <option value="pending">Pending</option>
-                            <option value="reviewed">Reviewed</option>
-                            <option value="approved">Approved</option>
-                            <option value="flagged">Flagged</option>
-                            <option value="archived">Archived</option>
+                            <option value="pending">{t('project:photoStatusPending')}</option>
+                            <option value="reviewed">{t('project:photoStatusReviewed')}</option>
+                            <option value="approved">{t('project:photoStatusApproved')}</option>
+                            <option value="flagged">{t('project:photoStatusFlagged')}</option>
+                            <option value="archived">{t('project:photoStatusArchived')}</option>
                         </select>
                     </div>
                     <div className="flex gap-2">
@@ -898,7 +918,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
                             className="px-4 py-2 text-red-600 hover:bg-red-50 rounded-lg"
                             onClick={() => setDeletingPhoto(selectedPhoto)}
                         >
-                            Delete
+                            {t('common:delete')}
                         </button>
                     </div>
                 </div>
@@ -909,7 +929,7 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
     // ── Site-visit report (PDF via print) ──────────────────────────────────────
     const generateSiteReport = () => {
         if (photos.length === 0) {
-            toast.error('No photos to report');
+            toast.error(t('project:photoNoPhotosToReportToast'));
             return;
         }
         const today = formatDate(Date.now());
@@ -919,20 +939,20 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
             const quality = (a?.qualityIssues || []).filter((q) => ['moderate', 'major'].includes(q.severity));
             const img = imageUrls[p.id];
             return `<div class="card">
-  ${img ? `<img src="${img}" alt="${escapeHtml(p.caption || p.fileName)}" />` : '<div class="noimg">No preview</div>'}
+  ${img ? `<img src="${img}" alt="${escapeHtml(p.caption || p.fileName)}" />` : `<div class="noimg">${t('project:photoNoPreview')}</div>`}
   <div class="meta">
-    <div class="cat">${escapeHtml(getCategoryText(p.category))} · ${escapeHtml(getStatusText(p.status))}</div>
+    <div class="cat">${escapeHtml(t(CATEGORY_LABEL_KEY[p.category]))} · ${escapeHtml(t(STATUS_LABEL_KEY[p.status]))}</div>
     <div class="cap">${escapeHtml(p.caption || p.fileName)}</div>
     <div class="sub">${formatDate(p.capturedAt)}${p.location?.area ? ' · ' + escapeHtml(p.location.area) : ''} · ${escapeHtml(p.uploadedBy)}</div>
-    ${a?.progressAssessment ? `<div class="line">Progress: ${a.progressAssessment.estimatedCompletion}% · quality ${escapeHtml(a.progressAssessment.quality)}</div>` : ''}
-    ${safety.length ? `<div class="warn">⚠ Safety: ${safety.map((c) => escapeHtml(c.type)).join(', ')}</div>` : ''}
-    ${quality.length ? `<div class="qual">⚑ Quality: ${quality.map((q) => escapeHtml(q.type)).join(', ')}</div>` : ''}
-    ${a?.extractedText ? `<div class="line">Text: ${escapeHtml(a.extractedText.slice(0, 200))}${a.extractedText.length > 200 ? '…' : ''}</div>` : ''}
-    ${a?.receiptData?.total ? `<div class="line">Receipt: ${escapeHtml(a.receiptData.vendor || '')} ${escapeHtml(a.receiptData.total)}</div>` : ''}
+    ${a?.progressAssessment ? `<div class="line">${escapeHtml(t('project:photoReportProgressLine', { pct: a.progressAssessment.estimatedCompletion, quality: a.progressAssessment.quality }))}</div>` : ''}
+    ${safety.length ? `<div class="warn">${escapeHtml(t('project:photoReportSafetyLine', { items: safety.map((c) => c.type).join(', ') }))}</div>` : ''}
+    ${quality.length ? `<div class="qual">${escapeHtml(t('project:photoReportQualityLine', { items: quality.map((q) => q.type).join(', ') }))}</div>` : ''}
+    ${a?.extractedText ? `<div class="line">${escapeHtml(t('project:photoReportTextLine', { text: a.extractedText.slice(0, 200) + (a.extractedText.length > 200 ? '…' : '') }))}</div>` : ''}
+    ${a?.receiptData?.total ? `<div class="line">${escapeHtml(t('project:photoReportReceiptLine', { vendor: a.receiptData.vendor || '', total: a.receiptData.total }))}</div>` : ''}
   </div>
 </div>`;
         };
-        const html = `<!DOCTYPE html><html><head><title>Site Visit Report — ${escapeHtml(project.name)}</title>
+        const html = `<!DOCTYPE html><html><head><title>${escapeHtml(t('project:photoReportTitle', { name: project.name }))}</title>
 <style>
   @page { margin: 0mm; } body { margin: 16mm; font-family: Arial, sans-serif; color: #1e293b; }
   h1 { font-size: 20px; margin: 0 0 2px; } .head p { color: #64748b; margin: 0 0 16px; font-size: 12px; }
@@ -945,24 +965,24 @@ export function PhotoDocumentation({ project, currentUser = 'Project Manager' }:
   .cap { font-weight: 600; margin: 2px 0; } .sub { color: #64748b; font-size: 11px; }
   .line { margin-top: 3px; } .warn { color: #dc2626; font-weight: 700; margin-top: 3px; } .qual { color: #ea580c; font-weight: 600; margin-top: 3px; }
 </style></head><body>
-<div class="head"><h1>Site Visit Report — ${escapeHtml(project.name)}</h1><p>Generated ${today} · ${photos.length} photos</p></div>
+<div class="head"><h1>${escapeHtml(t('project:photoReportTitle', { name: project.name }))}</h1><p>${escapeHtml(t('project:photoReportGeneratedLine', { date: today, n: photos.length }))}</p></div>
 <div class="stats">
-  <div><b>${summary?.total ?? photos.length}</b>Total</div>
-  <div><b style="color:#dc2626">${summary?.withSafetyConcerns ?? 0}</b>Safety</div>
-  <div><b style="color:#ea580c">${summary?.withQualityIssues ?? 0}</b>Quality</div>
-  <div><b style="color:#7c3aed">${summary?.aiAnalyzed ?? 0}</b>Analyzed</div>
+  <div><b>${summary?.total ?? photos.length}</b>${t('project:photoReportTotalStat')}</div>
+  <div><b style="color:#dc2626">${summary?.withSafetyConcerns ?? 0}</b>${t('project:photoReportSafetyStat')}</div>
+  <div><b style="color:#ea580c">${summary?.withQualityIssues ?? 0}</b>${t('project:photoReportQualityStat')}</div>
+  <div><b style="color:#7c3aed">${summary?.aiAnalyzed ?? 0}</b>${t('project:photoReportAnalyzedStat')}</div>
 </div>
 ${photos.map(card).join('')}
 </body></html>`;
         const ok = printHtmlReport(html);
-        if (ok) toast.success('Report sent to printer'); else toast.error('Report failed');
+        if (ok) toast.success(t('project:reportSentToPrinter')); else toast.error(t('project:photoReportFailedToast'));
     };
 
     // ── Timeline view (chronological, grouped by date) ─────────────────────────
     const renderTimeline = () => {
         const sorted = [...photos].sort((a, b) => new Date(b.capturedAt).getTime() - new Date(a.capturedAt).getTime());
         if (sorted.length === 0) {
-            return <div className="text-center py-8 text-muted-foreground">No photos to show on the timeline.</div>;
+            return <div className="text-center py-8 text-muted-foreground">{t('project:photoNoTimelinePhotos')}</div>;
         }
         const groups: Record<string, SitePhoto[]> = {};
         for (const p of sorted) {
@@ -988,13 +1008,13 @@ ${photos.map(card).join('')}
                                     {imageUrls[p.id] ? (
                                         <img src={imageUrls[p.id]} alt={p.caption || p.fileName} className="w-full h-24 object-cover" />
                                     ) : (
-                                        <div className="w-full h-24 bg-muted flex items-center justify-center text-xs text-muted-foreground">No preview</div>
+                                        <div className="w-full h-24 bg-muted flex items-center justify-center text-xs text-muted-foreground">{t('project:photoNoPreview')}</div>
                                     )}
                                     <div className="p-1.5">
-                                        <div className={`inline-block text-[9px] px-1 rounded ${getCategoryColor(p.category)}`}>{getCategoryText(p.category)}</div>
+                                        <div className={`inline-block text-[9px] px-1 rounded ${getCategoryColor(p.category)}`}>{t(CATEGORY_LABEL_KEY[p.category])}</div>
                                         <div className="text-xs truncate mt-0.5">{p.caption || p.fileName}</div>
                                         {p.aiAnalysis?.safetyConcerns?.some((c) => ['high', 'critical'].includes(c.severity)) && (
-                                            <div className="text-[10px] text-red-600 font-semibold">⚠ Safety</div>
+                                            <div className="text-[10px] text-red-600 font-semibold">{t('project:photoSafetyBadge')}</div>
                                         )}
                                     </div>
                                 </button>
@@ -1010,7 +1030,7 @@ ${photos.map(card).join('')}
         <div className="photo-documentation">
             {/* Header */}
             <div className="flex justify-between items-center mb-6">
-                <h1 className="text-2xl font-bold text-card-foreground">Photo Documentation</h1>
+                <h1 className="text-2xl font-bold text-card-foreground">{t('project:photoDocumentationTitle')}</h1>
                 {(viewMode === 'grid' || viewMode === 'timeline') && (
                     <div className="flex items-center gap-2">
                         <div className="flex rounded-lg border border-border overflow-hidden">
@@ -1018,28 +1038,28 @@ ${photos.map(card).join('')}
                                 className={`px-3 py-2 text-sm ${viewMode === 'grid' ? 'bg-primary text-primary-foreground' : 'bg-background text-muted-foreground'}`}
                                 onClick={() => setViewMode('grid')}
                             >
-                                Grid
+                                {t('project:photoGridViewButton')}
                             </button>
                             <button
                                 className={`px-3 py-2 text-sm ${viewMode === 'timeline' ? 'bg-primary text-primary-foreground' : 'bg-background text-muted-foreground'}`}
                                 onClick={() => setViewMode('timeline')}
                             >
-                                Timeline
+                                {t('project:photoTimelineViewButton')}
                             </button>
                         </div>
                         <button
                             className="px-3 py-2 border border-border rounded-lg text-sm hover:bg-muted flex items-center gap-1.5"
                             onClick={generateSiteReport}
-                            title="Generate a site-visit report PDF"
+                            title={t('project:photoGenerateReportTooltip')}
                         >
-                            <span>🖨️</span> Report
+                            <span>🖨️</span> {t('project:photoReportButton')}
                         </button>
                         <button
                             className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2"
                             onClick={() => setViewMode('upload')}
                         >
                             <span>📷</span>
-                            Upload
+                            {t('project:photoUploadButton')}
                         </button>
                     </div>
                 )}
@@ -1047,7 +1067,7 @@ ${photos.map(card).join('')}
 
             {/* Content */}
             {isLoading ? (
-                <div className="text-center py-8 text-muted-foreground">Loading...</div>
+                <div className="text-center py-8 text-muted-foreground">{t('common:loading')}</div>
             ) : (
                 <>
                     {viewMode === 'grid' && (
@@ -1072,9 +1092,9 @@ ${photos.map(card).join('')}
             <ConfirmDialog
                 open={!!deletingPhoto}
                 onOpenChange={(open) => !open && setDeletingPhoto(null)}
-                title="Delete Photo"
-                description={`Are you sure you want to delete "${deletingPhoto?.caption || deletingPhoto?.fileName || 'this photo'}"? This action cannot be undone.`}
-                confirmText="Delete"
+                title={t('project:photoDeletePhotoTitle')}
+                description={t('project:photoDeletePhotoConfirmDescription', { name: deletingPhoto?.caption || deletingPhoto?.fileName || t('project:photoThisPhotoFallback') })}
+                confirmText={t('common:delete')}
                 variant="destructive"
                 onConfirm={handleDelete}
             />

@@ -5,6 +5,7 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useDropzone } from 'react-dropzone';
 import { Upload, FileSpreadsheet, AlertCircle, X, GitCompare } from 'lucide-react';
 import { parseEstimateFile, parseEstimateCSV } from '@/renderer/lib/estimateParser';
@@ -16,6 +17,7 @@ interface ImportPanelProps {
 }
 
 export function ImportPanel({ className = '', shouldOpenPicker = false }: ImportPanelProps) {
+    const { t } = useTranslation(['costEstimate', 'common']);
     const [files, setFiles] = useState<File[]>([]);
     const [errors, setErrors] = useState<string[]>([]);
     const [isLoading, setIsLoading] = useState(false);
@@ -38,7 +40,7 @@ export function ImportPanel({ className = '', shouldOpenPicker = false }: Import
             const oversizedFiles = acceptedFiles.filter(file => file.size > maxSize);
 
             if (oversizedFiles.length > 0) {
-                setErrors([`Files must be smaller than 10MB. Large files: ${oversizedFiles.map(f => f.name).join(', ')}`]);
+                setErrors([t('costEstimate:filesTooLargeError', { files: oversizedFiles.map(f => f.name).join(', ') })]);
                 return;
             }
 
@@ -47,7 +49,7 @@ export function ImportPanel({ className = '', shouldOpenPicker = false }: Import
                 const reasons = rejectedFiles.map(rejection =>
                     `${rejection.file.name}: ${rejection.errors.map(e => e.message).join(', ')}`
                 );
-                setErrors([`Some files were rejected: ${reasons.join('; ')}`]);
+                setErrors([t('costEstimate:filesRejectedError', { reasons: reasons.join('; ') })]);
                 return;
             }
 
@@ -88,7 +90,7 @@ export function ImportPanel({ className = '', shouldOpenPicker = false }: Import
         try {
             if (importMode === 'compare') {
                 if (files.length > 2) {
-                    setErrors(['Comparison mode supports maximum 2 files']);
+                    setErrors([t('costEstimate:compareModeMaxFilesError')]);
                     setIsLoading(false);
                     setParsing(false);
                     return;
@@ -127,7 +129,7 @@ export function ImportPanel({ className = '', shouldOpenPicker = false }: Import
             }
         } catch (error) {
             console.error('Import error:', error);
-            setErrors([`Import failed: ${error instanceof Error ? error.message : 'Unknown error'}`]);
+            setErrors([t('costEstimate:importFailedError', { message: error instanceof Error ? error.message : t('costEstimate:unknownError') })]);
         } finally {
             setIsLoading(false);
             setParsing(false);
@@ -162,7 +164,7 @@ export function ImportPanel({ className = '', shouldOpenPicker = false }: Import
                     `}
                 >
                     <FileSpreadsheet className="h-4 w-4" />
-                    Merge Files
+                    {t('costEstimate:mergeFilesTab')}
                 </button>
                 <button
                     onClick={() => setImportMode('compare')}
@@ -177,16 +179,16 @@ export function ImportPanel({ className = '', shouldOpenPicker = false }: Import
                     `}
                 >
                     <GitCompare className="h-4 w-4" />
-                    Compare
+                    {t('costEstimate:compareTab')}
                 </button>
             </div>
 
             {/* Mode Description */}
             <div className={`text-sm p-3 rounded-lg ${isDark ? 'bg-gray-700/50 text-gray-400' : 'bg-gray-50 text-gray-600'}`}>
                 {importMode === 'create' ? (
-                    <p>Upload multiple Excel files to merge them into a single cost estimate document.</p>
+                    <p>{t('costEstimate:mergeModeDescription')}</p>
                 ) : (
-                    <p>Upload 2 Excel files to compare and analyze differences between two cost estimates.</p>
+                    <p>{t('costEstimate:compareModeDescription')}</p>
                 )}
             </div>
 
@@ -209,15 +211,15 @@ export function ImportPanel({ className = '', shouldOpenPicker = false }: Import
 
                     {isDragActive ? (
                         <p className="text-blue-600 font-medium">
-                            {isDragReject ? 'Invalid file type' : 'Drop files here...'}
+                            {isDragReject ? t('costEstimate:invalidFileType') : t('costEstimate:dropFilesHere')}
                         </p>
                     ) : (
                         <>
                             <p className={isDark ? 'text-gray-300' : 'text-gray-600'}>
-                                <span className="font-medium text-blue-600">Click to upload</span> or drag and drop
+                                <span className="font-medium text-blue-600">{t('costEstimate:clickToUpload')}</span> {t('costEstimate:orDragAndDrop')}
                             </p>
                             <p className={`text-sm ${isDark ? 'text-gray-500' : 'text-gray-500'}`}>
-                                Excel workbooks (.xlsx, .xls) or CSV files
+                                {t('costEstimate:supportedFileTypesHint')}
                             </p>
                         </>
                     )}
@@ -228,7 +230,7 @@ export function ImportPanel({ className = '', shouldOpenPicker = false }: Import
             {files.length > 0 && (
                 <div className="space-y-2">
                     <h3 className={`text-sm font-medium ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
-                        Selected Files ({files.length})
+                        {t('costEstimate:selectedFilesTitle', { n: files.length })}
                     </h3>
 
                     <div className="space-y-2 max-h-48 overflow-y-auto">
@@ -286,10 +288,12 @@ export function ImportPanel({ className = '', shouldOpenPicker = false }: Import
                                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
                                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                             </svg>
-                            Processing...
+                            {t('common:processing')}
                         </span>
                     ) : (
-                        `Import ${files.length} file${files.length > 1 ? 's' : ''}`
+                        files.length === 1
+                            ? t('costEstimate:importFilesOne', { n: files.length })
+                            : t('costEstimate:importFilesOther', { n: files.length })
                     )}
                 </button>
             )}
@@ -314,10 +318,10 @@ export function ImportPanel({ className = '', shouldOpenPicker = false }: Import
 
             {/* Supported Formats Info */}
             <div className={`text-xs space-y-1 ${isDark ? 'text-gray-500' : 'text-gray-500'}`}>
-                <p className={`font-medium ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>Supported formats:</p>
+                <p className={`font-medium ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>{t('costEstimate:supportedFormatsHeading')}</p>
                 <ul className="list-disc list-inside space-y-0.5">
-                    <li>Excel Workbook (.xlsx, .xls) - Full parsing with formulas</li>
-                    <li>CSV (.csv) - Best-effort import, may need manual mapping</li>
+                    <li>{t('costEstimate:supportedFormatExcelDesc')}</li>
+                    <li>{t('costEstimate:supportedFormatCsvDesc')}</li>
                 </ul>
             </div>
         </div>

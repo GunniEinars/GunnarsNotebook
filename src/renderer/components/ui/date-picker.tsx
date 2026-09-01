@@ -1,4 +1,5 @@
 import { format } from "date-fns";
+import { useTranslation } from "react-i18next";
 import { Calendar as CalendarIcon } from "lucide-react";
 
 import { cn } from "@/shared/utils/cn";
@@ -18,7 +19,8 @@ interface DatePickerProps {
   className?: string;
 }
 
-export function DatePicker({ id, date, setDate, placeholder = "Pick a date", className }: DatePickerProps) {
+export function DatePicker({ id, date, setDate, placeholder, className }: DatePickerProps) {
+  const { t } = useTranslation(['common']);
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -32,7 +34,7 @@ export function DatePicker({ id, date, setDate, placeholder = "Pick a date", cla
           )}
         >
           <CalendarIcon className="mr-2 h-4 w-4" />
-          {date ? format(date, "PPP") : <span>{placeholder}</span>}
+          {date ? format(date, "PPP") : <span>{placeholder ?? t('common:pickADate')}</span>}
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-auto p-0">

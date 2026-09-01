@@ -10,6 +10,7 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
   HelpCircle,
   FileText,
@@ -108,6 +109,7 @@ async function fetchCounts(): Promise<RegisterCounts> {
 }
 
 export function RegisterSummaryRow() {
+  const { t } = useTranslation(['dashboard']);
   const navigate = useNavigate();
   const [counts, setCounts] = useState<RegisterCounts | null>(null);
 
@@ -136,18 +138,18 @@ export function RegisterSummaryRow() {
   if (total === 0) return null;
 
   return (
-    <div className="flex flex-wrap gap-2 items-center" aria-label="Register summary">
+    <div className="flex flex-wrap gap-2 items-center" aria-label={t('dashboard:registerSummaryAriaLabel')}>
       {/* RFIs */}
       {counts.rfisOpen > 0 && (
         <button
           onClick={() => navigate('/rfis')}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border bg-card hover:bg-muted/60 transition-colors text-xs font-medium group"
-          title="Open RFIs"
+          title={t('dashboard:openRfisTooltip')}
         >
           <HelpCircle className="h-3.5 w-3.5 text-purple-400 shrink-0" />
-          <span className="text-foreground/80 group-hover:text-foreground">{counts.rfisOpen} RFI{counts.rfisOpen !== 1 ? 's' : ''}</span>
+          <span className="text-foreground/80 group-hover:text-foreground">{counts.rfisOpen === 1 ? t('dashboard:rfiCountOne', { n: counts.rfisOpen }) : t('dashboard:rfiCountOther', { n: counts.rfisOpen })}</span>
           {counts.rfisOverdue > 0 && (
-            <span className="ml-0.5 text-red-500 font-semibold">· {counts.rfisOverdue} overdue</span>
+            <span className="ml-0.5 text-red-500 font-semibold">· {counts.rfisOverdue === 1 ? t('dashboard:overdueRfiOne', { n: counts.rfisOverdue }) : t('dashboard:overdueRfiOther', { n: counts.rfisOverdue })}</span>
           )}
         </button>
       )}
@@ -157,10 +159,10 @@ export function RegisterSummaryRow() {
         <button
           onClick={() => navigate('/change-orders')}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border bg-card hover:bg-muted/60 transition-colors text-xs font-medium group"
-          title="Open change orders"
+          title={t('dashboard:openChangeOrdersTooltip')}
         >
           <FileText className="h-3.5 w-3.5 text-blue-400 shrink-0" />
-          <span className="text-foreground/80 group-hover:text-foreground">{counts.cosOpen} Change Order{counts.cosOpen !== 1 ? 's' : ''}</span>
+          <span className="text-foreground/80 group-hover:text-foreground">{counts.cosOpen === 1 ? t('dashboard:changeOrderCountOne', { n: counts.cosOpen }) : t('dashboard:changeOrderCountOther', { n: counts.cosOpen })}</span>
         </button>
       )}
 
@@ -169,12 +171,12 @@ export function RegisterSummaryRow() {
         <button
           onClick={() => navigate('/risks')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border bg-card hover:bg-muted/60 transition-colors text-xs font-medium group`}
-          title="Open risks"
+          title={t('dashboard:openRisksTooltip')}
         >
           <ShieldAlert className={`h-3.5 w-3.5 shrink-0 ${counts.risksCritical > 0 ? 'text-red-500' : 'text-orange-400'}`} />
-          <span className="text-foreground/80 group-hover:text-foreground">{counts.risksOpen} Risk{counts.risksOpen !== 1 ? 's' : ''}</span>
+          <span className="text-foreground/80 group-hover:text-foreground">{counts.risksOpen === 1 ? t('dashboard:riskCountOne', { n: counts.risksOpen }) : t('dashboard:riskCountOther', { n: counts.risksOpen })}</span>
           {counts.risksCritical > 0 && (
-            <span className="ml-0.5 text-red-500 font-semibold">· {counts.risksCritical} critical</span>
+            <span className="ml-0.5 text-red-500 font-semibold">· {t('dashboard:criticalCountSuffix', { n: counts.risksCritical })}</span>
           )}
         </button>
       )}
@@ -184,12 +186,12 @@ export function RegisterSummaryRow() {
         <button
           onClick={() => navigate('/submittals')}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border bg-card hover:bg-muted/60 transition-colors text-xs font-medium group"
-          title="Pending submittals"
+          title={t('dashboard:pendingSubmittalsTooltip')}
         >
           <Package className="h-3.5 w-3.5 text-teal-400 shrink-0" />
-          <span className="text-foreground/80 group-hover:text-foreground">{counts.submittalsPending} Submittal{counts.submittalsPending !== 1 ? 's' : ''}</span>
+          <span className="text-foreground/80 group-hover:text-foreground">{counts.submittalsPending === 1 ? t('dashboard:submittalCountOne', { n: counts.submittalsPending }) : t('dashboard:submittalCountOther', { n: counts.submittalsPending })}</span>
           {counts.submittalsOverdue > 0 && (
-            <span className="ml-0.5 text-amber-500 font-semibold">· {counts.submittalsOverdue} overdue</span>
+            <span className="ml-0.5 text-amber-500 font-semibold">· {counts.submittalsOverdue === 1 ? t('dashboard:overdueSubmittalOne', { n: counts.submittalsOverdue }) : t('dashboard:overdueSubmittalOther', { n: counts.submittalsOverdue })}</span>
           )}
         </button>
       )}
@@ -199,10 +201,10 @@ export function RegisterSummaryRow() {
         <button
           onClick={() => navigate('/transmittals')}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border bg-card hover:bg-muted/60 transition-colors text-xs font-medium group"
-          title="Transmittals sent 14+ days ago with no acknowledged response"
+          title={t('dashboard:staleTransmittalsTooltipAlt')}
         >
           <Send className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
-          <span className="text-foreground/80 group-hover:text-foreground">{counts.transmittalsStale} Stale Transmittal{counts.transmittalsStale !== 1 ? 's' : ''}</span>
+          <span className="text-foreground/80 group-hover:text-foreground">{counts.transmittalsStale === 1 ? t('dashboard:staleTransmittalCountOne', { n: counts.transmittalsStale }) : t('dashboard:staleTransmittalCountOther', { n: counts.transmittalsStale })}</span>
         </button>
       )}
 
@@ -211,15 +213,15 @@ export function RegisterSummaryRow() {
         <button
           onClick={() => navigate('/procurement')}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border bg-card hover:bg-muted/60 transition-colors text-xs font-medium group"
-          title="Tender packages — at-risk packages and bids expiring within 14 days"
+          title={t('dashboard:tenderPackagesTooltip')}
         >
           <Gavel className={`h-3.5 w-3.5 shrink-0 ${counts.procAtRisk > 0 ? 'text-red-500' : 'text-indigo-400'}`} />
-          <span className="text-foreground/80 group-hover:text-foreground">{counts.procPackages} Package{counts.procPackages !== 1 ? 's' : ''}</span>
+          <span className="text-foreground/80 group-hover:text-foreground">{counts.procPackages === 1 ? t('dashboard:packageCountOne', { n: counts.procPackages }) : t('dashboard:packageCountOther', { n: counts.procPackages })}</span>
           {counts.procAtRisk > 0 && (
-            <span className="ml-0.5 text-red-500 font-semibold">· {counts.procAtRisk} at risk</span>
+            <span className="ml-0.5 text-red-500 font-semibold">· {t('dashboard:atRiskCountLabel', { n: counts.procAtRisk })}</span>
           )}
           {counts.procAtRisk === 0 && counts.procExpiring > 0 && (
-            <span className="ml-0.5 text-amber-500 font-semibold">· {counts.procExpiring} expiring</span>
+            <span className="ml-0.5 text-amber-500 font-semibold">· {t('dashboard:expiringCountLabel', { n: counts.procExpiring })}</span>
           )}
         </button>
       )}

@@ -16,6 +16,7 @@
  */
 
 import { useState, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -60,6 +61,7 @@ export function ScaffoldReviewModal({
   onApplied,
   sourceLabel,
 }: ScaffoldReviewModalProps) {
+  const { t } = useTranslation(['project', 'common']);
   const synthesis = useMemo(() => {
     if (!session?.synthesisResult?.synthesis) return null;
     return session.synthesisResult.synthesis;
@@ -172,7 +174,7 @@ export function ScaffoldReviewModal({
 
         for (let i = 0; i < total; i += BATCH_APPLY_SIZE) {
           const batch = selectedItems.slice(i, i + BATCH_APPLY_SIZE);
-          setApplyProgress(`Applying batch ${Math.floor(i / BATCH_APPLY_SIZE) + 1}/${Math.ceil(total / BATCH_APPLY_SIZE)}…`);
+          setApplyProgress(t('project:applyBatchProgress', { current: Math.floor(i / BATCH_APPLY_SIZE) + 1, total: Math.ceil(total / BATCH_APPLY_SIZE) }));
           const result = await applyScaffoldItems(session, batch, (msg) => {
             console.log('[ScaffoldReview:Batch]', msg);
           });
@@ -194,7 +196,7 @@ export function ScaffoldReviewModal({
         setApplyResult(finalResult);
         if (finalResult) {
           toast.success(
-            `Applied ${finalResult.taskIds.length} tasks, ${finalResult.eventIds.length} events, ${finalResult.noteIds.length} notes with ${finalResult.dependencyCount} dependencies`
+            t('project:appliedBatchToast', { tasks: finalResult.taskIds.length, events: finalResult.eventIds.length, notes: finalResult.noteIds.length, deps: finalResult.dependencyCount })
           );
         }
       } else {
@@ -203,7 +205,7 @@ export function ScaffoldReviewModal({
         });
         setApplyResult(result);
         toast.success(
-          `Applied ${result.taskIds.length} tasks, ${result.eventIds.length} events, ${result.noteIds.length} notes with ${result.dependencyCount} dependencies`
+          t('project:appliedBatchToast', { tasks: result.taskIds.length, events: result.eventIds.length, notes: result.noteIds.length, deps: result.dependencyCount })
         );
       }
 
@@ -211,7 +213,7 @@ export function ScaffoldReviewModal({
       // Close modal after a short delay
       setTimeout(() => onOpenChange(false), 1500);
     } catch (err) {
-      toast.error(`Failed to apply scaffold items: ${err}`);
+      toast.error(t('project:applyScaffoldFailedToast', { error: err }));
     } finally {
       setIsApplying(false);
       setApplyProgress('');
@@ -223,10 +225,10 @@ export function ScaffoldReviewModal({
     if (!session) return;
     try {
       await discardSession(session.id);
-      toast.info('Scaffold session discarded');
+      toast.info(t('project:scaffoldSessionDiscardedToast'));
       onOpenChange(false);
     } catch (err) {
-      toast.error(`Failed to discard session: ${err}`);
+      toast.error(t('project:discardSessionFailedToast', { error: err }));
     }
   };
 
@@ -272,10 +274,10 @@ export function ScaffoldReviewModal({
         }
       }
 
-      toast.success(`Refinement added ${newItems.length} items`);
+      toast.success(t('project:refinementAddedToast', { n: newItems.length }));
       setRefineInput('');
     } catch (err) {
-      toast.error(`Refinement failed: ${err}`);
+      toast.error(t('project:refinementFailedToast', { error: err }));
     } finally {
       setIsRefining(false);
     }
@@ -287,26 +289,26 @@ export function ScaffoldReviewModal({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>Scaffold Result: {projectName}</DialogTitle>
-            <DialogDescription>The extraction completed but produced no items.</DialogDescription>
+            <DialogTitle>{t('project:scaffoldErrorTitle', { name: projectName })}</DialogTitle>
+            <DialogDescription>{t('project:scaffoldNoItemsDescription')}</DialogDescription>
           </DialogHeader>
           <div className="py-4 space-y-3 text-sm text-muted-foreground">
             {session.error ? (
               <p className="text-red-400 bg-red-900/20 rounded p-3">{session.error}</p>
             ) : (
               <>
-                <p>Possible reasons:</p>
+                <p>{t('project:scaffoldPossibleReasonsLabel')}</p>
                 <ul className="list-disc list-inside space-y-1 ml-2">
-                  <li>Documents haven&apos;t been fully ingested yet (check the Notebook page)</li>
-                  <li>Documents don&apos;t contain structured project information</li>
-                  <li>Cloud AI (OpenRouter) isn&apos;t configured — check Settings → AI & Models</li>
+                  <li>{t('project:scaffoldReasonNotIngested')}</li>
+                  <li>{t('project:scaffoldReasonNoStructuredInfo')}</li>
+                  <li>{t('project:scaffoldReasonCloudNotConfigured')}</li>
                 </ul>
-                <p>Try ingesting your documents first, then scaffold again.</p>
+                <p>{t('project:scaffoldTryIngestingHint')}</p>
               </>
             )}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>{t('common:close')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -325,35 +327,35 @@ export function ScaffoldReviewModal({
         {/* Header */}
         <DialogHeader className="px-6 pt-6 pb-2 space-y-1">
           <DialogTitle className="text-lg font-semibold">
-            Scaffold Review: {projectName}
+            {t('project:scaffoldReviewTitle', { name: projectName })}
           </DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
             {sourceLabel
               ? sourceLabel
-              : `${docCount} document${docCount !== 1 ? 's' : ''} processed · ${totalItems} items extracted · ${synthesis.phases.length} phases${session.templateId ? ` · Template: ${session.templateId}` : ''}`}
+              : `${docCount === 1 ? t('project:scaffoldDocsProcessedOne', { n: docCount }) : t('project:scaffoldDocsProcessedOther', { n: docCount })} · ${t('project:scaffoldItemsExtracted', { n: totalItems })} · ${synthesis.phases.length === 1 ? t('project:scaffoldPhasesCountOne', { n: synthesis.phases.length }) : t('project:scaffoldPhasesCountOther', { n: synthesis.phases.length })}${session.templateId ? t('project:scaffoldTemplateSuffix', { template: session.templateId }) : ''}`}
           </DialogDescription>
 
           {/* Stats bar */}
           <div className="flex items-center gap-4 pt-1">
             <div className="flex items-center gap-1.5 text-xs">
-              <span className="text-muted-foreground">Selected:</span>
+              <span className="text-muted-foreground">{t('project:selectedColonLabel')}</span>
               <span className="font-medium">{selectedCount}/{totalItems}</span>
             </div>
             {lowConfidenceCount > 0 && (
               <div className="flex items-center gap-1 text-xs text-yellow-600">
                 <AlertTriangle className="h-3 w-3" />
-                {lowConfidenceCount} low confidence
+                {lowConfidenceCount === 1 ? t('project:lowConfidenceCountOne', { n: lowConfidenceCount }) : t('project:lowConfidenceCountOther', { n: lowConfidenceCount })}
               </div>
             )}
             {synthesis.conflictingDates.length > 0 && (
               <div className="flex items-center gap-1 text-xs text-red-500">
                 <AlertTriangle className="h-3 w-3" />
-                {synthesis.conflictingDates.length} date conflict{synthesis.conflictingDates.length !== 1 ? 's' : ''}
+                {synthesis.conflictingDates.length === 1 ? t('project:dateConflictCountOne', { n: synthesis.conflictingDates.length }) : t('project:dateConflictCountOther', { n: synthesis.conflictingDates.length })}
               </div>
             )}
             {synthesis.unifiedStakeholders.length > 0 && (
               <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                👥 {synthesis.unifiedStakeholders.length} stakeholder{synthesis.unifiedStakeholders.length !== 1 ? 's' : ''}
+                👥 {synthesis.unifiedStakeholders.length === 1 ? t('project:stakeholderCountOne', { n: synthesis.unifiedStakeholders.length }) : t('project:stakeholderCountOther', { n: synthesis.unifiedStakeholders.length })}
               </div>
             )}
           </div>
@@ -363,7 +365,7 @@ export function ScaffoldReviewModal({
             <div className="mt-2 p-2 bg-red-50 dark:bg-red-900/20 rounded text-xs space-y-1">
                 {synthesis.conflictingDates.map((conflict: { date1: string; date2: string; context: string }, i: number) => (
                   <div key={i} className="text-red-600 dark:text-red-400">
-                    ⚠️ Date conflict: {conflict.date1} vs {conflict.date2} — {conflict.context}
+                    ⚠️ {t('project:dateConflictDetail', { date1: conflict.date1, date2: conflict.date2, context: conflict.context })}
                   </div>
               ))}
             </div>
@@ -373,17 +375,17 @@ export function ScaffoldReviewModal({
         {/* Bulk actions */}
         <div className="px-6 py-2 border-b flex items-center gap-2 text-xs">
           <Button variant="ghost" size="sm" onClick={selectAll} className="h-7 text-xs">
-            Select All
+            {t('project:selectAllButton')}
           </Button>
           <Button variant="ghost" size="sm" onClick={deselectAll} className="h-7 text-xs">
-            Deselect All
+            {t('project:deselectAllButton')}
           </Button>
           <span className="text-muted-foreground mx-1">|</span>
           <Button variant="ghost" size="sm" onClick={() => approveAllAbove(0.8)} className="h-7 text-xs">
-            Approve High Confidence (≥80%)
+            {t('project:approveHighConfidenceButton')}
           </Button>
           <Button variant="ghost" size="sm" onClick={() => rejectAllBelow(0.5)} className="h-7 text-xs">
-            Reject Low Confidence (&lt;50%)
+            {t('project:rejectLowConfidenceButton')}
           </Button>
         </div>
 
@@ -401,7 +403,7 @@ export function ScaffoldReviewModal({
         {needsPagination && (
           <div className="px-6 py-2 border-t flex items-center justify-between text-xs">
             <span className="text-muted-foreground">
-              Page {currentPage + 1} of {totalPages} · Showing {currentPage * PAGE_SIZE + 1}–{Math.min((currentPage + 1) * PAGE_SIZE, totalItems)} of {totalItems}
+              {t('project:pageOfTotalShowing', { page: currentPage + 1, total: totalPages, from: currentPage * PAGE_SIZE + 1, to: Math.min((currentPage + 1) * PAGE_SIZE, totalItems), n: totalItems })}
             </span>
             <div className="flex items-center gap-1">
               <Button
@@ -430,7 +432,7 @@ export function ScaffoldReviewModal({
         <div className="px-6 py-3 border-t">
           <div className="flex items-center gap-2">
             <Input
-              placeholder="Refine with AI — e.g., 'Add commissioning tasks' or 'Move environmental assessment to Procurement'"
+              placeholder={t('project:refineWithAiPlaceholder')}
               value={refineInput}
               onChange={(e) => setRefineInput(e.target.value)}
               onKeyDown={(e) => {
@@ -454,7 +456,7 @@ export function ScaffoldReviewModal({
               ) : (
                 <Sparkles className="h-4 w-4 mr-1" />
               )}
-              Refine
+              {t('project:refineButton')}
             </Button>
           </div>
         </div>
@@ -467,13 +469,13 @@ export function ScaffoldReviewModal({
             className="text-muted-foreground"
           >
             <X className="h-4 w-4 mr-1" />
-            Discard All
+            {t('project:discardAllButton')}
           </Button>
 
           <div className="flex items-center gap-3">
             {applyResult && (
               <span className="text-xs text-green-600">
-                ✓ Applied {applyResult.taskIds.length} tasks, {applyResult.dependencyCount} dependencies
+                ✓ {t('project:appliedSummary', { tasks: applyResult.taskIds.length, deps: applyResult.dependencyCount })}
               </span>
             )}
 
@@ -484,12 +486,12 @@ export function ScaffoldReviewModal({
               {isApplying ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin mr-1" />
-                  {applyProgress || 'Applying…'}
+                  {applyProgress || t('project:applyingEllipsis')}
                 </>
               ) : (
                 <>
                   <Check className="h-4 w-4 mr-1" />
-                  Apply Selected ({selectedCount})
+                  {t('project:applySelectedButton', { n: selectedCount })}
                 </>
               )}
             </Button>

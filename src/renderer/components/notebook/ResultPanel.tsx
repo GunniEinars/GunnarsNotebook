@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -44,6 +45,7 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
   onExtractTasks,
   knowledgeBaseId,
 }) => {
+  const { t } = useTranslation(['notebook', 'common']);
   const { result, clearResult } = useNotebookResultStore();
   const toast = useToast();
   const [saving, setSaving] = React.useState(false);
@@ -109,14 +111,14 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
       });
       const noteId = (note as any)?.id ?? '';
       if (noteId) {
-        toast.success('✓ Note Created', `"${result.title}" has been saved to your notebook`);
+        toast.success(t('notebook:resultNoteCreatedTitle'), t('notebook:resultNoteCreatedDescription', { title: result.title }));
         onSaved?.(noteId);
       } else {
-        toast.error('Save failed', 'Could not create note');
+        toast.error(t('notebook:resultSaveFailed'), t('notebook:resultCouldNotCreateNote'));
       }
     } catch (e) {
       console.error('[ResultPanel] Failed to save note:', e);
-      toast.error('Save failed', 'Could not create note. Check console for details.');
+      toast.error(t('notebook:resultSaveFailed'), t('notebook:resultCouldNotCreateNoteDetail'));
     } finally {
       setSaving(false);
     }
@@ -125,11 +127,11 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
   const handleExportToLibrary = async (format: 'pdf' | 'docx' | 'xlsx' | 'md') => {
     setShowFormatMenu(false);
     if (!knowledgeBaseId) {
-      toast.error('No notebook selected', 'Open a notebook to file the document in its library');
+      toast.error(t('notebook:resultNoNotebookSelected'), t('notebook:resultOpenNotebookHint'));
       return;
     }
     if (!result.content?.trim()) {
-      toast.error('No content', 'There is nothing to export yet');
+      toast.error(t('notebook:resultNoContent'), t('notebook:resultNothingToExport'));
       return;
     }
     setExporting(format);
@@ -147,13 +149,13 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
         { knowledgeBaseId }
       );
       if (outcome.content.startsWith('Error')) {
-        toast.error('Export failed', outcome.content);
+        toast.error(t('notebook:resultExportFailed'), outcome.content);
       } else {
-        toast.success(`${format.toUpperCase()} created`, outcome.content);
+        toast.success(t('notebook:resultFormatCreated', { format: format.toUpperCase() }), outcome.content);
       }
     } catch (e: any) {
       console.error('[ResultPanel] Export failed:', e);
-      toast.error('Export failed', e?.message || 'Could not generate the document');
+      toast.error(t('notebook:resultExportFailed'), e?.message || t('notebook:resultCouldNotGenerateDocument'));
     } finally {
       setExporting(null);
     }
@@ -162,11 +164,11 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
   // Open name dialog before converting to source
   const handleOpenNameDialog = () => {
     if (!knowledgeBaseId) {
-      toast.error('No notebook selected', 'Please select a notebook first');
+      toast.error(t('notebook:resultNoNotebookSelected'), t('notebook:resultSelectNotebookFirst'));
       return;
     }
     if (!result.content || result.content.trim().length === 0) {
-      toast.error('No content', 'The result has no content to convert');
+      toast.error(t('notebook:resultNoContent'), t('notebook:resultNoContentToConvert'));
       return;
     }
     // Set default name from result title
@@ -177,7 +179,7 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
   // Actually create the source with the given name
   const handleConfirmConvertToSource = async () => {
     if (!sourceName.trim()) {
-      toast.error('Name required', 'Please enter a name for the source');
+      toast.error(t('notebook:resultNameRequired'), t('notebook:resultEnterSourceName'));
       return;
     }
     setShowNameDialog(false);
@@ -198,8 +200,8 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
       const docId = (doc as any)?.id ?? '';
       if (docId) {
         toast.success(
-          'Source created',
-          `"${sourceName}" has been saved as a source in the notebook`
+          t('notebook:resultSourceCreated'),
+          t('notebook:resultSourceCreatedDescription', { name: sourceName })
         );
         // Emit data-changed so the sources panel refreshes
         window.dispatchEvent(
@@ -209,14 +211,14 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
         );
       } else {
         toast.error(
-          'Conversion failed',
-          'Backend returned no document ID — check browser console (F12)'
+          t('notebook:resultConversionFailed'),
+          t('notebook:resultNoDocumentId')
         );
       }
     } catch (e: any) {
       const msg = e?.message ?? String(e);
       console.error('[ResultPanel] Failed to convert to source:', e);
-      toast.error('Conversion failed', msg || 'Could not create source');
+      toast.error(t('notebook:resultConversionFailed'), msg || t('notebook:resultCouldNotCreateSource'));
     } finally {
       setSavingAsSource(false);
       setSourceName('');
@@ -228,8 +230,8 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
     setExtracting(true);
     onExtractTasks?.(result.content, projectId);
     toast.info(
-      'Extracting tasks',
-      'AI is creating tasks from the analysis — check the chat for progress'
+      t('notebook:resultExtractingTasksTitle'),
+      t('notebook:resultExtractingTasksDescription')
     );
     // extracting spinner clears when parent signals done (or after timeout)
     setTimeout(() => setExtracting(false), 15000);
@@ -275,7 +277,7 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
             </Badge>
           )}
           <Badge variant="secondary" className="text-[10px] px-1.5 py-0 shrink-0">
-            Result
+            {t('notebook:resultBadge')}
           </Badge>
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -286,7 +288,7 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
             onClick={handleCopy}
           >
             <Copy className="h-3 w-3" />
-            {copied ? 'Copied' : 'Copy'}
+            {copied ? t('notebook:resultCopied') : t('notebook:resultCopy')}
           </Button>
           <Button
             variant="outline"
@@ -296,7 +298,7 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
             disabled={saving}
           >
             <FileText className="h-3 w-3" />
-            {saving ? 'Saving...' : 'Save as Note'}
+            {saving ? t('notebook:resultSaving') : t('notebook:resultSaveAsNote')}
           </Button>
 
           {/* Convert to Source button */}
@@ -307,10 +309,10 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
               className="h-7 px-2 text-[10px] gap-1.5 border-blue-500/40 text-blue-700 hover:bg-blue-50 hover:text-blue-800 dark:text-blue-400 dark:hover:bg-blue-950"
               onClick={handleOpenNameDialog}
               disabled={savingAsSource}
-              title="Save this AI analysis as a source in your notebook"
+              title={t('notebook:resultConvertToSourceTooltip')}
             >
               <BookOpen className="h-3 w-3" />
-              {savingAsSource ? 'Saving...' : 'Convert to Source'}
+              {savingAsSource ? t('notebook:resultSaving') : t('notebook:resultConvertToSource')}
             </Button>
           )}
 
@@ -323,24 +325,24 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
                 className="h-7 px-2 text-[10px] gap-1.5 border-violet-500/40 text-violet-700 hover:bg-violet-50 hover:text-violet-800 dark:text-violet-400 dark:hover:bg-violet-950"
                 onClick={() => setShowFormatMenu((v) => !v)}
                 disabled={!!exporting}
-                title="Generate a real PDF, Word or Excel file and file it in this notebook's library"
+                title={t('notebook:resultExportTooltip')}
               >
                 <FileDown className="h-3 w-3" />
-                {exporting ? `Creating ${exporting.toUpperCase()}...` : 'Export'}
+                {exporting ? t('notebook:resultCreatingFormat', { format: exporting.toUpperCase() }) : t('notebook:resultExport')}
                 <ChevronDown className="h-2.5 w-2.5 ml-0.5" />
               </Button>
 
               {showFormatMenu && (
                 <div className="absolute right-0 top-full mt-1 z-50 bg-popover border rounded-lg shadow-lg p-2 min-w-[190px]">
                   <p className="text-[10px] text-muted-foreground px-1 pb-1.5 font-medium">
-                    Save to notebook library as:
+                    {t('notebook:resultSaveToLibraryAs')}
                   </p>
                   {(
                     [
-                      ['pdf', 'PDF', 'to print or send'],
-                      ['docx', 'Word', 'to keep editing'],
-                      ['xlsx', 'Excel', 'for registers and tables'],
-                      ['md', 'Markdown', 'plain text'],
+                      ['pdf', 'PDF', t('notebook:resultFormatPdfHint')],
+                      ['docx', 'Word', t('notebook:resultFormatDocxHint')],
+                      ['xlsx', 'Excel', t('notebook:resultFormatXlsxHint')],
+                      ['md', 'Markdown', t('notebook:resultFormatMdHint')],
                     ] as const
                   ).map(([fmt, label, hint]) => (
                     <button
@@ -366,17 +368,17 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
                 className="h-7 px-2 text-[10px] gap-1.5 border-emerald-500/40 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:text-emerald-400 dark:hover:bg-emerald-950"
                 onClick={handleExtractClick}
                 disabled={extracting}
-                title="Extract action items from this analysis and create tasks in your project"
+                title={t('notebook:resultExtractTasksTooltip')}
               >
                 <ListTodo className="h-3 w-3" />
-                {extracting ? 'Extracting...' : 'Extract Tasks'}
+                {extracting ? t('notebook:resultExtracting') : t('notebook:resultExtractTasks')}
                 {linkedProjects.length !== 1 && <ChevronDown className="h-2.5 w-2.5 ml-0.5" />}
               </Button>
 
               {showProjectPicker && (
                 <div className="absolute right-0 top-full mt-1 z-50 bg-popover border rounded-lg shadow-lg p-2 min-w-[180px]">
                   <p className="text-[10px] text-muted-foreground px-1 pb-1.5 font-medium">
-                    Extract tasks into:
+                    {t('notebook:resultExtractTasksInto')}
                   </p>
                   {pickerProjects.map((p) => (
                     <button
@@ -415,14 +417,14 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
       <Dialog open={showNameDialog} onOpenChange={setShowNameDialog}>
         <DialogContent className="sm:max-w-[425px]">
           <DialogHeader>
-            <DialogTitle>Name Your Source</DialogTitle>
+            <DialogTitle>{t('notebook:resultNameSourceTitle')}</DialogTitle>
             <DialogDescription>
-              Enter a name for the new source that will be created from this AI analysis.
+              {t('notebook:resultNameSourceDescription')}
             </DialogDescription>
           </DialogHeader>
           <div className="py-4">
             <Label htmlFor="source-name" className="text-right">
-              Source Name
+              {t('notebook:resultSourceNameLabel')}
             </Label>
             <Input
               id="source-name"
@@ -445,13 +447,13 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
                 setSourceName('');
               }}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button
               onClick={handleConfirmConvertToSource}
               disabled={!sourceName.trim() || savingAsSource}
             >
-              {savingAsSource ? 'Creating...' : 'Create Source'}
+              {savingAsSource ? t('notebook:resultCreatingSource') : t('notebook:resultCreateSource')}
             </Button>
           </DialogFooter>
         </DialogContent>

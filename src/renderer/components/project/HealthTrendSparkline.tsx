@@ -7,6 +7,7 @@
  */
 
 import { useState, useEffect, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { TrendingUp, TrendingDown, Minus } from 'lucide-react';
 
@@ -37,6 +38,7 @@ function buildPath(points: HealthPoint[], w: number, h: number): string {
 }
 
 export function HealthTrendSparkline({ projectId, currentScore }: Props) {
+  const { t } = useTranslation(['project', 'common']);
   const [history, setHistory] = useState<HealthPoint[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -66,7 +68,7 @@ export function HealthTrendSparkline({ projectId, currentScore }: Props) {
   // Not enough history yet — show a minimal indicator instead of hiding entirely
   if (history.length < 2) {
     return (
-      <div className="flex items-center gap-1" title="Health trend — building history (more data after Atlas runs)">
+      <div className="flex items-center gap-1" title={t('project:healthTrendBuildingHistory')}>
         <Minus className="h-3 w-3 text-muted-foreground/40" />
         <span className="text-xs tabular-nums" style={{ color: scoreColor(currentScore) }}>{currentScore}</span>
       </div>
@@ -83,7 +85,7 @@ export function HealthTrendSparkline({ projectId, currentScore }: Props) {
   return (
     <div
       className="flex items-center gap-1.5 group cursor-default"
-      title={`Health: ${currentScore}/100 today${weekAgo !== null ? ` · 7 days ago: ${weekAgo}/100` : ''}\n30-day trend`}
+      title={`${t('project:healthTrendTooltipBase', { score: currentScore })}${weekAgo !== null ? t('project:healthTrendWeekAgo', { score: weekAgo }) : ''}\n${t('project:healthTrend30Day')}`}
     >
       {/* Sparkline SVG */}
       <svg width={W} height={H} className="overflow-visible">

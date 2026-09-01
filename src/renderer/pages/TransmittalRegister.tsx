@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, Fragment } from 'react';
+import { useTranslation } from 'react-i18next';
 import { printHtmlReport, downloadCSV } from '../lib/exportUtils';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -95,32 +96,37 @@ export interface Transmittal extends Omit<TransmittalWire, 'type' | 'status' | '
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
-const STATUS_CONFIG: Record<TransmittalStatus, { label: string; color: string; icon: React.ComponentType<any> }> = {
-  draft:        { label: 'Draft',        color: 'bg-muted text-muted-foreground border-border',                icon: FileText },
-  sent:         { label: 'Sent',         color: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300',    icon: Send },
-  under_review: { label: 'Under Review', color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300', icon: Clock },
-  approved:     { label: 'Approved',     color: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300',  icon: CheckCircle2 },
-  rejected:     { label: 'Rejected',     color: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300',         icon: XCircle },
-  superseded:   { label: 'Superseded',   color: 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-300', icon: RotateCcw },
-  cancelled:    { label: 'Cancelled',    color: 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400',     icon: X },
+// Translation function shape — module-level helpers (print/CSV/status label
+// lookups) run outside React so they take `t` as a parameter rather than the hook.
+type TFn = (key: string, options?: Record<string, unknown>) => string;
+
+const STATUS_CONFIG: Record<TransmittalStatus, { labelKey: string; color: string; icon: React.ComponentType<any> }> = {
+  draft:        { labelKey: 'registers:transmittalStatusDraft',        color: 'bg-muted text-muted-foreground border-border',                icon: FileText },
+  sent:         { labelKey: 'registers:transmittalStatusSent',         color: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300',    icon: Send },
+  under_review: { labelKey: 'registers:transmittalStatusUnderReview', color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300', icon: Clock },
+  approved:     { labelKey: 'registers:transmittalStatusApproved',     color: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300',  icon: CheckCircle2 },
+  rejected:     { labelKey: 'registers:transmittalStatusRejected',     color: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300',         icon: XCircle },
+  superseded:   { labelKey: 'registers:transmittalStatusSuperseded',   color: 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-300', icon: RotateCcw },
+  cancelled:    { labelKey: 'registers:transmittalStatusCancelled',    color: 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400',     icon: X },
 };
 
 // Safe accessor — a transmittal whose status isn't in STATUS_CONFIG (legacy/dirty data)
 // must NOT crash the page. Falls back to a neutral chip showing the raw status string.
-function statusCfg(status: string): { label: string; color: string; icon: React.ComponentType<any> } {
-  return STATUS_CONFIG[status as TransmittalStatus]
-    ?? { label: status || 'Unknown', color: 'bg-muted text-muted-foreground border-border', icon: FileText };
+function statusCfg(status: string, t: TFn): { label: string; color: string; icon: React.ComponentType<any> } {
+  const known = STATUS_CONFIG[status as TransmittalStatus];
+  if (known) return { label: t(known.labelKey), color: known.color, icon: known.icon };
+  return { label: status || t('common:unknown'), color: 'bg-muted text-muted-foreground border-border', icon: FileText };
 }
 
-const TYPE_LABELS: Record<TransmittalType, string> = {
-  drawings:      'Drawing Package',
-  cost_proposal: 'Cost Proposal',
-  boq:           'Bill of Quantities',
-  specification: 'Specification',
-  rfi_response:  'RFI Response',
-  report:        'Report',
-  contract:      'Contract Document',
-  other:         'Other',
+const TYPE_LABEL_KEY: Record<TransmittalType, string> = {
+  drawings:      'registers:transmittalTypeDrawings',
+  cost_proposal: 'registers:transmittalTypeCostProposal',
+  boq:           'registers:transmittalTypeBoq',
+  specification: 'registers:transmittalTypeSpecification',
+  rfi_response:  'registers:transmittalTypeRfiResponse',
+  report:        'registers:transmittalTypeReport',
+  contract:      'registers:transmittalTypeContract',
+  other:         'registers:transmittalTypeOther',
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -134,20 +140,23 @@ const DRAWING_STATUSES = ['IFC', 'IFR', 'IFT', 'IFB', 'P', 'S', 'H', 'WIP'];
 
 // ── CSV Export ────────────────────────────────────────────────────────────────
 
-function exportTransmittalsToCSV(transmittals: Transmittal[]): boolean {
-  const headers = ['Ref No.', 'Title', 'Revision', 'Type', 'Sent To', 'Date Sent', 'Status', 'Project', 'Linked RFI', 'Drawing Count', 'Description'];
-  const rows = transmittals.map(t => [
-    t.refNo, t.title, t.revision, TYPE_LABELS[t.type], String(t.sentTo ?? ''),
-    t.sentDate ? formatDate(t.sentDate) : '',
-    statusCfg(t.status).label, t.projectName || t.projectId, t.linkedRfiId || '',
-    String(t.drawings?.length || 0), t.description,
+function exportTransmittalsToCSV(transmittals: Transmittal[], t: TFn): boolean {
+  const headers = [
+    t('registers:refNoColumn'), t('common:title'), t('registers:revisionColumn'), t('common:type'), t('registers:sentToLabel'),
+    t('registers:dateSentLabel'), t('common:status'), t('common:project'), t('registers:linkedRfi'), t('registers:drawingCountColumn'), t('common:description'),
+  ];
+  const rows = transmittals.map(tx => [
+    tx.refNo, tx.title, tx.revision, t(TYPE_LABEL_KEY[tx.type]), String(tx.sentTo ?? ''),
+    tx.sentDate ? formatDate(tx.sentDate) : '',
+    statusCfg(tx.status, t).label, tx.projectName || tx.projectId, tx.linkedRfiId || '',
+    String(tx.drawings?.length || 0), tx.description,
   ]);
   return downloadCSV(headers, rows, `transmittal-register-${new Date().toISOString().slice(0, 10)}.csv`);
 }
 
 // ── Print Report ──────────────────────────────────────────────────────────────
 
-function printTransmittalsReport(transmittals: Transmittal[], projectName = 'All Projects'): boolean {
+function printTransmittalsReport(transmittals: Transmittal[], projectName: string, t: TFn): boolean {
   const fmtDate = (ms: number | null) => ms ? formatDate(ms) : '—';
   const now = formatDate(Date.now());
 
@@ -179,51 +188,55 @@ function printTransmittalsReport(transmittals: Transmittal[], projectName = 'All
   };
 
   // Main register table rows
-  const tableRows = transmittals.map((t, i) => `
+  const tableRows = transmittals.map((tx, i) => `
     <tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'}">
-      <td style="font-weight:700;font-family:monospace;color:#0f172a;white-space:nowrap">${t.refNo || '—'}</td>
-      <td style="color:#64748b;font-size:8pt">${t.revision}</td>
-      <td style="font-weight:600;color:#0f172a">${t.title}</td>
-      <td style="color:#475569;font-size:8.5pt">${TYPE_LABELS[t.type]}</td>
-      <td style="color:#475569">${String(t.sentTo ?? '') || '—'}</td>
-      <td style="color:#64748b;white-space:nowrap">${fmtDate(t.sentDate)}</td>
+      <td style="font-weight:700;font-family:monospace;color:#0f172a;white-space:nowrap">${tx.refNo || '—'}</td>
+      <td style="color:#64748b;font-size:8pt">${tx.revision}</td>
+      <td style="font-weight:600;color:#0f172a">${tx.title}</td>
+      <td style="color:#475569;font-size:8.5pt">${t(TYPE_LABEL_KEY[tx.type])}</td>
+      <td style="color:#475569">${String(tx.sentTo ?? '') || '—'}</td>
+      <td style="color:#64748b;white-space:nowrap">${fmtDate(tx.sentDate)}</td>
       <td>
         <span style="display:inline-block;padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;
-          background:${statusBg[t.status]};color:${statusColors[t.status]};
-          border:1px solid ${statusColors[t.status]}40">
-          ${statusCfg(t.status).label}
+          background:${statusBg[tx.status]};color:${statusColors[tx.status]};
+          border:1px solid ${statusColors[tx.status]}40">
+          ${statusCfg(tx.status, t).label}
         </span>
       </td>
-      <td style="text-align:center;color:${t.drawings.length > 0 ? '#3b82f6' : '#94a3b8'};font-weight:${t.drawings.length > 0 ? '700' : '400'}">
-        ${t.drawings.length > 0 ? t.drawings.length : '—'}
+      <td style="text-align:center;color:${tx.drawings.length > 0 ? '#3b82f6' : '#94a3b8'};font-weight:${tx.drawings.length > 0 ? '700' : '400'}">
+        ${tx.drawings.length > 0 ? tx.drawings.length : '—'}
       </td>
-      <td style="font-size:8pt;color:#64748b;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t.description || ''}</td>
+      <td style="font-size:8pt;color:#64748b;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${tx.description || ''}</td>
     </tr>
   `).join('');
 
   // Per-transmittal drawing register sections
   const drawingSections = transmittals
-    .filter(t => t.drawings.length > 0)
-    .map(t => `
+    .filter(tx => tx.drawings.length > 0)
+    .map(tx => `
       <div class="drawing-section">
         <div class="drawing-header">
-          <span class="drawing-ref">${t.refNo || '—'}</span>
-          <span class="drawing-title">${t.title}</span>
-          <span class="drawing-meta">${t.drawings.length} drawing${t.drawings.length !== 1 ? 's' : ''} &nbsp;·&nbsp; Sent to: ${String(t.sentTo ?? '') || '—'} &nbsp;·&nbsp; ${fmtDate(t.sentDate)}</span>
+          <span class="drawing-ref">${tx.refNo || '—'}</span>
+          <span class="drawing-title">${tx.title}</span>
+          <span class="drawing-meta">${t('registers:drawingMetaSentToDate', {
+            drawingCount: tx.drawings.length === 1 ? t('registers:drawingCountOne', { n: tx.drawings.length }) : t('registers:drawingCountOther', { n: tx.drawings.length }),
+            sentTo: String(tx.sentTo ?? '') || '—',
+            date: fmtDate(tx.sentDate),
+          })}</span>
         </div>
         <table class="drawing-table">
           <thead><tr>
-            <th style="width:90px">Drawing No.</th>
-            <th style="width:40px">Rev</th>
-            <th>Title</th>
-            <th style="width:45px;text-align:center">Disc.</th>
-            <th style="width:45px;text-align:center">Status</th>
-            <th style="width:70px">Date</th>
-            <th style="width:80px">Prepared By</th>
-            <th>Remarks</th>
+            <th style="width:90px">${t('registers:drawingNoColumn')}</th>
+            <th style="width:40px">${t('registers:revColumn')}</th>
+            <th>${t('common:title')}</th>
+            <th style="width:45px;text-align:center">${t('registers:discColumn')}</th>
+            <th style="width:45px;text-align:center">${t('common:status')}</th>
+            <th style="width:70px">${t('common:date')}</th>
+            <th style="width:80px">${t('registers:preparedByColumn')}</th>
+            <th>${t('registers:remarksColumn')}</th>
           </tr></thead>
           <tbody>
-            ${t.drawings.map((d, i) => `
+            ${tx.drawings.map((d, i) => `
               <tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'}">
                 <td style="font-family:monospace;font-weight:700;color:#0f172a">${d.drawingNo || '—'}</td>
                 <td style="text-align:center;color:#475569">${d.rev || '—'}</td>
@@ -242,7 +255,7 @@ function printTransmittalsReport(transmittals: Transmittal[], projectName = 'All
 
   const html = `<!DOCTYPE html><html lang="en"><head>
 <meta charset="UTF-8">
-<title>Transmittal Register — ${projectName}</title>
+<title>${t('registers:transmittalRegisterTitle')} — ${projectName}</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   @page{size:A4 landscape;margin:0}
@@ -279,44 +292,44 @@ function printTransmittalsReport(transmittals: Transmittal[], projectName = 'All
 
 <div class="report-header">
   <div>
-    <div class="report-title">Transmittal Register</div>
+    <div class="report-title">${t('registers:transmittalRegisterTitle')}</div>
     <div class="report-sub">${projectName}</div>
   </div>
-  <div class="report-date">Generated ${now}<br>${transmittals.length} transmittal${transmittals.length !== 1 ? 's' : ''}</div>
+  <div class="report-date">${t('registers:generatedOn', { date: now })}<br>${transmittals.length === 1 ? t('registers:transmittalCountOne', { n: transmittals.length }) : t('registers:transmittalCountOther', { n: transmittals.length })}</div>
 </div>
 
 <div class="stats">
-  <div class="stat"><div class="stat-val">${summary.total}</div><div class="stat-lbl">Total</div></div>
-  <div class="stat"><div class="stat-val" style="color:#3b82f6">${summary.sent}</div><div class="stat-lbl">In Transit</div></div>
-  <div class="stat" style="background:#f0fdf4;border-color:#bbf7d0"><div class="stat-val" style="color:#16a34a">${summary.approved}</div><div class="stat-lbl">Approved</div></div>
-  <div class="stat" style="background:#eff6ff;border-color:#bfdbfe"><div class="stat-val" style="color:#2563eb">${summary.withDrawings}</div><div class="stat-lbl">With Drawings</div></div>
-  <div class="stat" style="background:#f0f9ff;border-color:#bae6fd"><div class="stat-val" style="color:#0284c7">${summary.totalDrawings}</div><div class="stat-lbl">Total Drawings</div></div>
+  <div class="stat"><div class="stat-val">${summary.total}</div><div class="stat-lbl">${t('common:total')}</div></div>
+  <div class="stat"><div class="stat-val" style="color:#3b82f6">${summary.sent}</div><div class="stat-lbl">${t('registers:inTransitLabel')}</div></div>
+  <div class="stat" style="background:#f0fdf4;border-color:#bbf7d0"><div class="stat-val" style="color:#16a34a">${summary.approved}</div><div class="stat-lbl">${t('registers:transmittalStatusApproved')}</div></div>
+  <div class="stat" style="background:#eff6ff;border-color:#bfdbfe"><div class="stat-val" style="color:#2563eb">${summary.withDrawings}</div><div class="stat-lbl">${t('registers:withDrawingsLabel')}</div></div>
+  <div class="stat" style="background:#f0f9ff;border-color:#bae6fd"><div class="stat-val" style="color:#0284c7">${summary.totalDrawings}</div><div class="stat-lbl">${t('registers:totalDrawingsLabel')}</div></div>
 </div>
 
-<div class="section-title">Register Summary</div>
+<div class="section-title">${t('registers:registerSummaryTitle')}</div>
 <table>
   <thead><tr>
-    <th style="width:80px">Ref No.</th>
-    <th style="width:35px">Rev</th>
-    <th>Title</th>
-    <th style="width:100px">Type</th>
-    <th style="width:120px">Sent To</th>
-    <th style="width:75px">Date Sent</th>
-    <th style="width:90px">Status</th>
-    <th style="width:50px;text-align:center">Dwgs</th>
-    <th>Description / Notes</th>
+    <th style="width:80px">${t('registers:refNoColumn')}</th>
+    <th style="width:35px">${t('registers:revColumn')}</th>
+    <th>${t('common:title')}</th>
+    <th style="width:100px">${t('common:type')}</th>
+    <th style="width:120px">${t('registers:sentToLabel')}</th>
+    <th style="width:75px">${t('registers:dateSentLabel')}</th>
+    <th style="width:90px">${t('common:status')}</th>
+    <th style="width:50px;text-align:center">${t('registers:dwgsColumnShort')}</th>
+    <th>${t('registers:descriptionNotesColumn')}</th>
   </tr></thead>
-  <tbody>${tableRows || '<tr><td colspan="9" style="text-align:center;color:#94a3b8;font-style:italic;padding:16px">No transmittals.</td></tr>'}</tbody>
+  <tbody>${tableRows || `<tr><td colspan="9" style="text-align:center;color:#94a3b8;font-style:italic;padding:16px">${t('registers:noTransmittalsTable')}</td></tr>`}</tbody>
 </table>
 
 ${drawingSections ? `
   <div class="page-break"></div>
-  <div class="section-title" style="margin-top:0">Drawing Registers</div>
+  <div class="section-title" style="margin-top:0">${t('registers:drawingRegistersTitle')}</div>
   ${drawingSections}
 ` : ''}
 
 <div class="footer">
-  <span>Transmittal Register — ${projectName}</span>
+  <span>${t('registers:transmittalRegisterTitle')} — ${projectName}</span>
   <span>GunnarsNotebook · ${now}</span>
 </div>
 
@@ -325,23 +338,23 @@ ${drawingSections ? `
   return printHtmlReport(html);
 }
 
-function printTransmittal(t: Transmittal) {
-  const rows = t.drawings.length > 0 ? `
-    <h3 style="margin:16px 0 8px">Drawing Register</h3>
+function printTransmittal(transmittal: Transmittal, t: TFn) {
+  const rows = transmittal.drawings.length > 0 ? `
+    <h3 style="margin:16px 0 8px">${t('registers:drawingRegisterHeading')}</h3>
     <table border="1" cellpadding="4" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:11px">
-      <thead><tr style="background:#eee">${['Drawing No.','Rev','Title','Disc.','Status','Date','Prepared By','Remarks'].map(h=>`<th>${h}</th>`).join('')}</tr></thead>
-      <tbody>${t.drawings.map(d=>`<tr><td>${d.drawingNo}</td><td>${d.rev}</td><td>${d.title}</td><td>${d.discipline}</td><td>${d.status}</td><td>${d.date}</td><td>${d.preparedBy}</td><td>${d.remarks}</td></tr>`).join('')}</tbody>
+      <thead><tr style="background:#eee">${[t('registers:drawingNoColumn'), t('registers:revColumn'), t('common:title'), t('registers:discColumn'), t('common:status'), t('common:date'), t('registers:preparedByColumn'), t('registers:remarksColumn')].map(h=>`<th>${h}</th>`).join('')}</tr></thead>
+      <tbody>${transmittal.drawings.map(d=>`<tr><td>${d.drawingNo}</td><td>${d.rev}</td><td>${d.title}</td><td>${d.discipline}</td><td>${d.status}</td><td>${d.date}</td><td>${d.preparedBy}</td><td>${d.remarks}</td></tr>`).join('')}</tbody>
     </table>` : '';
-  const html = `<!DOCTYPE html><html><head><title>${t.title}</title>
+  const html = `<!DOCTYPE html><html><head><title>${transmittal.title}</title>
     <style>body{font-family:Arial,sans-serif;font-size:12px;padding:20px}h1{font-size:18px}h2{font-size:14px;margin-top:12px}table{border-collapse:collapse}th,td{border:1px solid #ccc;padding:4px 8px}@media print{body{padding:0}}</style>
     </head><body>
-    <h1>${t.title}</h1>
+    <h1>${transmittal.title}</h1>
     <table border="1" cellpadding="4" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:12px">
-      <tr><th>Ref No.</th><td>${t.refNo || '—'}</td><th>Revision</th><td>${t.revision}</td><th>Type</th><td>${TYPE_LABELS[t.type]}</td></tr>
-      <tr><th>Sent To</th><td>${t.sentTo || '—'}</td><th>Date Sent</th><td>${t.sentDate ? formatDate(t.sentDate) : '—'}</td><th>Status</th><td>${statusCfg(t.status).label}</td></tr>
-      ${t.linkedRfiId ? `<tr><th>Linked RFI</th><td colspan="5">${t.linkedRfiId}</td></tr>` : ''}
+      <tr><th>${t('registers:referenceNoLabel')}</th><td>${transmittal.refNo || '—'}</td><th>${t('registers:revisionColumn')}</th><td>${transmittal.revision}</td><th>${t('common:type')}</th><td>${t(TYPE_LABEL_KEY[transmittal.type])}</td></tr>
+      <tr><th>${t('registers:sentToLabel')}</th><td>${transmittal.sentTo || '—'}</td><th>${t('registers:dateSentLabel')}</th><td>${transmittal.sentDate ? formatDate(transmittal.sentDate) : '—'}</td><th>${t('common:status')}</th><td>${statusCfg(transmittal.status, t).label}</td></tr>
+      ${transmittal.linkedRfiId ? `<tr><th>${t('registers:linkedRfi')}</th><td colspan="5">${transmittal.linkedRfiId}</td></tr>` : ''}
     </table>
-    ${t.description ? `<p>${t.description}</p>` : ''}
+    ${transmittal.description ? `<p>${transmittal.description}</p>` : ''}
     ${rows}
     </body></html>`;
   printHtmlReport(html);
@@ -360,6 +373,7 @@ interface TransmittalFormProps {
 
 function TransmittalForm({ open, onOpenChange, initial, projects, defaultProjectId, onSaved }: TransmittalFormProps) {
   const toast = useToast();
+  const { t } = useTranslation(['registers', 'common']);
   const [loading, setLoading] = useState(false);
   const [title, setTitle] = useState('');
   const [refNo, setRefNo] = useState('');
@@ -418,17 +432,17 @@ function TransmittalForm({ open, onOpenChange, initial, projects, defaultProject
       if (initial) {
         await tauriAdapter.invoke('transmittal:update', { id: initial.id, data: payload });
         emitDataChanged({ type: 'transmittal', action: 'update', id: initial.id });
-        toast.success('Transmittal updated');
+        toast.success(t('registers:transmittalUpdatedToast'));
       } else {
         const tx = await tauriAdapter.invoke<any>('transmittal:create', { data: payload });
         if (tx) emitDataChanged({ type: 'transmittal', action: 'create', id: tx.id });
-        toast.success('Transmittal created');
+        toast.success(t('registers:transmittalCreatedToast'));
       }
       onOpenChange(false);
       onSaved();
     } catch (err) {
       console.error('[TransmittalForm] save failed:', err);
-      toast.error('Failed to save transmittal');
+      toast.error(t('registers:transmittalSaveFailedToast'));
     } finally {
       setLoading(false);
     }
@@ -438,85 +452,85 @@ function TransmittalForm({ open, onOpenChange, initial, projects, defaultProject
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[780px] max-h-[92vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{initial ? 'Edit Transmittal' : 'New Transmittal'}</DialogTitle>
+          <DialogTitle>{initial ? t('registers:editTransmittalTitle') : t('registers:newTransmittalButton')}</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="grid gap-3 py-2">
           <div className="grid gap-1.5">
-            <Label>Project</Label>
+            <Label>{t('common:project')}</Label>
             <Select value={projectId} onValueChange={setProjectId}>
-              <SelectTrigger><SelectValue placeholder="Select project" /></SelectTrigger>
+              <SelectTrigger><SelectValue placeholder={t('registers:selectProject')} /></SelectTrigger>
               <SelectContent>
                 {projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
           <div className="grid gap-1.5">
-            <Label>Document / Package Title *</Label>
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Drawing Package — Structure Rev B" required />
+            <Label>{t('registers:documentPackageTitleRequired')}</Label>
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t('registers:titleExamplePlaceholder')} required />
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div className="grid gap-1.5">
-              <Label>Reference No.</Label>
-              <Input value={refNo} onChange={(e) => setRefNo(e.target.value)} placeholder="TRN-001" />
+              <Label>{t('registers:referenceNoLabel')}</Label>
+              <Input value={refNo} onChange={(e) => setRefNo(e.target.value)} placeholder={t('registers:refNoPlaceholder')} />
             </div>
             <div className="grid gap-1.5">
-              <Label>Revision</Label>
-              <Input value={revision} onChange={(e) => setRevision(e.target.value)} placeholder="Rev A" />
+              <Label>{t('registers:revisionColumn')}</Label>
+              <Input value={revision} onChange={(e) => setRevision(e.target.value)} placeholder={t('registers:revAPlaceholder')} />
             </div>
             <div className="grid gap-1.5">
-              <Label>Type</Label>
+              <Label>{t('common:type')}</Label>
               <Select value={type} onValueChange={(v) => setType(v as TransmittalType)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {Object.entries(TYPE_LABELS).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
+                  {Object.keys(TYPE_LABEL_KEY).map((k) => <SelectItem key={k} value={k}>{t(TYPE_LABEL_KEY[k as TransmittalType])}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div className="grid gap-1.5 col-span-1">
-              <Label>Sent To</Label>
-              <Input value={sentTo} onChange={(e) => setSentTo(e.target.value)} placeholder="Client / Recipient" />
+              <Label>{t('registers:sentToLabel')}</Label>
+              <Input value={sentTo} onChange={(e) => setSentTo(e.target.value)} placeholder={t('registers:clientRecipientPlaceholder')} />
             </div>
             <div className="grid gap-1.5">
-              <Label>Date Sent</Label>
-              <DatePicker date={sentDate} setDate={setSentDate} placeholder="Pick date" />
+              <Label>{t('registers:dateSentLabel')}</Label>
+              <DatePicker date={sentDate} setDate={setSentDate} placeholder={t('registers:pickDate')} />
             </div>
             <div className="grid gap-1.5">
-              <Label>Status</Label>
+              <Label>{t('common:status')}</Label>
               <Select value={status} onValueChange={(v) => setStatus(v as TransmittalStatus)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {Object.entries(STATUS_CONFIG).map(([k, v]) => <SelectItem key={k} value={k}>{v.label}</SelectItem>)}
+                  {Object.keys(STATUS_CONFIG).map((k) => <SelectItem key={k} value={k}>{t(STATUS_CONFIG[k as TransmittalStatus].labelKey)}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
           </div>
           {projectRfis.length > 0 && (
             <div className="grid gap-1.5">
-              <Label className="flex items-center gap-1.5"><Link2 className="h-3.5 w-3.5" />Linked RFI (optional)</Label>
+              <Label className="flex items-center gap-1.5"><Link2 className="h-3.5 w-3.5" />{t('registers:linkedRfiOptional')}</Label>
               <Select value={linkedRfiId || '__none__'} onValueChange={(v) => setLinkedRfiId(v === '__none__' ? '' : v)}>
-                <SelectTrigger><SelectValue placeholder="None" /></SelectTrigger>
+                <SelectTrigger><SelectValue placeholder={t('common:none')} /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__none__">None</SelectItem>
+                  <SelectItem value="__none__">{t('common:none')}</SelectItem>
                   {projectRfis.map((r) => <SelectItem key={r.id} value={r.id}>{r.rfiNo}{r.subject ? ` — ${r.subject}` : ''}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
           )}
           <div className="grid gap-1.5">
-            <Label>Notes / Description</Label>
-            <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="Additional notes about this submission…" />
+            <Label>{t('registers:notesDescriptionLabel')}</Label>
+            <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder={t('registers:additionalNotesPlaceholder')} />
           </div>
 
           {/* Drawing Register — shown when type is 'drawings' */}
           {type === 'drawings' && (
             <div className="grid gap-2">
               <div className="flex items-center justify-between">
-                <Label className="flex items-center gap-1.5"><Layers className="h-3.5 w-3.5" />Drawing Register</Label>
+                <Label className="flex items-center gap-1.5"><Layers className="h-3.5 w-3.5" />{t('registers:drawingRegisterHeading')}</Label>
                 <Button type="button" variant="outline" size="sm" className="h-7 gap-1 text-xs"
                   onClick={() => setDrawings((d) => [...d, { ...EMPTY_DRAWING_ROW }])}>
-                  <PlusCircle className="h-3.5 w-3.5" />Add Row
+                  <PlusCircle className="h-3.5 w-3.5" />{t('registers:addRowButton')}
                 </Button>
               </div>
               <div className="rounded-md border overflow-hidden">
@@ -524,7 +538,7 @@ function TransmittalForm({ open, onOpenChange, initial, projects, defaultProject
                   <table className="w-full text-xs">
                     <thead className="bg-muted/50">
                       <tr>
-                        {['Drawing No.', 'Rev', 'Title', 'Disc.', 'Status', 'Date', 'Prepared By', 'Remarks', ''].map((h) => (
+                        {[t('registers:drawingNoColumn'), t('registers:revColumn'), t('common:title'), t('registers:discColumn'), t('common:status'), t('common:date'), t('registers:preparedByColumn'), t('registers:remarksColumn'), ''].map((h) => (
                           <th key={h} className="text-left px-2 py-1.5 font-medium text-muted-foreground whitespace-nowrap">{h}</th>
                         ))}
                       </tr>
@@ -542,7 +556,7 @@ function TransmittalForm({ open, onOpenChange, initial, projects, defaultProject
                           </td>
                           <td className="px-1 py-1 min-w-[140px]">
                             <Input value={row.title} onChange={(e) => updateDrawing(i, 'title', e.target.value)}
-                              className="h-6 text-xs px-1" placeholder="Drawing title" />
+                              className="h-6 text-xs px-1" placeholder={t('registers:drawingTitlePlaceholder')} />
                           </td>
                           <td className="px-1 py-1 w-16">
                             <select value={row.discipline}
@@ -566,11 +580,11 @@ function TransmittalForm({ open, onOpenChange, initial, projects, defaultProject
                           </td>
                           <td className="px-1 py-1 min-w-[100px]">
                             <Input value={row.preparedBy} onChange={(e) => updateDrawing(i, 'preparedBy', e.target.value)}
-                              className="h-6 text-xs px-1" placeholder="Initials" />
+                              className="h-6 text-xs px-1" placeholder={t('registers:initialsPlaceholder')} />
                           </td>
                           <td className="px-1 py-1 min-w-[100px]">
                             <Input value={row.remarks} onChange={(e) => updateDrawing(i, 'remarks', e.target.value)}
-                              className="h-6 text-xs px-1" placeholder="Remarks" />
+                              className="h-6 text-xs px-1" placeholder={t('registers:remarksColumn')} />
                           </td>
                           <td className="px-1 py-1 w-6">
                             <button type="button" onClick={() => setDrawings((d) => d.filter((_, idx) => idx !== i))}
@@ -581,20 +595,20 @@ function TransmittalForm({ open, onOpenChange, initial, projects, defaultProject
                         </tr>
                       ))}
                       {drawings.length === 0 && (
-                        <tr><td colSpan={9} className="text-center py-4 text-muted-foreground text-xs">No drawings added yet.</td></tr>
+                        <tr><td colSpan={9} className="text-center py-4 text-muted-foreground text-xs">{t('registers:noDrawingsAddedYet')}</td></tr>
                       )}
                     </tbody>
                   </table>
                 </div>
               </div>
-              <p className="text-xs text-muted-foreground">Disc: A=Arch S=Struct M=Mech E=Elec C=Civil P=Plumb L=Land F=Fire | Status: IFC IFR IFT IFB P=Preliminary S=Superseded H=Hold</p>
+              <p className="text-xs text-muted-foreground">{t('registers:disciplineStatusLegend')}</p>
             </div>
           )}
 
           <DialogFooter className="mt-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t('common:cancel')}</Button>
             <Button type="submit" disabled={loading || !title.trim() || !projectId}>
-              {loading ? 'Saving…' : initial ? 'Save Changes' : 'Create Transmittal'}
+              {loading ? t('common:saving') : initial ? t('registers:saveChanges') : t('registers:createTransmittalButton')}
             </Button>
           </DialogFooter>
         </form>
@@ -622,72 +636,73 @@ interface TransmittalDetailProps {
   onPrint: (t: Transmittal) => void;
 }
 
-function TransmittalDetailDialog({ transmittal: t, onClose, onEdit, onPrint }: TransmittalDetailProps) {
-  if (!t) return null;
-  const sc = statusCfg(t.status);
+function TransmittalDetailDialog({ transmittal: tx, onClose, onEdit, onPrint }: TransmittalDetailProps) {
+  const { t } = useTranslation(['registers', 'common']);
+  if (!tx) return null;
+  const sc = statusCfg(tx.status, t);
   const StatusIcon = sc.icon;
   const fmtDate = (ms: number | null) => ms ? formatDate(ms) : '—';
   return (
-    <Dialog open={!!t} onOpenChange={(v) => !v && onClose()}>
+    <Dialog open={!!tx} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-[680px] max-h-[88vh] overflow-y-auto">
         <DialogHeader>
           <div className="flex items-start justify-between gap-3 pr-6">
             <div className="flex-1 min-w-0">
-              <DialogTitle className="leading-snug">{t.title}</DialogTitle>
+              <DialogTitle className="leading-snug">{tx.title}</DialogTitle>
               <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                 <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium border ${sc.color}`}>
                   <StatusIcon className="h-3 w-3" />{sc.label}
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium bg-muted border border-border text-muted-foreground">
-                  {TYPE_LABELS[t.type]}
+                  {t(TYPE_LABEL_KEY[tx.type])}
                 </span>
-                {t.drawings.length > 0 && (
+                {tx.drawings.length > 0 && (
                   <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                    <Layers className="h-3 w-3" />{t.drawings.length} drawing{t.drawings.length !== 1 ? 's' : ''}
+                    <Layers className="h-3 w-3" />{tx.drawings.length === 1 ? t('registers:drawingCountOne', { n: tx.drawings.length }) : t('registers:drawingCountOther', { n: tx.drawings.length })}
                   </span>
                 )}
-                {t.linkedRfiId && (
+                {tx.linkedRfiId && (
                   <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-300 border border-orange-200 dark:border-orange-800">
-                    <Link2 className="h-3 w-3" />Linked RFI
+                    <Link2 className="h-3 w-3" />{t('registers:linkedRfi')}
                   </span>
                 )}
               </div>
             </div>
             <div className="flex gap-1.5 shrink-0">
-              <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={() => onPrint(t)}>
-                <Printer className="h-3.5 w-3.5" />Print
+              <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={() => onPrint(tx)}>
+                <Printer className="h-3.5 w-3.5" />{t('registers:printButton')}
               </Button>
-              <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={() => { onEdit(t); onClose(); }}>
-                <Edit2 className="h-3.5 w-3.5" />Edit
+              <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={() => { onEdit(tx); onClose(); }}>
+                <Edit2 className="h-3.5 w-3.5" />{t('common:edit')}
               </Button>
             </div>
           </div>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-2">
-          <TField label="Reference No." value={t.refNo} />
-          <TField label="Revision" value={t.revision} />
-          <TField label="Sent To" value={t.sentTo} />
-          <TField label="Date Sent" value={fmtDate(t.sentDate)} />
-          <TField label="Project" value={t.projectName || t.projectId} />
-          {t.linkedRfiId && <TField label="Linked RFI" value={t.linkedRfiId} />}
-          <TField label="Description / Notes" value={t.description} block />
+          <TField label={t('registers:referenceNoLabel')} value={tx.refNo} />
+          <TField label={t('registers:revisionColumn')} value={tx.revision} />
+          <TField label={t('registers:sentToLabel')} value={tx.sentTo} />
+          <TField label={t('registers:dateSentLabel')} value={fmtDate(tx.sentDate)} />
+          <TField label={t('common:project')} value={tx.projectName || tx.projectId} />
+          {tx.linkedRfiId && <TField label={t('registers:linkedRfi')} value={tx.linkedRfiId} />}
+          <TField label={t('registers:descriptionNotesLabel')} value={tx.description} block />
         </div>
-        {t.drawings.length > 0 && (
+        {tx.drawings.length > 0 && (
           <div className="mt-2">
             <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2 flex items-center gap-1.5">
-              <Layers className="h-3.5 w-3.5" />Drawing Register
+              <Layers className="h-3.5 w-3.5" />{t('registers:drawingRegisterHeading')}
             </div>
             <div className="overflow-x-auto rounded border">
               <table className="w-full text-xs">
                 <thead className="bg-muted/50">
                   <tr>
-                    {['Drawing No.', 'Rev', 'Title', 'Disc.', 'Status', 'Date', 'Prepared By', 'Remarks'].map((h) => (
+                    {[t('registers:drawingNoColumn'), t('registers:revColumn'), t('common:title'), t('registers:discColumn'), t('common:status'), t('common:date'), t('registers:preparedByColumn'), t('registers:remarksColumn')].map((h) => (
                       <th key={h} className="text-left px-2 py-1.5 font-medium text-muted-foreground whitespace-nowrap">{h}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {t.drawings.map((d, i) => (
+                  {tx.drawings.map((d, i) => (
                     <tr key={i} className="border-t hover:bg-muted/20">
                       <td className="px-2 py-1.5 font-mono font-semibold">{d.drawingNo || '—'}</td>
                       <td className="px-2 py-1.5">{d.rev || '—'}</td>
@@ -713,6 +728,7 @@ function TransmittalDetailDialog({ transmittal: t, onClose, onEdit, onPrint }: T
 
 export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?: string } = {}) {
   const toast = useToast();
+  const { t } = useTranslation(['registers', 'common']);
   const [transmittals, setTransmittals] = useState<Transmittal[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
@@ -791,11 +807,11 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
     try {
       await tauriAdapter.invoke('transmittal:delete', deleting.id);
       emitDataChanged({ type: 'transmittal', action: 'delete', id: deleting.id });
-      toast.success('Transmittal deleted');
+      toast.success(t('registers:transmittalDeletedToast'));
       setDeleting(null);
       load();
     } catch (err) {
-      toast.error('Failed to delete');
+      toast.error(t('common:deleteFailed'));
     }
   };
 
@@ -834,11 +850,11 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
     try {
       await Promise.all([...selectedIds].map((id) => tauriAdapter.invoke('transmittal:delete', id)));
       emitDataChanged({ type: 'transmittal', action: 'delete', id: '' });
-      toast.success(`Deleted ${selectedIds.size} transmittal${selectedIds.size !== 1 ? 's' : ''}`);
+      toast.success(selectedIds.size === 1 ? t('registers:deletedTransmittalCountOne', { n: selectedIds.size }) : t('registers:deletedTransmittalCountOther', { n: selectedIds.size }));
       setSelectedIds(new Set());
       load();
     } catch (err) {
-      toast.error('Failed to delete selected transmittals');
+      toast.error(t('registers:bulkDeleteTransmittalFailed'));
     } finally {
       setBulkDeleting(false);
     }
@@ -860,8 +876,8 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
         <div className="flex items-center gap-3">
           <Package className="h-5 w-5 text-primary" />
           <div>
-            <h1 className="text-lg font-semibold">Transmittal Register</h1>
-            <p className="text-xs text-muted-foreground">Track all document packages sent to clients</p>
+            <h1 className="text-lg font-semibold">{t('registers:transmittalRegisterTitle')}</h1>
+            <p className="text-xs text-muted-foreground">{t('registers:transmittalRegisterSubtitle')}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -871,7 +887,7 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
               size="sm"
               className="h-7 px-2 text-xs"
               onClick={() => setCompact((v) => !v)}
-              title="Compact rows"
+              title={t('registers:compactRowsTooltip')}
             >
               <AlignJustify className="h-3.5 w-3.5" />
             </Button>
@@ -880,18 +896,18 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
               size="sm"
               className="h-7 px-2 text-xs"
               onClick={() => setShowCols((s) => ({ ...s, type: !s.type }))}
-              title="Toggle Type column"
+              title={t('registers:toggleTypeColumnTooltip')}
             >
-              Type
+              {t('common:type')}
             </Button>
             <Button
               variant={showCols.sentTo ? 'secondary' : 'ghost'}
               size="sm"
               className="h-7 px-2 text-xs"
               onClick={() => setShowCols((s) => ({ ...s, sentTo: !s.sentTo }))}
-              title="Toggle Sent To column"
+              title={t('registers:toggleSentToColumn')}
             >
-              To
+              {t('registers:toColumnShort')}
             </Button>
           </div>
           <Button variant="outline" size="sm" className="gap-1.5 h-8 text-xs" onClick={() => {
@@ -899,20 +915,20 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
               ? projects.find(p => p.id === lockedProjectId)?.name
               : projectFilter !== 'all'
                 ? projects.find(p => p.id === projectFilter)?.name
-                : 'All Projects';
-            const ok = printTransmittalsReport(filtered, pName);
-            if (ok) toast.success('Report sent to printer'); else toast.error('Could not open print dialog');
+                : t('registers:allProjects');
+            const ok = printTransmittalsReport(filtered, pName || t('registers:allProjects'), t);
+            if (ok) toast.success(t('registers:reportSentToPrinter')); else toast.error(t('registers:printDialogFailed'));
           }} disabled={filtered.length === 0}>
-            <Printer className="h-3.5 w-3.5" />Report
+            <Printer className="h-3.5 w-3.5" />{t('registers:reportButton')}
           </Button>
           <Button variant="outline" size="sm" className="gap-1.5 h-8 text-xs" onClick={() => {
-            const ok = exportTransmittalsToCSV(filtered);
-            if (ok) toast.success(`Exported ${filtered.length} transmittal${filtered.length !== 1 ? 's' : ''} to CSV`); else toast.error('CSV export failed');
+            const ok = exportTransmittalsToCSV(filtered, t);
+            if (ok) toast.success(filtered.length === 1 ? t('registers:exportedTransmittalsToCsvOne', { n: filtered.length }) : t('registers:exportedTransmittalsToCsvOther', { n: filtered.length })); else toast.error(t('registers:csvExportFailed'));
           }} disabled={filtered.length === 0}>
             <Download className="h-3.5 w-3.5" />CSV
           </Button>
           <Button onClick={() => { setEditing(null); setFormOpen(true); }} size="sm" className="gap-1.5">
-            <Plus className="h-4 w-4" />New Transmittal
+            <Plus className="h-4 w-4" />{t('registers:newTransmittalButton')}
           </Button>
         </div>
       </div>
@@ -929,12 +945,12 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
               className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium border transition-all ${statusFilter === s ? 'ring-2 ring-primary' : ''} ${cfg.color}`}
             >
               <Icon className="h-3 w-3" />
-              {cfg.label}
+              {t(cfg.labelKey)}
               <span className="font-bold ml-0.5">{counts[s] || 0}</span>
             </button>
           );
         })}
-        <span className="ml-auto text-xs text-muted-foreground self-center">{transmittals.length} total</span>
+        <span className="ml-auto text-xs text-muted-foreground self-center">{t('registers:totalCount', { n: transmittals.length })}</span>
       </div>
 
       {/* Filter bar */}
@@ -943,23 +959,23 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
         <Input
           value={search}
           onChange={(e) => { setSearch(e.target.value); setSelectedIds(new Set()); }}
-          placeholder="Search title, ref, recipient…"
+          placeholder={t('registers:transmittalSearchPlaceholder')}
           className="h-7 w-52 text-sm"
         />
         {!lockedProjectId && (
           <Select value={projectFilter} onValueChange={(v) => { setProjectFilter(v); setSelectedIds(new Set()); }}>
-            <SelectTrigger className="h-7 w-40 text-xs"><SelectValue placeholder="All Projects" /></SelectTrigger>
+            <SelectTrigger className="h-7 w-40 text-xs"><SelectValue placeholder={t('registers:allProjects')} /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Projects</SelectItem>
+              <SelectItem value="all">{t('registers:allProjects')}</SelectItem>
               {projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
             </SelectContent>
           </Select>
         )}
         <Select value={typeFilter} onValueChange={(v) => { setTypeFilter(v); setSelectedIds(new Set()); }}>
-          <SelectTrigger className="h-7 w-44 text-xs"><SelectValue placeholder="All Types" /></SelectTrigger>
+          <SelectTrigger className="h-7 w-44 text-xs"><SelectValue placeholder={t('registers:allTypes')} /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Types</SelectItem>
-            {Object.entries(TYPE_LABELS).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
+            <SelectItem value="all">{t('registers:allTypes')}</SelectItem>
+            {Object.keys(TYPE_LABEL_KEY).map((k) => <SelectItem key={k} value={k}>{t(TYPE_LABEL_KEY[k as TransmittalType])}</SelectItem>)}
           </SelectContent>
         </Select>
         {staleOnly && (
@@ -967,39 +983,39 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
             onClick={() => setStaleOnly(false)}
             className="flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-teal-100 dark:bg-teal-900/40 text-teal-700 dark:text-teal-300 border border-teal-300 dark:border-teal-700"
           >
-            Stale (14d+) <X className="h-2.5 w-2.5" />
+            {t('registers:staleBadge')} <X className="h-2.5 w-2.5" />
           </button>
         )}
         {hasFilters && (
           <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={() => { setProjectFilter('all'); setStatusFilter('all'); setTypeFilter('all'); setStaleOnly(false); setSearch(''); setSelectedIds(new Set()); }}>
-            <X className="h-3 w-3" />Clear
+            <X className="h-3 w-3" />{t('common:clear')}
           </Button>
         )}
-        <span className="ml-auto text-xs text-muted-foreground">{filtered.length} of {transmittals.length}</span>
+        <span className="ml-auto text-xs text-muted-foreground">{t('registers:filteredOfTotal', { filtered: filtered.length, total: transmittals.length })}</span>
       </div>
 
       {/* Table */}
       <div className="flex-1 overflow-y-auto">
         {loading ? (
-          <div className="flex items-center justify-center h-40 text-muted-foreground text-sm">Loading…</div>
+          <div className="flex items-center justify-center h-40 text-muted-foreground text-sm">{t('common:loading')}</div>
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-60 gap-3 text-muted-foreground">
             <Package className="h-10 w-10 opacity-30" />
-            <p className="text-sm">{hasFilters ? 'No transmittals match your filters.' : 'No transmittals yet. Create your first one.'}</p>
-            {!hasFilters && <Button size="sm" onClick={() => { setEditing(null); setFormOpen(true); }}>New Transmittal</Button>}
+            <p className="text-sm">{hasFilters ? t('registers:noTransmittalsMatchFilters') : t('registers:noTransmittalsYet')}</p>
+            {!hasFilters && <Button size="sm" onClick={() => { setEditing(null); setFormOpen(true); }}>{t('registers:newTransmittalButton')}</Button>}
           </div>
         ) : (
           <>
           {selectedIds.size > 0 && (
             <div className="mb-3 flex items-center gap-3 px-3 py-2 rounded-lg bg-primary/5 border border-primary/20 mx-4 mt-3">
-              <span className="text-sm font-medium text-primary">{selectedIds.size} selected</span>
+              <span className="text-sm font-medium text-primary">{t('registers:selectedCount', { n: selectedIds.size })}</span>
               <Button size="sm" variant="outline" onClick={toggleSelectAll} className="h-7 gap-1 text-xs">
                 {allSelected ? <Square className="h-3 w-3" /> : <CheckSquare2 className="h-3 w-3" />}
-                {allSelected ? 'Deselect all' : 'Select all'}
+                {allSelected ? t('registers:deselectAll') : t('registers:selectAll')}
               </Button>
               <Button size="sm" variant="destructive" onClick={handleBulkDelete} disabled={bulkDeleting} className="h-7 gap-1 text-xs ml-auto">
                 <Trash2 className="h-3 w-3" />
-                {bulkDeleting ? 'Deleting…' : `Delete ${selectedIds.size}`}
+                {bulkDeleting ? t('common:deleting') : t('registers:deleteCount', { n: selectedIds.size })}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())} className="h-7 w-7 p-0">
                 <X className="h-3 w-3" />
@@ -1010,68 +1026,68 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
             <thead className="sticky top-0 bg-background border-b">
               <tr className="text-xs text-muted-foreground uppercase">
                 <th className="w-8 px-2">
-                  <input type="checkbox" className="rounded border-border" checked={allSelected} onChange={toggleSelectAll} aria-label="Select all" />
+                  <input type="checkbox" className="rounded border-border" checked={allSelected} onChange={toggleSelectAll} aria-label={t('registers:selectAllAria')} />
                 </th>
-                <th className="text-left px-4 py-2 w-28">Ref / Rev</th>
-                <th className="text-left px-4 py-2">Title</th>
-                {showCols.type && <th className="text-left px-4 py-2 w-36">Type</th>}
-                {showCols.sentTo && <th className="text-left px-4 py-2 w-40">Sent To</th>}
-                <th className="text-left px-4 py-2 w-28">Date Sent</th>
-                <th className="text-left px-4 py-2 w-36">Status</th>
+                <th className="text-left px-4 py-2 w-28">{t('registers:refRevColumn')}</th>
+                <th className="text-left px-4 py-2">{t('common:title')}</th>
+                {showCols.type && <th className="text-left px-4 py-2 w-36">{t('common:type')}</th>}
+                {showCols.sentTo && <th className="text-left px-4 py-2 w-40">{t('registers:sentToLabel')}</th>}
+                <th className="text-left px-4 py-2 w-28">{t('registers:dateSentLabel')}</th>
+                <th className="text-left px-4 py-2 w-36">{t('common:status')}</th>
                 <th className="px-4 py-2 w-20"></th>
               </tr>
             </thead>
             <tbody>
               <AnimatePresence initial={false}>
-                {filtered.map((t) => {
-                  const sc = statusCfg(t.status);
+                {filtered.map((tx) => {
+                  const sc = statusCfg(tx.status, t);
                   const StatusIcon = sc.icon;
-                  const hasDrawings = t.type === 'drawings' && t.drawings && t.drawings.length > 0;
+                  const hasDrawings = tx.type === 'drawings' && tx.drawings && tx.drawings.length > 0;
                   return (
-                    <Fragment key={t.id}>
+                    <Fragment key={tx.id}>
                       <motion.tr
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
                         className="border-b hover:bg-muted/40 transition-colors group cursor-pointer"
-                        onClick={() => setViewing(t)}
+                        onClick={() => setViewing(tx)}
                       >
                         <td className="w-8 px-2" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
                             className="rounded border-border"
-                            checked={selectedIds.has(t.id)}
+                            checked={selectedIds.has(tx.id)}
                             onChange={(e) => {
                               const next = new Set(selectedIds);
-                              e.target.checked ? next.add(t.id) : next.delete(t.id);
+                              e.target.checked ? next.add(tx.id) : next.delete(tx.id);
                               setSelectedIds(next);
                             }}
                           />
                         </td>
                         <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'}`}>
-                          <div className="font-mono text-xs font-semibold">{t.refNo || '—'}</div>
-                          {!compact && <div className="text-xs text-muted-foreground">{t.revision}</div>}
+                          <div className="font-mono text-xs font-semibold">{tx.refNo || '—'}</div>
+                          {!compact && <div className="text-xs text-muted-foreground">{tx.revision}</div>}
                         </td>
                         <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'}`}>
                           <div className="font-medium line-clamp-1 flex items-center gap-1.5">
-                            {t.title}
+                            {tx.title}
                             {hasDrawings && (
                               <span className="inline-flex items-center gap-0.5 rounded-full bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300 px-1.5 py-0.5 text-xs font-medium">
-                                <Layers className="h-2.5 w-2.5" />{t.drawings.length}
+                                <Layers className="h-2.5 w-2.5" />{tx.drawings.length}
                               </span>
                             )}
-                            {t.linkedRfiId && (
+                            {tx.linkedRfiId && (
                               <span className="inline-flex items-center gap-0.5 rounded-full bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-300 px-1.5 py-0.5 text-xs font-medium">
                                 <Link2 className="h-2.5 w-2.5" />RFI
                               </span>
                             )}
                           </div>
-                          {!compact && t.projectName && <div className="text-xs text-muted-foreground">{t.projectName}</div>}
+                          {!compact && tx.projectName && <div className="text-xs text-muted-foreground">{tx.projectName}</div>}
                         </td>
-                        {showCols.type && <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'} text-xs text-muted-foreground`}>{TYPE_LABELS[t.type]}</td>}
-                        {showCols.sentTo && <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'} text-xs`}>{t.sentTo || '—'}</td>}
+                        {showCols.type && <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'} text-xs text-muted-foreground`}>{t(TYPE_LABEL_KEY[tx.type])}</td>}
+                        {showCols.sentTo && <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'} text-xs`}>{tx.sentTo || '—'}</td>}
                         <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'} text-xs text-muted-foreground`}>
-                          {t.sentDate ? formatDate(t.sentDate) : '—'}
+                          {tx.sentDate ? formatDate(tx.sentDate) : '—'}
                         </td>
                         <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'}`}>
                           <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium border ${sc.color}`}>
@@ -1080,13 +1096,13 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
                         </td>
                         <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'}`}>
                           <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <Button variant="ghost" size="icon" className="h-6 w-6" title="Print" onClick={(e) => { e.stopPropagation(); printTransmittal(t); }}>
+                            <Button variant="ghost" size="icon" className="h-6 w-6" title={t('registers:printButton')} onClick={(e) => { e.stopPropagation(); printTransmittal(tx, t); }}>
                               <Printer className="h-3.5 w-3.5" />
                             </Button>
-                            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={(e) => { e.stopPropagation(); setEditing(t); setFormOpen(true); }}>
+                            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={(e) => { e.stopPropagation(); setEditing(tx); setFormOpen(true); }}>
                               <Edit2 className="h-3.5 w-3.5" />
                             </Button>
-                            <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive hover:text-destructive" onClick={(e) => { e.stopPropagation(); setDeleting(t); }}>
+                            <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive hover:text-destructive" onClick={(e) => { e.stopPropagation(); setDeleting(tx); }}>
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
                           </div>
@@ -1105,8 +1121,8 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
       <TransmittalDetailDialog
         transmittal={viewing}
         onClose={() => setViewing(null)}
-        onEdit={(t) => { setEditing(t); setFormOpen(true); setViewing(null); }}
-        onPrint={printTransmittal}
+        onEdit={(tx) => { setEditing(tx); setFormOpen(true); setViewing(null); }}
+        onPrint={(tx) => printTransmittal(tx, t)}
       />
 
       <TransmittalForm
@@ -1121,9 +1137,9 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
       <ConfirmDialog
         open={!!deleting}
         onOpenChange={(v) => !v && setDeleting(null)}
-        title="Delete Transmittal"
-        description={`Delete "${deleting?.title}"? This cannot be undone.`}
-        confirmText="Delete"
+        title={t('registers:deleteTransmittalTitle')}
+        description={t('registers:deleteTransmittalConfirmDescription', { title: deleting?.title })}
+        confirmText={t('common:delete')}
         variant="destructive"
         onConfirm={handleDelete}
       />

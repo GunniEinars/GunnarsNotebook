@@ -14,6 +14,7 @@
  */
 
 import { useState, useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { appError } from '../../store/useLogStore';
 import { printHtmlReport } from '../../lib/exportUtils';
 import { Button } from '../ui/button';
@@ -96,6 +97,7 @@ interface MeetingAnalysis {
 }
 
 export function MeetingIntelligence({ projectId, projectName = '', projectNr = '' }: MeetingIntelligenceProps) {
+    const { t } = useTranslation(['project', 'common']);
     const toast = useToast();
     const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([]);
     const [selectedNotebookId, setSelectedNotebookId] = useState<string>('');
@@ -256,7 +258,7 @@ export function MeetingIntelligence({ projectId, projectName = '', projectNr = '
 
     const handleAnalyze = async () => {
         if (!selectedNotebookId) {
-            toast.error('Please select a Notebook first');
+            toast.error(t('project:miSelectNotebookFirst'));
             return;
         }
 
@@ -280,11 +282,11 @@ export function MeetingIntelligence({ projectId, projectName = '', projectNr = '
             await saveAnalysis(analysisResult);
 
             setAnalysis(analysisResult);
-            toast.success('Meeting analysis complete!');
+            toast.success(t('project:miMeetingAnalysisCompleteToast'));
 
         } catch (error) {
             console.error('Failed to analyze meetings:', error);
-            toast.error('Failed to analyze meetings: ' + (error instanceof Error ? error.message : 'Unknown error'));
+            toast.error(t('project:miAnalyzeFailedToast', { error: error instanceof Error ? error.message : t('project:unknownError') }));
         } finally {
             setAnalyzing(false);
         }
@@ -303,9 +305,9 @@ export function MeetingIntelligence({ projectId, projectName = '', projectNr = '
 
             await tauriAdapter.invoke('task:create', taskData);
             setCreatedTaskIds((prev) => new Set(prev).add(index));
-            toast.success(`Task created: "${item.title}"`);
+            toast.success(t('project:miTaskCreatedToast', { title: item.title }));
         } catch (e: any) {
-            toast.error('Failed to create task: ' + (e?.message || 'Unknown error'));
+            toast.error(t('project:miCreateTaskFailedToast', { error: e?.message || t('project:unknownError') }));
         }
     };
 
@@ -320,7 +322,7 @@ export function MeetingIntelligence({ projectId, projectName = '', projectNr = '
         const activeDocs = docs.filter(d => !isArchived(d) && !isProjectState(d));
 
         if (activeDocs.length === 0) {
-            throw new Error('No documents found in this Notebook. Please add documents (PDFs, meeting minutes, etc.) to the Notebook first.');
+            throw new Error(t('project:miNoDocumentsError'));
         }
 
         // If useDigest is ON, try to find a digest document first
@@ -474,7 +476,7 @@ Return ONLY valid JSON, no other text.`;
         if (!analysis) return;
         const bullet = (items: string[], color: string) =>
             items.length === 0
-                ? '<p style="color:#94a3b8;font-style:italic;font-size:9pt">None identified.</p>'
+                ? `<p style="color:#94a3b8;font-style:italic;font-size:9pt">${t('project:miPrintNoneIdentified')}</p>`
                 : `<ul style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:6px">${items.map((it) =>
                     `<li style="display:flex;align-items:flex-start;gap:8px;font-size:9pt">
                         <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${color};margin-top:4px;flex-shrink:0"></span>
@@ -493,7 +495,7 @@ Return ONLY valid JSON, no other text.`;
             </tr>`).join('');
 
         const html = `<!DOCTYPE html><html><head><meta charset="UTF-8">
-<title>Meeting Minutes — ${analysis.notebookName}</title>
+<title>${t('project:miPrintReportTitle', { name: analysis.notebookName })}</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   @page{size:A4;margin:0}
@@ -511,57 +513,57 @@ Return ONLY valid JSON, no other text.`;
   @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}.section{page-break-inside:avoid}}
 </style>
 </head><body>
-<h1>Meeting Minutes</h1>
+<h1>${t('project:miFundargerdButton')}</h1>
 <div class="meta">
-  <strong>Notebook:</strong> ${analysis.notebookName} &nbsp;·&nbsp;
-  <strong>Source:</strong> ${analysis.sourceType === 'digest' ? 'Digest/Summary' : 'Documents'} &nbsp;·&nbsp;
-  <strong>Generated:</strong> ${formatDate(analysis.lastUpdated)}
+  <strong>${t('project:miNotebookLabel')}</strong> ${analysis.notebookName} &nbsp;·&nbsp;
+  <strong>${t('project:miSourceLabel')}</strong> ${analysis.sourceType === 'digest' ? t('project:miSourceDigest') : t('project:miSourceIndividualDocs')} &nbsp;·&nbsp;
+  <strong>${t('project:miPrintGeneratedLabel')}</strong> ${formatDate(analysis.lastUpdated)}
 </div>
 
 <div class="section">
-  <div class="section-title">📋 Current Situation</div>
-  <div class="situation">${analysis.currentSituation || 'No summary available.'}</div>
+  <div class="section-title">📋 ${t('project:miCurrentSituationTitle')}</div>
+  <div class="situation">${analysis.currentSituation || t('project:miPrintNoSummary')}</div>
 </div>
 
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px">
   <div class="section">
-    <div class="section-title" style="color:#16a34a">✅ Resolved Previously</div>
+    <div class="section-title" style="color:#16a34a">✅ ${t('project:miResolvedPreviouslyTitle')}</div>
     ${bullet(analysis.resolvedPreviously, '#16a34a')}
   </div>
   <div class="section">
-    <div class="section-title" style="color:#d97706">🔄 Ongoing Items</div>
+    <div class="section-title" style="color:#d97706">🔄 ${t('project:miOngoingItemsTitle')}</div>
     ${bullet(analysis.ongoingItems, '#d97706')}
   </div>
 </div>
 
 <div class="section">
-  <div class="section-title" style="color:#dc2626">⚠️ Look Out For</div>
+  <div class="section-title" style="color:#dc2626">⚠️ ${t('project:miLookOutForTitle')}</div>
   ${bullet(analysis.lookOutFor, '#dc2626')}
 </div>
 
 ${(analysis.actionItems || []).length > 0 ? `
 <div class="section">
-  <div class="section-title" style="color:#059669">✔ Action Items</div>
+  <div class="section-title" style="color:#059669">✔ ${t('project:miActionItemsTitle')}</div>
   <table>
-    <thead><tr><th>Action</th><th style="width:110px">Assignee</th><th style="width:90px">Due Date</th><th style="width:70px">Priority</th></tr></thead>
+    <thead><tr><th>${t('project:miPrintActionColumn')}</th><th style="width:110px">${t('project:miPrintAssigneeColumn')}</th><th style="width:90px">${t('project:miPrintDueDateColumn')}</th><th style="width:70px">${t('project:miPrintPriorityColumn')}</th></tr></thead>
     <tbody>${actionRows}</tbody>
   </table>
 </div>` : ''}
 
 <div class="section">
-  <div class="section-title" style="color:#7c3aed">❓ Questions for Next Meeting</div>
+  <div class="section-title" style="color:#7c3aed">❓ ${t('project:miQuestionsTitle')}</div>
   ${bullet(analysis.questionsForNextMeeting, '#7c3aed')}
 </div>
 
 <div class="footer">
-  <span>Meeting Minutes — ${analysis.notebookName}</span>
+  <span>${t('project:miPrintReportTitle', { name: analysis.notebookName })}</span>
   <span>GunnarsNotebook · ${formatDate(Date.now())}</span>
 </div>
 </body></html>`;
 
         const ok = printHtmlReport(html);
-        if (ok) toast.success('Print dialog opened');
-        else toast.error('Could not open print frame');
+        if (ok) toast.success(t('project:printDialogOpened'));
+        else toast.error(t('project:miPrintFrameFailedToast'));
     };
 
     // Parse AI JSON response
@@ -588,7 +590,7 @@ ${(analysis.actionItems || []).length > 0 ? `
             <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
                 <div className="flex items-center gap-2">
                     <Brain className="h-5 w-5 text-primary" />
-                    <span className="font-medium">Meeting Intelligence</span>
+                    <span className="font-medium">{t('project:miMeetingIntelligenceTitle')}</span>
                 </div>
 
                 <div className="flex gap-2 w-full sm:w-auto flex-wrap">
@@ -599,7 +601,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                         onClick={() => { setEditingMinutes(null); setMinutesDialogOpen(true); }}
                     >
                         <FileText className="h-4 w-4 mr-2" />
-                        Fundargerð
+                        {t('project:miFundargerdButton')}
                     </Button>
                     <Select
                         value={selectedNotebookId}
@@ -607,7 +609,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                         disabled={loading || analyzing}
                     >
                         <SelectTrigger className="w-full sm:w-[200px]">
-                            <SelectValue placeholder="Select Notebook" />
+                            <SelectValue placeholder={t('project:miSelectNotebookPlaceholder')} />
                         </SelectTrigger>
                         <SelectContent>
                             {knowledgeBases.map((kb) => (
@@ -624,7 +626,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                         size="sm"
                         onClick={() => setUseDigest(!useDigest)}
                         disabled={analyzing}
-                        title={useDigest ? 'Will prefer digest if available, otherwise analyzes all documents' : 'Only analyzes all documents (no digest)'}
+                        title={useDigest ? t('project:miDigestToggleOnTooltip') : t('project:miDigestToggleOffTooltip')}
                     >
                         {useDigest ? <Database className="h-4 w-4" /> : <FileText className="h-4 w-4" />}
                     </Button>
@@ -634,10 +636,10 @@ ${(analysis.actionItems || []).length > 0 ? `
                             variant="outline"
                             size="sm"
                             onClick={exportMeetingMinutes}
-                            title="Export meeting minutes as PDF"
+                            title={t('project:miExportMinutesTooltip')}
                         >
                             <Printer className="h-4 w-4 mr-2" />
-                            Export Minutes
+                            {t('project:miExportMinutesButton')}
                         </Button>
                     )}
                     <Button
@@ -648,12 +650,12 @@ ${(analysis.actionItems || []).length > 0 ? `
                         {analyzing ? (
                             <>
                                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                                Analyzing...
+                                {t('project:miAnalyzingEllipsis')}
                             </>
                         ) : (
                             <>
                                 <RefreshCw className="h-4 w-4 mr-2" />
-                                Analyze
+                                {t('project:miAnalyzeButton')}
                             </>
                         )}
                     </Button>
@@ -666,27 +668,27 @@ ${(analysis.actionItems || []).length > 0 ? `
                     <Database className="h-4 w-4" />
                     <span className="text-xs">
                         {useDigest
-                            ? 'Will prefer digest if available, otherwise analyzes all documents in the selected Notebook'
-                            : 'Analyzes all documents in the selected Notebook'}
+                            ? t('project:miDigestOnHint')
+                            : t('project:miDigestOffHint')}
                     </span>
                 </span>
                 {/* Digest status indicator */}
                 {digestStatus === 'not-found' && !analysis && (
                     <span className="flex items-center gap-1 text-xs bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 px-2 py-1 rounded">
                         <AlertCircle className="h-3 w-3" />
-                        No digest found - analyzing all documents
+                        {t('project:miNoDigestFoundBadge')}
                     </span>
                 )}
                 {digestStatus === 'found' && !analysis && (
                     <span className="flex items-center gap-1 text-xs bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 px-2 py-1 rounded">
                         <CheckCircle2 className="h-3 w-3" />
-                        Digest found
+                        {t('project:miDigestFoundBadge')}
                     </span>
                 )}
                 {analysis && (
                     <span className="ml-auto flex items-center gap-1 text-xs bg-primary/10 px-2 py-1 rounded">
                         <BookOpen className="h-3 w-3" />
-                        Notebook: {analysis.notebookName}
+                        {t('project:miNotebookColonPrefix', { name: analysis.notebookName })}
                     </span>
                 )}
             </div>
@@ -703,9 +705,9 @@ ${(analysis.actionItems || []).length > 0 ? `
                 <Card>
                     <CardContent className="flex flex-col items-center justify-center py-12 text-center">
                         <Brain className="h-12 w-12 text-muted-foreground mb-4" />
-                        <h3 className="font-medium mb-2">No Notebooks Available</h3>
+                        <h3 className="font-medium mb-2">{t('project:miNoNotebooksTitle')}</h3>
                         <p className="text-sm text-muted-foreground mb-4">
-                            Create a Notebook in the Notebook section first to analyze meeting notes.
+                            {t('project:miNoNotebooksDesc')}
                         </p>
                     </CardContent>
                 </Card>
@@ -718,9 +720,9 @@ ${(analysis.actionItems || []).length > 0 ? `
                     <div className="flex items-center gap-2 text-sm text-muted-foreground">
                         <Clock className="h-4 w-4" />
                         <span>
-                            <span className="font-medium text-foreground">Notebook:</span> {analysis.notebookName} •
-                            <span className="font-medium text-foreground">Source:</span> {analysis.sourceType === 'digest' ? 'Digest/Summary' : analysis.sourceType === 'notes' ? 'Notebook Documents' : 'Individual Documents'} •
-                            <span className="font-medium text-foreground">Updated:</span> {formatDateTime(analysis.lastUpdated)}
+                            <span className="font-medium text-foreground">{t('project:miNotebookLabel')}</span> {analysis.notebookName} •
+                            <span className="font-medium text-foreground">{t('project:miSourceLabel')}</span> {analysis.sourceType === 'digest' ? t('project:miSourceDigest') : analysis.sourceType === 'notes' ? t('project:miSourceNotebookDocs') : t('project:miSourceIndividualDocs')} •
+                            <span className="font-medium text-foreground">{t('project:miUpdatedLabel')}</span> {formatDateTime(analysis.lastUpdated)}
                         </span>
                     </div>
 
@@ -729,7 +731,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                         <CardHeader className="pb-2">
                             <CardTitle className="text-base flex items-center gap-2">
                                 <Eye className="h-4 w-4" />
-                                Current Situation
+                                {t('project:miCurrentSituationTitle')}
                             </CardTitle>
                         </CardHeader>
                         <CardContent>
@@ -744,7 +746,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                             <CardHeader className="pb-2">
                                 <CardTitle className="text-base flex items-center gap-2">
                                     <CheckCircle2 className="h-4 w-4 text-green-500" />
-                                    Resolved Previously
+                                    {t('project:miResolvedPreviouslyTitle')}
                                 </CardTitle>
                             </CardHeader>
                             <CardContent>
@@ -758,7 +760,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                                         ))}
                                     </ul>
                                 ) : (
-                                    <p className="text-sm text-muted-foreground">No resolved items found</p>
+                                    <p className="text-sm text-muted-foreground">{t('project:miNoResolvedItems')}</p>
                                 )}
                             </CardContent>
                         </Card>
@@ -768,7 +770,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                             <CardHeader className="pb-2">
                                 <CardTitle className="text-base flex items-center gap-2">
                                     <TrendingUp className="h-4 w-4 text-amber-500" />
-                                    Ongoing Items
+                                    {t('project:miOngoingItemsTitle')}
                                 </CardTitle>
                             </CardHeader>
                             <CardContent>
@@ -782,7 +784,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                                         ))}
                                     </ul>
                                 ) : (
-                                    <p className="text-sm text-muted-foreground">No ongoing items found</p>
+                                    <p className="text-sm text-muted-foreground">{t('project:miNoOngoingItems')}</p>
                                 )}
                             </CardContent>
                         </Card>
@@ -793,7 +795,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                         <CardHeader className="pb-2">
                             <CardTitle className="text-base flex items-center gap-2">
                                 <AlertTriangle className="h-4 w-4 text-red-500" />
-                                Look Out For
+                                {t('project:miLookOutForTitle')}
                             </CardTitle>
                         </CardHeader>
                         <CardContent>
@@ -807,7 +809,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                                     ))}
                                 </ul>
                             ) : (
-                                <p className="text-sm text-muted-foreground">No items to watch out for</p>
+                                <p className="text-sm text-muted-foreground">{t('project:miNoLookOutItems')}</p>
                             )}
                         </CardContent>
                     </Card>
@@ -818,9 +820,9 @@ ${(analysis.actionItems || []).length > 0 ? `
                             <CardHeader className="pb-2">
                                 <CardTitle className="text-base flex items-center gap-2">
                                     <ListTodo className="h-4 w-4 text-emerald-500" />
-                                    Action Items
+                                    {t('project:miActionItemsTitle')}
                                     <span className="ml-auto text-xs font-normal text-muted-foreground">
-                                        {createdTaskIds.size}/{analysis.actionItems.length} created
+                                        {t('project:miCreatedCountLabel', { created: createdTaskIds.size, total: analysis.actionItems.length })}
                                     </span>
                                 </CardTitle>
                             </CardHeader>
@@ -858,7 +860,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                                                     onClick={() => createTaskFromActionItem(item, i)}
                                                 >
                                                     {done ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> : <Plus className="h-3.5 w-3.5" />}
-                                                    {done ? 'Created' : 'Create Task'}
+                                                    {done ? t('project:miCreatedButton') : t('project:miCreateTaskButton')}
                                                 </Button>
                                             </li>
                                         );
@@ -873,7 +875,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                         <CardHeader className="pb-2">
                             <CardTitle className="text-base flex items-center gap-2">
                                 <HelpCircle className="h-4 w-4 text-purple-500" />
-                                Questions for Next Meeting
+                                {t('project:miQuestionsTitle')}
                             </CardTitle>
                         </CardHeader>
                         <CardContent>
@@ -887,7 +889,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                                     ))}
                                 </ul>
                             ) : (
-                                <p className="text-sm text-muted-foreground">No questions identified</p>
+                                <p className="text-sm text-muted-foreground">{t('project:miNoQuestions')}</p>
                             )}
                         </CardContent>
                     </Card>
@@ -899,10 +901,9 @@ ${(analysis.actionItems || []).length > 0 ? `
                 <Card>
                     <CardContent className="flex flex-col items-center justify-center py-12 text-center">
                         <Brain className="h-12 w-12 text-muted-foreground mb-4" />
-                        <h3 className="font-medium mb-2">Ready to Analyze</h3>
+                        <h3 className="font-medium mb-2">{t('project:miReadyToAnalyzeTitle')}</h3>
                         <p className="text-sm text-muted-foreground mb-4">
-                            Select a Notebook and click &ldquo;Analyze&rdquo; to generate meeting intelligence.
-                            Analysis will be saved and restored when you return.
+                            {t('project:miReadyToAnalyzeDesc')}
                         </p>
                     </CardContent>
                 </Card>
@@ -914,7 +915,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                     <div className="flex items-center justify-between mb-3">
                         <h3 className="text-sm font-semibold flex items-center gap-1.5">
                             <FileText className="h-4 w-4 text-muted-foreground" />
-                            Fundargerðir / Meeting Minutes
+                            {t('project:miSavedMinutesTitle')}
                             <span className="text-xs font-normal text-muted-foreground ml-1">({savedMeetings.length})</span>
                         </h3>
                     </div>
@@ -927,7 +928,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                                         <span className="font-medium text-sm truncate">{m.title}</span>
                                         {!m.isLinked && (
                                             <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400">
-                                                Unlinked
+                                                {t('project:miUnlinkedBadge')}
                                             </span>
                                         )}
                                     </div>
@@ -937,7 +938,7 @@ ${(analysis.actionItems || []).length > 0 ? `
                                     {!m.isLinked && (
                                         <Button
                                             variant="ghost" size="sm" className="h-7 text-xs gap-1 text-amber-600 hover:text-amber-700"
-                                            title="Link this Fundargerð to this project"
+                                            title={t('project:miLinkTooltip')}
                                             onClick={async () => {
                                                 try {
                                                     const content = meetingNoteSummary(m.data);
@@ -945,34 +946,34 @@ ${(analysis.actionItems || []).length > 0 ? `
                                                         id: m.noteId,
                                                         data: { title: m.title, content, projectId, metadata: JSON.stringify(m.data) },
                                                     });
-                                                    toast.success('Linked to project');
+                                                    toast.success(t('project:miLinkedToProjectToast'));
                                                     loadSavedMeetings();
-                                                } catch { toast.error('Link failed'); }
+                                                } catch { toast.error(t('project:miLinkFailedToast')); }
                                             }}
                                         >
-                                            Link
+                                            {t('project:miLinkButton')}
                                         </Button>
                                     )}
                                     <Button
                                         variant="ghost" size="icon" className="h-7 w-7"
-                                        title="Print"
+                                        title={t('project:miPrintTooltip')}
                                         onClick={() => {
                                             const ok = printHtmlReport(buildMeetingMinutesHtml(m.data));
-                                            if (ok) toast.success('Sent to printer'); else toast.error('Print failed');
+                                            if (ok) toast.success(t('project:miSentToPrinterToast')); else toast.error(t('project:miPrintFailedToast'));
                                         }}
                                     >
                                         <Printer className="h-3.5 w-3.5" />
                                     </Button>
                                     <Button
                                         variant="ghost" size="icon" className="h-7 w-7"
-                                        title="Edit"
+                                        title={t('project:miEditTooltip')}
                                         onClick={() => { setEditingMinutes({ noteId: m.noteId, data: m.data }); setMinutesDialogOpen(true); }}
                                     >
                                         <Edit2 className="h-3.5 w-3.5" />
                                     </Button>
                                     <Button
                                         variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:text-destructive"
-                                        title="Delete"
+                                        title={t('project:miDeleteTooltip')}
                                         onClick={() => setDeletingMeeting(m)}
                                     >
                                         <Trash2 className="h-3.5 w-3.5" />
@@ -1001,18 +1002,18 @@ ${(analysis.actionItems || []).length > 0 ? `
             <ConfirmDialog
                 open={!!deletingMeeting}
                 onOpenChange={v => !v && setDeletingMeeting(null)}
-                title="Delete Meeting Minutes"
-                description={`Delete "${deletingMeeting?.title}"? This cannot be undone.`}
-                confirmText="Delete"
+                title={t('project:miDeleteMeetingMinutesTitle')}
+                description={t('project:miDeleteMeetingConfirmDescription', { title: deletingMeeting?.title })}
+                confirmText={t('common:delete')}
                 variant="destructive"
                 onConfirm={async () => {
                     if (!deletingMeeting) return;
                     try {
                         await tauriAdapter.invoke('note:delete', deletingMeeting.noteId);
-                        toast.success('Meeting minutes deleted');
+                        toast.success(t('project:miMeetingMinutesDeletedToast'));
                         setDeletingMeeting(null);
                         loadSavedMeetings();
-                    } catch { toast.error('Delete failed'); }
+                    } catch { toast.error(t('project:miDeleteFailedToast')); }
                 }}
             />
         </div>

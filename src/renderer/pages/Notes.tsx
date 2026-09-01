@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import {
@@ -39,6 +40,7 @@ function parseMeta(note: Note): Record<string, any> {
 }
 
 export function Notes() {
+  const { t } = useTranslation(['misc', 'common', 'dashboard']);
   const toast = useToast();
   const [notes, setNotes] = useState<Note[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -77,7 +79,7 @@ export function Notes() {
       setNotes(notesList || []);
     } catch (error) {
       console.error('Failed to load notes:', error);
-      toast.error('Failed to load notes');
+      toast.error(t('misc:notesLoadFailed'));
     } finally {
       setLoading(false);
     }
@@ -139,9 +141,12 @@ export function Notes() {
         },
       });
       await loadNotes();
-      toast.success(restore ? 'Note restored' : 'Note dismissed', restore ? 'Back in active view' : 'You can restore it anytime');
+      toast.success(
+        restore ? t('misc:notesRestoredTitle') : t('misc:notesDismissedTitle'),
+        restore ? t('misc:notesRestoredDesc') : t('misc:notesDismissedDesc')
+      );
     } catch {
-      toast.error('Failed to update note');
+      toast.error(t('misc:notesUpdateFailed'));
     }
   };
 
@@ -149,7 +154,7 @@ export function Notes() {
 
   const handleSave = async () => {
     if (!title.trim()) {
-      toast.warning('Title required', 'Please enter a note title');
+      toast.warning(t('misc:notesTitleRequiredTitle'), t('misc:notesTitleRequiredDesc'));
       return;
     }
     setSaving(true);
@@ -173,7 +178,7 @@ export function Notes() {
       setTimeout(() => setShowSavedFeedback(false), 3000);
     } catch (error) {
       console.error('Failed to save note:', error);
-      toast.error('Save failed', 'Could not save note. Check console for details.');
+      toast.error(t('common:saveFailed'), t('misc:notesSaveFailedDesc'));
     } finally {
       setSaving(false);
     }
@@ -206,10 +211,10 @@ export function Notes() {
       setDeleteOpen(false);
       handleNewNote();
       await loadNotes();
-      toast.success('Note deleted', 'The note has been removed');
+      toast.success(t('misc:notesDeletedTitle'), t('misc:notesDeletedDesc'));
     } catch (error) {
       console.error('Failed to delete note:', error);
-      toast.error('Delete failed', 'Could not delete note. Check console for details.');
+      toast.error(t('common:deleteFailed'), t('misc:notesDeleteFailedDesc'));
     } finally {
       setDeleting(false);
     }
@@ -222,14 +227,19 @@ export function Notes() {
       for (const id of selectedNoteIds) {
         await tauriAdapter.invoke<any>('note:delete', id);
       }
-      toast.success('Notes deleted', `Deleted ${selectedNoteIds.size} note${selectedNoteIds.size !== 1 ? 's' : ''}`);
+      toast.success(
+        t('misc:notesBulkDeletedTitle'),
+        selectedNoteIds.size === 1
+          ? t('misc:notesBulkDeletedDescOne', { n: selectedNoteIds.size })
+          : t('misc:notesBulkDeletedDescOther', { n: selectedNoteIds.size })
+      );
       setSelectedNoteIds(new Set());
       setMultiSelectMode(false);
       if (selectedNote && selectedNoteIds.has(selectedNote.id)) handleNewNote();
       await loadNotes();
     } catch (error) {
       console.error('Failed to bulk delete notes:', error);
-      toast.error('Delete failed', 'Could not delete some notes');
+      toast.error(t('common:deleteFailed'), t('misc:notesBulkDeleteFailedDesc'));
     } finally {
       setBulkDeleting(false);
     }
@@ -283,7 +293,7 @@ export function Notes() {
           className="flex items-center gap-1 text-xs text-primary hover:text-primary/80 font-medium"
         >
           <EyeOff className="h-3 w-3" />
-          Hide dismissed ({dismissedCount})
+          {t('misc:notesHideDismissed', { n: dismissedCount })}
         </button>
       ) : dismissedCount > 0 ? (
         <button
@@ -291,7 +301,7 @@ export function Notes() {
           className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
         >
           <Eye className="h-3 w-3" />
-          {dismissedCount} dismissed
+          {t('misc:notesDismissedCount', { n: dismissedCount })}
         </button>
       ) : null}
     </div>
@@ -300,7 +310,7 @@ export function Notes() {
   if (loading) {
     return (
       <div className="flex items-center justify-center p-12">
-        <p className="text-muted-foreground">Loading notes...</p>
+        <p className="text-muted-foreground">{t('misc:notesLoading')}</p>
       </div>
     );
   }
@@ -309,23 +319,27 @@ export function Notes() {
     <div>
       <div className="mb-6 flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold mb-2">Notes</h1>
+          <h1 className="text-3xl font-bold mb-2">{t('misc:notesTitle')}</h1>
           <p className="text-muted-foreground">
-            {showDismissed ? `Showing ${dismissedCount} dismissed note${dismissedCount !== 1 ? 's' : ''}` : 'Capture your thoughts and ideas'}
+            {showDismissed
+              ? (dismissedCount === 1
+                  ? t('misc:notesShowingDismissedOne', { n: dismissedCount })
+                  : t('misc:notesShowingDismissedOther', { n: dismissedCount }))
+              : t('misc:notesSubtitle')}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <div className="flex items-center rounded-md border overflow-hidden">
             <button
               onClick={() => toggleView('list')}
-              title="List view"
+              title={t('misc:notesListViewTooltip')}
               className={`px-2.5 py-1.5 transition-colors ${viewMode === 'list' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted'}`}
             >
               <List className="h-4 w-4" />
             </button>
             <button
               onClick={() => toggleView('board')}
-              title="Board view"
+              title={t('misc:notesBoardViewTooltip')}
               className={`px-2.5 py-1.5 transition-colors ${viewMode === 'board' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted'}`}
             >
               <LayoutGrid className="h-4 w-4" />
@@ -338,9 +352,9 @@ export function Notes() {
             onClick={() => { setMultiSelectMode((m) => !m); setSelectedNoteIds(new Set()); }}
           >
             <CheckSquare2 className="h-4 w-4" />
-            {multiSelectMode ? 'Cancel' : 'Select'}
+            {multiSelectMode ? t('common:cancel') : t('misc:notesSelectButton')}
           </Button>
-          {!showDismissed && <Button onClick={handleNewNote}>New Note</Button>}
+          {!showDismissed && <Button onClick={handleNewNote}>{t('misc:notesNewNote')}</Button>}
         </div>
       </div>
 
@@ -353,7 +367,7 @@ export function Notes() {
               <Input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search notes..."
+                placeholder={t('misc:notesSearchPlaceholder')}
                 className="pl-10 h-9 max-w-sm"
               />
               {searchQuery && (
@@ -368,8 +382,8 @@ export function Notes() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all"><span className="text-xs">All projects</span></SelectItem>
-                  <SelectItem value="standalone"><span className="text-xs">Stand-alone</span></SelectItem>
+                  <SelectItem value="all"><span className="text-xs">{t('misc:notesAllProjects')}</span></SelectItem>
+                  <SelectItem value="standalone"><span className="text-xs">{t('misc:notesStandaloneOption')}</span></SelectItem>
                   {projects.map((p) => (
                     <SelectItem key={p.id} value={p.id}>
                       <div className="flex items-center gap-1.5">
@@ -385,16 +399,16 @@ export function Notes() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all"><span className="text-xs">Any date</span></SelectItem>
-                  <SelectItem value="today"><span className="text-xs">Today</span></SelectItem>
-                  <SelectItem value="week"><span className="text-xs">This week</span></SelectItem>
-                  <SelectItem value="month"><span className="text-xs">This month</span></SelectItem>
-                  <SelectItem value="older"><span className="text-xs">Older</span></SelectItem>
+                  <SelectItem value="all"><span className="text-xs">{t('misc:notesAnyDate')}</span></SelectItem>
+                  <SelectItem value="today"><span className="text-xs">{t('dashboard:filterDateRangeToday')}</span></SelectItem>
+                  <SelectItem value="week"><span className="text-xs">{t('misc:notesThisWeek')}</span></SelectItem>
+                  <SelectItem value="month"><span className="text-xs">{t('misc:notesThisMonth')}</span></SelectItem>
+                  <SelectItem value="older"><span className="text-xs">{t('misc:notesOlder')}</span></SelectItem>
                 </SelectContent>
               </Select>
               {hasActiveFilters && (
                 <button onClick={clearFilters} className="text-xs text-primary hover:underline flex items-center gap-1">
-                  <SlidersHorizontal className="h-3 w-3" />{filteredNotes.length} of {showDismissed ? dismissedCount : activeCount} · Clear
+                  <SlidersHorizontal className="h-3 w-3" />{t('misc:notesFilteredOfClear', { shown: filteredNotes.length, total: showDismissed ? dismissedCount : activeCount })}
                 </button>
               )}
               <div className="ml-auto">
@@ -424,7 +438,7 @@ export function Notes() {
                 <Input
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search notes..."
+                  placeholder={t('misc:notesSearchPlaceholder')}
                   className="pl-10 h-9"
                 />
                 {searchQuery && (
@@ -439,8 +453,8 @@ export function Notes() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all"><span className="text-xs">All projects</span></SelectItem>
-                    <SelectItem value="standalone"><span className="text-xs">Stand-alone</span></SelectItem>
+                    <SelectItem value="all"><span className="text-xs">{t('misc:notesAllProjects')}</span></SelectItem>
+                    <SelectItem value="standalone"><span className="text-xs">{t('misc:notesStandaloneOption')}</span></SelectItem>
                     {projects.map((p) => (
                       <SelectItem key={p.id} value={p.id}>
                         <div className="flex items-center gap-1.5">
@@ -456,11 +470,11 @@ export function Notes() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all"><span className="text-xs">Any date</span></SelectItem>
-                    <SelectItem value="today"><span className="text-xs">Today</span></SelectItem>
-                    <SelectItem value="week"><span className="text-xs">This week</span></SelectItem>
-                    <SelectItem value="month"><span className="text-xs">This month</span></SelectItem>
-                    <SelectItem value="older"><span className="text-xs">Older</span></SelectItem>
+                    <SelectItem value="all"><span className="text-xs">{t('misc:notesAnyDate')}</span></SelectItem>
+                    <SelectItem value="today"><span className="text-xs">{t('dashboard:filterDateRangeToday')}</span></SelectItem>
+                    <SelectItem value="week"><span className="text-xs">{t('misc:notesThisWeek')}</span></SelectItem>
+                    <SelectItem value="month"><span className="text-xs">{t('misc:notesThisMonth')}</span></SelectItem>
+                    <SelectItem value="older"><span className="text-xs">{t('misc:notesOlder')}</span></SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -468,14 +482,18 @@ export function Notes() {
                 {hasActiveFilters ? (
                   <span className="text-xs text-muted-foreground flex items-center gap-1">
                     <SlidersHorizontal className="h-3 w-3" />
-                    {filteredNotes.length} of {showDismissed ? dismissedCount : activeCount} notes
+                    {t('misc:notesFilteredOf', { shown: filteredNotes.length, total: showDismissed ? dismissedCount : activeCount })}
                   </span>
                 ) : (
-                  <span className="text-xs text-muted-foreground">{showDismissed ? dismissedCount : activeCount} notes</span>
+                  <span className="text-xs text-muted-foreground">
+                    {(showDismissed ? dismissedCount : activeCount) === 1
+                      ? t('misc:notesCountOne', { n: showDismissed ? dismissedCount : activeCount })
+                      : t('misc:notesCountOther', { n: showDismissed ? dismissedCount : activeCount })}
+                  </span>
                 )}
                 <div className="flex items-center gap-2">
                   {hasActiveFilters && (
-                    <button onClick={clearFilters} className="text-xs text-primary hover:underline">Clear filters</button>
+                    <button onClick={clearFilters} className="text-xs text-primary hover:underline">{t('misc:notesClearFilters')}</button>
                   )}
                   <DismissedToggle />
                 </div>
@@ -484,10 +502,10 @@ export function Notes() {
             <div className="max-h-[calc(100vh-300px)] overflow-y-auto">
               {multiSelectMode && selectedNoteIds.size > 0 && (
                 <div className="mx-2 mb-2 flex items-center gap-2 px-3 py-2 rounded-lg bg-primary/5 border border-primary/20">
-                  <span className="text-xs font-medium text-primary">{selectedNoteIds.size} selected</span>
+                  <span className="text-xs font-medium text-primary">{t('misc:notesSelectedCount', { n: selectedNoteIds.size })}</span>
                   <Button size="sm" variant="destructive" onClick={handleBulkDeleteNotes} disabled={bulkDeleting} className="h-6 gap-1 text-xs ml-auto">
                     <Trash2 className="h-3 w-3" />
-                    {bulkDeleting ? 'Deleting…' : `Delete ${selectedNoteIds.size}`}
+                    {bulkDeleting ? t('common:deleting') : t('misc:notesDeleteCount', { n: selectedNoteIds.size })}
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => setSelectedNoteIds(new Set())} className="h-6 w-6 p-0">
                     <X className="h-3 w-3" />
@@ -497,11 +515,11 @@ export function Notes() {
               {hasActiveFilters && filteredNotes.length === 0 && (showDismissed ? dismissedCount : activeCount) > 0 && (
                 <div role="status" aria-live="polite" className="text-center py-12 rounded-lg border border-dashed border-muted-foreground/25">
                   <SlidersHorizontal className="mx-auto h-10 w-10 text-muted-foreground/40" />
-                  <h3 className="mt-2 text-sm font-semibold">No matching notes</h3>
-                  <p className="mt-1 text-xs text-muted-foreground">Try adjusting your filters.</p>
+                  <h3 className="mt-2 text-sm font-semibold">{t('misc:notesNoMatching')}</h3>
+                  <p className="mt-1 text-xs text-muted-foreground">{t('misc:notesAdjustFilters')}</p>
                   <div className="mt-4">
                     <Button variant="outline" size="sm" onClick={clearFilters}>
-                      <X className="h-3.5 w-3.5 mr-1.5" />Clear filters
+                      <X className="h-3.5 w-3.5 mr-1.5" />{t('misc:notesClearFilters')}
                     </Button>
                   </div>
                 </div>
@@ -537,7 +555,7 @@ export function Notes() {
                   ref={titleInputRef}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Note title..."
+                  placeholder={t('misc:notesTitlePlaceholder')}
                   className="text-2xl font-bold border-0 px-0 focus-visible:ring-0"
                 />
               </div>
@@ -547,13 +565,13 @@ export function Notes() {
                   onValueChange={(value) => setSelectedProjectId(value === 'none' ? null : value)}
                 >
                   <SelectTrigger className="w-[200px]">
-                    <SelectValue placeholder="Select project..." />
+                    <SelectValue placeholder={t('misc:notesSelectProjectPlaceholder')} />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">
                       <div className="flex items-center gap-2">
                         <FolderPlus className="h-4 w-4" />
-                        <span>Stand-alone</span>
+                        <span>{t('misc:notesStandaloneOption')}</span>
                       </div>
                     </SelectItem>
                     {projects.map((project) => (
@@ -569,16 +587,16 @@ export function Notes() {
                 <div className="flex gap-2 items-center">
                   {showSavedFeedback && (
                     <span className="text-xs text-green-600 flex items-center gap-1 animate-in fade-in slide-in-from-right-2 duration-300">
-                      <Check className="h-3 w-3" />Saved
+                      <Check className="h-3 w-3" />{t('misc:notesSavedIndicator')}
                     </span>
                   )}
                   <Button onClick={handleSave} disabled={saving || !title.trim()}>
                     <Save className="mr-2 h-4 w-4" />
-                    {saving ? 'Saving...' : 'Save'}
+                    {saving ? t('common:saving') : t('common:save')}
                   </Button>
                   {selectedNote && (
                     <Button variant="destructive" onClick={() => setDeleteOpen(true)}>
-                      <Trash2 className="mr-2 h-4 w-4" />Delete
+                      <Trash2 className="mr-2 h-4 w-4" />{t('common:delete')}
                     </Button>
                   )}
                 </div>
@@ -588,16 +606,16 @@ export function Notes() {
                 <RichTextEditor
                   content={content}
                   onChange={setContent}
-                  placeholder="Start writing your note... Paste or drop images to attach them!"
+                  placeholder={t('misc:notesEditorPlaceholder')}
                   images={noteImages}
                   onImagesChange={setNoteImages}
                 />
               </div>
               <div className="mt-2 flex-shrink-0 text-xs text-muted-foreground">
                 {selectedNote ? (
-                  <p>Last updated: {formatDateTime(selectedNote.updatedAt)}</p>
+                  <p>{t('misc:notesLastUpdated', { date: formatDateTime(selectedNote.updatedAt) })}</p>
                 ) : (
-                  <p>This note hasn&apos;t been saved yet</p>
+                  <p>{t('misc:notesNotSavedYet')}</p>
                 )}
               </div>
             </div>
@@ -608,9 +626,9 @@ export function Notes() {
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        title="Delete Note"
-        description={`Are you sure you want to delete "${selectedNote?.title}"? This action cannot be undone.`}
-        confirmText="Delete"
+        title={t('misc:notesDeleteTitle')}
+        description={t('misc:notesDeleteDescription', { title: selectedNote?.title })}
+        confirmText={t('common:delete')}
         variant="destructive"
         loading={deleting}
         onConfirm={handleDelete}

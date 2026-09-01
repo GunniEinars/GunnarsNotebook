@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Card } from '../ui/card';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
@@ -341,7 +342,31 @@ RULES:
   },
 ];
 
+// Static English name/description are used for the AI prompt (withTemplateFrame) and
+// category-color lookup; these keys drive what the user actually reads on screen.
+const TOOL_LABEL_KEY: Record<string, { name: string; description: string }> = {
+  mindmap: { name: 'notebook:studioMindmapName', description: 'notebook:studioMindmapDescription' },
+  flowchart: { name: 'notebook:studioFlowchartName', description: 'notebook:studioFlowchartDescription' },
+  summary: { name: 'notebook:studioSummaryName', description: 'notebook:studioSummaryDescription' },
+  comparison: { name: 'notebook:studioComparisonName', description: 'notebook:studioComparisonDescription' },
+  timeline: { name: 'notebook:studioTimelineName', description: 'notebook:studioTimelineDescription' },
+  presentation: { name: 'notebook:studioPresentationName', description: 'notebook:studioPresentationDescription' },
+  faq: { name: 'notebook:studioFaqName', description: 'notebook:studioFaqDescription' },
+  'data-extract': { name: 'notebook:studioDataExtractName', description: 'notebook:studioDataExtractDescription' },
+  ideaboard: { name: 'notebook:studioIdeaboardName', description: 'notebook:studioIdeaboardDescription' },
+  'swot-visual': { name: 'notebook:studioSwotName', description: 'notebook:studioSwotDescription' },
+};
+
+const CATEGORY_LABEL_KEY: Record<string, string> = {
+  all: 'notebook:studioCategoryAll',
+  visual: 'notebook:studioCategoryVisual',
+  text: 'notebook:studioCategoryText',
+  data: 'notebook:studioCategoryData',
+  insight: 'notebook:studioCategoryInsight',
+};
+
 export function StudioPanel({ documents, selectedDocuments = [], onGenerate }: StudioPanelProps) {
+  const { t } = useTranslation(['notebook']);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [generating, setGenerating] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -354,10 +379,14 @@ export function StudioPanel({ documents, selectedDocuments = [], onGenerate }: S
   const hasDocuments = documents.length > 0;
   const hasSelectedDocuments = selectedDocuments && selectedDocuments.length > 0;
   const docLabel = hasSelectedDocuments
-    ? `${selectedDocuments.length} selected source${selectedDocuments.length !== 1 ? 's' : ''}`
+    ? (selectedDocuments.length === 1
+        ? t('notebook:studioSelectedSourceOne', { n: selectedDocuments.length })
+        : t('notebook:studioSelectedSourceOther', { n: selectedDocuments.length }))
     : hasDocuments
-      ? `${documents.length} source${documents.length !== 1 ? 's' : ''}`
-      : 'Upload sources to begin';
+      ? (documents.length === 1
+          ? t('notebook:studioSourceOne', { n: documents.length })
+          : t('notebook:studioSourceOther', { n: documents.length }))
+      : t('notebook:studioUploadToBegin');
 
   const filteredTools = creativeTools.filter((tool) => {
     const matchesCategory = selectedCategory === 'all' || tool.category === selectedCategory;
@@ -430,14 +459,6 @@ export function StudioPanel({ documents, selectedDocuments = [], onGenerate }: S
     }
   };
 
-  const categoryLabels: Record<string, string> = {
-    all: 'All',
-    visual: 'Visual',
-    text: 'Text',
-    data: 'Data',
-    insight: 'Insight',
-  };
-
   return (
     <div className="flex flex-col bg-background">
       {/* Header */}
@@ -446,9 +467,9 @@ export function StudioPanel({ documents, selectedDocuments = [], onGenerate }: S
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Sparkles className="h-5 w-5 text-primary" />
-              <h3 className="text-lg font-bold">AI Create</h3>
+              <h3 className="text-lg font-bold">{t('notebook:studioAiCreate')}</h3>
               <Badge variant="outline" className="ml-2 text-[10px]">
-                {filteredTools.length} tools
+                {t('notebook:studioToolsCount', { n: filteredTools.length })}
               </Badge>
             </div>
             <p className="text-sm text-muted-foreground">{docLabel}</p>
@@ -457,7 +478,7 @@ export function StudioPanel({ documents, selectedDocuments = [], onGenerate }: S
           <div className="flex items-center gap-2">
             {/* Category filter pills */}
             <div className="flex items-center gap-1 bg-background border rounded-full p-0.5">
-              {Object.entries(categoryLabels).map(([key, label]) => (
+              {Object.entries(CATEGORY_LABEL_KEY).map(([key, labelKey]) => (
                 <button
                   key={key}
                   onClick={() => setSelectedCategory(key)}
@@ -467,7 +488,7 @@ export function StudioPanel({ documents, selectedDocuments = [], onGenerate }: S
                       : 'hover:bg-muted text-muted-foreground'
                   }`}
                 >
-                  {label}
+                  {t(labelKey)}
                 </button>
               ))}
             </div>
@@ -480,7 +501,7 @@ export function StudioPanel({ documents, selectedDocuments = [], onGenerate }: S
               <Settings
                 className={`h-3 w-3 transition-transform duration-300 ${showAdvanced ? 'rotate-90' : ''}`}
               />
-              Options
+              {t('notebook:studioOptions')}
             </Button>
           </div>
         </div>
@@ -503,7 +524,7 @@ export function StudioPanel({ documents, selectedDocuments = [], onGenerate }: S
                   htmlFor="studio-creative"
                   className="text-xs font-medium cursor-pointer select-none"
                 >
-                  Creative Mode
+                  {t('notebook:studioCreativeMode')}
                 </label>
               </div>
 
@@ -521,16 +542,16 @@ export function StudioPanel({ documents, selectedDocuments = [], onGenerate }: S
                   htmlFor="studio-tables"
                   className="text-xs font-medium cursor-pointer select-none"
                 >
-                  Include Tables
+                  {t('notebook:studioIncludeTables')}
                 </label>
               </div>
 
               <div className="flex items-center gap-2 ml-auto">
                 <label className="text-[10px] uppercase font-bold text-muted-foreground tracking-widest">
-                  Length:
+                  {t('notebook:studioLengthLabel')}
                 </label>
                 <div className="flex bg-background border rounded-md p-0.5">
-                  {['short', 'medium', 'long'].map((l) => (
+                  {(['short', 'medium', 'long'] as const).map((l) => (
                     <button
                       key={l}
                       onClick={() => setAdvancedConfig({ ...advancedConfig, targetLength: l })}
@@ -540,7 +561,7 @@ export function StudioPanel({ documents, selectedDocuments = [], onGenerate }: S
                           : 'hover:bg-muted'
                       }`}
                     >
-                      {l}
+                      {t(l === 'short' ? 'notebook:studioLengthShort' : l === 'medium' ? 'notebook:studioLengthMedium' : 'notebook:studioLengthLong')}
                     </button>
                   ))}
                 </div>
@@ -577,16 +598,16 @@ export function StudioPanel({ documents, selectedDocuments = [], onGenerate }: S
                     variant="secondary"
                     className="text-[9px] uppercase tracking-wider font-bold"
                   >
-                    {tool.category}
+                    {t(CATEGORY_LABEL_KEY[tool.category])}
                   </Badge>
                 </div>
 
                 <div className="flex-1 space-y-1.5">
                   <h4 className="font-bold text-sm group-hover:text-primary transition-colors">
-                    {tool.name}
+                    {t(TOOL_LABEL_KEY[tool.id].name)}
                   </h4>
                   <p className="text-xs text-muted-foreground leading-relaxed">
-                    {tool.description}
+                    {t(TOOL_LABEL_KEY[tool.id].description)}
                   </p>
                 </div>
 
@@ -605,12 +626,12 @@ export function StudioPanel({ documents, selectedDocuments = [], onGenerate }: S
                     {generating === tool.id ? (
                       <>
                         <Sparkles className="h-3.5 w-3.5 animate-spin" />
-                        Creating...
+                        {t('notebook:studioCreating')}
                       </>
                     ) : (
                       <>
                         <Sparkles className="h-3.5 w-3.5" />
-                        Create
+                        {t('notebook:studioCreate')}
                       </>
                     )}
                   </Button>
@@ -625,12 +646,12 @@ export function StudioPanel({ documents, selectedDocuments = [], onGenerate }: S
             <div className="p-6 bg-muted rounded-full mb-4">
               <Sparkles className="h-12 w-12 text-muted-foreground opacity-20" />
             </div>
-            <h3 className="text-xl font-bold mb-2">No tools found</h3>
+            <h3 className="text-xl font-bold mb-2">{t('notebook:studioNoToolsFound')}</h3>
             <p className="text-muted-foreground max-w-xs">
-              Try adjusting your category filter or upload sources to unlock more tools.
+              {t('notebook:studioNoToolsHint')}
             </p>
             <Button variant="link" onClick={() => setSelectedCategory('all')} className="mt-2">
-              Show all tools
+              {t('notebook:studioShowAllTools')}
             </Button>
           </div>
         )}

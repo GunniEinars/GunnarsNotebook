@@ -23,6 +23,7 @@
  */
 
 import { useEffect, useState, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Brain, MapPin, Users, CalendarDays, Clock, AlertTriangle,
@@ -63,10 +64,10 @@ function healthColor(overdue: number): string {
   return 'text-red-500';
 }
 
-function healthLabel(overdue: number): string {
-  if (overdue === 0) return 'On track';
-  if (overdue <= 2)  return `${overdue} overdue`;
-  return `${overdue} overdue — attention needed`;
+function healthLabel(overdue: number, t: (key: string, opts?: Record<string, unknown>) => string): string {
+  if (overdue === 0) return t('calendar:healthOnTrack');
+  if (overdue <= 2)  return overdue === 1 ? t('calendar:healthOverdueOne', { n: overdue }) : t('calendar:healthOverdueOther', { n: overdue });
+  return t('calendar:healthOverdueAttention', { n: overdue });
 }
 
 // ── Overview panel ────────────────────────────────────────────────────────────
@@ -88,6 +89,7 @@ function OverviewPanel({
   projects: Project[];
   onEventSelect: (e: CalendarEvent) => void;
 }) {
+  const { t } = useTranslation(['calendar']);
   const [editingMinutes, setEditingMinutes] = useState<EditingMinutes | null>(null);
   const now = Date.now();
   const weekEnd = now + 7 * 86_400_000;
@@ -149,11 +151,11 @@ function OverviewPanel({
       <div className="grid grid-cols-2 gap-2">
         <div className="rounded-lg border bg-card p-3 text-center">
           <div className="text-2xl font-bold text-blue-500">{meetingsThisWeek}</div>
-          <div className="text-[10px] text-muted-foreground mt-0.5 uppercase tracking-wide font-medium">This week</div>
+          <div className="text-[10px] text-muted-foreground mt-0.5 uppercase tracking-wide font-medium">{t('calendar:thisWeekLabel')}</div>
         </div>
         <div className="rounded-lg border bg-card p-3 text-center">
           <div className="text-2xl font-bold text-purple-500">{minutesThisMonth}</div>
-          <div className="text-[10px] text-muted-foreground mt-0.5 uppercase tracking-wide font-medium">Minutes saved</div>
+          <div className="text-[10px] text-muted-foreground mt-0.5 uppercase tracking-wide font-medium">{t('calendar:minutesSavedLabel')}</div>
         </div>
       </div>
 
@@ -161,10 +163,10 @@ function OverviewPanel({
       <div>
         <div className="flex items-center gap-1.5 mb-2">
           <CalendarDays className="h-3.5 w-3.5 text-blue-500" />
-          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Upcoming 7 days</span>
+          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{t('calendar:upcoming7DaysLabel')}</span>
         </div>
         {upcoming.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No meetings scheduled this week.</p>
+          <p className="text-xs text-muted-foreground">{t('calendar:noMeetingsThisWeek')}</p>
         ) : (
           <div className="space-y-0.5">
             {upcoming.map(event => {
@@ -180,7 +182,7 @@ function OverviewPanel({
                 >
                   <div className="shrink-0 mt-0.5">
                     <div className="text-[10px] font-semibold text-muted-foreground w-12 text-right">
-                      {isToday ? 'Today' : fmtDate(eventDate)}
+                      {isToday ? t('calendar:todayWord') : fmtDate(eventDate)}
                     </div>
                   </div>
                   <div className="flex-1 min-w-0">
@@ -189,7 +191,7 @@ function OverviewPanel({
                       <span className="text-[10px] text-muted-foreground">{fmtTime(event.startTime)}</span>
                       {proj && (
                         <span className={`text-[10px] font-medium ${healthColor(overdue)}`}>
-                          · {healthLabel(overdue)}
+                          · {healthLabel(overdue, t)}
                         </span>
                       )}
                     </div>
@@ -206,14 +208,14 @@ function OverviewPanel({
       <div className="rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/30 p-3">
         <div className="flex items-center gap-1.5 mb-1">
           <Brain className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-          <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">Atlas</span>
+          <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">{t('calendar:atlasLabel')}</span>
         </div>
         <p className="text-xs text-indigo-700 dark:text-indigo-300 leading-relaxed">
           {minutesThisMonth === 0
-            ? 'No meeting minutes saved this month. After your next meeting, use "Create Fundargerð" to log action items.'
+            ? t('calendar:noMinutesThisMonthTip')
             : meetingsThisWeek > 0
-              ? `${meetingsThisWeek} meeting${meetingsThisWeek !== 1 ? 's' : ''} this week. Click any to see the pre-meeting brief.`
-              : `${minutesThisMonth} Fundargerð saved this month. All clear for the week.`}
+              ? (meetingsThisWeek === 1 ? t('calendar:meetingsThisWeekTipOne', { n: meetingsThisWeek }) : t('calendar:meetingsThisWeekTipOther', { n: meetingsThisWeek }))
+              : t('calendar:minutesSavedThisMonthTip', { n: minutesThisMonth })}
         </p>
       </div>
 
@@ -222,7 +224,7 @@ function OverviewPanel({
         <div>
           <div className="flex items-center gap-1.5 mb-2">
             <History className="h-3.5 w-3.5 text-purple-500" />
-            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Recent Fundargerðir</span>
+            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{t('calendar:recentMinutesLabel')}</span>
           </div>
           <div className="space-y-0.5">
             {recentMinutes.map(item => (
@@ -283,6 +285,7 @@ function DetailPanel({
   meetingMinutes: MeetingMinutesRecord[];
   onDeselect: () => void;
 }) {
+  const { t } = useTranslation(['calendar']);
   const [rfis, setRfis] = useState<RelatedRfi[]>([]);
   const [minutesOpen, setMinutesOpen] = useState(false);
 
@@ -360,7 +363,7 @@ function DetailPanel({
     <div className="space-y-4">
       {/* Back */}
       <button onClick={onDeselect} className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1 transition-colors">
-        ← Calendar
+        ← {t('calendar:calendarBackLabel')}
       </button>
 
       {/* Event header */}
@@ -368,20 +371,20 @@ function DetailPanel({
         {isOngoing && (
           <div className="flex items-center gap-1.5 mb-2 text-xs font-bold text-primary">
             <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
-            Happening now
+            {t('calendar:happeningNowLabel')}
           </div>
         )}
         {justEnded && !minutesExistForDate && (
           <div className="mb-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 p-3">
-            <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 mb-1.5">Meeting just ended</p>
-            <p className="text-xs text-amber-600 dark:text-amber-400 mb-2">No Fundargerð found for today. Create meeting minutes while it&rsquo;s fresh?</p>
+            <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 mb-1.5">{t('calendar:meetingJustEndedLabel')}</p>
+            <p className="text-xs text-amber-600 dark:text-amber-400 mb-2">{t('calendar:noMinutesFoundToday')}</p>
             <Button
               size="sm"
               className="h-7 text-xs gap-1.5 bg-amber-600 hover:bg-amber-700 text-white border-0"
               onClick={() => setMinutesOpen(true)}
             >
               <FileText className="h-3 w-3" />
-              Create Fundargerð
+              {t('calendar:createMinutesButton')}
             </Button>
           </div>
         )}
@@ -409,7 +412,7 @@ function DetailPanel({
             <div className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: project.color || '#6366f1' }} />
             <span>{project.name}</span>
             {overdueTasks.length > 0 && (
-              <span className="text-amber-500 font-medium">· {overdueTasks.length} overdue</span>
+              <span className="text-amber-500 font-medium">{t('calendar:overdueSuffixInline', { n: overdueTasks.length })}</span>
             )}
           </div>
         )}
@@ -433,12 +436,12 @@ function DetailPanel({
         <div className="space-y-2">
           <div className="flex items-center gap-1.5">
             <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Pre-meeting brief</span>
+            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{t('calendar:preMeetingBriefLabel')}</span>
           </div>
 
           {overdueTasks.length > 0 && (
             <div>
-              <p className="text-[11px] font-semibold text-muted-foreground mb-1">Overdue tasks to raise</p>
+              <p className="text-[11px] font-semibold text-muted-foreground mb-1">{t('calendar:overdueTasksToRaiseLabel')}</p>
               {overdueTasks.map(t => (
                 <div key={t.id} className="flex items-center gap-2 px-2 py-1 rounded bg-red-50 dark:bg-red-950/20 mb-1">
                   <AlertTriangle className="h-3 w-3 text-red-500 shrink-0" />
@@ -450,7 +453,7 @@ function DetailPanel({
 
           {rfis.length > 0 && (
             <div>
-              <p className="text-[11px] font-semibold text-muted-foreground mb-1">Open RFIs</p>
+              <p className="text-[11px] font-semibold text-muted-foreground mb-1">{t('calendar:openRfisLabel')}</p>
               {rfis.map(r => (
                 <div key={r.id} className="flex items-center gap-2 px-2 py-1 rounded bg-amber-50 dark:bg-amber-950/20 mb-1">
                   <AlertTriangle className="h-3 w-3 text-amber-500 shrink-0" />
@@ -464,7 +467,7 @@ function DetailPanel({
           {unresolvedItems.length > 0 && (
             <div>
               <p className="text-[11px] font-semibold text-muted-foreground mb-1">
-                Open items from last Fundargerð
+                {t('calendar:openItemsFromLastMinutesLabel')}
                 {lastMinutesData?.date && <span className="font-normal ml-1">({lastMinutesData.date})</span>}
               </p>
               {unresolvedItems.map(item => (
@@ -490,12 +493,12 @@ function DetailPanel({
           onClick={() => setMinutesOpen(true)}
         >
           <FileText className="h-3.5 w-3.5 text-purple-500" />
-          {minutesExistForDate ? 'View / Edit Fundargerð' : 'Create Fundargerð'}
+          {minutesExistForDate ? t('calendar:viewEditMinutesButton') : t('calendar:createMinutesButton')}
         </Button>
         {lastMinutes && (
           <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground px-1">
             <BookOpen className="h-3 w-3" />
-            Last minutes: {lastMinutesData?.date || fmtDate(lastMinutes.createdAt)}
+            {t('calendar:lastMinutesLabel', { date: lastMinutesData?.date || fmtDate(lastMinutes.createdAt) })}
           </div>
         )}
       </div>
@@ -504,22 +507,22 @@ function DetailPanel({
       <div className="rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/30 p-3">
         <div className="flex items-center gap-1.5 mb-1">
           <Brain className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-          <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">Atlas</span>
+          <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">{t('calendar:atlasLabel')}</span>
         </div>
         <p className="text-xs text-indigo-700 dark:text-indigo-300 leading-relaxed">
           {isOngoing
-            ? 'Meeting in progress. Open Fundargerð to start logging action items.'
+            ? t('calendar:atlasMeetingInProgress')
             : justEnded
               ? minutesExistForDate
-                ? 'Meeting minutes already saved for this date. Good work.'
-                : 'Log action items while the meeting is still fresh — it takes 2 minutes.'
+                ? t('calendar:atlasMinutesAlreadySaved')
+                : t('calendar:atlasLogWhileFresh')
               : overdueTasks.length > 0 && rfis.length > 0
-                ? `${overdueTasks.length} overdue task${overdueTasks.length !== 1 ? 's' : ''} and ${rfis.length} open RFI${rfis.length !== 1 ? 's' : ''} in this project — worth raising in the meeting.`
+                ? `${overdueTasks.length === 1 ? t('calendar:atlasOverdueTaskCountOne', { n: overdueTasks.length }) : t('calendar:atlasOverdueTaskCountOther', { n: overdueTasks.length })} ${t('calendar:atlasBothSuffix', { rfis: rfis.length === 1 ? t('calendar:atlasOpenRfiCountOne', { n: rfis.length }) : t('calendar:atlasOpenRfiCountOther', { n: rfis.length }) })}`
                 : overdueTasks.length > 0
-                  ? `${overdueTasks.length} overdue task${overdueTasks.length !== 1 ? 's' : ''} in this project — review before the meeting.`
+                  ? `${overdueTasks.length === 1 ? t('calendar:atlasOverdueTaskCountOne', { n: overdueTasks.length }) : t('calendar:atlasOverdueTaskCountOther', { n: overdueTasks.length })} ${t('calendar:atlasTasksOnlySuffix')}`
                   : rfis.length > 0
-                    ? `${rfis.length} open RFI${rfis.length !== 1 ? 's' : ''} need attention. Good agenda item.`
-                    : 'Project is on track. No blockers to raise.'}
+                    ? `${rfis.length === 1 ? t('calendar:atlasOpenRfiCountOne', { n: rfis.length }) : t('calendar:atlasOpenRfiCountOther', { n: rfis.length })} ${t('calendar:atlasRfisOnlySuffix')}`
+                    : t('calendar:atlasAllClear')}
         </p>
       </div>
 
@@ -552,6 +555,7 @@ interface Props {
 export function CalendarIntelPanel({
   selectedEvent, events, allTasks, projects, onEventSelect, onDeselect,
 }: Props) {
+  const { t } = useTranslation(['calendar']);
   // Meeting minutes now live in their own v21 table (no longer notes).
   const [meetingMinutes, setMeetingMinutes] = useState<MeetingMinutesRecord[]>([]);
   useEffect(() => {
@@ -573,7 +577,7 @@ export function CalendarIntelPanel({
       <div className="flex items-center gap-2 pb-4 border-b mb-4 shrink-0">
         <Brain className="h-4 w-4 text-indigo-500" />
         <span className="text-sm font-semibold">
-          {selectedEvent ? 'Meeting Brief' : 'Atlas Calendar'}
+          {selectedEvent ? t('calendar:meetingBriefTitle') : t('calendar:atlasCalendarTitle')}
         </span>
       </div>
 

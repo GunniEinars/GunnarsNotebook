@@ -17,6 +17,7 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Clock, Ban, CalendarDays, CheckCircle2, HelpCircle, Send, Layers, Sparkles, ShieldAlert, FileWarning } from 'lucide-react';
 import { DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
 import { tauriAdapter } from '../../lib/tauriAdapter';
@@ -175,6 +176,7 @@ async function fetchBriefingData(): Promise<BriefingData> {
 
 export function PmBriefingWidget() {
   const navigate = useNavigate();
+  const { t } = useTranslation(['dashboard']);
   const [data, setData] = useState<BriefingData>({
     overdue: [],
     dueToday: [],
@@ -231,7 +233,7 @@ export function PmBriefingWidget() {
           ? 'bg-green-50 dark:bg-green-950/30 border-green-200 dark:border-green-800'
           : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800'
         }`}
-      aria-label="PM status briefing"
+      aria-label={t('dashboard:pmStatusBriefingAriaLabel')}
     >
       {/* Overdue — highest urgency */}
       {data.overdue.length > 0 && (
@@ -241,7 +243,7 @@ export function PmBriefingWidget() {
           title={data.overdue.map((t) => t.title).join(', ')}
         >
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          {data.overdue.length} overdue
+          {t('dashboard:overdueCountLabel', { n: data.overdue.length })}
         </button>
       )}
 
@@ -253,7 +255,7 @@ export function PmBriefingWidget() {
           title={data.dueToday.map((t) => t.title).join(', ')}
         >
           <Clock className="h-3.5 w-3.5 shrink-0" />
-          {data.dueToday.length} due today
+          {t('dashboard:dueTodayCountLabel', { n: data.dueToday.length })}
         </button>
       )}
 
@@ -265,7 +267,7 @@ export function PmBriefingWidget() {
           title={data.blocked.map((t) => t.title).join(', ')}
         >
           <Ban className="h-3.5 w-3.5 shrink-0" />
-          {data.blocked.length} blocked
+          {t('dashboard:blockedCountLabel', { n: data.blocked.length })}
         </button>
       )}
 
@@ -274,10 +276,12 @@ export function PmBriefingWidget() {
         <button
           onClick={() => navigate('/rfis?overdue=true')}
           className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-purple-100 dark:bg-purple-900/40 text-purple-800 dark:text-purple-300 hover:bg-purple-200 dark:hover:bg-purple-900/60 transition-colors font-medium"
-          title="RFIs past their response due date"
+          title={t('dashboard:rfisOverdueTooltip')}
         >
           <HelpCircle className="h-3.5 w-3.5 shrink-0" />
-          {data.overdueRfis} overdue RFI{data.overdueRfis !== 1 ? 's' : ''}
+          {data.overdueRfis === 1
+            ? t('dashboard:overdueRfiOne', { n: data.overdueRfis })
+            : t('dashboard:overdueRfiOther', { n: data.overdueRfis })}
         </button>
       )}
 
@@ -286,10 +290,12 @@ export function PmBriefingWidget() {
         <button
           onClick={() => navigate('/transmittals?stale=true')}
           className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-teal-100 dark:bg-teal-900/40 text-teal-800 dark:text-teal-300 hover:bg-teal-200 dark:hover:bg-teal-900/60 transition-colors font-medium"
-          title="Transmittals sent more than 14 days ago with no response"
+          title={t('dashboard:staleTransmittalsTooltip')}
         >
           <Send className="h-3.5 w-3.5 shrink-0" />
-          {data.staleTransmittals} stale transmittal{data.staleTransmittals !== 1 ? 's' : ''}
+          {data.staleTransmittals === 1
+            ? t('dashboard:staleTransmittalOne', { n: data.staleTransmittals })
+            : t('dashboard:staleTransmittalOther', { n: data.staleTransmittals })}
         </button>
       )}
 
@@ -298,10 +304,12 @@ export function PmBriefingWidget() {
         <button
           onClick={() => navigate('/risks?level=critical')}
           className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-900/60 transition-colors font-medium"
-          title="Open risks with score ≥15 — immediate attention required"
+          title={t('dashboard:criticalRisksTooltip')}
         >
           <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-          {data.criticalRisks} critical risk{data.criticalRisks !== 1 ? 's' : ''}
+          {data.criticalRisks === 1
+            ? t('dashboard:criticalRiskOne', { n: data.criticalRisks })
+            : t('dashboard:criticalRiskOther', { n: data.criticalRisks })}
         </button>
       )}
 
@@ -310,10 +318,12 @@ export function PmBriefingWidget() {
         <button
           onClick={() => navigate('/submittals?overdue=true')}
           className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 hover:bg-amber-200 dark:hover:bg-amber-900/60 transition-colors font-medium"
-          title="Submittals past their due date with no response"
+          title={t('dashboard:overdueSubmittalsTooltip')}
         >
           <FileWarning className="h-3.5 w-3.5 shrink-0" />
-          {data.overdueSubmittals} overdue submittal{data.overdueSubmittals !== 1 ? 's' : ''}
+          {data.overdueSubmittals === 1
+            ? t('dashboard:overdueSubmittalOne', { n: data.overdueSubmittals })
+            : t('dashboard:overdueSubmittalOther', { n: data.overdueSubmittals })}
         </button>
       )}
 
@@ -325,7 +335,9 @@ export function PmBriefingWidget() {
           title={data.todayEvents.map((e) => `${e.title}${e.startTime ? ` @ ${e.startTime}` : ''}`).join(', ')}
         >
           <CalendarDays className="h-3.5 w-3.5 shrink-0" />
-          {data.todayEvents.length} event{data.todayEvents.length !== 1 ? 's' : ''} today
+          {data.todayEvents.length === 1
+            ? t('dashboard:eventsTodayOne', { n: data.todayEvents.length })
+            : t('dashboard:eventsTodayOther', { n: data.todayEvents.length })}
         </button>
       )}
 
@@ -334,10 +346,14 @@ export function PmBriefingWidget() {
         <button
           onClick={() => navigate(`/projects/${data.pendingScaffolds[0].projectId}?tab=knowledge`)}
           className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-violet-100 dark:bg-violet-900/40 text-violet-800 dark:text-violet-300 hover:bg-violet-200 dark:hover:bg-violet-900/60 transition-colors font-medium"
-          title={`${data.pendingScaffolds.length} scaffold session(s) awaiting review`}
+          title={data.pendingScaffolds.length === 1
+            ? t('dashboard:scaffoldSessionsTooltipOne', { n: data.pendingScaffolds.length })
+            : t('dashboard:scaffoldSessionsTooltipOther', { n: data.pendingScaffolds.length })}
         >
           <Sparkles className="h-3.5 w-3.5 shrink-0" />
-          {data.pendingScaffolds.length} scaffold{data.pendingScaffolds.length !== 1 ? 's' : ''} to review
+          {data.pendingScaffolds.length === 1
+            ? t('dashboard:scaffoldToReviewOne', { n: data.pendingScaffolds.length })
+            : t('dashboard:scaffoldToReviewOther', { n: data.pendingScaffolds.length })}
         </button>
       )}
 
@@ -347,10 +363,10 @@ export function PmBriefingWidget() {
           key={i}
           onClick={() => navigate(`/projects/${alert.projectId}?tab=tasks`)}
           className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-200 dark:hover:bg-emerald-900/60 transition-colors font-medium"
-          title={`${alert.projectName}: ${alert.phaseName} at ${alert.status} — click to view tasks`}
+          title={t('dashboard:phaseSlowTooltip', { name: alert.projectName, phase: alert.phaseName, status: alert.status })}
         >
           <Layers className="h-3.5 w-3.5 shrink-0" />
-          {alert.projectName}: {alert.phaseName} slow ({alert.status})
+          {t('dashboard:phaseSlowLabel', { name: alert.projectName, phase: alert.phaseName, status: alert.status })}
         </button>
       ))}
 
@@ -362,7 +378,9 @@ export function PmBriefingWidget() {
           title={data.extractedDeadlines.map((d) => `${d.title} (${d.daysAway}d)`).join(', ')}
         >
           <CalendarDays className="h-3.5 w-3.5 shrink-0" />
-          {data.extractedDeadlines.length} extracted deadline{data.extractedDeadlines.length !== 1 ? 's' : ''} this week
+          {data.extractedDeadlines.length === 1
+            ? t('dashboard:extractedDeadlinesOne', { n: data.extractedDeadlines.length })
+            : t('dashboard:extractedDeadlinesOther', { n: data.extractedDeadlines.length })}
         </button>
       )}
 
@@ -370,14 +388,14 @@ export function PmBriefingWidget() {
       {noProblems && (
         <span className="flex items-center gap-1.5 text-green-700 dark:text-green-400 font-medium">
           <CheckCircle2 className="h-3.5 w-3.5" />
-          All on track
+          {t('dashboard:allOnTrackLabel')}
         </span>
       )}
 
       {/* First overdue task name as a hint */}
       {data.overdue.length > 0 && (
         <span className="text-muted-foreground text-xs ml-1 hidden sm:block truncate max-w-[260px]">
-          Most urgent: {data.overdue[0].title}
+          {t('dashboard:mostUrgentLabel', { title: data.overdue[0].title })}
         </span>
       )}
     </div>

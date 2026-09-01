@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Loader2, RefreshCw, AlertCircle, ChevronRight } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardContent } from './ui/card';
 import { Button } from './ui/button';
@@ -14,6 +15,7 @@ interface DashboardInsightsProps {
 }
 
 export function DashboardInsights({ filters, projectName }: DashboardInsightsProps) {
+    const { t } = useTranslation(['dashboard', 'common']);
     const [insights, setInsights] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -83,7 +85,7 @@ export function DashboardInsights({ filters, projectName }: DashboardInsightsPro
             setInsights(result.content);
         } catch (err) {
             console.error('Failed to fetch dashboard insights:', err);
-            setError('Failed to generate insights. Ensure Ollama is running with qwen3:30b-a3b-instruct-2507-q4_K_M.');
+            setError(t('dashboard:insightsErrorMessage'));
         } finally {
             setLoading(false);
         }
@@ -96,7 +98,7 @@ export function DashboardInsights({ filters, projectName }: DashboardInsightsPro
             <CardHeader className="pb-3 border-b border-primary/10 bg-background/50 backdrop-blur-sm">
                 <div className="flex items-center justify-between">
                     <CardTitle className="text-lg font-bold">
-                        AI Strategic Analysis
+                        {t('dashboard:aiInsightsTitle')}
                     </CardTitle>
                     <Button
                         variant="ghost"
@@ -104,7 +106,7 @@ export function DashboardInsights({ filters, projectName }: DashboardInsightsPro
                         onClick={fetchInsights}
                         disabled={loading}
                         className="h-8 w-8 p-0 rounded-full hover:bg-primary/10 transition-transform active:rotate-180 duration-500"
-                        title="Generate insights"
+                        title={t('dashboard:generateInsightsTooltip')}
                     >
                         <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
                     </Button>
@@ -117,28 +119,28 @@ export function DashboardInsights({ filters, projectName }: DashboardInsightsPro
                         <div className="relative">
                             <Loader2 className="h-10 w-10 text-primary animate-spin" />
                         </div>
-                        <p className="text-sm text-muted-foreground animate-pulse font-medium">Crunching workspace data and identifying patterns...</p>
+                        <p className="text-sm text-muted-foreground animate-pulse font-medium">{t('dashboard:insightsLoadingText')}</p>
                     </div>
                 ) : error ? (
                     <div className="flex flex-col items-center justify-center py-6 text-center">
                         <div className="h-12 w-12 rounded-full bg-destructive/10 flex items-center justify-center mb-3">
                             <AlertCircle className="h-6 w-6 text-destructive" />
                         </div>
-                        <p className="text-sm font-medium text-foreground mb-1">Intelligence Offline</p>
+                        <p className="text-sm font-medium text-foreground mb-1">{t('dashboard:insightsOfflineTitle')}</p>
                         <p className="text-xs text-muted-foreground max-w-[250px]">{error}</p>
                         <Button variant="outline" size="sm" onClick={fetchInsights} className="mt-4 border-primary/20 hover:bg-primary/5">
-                            Try Again
+                            {t('common:retry')}
                         </Button>
                     </div>
                 ) : (
                     <div className="space-y-4">
                         <div className="text-sm leading-relaxed text-foreground/90 whitespace-pre-wrap font-sans">
-                            {insights || "Click refresh to generate a strategic analysis — root causes, deadline pressure, document signals, and named next actions."}
+                            {insights || t('dashboard:insightsPlaceholder')}
                         </div>
                         {!loading && insights && (
                             <div className="pt-4 mt-4 border-t border-primary/5 flex justify-end">
                                 <Button variant="link" size="sm" className="text-xs text-primary p-0 h-auto gap-1">
-                                    View full analysis <ChevronRight className="h-3 w-3" />
+                                    {t('dashboard:viewFullAnalysis')} <ChevronRight className="h-3 w-3" />
                                 </Button>
                             </div>
                         )}

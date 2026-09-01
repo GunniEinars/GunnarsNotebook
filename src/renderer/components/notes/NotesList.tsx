@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent } from '../ui/card';
 import { Badge } from '../ui/badge';
 import type { Note, Project } from '@/shared/types';
@@ -43,12 +44,13 @@ function groupNotesByProject(notes: Note[]): GroupedNotes {
   return { projectNotes, standaloneNotes: standalone };
 }
 
-function getProjectName(projectId: string, projects: Project[]): string {
+function getProjectName(projectId: string, projects: Project[], t: (key: string) => string): string {
   const project = projects.find((p) => p.id === projectId);
-  return project?.name || 'Unknown Project';
+  return project?.name || t('misc:notesListUnknownProject');
 }
 
 export function NotesList({ notes, projects, selectedNote, onNoteSelect, multiSelectMode, selectedIds, onToggleSelect, onDismiss, showDismissed }: NotesListProps) {
+  const { t } = useTranslation(['misc']);
   if (notes.length === 0) {
     return (
       <div
@@ -57,8 +59,8 @@ export function NotesList({ notes, projects, selectedNote, onNoteSelect, multiSe
         className="text-center py-12 rounded-lg border border-dashed border-muted-foreground/25"
       >
         <StickyNote className="mx-auto h-12 w-12 text-gray-400" />
-        <h3 className="mt-2 text-sm font-semibold text-gray-900">No notes yet</h3>
-        <p className="mt-1 text-sm text-gray-500">Click &ldquo;New Note&rdquo; to create your first note.</p>
+        <h3 className="mt-2 text-sm font-semibold text-gray-900">{t('misc:notesListEmptyTitle')}</h3>
+        <p className="mt-1 text-sm text-gray-500">{t('misc:notesListEmptyDesc')}</p>
       </div>
     );
   }
@@ -91,7 +93,7 @@ export function NotesList({ notes, projects, selectedNote, onNoteSelect, multiSe
         {!multiSelectMode && onDismiss && (
           <button
             type="button"
-            title={showDismissed ? 'Restore — move back to active notes' : 'Dismiss — I\'ve acted on this'}
+            title={showDismissed ? t('misc:notesBoardRestoreTooltip') : t('misc:notesBoardDismissTooltip')}
             onClick={(e) => { e.stopPropagation(); onDismiss(note); }}
             className={`
               absolute top-2 right-2 z-10
@@ -103,8 +105,8 @@ export function NotesList({ notes, projects, selectedNote, onNoteSelect, multiSe
             `}
           >
             {showDismissed
-              ? <><RotateCcw className="h-3 w-3" />Restore</>
-              : <><CheckCheck className="h-3 w-3" />Done</>
+              ? <><RotateCcw className="h-3 w-3" />{t('misc:notesBoardRestoreLabel')}</>
+              : <><CheckCheck className="h-3 w-3" />{t('misc:notesBoardDoneLabel')}</>
             }
           </button>
         )}
@@ -122,7 +124,7 @@ export function NotesList({ notes, projects, selectedNote, onNoteSelect, multiSe
             {!showProject && !note.projectId && (
               <div className="flex items-center gap-1">
                 <FileText className="h-3 w-3" />
-                <span>Standalone</span>
+                <span>{t('misc:notesListStandaloneBadge')}</span>
               </div>
             )}
             <div className="flex items-center gap-1">
@@ -149,7 +151,7 @@ export function NotesList({ notes, projects, selectedNote, onNoteSelect, multiSe
         <div>
           <h3 className="text-sm font-semibold text-muted-foreground mb-3 flex items-center gap-2">
             <FileText className="h-4 w-4" />
-            Standalone Notes ({standaloneNotes.length})
+            {t('misc:notesListStandaloneSection', { n: standaloneNotes.length })}
           </h3>
           <div className="space-y-2">{standaloneNotes.map((note) => renderNoteCard(note))}</div>
         </div>
@@ -160,11 +162,11 @@ export function NotesList({ notes, projects, selectedNote, onNoteSelect, multiSe
         <div key={projectId}>
           <h3 className="text-sm font-semibold text-muted-foreground mb-3 flex items-center gap-2">
             <FolderOpen className="h-4 w-4" />
-            {getProjectName(projectId, projects)} ({projectNotesArr.length})
+            {getProjectName(projectId, projects, t)} ({projectNotesArr.length})
           </h3>
           <div className="space-y-2">
             {projectNotesArr.map((note) =>
-              renderNoteCard(note, true, getProjectName(projectId, projects))
+              renderNoteCard(note, true, getProjectName(projectId, projects, t))
             )}
           </div>
         </div>

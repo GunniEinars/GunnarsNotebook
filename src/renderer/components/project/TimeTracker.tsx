@@ -10,6 +10,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Play, Square, Plus, Trash2, Clock, User } from 'lucide-react';
 import type { TimeEntry, TimeSummary } from '../../../shared/types';
 import {
@@ -32,13 +33,14 @@ interface TimeTrackerProps {
 }
 
 export function TimeTracker({ projectId, taskId, hourlyRate = 0, onTimeUpdate }: TimeTrackerProps) {
+    const { t } = useTranslation(['project', 'common']);
     const [entries, setEntries] = useState<TimeEntry[]>([]);
     const [summary, setSummary] = useState<TimeSummary | null>(null);
     const [isTracking, setIsTracking] = useState(false);
     const [activeEntry, setActiveEntry] = useState<TimeEntry | null>(null);
     const [elapsedTime, setElapsedTime] = useState(0);
     const [showManualEntry, setShowManualEntry] = useState(false);
-    const [userName, setUserName] = useState('Default User');
+    const [userName, setUserName] = useState(t('project:defaultUserName'));
     const [description, setDescription] = useState('');
     const [manualMinutes, setManualMinutes] = useState(60);
     const [billable, setBillable] = useState(true);
@@ -92,7 +94,7 @@ export function TimeTracker({ projectId, taskId, hourlyRate = 0, onTimeUpdate }:
                 projectId,
                 taskId,
                 userName,
-                description: description || 'Working on task',
+                description: description || t('project:workingOnTaskDefault'),
                 billable,
                 hourlyRate: billable ? hourlyRate : undefined,
             });
@@ -167,11 +169,11 @@ export function TimeTracker({ projectId, taskId, hourlyRate = 0, onTimeUpdate }:
             <div className="flex items-center justify-between mb-4">
                 <h3 className="text-lg font-semibold text-card-foreground flex items-center gap-2">
                     <Clock className="w-5 h-5" />
-                    Time Tracking
+                    {t('project:timeTrackingTitle')}
                 </h3>
                 {summary && (
                     <div className="text-sm text-muted-foreground">
-                        Total: {formatDuration(summary.totalMinutes)} ({formatCost(summary.totalCost)})
+                        {t('project:totalLabel')} {formatDuration(summary.totalMinutes)} ({formatCost(summary.totalCost)})
                     </div>
                 )}
             </div>
@@ -191,7 +193,7 @@ export function TimeTracker({ projectId, taskId, hourlyRate = 0, onTimeUpdate }:
                                 <span className="text-sm text-muted-foreground">{activeEntry?.description}</span>
                             </>
                         ) : (
-                            <span className="text-muted-foreground">Ready to track time</span>
+                            <span className="text-muted-foreground">{t('project:readyToTrackTime')}</span>
                         )}
                     </div>
 
@@ -202,7 +204,7 @@ export function TimeTracker({ projectId, taskId, hourlyRate = 0, onTimeUpdate }:
                                 className="flex items-center gap-2 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
                             >
                                 <Square className="w-4 h-4" />
-                                Stop
+                                {t('project:stopTracking')}
                             </button>
                         ) : (
                             <>
@@ -211,14 +213,14 @@ export function TimeTracker({ projectId, taskId, hourlyRate = 0, onTimeUpdate }:
                                     className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
                                 >
                                     <Play className="w-4 h-4" />
-                                    Start
+                                    {t('project:startTracking')}
                                 </button>
                                 <button
                                     onClick={() => setShowManualEntry(true)}
                                     className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
                                 >
                                     <Plus className="w-4 h-4" />
-                                    Add Manual
+                                    {t('project:addManualEntry')}
                                 </button>
                             </>
                         )}
@@ -235,7 +237,7 @@ export function TimeTracker({ projectId, taskId, hourlyRate = 0, onTimeUpdate }:
                                 value={userName}
                                 onChange={(e) => setUserName(e.target.value)}
                                 className="border border-input rounded px-2 py-1 text-sm bg-background text-foreground"
-                                placeholder="Your name"
+                                placeholder={t('project:yourNamePlaceholder')}
                             />
                         </div>
                         <label className="flex items-center gap-2">
@@ -245,10 +247,10 @@ export function TimeTracker({ projectId, taskId, hourlyRate = 0, onTimeUpdate }:
                                 onChange={(e) => setBillable(e.target.checked)}
                                 className="rounded border-input"
                             />
-                            Billable
+                            {t('project:billableLabel')}
                         </label>
                         {billable && hourlyRate > 0 && (
-                            <span className="text-muted-foreground">@ ${hourlyRate}/hr</span>
+                            <span className="text-muted-foreground">@ ${hourlyRate}{t('project:perHourSuffix')}</span>
                         )}
                     </div>
                 )}
@@ -258,25 +260,25 @@ export function TimeTracker({ projectId, taskId, hourlyRate = 0, onTimeUpdate }:
             {showManualEntry && (
                 <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
                     <div className="bg-card rounded-lg p-6 w-full max-w-md">
-                        <h4 className="text-lg font-semibold mb-4">Add Manual Time Entry</h4>
+                        <h4 className="text-lg font-semibold mb-4">{t('project:addManualTimeEntryTitle')}</h4>
 
                         <div className="space-y-4">
                             <div>
                                 <label className="block text-sm font-medium text-foreground mb-1">
-                                    Description
+                                    {t('common:description')}
                                 </label>
                                 <input
                                     type="text"
                                     value={description}
                                     onChange={(e) => setDescription(e.target.value)}
                                     className="w-full border border-input rounded-lg px-3 py-2 bg-background text-foreground"
-                                    placeholder="What did you work on?"
+                                    placeholder={t('project:whatDidYouWorkOnPlaceholder')}
                                 />
                             </div>
 
                             <div>
                                 <label className="block text-sm font-medium text-foreground mb-1">
-                                    Duration (minutes)
+                                    {t('project:durationMinutesLabel')}
                                 </label>
                                 <input
                                     type="number"
@@ -295,11 +297,11 @@ export function TimeTracker({ projectId, taskId, hourlyRate = 0, onTimeUpdate }:
                                         onChange={(e) => setBillable(e.target.checked)}
                                         className="rounded border-input"
                                     />
-                                    Billable
+                                    {t('project:billableLabel')}
                                 </label>
                                 {billable && hourlyRate > 0 && (
                                     <span className="text-sm text-muted-foreground">
-                                        Cost: {formatCost((manualMinutes / 60) * hourlyRate)}
+                                        {t('project:costLabel')} {formatCost((manualMinutes / 60) * hourlyRate)}
                                     </span>
                                 )}
                             </div>
@@ -310,13 +312,13 @@ export function TimeTracker({ projectId, taskId, hourlyRate = 0, onTimeUpdate }:
                                 onClick={() => setShowManualEntry(false)}
                                 className="px-4 py-2 text-foreground hover:bg-muted rounded-lg"
                             >
-                                Cancel
+                                {t('common:cancel')}
                             </button>
                             <button
                                 onClick={handleManualEntry}
                                 className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
                             >
-                                Add Entry
+                                {t('project:addEntryButton')}
                             </button>
                         </div>
                     </div>
@@ -325,11 +327,11 @@ export function TimeTracker({ projectId, taskId, hourlyRate = 0, onTimeUpdate }:
 
             {/* Time Entries List */}
             <div className="space-y-2">
-                <h4 className="text-sm font-medium text-foreground">Recent Entries</h4>
+                <h4 className="text-sm font-medium text-foreground">{t('project:recentEntriesTitle')}</h4>
                 {loading ? (
-                    <div className="text-center py-4 text-muted-foreground">Loading...</div>
+                    <div className="text-center py-4 text-muted-foreground">{t('common:loading')}</div>
                 ) : entries.length === 0 ? (
-                    <div className="text-center py-4 text-muted-foreground">No time entries yet</div>
+                    <div className="text-center py-4 text-muted-foreground">{t('project:noTimeEntriesYet')}</div>
                 ) : (
                     <div className="max-h-64 overflow-y-auto">
                         {entries.slice(0, 10).map((entry) => (
@@ -342,7 +344,7 @@ export function TimeTracker({ projectId, taskId, hourlyRate = 0, onTimeUpdate }:
                                         <span className="font-medium text-foreground">{entry.userName}</span>
                                         {entry.billable && (
                                             <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded">
-                                                Billable
+                                                {t('project:billableLabel')}
                                             </span>
                                         )}
                                     </div>
@@ -377,19 +379,19 @@ export function TimeTracker({ projectId, taskId, hourlyRate = 0, onTimeUpdate }:
                             <div className="text-2xl font-bold text-foreground">
                                 {formatDuration(summary.billableMinutes)}
                             </div>
-                            <div className="text-xs text-muted-foreground">Billable</div>
+                            <div className="text-xs text-muted-foreground">{t('project:billableLabel')}</div>
                         </div>
                         <div>
                             <div className="text-2xl font-bold text-foreground">
                                 {formatDuration(summary.nonBillableMinutes)}
                             </div>
-                            <div className="text-xs text-muted-foreground">Non-billable</div>
+                            <div className="text-xs text-muted-foreground">{t('project:nonBillableLabel')}</div>
                         </div>
                         <div>
                             <div className="text-2xl font-bold text-green-500 dark:text-green-400">
                                 {formatCost(summary.totalCost)}
                             </div>
-                            <div className="text-xs text-muted-foreground">Total Cost</div>
+                            <div className="text-xs text-muted-foreground">{t('project:totalCostLabel')}</div>
                         </div>
                     </div>
                 </div>

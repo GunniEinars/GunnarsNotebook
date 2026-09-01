@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useState, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Package, CheckCircle2, Clock, AlertCircle, Loader2 } from 'lucide-react';
 import type { DeliverableSummary, Project } from '@/shared/types';
@@ -15,6 +16,7 @@ interface DeliverablesOverviewWidgetProps {
 }
 
 export function DeliverablesOverviewWidget({ projectId }: DeliverablesOverviewWidgetProps) {
+    const { t } = useTranslation(['dashboard', 'project']);
     const [loading, setLoading] = useState(true);
     const [summary, setSummary] = useState<DeliverableSummary | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -66,11 +68,11 @@ export function DeliverablesOverviewWidget({ projectId }: DeliverablesOverviewWi
             setSummary(summaryData);
         } catch (err) {
             console.error('Failed to load deliverables overview:', err);
-            setError('Failed to load deliverables data');
+            setError(t('dashboard:failedToLoadDeliverablesData'));
         } finally {
             setLoading(false);
         }
-    }, [projectId]);
+    }, [projectId, t]);
 
     useEffect(() => {
         loadSummary();
@@ -92,11 +94,11 @@ export function DeliverablesOverviewWidget({ projectId }: DeliverablesOverviewWi
                 <CardHeader className="pb-2">
                     <CardTitle className="text-sm font-medium flex items-center gap-2">
                         <Package className="h-4 w-4" />
-                        Deliverables
+                        {t('dashboard:deliverablesWidgetTitle')}
                     </CardTitle>
                 </CardHeader>
                 <CardContent>
-                    <p className="text-sm text-muted-foreground">No deliverables data available</p>
+                    <p className="text-sm text-muted-foreground">{t('dashboard:noDeliverablesDataAvailable')}</p>
                 </CardContent>
             </Card>
         );
@@ -111,16 +113,16 @@ export function DeliverablesOverviewWidget({ projectId }: DeliverablesOverviewWi
             <CardHeader className="pb-2">
                 <CardTitle className="text-sm font-medium flex items-center gap-2">
                     <Package className="h-4 w-4" />
-                    Deliverables
+                    {t('dashboard:deliverablesWidgetTitle')}
                     {!!summary.overdue && summary.overdue > 0 && (
-                        <span className="text-yellow-600 dark:text-yellow-400">({summary.overdue} overdue)</span>
+                        <span className="text-yellow-600 dark:text-yellow-400">{t('dashboard:overdueParenLabel', { n: summary.overdue })}</span>
                     )}
                 </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
                 {/* Total */}
                 <div className="flex justify-between items-center">
-                    <span className="text-sm text-muted-foreground">Total</span>
+                    <span className="text-sm text-muted-foreground">{t('dashboard:totalLabel')}</span>
                     <span className="font-semibold">{summary.total}</span>
                 </div>
 
@@ -129,28 +131,28 @@ export function DeliverablesOverviewWidget({ projectId }: DeliverablesOverviewWi
                     <div className="flex justify-between items-center">
                         <span className="text-sm text-muted-foreground flex items-center gap-1">
                             <Clock className="h-3 w-3" />
-                            Planned
+                            {t('project:deliverableStatusPlanned')}
                         </span>
                         <span className="font-semibold">{summary.planned || 0}</span>
                     </div>
                     <div className="flex justify-between items-center">
                         <span className="text-sm text-muted-foreground flex items-center gap-1">
                             <Clock className="h-3 w-3" />
-                            In Progress
+                            {t('project:deliverableStatusInProgress')}
                         </span>
                         <span className="font-semibold">{inProgressCount}</span>
                     </div>
                     <div className="flex justify-between items-center">
                         <span className="text-sm text-muted-foreground flex items-center gap-1">
                             <AlertCircle className="h-3 w-3 text-yellow-600 dark:text-yellow-400" />
-                            Revision Required
+                            {t('project:deliverableStatusRevisionRequired')}
                         </span>
                         <span className="font-semibold">{summary.revisionRequired || 0}</span>
                     </div>
                     <div className="flex justify-between items-center">
                         <span className="text-sm text-muted-foreground flex items-center gap-1">
                             <CheckCircle2 className="h-3 w-3 text-green-600 dark:text-green-400" />
-                            Completed
+                            {t('dashboard:completedLabel')}
                         </span>
                         <span className="font-semibold">{completedCount}</span>
                     </div>
@@ -159,7 +161,7 @@ export function DeliverablesOverviewWidget({ projectId }: DeliverablesOverviewWi
                 {/* Completion rate */}
                 <div className="border-t pt-2">
                     <div className="flex justify-between items-center mb-1">
-                        <span className="text-sm text-muted-foreground">Completion</span>
+                        <span className="text-sm text-muted-foreground">{t('dashboard:completionLabel')}</span>
                         <span className={`font-semibold ${completionRate >= 80 ? 'text-green-600 dark:text-green-400' : completionRate >= 50 ? 'text-yellow-600 dark:text-yellow-400' : 'text-red-600 dark:text-red-400'
                             }`}>
                             {completionRate.toFixed(0)}%
@@ -179,7 +181,7 @@ export function DeliverablesOverviewWidget({ projectId }: DeliverablesOverviewWi
                     <div className="border-t pt-2 flex items-center gap-2 text-xs">
                         <AlertCircle className="h-3 w-3 text-yellow-600" />
                         <span className="text-muted-foreground">
-                            {summary.overdue} deliverable{summary.overdue !== 1 ? 's' : ''} overdue
+                            {summary.overdue === 1 ? t('dashboard:deliverableOverdueSuffixOne', { n: summary.overdue }) : t('dashboard:deliverableOverdueSuffixOther', { n: summary.overdue })}
                         </span>
                     </div>
                 )}

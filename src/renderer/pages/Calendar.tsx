@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Calendar as CalendarComponent } from '../components/ui/calendar';
 import { CreateEventDialog } from '../components/calendar/CreateEventDialog';
 import { EventList } from '../components/calendar/EventList';
@@ -90,6 +91,7 @@ function getMeetingMinutesDates(records: MeetingMinutesRecord[]): Date[] {
 }
 
 export function Calendar() {
+  const { t } = useTranslation(['calendar']);
   const [allEvents, setAllEvents] = useState<CalendarEvent[]>([]);
   const [allTasks, setAllTasks] = useState<Task[]>([]);
   const [meetingMinutes, setMeetingMinutes] = useState<MeetingMinutesRecord[]>([]);
@@ -160,7 +162,7 @@ export function Calendar() {
       });
       setAllEvents(eventList || []);
     } catch {
-      toasts.error('Failed to load events');
+      toasts.error(t('calendar:failedToLoadEventsToast'));
     } finally {
       setLoading(false);
     }
@@ -214,14 +216,14 @@ export function Calendar() {
   };
 
   return (
-    <main aria-label="Calendar page" className="flex gap-6">
+    <main aria-label={t('calendar:calendarPageAriaLabel')} className="flex gap-6">
       {/* ── LEFT + MIDDLE COLUMN ──────────────────────────────────────── */}
       <div className="flex-1 min-w-0">
         {/* Header */}
         <div className="mb-5 flex items-center justify-between">
           <div>
-            <h1 className="text-3xl font-bold mb-1">Calendar</h1>
-            <p className="text-muted-foreground text-sm">Schedule, meetings, and Fundargerðir</p>
+            <h1 className="text-3xl font-bold mb-1">{t('calendar:calendarPageTitle')}</h1>
+            <p className="text-muted-foreground text-sm">{t('calendar:calendarPageSubtitle')}</p>
           </div>
           <CreateEventDialog selectedDate={selectedDate} onEventCreated={loadEvents} />
         </div>
@@ -232,7 +234,7 @@ export function Calendar() {
             <div className="flex items-center gap-1.5 mb-2">
               <CalendarDays className="h-3.5 w-3.5 text-primary" />
               <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                Today — {formatDateShort(Date.now())}
+                {t('calendar:todayLabel', { date: formatDateShort(Date.now()) })}
               </span>
             </div>
             <TodayStrip
@@ -249,49 +251,49 @@ export function Calendar() {
         )}
 
         {/* Filters — sticky so they stay visible as the event list scrolls */}
-        <div role="group" aria-label="Event filters" className="sticky top-0 z-20 bg-background pb-2 mb-4 flex items-center gap-3 flex-wrap">
+        <div role="group" aria-label={t('calendar:eventFiltersAriaLabel')} className="sticky top-0 z-20 bg-background pb-2 mb-4 flex items-center gap-3 flex-wrap">
           <span className="flex items-center gap-2">
             <Filter className="h-4 w-4 text-muted-foreground" />
-            <span className="text-sm font-medium">Filters:</span>
+            <span className="text-sm font-medium">{t('calendar:filtersColonLabel')}</span>
           </span>
           <Select value={projectFilter} onValueChange={setProjectFilter}>
             <SelectTrigger className="w-[180px] h-8">
-              <SelectValue placeholder="All Projects" />
+              <SelectValue placeholder={t('calendar:allProjectsFilter')} />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Projects</SelectItem>
+              <SelectItem value="all">{t('calendar:allProjectsFilter')}</SelectItem>
               {projects.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={eventTypeFilter} onValueChange={setEventTypeFilter}>
             <SelectTrigger className="w-[150px] h-8">
-              <SelectValue placeholder="All Event Types" />
+              <SelectValue placeholder={t('calendar:allEventTypesOption')} />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Event Types</SelectItem>
-              <SelectItem value="meeting">Meeting</SelectItem>
-              <SelectItem value="deadline">Deadline</SelectItem>
-              <SelectItem value="milestone">Milestone</SelectItem>
-              <SelectItem value="reminder">Reminder</SelectItem>
-              <SelectItem value="other">Other</SelectItem>
+              <SelectItem value="all">{t('calendar:allEventTypesOption')}</SelectItem>
+              <SelectItem value="meeting">{t('calendar:eventTypeMeetingOption')}</SelectItem>
+              <SelectItem value="deadline">{t('calendar:eventTypeDeadlineOption')}</SelectItem>
+              <SelectItem value="milestone">{t('calendar:eventTypeMilestoneOption')}</SelectItem>
+              <SelectItem value="reminder">{t('calendar:eventTypeReminderOption')}</SelectItem>
+              <SelectItem value="other">{t('calendar:eventTypeOtherOption')}</SelectItem>
             </SelectContent>
           </Select>
           {hasActiveFilters && (
             <Button variant="ghost" size="sm" onClick={clearFilters} className="h-8 gap-1">
-              <X className="h-3 w-3" />Clear
+              <X className="h-3 w-3" />{t('calendar:clearButton')}
             </Button>
           )}
           <span className="text-sm text-muted-foreground ml-auto">
-            {filteredEvents.length} of {expandedEvents.length} events
+            {t('calendar:eventsOfTotalLabel', { n: filteredEvents.length, total: expandedEvents.length })}
           </span>
         </div>
 
         {hasActiveFilters && filteredEvents.length === 0 && expandedEvents.length > 0 && (
           <div className="text-center py-12 rounded-lg border border-dashed border-muted-foreground/25">
             <Filter className="mx-auto h-12 w-12 text-gray-400" />
-            <h3 className="mt-2 text-sm font-semibold">No matching events</h3>
-            <p className="mt-1 text-sm text-muted-foreground">Try adjusting your filters.</p>
-            <Button variant="outline" className="mt-4" onClick={clearFilters}>Clear Filters</Button>
+            <h3 className="mt-2 text-sm font-semibold">{t('calendar:noMatchingEventsTitle')}</h3>
+            <p className="mt-1 text-sm text-muted-foreground">{t('calendar:tryAdjustingFilters')}</p>
+            <Button variant="outline" className="mt-4" onClick={clearFilters}>{t('calendar:clearFiltersButton')}</Button>
           </div>
         )}
 
@@ -314,14 +316,14 @@ export function Calendar() {
                 />
               </div>
               <div className="mt-3 p-3 rounded-lg bg-muted/50 space-y-1.5">
-                <h3 className="font-semibold text-xs text-muted-foreground uppercase tracking-wider">Legend</h3>
+                <h3 className="font-semibold text-xs text-muted-foreground uppercase tracking-wider">{t('calendar:legendLabel')}</h3>
                 <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-                  <span className="font-bold underline" style={{ textDecorationColor: isDarkMode ? '#eab308' : '#3b82f6' }}>Underlined</span>
-                  — events scheduled
+                  <span className="font-bold underline" style={{ textDecorationColor: isDarkMode ? '#eab308' : '#3b82f6' }}>{t('calendar:underlinedLabel')}</span>
+                  {' '}{t('calendar:eventsScheduledSuffix')}
                 </p>
                 <p className="text-xs text-muted-foreground flex items-center gap-1.5">
                   <span className="inline-block h-4 w-4 rounded-full outline outline-2 outline-purple-500 outline-offset-[-2px] bg-transparent" />
-                  — Fundargerð saved
+                  {t('calendar:minutesSavedSuffix')}
                 </p>
               </div>
             </aside>
@@ -333,8 +335,8 @@ export function Calendar() {
             >
               <h2 className="text-base font-semibold mb-3">
                 {selectedDate
-                  ? `Events on ${formatDateShort(selectedDate)}`
-                  : 'All Events'}
+                  ? t('calendar:eventsOnDateHeading', { date: formatDateShort(selectedDate) })
+                  : t('calendar:allEventsHeading')}
               </h2>
               <EventList
                 events={filteredEvents}

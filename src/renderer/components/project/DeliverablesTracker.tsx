@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useState, useCallback, type ChangeEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
@@ -55,6 +56,39 @@ function getTypeColor(type: DeliverableType): string {
     }
 }
 
+const TYPE_LABEL_KEY: Record<DeliverableType, string> = {
+    drawing: 'project:deliverableTypeDrawing',
+    drawing_package: 'project:deliverableTypeDrawingPackage',
+    report: 'project:deliverableTypeReport',
+    memo: 'project:deliverableTypeMemo',
+    model_bim: 'project:deliverableTypeModelBim',
+    specification: 'project:deliverableTypeSpecification',
+    estimate: 'project:deliverableTypeEstimate',
+    schedule_package: 'project:deliverableTypeSchedulePackage',
+    permit_package: 'project:deliverableTypePermitPackage',
+    review_response: 'project:deliverableTypeReviewResponse',
+    meeting_output: 'project:deliverableTypeMeetingOutput',
+    other: 'project:deliverableTypeOther',
+};
+
+const PRIORITY_LABEL_KEY: Record<DeliverablePriority, string> = {
+    low: 'project:priorityLow',
+    medium: 'project:priorityMedium',
+    high: 'project:priorityHigh',
+    critical: 'project:priorityCritical',
+};
+
+const STATUS_LABEL_KEY: Record<DeliverableStatus, string> = {
+    planned: 'project:deliverableStatusPlanned',
+    in_progress: 'project:deliverableStatusInProgress',
+    internal_review: 'project:deliverableStatusInternalReview',
+    external_review: 'project:deliverableStatusExternalReview',
+    revision_required: 'project:deliverableStatusRevisionRequired',
+    approved: 'project:deliverableStatusApproved',
+    delivered: 'project:deliverableStatusDelivered',
+    cancelled: 'project:deliverableStatusCancelled',
+};
+
 // Dates come from lib/dateFormat — this file used to carry its own copy.
 
 // Convert timestamp to YYYY-MM-DD for date input (local time)
@@ -82,6 +116,7 @@ interface DeliverablesTrackerProps {
 }
 
 export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
+    const { t } = useTranslation(['project', 'common']);
     const toast = useToast();
     const [deliverables, setDeliverables] = useState<ProjectDeliverable[]>([]);
     const [summary, setSummary] = useState<DeliverableSummary | null>(null);
@@ -108,11 +143,11 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
             setSummary(summaryData);
         } catch (error) {
             console.error('Failed to load deliverables:', error);
-            toast.error('Failed to load deliverables');
+            toast.error(t('project:loadDeliverablesFailed'));
         } finally {
             setLoading(false);
         }
-    }, [projectId, toast]);
+    }, [projectId, toast, t]);
 
     useEffect(() => {
         loadData();
@@ -164,19 +199,19 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                     projectId,
                     ...editForm,
                 });
-                toast.success('Deliverable created');
+                toast.success(t('project:deliverableCreated'));
             } else if (selectedDeliverable) {
                 await tauriAdapter.invoke<any>('deliverable_update', {
                     id: selectedDeliverable.id,
                     data: editForm
                 });
-                toast.success('Deliverable updated');
+                toast.success(t('project:deliverableUpdated'));
             }
             setEditDialogOpen(false);
             loadData();
         } catch (error) {
             console.error('Failed to save deliverable:', error);
-            toast.error('Failed to save deliverable');
+            toast.error(t('project:saveDeliverableFailed'));
         }
     };
 
@@ -185,12 +220,12 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
         if (!selectedDeliverable) return;
         try {
             await tauriAdapter.invoke<any>('deliverable_delete', { id: selectedDeliverable.id });
-            toast.success('Deliverable deleted');
+            toast.success(t('project:deliverableDeleted'));
             setDeleteDialogOpen(false);
             loadData();
         } catch (error) {
             console.error('Failed to delete deliverable:', error);
-            toast.error('Failed to delete deliverable');
+            toast.error(t('project:deleteDeliverableFailed'));
         }
     };
 
@@ -198,7 +233,7 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
         return (
             <Card>
                 <CardContent className="p-8 text-center text-muted-foreground">
-                    Loading deliverables...
+                    {t('project:loadingDeliverables')}
                 </CardContent>
             </Card>
         );
@@ -210,37 +245,37 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
             <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
                 <Card>
                     <CardContent className="p-4">
-                        <div className="text-sm text-muted-foreground">Total</div>
+                        <div className="text-sm text-muted-foreground">{t('project:summaryTotalLabel')}</div>
                         <div className="text-2xl font-bold">{summary?.total || 0}</div>
                     </CardContent>
                 </Card>
                 <Card>
                     <CardContent className="p-4">
-                        <div className="text-sm text-muted-foreground">Planned</div>
+                        <div className="text-sm text-muted-foreground">{t('project:summaryPlannedLabel')}</div>
                         <div className="text-2xl font-bold">{summary?.planned || 0}</div>
                     </CardContent>
                 </Card>
                 <Card>
                     <CardContent className="p-4">
-                        <div className="text-sm text-muted-foreground">In Progress</div>
+                        <div className="text-sm text-muted-foreground">{t('project:summaryInProgressLabel')}</div>
                         <div className="text-2xl font-bold">{summary?.inProgress || 0}</div>
                     </CardContent>
                 </Card>
                 <Card>
                     <CardContent className="p-4">
-                        <div className="text-sm text-muted-foreground">Under Review</div>
+                        <div className="text-sm text-muted-foreground">{t('project:summaryUnderReviewLabel')}</div>
                         <div className="text-2xl font-bold">{(summary?.internalReview || 0) + (summary?.externalReview || 0)}</div>
                     </CardContent>
                 </Card>
                 <Card>
                     <CardContent className="p-4">
-                        <div className="text-sm text-muted-foreground">Approved/Delivered</div>
+                        <div className="text-sm text-muted-foreground">{t('project:summaryApprovedDeliveredLabel')}</div>
                         <div className="text-2xl font-bold">{(summary?.approved || 0) + (summary?.delivered || 0)}</div>
                     </CardContent>
                 </Card>
                 <Card>
                     <CardContent className="p-4">
-                        <div className="text-sm text-muted-foreground">Overdue</div>
+                        <div className="text-sm text-muted-foreground">{t('project:summaryOverdueLabel')}</div>
                         <div className="text-2xl font-bold text-red-600">{summary?.overdue || 0}</div>
                     </CardContent>
                 </Card>
@@ -249,28 +284,28 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
             {/* Main Table */}
             <Card>
                 <CardHeader className="flex flex-row items-center justify-between">
-                    <CardTitle>Deliverables / Afurðir</CardTitle>
+                    <CardTitle>{t('project:deliverablesCardTitle')}</CardTitle>
                     <Button onClick={handleCreate}>
                         <span className="mr-2">+</span>
-                        Add Deliverable
+                        {t('project:addDeliverableButton')}
                     </Button>
                 </CardHeader>
                 <CardContent>
                     {deliverables.length === 0 ? (
                         <div className="text-center py-8 text-muted-foreground">
-                            No deliverables yet. Click Add Deliverable to create one.
+                            {t('project:noDeliverablesYet')}
                         </div>
                     ) : (
                         <Table>
                             <TableHeader>
                                 <TableRow>
-                                    <TableHead>Code</TableHead>
-                                    <TableHead>Title</TableHead>
-                                    <TableHead>Type</TableHead>
-                                    <TableHead>Status</TableHead>
-                                    <TableHead>Priority</TableHead>
-                                    <TableHead>Due Date</TableHead>
-                                    <TableHead>Owner</TableHead>
+                                    <TableHead>{t('project:codeColumn')}</TableHead>
+                                    <TableHead>{t('common:title')}</TableHead>
+                                    <TableHead>{t('common:type')}</TableHead>
+                                    <TableHead>{t('common:status')}</TableHead>
+                                    <TableHead>{t('common:priority')}</TableHead>
+                                    <TableHead>{t('project:dueDateColumn')}</TableHead>
+                                    <TableHead>{t('common:owner')}</TableHead>
                                     <TableHead></TableHead>
                                 </TableRow>
                             </TableHeader>
@@ -281,17 +316,17 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                                         <TableCell className="font-medium">{item.title}</TableCell>
                                         <TableCell>
                                             <span className={`px-2 py-1 rounded text-xs font-medium ${getTypeColor(item.type)}`}>
-                                                {item.type.replace('_', ' ')}
+                                                {t(TYPE_LABEL_KEY[item.type])}
                                             </span>
                                         </TableCell>
                                         <TableCell>
                                             <Badge variant={getStatusBadgeVariant(item.status)}>
-                                                {item.status.replace('_', ' ')}
+                                                {t(STATUS_LABEL_KEY[item.status])}
                                             </Badge>
                                         </TableCell>
                                         <TableCell>
                                             <Badge variant={item.priority === 'critical' ? 'destructive' : item.priority === 'high' ? 'secondary' : 'outline'}>
-                                                {item.priority}
+                                                {t(PRIORITY_LABEL_KEY[item.priority])}
                                             </Badge>
                                         </TableCell>
                                         <TableCell>
@@ -301,7 +336,7 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                                         <TableCell>
                                             <div className="flex gap-1">
                                                 <Button variant="ghost" size="sm" onClick={() => handleEdit(item)}>
-                                                    Edit
+                                                    {t('common:edit')}
                                                 </Button>
                                                 <Button
                                                     variant="ghost"
@@ -312,7 +347,7 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                                                         setDeleteDialogOpen(true);
                                                     }}
                                                 >
-                                                    Delete
+                                                    {t('common:delete')}
                                                 </Button>
                                             </div>
                                         </TableCell>
@@ -328,86 +363,71 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
             <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
                 <DialogContent className="max-w-lg">
                     <DialogHeader>
-                        <DialogTitle>{isCreating ? 'Add Deliverable' : 'Edit Deliverable'}</DialogTitle>
+                        <DialogTitle>{isCreating ? t('project:addDeliverableDialogTitle') : t('project:editDeliverableDialogTitle')}</DialogTitle>
                         <DialogDescription>
-                            Enter the deliverable details including title, type, status, and due date.
+                            {t('project:deliverableDialogDescription')}
                         </DialogDescription>
                     </DialogHeader>
                     <div className="space-y-4">
                         <div>
-                            <label className="text-sm font-medium">Title / Titill *</label>
+                            <label className="text-sm font-medium">{t('project:deliverableTitleRequiredLabel')}</label>
                             <Input
                                 value={editForm.title || ''}
                                 onChange={(e: ChangeEvent<HTMLInputElement>) => setEditForm({ ...editForm, title: e.target.value })}
-                                placeholder="e.g., Design Report"
+                                placeholder={t('project:deliverableTitlePlaceholder')}
                             />
                         </div>
                         <div className="grid grid-cols-2 gap-4">
                             <div>
-                                <label className="text-sm font-medium">Code</label>
+                                <label className="text-sm font-medium">{t('project:codeLabel')}</label>
                                 <Input
                                     value={editForm.code || ''}
                                     onChange={(e: ChangeEvent<HTMLInputElement>) => setEditForm({ ...editForm, code: e.target.value })}
-                                    placeholder="e.g., DR-001"
+                                    placeholder={t('project:codePlaceholder')}
                                 />
                             </div>
                             <div>
-                                <label className="text-sm font-medium">Type</label>
+                                <label className="text-sm font-medium">{t('common:type')}</label>
                                 <select
                                     className="w-full border rounded px-3 py-2"
                                     value={editForm.type || 'other'}
                                     onChange={(e: ChangeEvent<HTMLSelectElement>) => setEditForm({ ...editForm, type: e.target.value as DeliverableType })}
                                 >
-                                    <option value="drawing">Drawing</option>
-                                    <option value="drawing_package">Drawing Package</option>
-                                    <option value="report">Report</option>
-                                    <option value="memo">Memo</option>
-                                    <option value="model_bim">Model/BIM</option>
-                                    <option value="specification">Specification</option>
-                                    <option value="estimate">Estimate</option>
-                                    <option value="schedule_package">Schedule Package</option>
-                                    <option value="permit_package">Permit Package</option>
-                                    <option value="review_response">Review Response</option>
-                                    <option value="meeting_output">Meeting Output</option>
-                                    <option value="other">Other</option>
+                                    {(Object.keys(TYPE_LABEL_KEY) as DeliverableType[]).map((k) => (
+                                        <option key={k} value={k}>{t(TYPE_LABEL_KEY[k])}</option>
+                                    ))}
                                 </select>
                             </div>
                         </div>
                         <div className="grid grid-cols-2 gap-4">
                             <div>
-                                <label className="text-sm font-medium">Status</label>
+                                <label className="text-sm font-medium">{t('common:status')}</label>
                                 <select
                                     className="w-full border rounded px-3 py-2"
                                     value={editForm.status || 'planned'}
                                     onChange={(e: ChangeEvent<HTMLSelectElement>) => setEditForm({ ...editForm, status: e.target.value as DeliverableStatus })}
                                 >
-                                    <option value="planned">Planned</option>
-                                    <option value="in_progress">In Progress</option>
-                                    <option value="internal_review">Internal Review</option>
-                                    <option value="external_review">External Review</option>
-                                    <option value="revision_required">Revision Required</option>
-                                    <option value="approved">Approved</option>
-                                    <option value="delivered">Delivered</option>
-                                    <option value="cancelled">Cancelled</option>
+                                    {(Object.keys(STATUS_LABEL_KEY) as DeliverableStatus[]).map((k) => (
+                                        <option key={k} value={k}>{t(STATUS_LABEL_KEY[k])}</option>
+                                    ))}
                                 </select>
                             </div>
                             <div>
-                                <label className="text-sm font-medium">Priority</label>
+                                <label className="text-sm font-medium">{t('common:priority')}</label>
                                 <select
                                     className="w-full border rounded px-3 py-2"
                                     value={editForm.priority || 'medium'}
                                     onChange={(e: ChangeEvent<HTMLSelectElement>) => setEditForm({ ...editForm, priority: e.target.value as DeliverablePriority })}
                                 >
-                                    <option value="low">Low</option>
-                                    <option value="medium">Medium</option>
-                                    <option value="high">High</option>
-                                    <option value="critical">Critical</option>
+                                    {(Object.keys(PRIORITY_LABEL_KEY) as DeliverablePriority[]).map((k) => (
+                                        <option key={k} value={k}>{t(PRIORITY_LABEL_KEY[k])}</option>
+                                    ))}
                                 </select>
                             </div>
                         </div>
                         <div className="grid grid-cols-2 gap-4">
                             <div>
-                                <label className="text-sm font-medium">Planned Start</label>
+                                <label className="text-sm font-medium">{t('project:plannedStartLabel')}</label>
                                 <Input
                                     type="date"
                                     value={timestampToDateInput(editForm.plannedStart)}
@@ -418,7 +438,7 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                                 />
                             </div>
                             <div>
-                                <label className="text-sm font-medium">Planned Due</label>
+                                <label className="text-sm font-medium">{t('project:plannedDueLabel')}</label>
                                 <Input
                                     type="date"
                                     value={timestampToDateInput(editForm.plannedDue)}
@@ -430,52 +450,52 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                             </div>
                         </div>
                         <div>
-                            <label className="text-sm font-medium">Owner</label>
+                            <label className="text-sm font-medium">{t('common:owner')}</label>
                             <Input
                                 value={editForm.ownerUserId || ''}
                                 onChange={(e: ChangeEvent<HTMLInputElement>) => setEditForm({ ...editForm, ownerUserId: e.target.value })}
-                                placeholder="e.g., John"
+                                placeholder={t('project:ownerPlaceholder')}
                             />
                         </div>
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                         <div>
-                            <label className="text-sm font-medium">Division</label>
+                            <label className="text-sm font-medium">{t('project:divisionLabel')}</label>
                             <Input
                                 value={editForm.division || ''}
                                 onChange={(e: ChangeEvent<HTMLInputElement>) => setEditForm({ ...editForm, division: e.target.value })}
-                                placeholder="e.g., Mechanical"
+                                placeholder={t('project:divisionPlaceholder')}
                             />
                         </div>
                         <div>
-                            <label className="text-sm font-medium">Phase</label>
+                            <label className="text-sm font-medium">{t('project:phaseLabel')}</label>
                             <Input
                                 value={editForm.phase || ''}
                                 onChange={(e: ChangeEvent<HTMLInputElement>) => setEditForm({ ...editForm, phase: e.target.value })}
-                                placeholder="e.g., Design"
+                                placeholder={t('project:phasePlaceholder')}
                             />
                         </div>
                     </div>
                     <div>
-                        <label className="text-sm font-medium">Description</label>
+                        <label className="text-sm font-medium">{t('common:description')}</label>
                         <Input
                             value={editForm.description || ''}
                             onChange={(e: ChangeEvent<HTMLInputElement>) => setEditForm({ ...editForm, description: e.target.value })}
-                            placeholder="Optional description..."
+                            placeholder={t('project:optionalDescriptionPlaceholder')}
                         />
                     </div>
                     <div>
-                        <label className="text-sm font-medium">Notes</label>
+                        <label className="text-sm font-medium">{t('common:notes')}</label>
                         <Input
                             value={editForm.notes || ''}
                             onChange={(e: ChangeEvent<HTMLInputElement>) => setEditForm({ ...editForm, notes: e.target.value })}
-                            placeholder="Optional notes..."
+                            placeholder={t('project:optionalNotesPlaceholder')}
                         />
                     </div>
                     <DialogFooter>
-                        <Button variant="outline" onClick={() => setEditDialogOpen(false)}>Cancel</Button>
+                        <Button variant="outline" onClick={() => setEditDialogOpen(false)}>{t('common:cancel')}</Button>
                         <Button onClick={handleSave}>
-                            {isCreating ? 'Create' : 'Save'}
+                            {isCreating ? t('common:create') : t('common:save')}
                         </Button>
                     </DialogFooter>
                 </DialogContent>
@@ -485,15 +505,15 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
             <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>Delete Deliverable</DialogTitle>
+                        <DialogTitle>{t('project:deleteDeliverableDialogTitle')}</DialogTitle>
                         <DialogDescription>
-                            Are you sure you want to delete this deliverable? This action cannot be undone.
+                            {t('project:deleteDeliverableConfirmDescription')}
                         </DialogDescription>
                     </DialogHeader>
-                    <p>Are you sure you want to delete &quot;{selectedDeliverable?.title}&quot;?</p>
+                    <p>{t('project:deleteDeliverableConfirmQuestion', { title: selectedDeliverable?.title })}</p>
                     <DialogFooter>
-                        <Button variant="outline" onClick={() => setDeleteDialogOpen(false)}>Cancel</Button>
-                        <Button variant="destructive" onClick={handleDelete}>Delete</Button>
+                        <Button variant="outline" onClick={() => setDeleteDialogOpen(false)}>{t('common:cancel')}</Button>
+                        <Button variant="destructive" onClick={handleDelete}>{t('common:delete')}</Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

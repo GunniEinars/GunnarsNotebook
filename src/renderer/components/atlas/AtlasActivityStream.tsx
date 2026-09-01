@@ -6,6 +6,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   CheckCircle2,
   XCircle,
@@ -57,10 +58,12 @@ function ActivityEntry({
   entry,
   isSnoozed,
   onSnooze,
+  t,
 }: {
   entry: AgentActionLogEntry;
   isSnoozed: boolean;
   onSnooze: (entry: AgentActionLogEntry, days: number) => void;
+  t: (key: string, options?: Record<string, unknown>) => string;
 }) {
   const [expanded, setExpanded] = useState(false);
   const cfg = RESULT_CFG[entry.result] ?? RESULT_CFG.failed;
@@ -90,7 +93,7 @@ function ActivityEntry({
             className="flex items-center gap-1 text-[11px] text-white/30 hover:text-white/55 mt-1 transition-colors"
           >
             {expanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-            {expanded ? 'Hide reasoning' : 'Why'}
+            {expanded ? t('misc:atlasActivityHideReasoning') : t('misc:atlasActivityWhy')}
           </button>
         )}
         {expanded && hasReasoning && (
@@ -102,11 +105,11 @@ function ActivityEntry({
           <div className="mt-1.5 flex items-center gap-1">
             {isSnoozed ? (
               <span className="text-[10px] text-white/25 flex items-center gap-1">
-                <BellOff className="w-3 h-3" /> snoozed
+                <BellOff className="w-3 h-3" /> {t('misc:atlasActivitySnoozed')}
               </span>
             ) : (
               <>
-                <span className="text-[10px] text-white/25 mr-1">Snooze:</span>
+                <span className="text-[10px] text-white/25 mr-1">{t('misc:atlasActivitySnoozeLabel')}</span>
                 <Button
                   variant="ghost"
                   size="sm"
@@ -144,6 +147,7 @@ export function AtlasActivityStream({
   showFilters = true,
   compact = false,
 }: AtlasActivityStreamProps) {
+  const { t } = useTranslation(['misc']);
   const [allEntries, setAllEntries] = useState<AgentActionLogEntry[]>([]);
   const [snoozedIds, setSnoozedIds] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState<FilterType>('all');
@@ -183,20 +187,20 @@ export function AtlasActivityStream({
   const displayed = maxEntries ? filtered.slice(0, maxEntries) : filtered;
 
   const FILTER_OPTIONS: { key: FilterType; label: string }[] = [
-    { key: 'all',      label: 'All' },
-    { key: 'today',    label: 'Today' },
-    { key: 'success',  label: 'Done' },
-    { key: 'approval', label: 'Approval' },
-    { key: 'skipped',  label: 'Skipped' },
-    { key: 'failed',   label: 'Failed' },
+    { key: 'all',      label: t('misc:atlasActivityFilterAll') },
+    { key: 'today',    label: t('misc:atlasActivityFilterToday') },
+    { key: 'success',  label: t('misc:atlasActivityDoneLabel') },
+    { key: 'approval', label: t('misc:atlasActivityApprovalLabel') },
+    { key: 'skipped',  label: t('misc:atlasActivitySkippedLabel') },
+    { key: 'failed',   label: t('misc:atlasActivityFailedLabel') },
   ];
 
   if (allEntries.length === 0) {
     return (
       <div className={cn('text-center py-8', compact && 'py-4')}>
         <Bot className="w-8 h-8 text-white/15 mx-auto mb-2" />
-        <p className="text-white/35 text-sm">Atlas is monitoring your projects.</p>
-        <p className="text-white/20 text-xs mt-1">Actions will appear here.</p>
+        <p className="text-white/35 text-sm">{t('misc:atlasActivityMonitoring')}</p>
+        <p className="text-white/20 text-xs mt-1">{t('misc:atlasActivityWillAppear')}</p>
       </div>
     );
   }
@@ -235,7 +239,7 @@ export function AtlasActivityStream({
       )}
 
       {displayed.length === 0 ? (
-        <p className="text-white/30 text-xs text-center py-4">No entries match this filter.</p>
+        <p className="text-white/30 text-xs text-center py-4">{t('misc:atlasActivityNoMatchFilter')}</p>
       ) : (
         <div className={cn('space-y-1.5', compact && 'max-h-64 overflow-y-auto')}>
           {displayed.map((entry) => (
@@ -244,12 +248,13 @@ export function AtlasActivityStream({
               entry={entry}
               isSnoozed={entry.relatedTaskId ? snoozedIds.has(entry.relatedTaskId) : false}
               onSnooze={handleSnooze}
+              t={t}
             />
           ))}
           {maxEntries && filtered.length > maxEntries && (
             <p className="text-center text-xs text-white/25 py-1">
-              +{filtered.length - maxEntries} more — view all in{' '}
-              <a href="#/activity" className="text-white/45 hover:text-white/70 underline">Activity</a>
+              {t('misc:atlasActivityMoreCount', { n: filtered.length - maxEntries })}{' '}
+              <a href="#/activity" className="text-white/45 hover:text-white/70 underline">{t('misc:atlasActivityViewAllLink')}</a>
             </p>
           )}
         </div>

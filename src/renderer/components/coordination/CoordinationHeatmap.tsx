@@ -7,6 +7,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
@@ -45,6 +46,7 @@ export function CoordinationHeatmap({
   onChanged: () => void;
 }) {
   const toast = useToast();
+  const { t } = useTranslation(['registers']);
   const [edit, setEdit] = useState<EditState | null>(null);
 
   const disciplines = distinctDisciplines(interfaces);
@@ -53,12 +55,12 @@ export function CoordinationHeatmap({
 
   return (
     <div className="mb-5">
-      <h3 className="text-sm font-medium mb-2 text-muted-foreground">Tilbúileiki greina × hlið</h3>
+      <h3 className="text-sm font-medium mb-2 text-muted-foreground">{t('registers:readinessHeatmapTitle')}</h3>
       <div className="overflow-x-auto border rounded-lg">
         <table className="w-full text-xs border-collapse">
           <thead>
             <tr>
-              <th className="text-left px-3 py-2 sticky left-0 bg-card z-10">Grein</th>
+              <th className="text-left px-3 py-2 sticky left-0 bg-card z-10">{t('registers:disciplineColumnHeader')}</th>
               {cols.map(g => (
                 <th key={g.id} className="px-2 py-2 text-center font-medium whitespace-nowrap">{g.name}</th>
               ))}
@@ -76,7 +78,7 @@ export function CoordinationHeatmap({
                     <td key={g.id} className="px-1 py-1 text-center">
                       <button
                         onClick={() => setEdit({ discipline: d, gate: g, current: latestReadiness(readiness, d, g.id) })}
-                        title={cell.source === 'reported' ? `Skráð${cell.blockers ? ` — ${cell.blockers}` : ''}` : cell.source === 'derived' ? 'Reiknað út frá tengingum (engin handvirk skráning)' : 'Engin tenging'}
+                        title={cell.source === 'reported' ? `${t('registers:reportedLabel')}${cell.blockers ? ` — ${cell.blockers}` : ''}` : cell.source === 'derived' ? t('registers:derivedTooltip') : t('registers:noConnectionTooltip')}
                         className={`w-full min-w-[52px] rounded px-2 py-1.5 font-semibold transition-opacity hover:opacity-80 ${bg}`}
                       >
                         {label}
@@ -114,6 +116,7 @@ function ReadinessDialog({
   toastError: (m: string) => void;
   toastSuccess: (m: string) => void;
 }) {
+  const { t } = useTranslation(['registers', 'common']);
   const [percent, setPercent] = useState(edit.current?.percent != null ? String(edit.current.percent) : '');
   const [status, setStatus] = useState<ReadinessStatus>((edit.current?.status as ReadinessStatus) || 'on_track');
   const [blockers, setBlockers] = useState(edit.current?.blockers || '');
@@ -132,9 +135,9 @@ function ReadinessDialog({
         blockers,
       });
       emitDataChanged({ type: 'coordination', action: 'update', projectId });
-      toastSuccess(`Tilbúileiki skráður: ${edit.discipline} @ ${edit.gate.name}`);
+      toastSuccess(t('registers:readinessRecordedToast', { discipline: edit.discipline, gate: edit.gate.name }));
       onSaved();
-    } catch (err) { toastError(`Mistókst: ${err}`); }
+    } catch (err) { toastError(t('registers:submittalFailedToast', { error: err })); }
     finally { setSaving(false); }
   };
 
@@ -145,26 +148,27 @@ function ReadinessDialog({
         <form onSubmit={save} className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <Label htmlFor="pct">Framvinda (%)</Label>
+              <Label htmlFor="pct">{t('registers:progressPercentLabel')}</Label>
               <Input id="pct" type="number" min={0} max={100} value={percent} onChange={e => setPercent(e.target.value)} placeholder="0–100" />
             </div>
             <div className="space-y-1.5">
-              <Label>Staða</Label>
+              <Label>{t('common:status')}</Label>
               <Select value={status} onValueChange={v => setStatus(v as ReadinessStatus)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
+                  {/* READINESS_STATUS_LABEL is deliberately Icelandic-first (see lib/coordination/types.ts) — not toggle-translated */}
                   {READINESS_STATUSES.map(s => <SelectItem key={s} value={s}>{READINESS_STATUS_LABEL[s]}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="blk">Hindranir</Label>
-            <Textarea id="blk" value={blockers} onChange={e => setBlockers(e.target.value)} rows={2} placeholder="Hvað stendur í vegi?" />
+            <Label htmlFor="blk">{t('registers:blockersLabel')}</Label>
+            <Textarea id="blk" value={blockers} onChange={e => setBlockers(e.target.value)} rows={2} placeholder={t('registers:blockersPlaceholder')} />
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>Hætta við</Button>
-            <Button type="submit" disabled={saving}>{saving ? 'Vista…' : 'Vista'}</Button>
+            <Button type="button" variant="outline" onClick={onClose}>{t('common:cancel')}</Button>
+            <Button type="submit" disabled={saving}>{saving ? t('common:saving') : t('common:save')}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

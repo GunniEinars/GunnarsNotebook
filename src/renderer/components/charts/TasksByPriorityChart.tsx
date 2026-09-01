@@ -1,4 +1,5 @@
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 
 interface TasksByPriorityChartProps {
@@ -14,10 +15,11 @@ const PRIORITY_COLORS: Record<string, string> = {
 };
 
 export function TasksByPriorityChart({ data }: TasksByPriorityChartProps) {
+  const { t } = useTranslation(['dashboard']);
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Tasks by Priority</CardTitle>
+        <CardTitle>{t('dashboard:chartTasksByPriorityTitle')}</CardTitle>
       </CardHeader>
       <CardContent>
         <ResponsiveContainer width="100%" height={300}>
@@ -28,7 +30,7 @@ export function TasksByPriorityChart({ data }: TasksByPriorityChartProps) {
             <Tooltip
               cursor={{ fill: 'currentColor', opacity: 0.04 }}
               contentStyle={{ fontSize: 12, borderRadius: 8 }}
-              formatter={(value: number) => [value, 'Tasks']}
+              formatter={(value: number) => [value, t('dashboard:chartTasksTooltipLabel')]}
             />
             <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={64}>
               {data.map((entry) => (

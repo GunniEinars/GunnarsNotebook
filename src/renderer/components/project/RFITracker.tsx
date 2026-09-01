@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Plus, Clock, CheckCircle2, XCircle, AlertTriangle,
   Edit2, Trash2, MessageSquare, HelpCircle, DollarSign,
@@ -22,17 +23,20 @@ import type { Project } from '../../../shared/types';
 import type { Rfi, RfiStatus, RfiPriority } from '../../pages/RfiLog';
 import { formatDate } from '../../lib/dateFormat';
 
-const STATUS_CONFIG: Record<RfiStatus, { label: string; color: string; icon: React.ComponentType<any> }> = {
-  draft:        { label: 'Draft',        color: 'bg-muted text-muted-foreground border-border',                         icon: MessageSquare },
-  submitted:    { label: 'Submitted',    color: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300',         icon: HelpCircle },
-  under_review: { label: 'Under Review', color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300', icon: Clock },
-  answered:     { label: 'Answered',     color: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300',     icon: CheckCircle2 },
-  closed:       { label: 'Closed',       color: 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400',         icon: CheckCircle2 },
-  rejected:     { label: 'Rejected',     color: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300',             icon: XCircle },
+const STATUS_CONFIG: Record<RfiStatus, { labelKey: string; color: string; icon: React.ComponentType<any> }> = {
+  draft:        { labelKey: 'project:rfiStatusDraft',       color: 'bg-muted text-muted-foreground border-border',                         icon: MessageSquare },
+  submitted:    { labelKey: 'project:rfiStatusSubmitted',   color: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300',         icon: HelpCircle },
+  under_review: { labelKey: 'project:rfiStatusUnderReview', color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300', icon: Clock },
+  answered:     { labelKey: 'project:rfiStatusAnswered',    color: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300',     icon: CheckCircle2 },
+  closed:       { labelKey: 'project:rfiStatusClosed',      color: 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400',         icon: CheckCircle2 },
+  rejected:     { labelKey: 'project:rfiStatusRejected',    color: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300',             icon: XCircle },
 };
 
 const PRIORITY_COLOR: Record<RfiPriority, string> = {
   low: 'text-green-600', medium: 'text-yellow-600', high: 'text-orange-600', critical: 'text-red-600',
+};
+const PRIORITY_LABEL_KEY: Record<RfiPriority, string> = {
+  low: 'project:priorityLow', medium: 'project:priorityMedium', high: 'project:priorityHigh', critical: 'project:priorityCritical',
 };
 
 function backendToRfi(r: any): Rfi {
@@ -63,6 +67,7 @@ interface RfiFormProps {
 
 function RfiForm({ open, onOpenChange, initial, projectId, onSaved }: RfiFormProps) {
   const toast = useToast();
+  const { t } = useTranslation(['project', 'common']);
   const [loading, setLoading] = useState(false);
   const [rfiNo, setRfiNo] = useState('');
   const [subject, setSubject] = useState('');
@@ -110,17 +115,17 @@ function RfiForm({ open, onOpenChange, initial, projectId, onSaved }: RfiFormPro
       if (initial) {
         await tauriAdapter.invoke('rfi:update', { id: initial.id, data: payload });
         emitDataChanged({ type: 'rfi', action: 'update', id: initial.id });
-        toast.success('RFI updated');
+        toast.success(t('project:rfiUpdated'));
       } else {
         const rfi = await tauriAdapter.invoke<any>('rfi:create', payload);
         if (rfi) emitDataChanged({ type: 'rfi', action: 'create', id: rfi.id });
-        toast.success('RFI created');
+        toast.success(t('project:rfiCreated'));
       }
       onOpenChange(false);
       onSaved();
     } catch (err) {
       console.error('[RFITracker] save failed:', err);
-      toast.error('Failed to save RFI');
+      toast.error(t('project:rfiSaveFailed'));
     } finally {
       setLoading(false);
     }
@@ -130,90 +135,90 @@ function RfiForm({ open, onOpenChange, initial, projectId, onSaved }: RfiFormPro
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[600px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{initial ? 'Edit RFI' : 'New RFI'}</DialogTitle>
+          <DialogTitle>{initial ? t('project:editRfiTitle') : t('project:newRfiTitle')}</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="grid gap-3 py-2">
           <div className="grid grid-cols-4 gap-3">
             <div className="grid gap-1.5">
-              <Label>RFI No.</Label>
+              <Label>{t('project:rfiNumberLabel')}</Label>
               <Input value={rfiNo} onChange={(e) => setRfiNo(e.target.value)} placeholder="RFI-001" />
             </div>
             <div className="grid gap-1.5 col-span-3">
-              <Label>Subject *</Label>
-              <Input value={subject} onChange={(e) => setSubject(e.target.value)} required placeholder="Brief RFI subject" />
+              <Label>{t('project:subjectRequiredLabel')}</Label>
+              <Input value={subject} onChange={(e) => setSubject(e.target.value)} required placeholder={t('project:rfiSubjectPlaceholder')} />
             </div>
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div className="grid gap-1.5">
-              <Label>Spec. Reference</Label>
-              <Input value={specRef} onChange={(e) => setSpecRef(e.target.value)} placeholder="Clause / Drawing ref" />
+              <Label>{t('project:specReferenceLabel')}</Label>
+              <Input value={specRef} onChange={(e) => setSpecRef(e.target.value)} placeholder={t('project:specRefPlaceholder')} />
             </div>
             <div className="grid gap-1.5">
-              <Label>Priority</Label>
+              <Label>{t('common:priority')}</Label>
               <Select value={priority} onValueChange={(v) => setPriority(v as RfiPriority)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="low">Low</SelectItem>
-                  <SelectItem value="medium">Medium</SelectItem>
-                  <SelectItem value="high">High</SelectItem>
-                  <SelectItem value="critical">Critical</SelectItem>
+                  <SelectItem value="low">{t('project:priorityLow')}</SelectItem>
+                  <SelectItem value="medium">{t('project:priorityMedium')}</SelectItem>
+                  <SelectItem value="high">{t('project:priorityHigh')}</SelectItem>
+                  <SelectItem value="critical">{t('project:priorityCritical')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="grid gap-1.5">
-              <Label>Status</Label>
+              <Label>{t('common:status')}</Label>
               <Select value={status} onValueChange={(v) => setStatus(v as RfiStatus)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {Object.entries(STATUS_CONFIG).map(([k, v]) => <SelectItem key={k} value={k}>{v.label}</SelectItem>)}
+                  {Object.entries(STATUS_CONFIG).map(([k, v]) => <SelectItem key={k} value={k}>{t(v.labelKey)}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5">
-              <Label>Raised By</Label>
-              <Input value={raisedBy} onChange={(e) => setRaisedBy(e.target.value)} placeholder="Your name / team" />
+              <Label>{t('project:raisedByLabel')}</Label>
+              <Input value={raisedBy} onChange={(e) => setRaisedBy(e.target.value)} placeholder={t('project:raisedByPlaceholder')} />
             </div>
             <div className="grid gap-1.5">
-              <Label>Sent To</Label>
-              <Input value={sentTo} onChange={(e) => setSentTo(e.target.value)} placeholder="Client / consultant" />
+              <Label>{t('project:sentToLabel')}</Label>
+              <Input value={sentTo} onChange={(e) => setSentTo(e.target.value)} placeholder={t('project:sentToPlaceholder')} />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5">
-              <Label>Date Raised</Label>
-              <DatePicker date={dateRaised} setDate={setDateRaised} placeholder="Pick date" />
+              <Label>{t('project:dateRaisedLabel')}</Label>
+              <DatePicker date={dateRaised} setDate={setDateRaised} placeholder={t('project:pickDatePlaceholder')} />
             </div>
             <div className="grid gap-1.5">
-              <Label>Response Due</Label>
-              <DatePicker date={responseDue} setDate={setResponseDue} placeholder="Pick date" />
+              <Label>{t('project:responseDueLabel')}</Label>
+              <DatePicker date={responseDue} setDate={setResponseDue} placeholder={t('project:pickDatePlaceholder')} />
             </div>
           </div>
           <div className="grid gap-1.5">
-            <Label>Question / Description</Label>
-            <Textarea value={question} onChange={(e) => setQuestion(e.target.value)} rows={3} placeholder="Describe the question or clarification needed…" />
+            <Label>{t('project:questionDescriptionLabel')}</Label>
+            <Textarea value={question} onChange={(e) => setQuestion(e.target.value)} rows={3} placeholder={t('project:questionPlaceholder')} />
           </div>
           <div className="grid gap-1.5">
-            <Label>Response Received</Label>
-            <Textarea value={response} onChange={(e) => setResponse(e.target.value)} rows={2} placeholder="Fill in when response is received…" />
+            <Label>{t('project:responseReceivedLabel')}</Label>
+            <Textarea value={response} onChange={(e) => setResponse(e.target.value)} rows={2} placeholder={t('project:responsePlaceholder')} />
           </div>
           <div className="flex items-center gap-3">
             <input id="ci" type="checkbox" checked={costImpact} onChange={(e) => setCostImpact(e.target.checked)} className="h-4 w-4 rounded border-input" />
             <Label htmlFor="ci" className="cursor-pointer flex items-center gap-1.5">
-              <DollarSign className="h-3.5 w-3.5" />Has Cost / Programme Impact
+              <DollarSign className="h-3.5 w-3.5" />{t('project:costProgrammeImpactLabel')}
             </Label>
           </div>
           {costImpact && (
             <div className="grid gap-1.5">
-              <Label>Impact Note</Label>
-              <Input value={costNote} onChange={(e) => setCostNote(e.target.value)} placeholder="Estimated cost or programme impact…" />
+              <Label>{t('project:impactNoteLabel')}</Label>
+              <Input value={costNote} onChange={(e) => setCostNote(e.target.value)} placeholder={t('project:impactNotePlaceholder')} />
             </div>
           )}
           <DialogFooter className="mt-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t('common:cancel')}</Button>
             <Button type="submit" disabled={loading || !subject.trim()}>
-              {loading ? 'Saving…' : initial ? 'Save Changes' : 'Create RFI'}
+              {loading ? t('common:saving') : initial ? t('project:saveChanges') : t('project:createRfiButton')}
             </Button>
           </DialogFooter>
         </form>
@@ -230,6 +235,7 @@ interface RFITrackerProps {
 
 export function RFITracker({ project }: RFITrackerProps) {
   const toast = useToast();
+  const { t } = useTranslation(['project', 'common']);
   const [rfis, setRfis] = useState<Rfi[]>([]);
   const [loading, setLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
@@ -262,11 +268,11 @@ export function RFITracker({ project }: RFITrackerProps) {
     try {
       await tauriAdapter.invoke('rfi:delete', deleting.id);
       emitDataChanged({ type: 'rfi', action: 'delete', id: deleting.id });
-      toast.success('RFI deleted');
+      toast.success(t('project:rfiDeleted'));
       setDeleting(null);
       load();
     } catch {
-      toast.error('Failed to delete RFI');
+      toast.error(t('project:deleteRfiFailed'));
     }
   };
 
@@ -282,15 +288,15 @@ export function RFITracker({ project }: RFITrackerProps) {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <h2 className="text-base font-semibold">RFI Tracker</h2>
+          <h2 className="text-base font-semibold">{t('project:rfiTrackerTitle')}</h2>
           {overdue > 0 && (
             <span className="flex items-center gap-1 rounded-full bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300 px-2 py-0.5 text-xs font-semibold">
-              <AlertTriangle className="h-3 w-3" />{overdue} overdue
+              <AlertTriangle className="h-3 w-3" />{t('project:overdueCount', { n: overdue })}
             </span>
           )}
         </div>
         <Button size="sm" className="gap-1.5" onClick={() => { setEditing(null); setFormOpen(true); }}>
-          <Plus className="h-4 w-4" />New RFI
+          <Plus className="h-4 w-4" />{t('project:newRfiButton')}
         </Button>
       </div>
 
@@ -300,7 +306,7 @@ export function RFITracker({ project }: RFITrackerProps) {
           onClick={() => setStatusFilter('all')}
           className={`rounded-full px-3 py-1 text-xs font-medium border transition-all ${statusFilter === 'all' ? 'ring-2 ring-primary bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}
         >
-          All ({rfis.length})
+          {t('project:allCountLabel', { n: rfis.length })}
         </button>
         {(Object.keys(STATUS_CONFIG) as RfiStatus[]).map((s) => {
           const cfg = STATUS_CONFIG[s];
@@ -311,7 +317,7 @@ export function RFITracker({ project }: RFITrackerProps) {
               onClick={() => setStatusFilter(statusFilter === s ? 'all' : s)}
               className={`flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium border transition-all ${statusFilter === s ? 'ring-2 ring-primary' : ''} ${cfg.color}`}
             >
-              <Icon className="h-3 w-3" />{cfg.label} <span className="font-bold">{counts[s] || 0}</span>
+              <Icon className="h-3 w-3" />{t(cfg.labelKey)} <span className="font-bold">{counts[s] || 0}</span>
             </button>
           );
         })}
@@ -319,12 +325,12 @@ export function RFITracker({ project }: RFITrackerProps) {
 
       {/* List */}
       {loading ? (
-        <div className="text-center py-8 text-muted-foreground text-sm">Loading…</div>
+        <div className="text-center py-8 text-muted-foreground text-sm">{t('common:loading')}</div>
       ) : filtered.length === 0 ? (
         <div className="text-center py-8 text-muted-foreground">
           <HelpCircle className="h-8 w-8 mx-auto opacity-30 mb-2" />
-          <p className="text-sm">{statusFilter !== 'all' ? 'No RFIs with this status.' : 'No RFIs yet.'}</p>
-          {statusFilter === 'all' && <Button size="sm" className="mt-2" onClick={() => { setEditing(null); setFormOpen(true); }}>Create First RFI</Button>}
+          <p className="text-sm">{statusFilter !== 'all' ? t('project:noRfisWithStatus') : t('project:noRfisYet')}</p>
+          {statusFilter === 'all' && <Button size="sm" className="mt-2" onClick={() => { setEditing(null); setFormOpen(true); }}>{t('project:createFirstRfi')}</Button>}
         </div>
       ) : (
         <div className="space-y-2">
@@ -343,18 +349,18 @@ export function RFITracker({ project }: RFITrackerProps) {
                     <div className="flex items-center gap-2 flex-wrap">
                       {r.rfiNo && <span className="font-mono text-xs font-semibold text-muted-foreground">{r.rfiNo}</span>}
                       <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium border ${sc.color}`}>
-                        <StatusIcon className="h-3 w-3" />{sc.label}
+                        <StatusIcon className="h-3 w-3" />{t(sc.labelKey)}
                       </span>
-                      <span className={`text-xs font-medium ${PRIORITY_COLOR[r.priority]}`}>{r.priority}</span>
-                      {r.costImpact && <span className="text-xs text-orange-600" title="Cost impact">💰</span>}
+                      <span className={`text-xs font-medium ${PRIORITY_COLOR[r.priority]}`}>{t(PRIORITY_LABEL_KEY[r.priority])}</span>
+                      {r.costImpact && <span className="text-xs text-orange-600" title={t('project:costImpactTooltip')}>💰</span>}
                     </div>
                     <div className="font-medium text-sm mt-0.5 truncate">{r.subject}</div>
                     <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground flex-wrap">
-                      {r.raisedBy && <span>By: {r.raisedBy}</span>}
-                      {r.sentTo && <span>To: {r.sentTo}</span>}
+                      {r.raisedBy && <span>{t('project:byLabel')} {r.raisedBy}</span>}
+                      {r.sentTo && <span>{t('project:toLabel')} {r.sentTo}</span>}
                       {r.responseDue && (
                         <span className={isOverdue ? 'text-red-600 font-semibold' : ''}>
-                          Due: {formatDate(r.responseDue)}{isOverdue && ' ⚠'}
+                          {t('project:dueLabel')} {formatDate(r.responseDue)}{isOverdue && ' ⚠'}
                         </span>
                       )}
                     </div>
@@ -370,16 +376,16 @@ export function RFITracker({ project }: RFITrackerProps) {
                 </div>
                 {isExpanded && (
                   <div className="px-3 pb-3 border-t bg-muted/20 pt-2 grid grid-cols-1 gap-2 text-sm">
-                    {r.specRef && <div className="text-xs text-muted-foreground">Spec: {r.specRef}</div>}
+                    {r.specRef && <div className="text-xs text-muted-foreground">{t('project:specLabel')} {r.specRef}</div>}
                     {r.question && (
                       <div>
-                        <div className="text-xs font-semibold uppercase text-muted-foreground mb-1">Question</div>
+                        <div className="text-xs font-semibold uppercase text-muted-foreground mb-1">{t('project:questionHeading')}</div>
                         <p className="whitespace-pre-wrap text-sm">{r.question}</p>
                       </div>
                     )}
                     {r.response && (
                       <div>
-                        <div className="text-xs font-semibold uppercase text-muted-foreground mb-1">Response</div>
+                        <div className="text-xs font-semibold uppercase text-muted-foreground mb-1">{t('project:responseHeading')}</div>
                         <p className="whitespace-pre-wrap text-sm text-green-700 dark:text-green-400">{r.response}</p>
                       </div>
                     )}
@@ -405,9 +411,9 @@ export function RFITracker({ project }: RFITrackerProps) {
       <ConfirmDialog
         open={!!deleting}
         onOpenChange={(v) => !v && setDeleting(null)}
-        title="Delete RFI"
-        description={`Delete RFI "${deleting?.rfiNo || deleting?.subject}"? This cannot be undone.`}
-        confirmText="Delete"
+        title={t('project:deleteRfiTitle')}
+        description={t('project:deleteRfiConfirmDescription', { ref: deleting?.rfiNo || deleting?.subject })}
+        confirmText={t('common:delete')}
         variant="destructive"
         onConfirm={handleDelete}
       />

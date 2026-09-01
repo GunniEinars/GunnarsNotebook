@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -39,6 +40,7 @@ export function EditEventDialog({
   onEventUpdated,
   onEventDeleted,
 }: EditEventDialogProps) {
+  const { t } = useTranslation(['calendar', 'project', 'common']);
   const toast = useToast();
   const [loading, setLoading] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -107,7 +109,7 @@ export function EditEventDialog({
       setProjects(list || []);
     } catch (error) {
       console.error('Failed to load projects:', error);
-      toast.error('Failed to load projects');
+      toast.error(t('calendar:failedToLoadProjects'));
     }
   };
 
@@ -160,12 +162,12 @@ export function EditEventDialog({
         },
       });
 
-      toast.success('Event updated');
+      toast.success(t('calendar:eventUpdatedToast'));
       onOpenChange(false);
       onEventUpdated?.();
     } catch (error) {
       console.error('Failed to update event:', error);
-      toast.error('Update failed', 'Could not update event');
+      toast.error(t('calendar:updateFailedToast'), t('calendar:couldNotUpdateEvent'));
     } finally {
       setLoading(false);
     }
@@ -178,10 +180,10 @@ export function EditEventDialog({
       onOpenChange(false);
       emitDataChanged({ type: 'event', action: 'delete', id: event.id });
       onEventDeleted?.();
-      toast.success('Event deleted', 'The event has been removed');
+      toast.success(t('calendar:eventDeletedToast'), t('calendar:eventDeletedDetail'));
     } catch (error) {
       console.error('Failed to delete event:', error);
-      toast.error('Delete failed', 'Could not delete event');
+      toast.error(t('calendar:deleteFailedToast'), t('calendar:couldNotDeleteEvent'));
     } finally {
       setLoading(false);
       setShowDeleteConfirm(false);
@@ -193,15 +195,15 @@ export function EditEventDialog({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="sm:max-w-[525px]">
           <DialogHeader>
-            <DialogTitle>Edit Event</DialogTitle>
+            <DialogTitle>{t('calendar:editEventTitle')}</DialogTitle>
             <DialogDescription>
-              Update event details or move it to a different project.
+              {t('calendar:editEventDesc')}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSubmit}>
             <div className="grid gap-4 py-4">
               <div className="grid gap-2">
-                <Label htmlFor="title">Event Title *</Label>
+                <Label htmlFor="title">{t('calendar:eventTitleRequiredLabel')}</Label>
                 <Input
                   id="title"
                   value={title}
@@ -212,29 +214,29 @@ export function EditEventDialog({
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="grid gap-2">
-                  <Label htmlFor="type">Event Type *</Label>
+                  <Label htmlFor="type">{t('calendar:eventTypeRequiredLabel')}</Label>
                   <Select value={type} onValueChange={(value) => setType(value as EventType)}>
                     <SelectTrigger id="type">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="meeting">🤝 Meeting</SelectItem>
-                      <SelectItem value="deadline">⏰ Deadline</SelectItem>
-                      <SelectItem value="milestone">🎯 Milestone</SelectItem>
-                      <SelectItem value="reminder">🔔 Reminder</SelectItem>
-                      <SelectItem value="other">📌 Other</SelectItem>
+                      <SelectItem value="meeting">{t('calendar:eventTypeMeetingEmoji')}</SelectItem>
+                      <SelectItem value="deadline">{t('calendar:eventTypeDeadlineEmoji')}</SelectItem>
+                      <SelectItem value="milestone">{t('calendar:eventTypeMilestoneEmoji')}</SelectItem>
+                      <SelectItem value="reminder">{t('calendar:eventTypeReminderEmoji')}</SelectItem>
+                      <SelectItem value="other">{t('calendar:eventTypeOtherEmoji')}</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
 
                 <div className="grid gap-2">
-                  <Label htmlFor="project">Link to Project</Label>
+                  <Label htmlFor="project">{t('calendar:linkToProjectLabel')}</Label>
                   <Select value={projectId} onValueChange={setProjectId}>
                     <SelectTrigger id="project">
-                      <SelectValue placeholder="No project" />
+                      <SelectValue placeholder={t('calendar:noProjectPlaceholder')} />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="none">None</SelectItem>
+                      <SelectItem value="none">{t('calendar:noneOption')}</SelectItem>
                       {projects.map((p) => (
                         <SelectItem key={p.id} value={p.id}>
                           {p.name}
@@ -246,18 +248,18 @@ export function EditEventDialog({
               </div>
 
               <div className="grid gap-2">
-                <Label htmlFor="startDate">Date *</Label>
+                <Label htmlFor="startDate">{t('calendar:dateRequiredLabel')}</Label>
                 <DatePicker
                   id="startDate"
                   date={startDate}
                   setDate={setStartDate}
-                  placeholder="Select date"
+                  placeholder={t('calendar:selectDatePlaceholder')}
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="grid gap-2">
-                  <Label htmlFor="startTime">Start Time</Label>
+                  <Label htmlFor="startTime">{t('calendar:startTimeLabel')}</Label>
                   <Input
                     id="startTime"
                     type="time"
@@ -267,7 +269,7 @@ export function EditEventDialog({
                 </div>
 
                 <div className="grid gap-2">
-                  <Label htmlFor="endTime">End Time</Label>
+                  <Label htmlFor="endTime">{t('calendar:endTimeLabel')}</Label>
                   <Input
                     id="endTime"
                     type="time"
@@ -281,7 +283,7 @@ export function EditEventDialog({
               <div className="grid gap-3 rounded-lg border border-border p-3">
                 <div className="flex items-center justify-between">
                   <Label htmlFor="repeat-toggle" className="cursor-pointer">
-                    Repeat
+                    {t('calendar:repeatLabel')}
                   </Label>
                   <Switch
                     id="repeat-toggle"
@@ -293,7 +295,7 @@ export function EditEventDialog({
                 {repeatEnabled && (
                   <>
                     <div className="grid gap-2">
-                      <Label>Frequency</Label>
+                      <Label>{t('calendar:frequencyLabel')}</Label>
                       <Select
                         value={repeatFreq}
                         onValueChange={(v) => setRepeatFreq(v as RepeatFreq)}
@@ -302,16 +304,16 @@ export function EditEventDialog({
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="daily">Daily</SelectItem>
-                          <SelectItem value="weekly">Weekly</SelectItem>
-                          <SelectItem value="monthly">Monthly</SelectItem>
-                          <SelectItem value="yearly">Yearly</SelectItem>
+                          <SelectItem value="daily">{t('calendar:recurrenceDaily')}</SelectItem>
+                          <SelectItem value="weekly">{t('calendar:recurrenceWeekly')}</SelectItem>
+                          <SelectItem value="monthly">{t('calendar:recurrenceMonthly')}</SelectItem>
+                          <SelectItem value="yearly">{t('calendar:recurrenceYearly')}</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
 
                     <div className="grid gap-2">
-                      <Label>Ends</Label>
+                      <Label>{t('calendar:endsLabel')}</Label>
                       <div className="flex gap-2">
                         <Button
                           type="button"
@@ -319,7 +321,7 @@ export function EditEventDialog({
                           variant={repeatEnds === 'never' ? 'default' : 'outline'}
                           onClick={() => setRepeatEnds('never')}
                         >
-                          Never
+                          {t('calendar:neverButton')}
                         </Button>
                         <Button
                           type="button"
@@ -327,18 +329,18 @@ export function EditEventDialog({
                           variant={repeatEnds === 'on' ? 'default' : 'outline'}
                           onClick={() => setRepeatEnds('on')}
                         >
-                          On date
+                          {t('calendar:onDateButton')}
                         </Button>
                       </div>
                     </div>
 
                     {repeatEnds === 'on' && (
                       <div className="grid gap-2">
-                        <Label>End date</Label>
+                        <Label>{t('calendar:endDateLabel')}</Label>
                         <DatePicker
                           date={repeatUntil}
                           setDate={setRepeatUntil}
-                          placeholder="Select end date"
+                          placeholder={t('calendar:selectEndDatePlaceholder')}
                         />
                       </div>
                     )}
@@ -347,7 +349,7 @@ export function EditEventDialog({
               </div>
 
               <div className="grid gap-2">
-                <Label htmlFor="description">Description</Label>
+                <Label htmlFor="description">{t('common:description')}</Label>
                 <Textarea
                   id="description"
                   value={description}
@@ -367,7 +369,7 @@ export function EditEventDialog({
                   disabled={loading}
                 >
                   <Trash2 className="h-4 w-4 mr-2" />
-                  Delete
+                  {t('common:delete')}
                 </Button>
                 <Button
                   type="button"
@@ -377,7 +379,7 @@ export function EditEventDialog({
                   disabled={loading}
                 >
                   <FileText className="h-4 w-4" />
-                  Fundargerð
+                  {t('project:miFundargerdButton')}
                 </Button>
               </div>
               <div className="flex gap-2">
@@ -387,10 +389,10 @@ export function EditEventDialog({
                   onClick={() => onOpenChange(false)}
                   disabled={loading}
                 >
-                  Cancel
+                  {t('common:cancel')}
                 </Button>
                 <Button type="submit" disabled={loading || !title || !startDate}>
-                  {loading ? 'Updating...' : 'Update Event'}
+                  {loading ? t('calendar:updatingEllipsis') : t('calendar:updateEventButton')}
                 </Button>
               </div>
             </DialogFooter>
@@ -401,10 +403,10 @@ export function EditEventDialog({
       <ConfirmDialog
         open={showDeleteConfirm}
         onOpenChange={setShowDeleteConfirm}
-        title="Delete Event"
-        description="Are you sure you want to delete this event? This action cannot be undone."
+        title={t('calendar:deleteEventTitle')}
+        description={t('calendar:deleteEventConfirmGeneric')}
         onConfirm={handleDelete}
-        confirmText="Delete"
+        confirmText={t('common:delete')}
         variant="destructive"
       />
 

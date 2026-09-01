@@ -13,6 +13,7 @@
  */
 
 import { useEffect, useState, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Brain, AlertTriangle, CheckCircle2, Circle,
@@ -53,25 +54,35 @@ function fmtDate(d: Date | string | number | null | undefined): string {
   } catch { return ''; }
 }
 
-function daysLabel(task: Task): { label: string; color: string } | null {
+function daysLabel(task: Task, t: (key: string, opts?: any) => string): { label: string; color: string } | null {
   if (!task.dueDate) return null;
   const now = Date.now();
   const due = new Date(task.dueDate).getTime();
   const diff = due - now;
   const days = Math.ceil(diff / 86_400_000);
-  if (days < 0) return { label: `${Math.abs(days)}d overdue`, color: 'text-red-500' };
-  if (days === 0) return { label: 'Due today', color: 'text-amber-500' };
-  if (days === 1) return { label: 'Due tomorrow', color: 'text-amber-400' };
-  if (days <= 7)  return { label: `Due in ${days}d`, color: 'text-blue-500' };
-  return { label: `Due ${fmtDate(task.dueDate)}`, color: 'text-muted-foreground' };
+  if (days < 0) return { label: t('tasks:daysOverdueLabel', { n: Math.abs(days) }), color: 'text-red-500' };
+  if (days === 0) return { label: t('tasks:dueTodayInline'), color: 'text-amber-500' };
+  if (days === 1) return { label: t('tasks:dueTomorrowLabel'), color: 'text-amber-400' };
+  if (days <= 7)  return { label: t('tasks:dueInDaysLabel', { n: days }), color: 'text-blue-500' };
+  return { label: t('tasks:dueOnDateLabel', { date: fmtDate(task.dueDate) }), color: 'text-muted-foreground' };
 }
 
-const STATUS_META: Record<string, { label: string; icon: React.ReactNode; cls: string }> = {
-  'todo':        { label: 'To Do',       icon: <Circle className="h-3.5 w-3.5" />,         cls: 'text-slate-500 bg-slate-100 dark:bg-slate-800' },
-  'in-progress': { label: 'In Progress', icon: <Activity className="h-3.5 w-3.5" />,       cls: 'text-blue-600 bg-blue-100 dark:bg-blue-900/40' },
-  'blocked':     { label: 'Blocked',     icon: <AlertCircle className="h-3.5 w-3.5" />,    cls: 'text-red-600 bg-red-100 dark:bg-red-900/40' },
-  'review':      { label: 'Review',      icon: <ChevronRight className="h-3.5 w-3.5" />,   cls: 'text-purple-600 bg-purple-100 dark:bg-purple-900/40' },
-  'done':        { label: 'Done',        icon: <CheckCircle2 className="h-3.5 w-3.5" />,   cls: 'text-emerald-600 bg-emerald-100 dark:bg-emerald-900/40' },
+function getStatusMeta(t: (key: string, opts?: any) => string): Record<string, { label: string; icon: React.ReactNode; cls: string }> {
+  return {
+    'todo':        { label: t('tasks:statusTodoOption'),       icon: <Circle className="h-3.5 w-3.5" />,         cls: 'text-slate-500 bg-slate-100 dark:bg-slate-800' },
+    'in-progress': { label: t('tasks:statusInProgressOption'), icon: <Activity className="h-3.5 w-3.5" />,       cls: 'text-blue-600 bg-blue-100 dark:bg-blue-900/40' },
+    'blocked':     { label: t('tasks:statusBlockedOption'),    icon: <AlertCircle className="h-3.5 w-3.5" />,    cls: 'text-red-600 bg-red-100 dark:bg-red-900/40' },
+    'review':      { label: t('tasks:statusReviewLabel'),      icon: <ChevronRight className="h-3.5 w-3.5" />,   cls: 'text-purple-600 bg-purple-100 dark:bg-purple-900/40' },
+    'done':        { label: t('tasks:statusDoneOption'),       icon: <CheckCircle2 className="h-3.5 w-3.5" />,   cls: 'text-emerald-600 bg-emerald-100 dark:bg-emerald-900/40' },
+  };
+}
+
+const PRIORITY_LABEL_KEY: Record<string, string> = {
+  critical: 'tasks:priorityCritical',
+  urgent: 'tasks:priorityUrgent',
+  high: 'tasks:priorityHigh',
+  medium: 'tasks:priorityMedium',
+  low: 'tasks:priorityLow',
 };
 
 const PRIORITY_CLS: Record<string, string> = {
@@ -94,8 +105,10 @@ function StatCard({ label, value, color }: { label: string; value: number; color
 }
 
 function FocusTaskRow({ task, project, onClick }: { task: Task; project?: Project; onClick: () => void }) {
-  const days = daysLabel(task);
-  const sm = STATUS_META[task.status] ?? STATUS_META['todo'];
+  const { t } = useTranslation(['tasks', 'common']);
+  const days = daysLabel(task, t);
+  const statusMeta = getStatusMeta(t);
+  const sm = statusMeta[task.status] ?? statusMeta['todo'];
   return (
     <button
       onClick={onClick}
@@ -125,6 +138,7 @@ function OverviewPanel({ allTasks, projects, onTaskSelect }: {
   projects: Project[];
   onTaskSelect: (task: Task) => void;
 }) {
+  const { t } = useTranslation(['tasks', 'common']);
   const now = Date.now();
 
   const activeTasks = allTasks.filter(t => isOpenTask(t));
@@ -156,12 +170,12 @@ function OverviewPanel({ allTasks, projects, onTaskSelect }: {
     <div className="space-y-5">
       {/* Stats strip */}
       <div>
-        <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Overview</div>
+        <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">{t('tasks:overviewLabel')}</div>
         <div className="grid grid-cols-2 gap-2">
-          <StatCard label="Overdue"     value={overdue.length}    color={overdue.length > 0 ? 'text-red-500' : 'text-emerald-500'} />
-          <StatCard label="Due Today"   value={dueToday.length}   color={dueToday.length > 0 ? 'text-amber-500' : 'text-slate-400'} />
-          <StatCard label="In Progress" value={inProgress.length} color="text-blue-500" />
-          <StatCard label="Done Today"  value={doneRecent.length} color="text-emerald-500" />
+          <StatCard label={t('tasks:overdueOption')}     value={overdue.length}    color={overdue.length > 0 ? 'text-red-500' : 'text-emerald-500'} />
+          <StatCard label={t('tasks:dueTodayOption')}   value={dueToday.length}   color={dueToday.length > 0 ? 'text-amber-500' : 'text-slate-400'} />
+          <StatCard label={t('tasks:statusInProgressOption')} value={inProgress.length} color="text-blue-500" />
+          <StatCard label={t('tasks:statDoneToday')}  value={doneRecent.length} color="text-emerald-500" />
         </div>
       </div>
 
@@ -169,10 +183,10 @@ function OverviewPanel({ allTasks, projects, onTaskSelect }: {
       <div>
         <div className="flex items-center gap-1.5 mb-2">
           <Zap className="h-3.5 w-3.5 text-amber-500" />
-          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Focus now</span>
+          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{t('tasks:focusNowLabel')}</span>
         </div>
         {focusTasks.length === 0 ? (
-          <p className="text-xs text-muted-foreground py-2">All caught up — no urgent tasks.</p>
+          <p className="text-xs text-muted-foreground py-2">{t('tasks:allCaughtUpHint')}</p>
         ) : (
           <div className="space-y-0.5">
             {focusTasks.map(t => (
@@ -192,21 +206,22 @@ function OverviewPanel({ allTasks, projects, onTaskSelect }: {
         <div>
           <div className="flex items-center gap-1.5 mb-2">
             <Activity className="h-3.5 w-3.5 text-blue-500" />
-            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Recent activity</span>
+            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{t('tasks:recentActivityLabel')}</span>
           </div>
           <div className="space-y-0.5">
-            {recentActivity.map(t => {
-              const sm = STATUS_META[t.status] ?? STATUS_META['todo'];
+            {recentActivity.map(rt => {
+              const statusMeta = getStatusMeta(t);
+              const sm = statusMeta[rt.status] ?? statusMeta['todo'];
               return (
                 <button
-                  key={t.id}
-                  onClick={() => onTaskSelect(t)}
+                  key={rt.id}
+                  onClick={() => onTaskSelect(rt)}
                   className="w-full text-left flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-muted/60 transition-colors"
                 >
                   <span className={`${sm.cls} rounded p-0.5`}>{sm.icon}</span>
-                  <span className="text-xs truncate flex-1">{t.title}</span>
+                  <span className="text-xs truncate flex-1">{rt.title}</span>
                   <span className="text-[10px] text-muted-foreground shrink-0">
-                    {t.updatedAt ? fmtDate(t.updatedAt) : ''}
+                    {rt.updatedAt ? fmtDate(rt.updatedAt) : ''}
                   </span>
                 </button>
               );
@@ -223,10 +238,10 @@ function OverviewPanel({ allTasks, projects, onTaskSelect }: {
         </div>
         <p className="text-xs text-indigo-700 dark:text-indigo-300 leading-relaxed">
           {overdue.length > 0
-            ? `${overdue.length} overdue task${overdue.length !== 1 ? 's' : ''} need attention. Click "Focus now" items to review.`
+            ? (overdue.length === 1 ? t('tasks:atlasTipOverdueOne', { n: overdue.length }) : t('tasks:atlasTipOverdueOther', { n: overdue.length }))
             : inProgress.length > 0
-              ? `${inProgress.length} task${inProgress.length !== 1 ? 's' : ''} in progress. Keep momentum going.`
-              : 'All active tasks are on schedule. Good work.'}
+              ? (inProgress.length === 1 ? t('tasks:atlasTipInProgressOne', { n: inProgress.length }) : t('tasks:atlasTipInProgressOther', { n: inProgress.length }))
+              : t('tasks:atlasTipAllOnTrack')}
         </p>
       </div>
     </div>
@@ -257,14 +272,16 @@ function DetailPanel({ task, projects, onEdit, onDelete, onStatusChange, onDesel
   onStatusChange: (status: string) => void;
   onDeselect: () => void;
 }) {
+  const { t } = useTranslation(['tasks', 'common']);
   const [related, setRelated] = useState<RelatedItem[]>([]);
   const [loadingRelated, setLoadingRelated] = useState(false);
 
   const project = projects.find(p => p.id === task.projectId);
-  const days = daysLabel(task);
-  const sm = STATUS_META[task.status] ?? STATUS_META['todo'];
+  const days = daysLabel(task, t);
+  const statusMeta = getStatusMeta(t);
+  const sm = statusMeta[task.status] ?? statusMeta['todo'];
   const nextStatus = STATUS_CYCLE[task.status] ?? 'todo';
-  const nextSm = STATUS_META[nextStatus] ?? STATUS_META['todo'];
+  const nextSm = statusMeta[nextStatus] ?? statusMeta['todo'];
 
   // Fetch related items when task or project changes
   useEffect(() => {
@@ -337,7 +354,7 @@ function DetailPanel({ task, projects, onEdit, onDelete, onStatusChange, onDesel
         onClick={onDeselect}
         className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1 transition-colors"
       >
-        ← All tasks
+        ← {t('tasks:allTasksBackLabel')}
       </button>
 
       {/* Task header */}
@@ -349,7 +366,7 @@ function DetailPanel({ task, projects, onEdit, onDelete, onStatusChange, onDesel
           </span>
           {task.priority && (
             <span className={`px-2 py-0.5 rounded-full text-xs font-semibold capitalize ${PRIORITY_CLS[task.priority] ?? ''}`}>
-              {task.priority}
+              {PRIORITY_LABEL_KEY[task.priority] ? t(PRIORITY_LABEL_KEY[task.priority]) : task.priority}
             </span>
           )}
         </div>
@@ -387,15 +404,15 @@ function DetailPanel({ task, projects, onEdit, onDelete, onStatusChange, onDesel
           className="w-full justify-start gap-2 h-8 text-xs"
           onClick={() => onStatusChange(nextStatus)}
         >
-          <span className={`${(STATUS_META[nextStatus] ?? STATUS_META['todo']).cls} rounded p-0.5`}>
+          <span className={`${(statusMeta[nextStatus] ?? statusMeta['todo']).cls} rounded p-0.5`}>
             {nextSm.icon}
           </span>
-          Move to {nextSm.label}
+          {t('tasks:moveToPrefix')} {nextSm.label}
           <ArrowRight className="h-3 w-3 ml-auto" />
         </Button>
         <div className="flex gap-2">
           <Button size="sm" variant="outline" className="flex-1 gap-1.5 h-8 text-xs" onClick={onEdit}>
-            <Pencil className="h-3 w-3" /> Edit
+            <Pencil className="h-3 w-3" /> {t('common:edit')}
           </Button>
           {isOpenTask(task) && (
             <Button
@@ -404,12 +421,12 @@ function DetailPanel({ task, projects, onEdit, onDelete, onStatusChange, onDesel
               className="flex-1 gap-1.5 h-8 text-xs text-emerald-600 border-emerald-200 hover:bg-emerald-50 dark:border-emerald-800 dark:hover:bg-emerald-950/30"
               onClick={() => onStatusChange('done')}
             >
-              <CheckCircle2 className="h-3 w-3" /> Done
+              <CheckCircle2 className="h-3 w-3" /> {t('common:done')}
             </Button>
           )}
         </div>
         <Button size="sm" variant="ghost" className="w-full gap-1.5 h-7 text-xs text-destructive hover:text-destructive" onClick={onDelete}>
-          <Trash2 className="h-3 w-3" /> Delete task
+          <Trash2 className="h-3 w-3" /> {t('tasks:deleteTaskButton')}
         </Button>
       </div>
 
@@ -418,14 +435,14 @@ function DetailPanel({ task, projects, onEdit, onDelete, onStatusChange, onDesel
         <div className="flex items-center gap-1.5 mb-2">
           <Brain className="h-3.5 w-3.5 text-indigo-500" />
           <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            {task.projectId ? 'Atlas sees in this project' : 'Atlas'}
+            {task.projectId ? t('tasks:atlasSeesInProjectLabel') : t('tasks:atlasIntelligenceLabel')}
           </span>
         </div>
         {loadingRelated ? (
-          <p className="text-xs text-muted-foreground">Loading…</p>
+          <p className="text-xs text-muted-foreground">{t('common:loading')}</p>
         ) : related.length === 0 ? (
           <p className="text-xs text-muted-foreground">
-            {task.projectId ? 'No open RFIs, risks, or notes in this project.' : 'Link this task to a project to see related items.'}
+            {task.projectId ? t('tasks:noOpenItemsHint') : t('tasks:linkTaskToProjectHint')}
           </p>
         ) : (
           <div className="space-y-1">
@@ -448,21 +465,23 @@ function DetailPanel({ task, projects, onEdit, onDelete, onStatusChange, onDesel
         </div>
         <p className="text-xs text-indigo-700 dark:text-indigo-300 leading-relaxed">
           {isCompletedTask(task)
-            ? 'Task completed. Consider reviewing any linked RFIs or risks that may need closing.'
+            ? t('tasks:taskCompletedAtlasNote')
             : days && days.color === 'text-red-500'
-              ? `This task is overdue. Update the status or reassign the due date to keep the project health score accurate.`
+              ? t('tasks:taskOverdueAtlasNote')
               : task.status === 'blocked'
-                ? 'Blocked tasks affect the project health score. Raise an RFI or risk record to track the blocker formally.'
+                ? t('tasks:taskBlockedAtlasNote')
                 : related.filter(r => r.kind === 'risk').length > 0
-                  ? `${related.filter(r => r.kind === 'risk').length} high/critical risk${related.filter(r => r.kind === 'risk').length > 1 ? 's' : ''} open in this project. Review before closing this task.`
-                  : 'Task is on track. No blockers detected in the linked project.'}
+                  ? (related.filter(r => r.kind === 'risk').length === 1
+                      ? t('tasks:taskRisksAtlasNoteOne', { n: related.filter(r => r.kind === 'risk').length })
+                      : t('tasks:taskRisksAtlasNoteOther', { n: related.filter(r => r.kind === 'risk').length }))
+                  : t('tasks:taskOnTrackAtlasNote')}
         </p>
       </div>
 
       {/* Timestamps */}
       <div className="text-[10px] text-muted-foreground/60 space-y-0.5 pt-1 border-t">
-        {task.createdAt && <div>Created {fmtDate(task.createdAt)}</div>}
-        {task.updatedAt && <div>Updated {fmtDate(task.updatedAt)}</div>}
+        {task.createdAt && <div>{t('common:created')} {fmtDate(task.createdAt)}</div>}
+        {task.updatedAt && <div>{t('common:updated')} {fmtDate(task.updatedAt)}</div>}
       </div>
     </div>
   );
@@ -485,13 +504,14 @@ export function TaskIntelPanel({
   selectedTask, allTasks, projects,
   onEdit, onDelete, onStatusChange, onTaskSelect, onDeselect,
 }: Props) {
+  const { t } = useTranslation(['tasks', 'common']);
   return (
     <div className="h-full flex flex-col">
       {/* Panel header */}
       <div className="flex items-center gap-2 px-1 pb-4 border-b mb-4 shrink-0">
         <Brain className="h-4 w-4 text-indigo-500" />
         <span className="text-sm font-semibold">
-          {selectedTask ? 'Task Details' : 'Atlas Intelligence'}
+          {selectedTask ? t('tasks:taskDetailsLabel') : t('tasks:atlasIntelligenceLabel')}
         </span>
       </div>
 

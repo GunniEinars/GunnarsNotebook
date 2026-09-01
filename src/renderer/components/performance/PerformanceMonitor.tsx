@@ -10,6 +10,7 @@
  */
 
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
@@ -44,13 +45,20 @@ interface ModelAnalytics {
 }
 
 const TIME_RANGES = [
-    { label: '1 Hour', value: 1 },
-    { label: '6 Hours', value: 6 },
-    { label: '24 Hours', value: 24 },
-    { label: '7 Days', value: 168 }
+    { labelKey: 'shell:timeRange1h', value: 1 },
+    { labelKey: 'shell:timeRange6h', value: 6 },
+    { labelKey: 'shell:timeRange24h', value: 24 },
+    { labelKey: 'shell:timeRange7d', value: 168 }
 ];
 
+const HEALTH_STATUS_LABEL_KEY: Record<string, string> = {
+    healthy: 'shell:healthStatusHealthy',
+    degraded: 'shell:healthStatusDegraded',
+    offline: 'shell:healthStatusOffline',
+};
+
 export function PerformanceMonitor() {
+    const { t } = useTranslation(['shell', 'common']);
     const [performanceData, setPerformanceData] = useState<AIModelPerformance[]>([]);
     const [modelHealth, setModelHealth] = useState<ModelHealth[]>([]);
     const [modelAnalytics, setModelAnalytics] = useState<ModelAnalytics[]>([]);
@@ -100,7 +108,7 @@ export function PerformanceMonitor() {
 
         } catch (error) {
             console.error('Failed to load performance data:', error);
-            setError('Failed to load AI performance data');
+            setError(t('shell:failedToLoadPerformanceData'));
         } finally {
             setIsLoading(false);
             setIsRefreshing(false);
@@ -195,15 +203,15 @@ export function PerformanceMonitor() {
             <div className="flex justify-between items-center">
                 <div>
                     <h1 className="text-3xl font-bold text-gray-900 dark:text-white">
-                        AI Performance Monitor
+                        {t('shell:aiPerformanceMonitorTitle')}
                     </h1>
                     <p className="text-gray-600 dark:text-gray-400 mt-1">
-                        Model performance, costs, and health monitoring across all AI providers
+                        {t('shell:aiPerformanceMonitorSubtitle')}
                     </p>
                 </div>
                 <Button onClick={loadPerformanceData} disabled={isRefreshing}>
                     <RefreshCw className={`h-4 w-4 mr-2 ${isRefreshing ? 'animate-spin' : ''}`} />
-                    Refresh
+                    {t('common:refresh')}
                 </Button>
             </div>
 
@@ -213,10 +221,10 @@ export function PerformanceMonitor() {
                     <div className="flex items-center gap-2">
                         <Server className="h-4 w-4 text-blue-600" />
                         <div>
-                            <div className="font-medium">AI System Overview</div>
+                            <div className="font-medium">{t('shell:aiSystemOverviewTitle')}</div>
                             <div className="text-sm text-gray-600">
-                                {modelHealth.length} models monitored |
-                                Last Updated: {formatTime(Math.max(...modelHealth.map(h => h.last_check)))}
+                                {t('shell:modelsMonitoredLabel', { n: modelHealth.length })} |
+                                {' '}{t('shell:lastUpdatedLabel', { time: formatTime(Math.max(...modelHealth.map(h => h.last_check))) })}
                             </div>
                         </div>
                     </div>
@@ -233,7 +241,7 @@ export function PerformanceMonitor() {
                             size="sm"
                             onClick={() => setTimeRange(range.value)}
                         >
-                            {range.label}
+                            {t(range.labelKey)}
                         </Button>
                     ))}
                 </div>
@@ -258,7 +266,7 @@ export function PerformanceMonitor() {
                                         <p className="text-sm font-medium text-gray-600">{health.model_name}</p>
                                         <p className="text-xs text-gray-500 uppercase">{health.provider}</p>
                                         <Badge className={`mt-2 ${getStatusColor(health.status)}`}>
-                                            {health.status}
+                                            {HEALTH_STATUS_LABEL_KEY[health.status] ? t(HEALTH_STATUS_LABEL_KEY[health.status]) : health.status}
                                         </Badge>
                                     </div>
                                     <div className="text-right">
@@ -274,11 +282,11 @@ export function PerformanceMonitor() {
                                 <div className="mt-4 space-y-1">
                                     {health.response_time_avg && (
                                         <p className="text-sm text-gray-600">
-                                            Avg Response: {formatDuration(Math.round(health.response_time_avg))}
+                                            {t('shell:avgResponseLabel', { time: formatDuration(Math.round(health.response_time_avg)) })}
                                         </p>
                                     )}
                                     <p className="text-sm text-gray-600">
-                                        Error Rate: {formatPercent(health.error_rate)}
+                                        {t('shell:errorRateLabel', { pct: formatPercent(health.error_rate) })}
                                     </p>
                                 </div>
                             </CardContent>
@@ -294,7 +302,7 @@ export function PerformanceMonitor() {
                         <CardContent className="p-6">
                             <div className="flex items-center justify-between">
                                 <div>
-                                    <p className="text-sm font-medium text-gray-600">Total Requests</p>
+                                    <p className="text-sm font-medium text-gray-600">{t('shell:totalRequestsLabel')}</p>
                                     <p className="text-2xl font-bold">
                                         {modelAnalytics.reduce((sum, m) => sum + m.total_requests, 0)}
                                     </p>
@@ -308,7 +316,7 @@ export function PerformanceMonitor() {
                         <CardContent className="p-6">
                             <div className="flex items-center justify-between">
                                 <div>
-                                    <p className="text-sm font-medium text-gray-600">Avg Response Time</p>
+                                    <p className="text-sm font-medium text-gray-600">{t('shell:avgResponseTimeLabel')}</p>
                                     <p className="text-2xl font-bold">
                                         {formatDuration(Math.round(
                                             modelAnalytics
@@ -327,7 +335,7 @@ export function PerformanceMonitor() {
                         <CardContent className="p-6">
                             <div className="flex items-center justify-between">
                                 <div>
-                                    <p className="text-sm font-medium text-gray-600">Total Cost</p>
+                                    <p className="text-sm font-medium text-gray-600">{t('shell:totalCostLabel')}</p>
                                     <p className="text-2xl font-bold">
                                         ${modelAnalytics
                                             .filter(m => m.avg_cost_usd)
@@ -344,7 +352,7 @@ export function PerformanceMonitor() {
                         <CardContent className="p-6">
                             <div className="flex items-center justify-between">
                                 <div>
-                                    <p className="text-sm font-medium text-gray-600">Total Tokens</p>
+                                    <p className="text-sm font-medium text-gray-600">{t('shell:totalTokensLabel')}</p>
                                     <p className="text-2xl font-bold">
                                         {formatNumber(modelAnalytics
                                             .filter(m => m.total_tokens)
@@ -361,26 +369,26 @@ export function PerformanceMonitor() {
             {/* Recent AI Requests */}
             <Card>
                 <CardHeader>
-                    <CardTitle>Recent AI Requests</CardTitle>
+                    <CardTitle>{t('shell:recentAiRequestsTitle')}</CardTitle>
                 </CardHeader>
                 <CardContent>
                     {!hasData ? (
                         <div className="text-center py-8">
                             <BarChart3 className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                            <p className="text-gray-500">No AI performance data available yet</p>
+                            <p className="text-gray-500">{t('shell:noPerformanceDataYet')}</p>
                         </div>
                     ) : (
                         <div className="overflow-x-auto">
                             <table className="w-full text-sm">
                                 <thead>
                                     <tr className="border-b">
-                                        <th className="text-left p-2">Timestamp</th>
-                                        <th className="text-left p-2">Model</th>
-                                        <th className="text-left p-2">Provider</th>
-                                        <th className="text-right p-2">Response Time</th>
-                                        <th className="text-right p-2">Tokens</th>
-                                        <th className="text-right p-2">Cost</th>
-                                        <th className="text-center p-2">Status</th>
+                                        <th className="text-left p-2">{t('shell:timestampColumn')}</th>
+                                        <th className="text-left p-2">{t('shell:modelColumn')}</th>
+                                        <th className="text-left p-2">{t('shell:providerColumn')}</th>
+                                        <th className="text-right p-2">{t('shell:responseTimeColumn')}</th>
+                                        <th className="text-right p-2">{t('shell:tokensColumn')}</th>
+                                        <th className="text-right p-2">{t('shell:costColumn')}</th>
+                                        <th className="text-center p-2">{t('common:status')}</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -406,7 +414,7 @@ export function PerformanceMonitor() {
                                             </td>
                                             <td className="p-2 text-center">
                                                 <Badge variant={request.success ? "default" : "destructive"} className="text-xs">
-                                                    {request.success ? 'Success' : 'Failed'}
+                                                    {request.success ? t('shell:successLabel') : t('shell:failedLabel')}
                                                 </Badge>
                                             </td>
                                         </tr>

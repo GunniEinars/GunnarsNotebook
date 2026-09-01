@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent } from '../ui/card';
 import { Badge } from '../ui/badge';
 import type { CalendarEvent } from '@/shared/types';
@@ -21,14 +22,22 @@ interface EventListProps {
 
 const eventTypeConfig = eventTypeColors;
 
-function getRecurrenceLabel(recurrence: NonNullable<CalendarEvent['recurrence']>): string {
-  const labels: Record<string, string> = {
-    daily: 'Daily',
-    weekly: 'Weekly',
-    monthly: 'Monthly',
-    yearly: 'Yearly',
+const EVENT_TYPE_LABEL_KEY: Record<string, string> = {
+  meeting: 'calendar:eventTypeMeetingEmoji',
+  deadline: 'calendar:eventTypeDeadlineEmoji',
+  milestone: 'calendar:eventTypeMilestoneEmoji',
+  reminder: 'calendar:eventTypeReminderEmoji',
+  other: 'calendar:eventTypeOtherEmoji',
+};
+
+function getRecurrenceLabelKey(recurrence: NonNullable<CalendarEvent['recurrence']>): string {
+  const keys: Record<string, string> = {
+    daily: 'calendar:recurrenceDaily',
+    weekly: 'calendar:recurrenceWeekly',
+    monthly: 'calendar:recurrenceMonthly',
+    yearly: 'calendar:recurrenceYearly',
   };
-  return labels[recurrence.frequency] || 'Recurring';
+  return keys[recurrence.frequency] || 'calendar:recurrenceRecurring';
 }
 
 export function EventList({
@@ -37,6 +46,7 @@ export function EventList({
   onEventUpdated,
   onEventDeleted,
 }: EventListProps) {
+  const { t } = useTranslation(['calendar', 'common']);
   const toast = useToast();
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
   const [deletingEvent, setDeletingEvent] = useState<CalendarEvent | null>(null);
@@ -58,11 +68,11 @@ export function EventList({
       );
       emitDataChanged({ type: 'event', action: 'delete', id: eventId });
       setDeletingEvent(null);
-      toast.success('Event deleted', 'The event has been removed');
+      toast.success(t('calendar:eventDeletedToast'), t('calendar:eventDeletedDetail'));
       onEventDeleted?.(eventId);
     } catch (error) {
       console.error('[EventList] Failed to delete event:', error);
-      toast.error('Delete failed', 'Could not delete event');
+      toast.error(t('calendar:deleteFailedToast'), t('calendar:couldNotDeleteEvent'));
     } finally {
       setIsDeleting(false);
     }
@@ -92,12 +102,12 @@ export function EventList({
       >
         <CalendarIcon className="mx-auto h-12 w-12 text-gray-400" />
         <h3 className="mt-2 text-sm font-semibold text-gray-900">
-          {selectedDate ? 'No events on this date' : 'No events scheduled'}
+          {selectedDate ? t('calendar:noEventsOnDate') : t('calendar:noEventsScheduled')}
         </h3>
         <p className="mt-1 text-sm text-gray-500">
           {selectedDate
-            ? 'Click "New Event" to add an event on this date.'
-            : 'Click "New Event" to create your first event.'}
+            ? t('calendar:clickNewEventOnDate')
+            : t('calendar:clickNewEventFirst')}
         </p>
       </div>
     );
@@ -124,12 +134,12 @@ export function EventList({
                   <div className="flex items-center gap-2 mb-2 flex-wrap">
                     <h3 className="font-semibold truncate">{event.title}</h3>
                     <Badge className={eventType.color} variant="outline">
-                      {eventType.label}
+                      {t(EVENT_TYPE_LABEL_KEY[event.type] ?? 'calendar:eventTypeOtherEmoji')}
                     </Badge>
                     {event.recurrence && (
                       <Badge variant="outline" className="text-xs gap-1">
                         <RefreshCw className="h-2.5 w-2.5" />
-                        {getRecurrenceLabel(event.recurrence)}
+                        {t(getRecurrenceLabelKey(event.recurrence))}
                       </Badge>
                     )}
                   </div>
@@ -204,9 +214,9 @@ export function EventList({
       <ConfirmDialog
         open={!!deletingEvent}
         onOpenChange={(open) => !open && setDeletingEvent(null)}
-        title="Delete Event"
-        description={`Are you sure you want to delete "${deletingEvent?.title}"? This action cannot be undone.`}
-        confirmText="Delete"
+        title={t('calendar:deleteEventTitle')}
+        description={t('calendar:deleteEventConfirmDescription', { title: deletingEvent?.title })}
+        confirmText={t('common:delete')}
         variant="destructive"
         onConfirm={handleDelete}
         loading={isDeleting}

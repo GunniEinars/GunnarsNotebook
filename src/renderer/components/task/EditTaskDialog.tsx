@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -31,6 +32,7 @@ interface EditTaskDialogProps {
 
 export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availableTasks }: EditTaskDialogProps) {
   const toast = useToast();
+  const { t } = useTranslation(['tasks', 'common']);
   const [loading, setLoading] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -69,7 +71,7 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
     try {
       const result = await tauriAdapter.invoke<any>('dialog:openFile', {
         multiple: true,
-        title: 'Select Attachments',
+        title: t('tasks:selectAttachmentsDialogTitle'),
       });
       if (result && !result.canceled && result.filePaths) {
         setPendingFilePaths((prev) => [...prev, ...result.filePaths]);
@@ -148,19 +150,19 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
     const errors: Record<string, string> = {};
 
     if (!title.trim()) {
-      errors.title = 'Task title is required';
+      errors.title = t('tasks:titleRequiredError');
     } else if (title.length < 2) {
-      errors.title = 'Title must be at least 2 characters';
+      errors.title = t('tasks:titleTooShortError');
     } else if (title.length > 200) {
-      errors.title = 'Title must be less than 200 characters';
+      errors.title = t('tasks:titleTooLongError');
     }
 
     if (description && description.length > 2000) {
-      errors.description = 'Description must be less than 2000 characters';
+      errors.description = t('tasks:descriptionTooLongError');
     }
 
     if (estimatedHours && isNaN(parseFloat(estimatedHours))) {
-      errors.estimatedHours = 'Must be a valid number';
+      errors.estimatedHours = t('tasks:mustBeValidNumberError');
     }
 
     setFieldErrors(errors);
@@ -214,7 +216,7 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
           }
         } catch (e) {
           console.error('[EditTaskDialog] Failed to store new attachments:', e);
-          toast.error('Attachments not saved', 'Other changes were saved, but new files could not be copied.');
+          toast.error(t('tasks:attachmentsNotSavedTitle'), 'Other changes were saved, but new files could not be copied.');
         }
       }
 
@@ -237,10 +239,10 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
       emitDataChanged({ type: 'task', action: 'update', id: task.id });
       onOpenChange(false);
       onTaskUpdated?.();
-      toast.success('Task updated', 'The task has been modified');
+      toast.success(t('tasks:taskUpdatedTitle'), t('tasks:taskUpdatedDetail'));
     } catch (error) {
       console.error('Failed to update task:', error);
-      toast.error('Update failed', 'Could not update task. Check console for details.');
+      toast.error(t('tasks:updateTaskFailedTitle'), t('tasks:updateTaskFailedDetail'));
     } finally {
       setLoading(false);
     }
@@ -250,9 +252,9 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[525px]">
         <DialogHeader>
-          <DialogTitle id="edit-task-title">Edit Task</DialogTitle>
+          <DialogTitle id="edit-task-title">{t('tasks:editTaskDialogTitle')}</DialogTitle>
           <DialogDescription id="edit-task-description">
-            Update the task details below.
+            {t('tasks:updateTaskDetailsDesc')}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -263,7 +265,7 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
           <div className="grid gap-4 py-4">
             <div className="grid gap-2">
               <Label htmlFor="edit-title">
-                Task Title{' '}
+                {t('tasks:taskTitleLabel')}{' '}
                 <span className="text-red-500" aria-hidden="true">
                   *
                 </span>
@@ -290,18 +292,18 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
                 </p>
               ) : (
                 <p id="edit-title-help" className="text-xs text-muted-foreground">
-                  Enter a clear, descriptive title
+                  {t('tasks:editTitleHint')}
                 </p>
               )}
             </div>
 
             <div className="grid gap-2">
-              <Label htmlFor="edit-description">Description</Label>
+              <Label htmlFor="edit-description">{t('common:description')}</Label>
               <Textarea
                 id="edit-description"
                 value={description}
                 onChange={(e) => handleFieldChange('description', e.target.value)}
-                placeholder="Detailed description of the task..."
+                placeholder={t('tasks:descriptionPlaceholder')}
                 rows={3}
                 aria-invalid={!!fieldErrors.description}
                 aria-describedby={
@@ -320,77 +322,77 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
                 </p>
               ) : (
                 <p id="edit-description-help" className="text-xs text-muted-foreground">
-                  Provide additional details
+                  {t('tasks:editDescriptionHint')}
                 </p>
               )}
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
-                <Label htmlFor="edit-priority">Priority</Label>
+                <Label htmlFor="edit-priority">{t('common:priority')}</Label>
                 <Select value={priority} onValueChange={(v) => handleFieldChange('priority', v)}>
                   <SelectTrigger id="edit-priority" aria-label="Task priority">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="low">🟢 Low</SelectItem>
-                    <SelectItem value="medium">🟡 Medium</SelectItem>
-                    <SelectItem value="high">🟠 High</SelectItem>
-                    <SelectItem value="critical">🔴 Critical</SelectItem>
-                    <SelectItem value="urgent">🔴 Urgent</SelectItem>
+                    <SelectItem value="low">🟢 {t('tasks:priorityLow')}</SelectItem>
+                    <SelectItem value="medium">🟡 {t('tasks:priorityMedium')}</SelectItem>
+                    <SelectItem value="high">🟠 {t('tasks:priorityHigh')}</SelectItem>
+                    <SelectItem value="critical">🔴 {t('tasks:priorityCritical')}</SelectItem>
+                    <SelectItem value="urgent">🔴 {t('tasks:priorityUrgent')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
 
               <div className="grid gap-2">
-                <Label htmlFor="edit-status">Status</Label>
+                <Label htmlFor="edit-status">{t('common:status')}</Label>
                 <Select value={status} onValueChange={(v) => handleFieldChange('status', v)}>
                   <SelectTrigger id="edit-status" aria-label="Task status">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="todo">📋 To Do</SelectItem>
-                    <SelectItem value="in-progress">🚧 In Progress</SelectItem>
-                    <SelectItem value="review">🔍 Review</SelectItem>
-                    <SelectItem value="blocked">🚫 Blocked</SelectItem>
-                    <SelectItem value="done">✅ Done</SelectItem>
+                    <SelectItem value="todo">📋 {t('tasks:statusTodoOption')}</SelectItem>
+                    <SelectItem value="in-progress">🚧 {t('tasks:statusInProgressOption')}</SelectItem>
+                    <SelectItem value="review">🔍 {t('tasks:statusReviewLabel')}</SelectItem>
+                    <SelectItem value="blocked">🚫 {t('tasks:statusBlockedOption')}</SelectItem>
+                    <SelectItem value="done">✅ {t('tasks:statusDoneOption')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
 
             <div className="grid gap-2">
-              <Label htmlFor="edit-assignee">Assignee</Label>
+              <Label htmlFor="edit-assignee">{t('common:assignee')}</Label>
               <Input
                 id="edit-assignee"
                 value={assignee}
                 onChange={(e) => handleFieldChange('assignee', e.target.value)}
-                placeholder="Team member name"
+                placeholder={t('tasks:teamMemberNamePlaceholder')}
               />
-              <p className="text-xs text-muted-foreground">Who is responsible for this task</p>
+              <p className="text-xs text-muted-foreground">{t('tasks:whoResponsibleHint')}</p>
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
-                <Label htmlFor="edit-startDate">Start Date</Label>
+                <Label htmlFor="edit-startDate">{t('tasks:editStartDateLabel')}</Label>
                 <DatePicker
                   id="edit-startDate"
                   date={startDate}
                   setDate={setStartDate}
-                  placeholder="When work begins"
+                  placeholder={t('tasks:whenWorkBeginsPlaceholder')}
                 />
               </div>
               <div className="grid gap-2">
-                <Label htmlFor="edit-dueDate">Due Date</Label>
+                <Label htmlFor="edit-dueDate">{t('tasks:editDueDateLabel')}</Label>
                 <DatePicker
                   id="edit-dueDate"
                   date={dueDate}
                   setDate={setDueDate}
-                  placeholder="Select a due date"
+                  placeholder={t('tasks:selectDueDatePlaceholder')}
                   aria-describedby="edit-dueDate-help"
                 />
                 <p id="edit-dueDate-help" className="text-xs text-muted-foreground">
-                  When this task should be completed
+                  {t('tasks:whenTaskCompletedHint')}
                 </p>
               </div>
             </div>
@@ -398,34 +400,34 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
             {/* Dependency picker — only shown when availableTasks is provided (Gantt context) */}
             {availableTasks && availableTasks.length > 0 && (
               <div className="grid gap-2">
-                <Label>Depends on (optional)</Label>
+                <Label>{t('tasks:dependsOnOptionalLabel')}</Label>
                 <div className="rounded-md border bg-muted/30 max-h-36 overflow-y-auto p-2 space-y-1">
                   {availableTasks
-                    .filter((t) => t.id !== task?.id)
-                    .map((t) => (
-                      <label key={t.id} className="flex items-center gap-2 text-sm cursor-pointer hover:bg-muted/60 px-1.5 py-1 rounded">
+                    .filter((depTask) => depTask.id !== task?.id)
+                    .map((depTask) => (
+                      <label key={depTask.id} className="flex items-center gap-2 text-sm cursor-pointer hover:bg-muted/60 px-1.5 py-1 rounded">
                         <input
                           type="checkbox"
-                          checked={dependencies.includes(t.id)}
+                          checked={dependencies.includes(depTask.id)}
                           onChange={() =>
                             setDependencies((prev) =>
-                              prev.includes(t.id) ? prev.filter((id) => id !== t.id) : [...prev, t.id]
+                              prev.includes(depTask.id) ? prev.filter((id) => id !== depTask.id) : [...prev, depTask.id]
                             )
                           }
                           className="accent-primary shrink-0"
                         />
-                        <span className="truncate">{t.title}</span>
+                        <span className="truncate">{depTask.title}</span>
                       </label>
                     ))}
                 </div>
-                <p className="text-xs text-muted-foreground">Tasks that must finish before this one can start</p>
+                <p className="text-xs text-muted-foreground">{t('tasks:tasksMustFinishHint')}</p>
               </div>
             )}
 
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2" />
               <div className="grid gap-2">
-                <Label htmlFor="edit-hours">Estimated Hours</Label>
+                <Label htmlFor="edit-hours">{t('tasks:estimatedHoursLabel')}</Label>
                 <Input
                   id="edit-hours"
                   type="number"
@@ -451,7 +453,7 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
                   </p>
                 ) : (
                   <p id="edit-hours-help" className="text-xs text-muted-foreground">
-                    Estimated time to complete
+                    {t('tasks:estimatedTimeHint')}
                   </p>
                 )}
               </div>
@@ -459,7 +461,7 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
 
             <div className="grid gap-2">
               <div className="flex items-center justify-between">
-                <Label>Attachments {totalCount > 0 && <span className="text-muted-foreground">({totalCount})</span>}</Label>
+                <Label>{t('tasks:attachmentsLabel')} {totalCount > 0 && <span className="text-muted-foreground">({totalCount})</span>}</Label>
                 <Button
                   type="button"
                   variant="outline"
@@ -467,7 +469,7 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
                   onClick={handleFileAttach}
                 >
                   <Paperclip className="h-4 w-4 mr-1" />
-                  Add Files
+                  {t('tasks:addFilesButton')}
                 </Button>
               </div>
 
@@ -482,7 +484,7 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
                         type="button"
                         className="flex items-center gap-2 overflow-hidden hover:text-foreground text-muted-foreground transition-colors min-w-0"
                         onClick={(e) => openAttachment(att.storedPath, e)}
-                        title="Open file"
+                        title={t('tasks:openFileTooltip')}
                       >
                         <span className="shrink-0">{getFileIcon(att.type)}</span>
                         <span className="truncate">{att.name}</span>
@@ -494,7 +496,7 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
                         size="icon"
                         className="h-6 w-6 shrink-0 ml-1"
                         onClick={() => removeExisting(att.storedPath)}
-                        aria-label={`Remove ${att.name}`}
+                        aria-label={t('tasks:removeFileAriaLabel', { name: att.name })}
                       >
                         <X className="h-3 w-3" />
                       </Button>
@@ -508,7 +510,7 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
                       <div className="flex items-center gap-2 overflow-hidden text-muted-foreground min-w-0">
                         <Paperclip className="h-4 w-4 shrink-0" />
                         <span className="truncate">{pendingNames[i]}</span>
-                        <span className="text-xs opacity-60 shrink-0">pending</span>
+                        <span className="text-xs opacity-60 shrink-0">{t('tasks:pendingLabel')}</span>
                       </div>
                       <Button
                         type="button"
@@ -516,7 +518,7 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
                         size="icon"
                         className="h-6 w-6 shrink-0 ml-1"
                         onClick={() => removePending(fp)}
-                        aria-label={`Remove ${pendingNames[i]}`}
+                        aria-label={t('tasks:removeFileAriaLabel', { name: pendingNames[i] })}
                       >
                         <X className="h-3 w-3" />
                       </Button>
@@ -534,10 +536,10 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
               onClick={() => onOpenChange(false)}
               disabled={loading}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button type="submit" disabled={loading || !title}>
-              {loading ? 'Saving...' : 'Save Changes'}
+              {loading ? t('common:saving') : t('tasks:saveChangesButton')}
             </Button>
           </DialogFooter>
         </form>

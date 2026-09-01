@@ -10,6 +10,7 @@
  */
 
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { Project, Task } from '../../../shared/types';
 import { calculateProjectCostSummary } from '../../lib/costTrackingService';
 import { generateProjectRiskSummary, getRiskLevelColor, getRiskLevelText } from '../../lib/scheduleRiskService';
@@ -49,11 +50,19 @@ interface TrendPoint {
     cost: number;
 }
 
+const RISK_LEVEL_LABEL_KEY: Record<string, string> = {
+    low: 'project:riskLevelLow',
+    medium: 'project:riskLevelMedium',
+    high: 'project:riskLevelHigh',
+    critical: 'project:riskLevelCritical',
+};
+
 export function ProjectAnalyticsWidget({
     project,
     tasks,
     refreshInterval = 60000
 }: ProjectAnalyticsWidgetProps) {
+    const { t } = useTranslation(['dashboard', 'project']);
     const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
@@ -117,7 +126,7 @@ export function ProjectAnalyticsWidget({
                 recentActivity.push({
                     id: task.id,
                     type: 'task',
-                    description: `Task "${task.title}" ${task.status}`,
+                    description: t('dashboard:taskActivityDescription', { title: task.title, status: task.status }),
                     timestamp: new Date(task.updatedAt),
                 });
             });
@@ -197,7 +206,7 @@ export function ProjectAnalyticsWidget({
     if (!analytics) {
         return (
             <div className="bg-card rounded-lg shadow p-6">
-                <p className="text-gray-500">Unable to load analytics</p>
+                <p className="text-gray-500">{t('dashboard:unableToLoadAnalytics')}</p>
             </div>
         );
     }
@@ -206,9 +215,9 @@ export function ProjectAnalyticsWidget({
         <div className="bg-card rounded-lg shadow">
             {/* Header */}
             <div className="px-6 py-4 border-b flex justify-between items-center">
-                <h2 className="text-lg font-semibold text-gray-900">Project Analytics</h2>
+                <h2 className="text-lg font-semibold text-gray-900">{t('dashboard:projectAnalyticsHeading')}</h2>
                 <div className="flex items-center gap-2 text-sm text-gray-500">
-                    <span>Updated {formatTime(lastUpdated)}</span>
+                    <span>{t('dashboard:updatedAtLabel', { time: formatTime(lastUpdated) })}</span>
                     <button
                         onClick={calculateAnalytics}
                         className="p-1 hover:bg-gray-100 rounded"
@@ -226,16 +235,16 @@ export function ProjectAnalyticsWidget({
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
                     {/* Health Score */}
                     <div className={`rounded-lg p-4 ${getHealthBg(analytics.healthScore)}`}>
-                        <div className="text-sm font-medium text-gray-600 mb-1">Health Score</div>
+                        <div className="text-sm font-medium text-gray-600 mb-1">{t('dashboard:healthScoreLabel')}</div>
                         <div className={`text-3xl font-bold ${getHealthColor(analytics.healthScore)}`}>
                             {analytics.healthScore}
                         </div>
-                        <div className="text-xs text-gray-500 mt-1">out of 100</div>
+                        <div className="text-xs text-gray-500 mt-1">{t('dashboard:outOf100Label')}</div>
                     </div>
 
                     {/* Progress */}
                     <div className="rounded-lg p-4 bg-blue-50 dark:bg-blue-950">
-                        <div className="text-sm font-medium text-muted-foreground mb-1">Progress</div>
+                        <div className="text-sm font-medium text-muted-foreground mb-1">{t('dashboard:progressLabel')}</div>
                         <div className="text-3xl font-bold text-blue-600 dark:text-blue-400">{analytics.progress}%</div>
                         <div className="w-full bg-blue-200 dark:bg-blue-800 rounded-full h-2 mt-2">
                             <div
@@ -247,30 +256,30 @@ export function ProjectAnalyticsWidget({
 
                     {/* Cost Variance */}
                     <div className={`rounded-lg p-4 ${analytics.costVariance >= 0 ? 'bg-green-50 dark:bg-green-950' : 'bg-red-50 dark:bg-red-950'}`}>
-                        <div className="text-sm font-medium text-muted-foreground mb-1">Budget Status</div>
+                        <div className="text-sm font-medium text-muted-foreground mb-1">{t('dashboard:budgetStatusLabel')}</div>
                         <div className={`text-3xl font-bold ${analytics.costVariance >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
                             {analytics.costVariance >= 0 ? '+' : ''}{analytics.costVariance.toFixed(1)}%
                         </div>
                         <div className="text-xs text-gray-500 mt-1">
-                            {analytics.costVariance >= 0 ? 'Under budget' : 'Over budget'}
+                            {analytics.costVariance >= 0 ? t('dashboard:underBudgetLabel') : t('dashboard:overBudgetLabel')}
                         </div>
                     </div>
 
                     {/* Risk Level */}
                     <div className={`rounded-lg p-4 ${getRiskLevelColor(analytics.riskLevel as any).replace('text-', 'bg-').replace('-800', '-100')}`}>
-                        <div className="text-sm font-medium text-gray-600 mb-1">Risk Level</div>
+                        <div className="text-sm font-medium text-gray-600 mb-1">{t('dashboard:riskLevelLabel')}</div>
                         <div className={`text-xl font-bold ${getRiskLevelColor(analytics.riskLevel as any)}`}>
-                            {getRiskLevelText(analytics.riskLevel as any)}
+                            {RISK_LEVEL_LABEL_KEY[analytics.riskLevel] ? t(RISK_LEVEL_LABEL_KEY[analytics.riskLevel]) : getRiskLevelText(analytics.riskLevel as any)}
                         </div>
                         <div className="text-xs text-gray-500 mt-1">
-                            {analytics.openRFIs} open RFIs
+                            {t('dashboard:openRfisCountLabel', { n: analytics.openRFIs })}
                         </div>
                     </div>
                 </div>
 
                 {/* Trend Chart */}
                 <div className="mb-6">
-                    <h3 className="text-sm font-medium text-gray-700 mb-3">7-Day Trend</h3>
+                    <h3 className="text-sm font-medium text-gray-700 mb-3">{t('dashboard:sevenDayTrendLabel')}</h3>
                     <div className="h-32 flex items-end gap-1">
                         {analytics.trendData.map((point, i) => (
                             <div key={i} className="flex-1 flex flex-col items-center">
@@ -288,24 +297,24 @@ export function ProjectAnalyticsWidget({
                 <div className="grid grid-cols-3 gap-4 mb-6">
                     <div className="text-center p-3 bg-gray-50 rounded-lg">
                         <div className="text-2xl font-bold text-gray-900">{tasks.length}</div>
-                        <div className="text-xs text-gray-500">Total Tasks</div>
+                        <div className="text-xs text-gray-500">{t('dashboard:totalTasksLabel')}</div>
                     </div>
                     <div className="text-center p-3 bg-gray-50 rounded-lg">
                         <div className="text-2xl font-bold text-gray-900">{analytics.safetyConcerns}</div>
-                        <div className="text-xs text-gray-500">Safety Concerns</div>
+                        <div className="text-xs text-gray-500">{t('dashboard:safetyConcernsLabel')}</div>
                     </div>
                     <div className="text-center p-3 bg-gray-50 rounded-lg">
                         <div className="text-2xl font-bold text-gray-900">{analytics.openRFIs}</div>
-                        <div className="text-xs text-gray-500">Open RFIs</div>
+                        <div className="text-xs text-gray-500">{t('dashboard:openRfisLabel')}</div>
                     </div>
                 </div>
 
                 {/* Recent Activity */}
                 <div>
-                    <h3 className="text-sm font-medium text-gray-700 mb-3">Recent Activity</h3>
+                    <h3 className="text-sm font-medium text-gray-700 mb-3">{t('dashboard:recentActivityLabel')}</h3>
                     <div className="space-y-2">
                         {analytics.recentActivity.length === 0 ? (
-                            <p className="text-sm text-gray-500">No recent activity</p>
+                            <p className="text-sm text-gray-500">{t('dashboard:noRecentActivity')}</p>
                         ) : (
                             analytics.recentActivity.map((activity) => (
                                 <div
@@ -332,10 +341,10 @@ export function ProjectAnalyticsWidget({
             {/* Footer Actions */}
             <div className="px-6 py-4 border-t bg-gray-50 flex justify-between">
                 <button className="text-sm text-blue-600 hover:text-blue-700">
-                    View Full Report →
+                    {t('dashboard:viewFullReportLabel')} →
                 </button>
                 <button className="text-sm text-gray-600 hover:text-gray-700">
-                    Export Dashboard
+                    {t('dashboard:exportDashboardLabel')}
                 </button>
             </div>
         </div>

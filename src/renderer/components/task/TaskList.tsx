@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent } from '../ui/card';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
@@ -29,24 +30,31 @@ interface TaskListProps {
   onSelectionChange?: (ids: Set<string>) => void;
 }
 
-const priorityConfig: Record<string, { label: string; color: string }> = {
-  low: { label: '🟢 Low', color: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300' },
-  medium: { label: '🟡 Medium', color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300' },
-  high: { label: '🟠 High', color: 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-300' },
-  critical: { label: '🔴 Critical', color: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300' },
-  urgent: { label: '🔴 Urgent', color: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300' },
-};
+function getPriorityConfig(t: (key: string, opts?: any) => string): Record<string, { label: string; color: string }> {
+  return {
+    low: { label: `🟢 ${t('tasks:priorityLow')}`, color: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300' },
+    medium: { label: `🟡 ${t('tasks:priorityMedium')}`, color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300' },
+    high: { label: `🟠 ${t('tasks:priorityHigh')}`, color: 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-300' },
+    critical: { label: `🔴 ${t('tasks:priorityCritical')}`, color: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300' },
+    urgent: { label: `🔴 ${t('tasks:priorityUrgent')}`, color: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300' },
+  };
+}
 
-const statusConfig: Record<string, { label: string; variant: 'default' | 'secondary' | 'outline' | 'destructive' }> = {
-  todo: { label: 'To Do', variant: 'secondary' },
-  'in-progress': { label: 'In Progress', variant: 'default' },
-  review: { label: 'Review', variant: 'outline' },
-  blocked: { label: 'Blocked', variant: 'destructive' },
-  done: { label: 'Done', variant: 'outline' },
-};
+function getStatusConfig(t: (key: string, opts?: any) => string): Record<string, { label: string; variant: 'default' | 'secondary' | 'outline' | 'destructive' }> {
+  return {
+    todo: { label: t('tasks:statusTodoOption'), variant: 'secondary' },
+    'in-progress': { label: t('tasks:statusInProgressOption'), variant: 'default' },
+    review: { label: t('tasks:statusReviewLabel'), variant: 'outline' },
+    blocked: { label: t('tasks:statusBlockedOption'), variant: 'destructive' },
+    done: { label: t('tasks:statusDoneOption'), variant: 'outline' },
+  };
+}
 
 export function TaskList({ tasks, onTaskClick, onTaskUpdated, onTaskDeleted, selectedIds, onSelectionChange }: TaskListProps) {
   const toast = useToast();
+  const { t } = useTranslation(['tasks', 'common']);
+  const priorityConfig = getPriorityConfig(t);
+  const statusConfig = getStatusConfig(t);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [deletingTask, setDeletingTask] = useState<Task | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -69,11 +77,11 @@ export function TaskList({ tasks, onTaskClick, onTaskUpdated, onTaskDeleted, sel
       await tauriAdapter.invoke<any>('task:delete', deletingTask.id);
       emitDataChanged({ type: 'task', action: 'delete', id: deletingTask.id });
       setDeletingTask(null);
-      toast.success('Task deleted', 'The task has been removed');
+      toast.success(t('tasks:taskDeletedTitle'), t('tasks:taskDeletedDetail'));
       onTaskDeleted?.(deletingTask.id);
     } catch (error) {
       console.error('Failed to delete task:', error);
-      toast.error('Delete failed', 'Could not delete task');
+      toast.error(t('tasks:deleteTaskFailedTitle'), t('tasks:deleteTaskFailedDetail'));
     } finally {
       setIsDeleting(false);
     }
@@ -96,7 +104,7 @@ export function TaskList({ tasks, onTaskClick, onTaskUpdated, onTaskDeleted, sel
     return (
       <div className="rounded-lg border border-dashed border-muted-foreground/25 p-8 text-center">
         <p className="text-muted-foreground">
-          No tasks yet. Click &quot;New Task&quot; to create your first task.
+          {t('tasks:noTasksClickNewTask', { button: t('tasks:newTask') })}
         </p>
       </div>
     );
@@ -152,7 +160,7 @@ export function TaskList({ tasks, onTaskClick, onTaskUpdated, onTaskDeleted, sel
                         </h3>
                         {isOverdue && (
                           <Badge variant="destructive" className="text-xs">
-                            Overdue
+                            {t('tasks:overdueOption')}
                           </Badge>
                         )}
                       </div>
@@ -212,7 +220,7 @@ export function TaskList({ tasks, onTaskClick, onTaskUpdated, onTaskDeleted, sel
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem onClick={(e: React.MouseEvent) => { e.stopPropagation(); setEditingTask(task); }}>
                             <Pencil className="h-4 w-4 mr-2" />
-                            Edit Task
+                            {t('tasks:editTaskMenuItem')}
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
@@ -220,7 +228,7 @@ export function TaskList({ tasks, onTaskClick, onTaskUpdated, onTaskDeleted, sel
                             className="text-destructive focus:text-destructive"
                           >
                             <Trash2 className="h-4 w-4 mr-2" />
-                            Delete Task
+                            {t('tasks:deleteTaskMenuItem')}
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
@@ -246,9 +254,9 @@ export function TaskList({ tasks, onTaskClick, onTaskUpdated, onTaskDeleted, sel
       <ConfirmDialog
         open={!!deletingTask}
         onOpenChange={(open) => !open && setDeletingTask(null)}
-        title="Delete Task"
-        description={`Are you sure you want to delete "${deletingTask?.title}"? This action cannot be undone.`}
-        confirmText="Delete"
+        title={t('tasks:deleteTaskMenuItem')}
+        description={t('tasks:deleteTaskConfirmDescription', { title: deletingTask?.title })}
+        confirmText={t('common:delete')}
         variant="destructive"
         onConfirm={handleDelete}
         loading={isDeleting}

@@ -10,6 +10,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Checkbox } from '../ui/checkbox';
 import { Badge } from '../ui/badge';
 import type { ScaffoldItemExtended } from '../../lib/multiDocSynthesisService';
@@ -28,10 +29,10 @@ function getConfidenceColor(confidence: number): string {
   return 'text-red-500';
 }
 
-function getConfidenceLabel(confidence: number): string {
-  if (confidence >= 0.9) return 'High';
-  if (confidence >= CONFIDENCE_THRESHOLD) return 'Medium';
-  return 'Low';
+function getConfidenceLabel(confidence: number, t: (key: string) => string): string {
+  if (confidence >= 0.9) return t('project:confidenceHigh');
+  if (confidence >= CONFIDENCE_THRESHOLD) return t('project:confidenceMedium');
+  return t('project:confidenceLow');
 }
 
 function getPriorityColor(priority?: string): string {
@@ -56,6 +57,7 @@ function getTypeIcon(type: 'task' | 'event' | 'note' | 'risk' | 'rfi' | 'submitt
 }
 
 export function ScaffoldItemRow({ item, checked, onCheckedChange }: ScaffoldItemRowProps) {
+  const { t } = useTranslation(['project', 'common']);
   const [expanded, setExpanded] = useState(false);
   const isLowConfidence = item.confidence < CONFIDENCE_THRESHOLD;
 
@@ -85,14 +87,14 @@ export function ScaffoldItemRow({ item, checked, onCheckedChange }: ScaffoldItem
           )}
 
           {isLowConfidence && !item.tags?.includes('already-exists') && (
-            <span className="text-yellow-500" title="Low confidence — review recommended">
+            <span className="text-yellow-500" title={t('project:lowConfidenceTooltip')}>
               ⚠️
             </span>
           )}
 
           {item.tags?.includes('already-exists') && (
-            <span className="text-blue-500 text-xs font-medium" title="This item already exists in the project — likely a duplicate from a previous scaffold">
-              ↻ exists
+            <span className="text-blue-500 text-xs font-medium" title={t('project:alreadyExistsTooltip')}>
+              ↻ {t('project:existsLabel')}
             </span>
           )}
 
@@ -113,17 +115,17 @@ export function ScaffoldItemRow({ item, checked, onCheckedChange }: ScaffoldItem
         {/* Metadata row */}
         <div className="flex items-center gap-3 mt-0.5 text-xs text-muted-foreground">
           <span className={getConfidenceColor(item.confidence)}>
-            {Math.round(item.confidence * 100)}% ({getConfidenceLabel(item.confidence)})
+            {Math.round(item.confidence * 100)}% ({getConfidenceLabel(item.confidence, t)})
           </span>
 
           {item.sourceDocName && (
-            <span title="Source document">
+            <span title={t('project:sourceDocumentTooltip')}>
               📄 {item.sourceDocName}
             </span>
           )}
 
           {item.estimatedHours && (
-            <span>⏱ {item.estimatedHours}h</span>
+            <span>⏱ {item.estimatedHours}{t('project:hoursUnit')}</span>
           )}
 
           {(item.dependencies && item.dependencies.length > 0) && (
@@ -131,7 +133,9 @@ export function ScaffoldItemRow({ item, checked, onCheckedChange }: ScaffoldItem
               className="text-blue-500 hover:underline"
               onClick={() => setExpanded(!expanded)}
             >
-              ↳ {item.dependencies.length} dep{item.dependencies.length > 1 ? 's' : ''}
+              ↳ {item.dependencies.length === 1
+                ? t('project:depCountOne', { n: item.dependencies.length })
+                : t('project:depCountOther', { n: item.dependencies.length })}
             </button>
           )}
         </div>

@@ -1,5 +1,6 @@
 import { ReactNode, useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { Header } from './Header';
 import { X, Bot, Menu } from 'lucide-react';
 import { ChatInterface } from '../ai/ChatInterface';
@@ -7,7 +8,7 @@ import { Button } from '../ui/button';
 import { cn } from '@/shared/utils/cn';
 import { NavLink } from 'react-router-dom';
 import { useAgentNotifications } from '../../lib/autonomousAgent/useAgentNotifications';
-import { NAV_ITEMS } from './navItems';
+import { NAV_ITEMS, type NavItem } from './navItems';
 
 interface LayoutProps {
   children: ReactNode;
@@ -32,6 +33,10 @@ export function Layout({ children }: LayoutProps) {
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const location = useLocation();
+  const { t } = useTranslation(['nav', 'layout']);
+  // item.name stays the stable English identifier — smartRouter's navigation-intent
+  // matching and Icelandic aliases key off it regardless of display language.
+  const navLabel = (item: NavItem) => t(`nav:${item.href}`, item.name);
 
   // Atlas failure/success toasts — mounted here so they fire on every page, not just Dashboard
   useAgentNotifications();
@@ -49,7 +54,7 @@ export function Layout({ children }: LayoutProps) {
         <button
           onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
           className="fixed top-4 left-4 z-50 p-2 bg-card rounded-lg shadow-md border min-h-[44px] min-w-[44px] flex items-center justify-center"
-          aria-label={isMobileMenuOpen ? 'Close menu' : 'Open menu'}
+          aria-label={isMobileMenuOpen ? t('layout:closeMenu') : t('layout:openMenu')}
         >
           {isMobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
         </button>
@@ -78,7 +83,7 @@ export function Layout({ children }: LayoutProps) {
                   <NavLink
                     key={item.name}
                     to={item.href}
-                    title={item.name}
+                    title={navLabel(item)}
                     className={({ isActive }) =>
                       cn(
                         'flex items-center gap-3 p-3 rounded-lg transition-all duration-200 min-h-[44px]',
@@ -89,7 +94,7 @@ export function Layout({ children }: LayoutProps) {
                     }
                   >
                     <item.icon className="h-5 w-5" />
-                    <span className="font-medium">{item.name}</span>
+                    <span className="font-medium">{navLabel(item)}</span>
                   </NavLink>
                 ))}
               </nav>
@@ -115,7 +120,7 @@ export function Layout({ children }: LayoutProps) {
       {/* AI Sidebar Chat - Fixed, slides in from right */}
       <div
         role="complementary"
-        aria-label="Atlas sidebar"
+        aria-label={t('layout:atlasSidebar')}
         className={`
           fixed top-0 right-0 h-full w-[400px] flex flex-col bg-card border-l shadow-lg z-40 transition-transform duration-300 ease-in-out 
           ${isChatOpen ? 'translate-x-0' : 'translate-x-full'}
@@ -131,7 +136,7 @@ export function Layout({ children }: LayoutProps) {
             variant="ghost"
             size="icon"
             onClick={() => setIsChatOpen(false)}
-            aria-label="Close Atlas panel"
+            aria-label={t('layout:closeAtlasPanel')}
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </Button>

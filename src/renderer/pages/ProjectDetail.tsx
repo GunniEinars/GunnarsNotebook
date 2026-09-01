@@ -1,4 +1,5 @@
 ﻿import { useEffect, useState, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
@@ -82,28 +83,29 @@ import { formatDate } from '../lib/dateFormat';
 import { isCompletedTask } from '../lib/taskStatus';
 import { formatCurrency } from '../lib/currencyFormat';
 
-const projectTypeLabels: Record<string, string> = {
-  construction: '🏗️ Construction',
-  software: '💻 Software',
-  general: '📋 General',
-  research: '🔬 Research',
-  design: '🎨 Design',
+const projectTypeLabelKeys: Record<string, string> = {
+  construction: 'project:projectTypeConstruction',
+  software: 'project:projectTypeSoftware',
+  general: 'project:projectTypeGeneral',
+  research: 'project:projectTypeResearch',
+  design: 'project:projectTypeDesign',
 };
 
-const statusLabels: Record<
+const statusLabelKeys: Record<
   string,
-  { label: string; variant: 'default' | 'secondary' | 'destructive' | 'outline' }
+  { labelKey: string; variant: 'default' | 'secondary' | 'destructive' | 'outline' }
 > = {
-  planning: { label: 'Planning', variant: 'secondary' },
-  active: { label: 'Active', variant: 'default' },
-  'on-hold': { label: 'On Hold', variant: 'outline' },
-  on_hold: { label: 'On Hold', variant: 'outline' },
-  completed: { label: 'Completed', variant: 'outline' },
-  archived: { label: 'Archived', variant: 'outline' },
-  cancelled: { label: 'Cancelled', variant: 'destructive' },
+  planning: { labelKey: 'project:projectStatusPlanning', variant: 'secondary' },
+  active: { labelKey: 'project:projectStatusActive', variant: 'default' },
+  'on-hold': { labelKey: 'project:projectStatusOnHold', variant: 'outline' },
+  on_hold: { labelKey: 'project:projectStatusOnHold', variant: 'outline' },
+  completed: { labelKey: 'project:projectStatusCompleted', variant: 'outline' },
+  archived: { labelKey: 'project:projectStatusArchived', variant: 'outline' },
+  cancelled: { labelKey: 'project:projectStatusCancelled', variant: 'destructive' },
 };
 
 export function ProjectDetail() {
+  const { t } = useTranslation(['project', 'tasks', 'common']);
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -260,11 +262,11 @@ export function ProjectDetail() {
     setDeleting(true);
     try {
       await tauriAdapter.invoke<any>('project:delete', project.id);
-      toast.success('Project deleted', 'The project has been removed');
+      toast.success(t('project:projectDeleted'), t('project:pdProjectDeletedDetail'));
       navigate('/projects');
     } catch (error) {
       console.error('Failed to delete project:', error);
-      toast.error('Delete failed', 'Could not delete project');
+      toast.error(t('project:deleteFailedTitle'), t('project:deleteProjectFailedDetail'));
     } finally {
       setDeleting(false);
     }
@@ -277,9 +279,9 @@ export function ProjectDetail() {
     try {
       await tauriAdapter.invoke('project:update', { id: project.id, data: { metadata: newMeta } });
       setProject({ ...project, metadata: newMeta } as Project);
-      toast.success(!current ? 'Atlas: Autonomous mode' : 'Atlas: Supervised mode', !current ? 'Atlas will act on this project without asking for approval.' : 'Atlas will ask for your approval before creating items on this project.');
+      toast.success(!current ? t('project:pdAutopilotAutonomousToastTitle') : t('project:pdAutopilotSupervisedToastTitle'), !current ? t('project:pdAutopilotAutonomousDetail') : t('project:pdAutopilotSupervisedDetail'));
     } catch {
-      toast.error('Update failed', 'Could not save autopilot setting');
+      toast.error(t('project:pdUpdateFailedToast'), t('project:pdAutopilotSaveFailedDetail'));
     }
   };
 
@@ -287,7 +289,7 @@ export function ProjectDetail() {
   const handleScaffoldProject = async () => {
     if (!id || !project) return;
     setScaffolding(true);
-    setScaffoldProgress('Starting…');
+    setScaffoldProgress(t('project:pdScaffoldStartingEllipsis'));
     try {
       const templateId = project.type === 'construction' ? 'standard-construction' : undefined;
       const session = await createAndExtractSession(
@@ -298,13 +300,13 @@ export function ProjectDetail() {
       );
 
       if (session.status === 'discarded') {
-        toast.error('Scaffold failed', session.error || 'Could not extract project structure');
+        toast.error(t('project:pdScaffoldFailedToast'), session.error || t('project:pdScaffoldExtractFailedDetail'));
         return;
       }
 
       const itemCount = session.synthesisResult?.synthesis?.allItems?.length ?? session.pendingItems?.length ?? 0;
       if (itemCount === 0) {
-        toast.error('Scaffold produced no items', 'The AI could not extract tasks from your documents. Ensure documents are ingested and contain project information.');
+        toast.error(t('project:pdScaffoldNoItemsToast'), t('project:pdScaffoldNoItemsDetail'));
         return;
       }
 
@@ -313,7 +315,7 @@ export function ProjectDetail() {
       setScaffoldOpen(true);
     } catch (error) {
       console.error('Failed to scaffold project:', error);
-      toast.error('Scaffold failed', 'Could not extract project structure from documents');
+      toast.error(t('project:pdScaffoldFailedToast'), t('project:pdScaffoldExtractFailedDetail2'));
     } finally {
       setScaffolding(false);
       setScaffoldProgress('');
@@ -336,13 +338,13 @@ export function ProjectDetail() {
       const templateType = typeMap[project.type] || 'general';
       const template = await createTemplateFromProject(id, project.name, templateType as any);
       if (template) {
-        toast.success('Template saved', `"${template.name}" with ${template.defaultTasks.length} tasks across ${template.phases.length} phases`);
+        toast.success(t('project:pdTemplateSavedToast'), t('project:pdTemplateSavedDetail', { name: template.name, tasks: template.defaultTasks.length, phases: template.phases.length }));
       } else {
-        toast.warning('No tasks found', 'Add tasks with phase tags to create a template');
+        toast.warning(t('project:pdNoTasksFoundToast'), t('project:pdNoTasksFoundDetail'));
       }
     } catch (error) {
       console.error('Failed to save as template:', error);
-      toast.error('Failed to save template');
+      toast.error(t('project:pdSaveTemplateFailedToast'));
     }
   };
 
@@ -375,7 +377,7 @@ export function ProjectDetail() {
   if (loading) {
     return (
       <div className="flex items-center justify-center p-12">
-        <p className="text-muted-foreground">Loading project...</p>
+        <p className="text-muted-foreground">{t('project:pdLoadingProject')}</p>
       </div>
     );
   }
@@ -383,17 +385,17 @@ export function ProjectDetail() {
   if (!project) {
     return (
       <div className="text-center p-12">
-        <p className="text-muted-foreground mb-4">Project not found</p>
+        <p className="text-muted-foreground mb-4">{t('project:pdProjectNotFound')}</p>
         <Button onClick={() => navigate('/projects')}>
           <ArrowLeft className="mr-2 h-4 w-4" />
-          Back to Projects
+          {t('project:pdBackToProjects')}
         </Button>
       </div>
     );
   }
 
-  const statusInfo = statusLabels[project.status] || {
-    label: project.status,
+  const statusInfo = statusLabelKeys[project.status] || {
+    labelKey: '',
     variant: 'outline' as const,
   };
   const linkedKbIds = new Set(linkedKnowledgeBases.map((kb) => kb.id));
@@ -413,7 +415,7 @@ export function ProjectDetail() {
         <div className="flex items-center justify-between mb-4">
           <Button variant="ghost" onClick={() => navigate('/projects')}>
             <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Projects
+            {t('project:pdBackToProjects')}
           </Button>
           <div className="flex gap-2 items-center">
             {/* Autopilot toggle */}
@@ -422,28 +424,28 @@ export function ProjectDetail() {
               return (
                 <button
                   onClick={handleAutopilotToggle}
-                  title={autopilotOn ? 'Atlas: Autonomous — acts without approval. Click to switch to supervised.' : 'Atlas: Supervised — asks before acting. Click to allow autonomous.'}
+                  title={autopilotOn ? t('project:pdAutopilotAutonomousTooltip') : t('project:pdAutopilotSupervisedTooltip')}
                   className="flex items-center gap-1.5 px-2 py-1 rounded-md border border-white/10 text-xs text-white/60 hover:text-white/85 hover:border-white/25 transition-colors"
                 >
                   <Bot className="w-3.5 h-3.5" />
                   {autopilotOn
-                    ? <><ToggleRight className="w-4 h-4 text-emerald-400" /><span className="text-emerald-400">Autonomous</span></>
-                    : <><ToggleLeft className="w-4 h-4" /><span>Supervised</span></>
+                    ? <><ToggleRight className="w-4 h-4 text-emerald-400" /><span className="text-emerald-400">{t('project:pdAutonomousLabel')}</span></>
+                    : <><ToggleLeft className="w-4 h-4" /><span>{t('project:pdSupervisedLabel')}</span></>
                   }
                 </button>
               );
             })()}
             <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
               <Pencil className="mr-2 h-4 w-4" />
-              Edit
+              {t('common:edit')}
             </Button>
             <Button variant="outline" size="sm" onClick={() => setStatusReportOpen(true)}>
               <FileText className="mr-2 h-4 w-4" />
-              Status Update
+              {t('project:pdStatusUpdateButton')}
             </Button>
             <Button variant="outline" size="sm" onClick={() => setHandoverOpen(true)}>
               <FileOutput className="mr-2 h-4 w-4" />
-              Hand-Over
+              {t('project:pdHandOverButton')}
             </Button>
             <Button
               variant="outline"
@@ -452,7 +454,7 @@ export function ProjectDetail() {
               onClick={() => setDeleteOpen(true)}
             >
               <Trash2 className="mr-2 h-4 w-4" />
-              Delete
+              {t('common:delete')}
             </Button>
           </div>
         </div>
@@ -465,8 +467,8 @@ export function ProjectDetail() {
             <div>
               <h1 className="text-3xl font-bold mb-2">{project.name}</h1>
               <div className="flex gap-2 mb-3">
-                <Badge variant="secondary">{projectTypeLabels[project.type] || project.type}</Badge>
-                <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
+                <Badge variant="secondary">{projectTypeLabelKeys[project.type] ? t(projectTypeLabelKeys[project.type]) : project.type}</Badge>
+                <Badge variant={statusInfo.variant}>{statusInfo.labelKey ? t(statusInfo.labelKey) : project.status}</Badge>
               </div>
               {project.description && (
                 <p className="text-muted-foreground">{project.description}</p>
@@ -478,12 +480,12 @@ export function ProjectDetail() {
             {project.budget && (
               <div className="flex items-center gap-2">
                 <DollarSign className="h-4 w-4" />
-                <span>Budget: {formatCurrency(project.budget)}</span>
+                <span>{t('project:pdBudgetLabel', { amount: formatCurrency(project.budget) })}</span>
               </div>
             )}
             <div className="flex items-center gap-2">
               <Calendar className="h-4 w-4" />
-              <span>Created: {formatDate(project.createdAt)}</span>
+              <span>{t('project:pdCreatedLabel', { date: formatDate(project.createdAt) })}</span>
             </div>
           </div>
 
@@ -491,19 +493,19 @@ export function ProjectDetail() {
           <div className="grid grid-cols-4 gap-4 mt-6">
             <div className="text-center p-3 bg-muted rounded-lg">
               <div className="text-2xl font-bold">{taskStats.total}</div>
-              <div className="text-xs text-muted-foreground">Total Tasks</div>
+              <div className="text-xs text-muted-foreground">{t('project:pdTotalTasksLabel')}</div>
             </div>
             <div className="text-center p-3 bg-muted rounded-lg">
               <div className="text-2xl font-bold text-yellow-600">{taskStats.inProgress}</div>
-              <div className="text-xs text-muted-foreground">In Progress</div>
+              <div className="text-xs text-muted-foreground">{t('tasks:statusInProgressOption')}</div>
             </div>
             <div className="text-center p-3 bg-muted rounded-lg">
               <div className="text-2xl font-bold text-green-600">{taskStats.done}</div>
-              <div className="text-xs text-muted-foreground">Completed</div>
+              <div className="text-xs text-muted-foreground">{t('project:pdCompletedLabel')}</div>
             </div>
             <div className="text-center p-3 bg-muted rounded-lg">
               <div className="text-2xl font-bold">{notes.length}</div>
-              <div className="text-xs text-muted-foreground">Notes</div>
+              <div className="text-xs text-muted-foreground">{t('project:pdNotesLabel')}</div>
             </div>
           </div>
         </div>
@@ -519,87 +521,87 @@ export function ProjectDetail() {
         <TabsList className="flex-wrap h-auto gap-1">
           <TabsTrigger value="brief" className="gap-2">
             <Sparkles className="h-4 w-4" />
-            Brief
+            {t('project:pdTabBrief')}
           </TabsTrigger>
           <TabsTrigger value="tasks" className="gap-2">
             <ListTodo className="h-4 w-4" />
-            Tasks ({tasks.length})
+            {t('project:pdTabTasksCount', { n: tasks.length })}
           </TabsTrigger>
           <TabsTrigger value="gantt" className="gap-2">
             <GanttIcon className="h-4 w-4" />
-            Gantt
+            {t('project:pdTabGantt')}
           </TabsTrigger>
           <TabsTrigger value="rfi" className="gap-2">
             <ClipboardList className="h-4 w-4" />
-            RFI
+            {t('project:pdTabRfi')}
           </TabsTrigger>
           <TabsTrigger value="transmittals" className="gap-2">
             <Send className="h-4 w-4" />
-            Transmittals
+            {t('project:pdTabTransmittals')}
           </TabsTrigger>
 <TabsTrigger value="photos" className="gap-2">
              <Camera className="h-4 w-4" />
-             Photos
+             {t('project:pdTabPhotos')}
            </TabsTrigger>
            <TabsTrigger value="folder" className="gap-2">
              <FolderOpen className="h-4 w-4" />
-             Folder
+             {t('project:pdTabFolder')}
            </TabsTrigger>
           <TabsTrigger value="time" className="gap-2">
             <Clock className="h-4 w-4" />
-            Time
+            {t('project:pdTabTime')}
           </TabsTrigger>
           <TabsTrigger value="notes" className="gap-2">
             <FileText className="h-4 w-4" />
-            Notes ({notes.length})
+            {t('project:pdTabNotesCount', { n: notes.length })}
           </TabsTrigger>
           <TabsTrigger value="events" className="gap-2">
             <CalendarDays className="h-4 w-4" />
-            Events ({events.length})
+            {t('project:pdTabEventsCount', { n: events.length })}
           </TabsTrigger>
           <TabsTrigger value="knowledge" className="gap-2">
             <BookOpen className="h-4 w-4" />
-            Knowledge ({linkedKnowledgeBases.length})
+            {t('project:pdTabKnowledgeCount', { n: linkedKnowledgeBases.length })}
           </TabsTrigger>
           <TabsTrigger value="finance" className="gap-2">
             <DollarSign className="h-4 w-4" />
-            Finance
+            {t('project:pdTabFinance')}
           </TabsTrigger>
           <TabsTrigger value="deliverables" className="gap-2">
             <Package className="h-4 w-4" />
-            Deliverables
+            {t('project:pdTabDeliverables')}
           </TabsTrigger>
           <TabsTrigger value="meetings" className="gap-2">
             <Brain className="h-4 w-4" />
-            Meetings
+            {t('project:pdTabMeetings')}
           </TabsTrigger>
           <TabsTrigger value="handover" className="gap-2">
             <FileOutput className="h-4 w-4" />
-            Hand-Over
+            {t('project:pdTabHandOver')}
           </TabsTrigger>
           <TabsTrigger value="costs" className="gap-2">
             <Calculator className="h-4 w-4" />
-            Costs
+            {t('project:pdTabCosts')}
           </TabsTrigger>
           <TabsTrigger value="change-orders" className="gap-2">
             <FileSignature className="h-4 w-4" />
-            Change Orders
+            {t('project:pdTabChangeOrders')}
           </TabsTrigger>
            <TabsTrigger value="risks" className="gap-2">
              <Shield className="h-4 w-4" />
-             Risks
+             {t('project:pdTabRisks')}
            </TabsTrigger>
           <TabsTrigger value="submittals" className="gap-2">
             <FileCheck className="h-4 w-4" />
-            Submittals
+            {t('project:pdTabSubmittals')}
           </TabsTrigger>
           <TabsTrigger value="contacts" className="gap-2">
             <Users className="h-4 w-4" />
-            Contacts
+            {t('project:pdTabContacts')}
           </TabsTrigger>
           <TabsTrigger value="procurement" className="gap-2">
             <Gavel className="h-4 w-4" />
-            Procurement
+            {t('project:pdTabProcurement')}
           </TabsTrigger>
           <TabsTrigger value="coordination" className="gap-2">
             <GitMerge className="h-4 w-4" />
@@ -607,7 +609,7 @@ export function ProjectDetail() {
           </TabsTrigger>
           <TabsTrigger value="emails" className="gap-2">
             <Mail className="h-4 w-4" />
-            Emails
+            {t('project:pdTabEmails')}
           </TabsTrigger>
         </TabsList>
 
@@ -618,9 +620,9 @@ export function ProjectDetail() {
         <TabsContent value="tasks" className="space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-xl font-semibold">Tasks</h2>
+              <h2 className="text-xl font-semibold">{t('project:pdTasksTitle')}</h2>
               <p className="text-sm text-muted-foreground">
-                {taskStats.done}/{taskStats.total} completed
+                {t('project:pdTasksCompletedSubtitle', { done: taskStats.done, total: taskStats.total })}
               </p>
             </div>
             <CreateTaskDialog projectId={id!} onTaskCreated={loadProjectData} />
@@ -638,8 +640,8 @@ export function ProjectDetail() {
         <TabsContent value="gantt" className="space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-xl font-semibold">Gantt Chart</h2>
-              <p className="text-sm text-muted-foreground">Visual timeline and task dependencies</p>
+              <h2 className="text-xl font-semibold">{t('project:pdGanttTitle')}</h2>
+              <p className="text-sm text-muted-foreground">{t('project:pdGanttSubtitle')}</p>
             </div>
             <CreateTaskDialog
               projectId={id}
@@ -648,7 +650,7 @@ export function ProjectDetail() {
               trigger={
                 <Button size="sm" className="gap-2">
                   <Plus className="h-4 w-4" />
-                  New Task
+                  {t('project:pdNewTaskButton')}
                 </Button>
               }
             />
@@ -656,7 +658,7 @@ export function ProjectDetail() {
           {tasks.length === 0 ? (
             <Card>
               <CardContent className="p-8 text-center text-muted-foreground">
-                No tasks to display. Create tasks with start and due dates to see them on the Gantt chart.
+                {t('project:pdNoTasksForGantt')}
               </CardContent>
             </Card>
           ) : (
@@ -684,8 +686,8 @@ export function ProjectDetail() {
         <TabsContent value="rfi" className="space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-xl font-semibold">RFI Tracker</h2>
-              <p className="text-sm text-muted-foreground">Request for Information management</p>
+              <h2 className="text-xl font-semibold">{t('project:pdRfiTrackerTitle')}</h2>
+              <p className="text-sm text-muted-foreground">{t('project:pdRfiTrackerSubtitle')}</p>
             </div>
           </div>
           <RFITracker project={project} />
@@ -694,9 +696,9 @@ export function ProjectDetail() {
 <TabsContent value="photos" className="space-y-4">
            <div className="flex items-center justify-between">
              <div>
-               <h2 className="text-xl font-semibold">Photo Documentation</h2>
+               <h2 className="text-xl font-semibold">{t('project:pdPhotoDocTitle')}</h2>
                <p className="text-sm text-muted-foreground">
-                 Site photos and progress documentation
+                 {t('project:pdPhotoDocSubtitle')}
                </p>
              </div>
            </div>
@@ -705,9 +707,9 @@ export function ProjectDetail() {
 
          <TabsContent value="folder" className="space-y-4">
            <div>
-             <h2 className="text-xl font-semibold mb-2">Project Folder</h2>
+             <h2 className="text-xl font-semibold mb-2">{t('project:pdProjectFolderTitle')}</h2>
              <p className="text-sm text-muted-foreground mb-4">
-               Attach a system folder for Atlas to read, write, and manage files.
+               {t('project:pdProjectFolderSubtitle')}
              </p>
            </div>
            <FolderBrowser projectId={id!} />
@@ -716,8 +718,8 @@ export function ProjectDetail() {
         <TabsContent value="time" className="space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-xl font-semibold">Time Tracking</h2>
-              <p className="text-sm text-muted-foreground">Track time spent on project tasks</p>
+              <h2 className="text-xl font-semibold">{t('project:pdTimeTrackingTitle')}</h2>
+              <p className="text-sm text-muted-foreground">{t('project:pdTimeTrackingSubtitle')}</p>
             </div>
           </div>
           <TimeTracker
@@ -729,18 +731,18 @@ export function ProjectDetail() {
         <TabsContent value="notes" className="space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-xl font-semibold">Notes</h2>
-              <p className="text-sm text-muted-foreground">Project documentation and notes</p>
+              <h2 className="text-xl font-semibold">{t('project:pdNotesLabel')}</h2>
+              <p className="text-sm text-muted-foreground">{t('project:pdNotesSubtitle')}</p>
             </div>
             <Button onClick={() => navigate('/notes')}>
               <Plus className="mr-2 h-4 w-4" />
-              New Note
+              {t('project:pdNewNoteButton')}
             </Button>
           </div>
           {notes.length === 0 ? (
             <Card>
               <CardContent className="p-8 text-center text-muted-foreground">
-                No notes linked to this project yet.
+                {t('project:pdNoNotesLinked')}
               </CardContent>
             </Card>
           ) : (
@@ -756,10 +758,10 @@ export function ProjectDetail() {
                   </CardHeader>
                   <CardContent>
                     <p className="text-sm text-muted-foreground line-clamp-2">
-                      {note.plainText || 'No preview available'}
+                      {note.plainText || t('project:pdNoPreviewAvailable')}
                     </p>
                     <p className="text-xs text-muted-foreground mt-2">
-                      Updated: {formatDate(note.updatedAt)}
+                      {t('project:pdUpdatedLabel', { date: formatDate(note.updatedAt) })}
                     </p>
                   </CardContent>
                 </Card>
@@ -771,8 +773,8 @@ export function ProjectDetail() {
         <TabsContent value="events" className="space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-xl font-semibold">Events & Meetings</h2>
-              <p className="text-sm text-muted-foreground">Scheduled events for this project</p>
+              <h2 className="text-xl font-semibold">{t('project:pdEventsTitle')}</h2>
+              <p className="text-sm text-muted-foreground">{t('project:pdEventsSubtitle')}</p>
             </div>
             <div className="flex gap-2">
               <CreateEventDialog
@@ -781,13 +783,13 @@ export function ProjectDetail() {
                 trigger={
                   <Button size="sm">
                     <Plus className="mr-2 h-4 w-4" />
-                    New Event
+                    {t('project:pdNewEventButton')}
                   </Button>
                 }
               />
               <Button variant="outline" size="sm" onClick={() => navigate('/calendar')}>
                 <CalendarDays className="mr-2 h-4 w-4" />
-                Calendar View
+                {t('project:pdCalendarViewButton')}
               </Button>
             </div>
           </div>
@@ -805,9 +807,9 @@ export function ProjectDetail() {
             <div className="flex items-center justify-between rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3">
               <div className="flex items-center gap-2 text-sm text-amber-300">
                 {resumableSession.status === 'extracting' ? (
-                  <><Loader2 className="h-4 w-4 animate-spin" /><span>Scaffold extraction is still running in the background…</span></>
+                  <><Loader2 className="h-4 w-4 animate-spin" /><span>{t('project:pdScaffoldStillRunning')}</span></>
                 ) : (
-                  <><BrickWall className="h-4 w-4" /><span>A scaffold review is waiting — {resumableSession.pendingItems?.length ?? 0} items extracted and ready to apply.</span></>
+                  <><BrickWall className="h-4 w-4" /><span>{t('project:pdScaffoldReadyToApply', { n: resumableSession.pendingItems?.length ?? 0 })}</span></>
                 )}
               </div>
               {resumableSession.status === 'reviewing' && (
@@ -820,16 +822,16 @@ export function ProjectDetail() {
                     setScaffoldOpen(true);
                   }}
                 >
-                  Resume Review
+                  {t('project:pdResumeReviewButton')}
                 </Button>
               )}
             </div>
           )}
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-xl font-semibold">Knowledge Bases</h2>
+              <h2 className="text-xl font-semibold">{t('project:pdKnowledgeBasesTitle')}</h2>
               <p className="text-sm text-muted-foreground">
-                Document libraries linked to this project for AI context
+                {t('project:pdKnowledgeBasesSubtitle')}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -845,7 +847,7 @@ export function ProjectDetail() {
                     ) : (
                       <BrickWall className="mr-2 h-4 w-4" />
                     )}
-                    {scaffolding ? 'Extracting…' : '🧱 Scaffold Project'}
+                    {scaffolding ? t('project:pdExtractingEllipsis') : t('project:pdScaffoldProjectButton')}
                   </Button>
                   {scaffolding && scaffoldProgress && (
                     <p className="text-xs text-muted-foreground max-w-xs text-right truncate" title={scaffoldProgress}>
@@ -859,14 +861,14 @@ export function ProjectDetail() {
                 size="sm"
                 onClick={handleSaveAsTemplate}
                 className="text-xs gap-1.5"
-                title="Save this project's structure as a reusable template"
+                title={t('project:pdSaveAsTemplateTooltip')}
               >
                 <Bookmark className="h-3.5 w-3.5" />
-                Save as Template
+                {t('project:pdSaveAsTemplateButton')}
               </Button>
               <Button onClick={() => navigate('/notebook')}>
                 <Plus className="mr-2 h-4 w-4" />
-                Go to Notebook
+                {t('project:pdGoToNotebookButton')}
               </Button>
             </div>
           </div>
@@ -874,7 +876,7 @@ export function ProjectDetail() {
           {/* Linked Knowledge Bases */}
           {linkedKnowledgeBases.length > 0 && (
             <div className="space-y-2">
-              <h3 className="text-sm font-medium">Linked Libraries</h3>
+              <h3 className="text-sm font-medium">{t('project:pdLinkedLibrariesTitle')}</h3>
               <div className="grid gap-3 md:grid-cols-2">
                 {linkedKnowledgeBases.map((kb) => (
                   <Card key={kb.id}>
@@ -882,7 +884,7 @@ export function ProjectDetail() {
                       <div>
                         <h4 className="font-medium">{kb.name}</h4>
                         <p className="text-sm text-muted-foreground">
-                          {kb.documentCount} document{kb.documentCount !== 1 ? 's' : ''}
+                          {kb.documentCount === 1 ? t('project:pdDocumentCountOne', { n: kb.documentCount }) : t('project:pdDocumentCountOther', { n: kb.documentCount })}
                         </p>
                       </div>
                       <Button
@@ -903,7 +905,7 @@ export function ProjectDetail() {
           {/* Available Knowledge Bases to Link */}
           {unlinkedKnowledgeBases.length > 0 && (
             <div className="space-y-2">
-              <h3 className="text-sm font-medium text-muted-foreground">Available Libraries</h3>
+              <h3 className="text-sm font-medium text-muted-foreground">{t('project:pdAvailableLibrariesTitle')}</h3>
               <div className="grid gap-3 md:grid-cols-2">
                 {unlinkedKnowledgeBases.map((kb) => (
                   <Card key={kb.id} className="border-dashed">
@@ -911,7 +913,7 @@ export function ProjectDetail() {
                       <div>
                         <h4 className="font-medium text-muted-foreground">{kb.name}</h4>
                         <p className="text-sm text-muted-foreground">
-                          {kb.documentCount} document{kb.documentCount !== 1 ? 's' : ''}
+                          {kb.documentCount === 1 ? t('project:pdDocumentCountOne', { n: kb.documentCount }) : t('project:pdDocumentCountOther', { n: kb.documentCount })}
                         </p>
                       </div>
                       <Button
@@ -920,7 +922,7 @@ export function ProjectDetail() {
                         onClick={() => handleLinkKnowledgeBase(kb.id)}
                       >
                         <Link2 className="h-4 w-4 mr-1" />
-                        Link
+                        {t('project:pdLinkButton')}
                       </Button>
                     </CardContent>
                   </Card>
@@ -932,7 +934,7 @@ export function ProjectDetail() {
           {linkedKnowledgeBases.length === 0 && unlinkedKnowledgeBases.length === 0 && (
             <Card>
               <CardContent className="p-8 text-center text-muted-foreground">
-                No knowledge bases available. Create one in the Notebook section.
+                {t('project:pdNoKnowledgeBasesAvailable')}
               </CardContent>
             </Card>
           )}
@@ -1001,9 +1003,9 @@ export function ProjectDetail() {
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        title="Delete Project"
-        description={`Are you sure you want to delete "${project.name}"? This will also delete all associated tasks, notes, and events. This action cannot be undone.`}
-        confirmText="Delete"
+        title={t('project:pdDeleteProjectTitle')}
+        description={t('project:pdDeleteProjectConfirmDescription', { name: project.name })}
+        confirmText={t('common:delete')}
         variant="destructive"
         onConfirm={handleDelete}
         loading={deleting}

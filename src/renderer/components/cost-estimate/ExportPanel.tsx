@@ -5,6 +5,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
     Download,
     FileSpreadsheet,
@@ -29,6 +30,7 @@ interface ExportPanelProps {
 export function ExportPanel({ className = '' }: ExportPanelProps) {
     const { document, isExporting, setExporting } = useEstimateStore();
     const toast = useToast();
+    const { t } = useTranslation(['costEstimate', 'common']);
 
     const isDark = globalThis.document?.documentElement?.classList?.contains('dark') ?? false;
 
@@ -41,8 +43,8 @@ export function ExportPanel({ className = '' }: ExportPanelProps) {
         return (
             <div className={cn('text-center py-12', isDark ? 'text-gray-500' : 'text-gray-400', className)}>
                 <Download className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                <p>No document to export</p>
-                <p className="text-sm">Import a cost estimate first</p>
+                <p>{t('costEstimate:exportNoDocumentTitle')}</p>
+                <p className="text-sm">{t('costEstimate:exportNoDocumentHint')}</p>
             </div>
         );
     }
@@ -103,11 +105,11 @@ export function ExportPanel({ className = '' }: ExportPanelProps) {
             });
 
             if (result) {
-                toast.success(`Cost estimate saved to notebook successfully`);
+                toast.success(t('costEstimate:exportSaveToNotebookSuccess'));
             }
         } catch (error) {
             console.error('Failed to save to notebook:', error);
-            toast.error('Failed to save cost estimate to notebook');
+            toast.error(t('costEstimate:exportSaveToNotebookFailed'));
         } finally {
             setIsSavingToNotebook(false);
         }
@@ -116,13 +118,14 @@ export function ExportPanel({ className = '' }: ExportPanelProps) {
     const generateNotebookContent = (doc: typeof document): string => {
         if (!doc) return '';
 
+        const notAvailable = t('costEstimate:notAvailable');
         let content = `# ${doc.title}\n\n`;
-        content += `**Project:** ${doc.metadata?.projectName || 'N/A'}\n`;
-        content += `**Currency:** ${doc.currency}\n`;
-        content += `**Grand Total:** ${formatCurrency(doc.grandTotal || 0, doc.currency)}\n\n`;
+        content += `${t('costEstimate:notebookProjectLabel')} ${doc.metadata?.projectName || notAvailable}\n`;
+        content += `${t('costEstimate:notebookCurrencyLabel')} ${doc.currency}\n`;
+        content += `${t('costEstimate:notebookGrandTotalLabel')} ${formatCurrency(doc.grandTotal || 0, doc.currency)}\n\n`;
 
-        content += `## Summary\n\n`;
-        content += `| Section | Total |\n`;
+        content += `${t('costEstimate:notebookSummaryHeading')}\n\n`;
+        content += `| ${t('costEstimate:notebookSectionColumn')} | ${t('common:total')} |\n`;
         content += `|---------|-------|\n`;
 
         if (doc.summaryTotals) {
@@ -131,11 +134,11 @@ export function ExportPanel({ className = '' }: ExportPanelProps) {
             });
         }
 
-        content += `\n## Detailed Breakdown\n\n`;
+        content += `\n${t('costEstimate:notebookDetailedBreakdownHeading')}\n\n`;
 
         doc.sheets.forEach(sheet => {
             content += `### ${sheet.name}\n\n`;
-            content += `| Code | Description | Quantity | Unit | Unit Price | Line Total |\n`;
+            content += `| ${t('costEstimate:notebookCodeColumn')} | ${t('common:description')} | ${t('costEstimate:notebookQuantityColumn')} | ${t('costEstimate:notebookUnitColumn')} | ${t('costEstimate:notebookUnitPriceColumn')} | ${t('costEstimate:notebookLineTotalColumn')} |\n`;
             content += `|------|-------------|----------|------|------------|------------|\n`;
 
             sheet.rows.filter(row => row.rowType === 'item').forEach(row => {
@@ -146,10 +149,10 @@ export function ExportPanel({ className = '' }: ExportPanelProps) {
         });
 
         if (doc.metadata?.notes) {
-            content += `## Notes\n\n${doc.metadata.notes}\n\n`;
+            content += `${t('costEstimate:notebookNotesHeading')}\n\n${doc.metadata.notes}\n\n`;
         }
 
-        content += `---\n*Generated from cost estimate on ${formatDate(Date.now())}*`;
+        content += `---\n*${t('costEstimate:notebookGeneratedFooter', { date: formatDate(Date.now()) })}*`;
 
         return content;
     };

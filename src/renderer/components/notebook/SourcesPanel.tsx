@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Card } from '../ui/card';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -62,6 +63,7 @@ export function SourcesPanel({
   allSelected,
   onPasteText,
 }: SourcesPanelProps) {
+  const { t } = useTranslation(['notebook', 'common']);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [filterType, setFilterType] = useState<string>('all');
@@ -189,16 +191,16 @@ export function SourcesPanel({
       {/* Header */}
       <div className="p-3 border-b bg-muted/30">
         <div className="flex items-center justify-between mb-2">
-          <h3 className="font-semibold text-xs uppercase tracking-wider">Sources</h3>
+          <h3 className="font-semibold text-xs uppercase tracking-wider">{t('notebook:sourcesTitle')}</h3>
           <div className="flex items-center gap-1.5">
             {onToggleSelectAll && documents.length > 0 && (
               <input
                 type="checkbox"
-                title={allSelected ? 'Deselect all' : 'Select all'}
+                title={allSelected ? t('notebook:sourcesDeselectAll') : t('notebook:sourcesSelectAll')}
                 checked={!!allSelected}
                 onChange={onToggleSelectAll}
                 className="h-3 w-3 rounded cursor-pointer accent-primary"
-                aria-label={allSelected ? 'Deselect all documents' : 'Select all documents'}
+                aria-label={allSelected ? t('notebook:sourcesDeselectAllDocuments') : t('notebook:sourcesSelectAllDocuments')}
               />
             )}
             <Badge variant="secondary" className="text-xs">
@@ -211,11 +213,11 @@ export function SourcesPanel({
         <div className="relative mb-2">
           <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" aria-hidden="true" />
           <Input
-            placeholder="Search..."
+            placeholder={t('notebook:sourcesSearchDocuments')}
             className="pl-7 h-7 text-xs"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            aria-label="Search documents"
+            aria-label={t('notebook:sourcesSearchDocuments')}
           />
         </div>
 
@@ -227,12 +229,12 @@ export function SourcesPanel({
             value={filterType}
             onChange={(e) => setFilterType(e.target.value)}
           >
-            <option value="all">All</option>
-            <option value="pdf">PDF</option>
-            <option value="word">Word</option>
-            <option value="excel">Excel</option>
-            <option value="image">Images</option>
-            <option value="text">Text/Code</option>
+            <option value="all">{t('notebook:sourcesFilterAll')}</option>
+            <option value="pdf">{t('notebook:sourcesFilterPdf')}</option>
+            <option value="word">{t('notebook:sourcesFilterWord')}</option>
+            <option value="excel">{t('notebook:sourcesFilterExcel')}</option>
+            <option value="image">{t('notebook:sourcesFilterImages')}</option>
+            <option value="text">{t('notebook:sourcesFilterTextCode')}</option>
           </select>
           {archivedCount > 0 && (
             <button
@@ -241,7 +243,7 @@ export function SourcesPanel({
                 ? 'bg-muted text-foreground border-border'
                 : 'text-muted-foreground border-transparent hover:border-border'
                 }`}
-              title={showArchived ? 'Show active documents' : `Show ${archivedCount} archived`}
+              title={showArchived ? t('notebook:sourcesShowActive') : t('notebook:sourcesShowArchived', { n: archivedCount })}
             >
               <Archive className="h-2.5 w-2.5" />
               {archivedCount}
@@ -261,7 +263,7 @@ export function SourcesPanel({
         >
           <Upload className="h-6 w-6 text-muted-foreground mx-auto mb-2" />
           <p className="text-xs text-muted-foreground mb-2">
-            Drop files or click to browse
+            {t('notebook:sourcesDropHint')}
           </p>
           <div className="flex flex-col gap-2">
             <Button
@@ -269,10 +271,10 @@ export function SourcesPanel({
               variant="outline"
               className="text-xs h-8 px-4 w-full"
               onClick={handleBrowseClick}
-              title={isBrowser ? "Browse files" : "Use native file browser"}
+              title={isBrowser ? t('notebook:sourcesBrowseFiles') : t('notebook:sourcesUseNativeBrowser')}
             >
               <FolderOpen className="h-4 w-4 mr-2" />
-              Browse Documents
+              {t('notebook:sourcesBrowseDocuments')}
             </Button>
             {onPasteText && (
               <Button
@@ -282,7 +284,7 @@ export function SourcesPanel({
                 onClick={() => setPasteDialogOpen(true)}
               >
                 <ClipboardPaste className="h-3.5 w-3.5 mr-2" />
-                Paste Text
+                {t('notebook:sourcesPasteText')}
               </Button>
             )}
 
@@ -331,17 +333,17 @@ export function SourcesPanel({
                       <h4 className="font-medium text-xs truncate">{doc.name}</h4>
                       {digest && (
                         <Badge variant="outline" className="text-[9px] h-3.5 px-1 text-primary border-primary/30 shrink-0">
-                          Digest
+                          {t('notebook:sourcesDigestBadge')}
                         </Badge>
                       )}
                       {projectState && (
                         <Badge variant="outline" className="text-[9px] h-3.5 px-1 text-violet-600 border-violet-300 shrink-0">
-                          Memory
+                          {t('notebook:sourcesMemoryBadge')}
                         </Badge>
                       )}
                       {archived && (
                         <Badge variant="outline" className="text-[9px] h-3.5 px-1 text-muted-foreground shrink-0">
-                          Archived
+                          {t('notebook:sourcesArchivedBadge')}
                         </Badge>
                       )}
                     </div>
@@ -368,7 +370,7 @@ export function SourcesPanel({
                         variant="ghost"
                         size="icon"
                         className="h-5 w-5 opacity-60 hover:opacity-100 transition-opacity"
-                        title="Restore document"
+                        title={t('notebook:sourcesRestoreDocument')}
                         onClick={(e) => {
                           e.stopPropagation();
                           onUnarchiveDocument(doc);
@@ -381,7 +383,7 @@ export function SourcesPanel({
                         variant="ghost"
                         size="icon"
                         className="h-5 w-5 opacity-40 hover:opacity-100 transition-opacity text-destructive"
-                        title="Delete document"
+                        title={t('notebook:sourcesDeleteDocument')}
                         onClick={(e) => {
                           e.stopPropagation();
                           onDeleteDocument(doc.id);
@@ -395,7 +397,7 @@ export function SourcesPanel({
                         variant="ghost"
                         size="icon"
                         className="h-5 w-5 opacity-40 hover:opacity-100 transition-opacity"
-                        title="View document in results panel"
+                        title={t('notebook:sourcesViewDocument')}
                         onClick={(e) => {
                           e.stopPropagation();
                           onViewDocument(doc);
@@ -413,8 +415,8 @@ export function SourcesPanel({
           {filteredDocuments.length === 0 && (
             <div className="text-center py-6 text-muted-foreground">
               <FileText className="h-8 w-8 mx-auto mb-2 opacity-30" />
-              <p className="text-xs">No documents</p>
-              <p className="text-xs">Upload files</p>
+              <p className="text-xs">{t('notebook:sourcesNoDocuments')}</p>
+              <p className="text-xs">{t('notebook:sourcesUploadFiles')}</p>
             </div>
           )}
         </div>
@@ -424,23 +426,23 @@ export function SourcesPanel({
       <Dialog open={pasteDialogOpen} onOpenChange={setPasteDialogOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Add Text to Knowledge Base</DialogTitle>
+            <DialogTitle>{t('notebook:sourcesPasteDialogTitle')}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
-              <Label htmlFor="paste-title">Title</Label>
+              <Label htmlFor="paste-title">{t('notebook:sourcesPasteTitleLabel')}</Label>
               <Input
                 id="paste-title"
-                placeholder="e.g. Meeting notes, Site report..."
+                placeholder={t('notebook:sourcesPasteTitlePlaceholder')}
                 value={pasteTitle}
                 onChange={(e) => setPasteTitle(e.target.value)}
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="paste-content">Content</Label>
+              <Label htmlFor="paste-content">{t('notebook:sourcesPasteContentLabel')}</Label>
               <Textarea
                 id="paste-content"
-                placeholder="Paste or type your text here..."
+                placeholder={t('notebook:sourcesPasteContentPlaceholder')}
                 className="min-h-[180px] resize-y text-sm"
                 value={pasteContent}
                 onChange={(e) => setPasteContent(e.target.value)}
@@ -449,13 +451,13 @@ export function SourcesPanel({
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setPasteDialogOpen(false)}>
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button
               onClick={handlePasteConfirm}
               disabled={!pasteTitle.trim() || !pasteContent.trim() || pasteSaving}
             >
-              {pasteSaving ? 'Adding...' : 'Add to Sources'}
+              {pasteSaving ? t('notebook:sourcesPasteAdding') : t('notebook:sourcesPasteAddToSources')}
             </Button>
           </DialogFooter>
         </DialogContent>

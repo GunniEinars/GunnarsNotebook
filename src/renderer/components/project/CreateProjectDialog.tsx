@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -30,6 +31,7 @@ interface CreateProjectDialogProps {
 
 export function CreateProjectDialog({ onProjectCreated, trigger }: CreateProjectDialogProps) {
   const toast = useToast();
+  const { t } = useTranslation(['project', 'common']);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState('');
@@ -70,19 +72,19 @@ export function CreateProjectDialog({ onProjectCreated, trigger }: CreateProject
     const errors: Record<string, string> = {};
 
     if (!name.trim()) {
-      errors.name = 'Project name is required';
+      errors.name = t('project:nameRequiredError');
     } else if (name.length < 2) {
-      errors.name = 'Name must be at least 2 characters';
+      errors.name = t('project:nameTooShortError');
     } else if (name.length > 100) {
-      errors.name = 'Name must be less than 100 characters';
+      errors.name = t('project:nameTooLongError');
     }
 
     if (description && description.length > 1000) {
-      errors.description = 'Description must be less than 1000 characters';
+      errors.description = t('project:descriptionTooLongError');
     }
 
     if (budget && isNaN(parseFloat(budget))) {
-      errors.budget = 'Must be a valid number';
+      errors.budget = t('project:mustBeValidNumberError');
     }
 
     setFieldErrors(errors);
@@ -169,7 +171,7 @@ export function CreateProjectDialog({ onProjectCreated, trigger }: CreateProject
       }, 100);
     } catch (error) {
       console.error('Failed to create project:', error);
-      toast.error('Create failed', 'Could not create project. Check console for details.');
+      toast.error(t('project:createFailed'), t('project:createProjectFailedDetail'));
     } finally {
       setLoading(false);
     }
@@ -188,19 +190,19 @@ export function CreateProjectDialog({ onProjectCreated, trigger }: CreateProject
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>{trigger || <Button>New Project</Button>}</DialogTrigger>
+      <DialogTrigger asChild>{trigger || <Button>{t('project:newProjectTrigger')}</Button>}</DialogTrigger>
       <DialogContent className="sm:max-w-[525px]">
         <DialogHeader>
-          <DialogTitle>Create New Project</DialogTitle>
+          <DialogTitle>{t('project:createProjectDialogTitle')}</DialogTitle>
           <DialogDescription>
-            Create a new project to organize your tasks and manage your work.
+            {t('project:createProjectDialogDescription')}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit}>
           <div className="grid gap-4 py-4">
             <div className="grid gap-2">
               <Label htmlFor="name">
-                Project Name{' '}
+                {t('project:projectNameLabel')}{' '}
                 <span className="text-red-500" aria-hidden="true">
                   *
                 </span>
@@ -209,7 +211,7 @@ export function CreateProjectDialog({ onProjectCreated, trigger }: CreateProject
                 id="name"
                 value={name}
                 onChange={(e) => handleFieldChange('name', e.target.value)}
-                placeholder="My Awesome Project"
+                placeholder={t('project:projectNamePlaceholder')}
                 required
                 aria-required="true"
                 aria-invalid={!!fieldErrors.name}
@@ -227,25 +229,25 @@ export function CreateProjectDialog({ onProjectCreated, trigger }: CreateProject
                 </p>
               ) : (
                 <p id="name-help" className="text-xs text-muted-foreground">
-                  Enter a unique name for this project
+                  {t('project:projectNameHelp')}
                 </p>
               )}
             </div>
 
             <div className="grid gap-2">
-              <Label htmlFor="project-nr">Project Number</Label>
+              <Label htmlFor="project-nr">{t('project:projectNumber')}</Label>
               <Input
                 id="project-nr"
                 value={projectNr}
                 onChange={(e) => setProjectNr(e.target.value)}
                 placeholder="e.g. 19237-004"
               />
-              <p className="text-xs text-muted-foreground">Optional project / contract number</p>
+              <p className="text-xs text-muted-foreground">{t('project:projectNumberHelp')}</p>
             </div>
 
             <div className="grid gap-2">
               <Label htmlFor="type">
-                Project Type{' '}
+                {t('project:projectType')}{' '}
                 <span className="text-red-500" aria-hidden="true">
                   *
                 </span>
@@ -255,17 +257,17 @@ export function CreateProjectDialog({ onProjectCreated, trigger }: CreateProject
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="construction">🏗️ Construction</SelectItem>
-                  <SelectItem value="software">💻 Software</SelectItem>
-                  <SelectItem value="general">📋 General</SelectItem>
-                  <SelectItem value="research">🔬 Research</SelectItem>
-                  <SelectItem value="design">🎨 Design</SelectItem>
+                  <SelectItem value="construction">{t('project:projectTypeConstruction')}</SelectItem>
+                  <SelectItem value="software">{t('project:projectTypeSoftware')}</SelectItem>
+                  <SelectItem value="general">{t('project:projectTypeGeneral')}</SelectItem>
+                  <SelectItem value="research">{t('project:projectTypeResearch')}</SelectItem>
+                  <SelectItem value="design">{t('project:projectTypeDesign')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
             <div className="grid gap-2">
-              <Label htmlFor="budget">Budget (optional)</Label>
+              <Label htmlFor="budget">{t('project:budgetOptionalLabel')}</Label>
               <Input
                 id="budget"
                 type="number"
@@ -289,29 +291,29 @@ export function CreateProjectDialog({ onProjectCreated, trigger }: CreateProject
                 </p>
               ) : (
                 <p id="budget-help" className="text-xs text-muted-foreground">
-                  Optional budget for this project
+                  {t('project:budgetHelp')}
                 </p>
               )}
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
-                <Label>Start Date</Label>
-                <DatePicker date={startDate} setDate={setStartDate} placeholder="Pick start date" />
+                <Label>{t('common:startDate')}</Label>
+                <DatePicker date={startDate} setDate={setStartDate} placeholder={t('project:pickStartDate')} />
               </div>
               <div className="grid gap-2">
-                <Label>End Date</Label>
-                <DatePicker date={endDate} setDate={setEndDate} placeholder="Pick end date" />
+                <Label>{t('common:endDate')}</Label>
+                <DatePicker date={endDate} setDate={setEndDate} placeholder={t('project:pickEndDate')} />
               </div>
             </div>
 
             <div className="grid gap-2">
-              <Label htmlFor="description">Description</Label>
+              <Label htmlFor="description">{t('common:description')}</Label>
               <Textarea
                 id="description"
                 value={description}
                 onChange={(e) => handleFieldChange('description', e.target.value)}
-                placeholder="What is this project about?"
+                placeholder={t('project:projectDescriptionPlaceholder')}
                 rows={3}
                 aria-invalid={!!fieldErrors.description}
                 aria-describedby={
@@ -330,7 +332,7 @@ export function CreateProjectDialog({ onProjectCreated, trigger }: CreateProject
                 </p>
               ) : (
                 <p id="description-help" className="text-xs text-muted-foreground">
-                  Optional description for this project
+                  {t('project:descriptionHelp')}
                 </p>
               )}
             </div>
@@ -340,11 +342,11 @@ export function CreateProjectDialog({ onProjectCreated, trigger }: CreateProject
                 <div className="flex items-center gap-2">
                   <BookOpen className="h-4 w-4 text-primary" />
                   <Label htmlFor="create-notebook" className="font-medium cursor-pointer">
-                    Create Project Notebook
+                    {t('project:createProjectNotebookLabel')}
                   </Label>
                 </div>
                 <p className="text-[10px] text-muted-foreground">
-                  Automatically link a dedicated notebook to this project.
+                  {t('project:createProjectNotebookHelp')}
                 </p>
               </div>
               <Switch
@@ -362,10 +364,10 @@ export function CreateProjectDialog({ onProjectCreated, trigger }: CreateProject
               onClick={() => setOpen(false)}
               disabled={loading}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button type="submit" disabled={loading || !name}>
-              {loading ? 'Creating...' : 'Create Project'}
+              {loading ? t('project:creatingEllipsis') : t('project:createProjectButton')}
             </Button>
           </DialogFooter>
         </form>

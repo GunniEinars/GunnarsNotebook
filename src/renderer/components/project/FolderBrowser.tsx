@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/button';
 import {
   FolderOpen,
@@ -49,6 +50,7 @@ function joinPath(...segments: string[]): string {
  * Supports subdirectory navigation, file preview, and folder detachment.
  */
 export function FolderBrowser({ projectId }: FolderBrowserProps) {
+  const { t } = useTranslation(['project', 'common']);
   const [currentPath, setCurrentPath] = useState<string>('');
   const [rootPath, setRootPath] = useState<string>('');
   const [files, setFiles] = useState<FileEntry[]>([]);
@@ -96,12 +98,12 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
       }
     } catch (err) {
       console.error('[FolderBrowser] Failed to load contents:', err);
-      setError(`Failed to load folder: ${err instanceof Error ? err.message : String(err)}`);
+      setError(t('project:loadFolderFailed', { error: err instanceof Error ? err.message : String(err) }));
       setFiles([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   // Load folder contents when component mounts or attached folder changes
   useEffect(() => {
@@ -232,8 +234,8 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
     if (!currentPath) return;
 
     confirm(
-      'Delete file',
-      `Delete "${fileName}"? This cannot be undone.`,
+      t('project:deleteFileDialogTitle'),
+      t('project:deleteFileConfirmDescription', { name: fileName }),
       async () => {
         try {
           const filePath = joinPath(currentPath, fileName);
@@ -296,12 +298,12 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
           ) : (
             <FolderOpen className="h-4 w-4 mr-2" />
           )}
-          {rootPath ? 'Change Folder' : 'Attach Folder'}
+          {rootPath ? t('project:changeFolderButton') : t('project:attachFolderButton')}
         </Button>
         {rootPath && (
-          <Button variant="outline" size="sm" onClick={handleDetachFolder} title="Detach folder">
+          <Button variant="outline" size="sm" onClick={handleDetachFolder} title={t('project:detachFolderTooltip')}>
             <Unlink className="h-4 w-4 mr-1" />
-            Detach
+            {t('project:detachFolderButton')}
           </Button>
         )}
       </div>
@@ -319,7 +321,7 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
       {/* Root path display */}
       {rootPath && (
         <div className="text-sm">
-          <span className="text-muted-foreground">Root:</span>
+          <span className="text-muted-foreground">{t('project:rootColonLabel')}</span>
           <code className="block bg-muted p-2 rounded mt-1 text-xs break-all font-mono">
             {rootPath}
           </code>
@@ -369,9 +371,9 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
           <div className="flex items-center justify-between px-3 py-2 border-b bg-muted/30">
             <div className="flex items-center gap-2">
               {canNavigateUp && (
-                <Button size="sm" variant="ghost" onClick={handleNavigateUp} title="Go up">
+                <Button size="sm" variant="ghost" onClick={handleNavigateUp} title={t('project:goUpTooltip')}>
                   <ArrowUp className="h-3 w-3 mr-1" />
-                  Up
+                  {t('project:upButtonLabel')}
                 </Button>
               )}
               {creating ? (
@@ -389,11 +391,11 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
                       if (e.key === 'Enter') handleConfirmCreate();
                       if (e.key === 'Escape') cancelCreate();
                     }}
-                    placeholder={creating === 'file' ? 'New file name' : 'New folder name'}
+                    placeholder={creating === 'file' ? t('project:newFileNamePlaceholder') : t('project:newFolderNamePlaceholder')}
                     className="h-7 w-40 text-sm"
                   />
                   <Button size="sm" variant="ghost" onClick={handleConfirmCreate} className="h-7">
-                    Create
+                    {t('common:create')}
                   </Button>
                   <Button size="sm" variant="ghost" onClick={cancelCreate} className="h-7 w-7 p-0">
                     <X className="h-3 w-3" />
@@ -401,16 +403,16 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
                 </div>
               ) : (
                 <>
-                  <Button size="sm" variant="ghost" onClick={() => startCreate('file')} title="New file">
+                  <Button size="sm" variant="ghost" onClick={() => startCreate('file')} title={t('project:newFileTooltip')}>
                     <FilePlus className="h-3 w-3 mr-1" />
-                    File
+                    {t('project:fileButtonLabel')}
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => startCreate('folder')} title="New folder">
+                  <Button size="sm" variant="ghost" onClick={() => startCreate('folder')} title={t('project:newFolderTooltip')}>
                     <FolderPlus className="h-3 w-3 mr-1" />
-                    Folder
+                    {t('project:folderButtonLabel')}
                   </Button>
                   <span className="text-sm text-muted-foreground">
-                    {files.length} item{files.length !== 1 ? 's' : ''}
+                    {files.length === 1 ? t('project:itemCountOne', { n: files.length }) : t('project:itemCountOther', { n: files.length })}
                   </span>
                 </>
               )}
@@ -420,7 +422,7 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
               variant="ghost"
               onClick={() => loadFolderContents(currentPath)}
               disabled={loading}
-              title="Refresh"
+              title={t('project:refreshTooltip')}
             >
               <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
             </Button>
@@ -429,7 +431,7 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
           {/* File list */}
           <div className="max-h-72 overflow-y-auto">
             {files.length === 0 && !loading ? (
-              <div className="text-muted-foreground text-sm py-6 text-center">Empty folder</div>
+              <div className="text-muted-foreground text-sm py-6 text-center">{t('project:emptyFolderLabel')}</div>
             ) : (
               <div className="divide-y">
                 {files.map(file => (
@@ -472,7 +474,7 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
                               e.stopPropagation();
                               handleReadFile(file.name);
                             }}
-                            title="Preview"
+                            title={t('project:previewTooltip')}
                             className="h-6 w-6 p-0"
                           >
                             <Eye className="h-3 w-3" />
@@ -484,7 +486,7 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
                               e.stopPropagation();
                               handleDeleteFile(file.name);
                             }}
-                            title="Delete"
+                            title={t('common:delete')}
                             className="h-6 w-6 p-0 text-destructive hover:text-destructive"
                           >
                             <Trash2 className="h-3 w-3" />
@@ -508,7 +510,7 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
               <File className="h-4 w-4 text-muted-foreground" />
               <span className="text-sm font-medium">{previewFile.name}</span>
               {previewFile.truncated && (
-                <span className="text-xs text-muted-foreground">(truncated)</span>
+                <span className="text-xs text-muted-foreground">{t('project:truncatedLabel')}</span>
               )}
             </div>
             <Button
@@ -521,7 +523,7 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
             </Button>
           </div>
           <pre className="p-3 text-xs font-mono overflow-auto max-h-64 whitespace-pre-wrap break-all bg-background">
-            {previewFile.content || '(empty file or binary content)'}
+            {previewFile.content || t('project:emptyOrBinaryContent')}
           </pre>
         </div>
       )}
@@ -530,9 +532,9 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
       {!rootPath && (
         <div className="text-center py-8 border-2 border-dashed rounded-lg">
           <FolderOpen className="h-8 w-8 text-muted-foreground mx-auto mb-3" />
-          <p className="text-muted-foreground text-sm">No folder attached</p>
+          <p className="text-muted-foreground text-sm">{t('project:noFolderAttachedTitle')}</p>
           <p className="text-muted-foreground text-xs mt-1">
-            Attach a folder to let Atlas read and write files
+            {t('project:noFolderAttachedDesc')}
           </p>
         </div>
       )}
@@ -540,12 +542,12 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
       {/* AI capabilities info */}
       {rootPath && (
         <div className="text-xs text-muted-foreground bg-muted/50 p-2 rounded">
-          <p className="font-medium mb-1">Atlas can:</p>
+          <p className="font-medium mb-1">{t('project:atlasCanLabel')}</p>
           <ul className="list-disc list-inside space-y-0.5">
-            <li>Read files in this folder</li>
-            <li>Create/edit files and directories</li>
-            <li>List and navigate subdirectories</li>
-            <li>Delete files (with user confirmation)</li>
+            <li>{t('project:atlasCanReadFiles')}</li>
+            <li>{t('project:atlasCanCreateEdit')}</li>
+            <li>{t('project:atlasCanListNavigate')}</li>
+            <li>{t('project:atlasCanDelete')}</li>
           </ul>
         </div>
       )}

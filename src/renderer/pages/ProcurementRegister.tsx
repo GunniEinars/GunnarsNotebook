@@ -9,6 +9,7 @@
  */
 
 import { useState, useEffect, useCallback, Fragment } from 'react';
+import { useTranslation } from 'react-i18next';
 import { downloadCSV, printHtmlReport } from '../lib/exportUtils';
 import {
   Plus, Edit2, Trash2, X, Download, Printer, Gavel, ChevronRight, ChevronDown,
@@ -58,6 +59,30 @@ const PACKAGE_STATUS_COLOR: Record<string, string> = {
 
 const TL_DOT: Record<TrafficLight, string> = { red: 'bg-red-500', yellow: 'bg-amber-500', green: 'bg-green-500' };
 
+const PACKAGE_STATUS_LABEL_KEY: Record<string, string> = {
+  Planning: 'registers:procPkgStatusPlanning',
+  'Pre-Bid': 'registers:procPkgStatusPreBid',
+  Bidding: 'registers:procPkgStatusBidding',
+  Evaluation: 'registers:procPkgStatusEvaluation',
+  Award: 'registers:procPkgStatusAward',
+  Contract: 'registers:procPkgStatusContract',
+  Complete: 'registers:procPkgStatusComplete',
+  'On Hold': 'registers:procPkgStatusOnHold',
+  Cancelled: 'registers:procPkgStatusCancelled',
+};
+
+const BIDDER_STATUS_LABEL_KEY: Record<string, string> = {
+  Invited: 'registers:procBidderStatusInvited',
+  Confirmed: 'registers:procBidderStatusConfirmed',
+  'No Bid': 'registers:procBidderStatusNoBid',
+  Submitted: 'registers:procBidderStatusSubmitted',
+  'Under Evaluation': 'registers:procBidderStatusUnderEvaluation',
+  Shortlisted: 'registers:procBidderStatusShortlisted',
+  Winning: 'registers:procBidderStatusWinning',
+  'Non-Winning': 'registers:procBidderStatusNonWinning',
+  Disqualified: 'registers:procBidderStatusDisqualified',
+};
+
 const fmtDate = (ms?: number | null) => (ms ? formatDate(ms) : '—');
 const fmtMoney = (v?: number | null, ccy = 'ISK') => formatCurrency(v, ccy);
 
@@ -82,6 +107,7 @@ function PackageForm({
   onCancel: () => void;
 }) {
   const toast = useToast();
+  const { t } = useTranslation(['registers', 'common']);
   const [projectId, setProjectId] = useState(fixedProjectId || initial?.projectId || '');
   const [packageNo, setPackageNo] = useState(initial?.packageNo || '');
   const [name, setName] = useState(initial?.name || '');
@@ -98,8 +124,8 @@ function PackageForm({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) { toast.error('Package name is required'); return; }
-    if (!projectId) { toast.error('Project is required'); return; }
+    if (!name.trim()) { toast.error(t('registers:packageNameRequiredError')); return; }
+    if (!projectId) { toast.error(t('registers:submittalProjectRequiredError')); return; }
     setSaving(true);
     try {
       await onSave({
@@ -118,9 +144,9 @@ function PackageForm({
       <div className="grid grid-cols-2 gap-4">
         {!fixedProjectId && (
           <div className="col-span-2 space-y-1.5">
-            <Label>Project *</Label>
+            <Label>{t('registers:projectRequired')}</Label>
             <Select value={projectId} onValueChange={setProjectId}>
-              <SelectTrigger><SelectValue placeholder="Select project" /></SelectTrigger>
+              <SelectTrigger><SelectValue placeholder={t('registers:selectProject')} /></SelectTrigger>
               <SelectContent>
                 {projects.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
               </SelectContent>
@@ -128,58 +154,58 @@ function PackageForm({
           </div>
         )}
         <div className="space-y-1.5">
-          <Label htmlFor="pkgNo">Package No.</Label>
+          <Label htmlFor="pkgNo">{t('registers:packageNoLabel')}</Label>
           <Input id="pkgNo" value={packageNo} onChange={e => setPackageNo(e.target.value)} placeholder="02-02" />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="cat">Category</Label>
-          <Input id="cat" value={category} onChange={e => setCategory(e.target.value)} placeholder="Water / Power / …" />
+          <Label htmlFor="cat">{t('common:category')}</Label>
+          <Input id="cat" value={category} onChange={e => setCategory(e.target.value)} placeholder={t('registers:categoryExamplePlaceholder')} />
         </div>
         <div className="col-span-2 space-y-1.5">
-          <Label htmlFor="pname">Name *</Label>
+          <Label htmlFor="pname">{t('registers:nameRequired')}</Label>
           <Input id="pname" value={name} onChange={e => setName(e.target.value)} placeholder="Borehole Pumps" required />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="lead">Responsible Lead</Label>
+          <Label htmlFor="lead">{t('registers:responsibleLeadLabel')}</Label>
           <Input id="lead" value={respLead} onChange={e => setRespLead(e.target.value)} placeholder="Sindri" />
         </div>
         <div className="space-y-1.5">
-          <Label>Status</Label>
+          <Label>{t('common:status')}</Label>
           <Select value={status} onValueChange={setStatus}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
-              {PACKAGE_STATUSES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+              {PACKAGE_STATUSES.map(s => <SelectItem key={s} value={s}>{t(PACKAGE_STATUS_LABEL_KEY[s] ?? s)}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="val">Estimated Value</Label>
+          <Label htmlFor="val">{t('registers:estimatedValueLabel')}</Label>
           <Input id="val" type="number" value={estimatedValue} onChange={e => setEstimatedValue(e.target.value)} placeholder="0" />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="ccy">Currency</Label>
+          <Label htmlFor="ccy">{t('registers:currencyLabel')}</Label>
           <Input id="ccy" value={currency} onChange={e => setCurrency(e.target.value)} placeholder="ISK" />
         </div>
         <div className="space-y-1.5">
-          <Label>Bid Invitation</Label>
+          <Label>{t('registers:bidInvitationLabel')}</Label>
           <DatePicker date={bidInvitationDate} setDate={setBidInvitationDate} />
         </div>
         <div className="space-y-1.5">
-          <Label>Bid Close</Label>
+          <Label>{t('registers:bidCloseLabel')}</Label>
           <DatePicker date={bidCloseDate} setDate={setBidCloseDate} />
         </div>
         <div className="space-y-1.5">
-          <Label>Extension (if any)</Label>
+          <Label>{t('registers:extensionIfAnyLabel')}</Label>
           <DatePicker date={extensionDate} setDate={setExtensionDate} />
         </div>
         <div className="col-span-2 space-y-1.5">
-          <Label htmlFor="pdesc">Description</Label>
+          <Label htmlFor="pdesc">{t('common:description')}</Label>
           <Textarea id="pdesc" value={description} onChange={e => setDescription(e.target.value)} rows={2} />
         </div>
       </div>
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
-        <Button type="submit" disabled={saving}>{saving ? 'Saving…' : initial?.id ? 'Update' : 'Create'}</Button>
+        <Button type="button" variant="outline" onClick={onCancel}>{t('common:cancel')}</Button>
+        <Button type="submit" disabled={saving}>{saving ? t('common:saving') : initial?.id ? t('common:update') : t('common:create')}</Button>
       </DialogFooter>
     </form>
   );
@@ -196,6 +222,7 @@ function BidderForm({
   onCancel: () => void;
 }) {
   const toast = useToast();
+  const { t } = useTranslation(['registers', 'common']);
   const [companyName, setCompanyName] = useState(initial?.companyName || '');
   const [contactPerson, setContactPerson] = useState(initial?.contactPerson || '');
   const [email, setEmail] = useState(initial?.email || '');
@@ -223,7 +250,7 @@ function BidderForm({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!companyName.trim()) { toast.error('Company name is required'); return; }
+    if (!companyName.trim()) { toast.error(t('registers:companyNameRequiredError')); return; }
     setSaving(true);
     try {
       await onSave({
@@ -241,11 +268,11 @@ function BidderForm({
       <div className="grid grid-cols-2 gap-4">
         {contacts.length > 0 && (
           <div className="col-span-2 space-y-1.5">
-            <Label>Link from Contacts</Label>
+            <Label>{t('registers:linkFromContactsLabel')}</Label>
             <Select value={contactId ?? 'none'} onValueChange={onPickContact}>
-              <SelectTrigger><SelectValue placeholder="Pick a contact to autofill (optional)" /></SelectTrigger>
+              <SelectTrigger><SelectValue placeholder={t('registers:pickContactPlaceholder')} /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="none">— None / enter manually —</SelectItem>
+                <SelectItem value="none">{t('registers:noneManualOption')}</SelectItem>
                 {contacts.map(c => (
                   <SelectItem key={c.id} value={c.id}>
                     {c.company || c.name}{c.company && c.name ? ` · ${c.name}` : ''}
@@ -256,54 +283,54 @@ function BidderForm({
           </div>
         )}
         <div className="col-span-2 space-y-1.5">
-          <Label htmlFor="co">Company *</Label>
+          <Label htmlFor="co">{t('registers:companyRequired')}</Label>
           <Input id="co" value={companyName} onChange={e => setCompanyName(e.target.value)} placeholder="BEST Transformers ehf." required />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="cp">Contact Person</Label>
+          <Label htmlFor="cp">{t('registers:contactPersonLabel')}</Label>
           <Input id="cp" value={contactPerson} onChange={e => setContactPerson(e.target.value)} />
         </div>
         <div className="space-y-1.5">
-          <Label>Status</Label>
+          <Label>{t('common:status')}</Label>
           <Select value={status} onValueChange={setStatus}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
-              {BIDDER_STATUSES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+              {BIDDER_STATUSES.map(s => <SelectItem key={s} value={s}>{t(BIDDER_STATUS_LABEL_KEY[s] ?? s)}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="em">Email</Label>
+          <Label htmlFor="em">{t('common:email')}</Label>
           <Input id="em" type="email" value={email} onChange={e => setEmail(e.target.value)} />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="ph">Phone</Label>
+          <Label htmlFor="ph">{t('common:phone')}</Label>
           <Input id="ph" value={phone} onChange={e => setPhone(e.target.value)} />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="amt">Bid Amount</Label>
+          <Label htmlFor="amt">{t('registers:bidAmountLabel')}</Label>
           <Input id="amt" type="number" value={bidAmount} onChange={e => setBidAmount(e.target.value)} />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="bccy">Currency</Label>
+          <Label htmlFor="bccy">{t('registers:currencyLabel')}</Label>
           <Input id="bccy" value={currency} onChange={e => setCurrency(e.target.value)} />
         </div>
         <div className="space-y-1.5">
-          <Label>Bid Submitted</Label>
+          <Label>{t('registers:bidSubmittedLabel')}</Label>
           <DatePicker date={bidSubmittedDate} setDate={setBidSubmittedDate} />
         </div>
         <div className="space-y-1.5">
-          <Label>Bid Validity (until)</Label>
+          <Label>{t('registers:bidValidityUntilLabel')}</Label>
           <DatePicker date={originalBidValidity} setDate={setOriginalBidValidity} />
         </div>
         <div className="col-span-2 space-y-1.5">
-          <Label htmlFor="bnotes">Notes</Label>
+          <Label htmlFor="bnotes">{t('common:notes')}</Label>
           <Textarea id="bnotes" value={notes} onChange={e => setNotes(e.target.value)} rows={2} />
         </div>
       </div>
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
-        <Button type="submit" disabled={saving}>{saving ? 'Saving…' : initial?.id ? 'Update' : 'Add Bidder'}</Button>
+        <Button type="button" variant="outline" onClick={onCancel}>{t('common:cancel')}</Button>
+        <Button type="submit" disabled={saving}>{saving ? t('common:saving') : initial?.id ? t('common:update') : t('registers:addBidderButton')}</Button>
       </DialogFooter>
     </form>
   );
@@ -315,6 +342,7 @@ interface Props { projectId?: string; }
 
 export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
   const toast = useToast();
+  const { t } = useTranslation(['registers', 'common']);
   const [packages, setPackages] = useState<ProcPackage[]>([]);
   const [bidders, setBidders] = useState<ProcBidder[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -349,9 +377,9 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
       setBidders((bids || []).map(toProcBidder));
       setProjects(projs || []);
       setContacts(cons || []);
-    } catch { toast.error('Failed to load procurement data'); }
+    } catch { toast.error(t('registers:procurementLoadFailed')); }
     finally { setLoading(false); }
-  }, [fixedProjectId]);
+  }, [fixedProjectId, t]);
 
   useEffect(() => {
     loadData();
@@ -388,30 +416,30 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
     try {
       const r = await ipc.procurement.package.create(data);
       emitDataChanged({ type: 'procurement', action: 'create', id: r.id, projectId: r.projectId });
-      toast.success(`Package "${data.name}" created`);
+      toast.success(t('registers:packageCreatedToast', { name: data.name }));
       setPkgFormOpen(false);
       loadData();
-    } catch (e) { toast.error(`Failed: ${e}`); throw e; }
+    } catch (e) { toast.error(t('registers:submittalFailedToast', { error: e })); throw e; }
   };
   const updatePackage = async (data: Partial<ProcPackage>) => {
     if (!editingPkg) return;
     try {
       await ipc.procurement.package.update(editingPkg.id, data);
       emitDataChanged({ type: 'procurement', action: 'update', id: editingPkg.id, projectId: editingPkg.projectId });
-      toast.success('Package updated');
+      toast.success(t('registers:packageUpdatedToast'));
       setEditingPkg(null);
       loadData();
-    } catch (e) { toast.error(`Failed: ${e}`); throw e; }
+    } catch (e) { toast.error(t('registers:submittalFailedToast', { error: e })); throw e; }
   };
   const deletePackage = async () => {
     if (!deletingPkg) return;
     try {
       await ipc.procurement.package.delete(deletingPkg.id);
       emitDataChanged({ type: 'procurement', action: 'delete', id: deletingPkg.id, projectId: deletingPkg.projectId });
-      toast.success('Package deleted');
+      toast.success(t('registers:packageDeletedToast'));
       setDeletingPkg(null);
       loadData();
-    } catch (e) { toast.error(`Failed: ${e}`); }
+    } catch (e) { toast.error(t('registers:submittalFailedToast', { error: e })); }
   };
 
   // ── Bidder CRUD ──
@@ -420,31 +448,31 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
     try {
       const r = await ipc.procurement.bidder.create({ ...data, packageId: bidderForPkg.id, projectId: bidderForPkg.projectId });
       emitDataChanged({ type: 'procurement', action: 'create', id: r.id, projectId: bidderForPkg.projectId });
-      toast.success(`Bidder "${data.companyName}" added`);
+      toast.success(t('registers:bidderAddedToast', { name: data.companyName }));
       setBidderForPkg(null);
       setExpanded(prev => new Set(prev).add(bidderForPkg.id));
       loadData();
-    } catch (e) { toast.error(`Failed: ${e}`); throw e; }
+    } catch (e) { toast.error(t('registers:submittalFailedToast', { error: e })); throw e; }
   };
   const updateBidder = async (data: Partial<ProcBidder>) => {
     if (!editingBidder) return;
     try {
       await ipc.procurement.bidder.update(editingBidder.id, data);
       emitDataChanged({ type: 'procurement', action: 'update', id: editingBidder.id, projectId: editingBidder.projectId });
-      toast.success('Bidder updated');
+      toast.success(t('registers:bidderUpdatedToast'));
       setEditingBidder(null);
       loadData();
-    } catch (e) { toast.error(`Failed: ${e}`); throw e; }
+    } catch (e) { toast.error(t('registers:submittalFailedToast', { error: e })); throw e; }
   };
   const deleteBidder = async () => {
     if (!deletingBidder) return;
     try {
       await ipc.procurement.bidder.delete(deletingBidder.id);
       emitDataChanged({ type: 'procurement', action: 'delete', id: deletingBidder.id, projectId: deletingBidder.projectId });
-      toast.success('Bidder removed');
+      toast.success(t('registers:bidderRemovedToast'));
       setDeletingBidder(null);
       loadData();
-    } catch (e) { toast.error(`Failed: ${e}`); }
+    } catch (e) { toast.error(t('registers:submittalFailedToast', { error: e })); }
   };
 
   // ── Export ──
@@ -466,10 +494,13 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
       }
     }
     downloadCSV(
-      ['Pkg No', 'Package', 'Category', 'Pkg Status', 'Risk', 'Bidder', 'Bidder Status', 'Bid Amount', 'Bid Close', 'Validity'],
+      [
+        t('registers:pkgNoColumn'), t('registers:packageColumn'), t('common:category'), t('registers:pkgStatusColumn'), t('registers:riskColumn'),
+        t('registers:bidderColumn'), t('registers:bidderStatusColumn'), t('registers:bidAmountLabel'), t('registers:bidCloseColumn'), t('registers:validityColumn'),
+      ],
       rows, 'procurement.csv',
     );
-    toast.success('CSV exported');
+    toast.success(t('registers:csvExportedToast'));
   };
 
   const handlePrint = () => {
@@ -494,7 +525,7 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
         </tr>${bidderRows}`;
     }).join('');
 
-    const html = `<!DOCTYPE html><html><head><title>Procurement Register</title>
+    const html = `<!DOCTYPE html><html><head><title>${t('registers:procurementRegisterPrintTitle')}</title>
 <style>
   @page{margin:0}body{margin:16mm;font-family:Arial,sans-serif;font-size:11px}
   h1{font-size:16px;margin-bottom:4px}p{color:#666;margin:0 0 12px}
@@ -505,13 +536,13 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
   .muted{color:#64748b;font-weight:400}
   .tl-red{color:#dc2626;font-weight:700}.tl-yellow{color:#d97706;font-weight:600}.tl-green{color:#16a34a}
 </style></head><body>
-<h1>Procurement Register${fixedProjectId && packages[0] ? ` — ${packages[0].projectName}` : ''}</h1>
-<p>Generated ${formatDate(Date.now())} · ${filtered.length} packages · ${kpis.packagesAtRisk} at risk · ${kpis.bidsExpiringIn14Days} bids expiring ≤14d</p>
+<h1>${t('registers:procurementRegisterPrintTitle')}${fixedProjectId && packages[0] ? ` — ${packages[0].projectName}` : ''}</h1>
+<p>${t('registers:procurementPrintGeneratedLine', { date: formatDate(Date.now()), n: filtered.length, atRisk: kpis.packagesAtRisk, expiring: kpis.bidsExpiringIn14Days })}</p>
 <table><thead><tr>
-  <th>No.</th><th>Package / Bidder</th><th>Status</th><th>Bid Amount / Lead</th><th>Close / Validity</th><th>Status</th>
+  <th>${t('registers:noColumnShort')}</th><th>${t('registers:packageBidderColumn')}</th><th>${t('common:status')}</th><th>${t('registers:bidAmountLeadColumn')}</th><th>${t('registers:closeValidityColumn')}</th><th>${t('common:status')}</th>
 </tr></thead><tbody>${body}</tbody></table></body></html>`;
     printHtmlReport(html);
-    toast.success('Sent to printer');
+    toast.success(t('registers:sentToPrinterToast'));
   };
 
   return (
@@ -521,14 +552,14 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
           <div>
             <h1 className="text-2xl font-bold flex items-center gap-2">
               <Gavel className="h-6 w-6 text-primary" />
-              Procurement — Útboð
+              {t('registers:procurementTitle')}
             </h1>
             <p className="text-sm text-muted-foreground mt-0.5">
-              Tender packages, bidders and live bid-validity tracking
+              {t('registers:procurementSubtitle')}
             </p>
           </div>
           <Button onClick={() => setPkgFormOpen(true)} className="gap-2">
-            <Plus className="h-4 w-4" />New Package
+            <Plus className="h-4 w-4" />{t('registers:newPackageButton')}
           </Button>
         </div>
       )}
@@ -536,10 +567,10 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
       {/* Stats */}
       <div className="grid grid-cols-4 gap-3">
         {[
-          { label: 'Packages', value: kpis.totalPackages, cls: '' },
-          { label: 'At Risk', value: kpis.packagesAtRisk, cls: kpis.packagesAtRisk > 0 ? 'border-red-300 bg-red-50 dark:border-red-800 dark:bg-red-950/30' : '' },
-          { label: 'Bids Expiring ≤14d', value: kpis.bidsExpiringIn14Days, cls: kpis.bidsExpiringIn14Days > 0 ? 'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30' : '' },
-          { label: 'Pending Queries', value: kpis.pendingQueries, cls: kpis.overdueQueries > 0 ? 'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30' : '' },
+          { label: t('registers:packagesStatLabel'), value: kpis.totalPackages, cls: '' },
+          { label: t('registers:atRiskStatLabel'), value: kpis.packagesAtRisk, cls: kpis.packagesAtRisk > 0 ? 'border-red-300 bg-red-50 dark:border-red-800 dark:bg-red-950/30' : '' },
+          { label: t('registers:bidsExpiring14dLabel'), value: kpis.bidsExpiringIn14Days, cls: kpis.bidsExpiringIn14Days > 0 ? 'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30' : '' },
+          { label: t('registers:pendingQueriesLabel'), value: kpis.pendingQueries, cls: kpis.overdueQueries > 0 ? 'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30' : '' },
         ].map(stat => (
           <div key={stat.label} className={`rounded-lg border p-3 text-center ${stat.cls}`}>
             <div className="text-2xl font-bold">{stat.value}</div>
@@ -550,42 +581,42 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
 
       {/* Toolbar */}
       <div className="flex items-center gap-2 flex-wrap">
-        <Input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search packages…" className="h-9 w-60" />
+        <Input value={search} onChange={e => setSearch(e.target.value)} placeholder={t('registers:searchPackagesPlaceholder')} className="h-9 w-60" />
         {!fixedProjectId && (
           <Select value={projectFilter} onValueChange={setProjectFilter}>
-            <SelectTrigger className="h-9 w-44"><SelectValue placeholder="All Projects" /></SelectTrigger>
+            <SelectTrigger className="h-9 w-44"><SelectValue placeholder={t('registers:allProjects')} /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Projects</SelectItem>
+              <SelectItem value="all">{t('registers:allProjects')}</SelectItem>
               {projects.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
             </SelectContent>
           </Select>
         )}
         <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="h-9 w-44"><SelectValue placeholder="All Statuses" /></SelectTrigger>
+          <SelectTrigger className="h-9 w-44"><SelectValue placeholder={t('registers:allStatusesTitleCase')} /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Statuses</SelectItem>
-            {PACKAGE_STATUSES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+            <SelectItem value="all">{t('registers:allStatusesTitleCase')}</SelectItem>
+            {PACKAGE_STATUSES.map(s => <SelectItem key={s} value={s}>{t(PACKAGE_STATUS_LABEL_KEY[s] ?? s)}</SelectItem>)}
           </SelectContent>
         </Select>
         {(projectFilter !== 'all' || statusFilter !== 'all' || search) && (
           <Button variant="ghost" size="sm" onClick={() => { setProjectFilter('all'); setStatusFilter('all'); setSearch(''); }} className="h-9 gap-1">
-            <X className="h-3 w-3" />Clear
+            <X className="h-3 w-3" />{t('common:clear')}
           </Button>
         )}
         <div className="ml-auto flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">{filtered.length} of {packages.length}</span>
+          <span className="text-xs text-muted-foreground">{t('registers:filteredOfTotal', { filtered: filtered.length, total: packages.length })}</span>
           <Button variant="outline" size="sm" onClick={exportCSV} className="gap-1.5"><Download className="h-4 w-4" />CSV</Button>
-          <Button variant="outline" size="sm" onClick={handlePrint} className="gap-1.5"><Printer className="h-4 w-4" />Print</Button>
-          {fixedProjectId && <Button size="sm" onClick={() => setPkgFormOpen(true)} className="gap-1.5"><Plus className="h-4 w-4" />New</Button>}
+          <Button variant="outline" size="sm" onClick={handlePrint} className="gap-1.5"><Printer className="h-4 w-4" />{t('registers:printButton')}</Button>
+          {fixedProjectId && <Button size="sm" onClick={() => setPkgFormOpen(true)} className="gap-1.5"><Plus className="h-4 w-4" />{t('common:newButton')}</Button>}
         </div>
       </div>
 
       {/* Table */}
       {loading ? (
-        <div className="text-center py-10 text-muted-foreground text-sm">Loading…</div>
+        <div className="text-center py-10 text-muted-foreground text-sm">{t('common:loading')}</div>
       ) : filtered.length === 0 ? (
         <div className="text-center py-16 text-muted-foreground text-sm">
-          {packages.length === 0 ? 'No procurement packages yet — create the first tender package.' : 'No packages match your filters.'}
+          {packages.length === 0 ? t('registers:noPackagesYet') : t('registers:noPackagesMatchFilters')}
         </div>
       ) : (
         <div className="rounded-lg border overflow-hidden">
@@ -593,11 +624,11 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
             <thead className="bg-muted/60">
               <tr className="text-xs text-muted-foreground font-semibold uppercase tracking-wide">
                 <th className="text-left p-3 w-8"></th>
-                <th className="text-left p-3">Package</th>
-                <th className="text-left p-3">Status</th>
-                <th className="text-left p-3">Bidders</th>
-                <th className="text-left p-3">Bid Close</th>
-                <th className="text-left p-3">Risk</th>
+                <th className="text-left p-3">{t('registers:packageColumn')}</th>
+                <th className="text-left p-3">{t('common:status')}</th>
+                <th className="text-left p-3">{t('registers:biddersColumn')}</th>
+                <th className="text-left p-3">{t('registers:bidCloseColumn')}</th>
+                <th className="text-left p-3">{t('registers:riskColumn')}</th>
                 <th className="p-3"></th>
               </tr>
             </thead>
@@ -610,7 +641,7 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
                   <Fragment key={p.id}>
                     <tr className="border-t border-border hover:bg-muted/30 transition-colors">
                       <td className="p-3">
-                        <button onClick={() => toggleExpand(p.id)} className="text-muted-foreground hover:text-foreground" aria-label="Toggle bidders">
+                        <button onClick={() => toggleExpand(p.id)} className="text-muted-foreground hover:text-foreground" aria-label={t('registers:toggleBiddersAria')}>
                           {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                         </button>
                       </td>
@@ -622,19 +653,19 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
                         </div>
                       </td>
                       <td className="p-3">
-                        <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium border ${PACKAGE_STATUS_COLOR[p.status] || PACKAGE_STATUS_COLOR.Planning}`}>{p.status}</span>
+                        <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium border ${PACKAGE_STATUS_COLOR[p.status] || PACKAGE_STATUS_COLOR.Planning}`}>{t(PACKAGE_STATUS_LABEL_KEY[p.status] ?? p.status)}</span>
                       </td>
                       <td className="p-3 text-xs text-muted-foreground">
                         <span className="inline-flex items-center gap-1"><UsersIcon className="h-3 w-3" />{pkgBidders.length}</span>
                       </td>
-                      <td className="p-3 text-xs">{fmtDate(p.extensionDate ?? p.bidCloseDate)}{p.extensionDate ? ' (ext.)' : ''}</td>
+                      <td className="p-3 text-xs">{fmtDate(p.extensionDate ?? p.bidCloseDate)}{p.extensionDate ? t('registers:extAbbrevSuffix') : ''}</td>
                       <td className="p-3"><TrafficLightBadge status={tl.status} reason={tl.reason} /></td>
                       <td className="p-3">
                         <div className="flex items-center gap-1 justify-end">
                           <Button variant="ghost" size="sm" className="h-7 px-2 text-xs gap-1" onClick={() => setBidderForPkg(p)}>
-                            <Plus className="h-3 w-3" />Bidder
+                            <Plus className="h-3 w-3" />{t('registers:bidderButtonLabel')}
                           </Button>
-                          <Button variant="ghost" size="sm" className="h-7 w-7 p-0" title="Queries, addenda & chains" onClick={() => setDetailPkgId(p.id)}>
+                          <Button variant="ghost" size="sm" className="h-7 w-7 p-0" title={t('registers:queriesAddendaChainsTooltip')} onClick={() => setDetailPkgId(p.id)}>
                             <ListChecks className="h-3.5 w-3.5" />
                           </Button>
                           <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={() => setEditingPkg(p)}>
@@ -651,17 +682,17 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
                         <td></td>
                         <td colSpan={6} className="p-3">
                           {pkgBidders.length === 0 ? (
-                            <div className="text-xs text-muted-foreground py-2">No bidders yet — add the first invited company.</div>
+                            <div className="text-xs text-muted-foreground py-2">{t('registers:noBiddersYet')}</div>
                           ) : (
                             <table className="w-full text-xs">
                               <thead>
                                 <tr className="text-muted-foreground">
-                                  <th className="text-left py-1.5">Company</th>
-                                  <th className="text-left py-1.5">Status</th>
-                                  <th className="text-left py-1.5">Bid Amount</th>
-                                  <th className="text-left py-1.5">Submitted</th>
-                                  <th className="text-left py-1.5">Validity</th>
-                                  <th className="text-left py-1.5">Risk</th>
+                                  <th className="text-left py-1.5">{t('common:company')}</th>
+                                  <th className="text-left py-1.5">{t('common:status')}</th>
+                                  <th className="text-left py-1.5">{t('registers:bidAmountLabel')}</th>
+                                  <th className="text-left py-1.5">{t('registers:submittedColumn')}</th>
+                                  <th className="text-left py-1.5">{t('registers:validityColumn')}</th>
+                                  <th className="text-left py-1.5">{t('registers:riskColumn')}</th>
                                   <th></th>
                                 </tr>
                               </thead>
@@ -674,7 +705,7 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
                                         <div className="font-medium">{b.companyName}</div>
                                         {b.contactPerson && <div className="text-muted-foreground">{b.contactPerson}</div>}
                                       </td>
-                                      <td className="py-1.5">{b.status}</td>
+                                      <td className="py-1.5">{t(BIDDER_STATUS_LABEL_KEY[b.status] ?? b.status)}</td>
                                       <td className="py-1.5">{fmtMoney(b.bidAmount, b.currency)}</td>
                                       <td className="py-1.5">{fmtDate(b.bidSubmittedDate)}</td>
                                       <td className="py-1.5">
@@ -711,7 +742,7 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
       {/* Package create dialog */}
       <Dialog open={pkgFormOpen} onOpenChange={v => !v && setPkgFormOpen(false)}>
         <DialogContent className="sm:max-w-[620px] max-h-[90vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>New Procurement Package</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{t('registers:newProcurementPackageTitle')}</DialogTitle></DialogHeader>
           <PackageForm projects={projects} fixedProjectId={fixedProjectId} onSave={createPackage} onCancel={() => setPkgFormOpen(false)} />
         </DialogContent>
       </Dialog>
@@ -719,7 +750,7 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
       {/* Package edit dialog */}
       <Dialog open={!!editingPkg} onOpenChange={v => !v && setEditingPkg(null)}>
         <DialogContent className="sm:max-w-[620px] max-h-[90vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>Edit Package</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{t('registers:editPackageTitle')}</DialogTitle></DialogHeader>
           {editingPkg && <PackageForm initial={editingPkg} projects={projects} fixedProjectId={fixedProjectId} onSave={updatePackage} onCancel={() => setEditingPkg(null)} />}
         </DialogContent>
       </Dialog>
@@ -727,7 +758,7 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
       {/* Bidder create dialog */}
       <Dialog open={!!bidderForPkg} onOpenChange={v => !v && setBidderForPkg(null)}>
         <DialogContent className="sm:max-w-[560px] max-h-[90vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>Add Bidder — {bidderForPkg?.name}</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{t('registers:addBidderDialogTitle', { name: bidderForPkg?.name })}</DialogTitle></DialogHeader>
           <BidderForm contacts={contacts} onSave={createBidder} onCancel={() => setBidderForPkg(null)} />
         </DialogContent>
       </Dialog>
@@ -735,7 +766,7 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
       {/* Bidder edit dialog */}
       <Dialog open={!!editingBidder} onOpenChange={v => !v && setEditingBidder(null)}>
         <DialogContent className="sm:max-w-[560px] max-h-[90vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>Edit Bidder</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{t('registers:editBidderTitle')}</DialogTitle></DialogHeader>
           {editingBidder && <BidderForm initial={editingBidder} contacts={contacts} onSave={updateBidder} onCancel={() => setEditingBidder(null)} />}
         </DialogContent>
       </Dialog>
@@ -744,19 +775,19 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
       <ConfirmDialog
         open={!!deletingPkg}
         onOpenChange={v => !v && setDeletingPkg(null)}
-        title="Delete Package"
-        description={`Delete "${deletingPkg?.name}" and all its bidders? This cannot be undone.`}
+        title={t('registers:deletePackageTitle')}
+        description={t('registers:deletePackageConfirmDescription', { name: deletingPkg?.name })}
         onConfirm={deletePackage}
-        confirmText="Delete"
+        confirmText={t('common:delete')}
         variant="destructive"
       />
       <ConfirmDialog
         open={!!deletingBidder}
         onOpenChange={v => !v && setDeletingBidder(null)}
-        title="Remove Bidder"
-        description={`Remove "${deletingBidder?.companyName}" from this package?`}
+        title={t('registers:removeBidderTitle')}
+        description={t('registers:removeBidderConfirmDescription', { name: deletingBidder?.companyName })}
         onConfirm={deleteBidder}
-        confirmText="Remove"
+        confirmText={t('registers:removeButton')}
         variant="destructive"
       />
 

@@ -5,6 +5,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { GitCompare, ArrowUpDown, TrendingUp, TrendingDown, Minus } from 'lucide-react';
 import { useEstimateStore } from '@/renderer/store/useEstimateStore';
 import type { EstimateDocument, EstimateRow } from '@/shared/types/estimate';
@@ -32,6 +33,7 @@ interface ComparisonResult {
 export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
     const { document, comparisonDocument } = useEstimateStore();
     const [viewMode, setViewMode] = useState<'summary' | 'detailed'>('summary');
+    const { t } = useTranslation(['costEstimate', 'common']);
 
     const isDark = globalThis.document?.documentElement?.classList?.contains('dark') ?? false;
 
@@ -39,13 +41,20 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
         return (
             <div className={cn('text-center py-12', isDark ? 'text-gray-500' : 'text-gray-400', className)}>
                 <GitCompare className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                <p className="text-lg font-medium">No estimates to compare</p>
-                <p className="text-sm">Import two cost estimates to enable comparison</p>
+                <p className="text-lg font-medium">{t('costEstimate:comparisonNoEstimatesTitle')}</p>
+                <p className="text-sm">{t('costEstimate:comparisonNoEstimatesHint')}</p>
             </div>
         );
     }
 
     const comparison = compareEstimates(document, comparisonDocument);
+    const DIFF_LABELS: Record<string, string> = {
+        quantity: t('costEstimate:diffQuantity'),
+        unit: t('costEstimate:diffUnit'),
+        unitPrice: t('costEstimate:diffUnitPrice'),
+        lineTotal: t('costEstimate:diffLineTotal'),
+        description: t('costEstimate:diffDescription'),
+    };
 
     return (
         <div className={cn('space-y-6', className)}>
@@ -54,10 +63,10 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                 <div>
                     <h3 className="text-lg font-semibold flex items-center gap-2">
                         <GitCompare className="h-5 w-5" />
-                        Estimate Comparison
+                        {t('costEstimate:comparisonTitle')}
                     </h3>
                     <p className="text-sm text-muted-foreground">
-                        Comparing {document.title} vs {comparisonDocument.title}
+                        {t('costEstimate:comparisonSubtitle', { left: document.title, right: comparisonDocument.title })}
                     </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -70,7 +79,7 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                                 : 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300'
                         )}
                     >
-                        {viewMode === 'summary' ? 'Detailed View' : 'Summary View'}
+                        {viewMode === 'summary' ? t('costEstimate:comparisonDetailedView') : t('costEstimate:comparisonSummaryView')}
                     </button>
                 </div>
             </div>
@@ -83,7 +92,7 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                 )}>
                     <div className="flex items-center gap-2">
                         <TrendingUp className="h-4 w-4 text-green-600" />
-                        <span className="text-sm font-medium">Added</span>
+                        <span className="text-sm font-medium">{t('costEstimate:comparisonAdded')}</span>
                     </div>
                     <p className="text-2xl font-bold text-green-600 mt-1">{comparison.added.length}</p>
                 </div>
@@ -94,7 +103,7 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                 )}>
                     <div className="flex items-center gap-2">
                         <TrendingDown className="h-4 w-4 text-red-600" />
-                        <span className="text-sm font-medium">Removed</span>
+                        <span className="text-sm font-medium">{t('costEstimate:comparisonRemoved')}</span>
                     </div>
                     <p className="text-2xl font-bold text-red-600 mt-1">{comparison.removed.length}</p>
                 </div>
@@ -105,7 +114,7 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                 )}>
                     <div className="flex items-center gap-2">
                         <ArrowUpDown className="h-4 w-4 text-yellow-600" />
-                        <span className="text-sm font-medium">Changed</span>
+                        <span className="text-sm font-medium">{t('costEstimate:comparisonChanged')}</span>
                     </div>
                     <p className="text-2xl font-bold text-yellow-600 mt-1">{comparison.changed.length}</p>
                 </div>
@@ -116,7 +125,7 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                 )}>
                     <div className="flex items-center gap-2">
                         <Minus className="h-4 w-4 text-gray-600" />
-                        <span className="text-sm font-medium">Unchanged</span>
+                        <span className="text-sm font-medium">{t('costEstimate:comparisonUnchanged')}</span>
                     </div>
                     <p className="text-2xl font-bold text-gray-600 mt-1">{comparison.unchanged.length}</p>
                 </div>
@@ -127,7 +136,7 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                 'p-6 rounded-lg border',
                 isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
             )}>
-                <h4 className="font-medium mb-4">Grand Total Comparison</h4>
+                <h4 className="font-medium mb-4">{t('costEstimate:comparisonGrandTotalTitle')}</h4>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div className="text-center">
                         <p className="text-sm text-muted-foreground">{document.title}</p>
@@ -166,7 +175,7 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                         )}>
                             <h4 className="font-medium text-green-700 dark:text-green-400 mb-3 flex items-center gap-2">
                                 <TrendingUp className="h-4 w-4" />
-                                Added Items ({comparison.added.length})
+                                {t('costEstimate:comparisonAddedItemsTitle', { n: comparison.added.length })}
                             </h4>
                             <div className="space-y-2 max-h-64 overflow-y-auto">
                                 {comparison.added.map((row, index) => (
@@ -176,7 +185,7 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                                             {row.code && <span className="text-sm text-muted-foreground ml-2">({row.code})</span>}
                                         </div>
                                         <span className="font-mono text-sm">
-                                            {row.lineTotal ? formatCurrency(row.lineTotal, 'ISK') : 'N/A'}
+                                            {row.lineTotal ? formatCurrency(row.lineTotal, 'ISK') : t('costEstimate:notAvailable')}
                                         </span>
                                     </div>
                                 ))}
@@ -192,7 +201,7 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                         )}>
                             <h4 className="font-medium text-red-700 dark:text-red-400 mb-3 flex items-center gap-2">
                                 <TrendingDown className="h-4 w-4" />
-                                Removed Items ({comparison.removed.length})
+                                {t('costEstimate:comparisonRemovedItemsTitle', { n: comparison.removed.length })}
                             </h4>
                             <div className="space-y-2 max-h-64 overflow-y-auto">
                                 {comparison.removed.map((row, index) => (
@@ -202,7 +211,7 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                                             {row.code && <span className="text-sm text-muted-foreground ml-2">({row.code})</span>}
                                         </div>
                                         <span className="font-mono text-sm">
-                                            {row.lineTotal ? formatCurrency(row.lineTotal, 'ISK') : 'N/A'}
+                                            {row.lineTotal ? formatCurrency(row.lineTotal, 'ISK') : t('costEstimate:notAvailable')}
                                         </span>
                                     </div>
                                 ))}
@@ -218,7 +227,7 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                         )}>
                             <h4 className="font-medium text-yellow-700 dark:text-yellow-400 mb-3 flex items-center gap-2">
                                 <ArrowUpDown className="h-4 w-4" />
-                                Changed Items ({comparison.changed.length})
+                                {t('costEstimate:comparisonChangedItemsTitle', { n: comparison.changed.length })}
                             </h4>
                             <div className="space-y-3 max-h-96 overflow-y-auto">
                                 {comparison.changed.map((change, index) => (
@@ -228,19 +237,19 @@ export function ComparisonPanel({ className = '' }: ComparisonPanelProps) {
                                             <div>
                                                 <p className="text-muted-foreground mb-1">{document.title}</p>
                                                 <p className="font-mono">
-                                                    {change.left.lineTotal ? formatCurrency(change.left.lineTotal, 'ISK') : 'N/A'}
+                                                    {change.left.lineTotal ? formatCurrency(change.left.lineTotal, 'ISK') : t('costEstimate:notAvailable')}
                                                 </p>
                                             </div>
                                             <div>
                                                 <p className="text-muted-foreground mb-1">{comparisonDocument.title}</p>
                                                 <p className="font-mono">
-                                                    {change.right.lineTotal ? formatCurrency(change.right.lineTotal, 'ISK') : 'N/A'}
+                                                    {change.right.lineTotal ? formatCurrency(change.right.lineTotal, 'ISK') : t('costEstimate:notAvailable')}
                                                 </p>
                                             </div>
                                         </div>
                                         {change.differences.length > 0 && (
                                             <div className="mt-2 text-xs text-muted-foreground">
-                                                Changes: {change.differences.join(', ')}
+                                                {t('costEstimate:comparisonChangesLabel', { list: change.differences.map(d => DIFF_LABELS[d] || d).join(', ') })}
                                             </div>
                                         )}
                                     </div>
@@ -324,10 +333,10 @@ function compareRows(left: EstimateRow, right: EstimateRow): string[] {
         differences.push('unit');
     }
     if (left.unitPrice !== right.unitPrice) {
-        differences.push('unit price');
+        differences.push('unitPrice');
     }
     if (left.lineTotal !== right.lineTotal) {
-        differences.push('line total');
+        differences.push('lineTotal');
     }
     if (left.description !== right.description) {
         differences.push('description');

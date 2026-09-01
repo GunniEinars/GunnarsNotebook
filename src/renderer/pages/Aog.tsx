@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Button } from '../components/ui/button';
@@ -23,10 +24,10 @@ interface AogMessage {
 // scripts, shell, browser automation) — distinct from Atlas (the notebook/PM
 // brain). These quick actions map to real ZeroClaw skills, not notebook CRUD.
 const QUICK_ACTIONS = [
-  { label: '🌅 Good morning', prompt: 'Good morning' },
-  { label: '📊 Weekly report', prompt: 'Give me the weekly report' },
-  { label: '🔍 Web search', prompt: '' },
-  { label: '🖥️ System status', prompt: 'Give me a short status of this machine' },
+  { labelKey: 'ai:aogQuickActionMorning', prompt: 'Good morning' },
+  { labelKey: 'ai:aogQuickActionWeeklyReport', prompt: 'Give me the weekly report' },
+  { labelKey: 'ai:aogQuickActionWebSearch', prompt: '' },
+  { labelKey: 'ai:aogQuickActionSystemStatus', prompt: 'Give me a short status of this machine' },
 ];
 
 // Health/session id are resolved through the Rust bridge (no direct fetch → no
@@ -40,6 +41,7 @@ function newSessionId(): string {
 }
 
 export function Aog() {
+  const { t } = useTranslation(['ai']);
   const toast = useToast();
   const [messages, setMessages] = useState<AogMessage[]>([]);
   const [input, setInput] = useState('');
@@ -87,7 +89,7 @@ export function Aog() {
       const trimmed = text.trim();
       if (!trimmed || loading) return;
       if (!armed) {
-        toast.warning('Machine control is off', 'Enable it first — messages here run real commands on your PC.');
+        toast.warning(t('ai:aogMachineControlOffWarningTitle'), t('ai:aogMachineControlOffWarningDescription'));
         return;
       }
 
@@ -110,7 +112,7 @@ export function Aog() {
         );
 
         if (cancelledRef.current) return;
-        const content = data?.response?.trim() || 'Done.';
+        const content = data?.response?.trim() || t('ai:aogDone');
 
         setMessages((prev) => [
           ...prev,
@@ -139,7 +141,7 @@ export function Aog() {
         textareaRef.current?.focus();
       }
     },
-    [messages, loading, armed, toast]
+    [messages, loading, armed, toast, t]
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -152,7 +154,7 @@ export function Aog() {
   const handleQuickAction = (action: typeof QUICK_ACTIONS[number]) => {
     if (action.prompt) {
       sendMessage(action.prompt);
-    } else if (action.label.includes('Web search')) {
+    } else if (action.labelKey === 'ai:aogQuickActionWebSearch') {
       setInput('Search the web for: ');
       textareaRef.current?.focus();
     }
@@ -179,9 +181,9 @@ export function Aog() {
             🦀
           </div>
           <div>
-            <h1 className="text-sm font-semibold text-foreground">AOG — Machine Operator</h1>
+            <h1 className="text-sm font-semibold text-foreground">{t('ai:aogTitle')}</h1>
             <p className="text-xs text-muted-foreground">
-              Local ZeroClaw agent · runs scripts, web &amp; shell on this PC
+              {t('ai:aogSubtitle')}
             </p>
           </div>
         </div>
@@ -195,13 +197,13 @@ export function Aog() {
               aogOnline === null && 'border-muted text-muted-foreground'
             )}
             onClick={checking ? undefined : checkHealth}
-            title={checking ? 'Checking…' : 'Click to re-check ZeroClaw status'}
+            title={checking ? t('ai:aogCheckingStatus') : t('ai:aogRecheckTooltip')}
           >
             <RefreshCw className={cn('h-2.5 w-2.5 mr-1', checking && 'animate-spin')} />
-            {aogOnline === true ? 'Online' : aogOnline === false ? 'Offline' : 'Checking…'}
+            {aogOnline === true ? t('ai:aogOnline') : aogOnline === false ? t('ai:aogOffline') : t('ai:aogCheckingStatus')}
           </Badge>
           {messages.length > 0 && (
-            <Button variant="ghost" size="icon" onClick={handleClear} title="Clear conversation">
+            <Button variant="ghost" size="icon" onClick={handleClear} title={t('ai:aogClearConversation')}>
               <Trash2 className="h-4 w-4 text-muted-foreground" />
             </Button>
           )}
@@ -221,17 +223,17 @@ export function Aog() {
           {armed ? <ShieldCheck className="h-3.5 w-3.5" /> : <ShieldAlert className="h-3.5 w-3.5" />}
           <span>
             {armed
-              ? 'Machine control is ON — messages run real commands on this computer.'
-              : 'Machine control is OFF. Messages here can run real commands on your computer.'}
+              ? t('ai:aogMachineControlOn')
+              : t('ai:aogMachineControlOff')}
           </span>
         </div>
         {armed ? (
           <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={() => setArmed(false)}>
-            Disable
+            {t('ai:aogDisable')}
           </Button>
         ) : (
           <Button variant="outline" size="sm" className="h-6 text-xs" onClick={() => setConfirmArm(true)}>
-            Enable for this session
+            {t('ai:aogEnableForSession')}
           </Button>
         )}
       </div>
@@ -240,12 +242,12 @@ export function Aog() {
       <div className="flex flex-wrap gap-2 px-4 py-2 border-b border-border bg-card/50 flex-shrink-0">
         {QUICK_ACTIONS.map((action) => (
           <button
-            key={action.label}
+            key={action.labelKey}
             onClick={() => handleQuickAction(action)}
             disabled={loading || !armed}
             className="text-xs px-3 py-1.5 rounded-full border border-border bg-background hover:bg-accent hover:text-accent-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {action.label}
+            {t(action.labelKey)}
           </button>
         ))}
       </div>
@@ -256,12 +258,12 @@ export function Aog() {
           <div className="flex flex-col items-center justify-center h-full text-center gap-4 py-16">
             <div className="text-5xl">🦀</div>
             <div>
-              <p className="text-base font-medium text-foreground">AOG is your machine operator.</p>
+              <p className="text-base font-medium text-foreground">{t('ai:aogEmptyTitle')}</p>
               <p className="text-sm text-muted-foreground mt-1">
-                Runs scripts, searches the web, and automates the browser on this PC — via the local ZeroClaw agent.
+                {t('ai:aogEmptyDescription')}
               </p>
               <p className="text-xs text-muted-foreground mt-2">
-                For project data (RFIs, risks, tasks, calendar) use Atlas or @GunnarsNotebookBot instead.
+                {t('ai:aogEmptyHint')}
               </p>
             </div>
           </div>
@@ -319,12 +321,12 @@ export function Aog() {
             </div>
             <div className="bg-muted rounded-2xl rounded-bl-sm px-4 py-3 flex items-center gap-2">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-              <span className="text-xs text-muted-foreground">Working…</span>
+              <span className="text-xs text-muted-foreground">{t('ai:aogWorking')}</span>
               <button
                 onClick={handleStop}
                 className="text-xs text-muted-foreground hover:text-foreground ml-2 underline underline-offset-2"
               >
-                Stop
+                {t('ai:aogStop')}
               </button>
             </div>
           </div>
@@ -337,7 +339,7 @@ export function Aog() {
       {aogOnline === false && (
         <div className="px-4 py-2 bg-destructive/10 border-t border-destructive/20 flex-shrink-0">
           <p className="text-xs text-destructive text-center">
-            ZeroClaw (AOG) daemon is not reachable. Start it via “Start AOG” — it listens on port 42617.
+            {t('ai:aogOfflineNotice')}
           </p>
         </div>
       )}
@@ -350,7 +352,7 @@ export function Aog() {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={armed ? 'Message AOG… (Enter to send, Shift+Enter for new line)' : 'Enable machine control to start…'}
+            placeholder={armed ? t('ai:aogInputPlaceholderArmed') : t('ai:aogInputPlaceholderDisarmed')}
             className="resize-none min-h-[44px] max-h-[140px] text-sm"
             rows={1}
             disabled={loading || !armed}
@@ -367,7 +369,7 @@ export function Aog() {
         <div className="flex items-center gap-2 mt-1.5">
           <Terminal className="h-3 w-3 text-muted-foreground" />
           <p className="text-[10px] text-muted-foreground">
-            Local ZeroClaw agent · destructive actions (shell, file write, browser) require OTP confirmation via Telegram
+            {t('ai:aogInputHint')}
           </p>
         </div>
       </div>
@@ -375,9 +377,9 @@ export function Aog() {
       <ConfirmDialog
         open={confirmArm}
         onOpenChange={setConfirmArm}
-        title="Enable machine control?"
-        description="Messages you send here are executed on this computer by the local ZeroClaw agent — running scripts, shell commands and browser automation. Destructive actions still require a separate OTP confirmation via Telegram. Enable for this session?"
-        confirmText="Enable"
+        title={t('ai:aogEnableDialogTitle')}
+        description={t('ai:aogEnableDialogDescription')}
+        confirmText={t('ai:aogEnable')}
         onConfirm={() => {
           setArmed(true);
           setConfirmArm(false);

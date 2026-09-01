@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent } from '../ui/card';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
@@ -72,11 +73,11 @@ const modelLabels: Record<string, string> = {
 
 export function ChatInterface() {
   const params = useParams();
+  const { t } = useTranslation(['ai', 'common']);
   const [messages, setMessages] = useState<Message[]>([
     {
       role: 'assistant',
-      content:
-        "Hello! I'm Gunnar's assistant.\nHow can I help you manage your projects and knowledge today?",
+      content: t('ai:welcomeGreetingChat'),
       timestamp: new Date(),
     },
   ]);
@@ -255,8 +256,7 @@ export function ChatInterface() {
     setMessages([
       {
         role: 'assistant',
-        content:
-          "Hello! I'm Gunnar's assistant.\nHow can I help you manage your projects and knowledge today?",
+        content: t('ai:welcomeGreetingChat'),
         timestamp: new Date(),
       },
     ]);
@@ -374,7 +374,7 @@ export function ChatInterface() {
 
       const systemMessage: Message = {
         role: 'system',
-        content: 'Request cancelled by user.',
+        content: t('ai:requestCancelled'),
         timestamp: new Date(),
         status: 'error',
       };
@@ -421,7 +421,7 @@ export function ChatInterface() {
       // mode/provider, then feed the description into the normal text pipeline.
       let currentInput = effectiveQuery;
       if (imagesToSend.length > 0) {
-        setThinkingStep('Analyzing image…');
+        setThinkingStep(t('ai:analyzingImage'));
         try {
           const { describeImagesForChat } = await import('../../lib/visionInput');
           const description = await describeImagesForChat(imagesToSend);
@@ -435,7 +435,7 @@ export function ChatInterface() {
         }
       }
 
-      setThinkingStep('Processing with Agents...');
+      setThinkingStep(t('ai:processingWithAgents'));
 
       // Create placeholder message for streaming
       // NOTE: timestamp will be updated when first token arrives (below)
@@ -552,13 +552,13 @@ export function ChatInterface() {
       });
 
       console.error('Failed to get AI response:', error);
-      const errorContent = error instanceof Error ? error.message : 'Unknown error occurred';
+      const errorContent = error instanceof Error ? error.message : t('ai:unknownErrorOccurred');
       const errorMessage: Message = {
         role: 'assistant',
-        content: `Sorry, I encountered an error: ${errorContent}\n\nPlease check:\n${
+        content: `${t('ai:chatErrorPrefix', { error: errorContent })}${
           aiProvider === 'ollama'
-            ? '• The local text model (llama-server) is running on port 8080 with ' + MODELS.foreground + ' loaded\n• Ollama is running on port 11434 (vision · embeddings)'
-            : '• Your OpenRouter API key is configured in Settings\n• You have credits in your OpenRouter account'
+            ? t('ai:chatErrorLocalHint', { model: MODELS.foreground })
+            : t('ai:chatErrorCloudHint')
         }`,
         timestamp: new Date(),
         status: 'error',
@@ -583,7 +583,7 @@ export function ChatInterface() {
       <div className="p-4 border-b bg-muted/50">
         <div className="flex items-center gap-2">
           <Bot className="h-5 w-5 text-primary" />
-          <h3 className="font-semibold">Atlas</h3>
+          <h3 className="font-semibold">{t('ai:atlasHeaderTitle')}</h3>
 
           <div className="ml-auto flex items-center gap-2">
             {ollamaOffline && !warmupStatus.isWarmingUp && (
@@ -592,7 +592,7 @@ export function ChatInterface() {
                 className="text-[9px] font-bold uppercase tracking-wider bg-red-500/10 text-red-400 border-red-500/20 gap-2 h-6 px-2.5 rounded-full"
               >
                 <AlertCircle className="w-2.5 h-2.5" />
-                AI Offline — start Ollama
+                {t('ai:aiOfflineStartOllama')}
               </Badge>
             )}
             {warmupStatus.isWarmingUp && aiProvider === 'ollama' && (
@@ -601,7 +601,7 @@ export function ChatInterface() {
                 className="text-[9px] font-bold uppercase tracking-wider bg-blue-500/10 text-blue-400 border-blue-500/20 gap-2 h-6 px-2.5 rounded-full"
               >
                 <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                Loading model...
+                {t('ai:loadingModel')}
               </Badge>
             )}
             {/* Status badge - show based on actual AI provider, not just server status */}
@@ -612,7 +612,7 @@ export function ChatInterface() {
                 className="text-[9px] font-bold uppercase tracking-wider bg-blue-500/10 text-blue-400 border-blue-500/20 gap-2 h-6 px-2.5 rounded-full"
               >
                 <div className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
-                Cloud AI Live
+                {t('ai:cloudAiLive')}
               </Badge>
             ) : !warmupStatus.isWarmingUp &&
               !ollamaOffline &&
@@ -625,7 +625,7 @@ export function ChatInterface() {
                 className="text-[9px] font-bold uppercase tracking-wider bg-green-500/10 text-green-500 border-green-500/20 gap-2 h-6 px-2.5 rounded-full"
               >
                 <div className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
-                Local AI Live
+                {t('ai:localAiLive')}
               </Badge>
             ) : !warmupStatus.isWarmingUp && !ollamaOffline ? (
               <Badge
@@ -633,7 +633,7 @@ export function ChatInterface() {
                 className="text-[9px] font-bold uppercase tracking-wider bg-amber-500/10 text-amber-500 border-amber-500/20 gap-2 h-6 px-2.5 rounded-full"
               >
                 <div className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                Cloud Fallback
+                {t('ai:cloudFallback')}
               </Badge>
             ) : null}
 
@@ -642,12 +642,12 @@ export function ChatInterface() {
               className="text-[9px] font-bold uppercase tracking-wider h-6 px-2.5 rounded-full"
             >
               {aiProvider === 'ollama'
-                ? 'Local Ollama'
+                ? t('ai:providerLocalOllama')
                 : aiProvider === 'openrouter'
-                  ? 'OpenRouter Cloud'
+                  ? t('ai:providerOpenRouterCloud')
                   : aiProvider === 'hybrid'
-                    ? 'Hybrid Mode'
-                    : 'Unknown Provider'}
+                    ? t('ai:providerHybridMode')
+                    : t('ai:providerUnknown')}
             </Badge>
           </div>
 
@@ -656,10 +656,10 @@ export function ChatInterface() {
             size="sm"
             className="h-7 px-2 text-muted-foreground hover:text-destructive"
             onClick={() => setShowClearConfirm(true)}
-            title="Clear chat history"
+            title={t('ai:clearChatHistoryTooltip')}
           >
             <Trash2 className="h-3 w-3 mr-1" />
-            Clear
+            {t('ai:clear')}
           </Button>
         </div>
       </div>
@@ -669,9 +669,7 @@ export function ChatInterface() {
         <div className="mx-3 mt-2 flex items-start gap-2 rounded-lg border border-amber-300/50 bg-amber-50 dark:border-amber-800/60 dark:bg-amber-950/30 px-3 py-2">
           <Cpu className="h-3.5 w-3.5 text-amber-500 shrink-0 mt-0.5" />
           <p className="text-[11px] leading-relaxed text-amber-800 dark:text-amber-200 flex-1">
-            <strong>Local mode (CPU):</strong> the assistant runs one task at a time and is slower than cloud.
-            For best results, ask focused single-step requests, keep pastes short, and consider pausing Atlas
-            during heavy work. See <span className="font-medium">docs/LOCAL_MODE_GUIDE.md</span>.
+            <strong>{t('ai:localModeHintTitle')}</strong> {t('ai:localModeHint')} <span className="font-medium">docs/LOCAL_MODE_GUIDE.md</span>.
           </p>
           <button
             onClick={() => {
@@ -679,7 +677,7 @@ export function ChatInterface() {
               try { localStorage.setItem('gunnars-local-mode-hint-dismissed', '1'); } catch { /* ok */ }
             }}
             className="shrink-0 text-amber-500/60 hover:text-amber-600 transition-colors"
-            title="Dismiss"
+            title={t('ai:dismiss')}
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -738,14 +736,14 @@ export function ChatInterface() {
                             const parent = target.parentElement;
                             if (parent) {
                               parent.innerHTML =
-                                '<div class="p-4 text-center text-muted-foreground"><p>Image could not be loaded</p></div>';
+                                `<div class="p-4 text-center text-muted-foreground"><p>${t('ai:imageCouldNotBeLoaded')}</p></div>`;
                             }
                           }}
                         />
                       </div>
                       <div className="flex items-center gap-2 text-xs text-muted-foreground">
                         <ImageIcon className="h-3 w-3" />
-                        <span>Generated image</span>
+                        <span>{t('ai:generatedImage')}</span>
                         {message.metadata.generationTime && (
                           <span className="opacity-70">
                             ({(message.metadata.generationTime / 1000).toFixed(1)}s)
@@ -759,7 +757,7 @@ export function ChatInterface() {
                             className="ml-auto flex items-center gap-1 hover:text-primary transition-colors"
                           >
                             <ExternalLink className="h-3 w-3" />
-                            Open
+                            {t('ai:openLink')}
                           </a>
                         )}
                       </div>
@@ -771,7 +769,7 @@ export function ChatInterface() {
                       {message.toolCalls.map((tc, i) => (
                         <div key={i} className="text-[10px] flex items-center gap-1 opacity-70">
                           <Terminal className="h-2.5 w-2.5" />
-                          <span>Action: {tc.name}</span>
+                          <span>{t('ai:actionLabel', { name: tc.name })}</span>
                         </div>
                       ))}
                     </div>
@@ -794,9 +792,9 @@ export function ChatInterface() {
                       </span>
                     )}
                     {message.fromCache && (
-                      <span className="flex items-center gap-1" title="Cached response">
+                      <span className="flex items-center gap-1" title={t('ai:cachedResponse')}>
                         <Database className="h-3 w-3" />
-                        cached
+                        {t('ai:cached')}
                       </span>
                     )}
                     {message.role === 'assistant' &&
@@ -828,7 +826,7 @@ export function ChatInterface() {
               <CardContent className="p-3 flex items-center gap-2">
                 <Loader2 className="h-4 w-4 animate-spin flex-shrink-0" />
                 <span className="text-sm text-muted-foreground">
-                  {streamingStatus || thinkingStep || 'Thinking...'}
+                  {streamingStatus || thinkingStep || t('ai:thinkingEllipsis')}
                 </span>
               </CardContent>
             </Card>
@@ -843,7 +841,7 @@ export function ChatInterface() {
         <div className="px-4 py-2 border-t bg-amber-50/80 border-amber-200 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs text-amber-800">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span>Local model timed out. Use cloud to complete this request?</span>
+            <span>{t('ai:localModelTimedOut')}</span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <Button
@@ -852,7 +850,7 @@ export function ChatInterface() {
               className="h-6 text-[10px] px-2 border-amber-300 text-amber-700 hover:bg-amber-100"
               onClick={() => setCloudConsentQuery(null)}
             >
-              Dismiss
+              {t('ai:dismiss')}
             </Button>
             <Button
               size="sm"
@@ -863,7 +861,7 @@ export function ChatInterface() {
                 if (q) handleSend(q, true);
               }}
             >
-              Use Cloud
+              {t('ai:useCloud')}
             </Button>
           </div>
         </div>
@@ -883,7 +881,7 @@ export function ChatInterface() {
                 <button
                   onClick={() => removePendingImage(img.id)}
                   className="absolute -top-1.5 -right-1.5 h-4 w-4 rounded-full bg-destructive text-white flex items-center justify-center shadow"
-                  title="Remove"
+                  title={t('ai:removeImage')}
                 >
                   <X className="h-2.5 w-2.5" />
                 </button>
@@ -910,7 +908,7 @@ export function ChatInterface() {
             size="icon"
             variant="outline"
             className="h-[60px] w-[44px] shrink-0"
-            title={pendingImages.length >= MAX_IMAGES ? `Max ${MAX_IMAGES} images` : 'Attach image'}
+            title={pendingImages.length >= MAX_IMAGES ? t('ai:maxImagesTooltip', { n: MAX_IMAGES }) : t('ai:attachImageTooltip')}
           >
             <Paperclip className="h-4 w-4" />
           </Button>
@@ -919,7 +917,7 @@ export function ChatInterface() {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyPress}
             onPaste={handlePaste}
-            placeholder="Ask me anything, or paste/attach an image to analyze... (Shift+Enter for new line)"
+            placeholder={t('ai:chatInputPlaceholder')}
             className="min-h-[60px] max-h-[120px] resize-none"
             disabled={loading}
           />
@@ -928,22 +926,22 @@ export function ChatInterface() {
             disabled={!input.trim() && pendingImages.length === 0 && !loading}
             size="icon"
             className={`h-[60px] w-[60px] ${loading ? 'bg-destructive hover:bg-destructive/90' : ''}`}
-            title={loading ? 'Stop generation' : 'Send message'}
+            title={loading ? t('ai:stopGeneration') : t('ai:sendMessage')}
           >
             {loading ? <Square className="h-5 w-5 fill-current" /> : <Send className="h-5 w-5" />}
           </Button>
         </div>
         <p className="text-xs text-muted-foreground mt-2">
-          Press Enter to send, Shift+Enter for new line · paste or attach images to analyze (not stored)
+          {t('ai:chatInputHint')}
         </p>
       </div>
 
       <ConfirmDialog
         open={showClearConfirm}
         onOpenChange={setShowClearConfirm}
-        title="Clear Chat History"
-        description="Are you sure you want to clear the chat history? This action cannot be undone."
-        confirmText="Clear"
+        title={t('ai:clearChatHistoryTitle')}
+        description={t('ai:clearChatHistoryDescription')}
+        confirmText={t('ai:clear')}
         variant="destructive"
         onConfirm={clearChat}
       />

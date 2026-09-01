@@ -1,4 +1,5 @@
 import { Bot, MoreHorizontal } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/button';
 import { NavLink, useLocation } from 'react-router-dom';
 import { cn } from '@/shared/utils/cn';
@@ -10,7 +11,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from '../ui/dropdown-menu';
-import { PRIMARY_NAV_ITEMS, SECONDARY_NAV_ITEMS, PINNED_NAV_ITEMS } from './navItems';
+import { PRIMARY_NAV_ITEMS, SECONDARY_NAV_ITEMS, PINNED_NAV_ITEMS, type NavItem } from './navItems';
 
 const railLinkClass = ({ isActive }: { isActive: boolean }) =>
   isActive
@@ -27,16 +28,20 @@ export function Header({
   children?: React.ReactNode;
 }) {
   const location = useLocation();
+  const { t } = useTranslation(['nav', 'layout']);
+  // item.name stays the stable English identifier — smartRouter's navigation-intent
+  // matching and Icelandic aliases key off it regardless of display language.
+  const navLabel = (item: NavItem) => t(`nav:${item.href}`, item.name);
   // Highlight the "More" button when the active route lives inside the dropdown.
   const isSecondaryActive = SECONDARY_NAV_ITEMS.some((i) => location.pathname === i.href);
 
   return (
     <header className="flex h-16 items-center justify-between border-b bg-card/95 backdrop-blur-sm px-6 drag-region shrink-0">
-      <nav aria-label="Main navigation" className="border-transparent min-w-0 overflow-x-auto [&::-webkit-scrollbar]:hidden">
+      <nav aria-label={t('layout:mainNavigation')} className="border-transparent min-w-0 overflow-x-auto [&::-webkit-scrollbar]:hidden">
         <ul role="list" className="flex items-center gap-2 border-transparent">
           {PRIMARY_NAV_ITEMS.map((item) => (
             <li key={item.name}>
-              <NavLink to={item.href} title={item.name} aria-label={item.name} className={railLinkClass}>
+              <NavLink to={item.href} title={navLabel(item)} aria-label={navLabel(item)} className={railLinkClass}>
                 <item.icon className="h-5 w-5" aria-hidden="true" />
               </NavLink>
             </li>
@@ -48,8 +53,8 @@ export function Header({
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
-                    title="More"
-                    aria-label="More navigation"
+                    title={t('layout:more')}
+                    aria-label={t('layout:moreNavigation')}
                     className={cn(
                       'inline-flex items-center justify-center p-2 rounded outline-none focus:outline-none focus-visible:outline-none',
                       isSecondaryActive ? 'bg-primary text-white' : 'text-gray-400 hover:text-gray-200'
@@ -68,7 +73,7 @@ export function Header({
                         }
                       >
                         <item.icon className="h-4 w-4" aria-hidden="true" />
-                        <span>{item.name}</span>
+                        <span>{navLabel(item)}</span>
                       </NavLink>
                     </DropdownMenuItem>
                   ))}
@@ -80,7 +85,7 @@ export function Header({
           {/* Pinned (Settings) — always visible at the far end of the rail */}
           {PINNED_NAV_ITEMS.map((item) => (
             <li key={item.name}>
-              <NavLink to={item.href} title={item.name} aria-label={item.name} className={railLinkClass}>
+              <NavLink to={item.href} title={navLabel(item)} aria-label={navLabel(item)} className={railLinkClass}>
                 <item.icon className="h-5 w-5" aria-hidden="true" />
               </NavLink>
             </li>
@@ -104,7 +109,7 @@ export function Header({
           onClick={onToggleChat}
           aria-expanded={isChatOpen}
           aria-controls="ai-assistant-panel"
-          aria-label={isChatOpen ? 'Close Atlas panel' : 'Open Atlas panel'}
+          aria-label={isChatOpen ? t('layout:closeAtlasPanel') : t('layout:openAtlasPanel')}
           className={cn(
             'transition-all duration-200',
             isChatOpen
@@ -113,13 +118,13 @@ export function Header({
           )}
         >
           <Bot className="mr-2 h-4 w-4" aria-hidden="true" />
-          {isChatOpen ? 'Close Atlas' : 'Atlas'}
+          {isChatOpen ? t('layout:closeAtlas') : 'Atlas'}
         </Button>
 
         {/* User Menu */}
         <div
           role="img"
-          aria-label="User avatar for Gunnar"
+          aria-label={t('layout:userAvatarAria', { name: 'Gunnar' })}
           className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-primary to-primary/80 text-[10px] font-bold text-primary-foreground shadow-sm uppercase tracking-tighter overflow-hidden"
         >
           Gunnar

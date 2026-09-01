@@ -6,6 +6,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Checkbox } from '../ui/checkbox';
 import { Badge } from '../ui/badge';
 import { ChevronRight, ChevronDown } from 'lucide-react';
@@ -30,6 +31,7 @@ export function ScaffoldPhaseTree({
   selectedIds,
   onSelectionChange,
 }: ScaffoldPhaseTreeProps) {
+  const { t } = useTranslation(['project', 'common']);
   const [expandedPhases, setExpandedPhases] = useState<Set<string>>(() => {
     // Expand all phases by default
     const initial = new Set<string>();
@@ -128,12 +130,16 @@ export function ScaffoldPhaseTree({
               <span className="font-medium">{phase.name}</span>
 
               <Badge variant="secondary" className="text-xs">
-                {allItems.length} item{allItems.length !== 1 ? 's' : ''}
+                {allItems.length === 1
+                  ? t('project:itemCountOne', { n: allItems.length })
+                  : t('project:itemCountOther', { n: allItems.length })}
               </Badge>
 
               {phase.risks.length > 0 && (
                 <Badge variant="outline" className="text-xs text-yellow-600 border-yellow-300">
-                  {phase.risks.length} risk{phase.risks.length !== 1 ? 's' : ''}
+                  {phase.risks.length === 1
+                    ? t('project:riskCountOne', { n: phase.risks.length })
+                    : t('project:riskCountOther', { n: phase.risks.length })}
                 </Badge>
               )}
 
@@ -175,9 +181,11 @@ export function ScaffoldPhaseTree({
                 <ChevronRight className="h-4 w-4" />
               )}
             </button>
-            <span className="font-medium text-muted-foreground">Unassigned</span>
+            <span className="font-medium text-muted-foreground">{t('project:unassignedLabel')}</span>
             <Badge variant="secondary" className="text-xs">
-              {unassignedItems.length} item{unassignedItems.length !== 1 ? 's' : ''}
+              {unassignedItems.length === 1
+                ? t('project:itemCountOne', { n: unassignedItems.length })
+                : t('project:itemCountOther', { n: unassignedItems.length })}
             </Badge>
           </div>
 

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { appError } from '../store/useLogStore';
 import { wasApplied } from '../lib/toolOutcome';
 import { useNavigate } from 'react-router-dom';
@@ -134,7 +135,14 @@ interface ReviewQueueItemProps {
   onDismiss: () => void;
 }
 
+const ITEM_TYPE_LABEL_KEY: Record<string, string> = {
+  task: 'misc:catchupItemTypeTask',
+  event: 'misc:catchupItemTypeEvent',
+  note: 'misc:catchupItemTypeNote',
+};
+
 function ReviewQueueItem({ item, projectId, onApprove, onDismiss }: ReviewQueueItemProps) {
+  const { t } = useTranslation(['misc']);
   const [loading, setLoading] = useState(false);
 
   const typeIcon = item.type === 'task'
@@ -168,10 +176,10 @@ function ReviewQueueItem({ item, projectId, onApprove, onDismiss }: ReviewQueueI
       <div className="flex-1 min-w-0">
         <p className="text-xs font-medium truncate">{item.title}</p>
         <p className="text-[10px] text-muted-foreground">
-          {item.type}
+          {ITEM_TYPE_LABEL_KEY[item.type] ? t(ITEM_TYPE_LABEL_KEY[item.type]) : item.type}
           {item.date && ` · ${item.date}`}
           {item.confidence != null && (
-            <span className="ml-1 text-amber-500">{Math.round(item.confidence * 100)}% confident</span>
+            <span className="ml-1 text-amber-500">{t('misc:catchupPercentConfident', { pct: Math.round(item.confidence * 100) })}</span>
           )}
         </p>
       </div>
@@ -180,14 +188,14 @@ function ReviewQueueItem({ item, projectId, onApprove, onDismiss }: ReviewQueueI
           onClick={handleApprove}
           disabled={loading}
           className="p-1 rounded text-emerald-500 hover:bg-emerald-500/10 transition-colors disabled:opacity-50"
-          title="Create this item"
+          title={t('misc:catchupCreateThisItem')}
         >
           <ThumbsUp className="h-3.5 w-3.5" />
         </button>
         <button
           onClick={onDismiss}
           className="p-1 rounded text-muted-foreground hover:bg-muted/50 transition-colors"
-          title="Skip this item"
+          title={t('misc:catchupSkipThisItem')}
         >
           <ThumbsDown className="h-3.5 w-3.5" />
         </button>
@@ -201,6 +209,7 @@ function ReviewQueueItem({ item, projectId, onApprove, onDismiss }: ReviewQueueI
 // ============================================================
 
 export function CatchUp() {
+  const { t } = useTranslation(['misc']);
   // Navigation
   const navigate = useNavigate();
 
@@ -418,7 +427,7 @@ export function CatchUp() {
         } catch (e) {
           console.error('[CatchUp] Failed to attach file:', filePath, e);
           setError(
-            `Failed to read "${filePath.split(/[\\/]/).pop()}". File may be corrupted or unsupported.`
+            t('misc:catchupFailedToReadFile', { name: filePath.split(/[\\/]/).pop() })
           );
           setTimeout(() => setError(null), 5000);
         }
@@ -504,11 +513,11 @@ export function CatchUp() {
             }
           } catch (e) {
             console.error('[CatchUp] Drop upload failed:', file.name, e);
-            setError(`Failed to attach "${file.name}".`);
+            setError(t('misc:catchupFailedToAttachFile', { name: file.name }));
             setTimeout(() => setError(null), 5000);
           }
         } else {
-          setError(`"${file.name}" — use the Attach button for PDFs and binary files.`);
+          setError(t('misc:catchupUseAttachButton', { name: file.name }));
           setTimeout(() => setError(null), 6000);
         }
       }
@@ -610,7 +619,7 @@ ${input}${fileSection}
     const projectId = selectedProjectId !== 'auto' ? selectedProjectId : undefined;
 
     if (totalContentLength > BACKGROUND_THRESHOLD) {
-      updateProgress('analyzing', 10, 'Content exceeds size limit, offloading to background...');
+      updateProgress('analyzing', 10, t('misc:catchupProgressOffloading'));
       // ── Oversized content (> 50 KB) → background Rust job ──
       const detectedLang = detectLanguage(input);
       try {
@@ -627,7 +636,7 @@ ${input}${fileSection}
         setPhase('background');
         console.log('[CatchUp] Large content offloaded to background job:', jobId);
       } catch (err: any) {
-        setError(err?.message || 'Failed to start background extraction.');
+        setError(err?.message || t('misc:catchupFailedBackgroundExtraction'));
         setPhase('input');
       }
       return;
@@ -638,7 +647,7 @@ ${input}${fileSection}
     setCatchUpAbortController(new AbortController());
 
     try {
-      updateProgress('analyzing', 15, 'Analyzing content structure...');
+      updateProgress('analyzing', 15, t('misc:catchupProgressAnalyzingStructure'));
 
       // Use the new dual-profile CatchUp routing system
       const project = projects.find((p) => p.id === selectedProjectId);
@@ -677,7 +686,7 @@ ${input}${fileSection}
 
       console.log('[CatchUp] Routing decision:', decision.mode, '- reason:', decision.reason);
 
-      updateProgress('analyzing', 25, `Using ${decision.mode} mode for extraction...`);
+      updateProgress('analyzing', 25, t('misc:catchupProgressUsingMode', { mode: decision.mode }));
 
       // Build the CatchUpInput
       const catchUpInput: CatchUpInput = {
@@ -688,7 +697,7 @@ ${input}${fileSection}
         attachedImages: attachedImages.length > 0 ? attachedImages : undefined,
       };
 
-      updateProgress('extracting', 35, 'Extracting tasks, events, and notes...');
+      updateProgress('extracting', 35, t('misc:catchupProgressExtractingItems'));
       // Execute via the selected handler
       const result: CatchUpResult = await decision.handler.execute(catchUpInput);
 
@@ -700,7 +709,7 @@ ${input}${fileSection}
         processingTimeMs: result.processingTimeMs,
       });
 
-      updateProgress('chunking', 55, `Processing ${result.items.length} extracted items...`);
+      updateProgress('chunking', 55, t('misc:catchupProgressProcessingItems', { n: result.items.length }));
 
       // Split into high-confidence (auto-execute) and low-confidence (review queue)
       const autoItems = result.items.filter((i) => (i.confidence ?? 1) >= CONFIDENCE_THRESHOLD);
@@ -791,7 +800,7 @@ ${input}${fileSection}
         setReviewQueueProjectId(project?.id);
       }
 
-      updateProgress('indexing', 85, 'Updating project views...');
+      updateProgress('indexing', 85, t('misc:catchupProgressUpdatingViews'));
       // Set created summary for UI
       setCreatedSummary({
         tasks: createdTasks,
@@ -800,16 +809,20 @@ ${input}${fileSection}
       });
 
       // Show user feedback about what was created
-      const summaryText = `Created: ${createdTasks.length} tasks, ${createdEvents.length} events, ${createdNotes.length} notes`;
+      const summaryText = t('misc:catchupStreamSummary', {
+        tasks: createdTasks.length,
+        events: createdEvents.length,
+        notes: createdNotes.length,
+      });
       appendStreamContent(summaryText);
 
       if (result.hasMore) {
         appendStreamContent(
-          '\n\nNote: There may be more items. Process again to continue extracting.'
+          t('misc:catchupStreamMoreItemsNote')
         );
       }
 
-      updateProgress('complete', 100, 'Processing complete!');
+      updateProgress('complete', 100, t('misc:catchupProgressComplete'));
       setPhase('done');
       setCatchUpAbortController(null);
       loadHistory();
@@ -914,7 +927,7 @@ ${input}${fileSection}
     } catch (err: any) {
       setCatchUpAbortController(null);
       if (err?.name !== 'AbortError') {
-        setError(err?.message || 'Processing failed. Please try again.');
+        setError(err?.message || t('misc:catchupProcessingFailed'));
         setPhase('input');
       } else {
         setPhase('input');
@@ -932,8 +945,8 @@ ${input}${fileSection}
     }
 
     toast.info(
-      'Request Stopped',
-      'The stop signal was sent. Local AI processing cannot be interrupted, but the response will not be processed further.'
+      t('misc:catchupRequestStoppedTitle'),
+      t('misc:catchupRequestStoppedDesc')
     );
 
     setPhase('stopping');
@@ -971,7 +984,7 @@ ${input}${fileSection}
         setPlaybookActions((prev) => prev.filter((a) => a.id !== actionId));
       } catch (err) {
         console.error('[CatchUp] Playbook execution failed:', err);
-        setError('Failed to execute playbook. Please try again.');
+        setError(t('misc:catchupPlaybookExecFailed'));
         setTimeout(() => setError(null), 5000);
       }
     }
@@ -999,7 +1012,7 @@ ${input}${fileSection}
       });
     } catch (err) {
       console.error('[CatchUp] Manual playbook run failed:', err);
-      setError('Failed to run playbook. Please try again.');
+      setError(t('misc:catchupPlaybookRunFailed'));
       setTimeout(() => setError(null), 5000);
     }
   };
@@ -1012,20 +1025,20 @@ ${input}${fileSection}
    */
   const handleCreateProjectFromDocuments = async () => {
     if (attachedFiles.length === 0) {
-      toast.error('No documents attached', 'Attach at least one document to create a project from.');
+      toast.error(t('misc:catchupNoDocumentsTitle'), t('misc:catchupNoDocumentsDesc'));
       return;
     }
 
     setIsCreatingProjectFromDocs(true);
     setPhase('processing');
-    updateProgress('analyzing', 5, 'Creating project...');
+    updateProgress('analyzing', 5, t('misc:catchupCreatingProjectProgress'));
 
     try {
       // Step 1: Derive project name from first document or input
       const projectName = input.trim() || attachedFiles[0].name.replace(/\.[^/.]+$/, '');
 
       // Step 2: Create project
-      updateProgress('analyzing', 10, `Creating project "${projectName}"...`);
+      updateProgress('analyzing', 10, t('misc:catchupCreatingProjectNamedProgress', { name: projectName }));
       const project = await tauriAdapter.invoke<any>('project:create', {
         name: projectName,
         description: `Project created from ${attachedFiles.length} document${attachedFiles.length > 1 ? 's' : ''} via CatchUp`,
@@ -1033,7 +1046,7 @@ ${input}${fileSection}
         status: 'active',
       });
       if (!project?.id) {
-        setError('Failed to create project.');
+        setError(t('misc:catchupCreateProjectFailed'));
         setPhase('input');
         return;
       }
@@ -1041,7 +1054,7 @@ ${input}${fileSection}
       emitDataChanged({ type: 'project', action: 'create', id: project.id });
 
       // Step 3: Create notebook + link
-      updateProgress('analyzing', 20, 'Creating notebook...');
+      updateProgress('analyzing', 20, t('misc:catchupProgressCreatingNotebook'));
       const notebook = await tauriAdapter.invoke<any>('knowledgebase:create', {
         name: `${projectName} Notebook`,
         description: `Knowledge base for project: ${projectName}`,
@@ -1053,7 +1066,7 @@ ${input}${fileSection}
         });
 
         // Step 4: Copy attached documents into the new notebook
-        updateProgress('extracting', 30, `Copying ${attachedFiles.length} documents into notebook...`);
+        updateProgress('extracting', 30, t('misc:catchupProgressCopyingDocs', { n: attachedFiles.length }));
         for (const file of attachedFiles) {
           try {
             await tauriAdapter.invoke('knowledgebase:addDocument', {
@@ -1069,7 +1082,7 @@ ${input}${fileSection}
       }
 
       // Step 5: Scaffold the project
-      updateProgress('extracting', 50, 'Extracting project structure from documents...');
+      updateProgress('extracting', 50, t('misc:catchupProgressExtractingStructure'));
       const templateId = 'standard-construction';
       const session = await createAndExtractSession(
         project.id,
@@ -1080,19 +1093,18 @@ ${input}${fileSection}
 
       if (session.error) {
         appendStreamContent(
-          `✅ Project "${projectName}" created with notebook, but scaffold extraction failed: ${session.error}\n\n` +
-          `Upload documents to the notebook and try scaffolding again from the project page.`
+          t('misc:catchupScaffoldFailedStream', { name: projectName, error: session.error })
         );
         setPhase('done');
       } else {
         setScaffoldSession(session);
         setScaffoldReviewOpen(true);
-        updateProgress('complete', 100, 'Extraction complete — review items below');
+        updateProgress('complete', 100, t('misc:catchupProgressExtractionComplete'));
         setPhase('done');
       }
     } catch (err: any) {
       console.error('[CatchUp] Create project from docs failed:', err);
-      setError(`Failed to create project: ${err.message || err}`);
+      setError(t('misc:catchupCreateProjectFailedDetail', { error: err.message || err }));
       setPhase('input');
     } finally {
       setIsCreatingProjectFromDocs(false);
@@ -1126,8 +1138,8 @@ ${input}${fileSection}
             <Zap className="h-4 w-4 text-white" />
           </div>
           <div>
-            <h1 className="text-sm font-bold tracking-tight leading-tight">Catch-Up</h1>
-            <p className="text-[10px] text-muted-foreground leading-tight">Dump it. AI files it.</p>
+            <h1 className="text-sm font-bold tracking-tight leading-tight">{t('misc:catchupTitle')}</h1>
+            <p className="text-[10px] text-muted-foreground leading-tight">{t('misc:catchupSubtitle')}</p>
           </div>
         </div>
 
@@ -1139,7 +1151,7 @@ ${input}${fileSection}
               className="text-[9px] font-bold uppercase tracking-wider bg-blue-500/10 text-blue-400 border-blue-500/20 gap-1.5 h-6 px-2.5 rounded-full"
             >
               <Loader2 className="w-2.5 h-2.5 animate-spin" />
-              Loading model...
+              {t('misc:catchupLoadingModel')}
             </Badge>
           ) : (
             <Badge
@@ -1147,20 +1159,20 @@ ${input}${fileSection}
               className="text-[9px] font-bold uppercase tracking-wider bg-amber-500/10 text-amber-500 border-amber-500/20 gap-1.5 h-6 px-2.5 rounded-full"
             >
               <Zap className="w-2.5 h-2.5" />
-              AI Ready
+              {t('misc:catchupAiReady')}
             </Badge>
           )}
 
           {/* Project selector */}
           <Select value={selectedProjectId} onValueChange={setSelectedProjectId}>
             <SelectTrigger className="h-8 w-[200px] text-xs">
-              <SelectValue placeholder="Auto-detect project" />
+              <SelectValue placeholder={t('misc:catchupAutoDetectProject')} />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="auto" className="text-xs">
                 <span className="flex items-center gap-2">
                   <Zap className="h-3 w-3 text-amber-500" />
-                  Auto-detect project
+                  {t('misc:catchupAutoDetectProject')}
                 </span>
               </SelectItem>
               {projects.map((p) => (
@@ -1210,7 +1222,7 @@ ${input}${fileSection}
                   {pendingApprovals.length}
                 </Badge>
                 <h3 className="text-sm font-semibold text-purple-600 dark:text-purple-400">
-                  Pending Approvals
+                  {t('misc:catchupPendingApprovals')}
                 </h3>
               </div>
               <div className="space-y-2">
@@ -1235,7 +1247,7 @@ ${input}${fileSection}
                             engine.resumeExecution(approval.executionId, { approved: true });
                         }}
                       >
-                        Approve
+                        {t('misc:playbooksApprove')}
                       </Button>
                       <Button
                         size="sm"
@@ -1246,7 +1258,7 @@ ${input}${fileSection}
                           if (engine) engine.cancelExecution(approval.executionId);
                         }}
                       >
-                        Dismiss
+                        {t('misc:playbookActionDismiss')}
                       </Button>
                     </div>
                   </div>
@@ -1260,7 +1272,7 @@ ${input}${fileSection}
             <div className="rounded-lg border border-border/30 bg-card/30 p-3">
               <div className="flex items-center gap-2 mb-2">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                  Run Playbook
+                  {t('misc:catchupRunPlaybook')}
                 </span>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -1271,7 +1283,7 @@ ${input}${fileSection}
                   }}
                 >
                   <SelectTrigger className="h-7 w-[180px] text-xs">
-                    <SelectValue placeholder="Select playbook" />
+                    <SelectValue placeholder={t('misc:catchupSelectPlaybook')} />
                   </SelectTrigger>
                   <SelectContent>
                     {registeredPlaybooks.map((p) => (
@@ -1291,7 +1303,7 @@ ${input}${fileSection}
                   }}
                 >
                   <Zap className="h-3 w-3 mr-1" />
-                  Execute
+                  {t('misc:catchupExecute')}
                 </Button>
               </div>
             </div>
@@ -1324,8 +1336,8 @@ ${input}${fileSection}
                     <div className="absolute inset-0 flex items-center justify-center rounded-[10px] bg-amber-500/10 z-10 pointer-events-none">
                       <div className="flex flex-col items-center gap-2 text-amber-500">
                         <Upload className="h-7 w-7" />
-                        <span className="text-sm font-semibold">Drop to attach</span>
-                        <span className="text-xs text-amber-500/70">Text, images, CSV, and MD files</span>
+                        <span className="text-sm font-semibold">{t('misc:catchupDropToAttach')}</span>
+                        <span className="text-xs text-amber-500/70">{t('misc:catchupDropFileTypes')}</span>
                       </div>
                     </div>
                   )}
@@ -1334,13 +1346,7 @@ ${input}${fileSection}
                   <Textarea
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
-                    placeholder={`Paste meeting notes, decisions, brain dump, transcripts...
-
-Example:
-Met with BuildCo today. We decided to go with their proposal for the foundation work.
-John needs to review the contract by Friday.
-Next site meeting scheduled for March 5th at 10am.
-Budget concern flagged — steel prices up 12%, Sarah to investigate alternatives.`}
+                    placeholder={`${t('misc:catchupPlaceholderIntro')}\n\n${t('misc:catchupPlaceholderExampleLabel')}\n${t('misc:catchupPlaceholderExampleBody')}`}
                     className="min-h-[220px] resize-none border-0 bg-transparent text-sm leading-relaxed focus-visible:ring-0 focus-visible:ring-offset-0 p-4 rounded-t-[10px]"
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -1395,7 +1401,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                               setAttachedImages((prev) => prev.filter((i) => i.id !== img.id))
                             }
                             className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                            title="Remove image"
+                            title={t('misc:catchupRemoveImage')}
                           >
                             <X className="h-2.5 w-2.5" />
                           </button>
@@ -1410,7 +1416,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                       <Building2 className="h-4 w-4 text-violet-400 shrink-0" />
                       <div className="flex-1 min-w-0">
                         <p className="text-xs font-medium text-violet-200">
-                          This looks like project documentation
+                          {t('misc:catchupLooksLikeDocs')}
                         </p>
                         <p className="text-[10px] text-violet-300/70">
                           {contentClassification.reason}
@@ -1424,12 +1430,12 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                           className="h-6 px-2.5 text-[10px] bg-violet-600 hover:bg-violet-700 text-white border-0 gap-1"
                         >
                           <Building2 className="h-3 w-3" />
-                          Create Project
+                          {t('misc:catchupCreateProject')}
                         </Button>
                         <button
                           onClick={() => setClassificationDismissed(true)}
                           className="p-1 rounded text-violet-400 hover:text-violet-200 hover:bg-violet-500/10 transition-colors"
-                          title="Dismiss suggestion"
+                          title={t('misc:catchupDismissSuggestion')}
                         >
                           <X className="h-3 w-3" />
                         </button>
@@ -1452,25 +1458,28 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                         ) : (
                           <Paperclip className="h-3.5 w-3.5" />
                         )}
-                        {isAttaching ? 'Attaching...' : 'Attach File'}
+                        {isAttaching ? t('misc:catchupAttaching') : t('misc:catchupAttachFile')}
                       </Button>
                       {attachedFiles.length > 0 && (
                         <span className="text-[10px] text-muted-foreground">
-                          {attachedFiles.length} file{attachedFiles.length !== 1 ? 's' : ''}{' '}
-                          attached
+                          {attachedFiles.length === 1
+                            ? t('misc:catchupFilesAttachedOne', { n: attachedFiles.length })
+                            : t('misc:catchupFilesAttachedOther', { n: attachedFiles.length })}
                         </span>
                       )}
                       {attachedImages.length > 0 && (
                         <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
                           <ImageIcon className="h-3 w-3" />
-                          {attachedImages.length} image{attachedImages.length !== 1 ? 's' : ''}
+                          {attachedImages.length === 1
+                            ? t('misc:catchupImagesAttachedOne', { n: attachedImages.length })
+                            : t('misc:catchupImagesAttachedOther', { n: attachedImages.length })}
                         </span>
                       )}
                     </div>
 
                     <div className="flex items-center gap-2.5">
                       <span className="text-[10px] text-muted-foreground/50 hidden sm:block">
-                        ⌘↵ to process
+                        {t('misc:catchupProcessHint')}
                       </span>
                       {attachedFiles.length > 0 && (
                         <Button
@@ -1478,14 +1487,14 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                           disabled={isCreatingProjectFromDocs || !canProcess}
                           size="sm"
                           className="h-7 px-3.5 text-xs gap-1.5 bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white border-0 shadow-sm disabled:opacity-40"
-                          title="Create a new project from these documents with full scaffold extraction"
+                          title={t('misc:catchupCreateProjectTooltip')}
                         >
                           {isCreatingProjectFromDocs ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           ) : (
                             <Building2 className="h-3.5 w-3.5" />
                           )}
-                          {isCreatingProjectFromDocs ? 'Creating...' : 'Create Project'}
+                          {isCreatingProjectFromDocs ? t('misc:catchupCreatingProject') : t('misc:catchupCreateProject')}
                         </Button>
                       )}
                       <Button
@@ -1495,7 +1504,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                         className="h-7 px-3.5 text-xs gap-1.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white border-0 shadow-sm disabled:opacity-40"
                       >
                         <Zap className="h-3.5 w-3.5" />
-                        Catch Up
+                        {t('misc:catchupCatchUpButton')}
                       </Button>
                     </div>
                   </div>
@@ -1524,7 +1533,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                       <div className="flex items-center gap-1.5">
                         <Loader2 className="h-3 w-3 text-amber-500 animate-spin" />
                         <span className="text-[11px] font-mono text-amber-400 font-medium">
-                          catch-up processing...
+                          {t('misc:catchupProcessingLabel')}
                         </span>
                       </div>
                     </div>
@@ -1532,18 +1541,18 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                       variant="ghost"
                       size="sm"
                       onClick={handleStop}
-                      aria-label="Stop processing. Note: Local AI cannot be cancelled mid-processing."
+                      aria-label={t('misc:catchupStopAriaLabel')}
                       className="h-6 px-2 text-[10px] text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800 gap-1"
                     >
                       <Square className="h-2.5 w-2.5" />
-                      Stop
+                      {t('misc:catchupStop')}
                     </Button>
                   </div>
 
                   {/* Terminal body */}
                   <div className="bg-zinc-950 min-h-[220px] max-h-[420px] overflow-y-auto p-4">
                     <pre className="text-[12px] font-mono text-zinc-300 leading-relaxed whitespace-pre-wrap break-words">
-                      {streamContent || <span className="text-zinc-600">Warming up AI...</span>}
+                      {streamContent || <span className="text-zinc-600">{t('misc:catchupWarmingUp')}</span>}
                       {streamContent && (
                         <span className="inline-block w-[7px] h-[14px] bg-amber-500/90 ml-0.5 align-middle animate-pulse" />
                       )}
@@ -1577,13 +1586,13 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                           <Loader2 className="h-3.5 w-3.5 text-zinc-500 animate-spin" />
                         )}
                         <span className="text-[11px] font-medium text-zinc-300 capitalize">
-                          {processingProgress.stage === 'analyzing' && 'Analyzing'}
-                          {processingProgress.stage === 'extracting' && 'Extracting Items'}
-                          {processingProgress.stage === 'chunking' && 'Processing Items'}
-                          {processingProgress.stage === 'embedding' && 'Embedding'}
-                          {processingProgress.stage === 'indexing' && 'Indexing'}
-                          {processingProgress.stage === 'complete' && 'Complete'}
-                          {processingProgress.stage === 'idle' && 'Initializing'}
+                          {processingProgress.stage === 'analyzing' && t('misc:catchupStageAnalyzing')}
+                          {processingProgress.stage === 'extracting' && t('misc:catchupStageExtracting')}
+                          {processingProgress.stage === 'chunking' && t('misc:catchupStageChunking')}
+                          {processingProgress.stage === 'embedding' && t('misc:catchupStageEmbedding')}
+                          {processingProgress.stage === 'indexing' && t('misc:catchupStageIndexing')}
+                          {processingProgress.stage === 'complete' && t('misc:catchupStageComplete')}
+                          {processingProgress.stage === 'idle' && t('misc:catchupStageIdle')}
                         </span>
                       </div>
                       <span className="text-[10px] text-zinc-500">
@@ -1614,7 +1623,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
 
                     {/* Estimated time hint */}
                     {processingProgress.percent < 100 && processingProgress.percent > 0 && (
-                      <p className="mt-0.5 text-[9px] text-zinc-600">Usually takes 5-15 seconds</p>
+                      <p className="mt-0.5 text-[9px] text-zinc-600">{t('misc:catchupUsuallyTakes')}</p>
                     )}
                   </div>
                 </div>
@@ -1642,7 +1651,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                       <div className="flex items-center gap-1.5">
                         <Loader2 className="h-3 w-3 text-amber-500 animate-spin" />
                         <span className="text-[11px] font-mono text-amber-400 font-medium">
-                          finishing current processing...
+                          {t('misc:catchupFinishing')}
                         </span>
                       </div>
                     </div>
@@ -1652,7 +1661,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                   <div className="bg-zinc-950 min-h-[220px] max-h-[420px] overflow-y-auto p-4">
                     <pre className="text-[12px] font-mono text-zinc-300 leading-relaxed whitespace-pre-wrap break-words">
                       {streamContent || (
-                        <span className="text-zinc-600">Processing stopped...</span>
+                        <span className="text-zinc-600">{t('misc:catchupStoppedPlaceholder')}</span>
                       )}
                       {streamContent && (
                         <span className="inline-block w-[7px] h-[14px] bg-amber-500/90 ml-0.5 align-middle animate-pulse" />
@@ -1662,7 +1671,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                     <div className="mt-4 flex items-center gap-2 text-sm text-amber-500/70">
                       <AlertCircle className="h-4 w-4" />
                       <span>
-                        The response is being finalized. This usually takes a few seconds.
+                        {t('misc:catchupFinalizing')}
                       </span>
                     </div>
                   </div>
@@ -1685,15 +1694,14 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                   </div>
                   <div className="space-y-1">
                     <p className="text-sm font-semibold text-amber-600 dark:text-amber-400">
-                      Extracting in background
+                      {t('misc:catchupBackgroundTitle')}
                     </p>
                     <p className="text-xs text-muted-foreground max-w-xs">
-                      Large content is being processed by the AI. You&apos;ll get a notification
-                      when it&apos;s done — feel free to navigate away.
+                      {t('misc:catchupBackgroundDesc')}
                     </p>
                     {backgroundJobId && (
                       <p className="text-[10px] text-muted-foreground/50 font-mono mt-2">
-                        Job {backgroundJobId.slice(0, 8)}
+                        {t('misc:catchupJobLabel', { id: backgroundJobId.slice(0, 8) })}
                       </p>
                     )}
                   </div>
@@ -1704,7 +1712,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                     className="h-7 px-3 text-xs gap-1.5 mt-1"
                   >
                     <RotateCcw className="h-3 w-3" />
-                    New Catch-Up
+                    {t('misc:catchupNewCatchUp')}
                   </Button>
                 </div>
               </motion.div>
@@ -1726,21 +1734,27 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                   </div>
                   <div className="flex-1">
                     <p className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
-                      Catch-Up Complete
+                      {t('misc:catchupCompleteTitle')}
                     </p>
                     <p className="text-xs text-muted-foreground mt-0.5">
                       {totalCreated > 0
                         ? [
                             createdSummary!.tasks.length > 0 &&
-                              `${createdSummary!.tasks.length} task${createdSummary!.tasks.length > 1 ? 's' : ''}`,
+                              (createdSummary!.tasks.length === 1
+                                ? t('misc:catchupTasksCountOne', { n: createdSummary!.tasks.length })
+                                : t('misc:catchupTasksCountOther', { n: createdSummary!.tasks.length })),
                             createdSummary!.events.length > 0 &&
-                              `${createdSummary!.events.length} event${createdSummary!.events.length > 1 ? 's' : ''}`,
+                              (createdSummary!.events.length === 1
+                                ? t('misc:catchupEventsCountOne', { n: createdSummary!.events.length })
+                                : t('misc:catchupEventsCountOther', { n: createdSummary!.events.length })),
                             createdSummary!.notes.length > 0 &&
-                              `${createdSummary!.notes.length} note${createdSummary!.notes.length > 1 ? 's' : ''}`,
+                              (createdSummary!.notes.length === 1
+                                ? t('misc:catchupNotesCountOne', { n: createdSummary!.notes.length })
+                                : t('misc:catchupNotesCountOther', { n: createdSummary!.notes.length })),
                           ]
                             .filter(Boolean)
-                            .join(', ') + ' created'
-                        : 'AI processed your content'}
+                            .join(', ') + ' ' + t('misc:catchupCreatedSuffix')
+                        : t('misc:catchupAiProcessed')}
                     </p>
                   </div>
                   <Button
@@ -1750,7 +1764,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                     className="h-7 px-2.5 text-xs gap-1.5 border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 shrink-0"
                   >
                     <RotateCcw className="h-3 w-3" />
-                    New Catch-Up
+                    {t('misc:catchupNewCatchUp')}
                   </Button>
                 </div>
 
@@ -1759,7 +1773,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                   <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-sky-500/8 border border-sky-500/15">
                     <FolderOpen className="h-3.5 w-3.5 text-sky-500 shrink-0" />
                     <p className="text-[11px] text-sky-600 dark:text-sky-400 truncate" title={savedFilePath}>
-                      Summary saved to <span className="font-mono font-medium">{savedFilePath.split('/').pop()}</span>
+                      {t('misc:catchupSummarySavedTo', { name: savedFilePath.split('/').pop() })}
                     </p>
                   </div>
                 )}
@@ -1770,10 +1784,12 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                     <div className="flex items-center gap-2 px-4 py-2.5 border-b border-amber-500/20 bg-amber-500/10">
                       <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0" />
                       <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
-                        {reviewQueue.length} item{reviewQueue.length !== 1 ? 's' : ''} need review
+                        {reviewQueue.length === 1
+                          ? t('misc:catchupReviewNeededOne', { n: reviewQueue.length })
+                          : t('misc:catchupReviewNeededOther', { n: reviewQueue.length })}
                       </span>
                       <span className="text-[10px] text-amber-500/70 ml-1">
-                        (confidence below {Math.round(CONFIDENCE_THRESHOLD * 100)}%)
+                        {t('misc:catchupConfidenceBelow', { pct: Math.round(CONFIDENCE_THRESHOLD * 100) })}
                       </span>
                     </div>
                     <div className="divide-y divide-amber-500/10">
@@ -1825,21 +1841,31 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                             }
 
                             if (failed.length === 0) {
-                              toast.success('Added to the project', `${created} item(s)`);
+                              toast.success(
+                                t('misc:catchupAddedToProject'),
+                                created === 1
+                                  ? t('misc:catchupItemsCountOne', { n: created })
+                                  : t('misc:catchupItemsCountOther', { n: created })
+                              );
                               setReviewQueue([]);
                             } else {
                               // Keep what did NOT land, so the user can retry or
                               // edit it rather than losing it off the screen.
                               toast.error(
-                                `${failed.length} item(s) were not added`,
-                                `${created} added. Still pending: ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? '…' : ''}`
+                                failed.length === 1
+                                  ? t('misc:catchupItemsNotAddedOne', { n: failed.length })
+                                  : t('misc:catchupItemsNotAddedOther', { n: failed.length }),
+                                t('misc:catchupStillPending', {
+                                  created,
+                                  names: `${failed.slice(0, 3).join(', ')}${failed.length > 3 ? '…' : ''}`,
+                                })
                               );
                               setReviewQueue((q) => q.filter((i) => failed.includes(i.title)));
                             }
                           }}
                         >
                           <ThumbsUp className="h-3 w-3" />
-                          Accept All
+                          {t('misc:catchupAcceptAll')}
                         </Button>
                         <Button
                           size="sm"
@@ -1848,7 +1874,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                           onClick={() => setReviewQueue([])}
                         >
                           <ThumbsDown className="h-3 w-3" />
-                          Dismiss All
+                          {t('misc:catchupDismissAll')}
                         </Button>
                       </div>
                     )}
@@ -1880,17 +1906,17 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                         <CardContent className="p-3 space-y-2">
                           <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                             <CheckCircle2 className="h-3 w-3 text-blue-500" />
-                            Tasks ({createdSummary.tasks.length})
+                            {t('misc:catchupTasksHeader', { n: createdSummary.tasks.length })}
                           </div>
                           <ul className="space-y-1">
-                            {createdSummary.tasks.map((t, i) => (
+                            {createdSummary.tasks.map((tsk, i) => (
                               <li
                                 key={i}
                                 className="text-[11px] text-muted-foreground truncate cursor-pointer hover:text-primary hover:underline"
-                                title={t}
+                                title={tsk}
                                 onClick={() => navigate('/tasks')}
                               >
-                                {t}
+                                {tsk}
                               </li>
                             ))}
                           </ul>
@@ -1903,7 +1929,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                         <CardContent className="p-3 space-y-2">
                           <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                             <Calendar className="h-3 w-3 text-purple-500" />
-                            Events ({createdSummary.events.length})
+                            {t('misc:catchupEventsHeader', { n: createdSummary.events.length })}
                           </div>
                           <ul className="space-y-1">
                             {createdSummary.events.map((ev, i) => (
@@ -1926,7 +1952,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                         <CardContent className="p-3 space-y-2">
                           <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                             <StickyNote className="h-3 w-3 text-amber-500" />
-                            Notes ({createdSummary.notes.length})
+                            {t('misc:catchupNotesHeader', { n: createdSummary.notes.length })}
                           </div>
                           <ul className="space-y-1">
                             {createdSummary.notes.map((n, i) => (
@@ -1951,7 +1977,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
                   <details className="group">
                     <summary className="flex items-center gap-2 cursor-pointer select-none text-xs text-muted-foreground hover:text-foreground py-1 list-none">
                       <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
-                      View full AI response
+                      {t('misc:catchupViewFullResponse')}
                     </summary>
                     <div className="mt-2 rounded-lg border border-border/40 bg-muted/20 p-4 text-[11px] leading-relaxed text-muted-foreground whitespace-pre-wrap font-mono max-h-64 overflow-y-auto">
                       {streamContent}
@@ -1973,7 +1999,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
               <div className="flex items-center gap-2">
                 <div className="h-px flex-1 bg-border/40" />
                 <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/60 px-2">
-                  Previous Catch-Ups
+                  {t('misc:catchupPreviousCatchUps')}
                 </span>
                 <div className="h-px flex-1 bg-border/40" />
               </div>
@@ -2010,18 +2036,18 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
               className="text-center py-8 rounded-lg border border-dashed border-muted-foreground/25"
             >
               <CheckCircle2 className="mx-auto h-12 w-12 text-green-500" />
-              <h3 className="mt-2 text-sm font-semibold text-gray-900">All caught up!</h3>
+              <h3 className="mt-2 text-sm font-semibold text-gray-900">{t('misc:catchupAllCaughtUp')}</h3>
               <p className="mt-1 text-sm text-gray-500">
-                No pending actions at this time. Upload documents or create notes to get started.
+                {t('misc:catchupNoPendingActions')}
               </p>
               <div className="mt-6 flex gap-3 justify-center">
                 <Button variant="outline" size="sm" onClick={handleAttachFile}>
                   <Upload className="h-4 w-4 mr-2" />
-                  Upload Document
+                  {t('misc:catchupUploadDocument')}
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => navigate('/notes')}>
                   <StickyNote className="h-4 w-4 mr-2" />
-                  Create Note
+                  {t('misc:catchupCreateNote')}
                 </Button>
               </div>
             </motion.div>
@@ -2040,7 +2066,7 @@ Budget concern flagged — steel prices up 12%, Sarah to investigate alternative
             }
           }}
           session={scaffoldSession}
-          projectName={scaffoldSession.synthesisResult ? 'Project' : 'Project'}
+          projectName={scaffoldSession.synthesisResult ? t('misc:playbooksCategoryProject') : t('misc:playbooksCategoryProject')}
         />
       )}
     </div>

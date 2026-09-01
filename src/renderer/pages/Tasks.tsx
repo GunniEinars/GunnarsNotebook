@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { KanbanBoard } from '../components/kanban/KanbanBoard';
 import { TaskList } from '../components/task/TaskList';
@@ -72,9 +73,9 @@ function groupTasksByPhase(tasks: Task[]): TaskGroup[] {
 
 // ── Print report ──────────────────────────────────────────────────────────────
 
-function buildTasksHtml(tasks: Task[], groups: TaskGroup[], projectName?: string): string {
+function buildTasksHtml(tasks: Task[], groups: TaskGroup[], t: (key: string, opts?: any) => string, projectName?: string): string {
   const now = formatDate(Date.now());
-  const title = projectName ? `Tasks — ${projectName}` : 'Task Register';
+  const title = projectName ? t('tasks:printTitleWithProject', { project: projectName }) : t('tasks:printTitleDefault');
   const esc = (s: string) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
   const priorityColor: Record<string, string> = {
@@ -90,7 +91,10 @@ function buildTasksHtml(tasks: Task[], groups: TaskGroup[], projectName?: string
     todo: '#f8fafc', 'in-progress': '#eff6ff', review: '#f5f3ff', done: '#f0fdf4',
   };
   const statusLabel: Record<string, string> = {
-    todo: 'To Do', 'in-progress': 'In Progress', review: 'Review', done: 'Done',
+    todo: t('tasks:statusTodoOption'), 'in-progress': t('tasks:statusInProgressOption'), review: t('tasks:statusReviewLabel'), done: t('tasks:statusDoneOption'),
+  };
+  const priorityLabel: Record<string, string> = {
+    critical: t('tasks:priorityCritical'), high: t('tasks:priorityHigh'), medium: t('tasks:priorityMedium'), low: t('tasks:priorityLow'),
   };
 
   const doneCount = tasks.filter(t => isCompletedTask(t)).length;
@@ -111,7 +115,7 @@ function buildTasksHtml(tasks: Task[], groups: TaskGroup[], projectName?: string
       return `<tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'}${isCompletedTask(t) ? ';opacity:0.65' : ''}">
         <td style="padding:5px 8px;border-bottom:1px solid #f1f5f9;font-weight:600;font-size:8.5pt;color:#0f172a">${esc(t.title)}${t.description ? `<div style="font-size:7.5pt;color:#64748b;margin-top:2px;font-weight:400">${esc(t.description.slice(0, 120))}${t.description.length > 120 ? '…' : ''}</div>` : ''}</td>
         <td style="padding:5px 8px;border-bottom:1px solid #f1f5f9;white-space:nowrap"><span style="padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[sts]};color:${statusColor[sts]};border:1px solid ${statusColor[sts]}40">${statusLabel[sts] || sts}</span></td>
-        <td style="padding:5px 8px;border-bottom:1px solid #f1f5f9;white-space:nowrap"><span style="padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${priorityBg[pri]};color:${priorityColor[pri]};border:1px solid ${priorityColor[pri]}40">${pri.charAt(0).toUpperCase() + pri.slice(1)}</span></td>
+        <td style="padding:5px 8px;border-bottom:1px solid #f1f5f9;white-space:nowrap"><span style="padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${priorityBg[pri]};color:${priorityColor[pri]};border:1px solid ${priorityColor[pri]}40">${priorityLabel[pri] || pri}</span></td>
         <td style="padding:5px 8px;border-bottom:1px solid #f1f5f9;font-size:8pt;color:${isOverdue ? '#dc2626' : '#475569'};white-space:nowrap;font-weight:${isOverdue ? '700' : '400'}">${fmtDate(t.dueDate)}${isOverdue ? ' ⚠' : ''}</td>
         <td style="padding:5px 8px;border-bottom:1px solid #f1f5f9;font-size:8pt;color:#64748b">${esc(t.assignee || '')}</td>
       </tr>`;
@@ -126,11 +130,11 @@ function buildTasksHtml(tasks: Task[], groups: TaskGroup[], projectName?: string
       </div>
       <table style="width:100%;border-collapse:collapse;border:1px solid #e2e8f0;border-top:none">
         <thead><tr style="background:#f8fafc">
-          <th style="padding:4px 8px;text-align:left;font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#64748b;border-bottom:1px solid #e2e8f0">Task</th>
-          <th style="padding:4px 8px;text-align:left;font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#64748b;border-bottom:1px solid #e2e8f0;white-space:nowrap;width:90px">Status</th>
-          <th style="padding:4px 8px;text-align:left;font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#64748b;border-bottom:1px solid #e2e8f0;white-space:nowrap;width:80px">Priority</th>
-          <th style="padding:4px 8px;text-align:left;font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#64748b;border-bottom:1px solid #e2e8f0;white-space:nowrap;width:90px">Due</th>
-          <th style="padding:4px 8px;text-align:left;font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#64748b;border-bottom:1px solid #e2e8f0;width:100px">Assignee</th>
+          <th style="padding:4px 8px;text-align:left;font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#64748b;border-bottom:1px solid #e2e8f0">${t('tasks:printColTask')}</th>
+          <th style="padding:4px 8px;text-align:left;font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#64748b;border-bottom:1px solid #e2e8f0;white-space:nowrap;width:90px">${t('common:status')}</th>
+          <th style="padding:4px 8px;text-align:left;font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#64748b;border-bottom:1px solid #e2e8f0;white-space:nowrap;width:80px">${t('common:priority')}</th>
+          <th style="padding:4px 8px;text-align:left;font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#64748b;border-bottom:1px solid #e2e8f0;white-space:nowrap;width:90px">${t('tasks:printColDue')}</th>
+          <th style="padding:4px 8px;text-align:left;font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#64748b;border-bottom:1px solid #e2e8f0;width:100px">${t('common:assignee')}</th>
         </tr></thead>
         <tbody>${rowsHtml}</tbody>
       </table>
@@ -150,18 +154,18 @@ function buildTasksHtml(tasks: Task[], groups: TaskGroup[], projectName?: string
 <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;padding-bottom:12px;border-bottom:2px solid #0f172a">
   <div>
     <div style="font-size:20pt;font-weight:800;color:#0f172a;letter-spacing:-0.5px">${title}</div>
-    <div style="font-size:9pt;color:#64748b;margin-top:3px">${tasks.length} task${tasks.length !== 1 ? 's' : ''} · Generated ${now}</div>
+    <div style="font-size:9pt;color:#64748b;margin-top:3px">${tasks.length === 1 ? t('tasks:printTasksCountOne', { n: tasks.length }) : t('tasks:printTasksCountOther', { n: tasks.length })} · ${t('tasks:printGeneratedLabel', { date: now })}</div>
   </div>
 </div>
 <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:18px">
-  <div style="padding:8px 12px;border-radius:6px;border:1px solid #e2e8f0;background:#f8fafc"><div style="font-size:18pt;font-weight:800;color:#0f172a">${tasks.length}</div><div style="font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#94a3b8;margin-top:2px">Total</div></div>
-  <div style="padding:8px 12px;border-radius:6px;border:1px solid #bfdbfe;background:#eff6ff"><div style="font-size:18pt;font-weight:800;color:#2563eb">${inProgressCount}</div><div style="font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#2563eb;margin-top:2px">In Progress</div></div>
-  <div style="padding:8px 12px;border-radius:6px;border:1px solid #bbf7d0;background:#f0fdf4"><div style="font-size:18pt;font-weight:800;color:#16a34a">${doneCount}</div><div style="font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#16a34a;margin-top:2px">Done</div></div>
-  <div style="padding:8px 12px;border-radius:6px;border:1px solid ${overdueCount > 0 ? '#fecaca' : '#e2e8f0'};background:${overdueCount > 0 ? '#fef2f2' : '#f8fafc'}"><div style="font-size:18pt;font-weight:800;color:${overdueCount > 0 ? '#dc2626' : '#94a3b8'}">${overdueCount}</div><div style="font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:${overdueCount > 0 ? '#dc2626' : '#94a3b8'};margin-top:2px">Overdue</div></div>
+  <div style="padding:8px 12px;border-radius:6px;border:1px solid #e2e8f0;background:#f8fafc"><div style="font-size:18pt;font-weight:800;color:#0f172a">${tasks.length}</div><div style="font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#94a3b8;margin-top:2px">${t('tasks:printStatTotal')}</div></div>
+  <div style="padding:8px 12px;border-radius:6px;border:1px solid #bfdbfe;background:#eff6ff"><div style="font-size:18pt;font-weight:800;color:#2563eb">${inProgressCount}</div><div style="font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#2563eb;margin-top:2px">${t('tasks:statusInProgressOption')}</div></div>
+  <div style="padding:8px 12px;border-radius:6px;border:1px solid #bbf7d0;background:#f0fdf4"><div style="font-size:18pt;font-weight:800;color:#16a34a">${doneCount}</div><div style="font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#16a34a;margin-top:2px">${t('tasks:statusDoneOption')}</div></div>
+  <div style="padding:8px 12px;border-radius:6px;border:1px solid ${overdueCount > 0 ? '#fecaca' : '#e2e8f0'};background:${overdueCount > 0 ? '#fef2f2' : '#f8fafc'}"><div style="font-size:18pt;font-weight:800;color:${overdueCount > 0 ? '#dc2626' : '#94a3b8'}">${overdueCount}</div><div style="font-size:7.5pt;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:${overdueCount > 0 ? '#dc2626' : '#94a3b8'};margin-top:2px">${t('tasks:overdueOption')}</div></div>
 </div>
 ${groupHtml}
 <div style="margin-top:20px;padding-top:8px;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;font-size:7.5pt;color:#94a3b8">
-  <span>Task Register${projectName ? ` — ${projectName}` : ''}</span>
+  <span>${t('tasks:printTitleDefault')}${projectName ? ` — ${projectName}` : ''}</span>
   <span>GunnarsNotebook · ${now}</span>
 </div>
 </body></html>`;
@@ -169,6 +173,7 @@ ${groupHtml}
 
 export function Tasks() {
   const toast = useToast();
+  const { t } = useTranslation(['tasks', 'common']);
   const [allTasks, setAllTasks] = useState<Task[]>([]); // Store unfiltered tasks
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
@@ -291,7 +296,7 @@ export function Tasks() {
       setSelectedTask((prev) => prev ? (taskList.find((t) => t.id === prev.id) ?? null) : null);
     } catch (error) {
       console.error('Failed to load tasks:', error);
-      toast.error('Failed to load tasks', 'Could not fetch tasks from database.');
+      toast.error(t('tasks:loadTasksFailedTitle'), t('tasks:loadTasksFailedDetail'));
     } finally {
       if (isInitial) setLoading(false);
     }
@@ -368,7 +373,7 @@ export function Tasks() {
       await loadAllTasks(false); // soft refresh after update
     } catch (error) {
       console.error('Failed to update task:', error);
-      toast.error('Update failed', 'Could not update task. Check console for details.');
+      toast.error(t('tasks:updateTaskFailedTitle'), t('tasks:updateTaskFailedDetail'));
     }
   };
 
@@ -388,9 +393,9 @@ export function Tasks() {
       emitDataChanged({ type: 'task', action: 'delete', id: task.id });
       setSelectedTask(null);
       await loadAllTasks(false);
-      toast.success('Task deleted');
+      toast.success(t('tasks:taskDeletedTitle'));
     } catch {
-      toast.error('Delete failed');
+      toast.error(t('tasks:deleteTaskFailedTitle'));
     }
   };
 
@@ -403,7 +408,7 @@ export function Tasks() {
       // Update selectedTask in-place so panel reflects new status immediately
       setSelectedTask((prev) => prev?.id === taskId ? { ...prev, status: status as any } : prev);
     } catch {
-      toast.error('Update failed');
+      toast.error(t('tasks:updateTaskFailedTitle'));
     }
   };
 
@@ -414,7 +419,7 @@ export function Tasks() {
     reader.onload = (ev) => {
       const text = ev.target?.result as string;
       const lines = text.split(/\r?\n/).filter(Boolean);
-      if (lines.length < 2) { toast.error('CSV must have a header row and at least one data row'); return; }
+      if (lines.length < 2) { toast.error(t('tasks:csvMissingRowsError')); return; }
       const headers = lines[0].split(',').map((h) => h.replace(/^"|"$/g, '').trim().toLowerCase());
       const rows = lines.slice(1).map((line) => {
         const vals = line.match(/(".*?"|[^,]+|(?<=,)(?=,)|(?<=,)$|^(?=,))/g) || [];
@@ -452,12 +457,12 @@ export function Tasks() {
         created++;
       }
       emitDataChanged({ type: 'task', action: 'create', id: '' });
-      toast.success(`Imported ${created} task${created !== 1 ? 's' : ''}`);
+      toast.success(created === 1 ? t('tasks:importedTasksOne', { n: created }) : t('tasks:importedTasksOther', { n: created }));
       setCsvModalOpen(false);
       setCsvRows([]);
       loadAllTasks(false);
     } catch (err) {
-      toast.error('Import failed');
+      toast.error(t('tasks:importFailedTitle'));
       console.error('[Tasks] CSV import error:', err);
     } finally {
       setCsvImporting(false);
@@ -484,12 +489,12 @@ export function Tasks() {
         await tauriAdapter.invoke<any>('task:delete', id);
       }
       emitDataChanged({ type: 'task', action: 'delete', id: '' });
-      toast.success(`Deleted ${selectedTaskIds.size} task${selectedTaskIds.size !== 1 ? 's' : ''}`);
+      toast.success(selectedTaskIds.size === 1 ? t('tasks:deletedTasksOne', { n: selectedTaskIds.size }) : t('tasks:deletedTasksOther', { n: selectedTaskIds.size }));
       setSelectedTaskIds(new Set());
       await loadAllTasks(false);
     } catch (err) {
       console.error('[Tasks] Bulk delete error:', err);
-      toast.error('Bulk delete failed');
+      toast.error(t('tasks:bulkDeleteFailedTitle'));
     } finally {
       setBulkDeleting(false);
     }
@@ -502,19 +507,19 @@ export function Tasks() {
         await tauriAdapter.invoke<any>('task:update', { id, data: { status: 'done' } });
       }
       emitDataChanged({ type: 'task', action: 'update', id: '' });
-      toast.success(`Marked ${selectedTaskIds.size} task${selectedTaskIds.size !== 1 ? 's' : ''} done`);
+      toast.success(selectedTaskIds.size === 1 ? t('tasks:markedDoneOne', { n: selectedTaskIds.size }) : t('tasks:markedDoneOther', { n: selectedTaskIds.size }));
       setSelectedTaskIds(new Set());
       await loadAllTasks(false);
     } catch (err) {
       console.error('[Tasks] Bulk mark done error:', err);
-      toast.error('Failed to update tasks');
+      toast.error(t('tasks:failedToUpdateTasksTitle'));
     }
   };
 
   if (loading) {
     return (
       <div className="flex items-center justify-center p-12">
-        <p className="text-muted-foreground">Loading tasks...</p>
+        <p className="text-muted-foreground">{t('tasks:loadingTasksText')}</p>
       </div>
     );
   }
@@ -525,24 +530,24 @@ export function Tasks() {
     <div className="flex-1 min-w-0">
       <div className="mb-6 flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold mb-2">Tasks</h1>
+          <h1 className="text-3xl font-bold mb-2">{t('tasks:pageTitle')}</h1>
           <p className="text-muted-foreground">
-            View and manage all your tasks across all projects
+            {t('tasks:pageSubtitle')}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <label title="Import tasks from CSV">
+          <label title={t('tasks:importCsvTooltip')}>
             <Button variant="outline" className="gap-2 pointer-events-none" asChild>
-              <span><Upload className="h-4 w-4" />Import CSV</span>
+              <span><Upload className="h-4 w-4" />{t('tasks:importCsv')}</span>
             </Button>
             <input type="file" accept=".csv" className="hidden" onChange={handleCsvFile} />
           </label>
           <CreateTaskDialog
             onTaskCreated={loadAllTasks}
             trigger={
-              <Button className="gap-2" aria-label="Create new task">
+              <Button className="gap-2" aria-label={t('tasks:newTaskAriaLabel')}>
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                New Task
+                {t('tasks:newTask')}
               </Button>
             }
           />
@@ -551,24 +556,24 @@ export function Tasks() {
 
       {/* Filters — sticky so they stay visible when the page scrolls */}
       <fieldset className="sticky top-0 z-20 bg-background mb-4 pb-2 flex items-center gap-3 flex-wrap border-0 p-0 m-0">
-        <legend className="sr-only">Task filters</legend>
+        <legend className="sr-only">{t('tasks:filtersGroupAriaLabel')}</legend>
         <div
           role="group"
-          aria-label="Task filters"
+          aria-label={t('tasks:filtersGroupAriaLabel')}
           className="flex items-center gap-3 flex-wrap w-full"
         >
           <span id="filter-label" className="flex items-center gap-2">
             <Filter className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-            <span className="text-sm font-medium">Filters:</span>
+            <span className="text-sm font-medium">{t('tasks:filtersLabel')}</span>
           </span>
 
           {/* Project Filter */}
           <Select value={projectFilter} onValueChange={setProjectFilter}>
-            <SelectTrigger className="w-[180px] h-8" aria-label="Filter by project">
-              <SelectValue placeholder="All Projects" />
+            <SelectTrigger className="w-[180px] h-8" aria-label={t('tasks:filterByProjectAriaLabel')}>
+              <SelectValue placeholder={t('tasks:allProjectsOption')} />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Projects</SelectItem>
+              <SelectItem value="all">{t('tasks:allProjectsOption')}</SelectItem>
               {projects.map((project) => (
                 <SelectItem key={project.id} value={project.id}>
                   {project.name}
@@ -579,53 +584,53 @@ export function Tasks() {
 
           {/* Priority Filter */}
           <Select value={priorityFilter} onValueChange={setPriorityFilter}>
-            <SelectTrigger className="w-[150px] h-8" aria-label="Filter by priority">
-              <SelectValue placeholder="All Priorities" />
+            <SelectTrigger className="w-[150px] h-8" aria-label={t('tasks:filterByPriorityAriaLabel')}>
+              <SelectValue placeholder={t('tasks:allPrioritiesOption')} />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Priorities</SelectItem>
-              <SelectItem value="low">Low</SelectItem>
-              <SelectItem value="medium">Medium</SelectItem>
-              <SelectItem value="high">High</SelectItem>
-              <SelectItem value="critical">Critical</SelectItem>
-              <SelectItem value="urgent">Urgent</SelectItem>
+              <SelectItem value="all">{t('tasks:allPrioritiesOption')}</SelectItem>
+              <SelectItem value="low">{t('tasks:priorityLow')}</SelectItem>
+              <SelectItem value="medium">{t('tasks:priorityMedium')}</SelectItem>
+              <SelectItem value="high">{t('tasks:priorityHigh')}</SelectItem>
+              <SelectItem value="critical">{t('tasks:priorityCritical')}</SelectItem>
+              <SelectItem value="urgent">{t('tasks:priorityUrgent')}</SelectItem>
             </SelectContent>
           </Select>
 
           {/* Date Filter */}
           <Select value={dateFilter} onValueChange={setDateFilter}>
-            <SelectTrigger className="w-[150px] h-8" aria-label="Filter by due date">
-              <SelectValue placeholder="All Dates" />
+            <SelectTrigger className="w-[150px] h-8" aria-label={t('tasks:filterByDueDateAriaLabel')}>
+              <SelectValue placeholder={t('tasks:allDatesOption')} />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Dates</SelectItem>
-              <SelectItem value="due_today">Due Today</SelectItem>
-              <SelectItem value="due_soon">Due Soon</SelectItem>
-              <SelectItem value="overdue">Overdue</SelectItem>
+              <SelectItem value="all">{t('tasks:allDatesOption')}</SelectItem>
+              <SelectItem value="due_today">{t('tasks:dueTodayOption')}</SelectItem>
+              <SelectItem value="due_soon">{t('tasks:dueSoonOption')}</SelectItem>
+              <SelectItem value="overdue">{t('tasks:overdueOption')}</SelectItem>
             </SelectContent>
           </Select>
 
           {/* Status Filter */}
           <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="w-[140px] h-8" aria-label="Filter by status">
-              <SelectValue placeholder="All Statuses" />
+            <SelectTrigger className="w-[140px] h-8" aria-label={t('tasks:filterByStatusAriaLabel')}>
+              <SelectValue placeholder={t('tasks:allStatusesOption')} />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Statuses</SelectItem>
-              <SelectItem value="todo">To Do</SelectItem>
-              <SelectItem value="in-progress">In Progress</SelectItem>
-              <SelectItem value="blocked">Blocked</SelectItem>
-              <SelectItem value="done">Done</SelectItem>
+              <SelectItem value="all">{t('tasks:allStatusesOption')}</SelectItem>
+              <SelectItem value="todo">{t('tasks:statusTodoOption')}</SelectItem>
+              <SelectItem value="in-progress">{t('tasks:statusInProgressOption')}</SelectItem>
+              <SelectItem value="blocked">{t('tasks:statusBlockedOption')}</SelectItem>
+              <SelectItem value="done">{t('tasks:statusDoneOption')}</SelectItem>
             </SelectContent>
           </Select>
 
           {/* Tag Filter */}
           <Select value={tagFilter} onValueChange={setTagFilter}>
-            <SelectTrigger className="w-[160px] h-8" aria-label="Filter by tag">
-              <SelectValue placeholder="All Tags" />
+            <SelectTrigger className="w-[160px] h-8" aria-label={t('tasks:filterByTagAriaLabel')}>
+              <SelectValue placeholder={t('tasks:allTagsOption')} />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Tags</SelectItem>
+              <SelectItem value="all">{t('tasks:allTagsOption')}</SelectItem>
               <SelectItem value="RFI">RFI</SelectItem>
               <SelectItem value="Submittal">Submittal</SelectItem>
               <SelectItem value="Meeting Action">Meeting Action</SelectItem>
@@ -644,16 +649,16 @@ export function Tasks() {
               size="sm"
               onClick={clearFilters}
               className="h-8 gap-1"
-              aria-label="Clear all filters"
+              aria-label={t('tasks:clearFiltersAriaLabel')}
             >
               <X className="h-3 w-3" aria-hidden="true" />
-              Clear
+              {t('common:clear')}
             </Button>
           )}
 
           {/* Results count */}
           <span className="text-sm text-muted-foreground ml-auto">
-            {filteredTasks.length} of {allTasks.length} tasks
+            {t('tasks:resultsCountLabel', { filtered: filteredTasks.length, total: allTasks.length })}
           </span>
         </div>
       </fieldset>
@@ -666,11 +671,11 @@ export function Tasks() {
           className="text-center py-12 rounded-lg border border-dashed border-muted-foreground/25"
         >
           <Filter className="mx-auto h-12 w-12 text-gray-400" />
-          <h3 className="mt-2 text-sm font-semibold text-gray-900">No matching tasks</h3>
-          <p className="mt-1 text-sm text-gray-500">Try adjusting your filters or search terms.</p>
+          <h3 className="mt-2 text-sm font-semibold text-gray-900">{t('tasks:noMatchingTasksTitle')}</h3>
+          <p className="mt-1 text-sm text-gray-500">{t('tasks:noMatchingTasksHint')}</p>
           <div className="mt-6">
             <Button variant="outline" onClick={clearFilters}>
-              Clear Filters
+              {t('tasks:clearFiltersButton')}
             </Button>
           </div>
         </div>
@@ -679,14 +684,14 @@ export function Tasks() {
       {/* Bulk action bar — only shown in list view when items are selected */}
       {selectedTaskIds.size > 0 && (
         <div className="mb-3 flex items-center gap-3 px-3 py-2 rounded-lg bg-primary/5 border border-primary/20">
-          <span className="text-sm font-medium text-primary">{selectedTaskIds.size} selected</span>
+          <span className="text-sm font-medium text-primary">{t('tasks:selectedCountLabel', { n: selectedTaskIds.size })}</span>
           <Button size="sm" variant="outline" onClick={toggleSelectAll} className="h-7 gap-1 text-xs">
             {allListSelected ? <Square className="h-3 w-3" /> : <CheckSquare2 className="h-3 w-3" />}
-            {allListSelected ? 'Deselect all' : 'Select all'}
+            {allListSelected ? t('tasks:deselectAll') : t('tasks:selectAll')}
           </Button>
           <Button size="sm" variant="outline" onClick={handleBulkMarkDone} className="h-7 gap-1 text-xs">
             <CheckSquare className="h-3 w-3" />
-            Mark done
+            {t('tasks:markDone')}
           </Button>
           <Button
             size="sm"
@@ -696,7 +701,7 @@ export function Tasks() {
             className="h-7 gap-1 text-xs ml-auto"
           >
             <Trash2 className="h-3 w-3" />
-            {bulkDeleting ? 'Deleting…' : `Delete ${selectedTaskIds.size}`}
+            {bulkDeleting ? t('common:deleting') : t('tasks:deleteCountLabel', { n: selectedTaskIds.size })}
           </Button>
           <Button size="sm" variant="ghost" onClick={() => setSelectedTaskIds(new Set())} className="h-7 text-xs">
             <X className="h-3 w-3" />
@@ -708,11 +713,11 @@ export function Tasks() {
         <TabsList aria-label="Task view options" className="sticky top-10 z-10 bg-background mb-6">
           <TabsTrigger value="kanban" className="gap-2">
             <LayoutGrid className="h-4 w-4" aria-hidden="true" />
-            Kanban Board
+            {t('tasks:kanbanBoardTab')}
           </TabsTrigger>
           <TabsTrigger value="list" className="gap-2" onClick={() => setSelectedTaskIds(new Set())}>
             <List className="h-4 w-4" aria-hidden="true" />
-            List View
+            {t('tasks:listViewTab')}
           </TabsTrigger>
         </TabsList>
 
@@ -724,15 +729,15 @@ export function Tasks() {
               className="text-center py-12 rounded-lg border border-dashed border-muted-foreground/25"
             >
               <CheckSquare className="mx-auto h-12 w-12 text-gray-400" />
-              <h3 className="mt-2 text-sm font-semibold text-gray-900">No tasks</h3>
-              <p className="mt-1 text-sm text-gray-500">Tasks you create will appear here.</p>
+              <h3 className="mt-2 text-sm font-semibold text-gray-900">{t('tasks:noTasksTitle')}</h3>
+              <p className="mt-1 text-sm text-gray-500">{t('tasks:noTasksHint')}</p>
               <div className="mt-6">
                 <CreateTaskDialog
                   onTaskCreated={loadAllTasks}
                   trigger={
                     <Button className="gap-2">
                       <Plus className="h-4 w-4" />
-                      Create Task
+                      {t('tasks:createTaskButton')}
                     </Button>
                   }
                 />
@@ -755,15 +760,15 @@ export function Tasks() {
               className="text-center py-12 rounded-lg border border-dashed border-muted-foreground/25"
             >
               <CheckSquare className="mx-auto h-12 w-12 text-gray-400" />
-              <h3 className="mt-2 text-sm font-semibold text-gray-900">No tasks</h3>
-              <p className="mt-1 text-sm text-gray-500">Tasks you create will appear here.</p>
+              <h3 className="mt-2 text-sm font-semibold text-gray-900">{t('tasks:noTasksTitle')}</h3>
+              <p className="mt-1 text-sm text-gray-500">{t('tasks:noTasksHint')}</p>
               <div className="mt-6">
                 <CreateTaskDialog
                   onTaskCreated={loadAllTasks}
                   trigger={
                     <Button className="gap-2">
                       <Plus className="h-4 w-4" />
-                      Create Task
+                      {t('tasks:createTaskButton')}
                     </Button>
                   }
                 />
@@ -781,10 +786,10 @@ export function Tasks() {
                     onClick={toggleSelectAll}
                   >
                     {allListSelected ? <Square className="h-3 w-3" /> : <CheckSquare2 className="h-3 w-3" />}
-                    {allListSelected ? 'Deselect all' : 'Select all'}
+                    {allListSelected ? t('tasks:deselectAll') : t('tasks:selectAll')}
                   </Button>
                   {selectedTaskIds.size > 0 && (
-                    <span className="text-xs text-muted-foreground">{selectedTaskIds.size} selected</span>
+                    <span className="text-xs text-muted-foreground">{t('tasks:selectedCountLabel', { n: selectedTaskIds.size })}</span>
                   )}
                 </div>
                 {/* Group-by-phase toggle */}
@@ -799,7 +804,7 @@ export function Tasks() {
                   }}
                 >
                   <Layers className="h-3 w-3" />
-                  Group by phase
+                  {t('tasks:groupByPhase')}
                 </Button>
                 {/* Print list view */}
                 <Button
@@ -808,14 +813,14 @@ export function Tasks() {
                   className="h-7 gap-1.5 text-xs"
                   onClick={() => {
                     const projName = projects.find(p => p.id === projectFilter)?.name;
-                    const printGroups = groupByPhase ? taskGroups : [{ phase: 'All Tasks', tasks: filteredTasks, doneCount: filteredTasks.filter(t => isCompletedTask(t)).length }];
-                    const ok = printHtmlReport(buildTasksHtml(filteredTasks, printGroups, projName));
-                    if (ok) toast.success(`Printing ${filteredTasks.length} task${filteredTasks.length !== 1 ? 's' : ''}`);
-                    else toast.error('Could not open print dialog');
+                    const printGroups = groupByPhase ? taskGroups : [{ phase: t('tasks:allTasksBackLabel'), tasks: filteredTasks, doneCount: filteredTasks.filter(t => isCompletedTask(t)).length }];
+                    const ok = printHtmlReport(buildTasksHtml(filteredTasks, printGroups, t, projName));
+                    if (ok) toast.success(filteredTasks.length === 1 ? t('tasks:printingTasksOne', { n: filteredTasks.length }) : t('tasks:printingTasksOther', { n: filteredTasks.length }));
+                    else toast.error(t('tasks:printDialogFailed'));
                   }}
                 >
                   <Printer className="h-3 w-3" />
-                  Print
+                  {t('common:print')}
                 </Button>
               </div>
 
@@ -839,7 +844,7 @@ export function Tasks() {
                           />
                           <span className="font-semibold text-sm">{group.phase}</span>
                           <span className="text-xs text-muted-foreground">
-                            {group.doneCount}/{group.tasks.length} done
+                            {t('tasks:doneCountOfTotal', { done: group.doneCount, total: group.tasks.length })}
                           </span>
                           <div className="flex-1 max-w-[120px]">
                             <Progress value={pct} className="h-1.5" />
@@ -909,14 +914,14 @@ export function Tasks() {
       <Dialog open={csvModalOpen} onOpenChange={(v) => !csvImporting && setCsvModalOpen(v)}>
         <DialogContent className="sm:max-w-2xl max-h-[80vh] flex flex-col">
           <DialogHeader>
-            <DialogTitle>Import Tasks from CSV</DialogTitle>
+            <DialogTitle>{t('tasks:importTasksFromCsvTitle')}</DialogTitle>
           </DialogHeader>
-          <p className="text-sm text-muted-foreground">{csvRows.length} row{csvRows.length !== 1 ? 's' : ''} detected. Review before importing:</p>
+          <p className="text-sm text-muted-foreground">{csvRows.length === 1 ? t('tasks:csvRowsDetectedOne', { n: csvRows.length }) : t('tasks:csvRowsDetectedOther', { n: csvRows.length })}</p>
           <div className="overflow-auto flex-1 rounded border text-xs">
             <table className="w-full">
               <thead className="bg-muted sticky top-0">
                 <tr>
-                  {['Title', 'Status', 'Priority', 'Due Date', 'Project'].map((h) => (
+                  {[t('common:title'), t('common:status'), t('common:priority'), t('common:dueDate'), t('common:project')].map((h) => (
                     <th key={h} className="text-left px-3 py-2 font-semibold">{h}</th>
                   ))}
                 </tr>
@@ -934,11 +939,11 @@ export function Tasks() {
               </tbody>
             </table>
           </div>
-          {csvRows.length > 20 && <p className="text-xs text-muted-foreground">Showing first 20 of {csvRows.length} rows</p>}
+          {csvRows.length > 20 && <p className="text-xs text-muted-foreground">{t('tasks:csvShowingFirstLabel', { n: csvRows.length })}</p>}
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setCsvModalOpen(false)} disabled={csvImporting}>Cancel</Button>
+            <Button variant="outline" onClick={() => setCsvModalOpen(false)} disabled={csvImporting}>{t('common:cancel')}</Button>
             <Button onClick={handleCsvImport} disabled={csvImporting}>
-              {csvImporting ? 'Importing…' : `Import ${csvRows.length} task${csvRows.length !== 1 ? 's' : ''}`}
+              {csvImporting ? t('tasks:importingEllipsis') : (csvRows.length === 1 ? t('tasks:importTasksOne', { n: csvRows.length }) : t('tasks:importTasksOther', { n: csvRows.length }))}
             </Button>
           </div>
         </DialogContent>

@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -58,17 +59,17 @@ const URGENCY_COLORS = {
   urgent: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
 };
 
-const URGENCY_LABELS = {
-  routine: 'Routine',
-  action_required: 'Action Required',
-  urgent: 'Urgent',
+const URGENCY_LABEL_KEY = {
+  routine: 'registers:emailUrgencyRoutine',
+  action_required: 'registers:emailUrgencyActionRequired',
+  urgent: 'registers:emailUrgencyUrgent',
 };
 
-const ACTION_TYPE_LABELS = {
-  task: 'Create Task',
-  rfi: 'Raise RFI',
-  risk: 'Flag Risk',
-  event: 'Add to Calendar',
+const ACTION_TYPE_LABEL_KEY = {
+  task: 'registers:emailActionCreateTask',
+  rfi: 'registers:emailActionRaiseRfi',
+  risk: 'registers:emailActionFlagRisk',
+  event: 'registers:emailActionAddToCalendar',
 };
 
 function buildPrompt(
@@ -238,6 +239,7 @@ export function EmailImportDialog({
   onImported,
 }: EmailImportDialogProps) {
   const toast = useToast();
+  const { t } = useTranslation(['registers', 'common']);
 
   const [rawText, setRawText] = useState('');
   const [screenshots, setScreenshots] = useState<string[]>([]);
@@ -342,7 +344,7 @@ export function EmailImportDialog({
           // Local / non-image-capable cloud: describe each screenshot in order first.
           const descs: string[] = [];
           for (let i = 0; i < screenshots.length; i++) {
-            setAnalyzingStep(`Describing screenshot ${i + 1} of ${screenshots.length}…`);
+            setAnalyzingStep(t('registers:describingScreenshotStep', { i: i + 1, n: screenshots.length }));
             const desc = await describeImagesForChat([screenshots[i]]);
             if (desc.trim()) descs.push(`[SCREENSHOT ${i + 1}]:\n${desc.trim()}`);
           }
@@ -353,7 +355,7 @@ export function EmailImportDialog({
         }
       }
 
-      setAnalyzingStep('Analyzing email…');
+      setAnalyzingStep(t('registers:analyzingEmailStep'));
       const prompt = buildPrompt(
         rawText,
         project?.name,
@@ -374,10 +376,10 @@ export function EmailImportDialog({
       setAnalysis(parsed);
     } catch (err: any) {
       if (err?.name === 'AbortError') {
-        setAnalysisError('Analysis timed out. The model may be busy — try again.');
+        setAnalysisError(t('registers:analysisTimedOut'));
       } else {
         console.error('[EmailImport] Analysis failed:', err);
-        setAnalysisError(err?.message || 'Could not analyze the email. Try again.');
+        setAnalysisError(err?.message || t('registers:couldNotAnalyzeEmail'));
       }
     } finally {
       setAnalyzing(false);
@@ -400,8 +402,8 @@ export function EmailImportDialog({
         executed: false,
       }));
 
-      const senderLabel = analysis.senderName || analysis.senderEmail || 'Unknown Sender';
-      const noteTitle = `${senderLabel}: ${analysis.subject || 'Email'}`;
+      const senderLabel = analysis.senderName || analysis.senderEmail || t('registers:unknownSenderFallback');
+      const noteTitle = `${senderLabel}: ${analysis.subject || t('registers:emailFallbackTitle')}`;
 
       // Manual date takes priority over AI-extracted date.
       const resolvedDate = manualDate
@@ -425,12 +427,12 @@ export function EmailImportDialog({
         linkedItems: [],
       });
 
-      toast.success('Email imported', `"${noteTitle}" saved to Email Register`);
+      toast.success(t('registers:emailImportedToast'), t('registers:savedToEmailRegisterDetail', { title: noteTitle }));
       onImported();
       handleClose(false);
     } catch (err: any) {
       console.error('[EmailImport] Save failed:', err);
-      toast.error('Save failed', 'Could not save the email record.');
+      toast.error(t('registers:saveFailedTitle'), t('registers:couldNotSaveEmailRecord'));
     } finally {
       setSaving(false);
     }
@@ -455,7 +457,7 @@ export function EmailImportDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Mail className="h-5 w-5 text-primary" />
-            Import Email
+            {t('registers:importEmailTitle')}
           </DialogTitle>
         </DialogHeader>
 
@@ -464,13 +466,13 @@ export function EmailImportDialog({
           {/* Project selector */}
           {!lockedProjectId && (
             <div className="grid gap-2">
-              <Label>Project (optional — AI will detect from content)</Label>
+              <Label>{t('registers:projectOptionalAiDetectLabel')}</Label>
               <Select value={selectedProjectId} onValueChange={setSelectedProjectId}>
                 <SelectTrigger>
-                  <SelectValue placeholder="Select project..." />
+                  <SelectValue placeholder={t('registers:selectProjectEllipsisPlaceholder')} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">No project / detect automatically</SelectItem>
+                  <SelectItem value="none">{t('registers:noProjectDetectAutoOption')}</SelectItem>
                   {projects.map((p) => (
                     <SelectItem key={p.id} value={p.id}>
                       {p.name}
@@ -485,17 +487,17 @@ export function EmailImportDialog({
           <div className="grid gap-2">
             <Label className="flex items-center gap-1.5">
               <Calendar className="h-3.5 w-3.5" />
-              Email Date
+              {t('registers:emailDateLabel')}
               <span className="text-muted-foreground font-normal text-xs">
-                (pick manually if Outlook won&rsquo;t let you copy it)
+                {t('registers:emailDateManualHint')}
               </span>
             </Label>
-            <DatePicker date={manualDate} setDate={setManualDate} placeholder="Pick date…" />
+            <DatePicker date={manualDate} setDate={setManualDate} placeholder={t('registers:pickDate')} />
           </div>
 
           {/* Paste area */}
           <div className="grid gap-2">
-            <Label>Paste Email Text</Label>
+            <Label>{t('registers:pasteEmailTextLabel')}</Label>
             <Textarea
               value={rawText}
               onChange={(e) => {
@@ -503,7 +505,7 @@ export function EmailImportDialog({
                 if (analysis) { setAnalysis(null); setCapturedImageContext(''); }
                 if (analysisError) setAnalysisError(null);
               }}
-              placeholder="Paste the email body here — include headers (From, Date, Subject) when possible. Images in the email? Add screenshots below."
+              placeholder={t('registers:pasteEmailTextPlaceholder')}
               rows={8}
               className="font-mono text-sm resize-y"
             />
@@ -513,9 +515,9 @@ export function EmailImportDialog({
           <div className="grid gap-2">
             <Label className="flex items-center gap-1.5">
               <ImagePlus className="h-3.5 w-3.5" />
-              Email Screenshots
+              {t('registers:emailScreenshotsLabel')}
               <span className="text-muted-foreground font-normal text-xs">
-                (optional — for emails with embedded images)
+                {t('registers:emailScreenshotsOptionalHint')}
               </span>
             </Label>
 
@@ -529,7 +531,7 @@ export function EmailImportDialog({
                     </div>
                     <img
                       src={dataUrl}
-                      alt={`Screenshot ${i + 1}`}
+                      alt={t('registers:screenshotAltText', { n: i + 1 })}
                       className="h-16 w-24 object-cover rounded border border-border"
                     />
                     <button
@@ -552,7 +554,7 @@ export function EmailImportDialog({
               onClick={() => fileInputRef.current?.click()}
             >
               <ImagePlus className="h-4 w-4 shrink-0 opacity-60" />
-              <span>Paste (Ctrl+V) anywhere · drag &amp; drop · or click to add screenshots</span>
+              <span>{t('registers:screenshotDropZoneHint')}</span>
             </div>
             <input
               ref={fileInputRef}
@@ -565,7 +567,7 @@ export function EmailImportDialog({
 
             {screenshots.length > 0 && (
               <p className="text-xs text-muted-foreground leading-relaxed">
-                <strong>Tip:</strong> snip each section so the text description <em>and</em> the image below it are in the same screenshot — the AI sees them together in order.
+                <strong>{t('registers:screenshotTipBold')}</strong> {t('registers:screenshotTipRest')}
               </p>
             )}
           </div>
@@ -587,15 +589,17 @@ export function EmailImportDialog({
               {analyzing ? (
                 <>
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  {analyzingStep || 'Analyzing…'}
+                  {analyzingStep || t('registers:analyzingEllipsisFallback')}
                 </>
               ) : (
                 <>
                   <Sparkles className="h-4 w-4 mr-2" />
-                  Analyze Email
+                  {t('registers:analyzeEmailButton')}
                   {screenshots.length > 0 && (
                     <span className="ml-1 text-primary-foreground/70">
-                      + {screenshots.length} screenshot{screenshots.length > 1 ? 's' : ''}
+                      {screenshots.length === 1
+                        ? t('registers:screenshotCountSuffixOne', { n: screenshots.length })
+                        : t('registers:screenshotCountSuffixOther', { n: screenshots.length })}
                     </span>
                   )}
                 </>
@@ -612,7 +616,7 @@ export function EmailImportDialog({
                   <div className="flex items-center gap-2 text-sm">
                     <User className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                     <span className="font-medium">
-                      {analysis.senderName || 'Unknown sender'}
+                      {analysis.senderName || t('registers:unknownSenderFallback')}
                     </span>
                     {analysis.senderEmail && (
                       <span className="text-muted-foreground text-xs">
@@ -631,7 +635,7 @@ export function EmailImportDialog({
                       <Calendar className="h-3 w-3 shrink-0" />
                       {displayDate.label}
                       {displayDate.manual && (
-                        <span className="text-primary text-[10px] font-medium">(manual)</span>
+                        <span className="text-primary text-[10px] font-medium">{t('registers:manualBadge')}</span>
                       )}
                     </div>
                   )}
@@ -640,19 +644,19 @@ export function EmailImportDialog({
                   {analysis.urgency === 'urgent' && (
                     <AlertTriangle className="h-3 w-3 mr-1" />
                   )}
-                  {URGENCY_LABELS[analysis.urgency]}
+                  {t(URGENCY_LABEL_KEY[analysis.urgency])}
                 </Badge>
               </div>
 
               {/* Subject */}
               <div>
-                <p className="text-xs text-muted-foreground uppercase tracking-wide mb-1">Subject</p>
+                <p className="text-xs text-muted-foreground uppercase tracking-wide mb-1">{t('registers:subjectLabel')}</p>
                 <p className="text-sm font-medium">{analysis.subject}</p>
               </div>
 
               {/* Summary */}
               <div>
-                <p className="text-xs text-muted-foreground uppercase tracking-wide mb-1">Summary</p>
+                <p className="text-xs text-muted-foreground uppercase tracking-wide mb-1">{t('registers:summaryLabel')}</p>
                 <p className="text-sm text-muted-foreground leading-relaxed">{analysis.summary}</p>
               </div>
 
@@ -660,7 +664,7 @@ export function EmailImportDialog({
               {analysis.suggestedActions?.length > 0 && (
                 <div>
                   <p className="text-xs text-muted-foreground uppercase tracking-wide mb-2">
-                    Suggested Actions ({analysis.suggestedActions.length})
+                    {t('registers:suggestedActionsCount', { n: analysis.suggestedActions.length })}
                   </p>
                   <div className="grid gap-2">
                     {analysis.suggestedActions.map((action, i) => (
@@ -669,7 +673,7 @@ export function EmailImportDialog({
                         className="flex items-start gap-2 rounded-md border border-border bg-background px-3 py-2 text-sm"
                       >
                         <Badge variant="outline" className="text-xs shrink-0 mt-0.5">
-                          {ACTION_TYPE_LABELS[action.type]}
+                          {t(ACTION_TYPE_LABEL_KEY[action.type])}
                         </Badge>
                         <span className="text-muted-foreground text-xs leading-relaxed">
                           {action.reason}
@@ -688,16 +692,16 @@ export function EmailImportDialog({
                   onClick={() => { setAnalysis(null); setCapturedImageContext(''); }}
                   disabled={saving}
                 >
-                  Re-analyze
+                  {t('registers:reAnalyzeButton')}
                 </Button>
                 <Button onClick={handleSave} disabled={saving} className="flex-1">
                   {saving ? (
                     <>
                       <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                      Saving...
+                      {t('registers:savingEllipsisFallback')}
                     </>
                   ) : (
-                    'Save Email Record'
+                    t('registers:saveEmailRecordButton')
                   )}
                 </Button>
               </div>

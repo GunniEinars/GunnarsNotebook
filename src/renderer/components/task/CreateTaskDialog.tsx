@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -53,6 +54,7 @@ export function CreateTaskDialog({
   availableTasks,
 }: CreateTaskDialogProps) {
   const toast = useToast();
+  const { t } = useTranslation(['tasks', 'common']);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [title, setTitle] = useState('');
@@ -79,7 +81,7 @@ export function CreateTaskDialog({
         }
       } catch (error) {
         console.error('Failed to load projects:', error);
-        toast.error('Failed to load projects');
+        toast.error(t('tasks:loadProjectsFailedTitle'));
       }
     };
 
@@ -93,7 +95,7 @@ export function CreateTaskDialog({
       // Use Tauri dialog plugin via our adapter
       const result = (await tauriAdapter.invoke<any>('dialog:openFile', {
         multiple: true,
-        title: 'Select Attachments',
+        title: t('tasks:selectAttachmentsDialogTitle'),
       })) as any;
 
       if (result && !result.canceled && result.filePaths) {
@@ -178,19 +180,19 @@ export function CreateTaskDialog({
     const errors: Record<string, string> = {};
 
     if (!title.trim()) {
-      errors.title = 'Task title is required';
+      errors.title = t('tasks:titleRequiredError');
     } else if (title.length < 2) {
-      errors.title = 'Title must be at least 2 characters';
+      errors.title = t('tasks:titleTooShortError');
     } else if (title.length > 200) {
-      errors.title = 'Title must be less than 200 characters';
+      errors.title = t('tasks:titleTooLongError');
     }
 
     if (!initialProjectId && !projectId) {
-      errors.projectId = 'Please select a project';
+      errors.projectId = t('tasks:projectRequiredError');
     }
 
     if (description && description.length > 2000) {
-      errors.description = 'Description must be less than 2000 characters';
+      errors.description = t('tasks:descriptionTooLongError');
     }
 
     setFieldErrors(errors);
@@ -247,7 +249,7 @@ export function CreateTaskDialog({
         } catch (attachErr) {
           console.error('[CreateTaskDialog] Attachment storage failed:', attachErr);
           // Task was created — don't fail the whole operation, just warn
-          toast.error('Attachments not saved', 'Task created but files could not be copied.');
+          toast.error(t('tasks:attachmentsNotSavedTitle'), t('tasks:attachmentsNotSavedCreatedDetail'));
         }
       }
 
@@ -265,10 +267,10 @@ export function CreateTaskDialog({
       setTagInput('');
       if (!initialProjectId) setProjectId(projects[0]?.id || '');
       onTaskCreated?.();
-      toast.success('Task created', 'The task has been added');
+      toast.success(t('tasks:taskCreatedTitle'), t('tasks:taskCreatedDetail'));
     } catch (error) {
       console.error('Failed to create task:', error);
-      toast.error('Create failed', 'Could not create task. Check console for details.');
+      toast.error(t('tasks:createTaskFailedTitle'), t('tasks:createTaskFailedDetail'));
     } finally {
       setLoading(false);
     }
@@ -276,15 +278,15 @@ export function CreateTaskDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>{trigger || <Button>New Task</Button>}</DialogTrigger>
+      <DialogTrigger asChild>{trigger || <Button>{t('tasks:newTask')}</Button>}</DialogTrigger>
       <DialogContent className="sm:max-w-[525px]">
         <DialogHeader>
-          <DialogTitle>Create New Task</DialogTitle>
+          <DialogTitle>{t('tasks:createTaskDialogTitle')}</DialogTitle>
           <DialogDescription>
             {initialProjectId
-              ? 'Add a new task to this project.'
-              : 'Add a new task to any of your projects.'}{' '}
-            Set priority and due date to stay organized.
+              ? t('tasks:addTaskToProjectDesc')
+              : t('tasks:addTaskToAnyProjectDesc')}{' '}
+            {t('tasks:setPriorityDueDateHint')}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit}>
@@ -292,7 +294,7 @@ export function CreateTaskDialog({
             {!initialProjectId && (
               <div className="grid gap-2">
                 <Label htmlFor="project">
-                  Project{' '}
+                  {t('common:project')}{' '}
                   <span className="text-red-500" aria-hidden="true">
                     *
                   </span>
@@ -303,7 +305,7 @@ export function CreateTaskDialog({
                     aria-describedby={fieldErrors.projectId ? 'project-error' : 'project-help'}
                     className={cn(fieldErrors.projectId && 'border-red-500')}
                   >
-                    <SelectValue placeholder="Select a project" />
+                    <SelectValue placeholder={t('tasks:selectProjectPlaceholder')} />
                   </SelectTrigger>
                   <SelectContent>
                     {projects.map((project) => (
@@ -313,7 +315,7 @@ export function CreateTaskDialog({
                     ))}
                     {projects.length === 0 && (
                       <SelectItem value="none" disabled>
-                        No projects found
+                        {t('tasks:noProjectsFoundOption')}
                       </SelectItem>
                     )}
                   </SelectContent>
@@ -329,7 +331,7 @@ export function CreateTaskDialog({
                   </p>
                 ) : (
                   <span id="project-help" className="text-xs text-muted-foreground">
-                    Required
+                    {t('common:required')}
                   </span>
                 )}
               </div>
@@ -337,7 +339,7 @@ export function CreateTaskDialog({
 
             <div className="grid gap-2">
               <Label htmlFor="title">
-                Task Title{' '}
+                {t('tasks:taskTitleLabel')}{' '}
                 <span className="text-red-500" aria-hidden="true">
                   *
                 </span>
@@ -364,18 +366,18 @@ export function CreateTaskDialog({
                 </p>
               ) : (
                 <p id="title-help" className="text-xs text-muted-foreground">
-                  Enter a clear, descriptive title for this task
+                  {t('tasks:enterClearTitleHint')}
                 </p>
               )}
             </div>
 
             <div className="grid gap-2">
-              <Label htmlFor="description">Description</Label>
+              <Label htmlFor="description">{t('common:description')}</Label>
               <Textarea
                 id="description"
                 value={description}
                 onChange={(e) => handleFieldChange('description', e.target.value)}
-                placeholder="Detailed description of the task..."
+                placeholder={t('tasks:descriptionPlaceholder')}
                 rows={3}
                 aria-invalid={!!fieldErrors.description}
                 aria-describedby={
@@ -394,14 +396,14 @@ export function CreateTaskDialog({
                 </p>
               ) : (
                 <p id="description-help" className="text-xs text-muted-foreground">
-                  Provide additional details about the task
+                  {t('tasks:provideAdditionalDetailsHint')}
                 </p>
               )}
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
-                <Label htmlFor="priority">Priority</Label>
+                <Label htmlFor="priority">{t('common:priority')}</Label>
                 <Select
                   value={priority}
                   onValueChange={(value) => setPriority(value as TaskPriority)}
@@ -410,27 +412,27 @@ export function CreateTaskDialog({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="low">🟢 Low</SelectItem>
-                    <SelectItem value="medium">🟡 Medium</SelectItem>
-                    <SelectItem value="high">🟠 High</SelectItem>
-                    <SelectItem value="urgent">🔴 Urgent</SelectItem>
-                    <SelectItem value="critical">🔴 Critical</SelectItem>
+                    <SelectItem value="low">🟢 {t('tasks:priorityLow')}</SelectItem>
+                    <SelectItem value="medium">🟡 {t('tasks:priorityMedium')}</SelectItem>
+                    <SelectItem value="high">🟠 {t('tasks:priorityHigh')}</SelectItem>
+                    <SelectItem value="urgent">🔴 {t('tasks:priorityUrgent')}</SelectItem>
+                    <SelectItem value="critical">🔴 {t('tasks:priorityCritical')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
 
               <div className="grid gap-2">
-                <Label htmlFor="status">Status</Label>
+                <Label htmlFor="status">{t('common:status')}</Label>
                 <Select value={status} onValueChange={(value) => setStatus(value as TaskStatus)}>
                   <SelectTrigger id="status" aria-label="Task status">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="todo">📋 To Do</SelectItem>
-                    <SelectItem value="in-progress">🚧 In Progress</SelectItem>
-                    <SelectItem value="review">🔍 Review</SelectItem>
-                    <SelectItem value="blocked">🚫 Blocked</SelectItem>
-                    <SelectItem value="done">✅ Done</SelectItem>
+                    <SelectItem value="todo">📋 {t('tasks:statusTodoOption')}</SelectItem>
+                    <SelectItem value="in-progress">🚧 {t('tasks:statusInProgressOption')}</SelectItem>
+                    <SelectItem value="review">🔍 {t('tasks:statusReviewLabel')}</SelectItem>
+                    <SelectItem value="blocked">🚫 {t('tasks:statusBlockedOption')}</SelectItem>
+                    <SelectItem value="done">✅ {t('tasks:statusDoneOption')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -438,25 +440,25 @@ export function CreateTaskDialog({
 
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
-                <Label htmlFor="startDate">Start Date (optional)</Label>
+                <Label htmlFor="startDate">{t('tasks:startDateOptionalLabel')}</Label>
                 <DatePicker
                   id="startDate"
                   date={startDate}
                   setDate={setStartDate}
-                  placeholder="When work begins"
+                  placeholder={t('tasks:whenWorkBeginsPlaceholder')}
                 />
               </div>
               <div className="grid gap-2">
-                <Label htmlFor="dueDate">Due Date (optional)</Label>
+                <Label htmlFor="dueDate">{t('tasks:dueDateOptionalLabel')}</Label>
                 <DatePicker
                   id="dueDate"
                   date={dueDate}
                   setDate={setDueDate}
-                  placeholder="Select a due date"
+                  placeholder={t('tasks:selectDueDatePlaceholder')}
                   aria-describedby="duedate-help"
                 />
                 <p id="duedate-help" className="text-xs text-muted-foreground">
-                  When this task should be completed
+                  {t('tasks:whenTaskCompletedHint')}
                 </p>
               </div>
             </div>
@@ -464,30 +466,30 @@ export function CreateTaskDialog({
             {/* Dependency picker — only shown when availableTasks is provided (Gantt context) */}
             {availableTasks && availableTasks.length > 0 && (
               <div className="grid gap-2">
-                <Label>Depends on (optional)</Label>
+                <Label>{t('tasks:dependsOnOptionalLabel')}</Label>
                 <div className="rounded-md border bg-muted/30 max-h-36 overflow-y-auto p-2 space-y-1">
-                  {availableTasks.map((t) => (
-                    <label key={t.id} className="flex items-center gap-2 text-sm cursor-pointer hover:bg-muted/60 px-1.5 py-1 rounded">
+                  {availableTasks.map((depTask) => (
+                    <label key={depTask.id} className="flex items-center gap-2 text-sm cursor-pointer hover:bg-muted/60 px-1.5 py-1 rounded">
                       <input
                         type="checkbox"
-                        checked={dependencies.includes(t.id)}
+                        checked={dependencies.includes(depTask.id)}
                         onChange={() =>
                           setDependencies((prev) =>
-                            prev.includes(t.id) ? prev.filter((id) => id !== t.id) : [...prev, t.id]
+                            prev.includes(depTask.id) ? prev.filter((id) => id !== depTask.id) : [...prev, depTask.id]
                           )
                         }
                         className="accent-primary shrink-0"
                       />
-                      <span className="truncate">{t.title}</span>
+                      <span className="truncate">{depTask.title}</span>
                     </label>
                   ))}
                 </div>
-                <p className="text-xs text-muted-foreground">Tasks that must finish before this one can start</p>
+                <p className="text-xs text-muted-foreground">{t('tasks:tasksMustFinishHint')}</p>
               </div>
             )}
 
             <div className="grid gap-2">
-              <Label>Attachments</Label>
+              <Label>{t('tasks:attachmentsLabel')}</Label>
               <Button
                 type="button"
                 variant="outline"
@@ -497,16 +499,16 @@ export function CreateTaskDialog({
                 aria-describedby="attachments-help"
               >
                 <Paperclip className="mr-2 h-4 w-4" aria-hidden="true" />
-                Attach Files
+                {t('tasks:attachFilesButton')}
               </Button>
               <p id="attachments-help" className="text-xs text-muted-foreground">
-                Attach documents, images, or other files
+                {t('tasks:attachDocumentsHint')}
               </p>
             </div>
 
             {/* Tags */}
             <div className="grid gap-2">
-              <Label className="flex items-center gap-1"><Tag className="h-3.5 w-3.5" />Tags</Label>
+              <Label className="flex items-center gap-1"><Tag className="h-3.5 w-3.5" />{t('common:tags')}</Label>
               <div className="flex flex-wrap gap-1 mb-1">
                 {(['RFI', 'Submittal', 'Meeting Action', 'Site Issue', 'Procurement', 'Design', 'Safety', 'Commissioning'] as const).map((preset) => (
                   <button
@@ -526,14 +528,14 @@ export function CreateTaskDialog({
               </div>
               <div className="flex gap-2">
                 <Input
-                  placeholder="Add custom tag…"
+                  placeholder={t('tasks:addCustomTagPlaceholder')}
                   value={tagInput}
                   onChange={(e) => setTagInput(e.target.value)}
                   onKeyDown={(e) => {
                     if ((e.key === 'Enter' || e.key === ',') && tagInput.trim()) {
                       e.preventDefault();
-                      const t = tagInput.trim().replace(/,$/, '');
-                      if (t && !tags.includes(t)) setTags((prev) => [...prev, t]);
+                      const newTag = tagInput.trim().replace(/,$/, '');
+                      if (newTag && !tags.includes(newTag)) setTags((prev) => [...prev, newTag]);
                       setTagInput('');
                     }
                   }}
@@ -545,8 +547,8 @@ export function CreateTaskDialog({
                   size="icon"
                   className="h-8 w-8 shrink-0"
                   onClick={() => {
-                    const t = tagInput.trim();
-                    if (t && !tags.includes(t)) setTags((prev) => [...prev, t]);
+                    const newTag = tagInput.trim();
+                    if (newTag && !tags.includes(newTag)) setTags((prev) => [...prev, newTag]);
                     setTagInput('');
                   }}
                 >
@@ -558,7 +560,7 @@ export function CreateTaskDialog({
                   {tags.map((tag) => (
                     <span key={tag} className="flex items-center gap-1 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
                       {tag}
-                      <button type="button" onClick={() => setTags((prev) => prev.filter((t) => t !== tag))}>
+                      <button type="button" onClick={() => setTags((prev) => prev.filter((tg) => tg !== tag))}>
                         <X className="h-3 w-3" />
                       </button>
                     </span>
@@ -570,7 +572,7 @@ export function CreateTaskDialog({
             {attachments.length > 0 && (
               <div className="mt-2 space-y-2">
                 <Label className="text-xs font-semibold uppercase text-muted-foreground">
-                  Attached Files ({attachments.length})
+                  {t('tasks:attachedFilesCountLabel', { n: attachments.length })}
                 </Label>
                 <ul role="list" className="grid grid-cols-1 gap-2" aria-label="Attached files">
                   {attachments.map((file, index) => (
@@ -589,7 +591,7 @@ export function CreateTaskDialog({
                         size="icon"
                         className="h-6 w-6 rounded-full"
                         onClick={() => removeAttachment(index)}
-                        aria-label={`Remove ${file.name}`}
+                        aria-label={t('tasks:removeFileAriaLabel', { name: file.name })}
                       >
                         <X className="h-3 w-3" aria-hidden="true" />
                       </Button>
@@ -607,10 +609,10 @@ export function CreateTaskDialog({
               onClick={() => setOpen(false)}
               disabled={loading}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button type="submit" disabled={loading || !title || (!initialProjectId && !projectId)}>
-              {loading ? 'Creating...' : 'Create Task'}
+              {loading ? t('common:creating') : t('tasks:createTaskButton')}
             </Button>
           </DialogFooter>
         </form>

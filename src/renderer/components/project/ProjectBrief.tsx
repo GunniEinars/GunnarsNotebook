@@ -8,6 +8,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   AlertTriangle,
@@ -91,15 +92,16 @@ function severityDot(s: AttentionItem['severity']) {
   return 'bg-blue-500';
 }
 
-function severityLabel(s: AttentionItem['severity']) {
-  if (s === 'critical') return 'Critical';
-  if (s === 'high') return 'High';
-  return 'Medium';
-}
+const SEVERITY_LABEL_KEY: Record<AttentionItem['severity'], string> = {
+  critical: 'project:severityCritical',
+  high: 'project:severityHigh',
+  medium: 'project:severityMedium',
+};
 
 // ── Main component ─────────────────────────────────────────────────────────────
 
 export function ProjectBrief({ projectId, projectName, project, onTabChange }: ProjectBriefProps) {
+  const { t } = useTranslation(['project', 'common']);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
@@ -129,13 +131,13 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
 
       // ── Register health ──────────────────────────────────────────────────────
       const now = Date.now();
-      const t = taskList ?? [];
+      const tsk = taskList ?? [];
       const r = rfiList ?? [];
       const ri = riskList ?? [];
       const s = subList ?? [];
       const co = coList ?? [];
 
-      const taskOverdue = t.filter(
+      const taskOverdue = tsk.filter(
         (x: any) => x.dueDate && new Date(x.dueDate).getTime() < now && isOpenTask(x)
       );
       // RFI statuses: draft | submitted | under_review | answered | closed | rejected
@@ -157,9 +159,9 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
 
       const newHealth: RegisterHealth = {
         tasks: {
-          total: t.length,
-          done: t.filter((x: any) => isCompletedTask(x)).length,
-          inProgress: t.filter((x: any) => x.status === 'in-progress').length,
+          total: tsk.length,
+          done: tsk.filter((x: any) => isCompletedTask(x)).length,
+          inProgress: tsk.filter((x: any) => x.status === 'in-progress').length,
           overdue: taskOverdue.length,
         },
         rfis: { open: r.filter((x: any) => !RFI_RESOLVED.includes(x.status)).length, overdue: rfiOverdue.length },
@@ -191,7 +193,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           items.push({
             id: x.id, type: 'risk', tab: 'risks',
             title: x.title,
-            detail: `Risk score ${x.riskScore} — no mitigation logged`,
+            detail: t('project:briefRiskNoMitigation', { score: x.riskScore }),
             severity: 'critical',
           });
         });
@@ -204,7 +206,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           items.push({
             id: x.id, type: 'rfi', tab: 'rfi',
             title: x.subject,
-            detail: `Response overdue by ${daysAgo(x.responseDue)}d — no reply`,
+            detail: t('project:briefRfiOverdueNoReply', { n: daysAgo(x.responseDue) }),
             severity: 'critical',
             daysOverdue: daysAgo(x.responseDue),
           });
@@ -219,7 +221,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           items.push({
             id: x.id, type: 'task', tab: 'tasks',
             title: x.title,
-            detail: `${days}d overdue · ${x.status}`,
+            detail: t('project:briefTaskOverdueStatus', { n: days, status: x.status }),
             severity: days > 7 ? 'critical' : 'high',
             daysOverdue: days,
           });
@@ -233,7 +235,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           items.push({
             id: x.id, type: 'risk', tab: 'risks',
             title: x.title,
-            detail: `Risk score ${x.riskScore} — mitigation needed`,
+            detail: t('project:briefRiskMitigationNeeded', { score: x.riskScore }),
             severity: 'high',
           });
         });
@@ -246,7 +248,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           items.push({
             id: x.id, type: 'rfi', tab: 'rfi',
             title: x.subject,
-            detail: `Response overdue by ${daysAgo(x.responseDue)}d`,
+            detail: t('project:briefRfiOverdue', { n: daysAgo(x.responseDue) }),
             severity: 'high',
             daysOverdue: daysAgo(x.responseDue),
           });
@@ -261,7 +263,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           items.push({
             id: x.id, type: 'task', tab: 'tasks',
             title: x.title,
-            detail: `${days}d overdue`,
+            detail: t('project:briefTaskOverdue', { n: days }),
             severity: 'medium',
             daysOverdue: days,
           });
@@ -272,7 +274,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
         items.push({
           id: x.id, type: 'submittal', tab: 'submittals',
           title: x.title,
-          detail: `Submittal overdue for review`,
+          detail: t('project:briefSubmittalOverdue'),
           severity: 'medium',
         });
       });
@@ -282,10 +284,13 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
         .filter((x: any) => x.dateRaised && daysAgo(x.dateRaised) > 21)
         .slice(0, 2)
         .forEach((x: any) => {
+          const costPart = x.costImpact
+            ? t('project:briefCostImpactHours', { sign: x.costImpact > 0 ? '+' : '', n: x.costImpact })
+            : t('project:briefNoCostImpact');
           items.push({
             id: x.id, type: 'co', tab: 'change-orders',
             title: x.title,
-            detail: `Awaiting approval for ${daysAgo(x.dateRaised)}d · ${x.costImpact ? `${x.costImpact > 0 ? '+' : ''}${x.costImpact}h cost` : 'no cost impact'}`,
+            detail: t('project:briefCoAwaitingApproval', { n: daysAgo(x.dateRaised), costPart }),
             severity: 'medium',
           });
         });
@@ -307,7 +312,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
     } finally {
       setLoading(false);
     }
-  }, [projectId, projectName]);
+  }, [projectId, projectName, t]);
 
   useEffect(() => { void loadAll(); }, [loadAll]);
 
@@ -344,7 +349,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
     return (
       <div className="flex items-center justify-center h-48 text-muted-foreground text-sm">
         <RefreshCw className="h-4 w-4 animate-spin mr-2" />
-        Loading project data…
+        {t('project:loadingProjectDataEllipsis')}
       </div>
     );
   }
@@ -368,18 +373,18 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
               <AlertTriangle className="h-4 w-4 text-amber-500" />
             )}
             <span className="text-sm font-semibold">
-              {allClear ? 'All Clear' : 'Needs Attention'}
+              {allClear ? t('project:allClearLabel') : t('project:needsAttentionLabel')}
             </span>
             {!allClear && (
               <div className="flex items-center gap-1.5 ml-1">
                 {criticalCount > 0 && (
                   <Badge variant="destructive" className="text-[10px] h-4 px-1.5">
-                    {criticalCount} critical
+                    {t('project:criticalCountBadge', { n: criticalCount })}
                   </Badge>
                 )}
                 {highCount > 0 && (
                   <Badge variant="outline" className="text-[10px] h-4 px-1.5 text-amber-500 border-amber-500/40">
-                    {highCount} high
+                    {t('project:highCountBadge', { n: highCount })}
                   </Badge>
                 )}
               </div>
@@ -392,7 +397,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
             onClick={() => void loadAll()}
           >
             <RefreshCw className="h-3 w-3" />
-            Refresh
+            {t('project:refreshButton')}
           </Button>
         </div>
 
@@ -400,9 +405,9 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           <div className="px-4 py-6 flex items-center gap-3 text-emerald-500">
             <CheckCircle2 className="h-8 w-8 shrink-0" />
             <div>
-              <p className="font-semibold">No outstanding issues</p>
+              <p className="font-semibold">{t('project:noOutstandingIssues')}</p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                All tasks on track · No overdue RFIs · No unmitigated critical risks
+                {t('project:allClearDetail')}
               </p>
             </div>
           </div>
@@ -425,7 +430,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
                       item.severity === 'high' ? 'text-amber-400 bg-amber-500/10' :
                       'text-blue-400 bg-blue-500/10'
                     }`}>
-                      {severityLabel(item.severity)}
+                      {t(SEVERITY_LABEL_KEY[item.severity])}
                     </span>
                     <ArrowRight className="h-3.5 w-3.5 text-muted-foreground/50" />
                   </div>
@@ -442,9 +447,9 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           {/* Tasks */}
           <HealthTile
             icon={<CheckSquare className="h-4 w-4" />}
-            label="Tasks"
+            label={t('project:tasksLabel')}
             main={`${health.tasks.done}/${health.tasks.total}`}
-            sub={health.tasks.overdue > 0 ? `${health.tasks.overdue} overdue` : `${health.tasks.inProgress} active`}
+            sub={health.tasks.overdue > 0 ? t('project:overdueSub', { n: health.tasks.overdue }) : t('project:activeSub', { n: health.tasks.inProgress })}
             status={health.tasks.overdue > 0 ? 'warn' : health.tasks.total === health.tasks.done && health.tasks.total > 0 ? 'ok' : 'neutral'}
             progress={health.tasks.total > 0 ? Math.round((health.tasks.done / health.tasks.total) * 100) : 0}
             onClick={() => goTo('tasks')}
@@ -453,9 +458,9 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           {/* RFIs */}
           <HealthTile
             icon={<FileQuestion className="h-4 w-4" />}
-            label="RFIs"
-            main={`${health.rfis.open} open`}
-            sub={health.rfis.overdue > 0 ? `${health.rfis.overdue} overdue` : 'all on time'}
+            label={t('project:rfisLabel')}
+            main={t('project:openSub', { n: health.rfis.open })}
+            sub={health.rfis.overdue > 0 ? t('project:overdueSub', { n: health.rfis.overdue }) : t('project:allOnTimeSub')}
             status={health.rfis.overdue > 0 ? (health.rfis.overdue > 2 ? 'crit' : 'warn') : 'ok'}
             onClick={() => goTo('rfi')}
           />
@@ -463,9 +468,9 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           {/* Risks */}
           <HealthTile
             icon={<ShieldAlert className="h-4 w-4" />}
-            label="Risks"
-            main={health.risks.open > 0 ? `${health.risks.open} open` : 'None open'}
-            sub={health.risks.critical > 0 ? `${health.risks.critical} critical` : health.risks.high > 0 ? `${health.risks.high} high` : 'no critical risks'}
+            label={t('project:risksLabel')}
+            main={health.risks.open > 0 ? t('project:openSub', { n: health.risks.open }) : t('project:noneOpenSub')}
+            sub={health.risks.critical > 0 ? t('project:criticalSub', { n: health.risks.critical }) : health.risks.high > 0 ? t('project:highSub', { n: health.risks.high }) : t('project:noCriticalRisksSub')}
             status={health.risks.critical > 0 ? 'crit' : health.risks.high > 0 ? 'warn' : 'ok'}
             onClick={() => goTo('risks')}
           />
@@ -473,9 +478,9 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           {/* Submittals */}
           <HealthTile
             icon={<ClipboardList className="h-4 w-4" />}
-            label="Submittals"
-            main={health.submittals.pendingReview > 0 ? `${health.submittals.pendingReview} pending` : 'None pending'}
-            sub={health.submittals.overdue > 0 ? `${health.submittals.overdue} overdue` : 'on schedule'}
+            label={t('project:submittalsTileLabel')}
+            main={health.submittals.pendingReview > 0 ? t('project:pendingSub', { n: health.submittals.pendingReview }) : t('project:nonePendingSub')}
+            sub={health.submittals.overdue > 0 ? t('project:overdueSub', { n: health.submittals.overdue }) : t('project:onScheduleSub')}
             status={health.submittals.overdue > 0 ? 'crit' : health.submittals.pendingReview > 0 ? 'warn' : 'ok'}
             onClick={() => goTo('submittals')}
           />
@@ -483,9 +488,9 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           {/* Change Orders */}
           <HealthTile
             icon={<GitPullRequest className="h-4 w-4" />}
-            label="Change Orders"
-            main={health.cos.open > 0 ? `${health.cos.open} open` : 'None open'}
-            sub={health.cos.pendingCost !== 0 ? `${health.cos.pendingCost > 0 ? '+' : ''}${health.cos.pendingCost}h pending` : 'no cost impact'}
+            label={t('project:changeOrdersTileLabel')}
+            main={health.cos.open > 0 ? t('project:openSub', { n: health.cos.open }) : t('project:noneOpenSub')}
+            sub={health.cos.pendingCost !== 0 ? t('project:pendingCostHoursSub', { sign: health.cos.pendingCost > 0 ? '+' : '', n: health.cos.pendingCost }) : t('project:briefNoCostImpact')}
             status={health.cos.open > 3 ? 'warn' : health.cos.open > 0 ? 'neutral' : 'ok'}
             onClick={() => goTo('change-orders')}
           />
@@ -494,9 +499,9 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           {health.finance ? (
             <HealthTile
               icon={<DollarSign className="h-4 w-4" />}
-              label="Budget"
-              main={`${health.finance.variancePercent > 0 ? '+' : ''}${health.finance.variancePercent}%`}
-              sub={health.finance.overrun ? 'over budget' : health.finance.variancePercent < 0 ? 'under budget' : 'on budget'}
+              label={t('project:budgetTileLabel')}
+              main={t('project:variancePctMain', { sign: health.finance.variancePercent > 0 ? '+' : '', pct: health.finance.variancePercent })}
+              sub={health.finance.overrun ? t('project:overBudgetSub') : health.finance.variancePercent < 0 ? t('project:underBudgetSub') : t('project:onBudgetSub')}
               status={health.finance.variancePercent > 25 ? 'crit' : health.finance.overrun ? 'warn' : 'ok'}
               trendIcon={
                 health.finance.variancePercent > 5 ? <TrendingUp className="h-3 w-3" /> :
@@ -508,9 +513,9 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           ) : timelineProgress ? (
             <HealthTile
               icon={<CalendarClock className="h-4 w-4" />}
-              label="Timeline"
+              label={t('project:timelineTileLabel')}
               main={`${timelineProgress.pct}%`}
-              sub={`${timelineProgress.daysLeft}d remaining`}
+              sub={t('project:daysRemainingSub', { n: timelineProgress.daysLeft })}
               status={timelineProgress.daysLeft < 14 ? 'warn' : 'neutral'}
               progress={timelineProgress.pct}
               onClick={() => goTo('gantt')}
@@ -518,9 +523,9 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           ) : (
             <HealthTile
               icon={<CalendarClock className="h-4 w-4" />}
-              label="Timeline"
-              main="—"
-              sub="no dates set"
+              label={t('project:timelineTileLabel')}
+              main={t('project:noDataDash')}
+              sub={t('project:noDatesSetSub')}
               status="neutral"
               onClick={() => goTo('gantt')}
             />
@@ -534,18 +539,18 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2 text-sm font-medium">
               <CalendarClock className="h-4 w-4 text-muted-foreground" />
-              Project Timeline
+              {t('project:projectTimelineLabel')}
             </div>
             <div className="text-xs text-muted-foreground">
               {timelineProgress.daysLeft > 0
-                ? `${timelineProgress.daysLeft} days remaining of ${timelineProgress.totalDays}`
-                : 'Project past end date'}
+                ? t('project:daysRemainingOfTotal', { days: timelineProgress.daysLeft, total: timelineProgress.totalDays })
+                : t('project:projectPastEndDate')}
             </div>
           </div>
           <Progress value={timelineProgress.pct} className="h-2" />
           <div className="flex justify-between text-[10px] text-muted-foreground mt-1.5">
             <span>{project?.startDate ? formatDate(project.startDate) : ''}</span>
-            <span className="font-medium">{timelineProgress.pct}% elapsed</span>
+            <span className="font-medium">{t('project:percentElapsed', { pct: timelineProgress.pct })}</span>
             <span>{project?.endDate ? formatDate(project.endDate) : ''}</span>
           </div>
         </div>
@@ -559,7 +564,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
         >
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-violet-400" />
-            <span className="text-sm font-semibold">AI Project Brief</span>
+            <span className="text-sm font-semibold">{t('project:aiProjectBriefTitle')}</span>
             {brief && (
               <Badge variant="outline" className="text-[10px] h-4 px-1.5">
                 v{brief.version}
@@ -567,7 +572,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
             )}
             {brief?.lastUpdated && (
               <span className="text-[11px] text-muted-foreground/60">
-                Updated {formatDate(brief.lastUpdated)}
+                {t('project:updatedDateLabel', { date: formatDate(brief.lastUpdated) })}
               </span>
             )}
           </div>
@@ -580,7 +585,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
               onClick={handleAiRefresh}
             >
               <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
-              {refreshing ? 'Generating…' : 'AI Refresh'}
+              {refreshing ? t('project:generating') : t('project:aiRefreshButton')}
             </Button>
             {briefOpen
               ? <ChevronUp className="h-4 w-4 text-muted-foreground" />
@@ -602,23 +607,23 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
                   <>
                     {brief.overview && brief.overview !== 'Project created.' && !brief.overview.startsWith('**UPDATED') ? (
                       <div>
-                        <p className="text-[10px] uppercase tracking-wider text-muted-foreground/60 mb-1">Overview</p>
+                        <p className="text-[10px] uppercase tracking-wider text-muted-foreground/60 mb-1">{t('project:overviewLabel')}</p>
                         <p className="text-sm text-foreground/80 leading-relaxed">{brief.overview}</p>
                       </div>
                     ) : (
                       <p className="text-sm text-muted-foreground/60 italic">
-                        No AI summary yet. Click &ldquo;AI Refresh&rdquo; to generate one from current project data.
+                        {t('project:noAiSummaryYet')}
                       </p>
                     )}
                     {brief.currentStatus && brief.currentStatus !== 'Updated' && (
                       <div>
-                        <p className="text-[10px] uppercase tracking-wider text-muted-foreground/60 mb-1">Current Status</p>
+                        <p className="text-[10px] uppercase tracking-wider text-muted-foreground/60 mb-1">{t('project:currentStatusLabel')}</p>
                         <p className="text-sm text-foreground/80">{brief.currentStatus}</p>
                       </div>
                     )}
                     {brief.goals.length > 0 && (
                       <div>
-                        <p className="text-[10px] uppercase tracking-wider text-muted-foreground/60 mb-1">Goals</p>
+                        <p className="text-[10px] uppercase tracking-wider text-muted-foreground/60 mb-1">{t('project:goalsLabel')}</p>
                         <ul className="space-y-1">
                           {brief.goals.slice(0, 4).map((g, i) => (
                             <li key={i} className="text-sm text-foreground/70 flex items-start gap-1.5">
@@ -631,7 +636,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
                     )}
                   </>
                 ) : (
-                  <p className="text-sm text-muted-foreground/60">Brief not available. Click &ldquo;AI Refresh&rdquo; to generate.</p>
+                  <p className="text-sm text-muted-foreground/60">{t('project:briefNotAvailable')}</p>
                 )}
               </div>
             </motion.div>

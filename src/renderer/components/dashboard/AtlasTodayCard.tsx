@@ -5,6 +5,7 @@
  */
 
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Bot, CheckCircle2, AlertTriangle, MinusCircle, Clock, Zap } from 'lucide-react';
 import { Card, CardContent } from '../ui/card';
 import { Badge } from '../ui/badge';
@@ -25,7 +26,16 @@ function toolLabel(name: string): string {
   return name.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+const LOOP_STATE_LABEL_KEY: Record<string, string> = {
+  idle: 'dashboard:loopStateIdle',
+  observing: 'dashboard:loopStateObserving',
+  planning: 'dashboard:loopStatePlanning',
+  executing: 'dashboard:loopStateExecuting',
+  reporting: 'dashboard:loopStateReporting',
+};
+
 export function AtlasTodayCard() {
+  const { t } = useTranslation(['dashboard', 'common']);
   const [todayEntries, setTodayEntries] = useState<AgentActionLogEntry[]>([]);
   const { isEnabled, loopState, pendingApprovals } = useAutonomousAgentStore();
 
@@ -83,9 +93,9 @@ export function AtlasTodayCard() {
                     'text-emerald-400': loopState === 'reporting',
                     'text-slate-400': loopState === 'idle',
                   })}>
-                    {loopState}
+                    {loopState ? t(LOOP_STATE_LABEL_KEY[loopState] ?? 'dashboard:loopStateIdle') : ''}
                   </span>
-                ) : isEnabled ? 'Paused' : 'Disabled'}
+                ) : isEnabled ? t('dashboard:loopStatePaused') : t('dashboard:loopStateDisabled')}
               </p>
             </div>
           </div>
@@ -97,7 +107,7 @@ export function AtlasTodayCard() {
           <div className="flex items-center gap-4 flex-1 min-w-0">
             <div className="text-center">
               <p className="text-lg font-bold leading-none">{total}</p>
-              <p className="text-xs text-muted-foreground">Actions today</p>
+              <p className="text-xs text-muted-foreground">{t('dashboard:actionsTodayLabel')}</p>
             </div>
             {successes > 0 && (
               <div className="flex items-center gap-1 text-emerald-400">
@@ -120,7 +130,7 @@ export function AtlasTodayCard() {
             {pendingCount > 0 && (
               <Badge variant="outline" className="text-xs border-amber-500/50 text-amber-400 gap-1">
                 <Clock className="h-3 w-3" />
-                {pendingCount} pending
+                {pendingCount === 1 ? t('dashboard:approvalsNeededOne', { n: pendingCount }) : t('dashboard:approvalsNeededOther', { n: pendingCount })}
               </Badge>
             )}
           </div>
@@ -172,7 +182,7 @@ export function AtlasTodayCard() {
         {total === 0 && (
           <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground border-t pt-2">
             <Zap className="h-3 w-3" />
-            {isActive ? 'Atlas is watching — no actions taken yet today.' : 'Enable Atlas to start autonomous project management.'}
+            {isActive ? t('dashboard:atlasWatchingNoActions') : t('dashboard:enableAtlasStartAutonomous')}
           </div>
         )}
       </CardContent>

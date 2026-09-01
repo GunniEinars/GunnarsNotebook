@@ -11,6 +11,7 @@
  */
 
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { X, Coffee, AlertTriangle, Clock, FolderOpen } from 'lucide-react';
 import { aiMonitor, MonitorAlert } from '../../lib/aiMonitor';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
@@ -22,6 +23,7 @@ interface MorningBriefData {
 }
 
 export function MorningBriefBanner() {
+  const { t } = useTranslation(['ai', 'common']);
   const { morningBriefEnabled } = useAiSettingsStore();
   const [data, setData] = useState<MorningBriefData>({
     briefText: null,
@@ -81,19 +83,19 @@ export function MorningBriefBanner() {
           {alertTypes.includes('overdue') && (
             <span className="inline-flex items-center gap-1 text-xs font-medium text-red-700 bg-red-100 px-2 py-0.5 rounded">
               <AlertTriangle className="h-3 w-3" />
-              Overdue tasks
+              {t('ai:overdueTasks')}
             </span>
           )}
           {alertTypes.includes('upcoming_deadline') && (
             <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 bg-amber-100 px-2 py-0.5 rounded">
               <Clock className="h-3 w-3" />
-              Upcoming deadlines
+              {t('ai:upcomingDeadlines')}
             </span>
           )}
           {alertTypes.includes('stale_project') && (
             <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
               <FolderOpen className="h-3 w-3" />
-              Stale projects
+              {t('ai:staleProjects')}
             </span>
           )}
         </div>
@@ -103,7 +105,7 @@ export function MorningBriefBanner() {
       {!hasAlerts && (
         <span className="inline-flex items-center gap-1 text-xs text-muted-foreground mt-1">
           <Coffee className="h-3 w-3" />
-          All clear — have a productive day!
+          {t('ai:allClearProductiveDay')}
         </span>
       )}
     </div>

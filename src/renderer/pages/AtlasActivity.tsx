@@ -5,6 +5,7 @@
  */
 
 import { useState, useMemo, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useToast } from '../components/ui/toast';
 import { downloadCSV } from '../lib/exportUtils';
 import { Activity, Download, CheckCircle2, XCircle, AlertTriangle, Clock, MinusCircle } from 'lucide-react';
@@ -24,6 +25,7 @@ function StatCard({ label, value, color }: { label: string; value: number; color
 }
 
 export default function AtlasActivity() {
+  const { t } = useTranslation(['misc', 'common']);
   const [refreshKey, setRefreshKey] = useState(0);
 
   const toast = useToast();
@@ -43,7 +45,7 @@ export default function AtlasActivity() {
   const lastActionTs = log[0]?.timestamp;
   const lastActionStr = lastActionTs
     ? `${formatDateShort(lastActionTs)} ${formatTime(lastActionTs)}`
-    : 'Never';
+    : t('misc:atlasActivityNever');
 
   const handleExportCsv = useCallback(() => {
     // Hand-rolled before: no UTF-8 BOM, so every Icelandic character in a
@@ -68,9 +70,14 @@ export default function AtlasActivity() {
       rows,
       `atlas-activity-${toIsoDate(Date.now())}.csv`
     );
-    if (ok) toast.success('Activity log exported', `${rows.length} action(s)`);
-    else toast.error('Export failed', 'The file could not be written.');
-  }, [log, toast]);
+    if (ok) toast.success(
+      t('misc:atlasActivityExported'),
+      rows.length === 1
+        ? t('misc:atlasActivityExportedDescOne', { n: rows.length })
+        : t('misc:atlasActivityExportedDescOther', { n: rows.length })
+    );
+    else toast.error(t('misc:atlasActivityExportFailed'), t('misc:atlasActivityExportFailedDesc'));
+  }, [log, toast, t]);
 
   return (
     <div className="flex flex-col h-full overflow-y-auto">
@@ -82,9 +89,9 @@ export default function AtlasActivity() {
               <Activity className="w-4 h-4 text-violet-400" />
             </div>
             <div>
-              <h1 className="text-lg font-semibold text-white/90">Activity</h1>
+              <h1 className="text-lg font-semibold text-white/90">{t('misc:atlasActivityTitle')}</h1>
               <p className="text-xs text-white/40">
-                Atlas autonomous agent — {totalActions} total actions
+                {t('misc:atlasActivitySubtitle', { n: totalActions })}
               </p>
             </div>
           </div>
@@ -95,7 +102,7 @@ export default function AtlasActivity() {
               onClick={() => setRefreshKey((k) => k + 1)}
               className="h-8 text-xs border-white/15 hover:border-white/30"
             >
-              Refresh
+              {t('common:refresh')}
             </Button>
             {log.length > 0 && (
               <Button
@@ -105,7 +112,7 @@ export default function AtlasActivity() {
                 className="h-8 text-xs border-white/15 hover:border-white/30 gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" />
-                Export CSV
+                {t('misc:atlasActivityExportCsv')}
               </Button>
             )}
           </div>
@@ -116,46 +123,48 @@ export default function AtlasActivity() {
 
         {/* Stats bar */}
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-          <StatCard label="Total Actions" value={totalActions} color="text-white/80" />
-          <StatCard label="Successful" value={successCount} color="text-emerald-400" />
-          <StatCard label="Skipped" value={skippedCount} color="text-slate-400" />
-          <StatCard label="Failed" value={failCount} color="text-red-400" />
-          <StatCard label="Approval Needed" value={approvalCount} color="text-amber-400" />
+          <StatCard label={t('misc:atlasActivityStatTotal')} value={totalActions} color="text-white/80" />
+          <StatCard label={t('misc:atlasActivityStatSuccessful')} value={successCount} color="text-emerald-400" />
+          <StatCard label={t('misc:atlasActivityStatSkipped')} value={skippedCount} color="text-slate-400" />
+          <StatCard label={t('misc:atlasActivityStatFailed')} value={failCount} color="text-red-400" />
+          <StatCard label={t('misc:atlasActivityStatApprovalNeeded')} value={approvalCount} color="text-amber-400" />
         </div>
 
         {/* Summary badges */}
         <div className="flex items-center gap-3 flex-wrap text-sm">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-            <span className="text-white/60">Success rate: <strong className="text-white/80">{successRate}%</strong></span>
+            <span className="text-white/60">{t('misc:atlasActivitySuccessRateLabel')} <strong className="text-white/80">{successRate}%</strong></span>
           </div>
           <div className="flex items-center gap-2">
             <Clock className="w-4 h-4 text-white/30" />
-            <span className="text-white/60">Last action: <strong className="text-white/80">{lastActionStr}</strong></span>
+            <span className="text-white/60">{t('misc:atlasActivityLastActionLabel')} <strong className="text-white/80">{lastActionStr}</strong></span>
           </div>
           {approvalCount > 0 && (
             <Badge className="bg-amber-500/15 text-amber-400 border-amber-500/30 border">
               <AlertTriangle className="w-3 h-3 mr-1" />
-              {approvalCount} approval{approvalCount !== 1 ? 's' : ''} needed
+              {approvalCount === 1
+                ? t('misc:atlasActivityApprovalNeededOne', { n: approvalCount })
+                : t('misc:atlasActivityApprovalNeededOther', { n: approvalCount })}
             </Badge>
           )}
           {skippedCount > 0 && (
             <Badge className="bg-slate-500/15 text-slate-400 border-slate-500/30 border">
               <MinusCircle className="w-3 h-3 mr-1" />
-              {skippedCount} skipped (duplicate)
+              {t('misc:atlasActivitySkippedDuplicate', { n: skippedCount })}
             </Badge>
           )}
           {failCount > 0 && (
             <Badge className="bg-red-500/15 text-red-400 border-red-500/30 border">
               <XCircle className="w-3 h-3 mr-1" />
-              {failCount} failed
+              {t('misc:atlasActivityFailedCount', { n: failCount })}
             </Badge>
           )}
         </div>
 
         {/* Activity stream */}
         <section>
-          <h2 className="text-sm font-semibold text-white/55 mb-3">All Activity</h2>
+          <h2 className="text-sm font-semibold text-white/55 mb-3">{t('misc:atlasActivityAllActivity')}</h2>
           <AtlasActivityStream showFilters={true} />
         </section>
 

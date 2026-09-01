@@ -6,6 +6,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Bot,
@@ -61,6 +62,7 @@ async function undoEntry(entry: AiAuditEntry): Promise<void> {
 
 function AuditRow({ entry, onUndo }: { entry: AiAuditEntry; onUndo: (id: string) => void }) {
   const [loading, setLoading] = useState(false);
+  const { t } = useTranslation(['ai', 'common']);
 
   const handleUndo = async () => {
     setLoading(true);
@@ -76,9 +78,9 @@ function AuditRow({ entry, onUndo }: { entry: AiAuditEntry; onUndo: (id: string)
 
   const timeAgo = (() => {
     const s = Math.floor((Date.now() - entry.createdAt) / 1000);
-    if (s < 60) return 'just now';
-    if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-    return `${Math.floor(s / 3600)}h ago`;
+    if (s < 60) return t('ai:timeJustNow');
+    if (s < 3600) return t('ai:timeMinutesAgo', { n: Math.floor(s / 60) });
+    return t('ai:timeHoursAgo', { n: Math.floor(s / 3600) });
   })();
 
   return (
@@ -105,7 +107,7 @@ function AuditRow({ entry, onUndo }: { entry: AiAuditEntry; onUndo: (id: string)
           onClick={handleUndo}
           disabled={loading}
           className="text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50 mt-0.5"
-          title="Undo this AI action"
+          title={t('ai:undoThisAiAction')}
         >
           <Undo2 className="h-3.5 w-3.5" />
         </button>
@@ -119,6 +121,7 @@ function AuditRow({ entry, onUndo }: { entry: AiAuditEntry; onUndo: (id: string)
 export function AiAuditPanel() {
   const { entries, unseenCount, markUndone, acknowledge, clear } = useAiAuditStore();
   const [expanded, setExpanded] = useState(false);
+  const { t } = useTranslation(['ai', 'common']);
 
   // Only show if there are entries
   if (entries.length === 0) return null;
@@ -152,7 +155,7 @@ export function AiAuditPanel() {
             <div className="flex items-center justify-between px-3 py-2.5 border-b border-border">
               <div className="flex items-center gap-2">
                 <Bot className="h-3.5 w-3.5 text-primary" />
-                <span className="text-xs font-semibold">AI Actions</span>
+                <span className="text-xs font-semibold">{t('ai:aiActionsTitle')}</span>
                 <Badge variant="secondary" className="h-4 text-[10px] px-1.5">
                   {activeEntries.length}
                 </Badge>
@@ -161,7 +164,7 @@ export function AiAuditPanel() {
                 <button
                   onClick={handleClear}
                   className="text-muted-foreground hover:text-destructive transition-colors"
-                  title="Clear all AI actions"
+                  title={t('ai:clearAllActions')}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -185,7 +188,7 @@ export function AiAuditPanel() {
               ))}
               {entries.length > 20 && (
                 <p className="text-[10px] text-muted-foreground text-center py-2">
-                  +{entries.length - 20} more in history
+                  {t('ai:moreInHistory', { n: entries.length - 20 })}
                 </p>
               )}
             </div>
@@ -193,7 +196,7 @@ export function AiAuditPanel() {
             {/* Footer hint */}
             <div className="px-3 py-2 border-t border-border bg-muted/30">
               <p className="text-[10px] text-muted-foreground">
-                All items created by AI. Click <Undo2 className="inline h-2.5 w-2.5" /> to revert any action.
+                {t('ai:auditHintBefore')} <Undo2 className="inline h-2.5 w-2.5" /> {t('ai:auditHintAfter')}
               </p>
             </div>
           </motion.div>
@@ -206,7 +209,7 @@ export function AiAuditPanel() {
         className="pointer-events-auto relative flex items-center gap-2 bg-primary text-primary-foreground rounded-full px-3 py-2 shadow-lg hover:bg-primary/90 transition-colors text-xs font-medium"
       >
         <Bot className="h-3.5 w-3.5" />
-        <span>AI Actions</span>
+        <span>{t('ai:aiActionsTitle')}</span>
         {unseenCount > 0 && !expanded && (
           <span className="absolute -top-1.5 -right-1.5 h-4.5 w-4.5 rounded-full bg-emerald-500 text-white text-[9px] font-bold flex items-center justify-center min-w-[18px] px-0.5">
             +{unseenCount}

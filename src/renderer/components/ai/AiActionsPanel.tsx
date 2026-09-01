@@ -11,6 +11,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { tauriAdapter } from '../../lib/tauriAdapter';
@@ -67,18 +68,20 @@ const ACTION_BG: Record<string, string> = {
   read: 'bg-slate-500/15',
 };
 
-const ACTION_LABELS: Record<string, string> = {
-  create: 'Created',
-  update: 'Updated',
-  delete: 'Deleted',
-};
+function getActionLabels(t: (key: string) => string): Record<string, string> {
+  return {
+    create: t('ai:actionCreated'),
+    update: t('ai:actionUpdated'),
+    delete: t('ai:actionDeleted'),
+  };
+}
 
-function formatTimeAgo(ts: number): string {
+function formatTimeAgo(ts: number, t: (key: string, opts?: Record<string, unknown>) => string): string {
   const diff = Date.now() - ts;
-  if (diff < 60000) return 'just now';
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
-  return `${Math.floor(diff / 86400000)}d ago`;
+  if (diff < 60000) return t('ai:timeJustNow');
+  if (diff < 3600000) return t('ai:timeMinutesAgo', { n: Math.floor(diff / 60000) });
+  if (diff < 86400000) return t('ai:timeHoursAgo', { n: Math.floor(diff / 3600000) });
+  return t('ai:timeDaysAgo', { n: Math.floor(diff / 86400000) });
 }
 
 function getEntityName(argsJson?: string): string {
@@ -114,6 +117,8 @@ interface AiActionsPanelProps {
 
 export function AiActionsPanel(_props: AiActionsPanelProps) {
   const navigate = useNavigate();
+  const { t } = useTranslation(['ai', 'common']);
+  const ACTION_LABELS = getActionLabels(t);
   const [operations, setOperations] = useState<AiOperation[]>([]);
   const [expanded, setExpanded] = useState(false);
   const [undoing, setUndoing] = useState<number | null>(null);
@@ -228,7 +233,7 @@ export function AiActionsPanel(_props: AiActionsPanelProps) {
             </span>
           )}
         </div>
-        <span className="text-xs font-medium hidden sm:inline">Actions</span>
+        <span className="text-xs font-medium hidden sm:inline">{t('ai:actionsLabel')}</span>
         <ChevronDown
           className={`w-3 h-3 text-muted-foreground transition-transform ${expanded ? 'rotate-180' : ''}`}
         />
@@ -249,7 +254,7 @@ export function AiActionsPanel(_props: AiActionsPanelProps) {
           >
             {/* Header */}
             <div className="flex items-center justify-between px-3 py-2.5 border-b bg-muted/30 rounded-t-lg">
-              <span className="text-xs font-semibold">Recent AI Actions</span>
+              <span className="text-xs font-semibold">{t('ai:recentAiActions')}</span>
               {mutationOps.length > 0 && (
                 <Badge variant="outline" className="h-5 text-[10px] px-1.5">
                   {mutationOps.length}
@@ -262,8 +267,8 @@ export function AiActionsPanel(_props: AiActionsPanelProps) {
               {recentOps.length === 0 ? (
                 <div className="text-center py-6 text-muted-foreground">
                   <Bot className="w-6 h-6 mx-auto mb-2 opacity-30" />
-                  <p className="text-sm">No AI actions yet</p>
-                  <p className="text-xs mt-1">Actions will appear here as Atlas works</p>
+                  <p className="text-sm">{t('ai:noActionsYet')}</p>
+                  <p className="text-xs mt-1">{t('ai:actionsWillAppear')}</p>
                 </div>
               ) : (
                 <div className="p-2 space-y-0.5">
@@ -298,7 +303,7 @@ export function AiActionsPanel(_props: AiActionsPanelProps) {
                         <span className="truncate flex-1 min-w-0">
                           <span className="font-medium">{actionLabel}</span>{' '}
                           <span className="text-muted-foreground">
-                            {op.entityType || 'item'}
+                            {op.entityType || t('ai:genericItem')}
                             {entityName ? ` "${entityName}"` : ''}
                           </span>
                         </span>
@@ -306,7 +311,7 @@ export function AiActionsPanel(_props: AiActionsPanelProps) {
                         {/* Timestamp */}
                         <span className="shrink-0 text-muted-foreground/60 flex items-center gap-0.5">
                           <Clock className="h-2.5 w-2.5" />
-                          {formatTimeAgo(op.ts)}
+                          {formatTimeAgo(op.ts, t)}
                         </span>
 
                         {/* View entity button */}
@@ -320,7 +325,7 @@ export function AiActionsPanel(_props: AiActionsPanelProps) {
                               setExpanded(false);
                               navigate(viewRoute);
                             }}
-                            title={`View ${op.entityType || 'item'}`}
+                            title={t('ai:viewEntity', { type: op.entityType || t('ai:genericItem') })}
                           >
                             <Eye className="h-3 w-3" />
                           </Button>
@@ -337,7 +342,7 @@ export function AiActionsPanel(_props: AiActionsPanelProps) {
                               e.stopPropagation();
                               handleUndo(op.id);
                             }}
-                            title="Undo this action"
+                            title={t('ai:undoThisAction')}
                           >
                             {undoing === op.id ? (
                               <span className="animate-pulse text-[9px]">…</span>
@@ -353,7 +358,7 @@ export function AiActionsPanel(_props: AiActionsPanelProps) {
                             variant="outline"
                             className="h-4 text-[9px] px-1 opacity-60 shrink-0"
                           >
-                            undone
+                            {t('ai:undoneBadge')}
                           </Badge>
                         )}
                       </div>
@@ -366,7 +371,7 @@ export function AiActionsPanel(_props: AiActionsPanelProps) {
             {/* Footer */}
             {mutationOps.length > 10 && (
               <div className="px-3 py-2 border-t bg-muted/30 rounded-b-lg text-center text-[10px] text-muted-foreground">
-                Showing 10 of {mutationOps.length} actions
+                {t('ai:showingOfActions', { shown: 10, total: mutationOps.length })}
               </div>
             )}
           </div>,

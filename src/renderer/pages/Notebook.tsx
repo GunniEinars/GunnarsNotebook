@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../components/ui/button';
 import {
   Dialog,
@@ -77,6 +78,7 @@ import {
 import { ScaffoldReviewModal } from '../components/project/ScaffoldReviewModal';
 
 export function Notebook() {
+  const { t } = useTranslation(['notebook', 'common']);
   const toast = useToast();
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([]);
   const [selectedKb, setSelectedKb] = useState<KnowledgeBase | null>(null);
@@ -324,7 +326,7 @@ export function Notebook() {
       }
     } catch (error) {
       console.error('Failed to create knowledge base:', error);
-      toast.error('Failed to create library', 'Please try again.');
+      toast.error(t('notebook:nbFailedToCreateLibrary'), t('notebook:nbPleaseTryAgain'));
     }
   };
 
@@ -357,8 +359,8 @@ export function Notebook() {
   const handleDeleteKb = async (kbId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     showConfirm(
-      'Delete Knowledge Base',
-      'Are you sure you want to delete this Knowledge Base? This will also delete all documents within it.',
+      t('notebook:nbDeleteKbTitle'),
+      t('notebook:nbDeleteKbDescription'),
       async () => {
         try {
           await tauriAdapter.invoke('knowledgebase:delete', kbId);
@@ -366,10 +368,10 @@ export function Notebook() {
             setSelectedKb(null);
           }
           await loadKnowledgeBases();
-          toast.success('Knowledge Base deleted');
+          toast.success(t('notebook:nbKbDeleted'));
         } catch (error) {
           console.error('Failed to delete knowledge base:', error);
-          toast.error('Failed to delete Knowledge Base');
+          toast.error(t('notebook:nbKbDeleteFailed'));
         }
       }
     );
@@ -378,14 +380,14 @@ export function Notebook() {
   const handleDeleteDocument = async (docId: string) => {
     if (!selectedKb) return;
 
-    showConfirm('Delete Document', 'Are you sure you want to delete this document?', async () => {
+    showConfirm(t('notebook:nbDeleteDocTitle'), t('notebook:nbDeleteDocDescription'), async () => {
       try {
         await tauriAdapter.invoke('knowledgebase:deleteDocument', docId);
         await loadKbDocuments(selectedKb.id);
-        toast.success('Document deleted');
+        toast.success(t('notebook:nbDocDeleted'));
       } catch (error) {
         console.error('Failed to delete document:', error);
-        toast.error('Failed to delete document');
+        toast.error(t('notebook:nbDocDeleteFailed'));
       }
     });
   };
@@ -394,8 +396,8 @@ export function Notebook() {
     const content = doc.content?.trim();
     if (!content) {
       toast.warning(
-        'Document has no text',
-        'This file has not been processed yet or contains no extractable text.'
+        t('notebook:nbDocHasNoText'),
+        t('notebook:nbDocNotProcessed')
       );
       return;
     }
@@ -403,9 +405,9 @@ export function Notebook() {
     const isProjectState =
       !!(doc.metadata as any)?.isProjectState || doc.type === 'project_state';
     const title = isDigest
-      ? `Digest — ${doc.name}`
+      ? t('notebook:nbDigestTitlePrefix', { name: doc.name })
       : isProjectState
-        ? `Project Memory — ${doc.name}`
+        ? t('notebook:nbProjectMemoryTitlePrefix', { name: doc.name })
         : doc.name;
     useNotebookResultStore.getState().setResult(title, content, {
       totalDocs: 1,
@@ -420,10 +422,10 @@ export function Notebook() {
     try {
       await digestService.unarchiveDocument(doc);
       if (selectedKb) await loadKbDocuments(selectedKb.id);
-      toast.success('Document restored');
+      toast.success(t('notebook:nbDocRestored'));
     } catch (error) {
       console.error('Failed to unarchive document:', error);
-      toast.error('Failed to restore document');
+      toast.error(t('notebook:nbDocRestoreFailed'));
     }
   };
 
@@ -446,7 +448,7 @@ export function Notebook() {
       return result;
     } catch (fileError: any) {
       console.error(`[Notebook] Detailed error for ${fileName}:`, fileError);
-      let errorMsg = 'Unknown error';
+      let errorMsg = t('notebook:nbUnknownError');
       if (fileError?.message) {
         errorMsg = fileError.message;
       } else if (typeof fileError === 'string') {
@@ -465,7 +467,7 @@ export function Notebook() {
   // Fallback upload for drag-drop and file input
   const handleUpload = async (files: FileList) => {
     if (!selectedKb) {
-      toast.warning('No Knowledge Base selected', 'Please select or create a Knowledge Base first');
+      toast.warning(t('notebook:nbNoKbSelected'), t('notebook:nbSelectOrCreateKb'));
       return;
     }
 
@@ -528,9 +530,7 @@ export function Notebook() {
                 const base64 = await fileToBase64(file);
                 content = await ollamaService.performOCR(base64);
               } else {
-                throw new Error(
-                  'Ollama not detected. Please start Ollama to enable OCR for images.'
-                );
+                throw new Error(t('notebook:nbOllamaNotDetectedError'));
               }
             } else {
               content = await new Promise<string>((resolve, reject) => {
@@ -542,7 +542,7 @@ export function Notebook() {
             }
 
             if (content.trim().length === 0) {
-              throw new Error('No text could be extracted from file');
+              throw new Error(t('notebook:nbNoTextExtracted'));
             }
 
             return await tauriAdapter.invoke<any>('knowledgebase:addDocument', {
@@ -569,9 +569,14 @@ export function Notebook() {
         const errorMessages = errors
           .map((e) => `${(e as any).fileName}: ${(e as any).error}`)
           .join('\n');
-        toast.error('Some files failed to upload', errorMessages);
+        toast.error(t('notebook:nbSomeFilesFailed'), errorMessages);
       } else if (files.length > 0) {
-        toast.success('Upload complete', `Successfully uploaded ${files.length} document(s)`);
+        toast.success(
+          t('notebook:nbUploadComplete'),
+          files.length === 1
+            ? t('notebook:nbUploadedDocsOne', { n: files.length })
+            : t('notebook:nbUploadedDocsOther', { n: files.length })
+        );
         // Offer to scaffold whichever way applies — into the linked project, or
         // by creating one. Gating this on a linked project meant a brand-new
         // notebook never offered anything after upload.
@@ -579,22 +584,22 @@ export function Notebook() {
       }
     } catch (error: any) {
       console.error('Failed to upload:', error);
-      toast.error('Upload failed', error.message || 'Unknown error');
+      toast.error(t('notebook:nbUploadFailed'), error.message || t('notebook:nbUnknownError'));
     }
   };
 
   const handleNativeUpload = async () => {
     if (!selectedKb) {
-      toast.warning('No Knowledge Base selected', 'Please select or create a Knowledge Base first');
+      toast.warning(t('notebook:nbNoKbSelected'), t('notebook:nbSelectOrCreateKb'));
       return;
     }
 
     try {
       const result = await tauriAdapter.invoke<any>('dialog:openFile', {
-        title: 'Select Documents to Upload',
+        title: t('notebook:nbSelectDocsDialogTitle'),
         filters: [
-          { name: 'Documents', extensions: ['pdf', 'txt', 'md', 'docx', 'xlsx'] },
-          { name: 'Images', extensions: ['png', 'jpg', 'jpeg'] },
+          { name: t('notebook:nbFileFilterDocuments'), extensions: ['pdf', 'txt', 'md', 'docx', 'xlsx'] },
+          { name: t('notebook:nbFileFilterImages'), extensions: ['png', 'jpg', 'jpeg'] },
         ],
         multiSelections: true,
       });
@@ -618,11 +623,13 @@ export function Notebook() {
         const errorMessages = errors
           .map((e) => `${(e as any).fileName}: ${(e as any).error}`)
           .join('\n');
-        toast.error('Some files failed to upload', errorMessages);
+        toast.error(t('notebook:nbSomeFilesFailed'), errorMessages);
       } else {
         toast.success(
-          'Upload complete',
-          `Successfully uploaded ${result.filePaths.length} document(s)`
+          t('notebook:nbUploadComplete'),
+          result.filePaths.length === 1
+            ? t('notebook:nbUploadedDocsOne', { n: result.filePaths.length })
+            : t('notebook:nbUploadedDocsOther', { n: result.filePaths.length })
         );
         // Offer to scaffold whichever way applies — into the linked project, or
         // by creating one. Gating this on a linked project meant a brand-new
@@ -631,7 +638,7 @@ export function Notebook() {
       }
     } catch (error: any) {
       console.error('Failed to upload via native dialog:', error);
-      toast.error('Upload failed', error.message || 'Unknown error');
+      toast.error(t('notebook:nbUploadFailed'), error.message || t('notebook:nbUnknownError'));
     } finally {
       setLoading(false);
     }
@@ -639,7 +646,7 @@ export function Notebook() {
 
   const handlePasteText = async (title: string, content: string) => {
     if (!selectedKb) {
-      toast.warning('No Knowledge Base selected', 'Please select or create a Knowledge Base first');
+      toast.warning(t('notebook:nbNoKbSelected'), t('notebook:nbSelectOrCreateKb'));
       return;
     }
     try {
@@ -650,9 +657,9 @@ export function Notebook() {
         content,
       });
       await loadKbDocuments(selectedKb.id);
-      toast.success('Added', `"${title}" added to sources`);
+      toast.success(t('notebook:nbAdded'), t('notebook:nbAddedToSources', { title }));
     } catch (error: any) {
-      toast.error('Failed to add text', error.message || 'Unknown error');
+      toast.error(t('notebook:nbFailedToAddText'), error.message || t('notebook:nbUnknownError'));
     }
   };
 
@@ -679,12 +686,12 @@ export function Notebook() {
     if (!selectedKb) return;
     const name = newProjectName.trim();
     if (!name) {
-      toast.warning('Name required', 'Give the project a name before creating it.');
+      toast.warning(t('notebook:nbNameRequired'), t('notebook:nbGiveProjectName'));
       return;
     }
     setShowCreateProjectFromDocs(false);
     setIsScaffolding(true);
-    setScaffoldProgress('Creating project…');
+    setScaffoldProgress(t('notebook:nbCreatingProject'));
 
     try {
       const outcome = await toolExecutor.execute(
@@ -699,7 +706,7 @@ export function Notebook() {
       const projectId = (outcome.metadata as any)?.projectId;
 
       if (!projectId) {
-        toast.error('Could not create the project', outcome.content);
+        toast.error(t('notebook:nbCouldNotCreateProject'), outcome.content);
         return;
       }
 
@@ -711,16 +718,16 @@ export function Notebook() {
         if (session) {
           setComprehensiveScaffoldSession(session);
           setComprehensiveScaffoldOpen(true);
-          toast.success('Project created', `"${name}" — review the extracted items.`);
+          toast.success(t('notebook:nbProjectCreated'), t('notebook:nbProjectCreatedReview', { name }));
           return;
         }
       }
       // Project exists but extraction produced nothing to review — say so rather
       // than leaving the user staring at an unchanged page.
-      toast.warning('Project created, nothing extracted', outcome.content);
+      toast.warning(t('notebook:nbProjectCreatedNothingExtracted'), outcome.content);
     } catch (err: any) {
       console.error('[Notebook] create project from documents failed:', err);
-      toast.error('Could not create the project', err?.message || String(err));
+      toast.error(t('notebook:nbCouldNotCreateProject'), err?.message || String(err));
     } finally {
       setIsScaffolding(false);
       setScaffoldProgress('');
@@ -731,13 +738,13 @@ export function Notebook() {
   const handleComprehensiveScaffold = async () => {
     if (!selectedKb || linkedProjectIds.length === 0) {
       toast.warning(
-        'No linked project',
-        'Link this Knowledge Base to a project first, then scaffold.'
+        t('notebook:nbNoLinkedProject'),
+        t('notebook:nbLinkProjectFirst')
       );
       return;
     }
     if (kbDocuments.length === 0) {
-      toast.warning('No documents', 'Upload documents to this Knowledge Base before scaffolding.');
+      toast.warning(t('notebook:nbNoDocuments'), t('notebook:nbUploadDocsBeforeScaffolding'));
       return;
     }
 
@@ -746,7 +753,7 @@ export function Notebook() {
     if (!project) return;
 
     setIsScaffolding(true);
-    setScaffoldProgress('Starting comprehensive scaffold…');
+    setScaffoldProgress(t('notebook:nbStartingComprehensiveScaffold'));
 
     try {
       // Auto-detect template from project type
@@ -760,25 +767,27 @@ export function Notebook() {
       );
 
       if (session.error) {
-        toast.error('Scaffold failed', session.error);
+        toast.error(t('notebook:nbScaffoldFailed'), session.error);
       } else {
         const itemCount = session.synthesisResult?.synthesis.allItems.length || 0;
         if (itemCount === 0) {
           toast.warning(
-            'No items extracted',
-            'The AI found no tasks or milestones. Try: (1) add more detailed documents, (2) ensure Cloud AI is configured and online, (3) paste meeting notes or specs using "Paste Text".'
+            t('notebook:nbNoItemsExtracted'),
+            t('notebook:nbNoItemsExtractedHint')
           );
         } else {
           setComprehensiveScaffoldSession(session);
           setComprehensiveScaffoldOpen(true);
           toast.success(
-            'Extraction complete',
-            `Extracted ${itemCount} items from documents. Review and apply in the modal.`
+            t('notebook:nbExtractionComplete'),
+            itemCount === 1
+              ? t('notebook:nbExtractedItemsOne', { n: itemCount })
+              : t('notebook:nbExtractedItemsOther', { n: itemCount })
           );
         }
       }
     } catch (err: any) {
-      toast.error('Scaffold failed', err.message || String(err));
+      toast.error(t('notebook:nbScaffoldFailed'), err.message || String(err));
     } finally {
       setIsScaffolding(false);
     }
@@ -828,10 +837,10 @@ export function Notebook() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      toast.success('Export complete', 'Knowledge base exported successfully');
+      toast.success(t('notebook:nbExportComplete'), t('notebook:nbKbExportedSuccessfully'));
     } catch (error) {
       console.error('Failed to export knowledge base:', error);
-      toast.error('Export failed', 'Could not export knowledge base');
+      toast.error(t('notebook:nbExportFailed'), t('notebook:nbCouldNotExportKb'));
     }
   };
 
@@ -853,17 +862,19 @@ export function Notebook() {
           const result = await ragService.importIndex(content);
           if (result.success) {
             toast.success(
-              'Import complete',
-              `Successfully imported ${result.documentsImported} documents`
+              t('notebook:nbImportComplete'),
+              result.documentsImported === 1
+                ? t('notebook:nbImportedDocsOne', { n: result.documentsImported })
+                : t('notebook:nbImportedDocsOther', { n: result.documentsImported })
             );
             loadKnowledgeBases();
             if (selectedKb) loadKbDocuments(selectedKb.id);
           } else {
-            toast.warning('Import failed', 'The file was empty or invalid');
+            toast.warning(t('notebook:nbImportFailed'), t('notebook:nbFileEmptyOrInvalid'));
           }
         } catch (error) {
           console.error('Failed to import knowledge base:', error);
-          toast.error('Import failed', 'Could not import knowledge base');
+          toast.error(t('notebook:nbImportFailed'), t('notebook:nbCouldNotImportKb'));
         } finally {
           setLoading(false);
         }
@@ -876,7 +887,7 @@ export function Notebook() {
   if (loading && knowledgeBases.length === 0) {
     return (
       <div className="flex items-center justify-center p-12">
-        <p className="text-muted-foreground">Loading Knowledge Base...</p>
+        <p className="text-muted-foreground">{t('notebook:nbLoadingKb')}</p>
       </div>
     );
   }
@@ -893,14 +904,14 @@ export function Notebook() {
             <div className="flex flex-col">
               <div className="flex items-center gap-2">
                 <h1 className="text-sm font-bold truncate max-w-[200px]">
-                  {selectedKb ? selectedKb.name : 'Select a Notebook'}
+                  {selectedKb ? selectedKb.name : t('notebook:nbSelectNotebook')}
                 </h1>
                 {selectedKb && (
                   <Badge
                     variant="outline"
                     className="text-[10px] h-4 px-1.5 font-normal opacity-70"
                   >
-                    Notebook
+                    {t('notebook:nbNotebookBadge')}
                   </Badge>
                 )}
               </div>
@@ -908,7 +919,7 @@ export function Notebook() {
                 <div className="flex items-center gap-1">
                   <Link2 className="h-2.5 w-2.5 text-muted-foreground" />
                   <span className="text-[9px] text-muted-foreground font-medium">
-                    Linked to:{' '}
+                    {t('notebook:nbLinkedTo')}
                     {projects
                       .filter((p) => linkedProjectIds.includes(p.id))
                       .map((p) => p.name)
@@ -928,7 +939,7 @@ export function Notebook() {
               onClick={() => setActiveTab('guide')}
               className="h-7 text-[10px] px-3 rounded-full font-medium"
             >
-              Guide
+              {t('notebook:nbGuideTab')}
             </Button>
             <Button
               variant={activeTab === 'studio' ? 'secondary' : 'ghost'}
@@ -936,7 +947,7 @@ export function Notebook() {
               onClick={() => setActiveTab('studio')}
               className="h-7 text-[10px] px-3 rounded-full font-medium"
             >
-              Create
+              {t('notebook:nbCreateTab')}
             </Button>
             <Button
               variant={activeTab === 'results' ? 'secondary' : 'ghost'}
@@ -945,7 +956,7 @@ export function Notebook() {
               className="h-7 text-[10px] px-3 rounded-full font-medium gap-1"
             >
               <PanelRight className="h-3 w-3" />
-              Results
+              {t('notebook:nbResultsTab')}
               {notebookResult && activeTab !== 'results' && (
                 <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-primary animate-pulse" />
               )}
@@ -966,11 +977,11 @@ export function Notebook() {
             >
               <SelectTrigger className="h-8 w-[140px] text-[10px] rounded-full border-dashed">
                 <Link2 className="h-3 w-3 mr-1 opacity-50" />
-                <SelectValue placeholder="Link Project" />
+                <SelectValue placeholder={t('notebook:nbLinkProjectPlaceholder')} />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="none" className="text-[10px]">
-                  No Project Link
+                  {t('notebook:nbNoProjectLink')}
                 </SelectItem>
                 {projects.map((p) => (
                   <SelectItem key={p.id} value={p.id} className="text-[10px]">
@@ -989,14 +1000,14 @@ export function Notebook() {
             className="h-8 gap-2 rounded-full text-[10px] font-medium"
           >
             <MessageSquare className="h-3.5 w-3.5" />
-            {showChat ? 'Hide Chat' : 'Chat'}
+            {showChat ? t('notebook:nbHideChat') : t('notebook:nbChat')}
           </Button>
           <Button
             variant="outline"
             size="sm"
             onClick={() => setShowCreateDialog(true)}
             className="h-8 w-8 p-0 rounded-full"
-            title="New Notebook"
+            title={t('notebook:nbNewNotebook')}
           >
             <Plus className="h-4 w-4" />
           </Button>
@@ -1009,7 +1020,7 @@ export function Notebook() {
             onClick={handleExportKb}
             disabled={!selectedKb}
             className="h-8 w-8 p-0 rounded-full"
-            title="Export Notebook"
+            title={t('notebook:nbExportNotebook')}
           >
             <Download className="h-4 w-4 text-muted-foreground" />
           </Button>
@@ -1018,7 +1029,7 @@ export function Notebook() {
             size="sm"
             onClick={handleImportKb}
             className="h-8 w-8 p-0 rounded-full"
-            title="Import Notebook"
+            title={t('notebook:nbImportNotebook')}
           >
             <Upload className="h-4 w-4 text-muted-foreground" />
           </Button>
@@ -1034,9 +1045,9 @@ export function Notebook() {
               className="bg-destructive/10 border-destructive/20 text-destructive backdrop-blur-md"
             >
               <AlertCircle className="h-4 w-4" />
-              <AlertTitle className="text-xs font-bold">Ollama Not Detected</AlertTitle>
+              <AlertTitle className="text-xs font-bold">{t('notebook:nbOllamaNotDetectedTitle')}</AlertTitle>
               <AlertDescription className="text-[10px]">
-                Please start Ollama to enable Advanced OCR for images and scanned documents.
+                {t('notebook:nbOllamaNotDetectedDescription')}
               </AlertDescription>
             </Alert>
           </div>
@@ -1049,14 +1060,14 @@ export function Notebook() {
             <div className="mb-6">
               <div className="flex items-center justify-between mb-2 px-1">
                 <label className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                  My Library
+                  {t('notebook:nbMyLibrary')}
                 </label>
                 <Button
                   variant="ghost"
                   size="icon"
                   className="h-5 w-5"
                   onClick={() => setShowCreateDialog(true)}
-                  title="Create new notebook"
+                  title={t('notebook:nbCreateNewNotebook')}
                 >
                   <Plus className="h-3 w-3" />
                 </Button>
@@ -1070,7 +1081,7 @@ export function Notebook() {
                 }}
               >
                 <SelectTrigger className="w-full h-8 text-xs">
-                  <SelectValue placeholder="Select a notebook..." />
+                  <SelectValue placeholder={t('notebook:nbSelectNotebookPlaceholder')} />
                 </SelectTrigger>
                 <SelectContent>
                   {knowledgeBases.map((kb) => (
@@ -1086,7 +1097,7 @@ export function Notebook() {
                   ))}
                   {knowledgeBases.length === 0 && (
                     <div className="px-2 py-3 text-xs text-muted-foreground text-center">
-                      No notebooks yet
+                      {t('notebook:nbNoNotebooksYet')}
                     </div>
                   )}
                 </SelectContent>
@@ -1101,7 +1112,7 @@ export function Notebook() {
                     onClick={(e) => handleDeleteKb(selectedKb.id, e as any)}
                   >
                     <X className="h-3 w-3" />
-                    Delete
+                    {t('notebook:nbDelete')}
                   </Button>
                   <Button
                     variant="ghost"
@@ -1110,7 +1121,7 @@ export function Notebook() {
                     onClick={startRename}
                   >
                     <Pencil className="h-3 w-3" />
-                    Rename
+                    {t('notebook:nbRename')}
                   </Button>
                 </div>
               )}
@@ -1151,17 +1162,17 @@ export function Notebook() {
                       {isScaffolding ? (
                         <>
                           <Sparkles className="h-3.5 w-3.5 animate-pulse" />
-                          {scaffoldProgress || 'Scaffolding…'}
+                          {scaffoldProgress || t('notebook:nbScaffolding')}
                         </>
                       ) : linkedProjectIds.length > 0 ? (
                         <>
                           <Wand2 className="h-3.5 w-3.5" />
-                          🧱 Scaffold into project
+                          🧱 {t('notebook:nbScaffoldIntoProject')}
                         </>
                       ) : (
                         <>
                           <Wand2 className="h-3.5 w-3.5" />
-                          🧱 Create project from these documents
+                          🧱 {t('notebook:nbCreateProjectFromDocs')}
                         </>
                       )}
                     </Button>
@@ -1172,11 +1183,12 @@ export function Notebook() {
                     <div className="rounded-lg border border-violet-500/20 bg-violet-500/5 p-3 space-y-2 animate-in fade-in slide-in-from-top-2 duration-300">
                       <p className="text-xs text-muted-foreground">
                         {linkedProjectIds.length > 0
-                          ? `Documents uploaded. Extract phases, tasks, milestones and risks into ${
-                              projects.find((p) => p.id === linkedProjectIds[0])?.name ??
-                              'the linked project'
-                            }?`
-                          : 'Documents uploaded. Build a project from them — phases, tasks, milestones, risks and stakeholders, for you to review first?'}
+                          ? t('notebook:nbScaffoldPromptLinked', {
+                              project:
+                                projects.find((p) => p.id === linkedProjectIds[0])?.name ??
+                                t('notebook:nbTheLinkedProjectFallback'),
+                            })
+                          : t('notebook:nbScaffoldPromptUnlinked')}
                       </p>
                       <div className="flex gap-2">
                         <Button
@@ -1193,7 +1205,7 @@ export function Notebook() {
                           className="h-7 text-xs gap-1.5 bg-violet-600 hover:bg-violet-700"
                         >
                           <Wand2 className="h-3 w-3" />
-                          {linkedProjectIds.length > 0 ? 'Scaffold now' : 'Create project'}
+                          {linkedProjectIds.length > 0 ? t('notebook:nbScaffoldNow') : t('notebook:nbCreateProject')}
                         </Button>
                         <Button
                           variant="ghost"
@@ -1201,7 +1213,7 @@ export function Notebook() {
                           onClick={() => setShowScaffoldPrompt(false)}
                           className="h-7 text-xs"
                         >
-                          Dismiss
+                          {t('notebook:nbDismiss')}
                         </Button>
                       </div>
                     </div>
@@ -1250,19 +1262,19 @@ export function Notebook() {
                     />
                   </div>
                   <div className="space-y-1">
-                    <h3 className="font-bold text-sm">No Notebook Selected</h3>
+                    <h3 className="font-bold text-sm">{t('notebook:nbNoNotebookSelectedTitle')}</h3>
                     <p className="text-xs text-muted-foreground">
-                      Select a notebook from your library above to view sources.
+                      {t('notebook:nbNoNotebookSelectedHint')}
                     </p>
                   </div>
                   <Button
                     size="sm"
                     onClick={() => setShowCreateDialog(true)}
                     className="gap-2"
-                    aria-label="Create new notebook"
+                    aria-label={t('notebook:nbCreateNewNotebook')}
                   >
                     <Plus className="h-4 w-4" aria-hidden="true" />
-                    New Notebook
+                    {t('notebook:nbNewNotebook')}
                   </Button>
                 </div>
               )}
@@ -1282,7 +1294,7 @@ export function Notebook() {
                     <div className="flex items-center gap-2 text-primary">
                       <Sparkles className="h-3.5 w-3.5" />
                       <span className="text-[10px] font-bold uppercase tracking-[0.2em]">
-                        Results
+                        {t('notebook:nbResultsTab')}
                       </span>
                     </div>
                     <h2 className="text-xl font-extrabold tracking-tight text-foreground mt-0.5 flex items-center gap-2">
@@ -1321,8 +1333,8 @@ export function Notebook() {
                           <button
                             onClick={startRename}
                             className="opacity-0 group-hover/title:opacity-100 hover:opacity-100 transition-opacity text-muted-foreground hover:text-primary p-0.5"
-                            title="Rename notebook"
-                            aria-label="Rename notebook"
+                            title={t('notebook:nbRenameNotebook')}
+                            aria-label={t('notebook:nbRenameNotebook')}
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
@@ -1330,7 +1342,7 @@ export function Notebook() {
                       )}
                     </h2>
                     <p className="text-muted-foreground text-xs mt-0.5">
-                      Formatted AI output — copy, save as note, or export.
+                      {t('notebook:nbResultsDescription')}
                     </p>
                   </div>
                   {/* ResultPanel fills remaining space */}
@@ -1353,7 +1365,7 @@ export function Notebook() {
                         <div className="flex items-center gap-2 text-primary">
                           <Sparkles className="h-4 w-4" />
                           <span className="text-[10px] font-bold uppercase tracking-[0.2em]">
-                            {activeTab === 'guide' ? 'Notebook Guide' : 'AI Create'}
+                            {activeTab === 'guide' ? t('notebook:nbNotebookGuide') : t('notebook:nbAiCreate')}
                           </span>
                         </div>
                         <h2 className="text-4xl font-extrabold tracking-tight text-foreground flex items-center gap-2 group/title">
@@ -1392,8 +1404,8 @@ export function Notebook() {
                               <button
                                 onClick={startRename}
                                 className="opacity-0 group-hover/title:opacity-100 hover:opacity-100 transition-opacity text-muted-foreground hover:text-primary p-0.5"
-                                title="Rename notebook"
-                                aria-label="Rename notebook"
+                                title={t('notebook:nbRenameNotebook')}
+                                aria-label={t('notebook:nbRenameNotebook')}
                               >
                                 <Pencil className="h-4 w-4" />
                               </button>
@@ -1402,8 +1414,8 @@ export function Notebook() {
                         </h2>
                         <p className="text-muted-foreground text-sm max-w-2xl">
                           {activeTab === 'guide'
-                            ? 'Explore summaries, key themes, and professional templates generated from your sources.'
-                            : 'Transform your sources into mind maps, flowcharts, timelines, slide decks, and more — powered by AI.'}
+                            ? t('notebook:nbGuideDescription')
+                            : t('notebook:nbStudioDescription')}
                         </p>
                       </div>
 
@@ -1414,10 +1426,10 @@ export function Notebook() {
                               <div className="flex items-center justify-between border-b pb-4">
                                 <div className="flex items-center gap-2">
                                   <FileText className="h-5 w-5 text-primary" />
-                                  <h3 className="text-xl font-bold">Professional Templates</h3>
+                                  <h3 className="text-xl font-bold">{t('notebook:nbProfessionalTemplates')}</h3>
                                 </div>
                                 <Badge variant="outline" className="text-[10px] uppercase">
-                                  Ready to Generate
+                                  {t('notebook:nbReadyToGenerate')}
                                 </Badge>
                               </div>
                               <div className="bg-card/50 rounded-2xl border p-2 shadow-sm">
@@ -1431,11 +1443,9 @@ export function Notebook() {
                                   <MessageSquare className="h-8 w-8 text-primary" />
                                 </div>
                                 <div className="space-y-2">
-                                  <h3 className="text-2xl font-bold">Interact with your sources</h3>
+                                  <h3 className="text-2xl font-bold">{t('notebook:nbInteractWithSources')}</h3>
                                   <p className="text-muted-foreground max-w-md mx-auto">
-                                    Use the chat panel on the right to ask questions, summarize
-                                    specific sections, or find information across all your
-                                    documents.
+                                    {t('notebook:nbInteractWithSourcesHint')}
                                   </p>
                                 </div>
                                 {!showChat && (
@@ -1444,7 +1454,7 @@ export function Notebook() {
                                     size="lg"
                                     className="rounded-full px-8 gap-2"
                                   >
-                                    Open Chat Panel
+                                    {t('notebook:nbOpenChatPanel')}
                                     <MessageSquare className="h-4 w-4" />
                                   </Button>
                                 )}
@@ -1473,10 +1483,9 @@ export function Notebook() {
               <div className="p-8 bg-primary/5 rounded-full mb-8 border border-primary/10 animate-pulse">
                 <Library className="h-20 w-20 text-primary/40" />
               </div>
-              <h2 className="text-3xl font-bold mb-4">Welcome to Gunnars NotebookLM</h2>
+              <h2 className="text-3xl font-bold mb-4">{t('notebook:nbWelcomeTitle')}</h2>
               <p className="text-muted-foreground max-w-md mb-10 text-lg">
-                Your personal AI-powered research assistant. Create a notebook to start organizing
-                your knowledge.
+                {t('notebook:nbWelcomeHint')}
               </p>
               <Button
                 size="lg"
@@ -1484,7 +1493,7 @@ export function Notebook() {
                 className="gap-3 px-10 h-14 text-lg shadow-xl shadow-primary/20"
               >
                 <Plus className="h-6 w-6" />
-                Create New Notebook
+                {t('notebook:nbCreateNewNotebookButton')}
               </Button>
             </div>
           )}
@@ -1497,7 +1506,7 @@ export function Notebook() {
               <div className="p-4 border-b flex items-center justify-between bg-muted/10">
                 <div className="flex items-center gap-2">
                   <MessageSquare className="h-4 w-4 text-primary" />
-                  <span className="font-bold text-sm uppercase tracking-wider">Notebook Chat</span>
+                  <span className="font-bold text-sm uppercase tracking-wider">{t('notebook:nbNotebookChat')}</span>
                 </div>
                 <Button
                   variant="ghost"
@@ -1550,17 +1559,17 @@ export function Notebook() {
       <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-lg">Create New Notebook</DialogTitle>
+            <DialogTitle className="text-lg">{t('notebook:nbCreateNotebookDialogTitle')}</DialogTitle>
             <DialogDescription>
-              Give your research project a name. You can upload documents once created.
+              {t('notebook:nbCreateNotebookDialogDescription')}
             </DialogDescription>
           </DialogHeader>
           <div className="py-6 space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="kb-name">Notebook Name</Label>
+              <Label htmlFor="kb-name">{t('notebook:nbNotebookNameLabel')}</Label>
               <Input
                 id="kb-name"
-                placeholder="e.g., Project Green Energy, Market Research 2024..."
+                placeholder={t('notebook:nbNotebookNamePlaceholder')}
                 value={newKbName}
                 onChange={(e) => setNewKbName(e.target.value)}
                 onKeyDown={(e) => {
@@ -1571,13 +1580,13 @@ export function Notebook() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="link-to-project">Link to Existing Project (optional)</Label>
+              <Label htmlFor="link-to-project">{t('notebook:nbLinkToExistingProjectLabel')}</Label>
               <Select value={linkToProjectId} onValueChange={setLinkToProjectId}>
                 <SelectTrigger id="link-to-project">
-                  <SelectValue placeholder="Select a project" />
+                  <SelectValue placeholder={t('notebook:nbSelectProjectPlaceholder')} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">No Project Link</SelectItem>
+                  <SelectItem value="none">{t('notebook:nbNoProjectLink')}</SelectItem>
                   {projects.map((project) => (
                     <SelectItem key={project.id} value={project.id}>
                       {project.name}
@@ -1589,10 +1598,10 @@ export function Notebook() {
           </div>
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setShowCreateDialog(false)}>
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button onClick={handleCreateKb} disabled={!newKbName.trim()} className="px-8">
-              Create
+              {t('notebook:nbCreate')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1605,7 +1614,7 @@ export function Notebook() {
         title={confirmDialog.title}
         description={confirmDialog.description}
         onConfirm={handleConfirm}
-        confirmText="Delete"
+        confirmText={t('notebook:nbDelete')}
         variant="destructive"
       />
 
@@ -1617,7 +1626,7 @@ export function Notebook() {
         open={comprehensiveScaffoldOpen}
         onOpenChange={setComprehensiveScaffoldOpen}
         session={comprehensiveScaffoldSession}
-        projectName={projects.find((p) => p.id === linkedProjectIds[0])?.name || 'Project'}
+        projectName={projects.find((p) => p.id === linkedProjectIds[0])?.name || t('notebook:nbProjectFallback')}
         onApplied={() => {
           setComprehensiveScaffoldOpen(false);
           setComprehensiveScaffoldSession(null);
@@ -1630,18 +1639,17 @@ export function Notebook() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Wand2 className="h-5 w-5 text-violet-500" />
-              Create project from documents
+              {t('notebook:nbCreateProjectFromDocsDialogTitle')}
             </DialogTitle>
             <DialogDescription>
-              Atlas reads the {kbDocuments.length} document
-              {kbDocuments.length === 1 ? '' : 's'} in &ldquo;{selectedKb?.name}&rdquo; and extracts
-              phases, tasks, milestones, risks and stakeholders for you to review before anything is
-              created. This notebook is linked to the new project — nothing is copied.
+              {kbDocuments.length === 1
+                ? t('notebook:nbCreateProjectFromDocsDescriptionOne', { n: kbDocuments.length, kbName: selectedKb?.name })
+                : t('notebook:nbCreateProjectFromDocsDescriptionOther', { n: kbDocuments.length, kbName: selectedKb?.name })}
             </DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-2 py-2">
-            <Label htmlFor="new-project-from-docs">Project name</Label>
+            <Label htmlFor="new-project-from-docs">{t('notebook:nbProjectNameLabel')}</Label>
             <Input
               id="new-project-from-docs"
               value={newProjectName}
@@ -1649,17 +1657,17 @@ export function Notebook() {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && newProjectName.trim()) handleCreateProjectFromDocs();
               }}
-              placeholder="e.g. Menningarhusid i Skagafirdi"
+              placeholder={t('notebook:nbProjectNamePlaceholder')}
               autoFocus
             />
           </div>
 
           <DialogFooter>
             <Button variant="ghost" onClick={() => setShowCreateProjectFromDocs(false)}>
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button onClick={handleCreateProjectFromDocs} disabled={!newProjectName.trim()}>
-              Create and extract
+              {t('notebook:nbCreateAndExtract')}
             </Button>
           </DialogFooter>
         </DialogContent>

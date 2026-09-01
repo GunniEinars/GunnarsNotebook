@@ -11,6 +11,7 @@
  */
 
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Bot,
   CheckCircle2,
@@ -60,9 +61,20 @@ const LOOP_STATE_STYLE: Record<AgentLoopState, string> = {
   stopped:    'text-muted-foreground',
 };
 
+const LOOP_STATE_LABEL_KEY: Record<AgentLoopState, string> = {
+  idle:       'dashboard:loopStateIdle',
+  observing:  'dashboard:loopStateObserving',
+  planning:   'dashboard:loopStatePlanning',
+  executing:  'dashboard:loopStateExecuting',
+  reporting:  'dashboard:loopStateReporting',
+  paused:     'dashboard:loopStatePaused',
+  stopped:    'dashboard:loopStateStopped',
+};
+
 // ── component ─────────────────────────────────────────────────────────────────
 
 export function AtlasBriefingCard() {
+  const { t } = useTranslation(['dashboard', 'common']);
   const [log, setLog] = useState<AgentActionLogEntry[]>([]);
   const { isEnabled, loopState, pendingApprovals } = useAutonomousAgentStore();
 
@@ -119,7 +131,7 @@ export function AtlasBriefingCard() {
             <div>
               <p className="text-sm font-semibold leading-none">Atlas</p>
               <p className={cn('text-xs mt-0.5 capitalize', LOOP_STATE_STYLE[loopState ?? 'stopped'])}>
-                {isActive ? loopState : isEnabled ? 'Paused' : 'Disabled'}
+                {isActive ? t(LOOP_STATE_LABEL_KEY[loopState ?? 'stopped']) : isEnabled ? t('dashboard:loopStatePaused') : t('dashboard:loopStateDisabled')}
               </p>
             </div>
           </div>
@@ -130,7 +142,7 @@ export function AtlasBriefingCard() {
           <div className="flex items-center gap-3 flex-1 min-w-0">
             <div className="text-center shrink-0">
               <p className="text-lg font-bold leading-none">{todayEntries.length}</p>
-              <p className="text-xs text-muted-foreground">Today</p>
+              <p className="text-xs text-muted-foreground">{t('dashboard:todayLabel')}</p>
             </div>
             {todaySuccess > 0 && (
               <div className="flex items-center gap-1 text-emerald-400 shrink-0">
@@ -153,7 +165,7 @@ export function AtlasBriefingCard() {
             {pendingCount > 0 && (
               <Badge variant="outline" className="text-xs border-amber-500/50 text-amber-400 gap-1 shrink-0">
                 <Clock className="h-3 w-3" />
-                {pendingCount} pending
+                {pendingCount === 1 ? t('dashboard:approvalsNeededOne', { n: pendingCount }) : t('dashboard:approvalsNeededOther', { n: pendingCount })}
               </Badge>
             )}
           </div>
@@ -176,7 +188,7 @@ export function AtlasBriefingCard() {
             to="/activity"
             className="text-xs text-muted-foreground/60 hover:text-muted-foreground flex items-center gap-1 transition-colors shrink-0 ml-auto"
           >
-            All activity <ArrowRight className="w-3 h-3" />
+            {t('dashboard:allActivityLink')} <ArrowRight className="w-3 h-3" />
           </NavLink>
         </div>
 
@@ -185,14 +197,14 @@ export function AtlasBriefingCard() {
 
           {/* Yesterday */}
           <div>
-            <p className="text-[10px] text-muted-foreground/60 uppercase tracking-wider mb-2">Yesterday</p>
+            <p className="text-[10px] text-muted-foreground/60 uppercase tracking-wider mb-2">{t('dashboard:yesterdayLabel')}</p>
             {yesterdaySuccess === 0 ? (
-              <p className="text-xs text-muted-foreground/50">No actions taken</p>
+              <p className="text-xs text-muted-foreground/50">{t('dashboard:noActionsTaken')}</p>
             ) : (
               <>
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-2">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>{yesterdaySuccess} action{yesterdaySuccess !== 1 ? 's' : ''} completed</span>
+                  <span>{yesterdaySuccess === 1 ? t('dashboard:actionsCompletedOne', { n: yesterdaySuccess }) : t('dashboard:actionsCompletedOther', { n: yesterdaySuccess })}</span>
                 </div>
                 <div className="space-y-1">
                   {topYesterday.map((e) => (
@@ -211,11 +223,11 @@ export function AtlasBriefingCard() {
 
           {/* Today so far */}
           <div>
-            <p className="text-[10px] text-muted-foreground/60 uppercase tracking-wider mb-2">Today so far</p>
+            <p className="text-[10px] text-muted-foreground/60 uppercase tracking-wider mb-2">{t('dashboard:todaySoFarLabel')}</p>
             {recentToday.length === 0 ? (
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground/50">
                 <Zap className="h-3 w-3" />
-                {isActive ? 'Monitoring…' : 'Enable Atlas to begin.'}
+                {isActive ? t('dashboard:monitoringEllipsis') : t('dashboard:enableAtlasToBegin')}
               </div>
             ) : (
               <div className="space-y-1">

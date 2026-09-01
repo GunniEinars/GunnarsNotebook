@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,11 +28,12 @@ export function ConfirmDialog({
   title,
   description,
   onConfirm,
-  confirmText = 'Confirm',
-  cancelText = 'Cancel',
+  confirmText,
+  cancelText,
   variant = 'default',
   loading = false
 }: ConfirmDialogProps) {
+  const { t } = useTranslation(['common']);
   const handleConfirm = () => {
     onConfirm();
     if (!loading) {
@@ -47,13 +49,13 @@ export function ConfirmDialog({
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={loading}>{cancelText}</AlertDialogCancel>
+          <AlertDialogCancel disabled={loading}>{cancelText ?? t('common:cancel')}</AlertDialogCancel>
           <AlertDialogAction
             onClick={handleConfirm}
             disabled={loading}
             className={variant === 'destructive' ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90' : ''}
           >
-            {loading ? 'Processing...' : confirmText}
+            {loading ? t('common:processing') : (confirmText ?? t('common:confirm'))}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

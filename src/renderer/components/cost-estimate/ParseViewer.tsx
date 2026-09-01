@@ -9,6 +9,7 @@
  * - Section totals
  */
 
+import { useTranslation } from 'react-i18next';
 import {
     ChevronRight,
     ChevronDown,
@@ -159,6 +160,7 @@ function TreeRow({
 }
 
 export function ParseViewer({ className = '' }: ParseViewerProps) {
+    const { t } = useTranslation(['costEstimate']);
     const { document, selectedSheetId, selectSheet, selectedRowId, selectRow, expandedRows, toggleRow } = useEstimateStore();
 
     if (!document) return null;
@@ -189,10 +191,10 @@ export function ParseViewer({ className = '' }: ParseViewerProps) {
                     <div className="flex items-center justify-between">
                         <div>
                             <h3 className={cn('text-lg font-bold', isDark ? 'text-blue-200' : 'text-blue-900')}>
-                                Total Cost
+                                {t('costEstimate:totalCostTitle')}
                             </h3>
                             <p className={cn('text-sm', isDark ? 'text-blue-300/70' : 'text-blue-700')}>
-                                Total for all sections
+                                {t('costEstimate:totalCostSubtitle')}
                             </p>
                         </div>
                         <p className={cn('text-2xl font-bold', isDark ? 'text-blue-100' : 'text-blue-900')}>
@@ -236,14 +238,16 @@ export function ParseViewer({ className = '' }: ParseViewerProps) {
                                 {selectedSheet.name}
                             </h3>
                             <p className={cn('text-sm', isDark ? 'text-gray-400' : 'text-gray-500')}>
-                                Role: <span className="capitalize">{selectedSheet.role}</span> •{' '}
-                                {selectedSheet.rowCount} rows
+                                {t('costEstimate:roleLabel')} <span className="capitalize">{selectedSheet.role}</span> •{' '}
+                                {selectedSheet.rowCount === 1
+                                    ? t('costEstimate:rowsCountOne', { n: selectedSheet.rowCount })
+                                    : t('costEstimate:rowsCountOther', { n: selectedSheet.rowCount })}
                             </p>
                         </div>
 
                         {selectedSheet.role === 'detail' && (
                             <div className="text-right">
-                                <p className={cn('text-sm', isDark ? 'text-gray-400' : 'text-gray-500')}>Sections</p>
+                                <p className={cn('text-sm', isDark ? 'text-gray-400' : 'text-gray-500')}>{t('costEstimate:summarySectionsLabel')}</p>
                                 <p className={cn('text-lg font-semibold', isDark ? 'text-gray-100' : 'text-gray-900')}>
                                     {selectedSheet.rows.filter(r => r.rowType === 'chapter' || r.rowType === 'section').length}
                                 </p>
@@ -262,12 +266,12 @@ export function ParseViewer({ className = '' }: ParseViewerProps) {
                         : 'bg-gray-100 border-gray-200 text-gray-600'
                 )}>
                     <span className="w-5" />
-                    <span className="w-16">Code</span>
-                    <span className="flex-1">Description</span>
-                    <span className="w-20 text-right">Qty</span>
-                    <span className="w-12 text-center">Unit</span>
-                    <span className="w-28 text-right">Unit Price</span>
-                    <span className="w-32 text-right">Total</span>
+                    <span className="w-16">{t('costEstimate:tableHeaderCode')}</span>
+                    <span className="flex-1">{t('costEstimate:tableHeaderDescription')}</span>
+                    <span className="w-20 text-right">{t('costEstimate:tableHeaderQty')}</span>
+                    <span className="w-12 text-center">{t('costEstimate:tableHeaderUnit')}</span>
+                    <span className="w-28 text-right">{t('costEstimate:tableHeaderUnitPrice')}</span>
+                    <span className="w-32 text-right">{t('costEstimate:tableHeaderTotal')}</span>
                     <span className="w-8" />
                 </div>
             )}
@@ -301,7 +305,7 @@ export function ParseViewer({ className = '' }: ParseViewerProps) {
                     isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
                 )}>
                     <h4 className={cn('font-medium mb-3', isDark ? 'text-gray-100' : 'text-gray-900')}>
-                        Validation Results
+                        {t('costEstimate:validationResultsTitle')}
                     </h4>
                     <div className="space-y-2">
                         {validationFlags.slice(0, 10).map(flag => (
@@ -323,7 +327,7 @@ export function ParseViewer({ className = '' }: ParseViewerProps) {
                                     <p className={isDark ? 'text-gray-200' : 'text-gray-900'}>{flag.message}</p>
                                     {flag.suggestion && (
                                         <p className={cn('text-xs mt-1', isDark ? 'text-gray-500' : 'text-gray-500')}>
-                                            Suggestion: {flag.suggestion}
+                                            {t('costEstimate:suggestionLabel', { suggestion: flag.suggestion })}
                                         </p>
                                     )}
                                 </div>
@@ -331,7 +335,9 @@ export function ParseViewer({ className = '' }: ParseViewerProps) {
                         ))}
                         {validationFlags.length > 10 && (
                             <p className={cn('text-sm', isDark ? 'text-gray-500' : 'text-gray-500')}>
-                                +{validationFlags.length - 10} more issues
+                                {validationFlags.length - 10 === 1
+                                    ? t('costEstimate:moreIssuesOne', { n: validationFlags.length - 10 })
+                                    : t('costEstimate:moreIssuesOther', { n: validationFlags.length - 10 })}
                             </p>
                         )}
                     </div>
@@ -342,8 +348,8 @@ export function ParseViewer({ className = '' }: ParseViewerProps) {
             {sheets.length === 0 && (
                 <div className={cn('text-center py-12', isDark ? 'text-gray-500' : 'text-gray-400')}>
                     <FileSpreadsheet className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                    <p>No sheets to display</p>
-                    <p className="text-sm">Import a file first</p>
+                    <p>{t('costEstimate:noSheetsToDisplay')}</p>
+                    <p className="text-sm">{t('costEstimate:importFileFirstHint')}</p>
                 </div>
             )}
         </div>

@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { CreateProjectDialog } from '../components/project/CreateProjectDialog';
 import { ProjectCard } from '../components/project/ProjectCard';
@@ -17,6 +18,7 @@ export interface ProjectTaskStats {
 }
 
 export function Projects() {
+  const { t } = useTranslation(['project', 'common']);
   const [projects, setProjects] = useState<Project[]>([]);
   const [aiWizardOpen, setAiWizardOpen] = useState(false);
   const [taskStats, setTaskStats] = useState<Record<string, ProjectTaskStats>>({});
@@ -48,7 +50,7 @@ export function Projects() {
       console.log('[Projects] Loaded', projectList?.length || 0, 'projects');
     } catch (error) {
       console.error('Failed to load projects:', error);
-      toasts.error('Failed to load projects');
+      toasts.error(t('project:loadProjectsFailed'));
     } finally {
       setLoading(false);
       console.log('[Projects] Loading complete');
@@ -82,11 +84,11 @@ export function Projects() {
   };
 
   return (
-    <main aria-label="Projects page">
+    <main aria-label={t('project:projectsPageAriaLabel')}>
       <div className="mb-6 flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold">Projects</h1>
-          <p className="text-muted-foreground">Manage all your projects in one place</p>
+          <h1 className="text-3xl font-bold">{t('project:projectsPageTitle')}</h1>
+          <p className="text-muted-foreground">{t('project:projectsPageSubtitle')}</p>
         </div>
         <div className="flex items-center gap-2">
           <Button
@@ -95,7 +97,7 @@ export function Projects() {
             onClick={() => setAiWizardOpen(true)}
           >
             <Sparkles className="h-4 w-4" />
-            New Project with AI
+            {t('project:newProjectWithAi')}
           </Button>
           <CreateProjectDialog onProjectCreated={loadProjects} />
         </div>
@@ -103,7 +105,7 @@ export function Projects() {
 
       {loading ? (
         <div role="status" aria-live="polite" className="flex items-center justify-center p-12">
-          <p className="text-muted-foreground">Loading projects...</p>
+          <p className="text-muted-foreground">{t('project:loadingProjects')}</p>
         </div>
       ) : projects.length === 0 ? (
         <div
@@ -112,9 +114,9 @@ export function Projects() {
           className="text-center py-12 rounded-lg border border-dashed border-muted-foreground/25"
         >
           <FolderOpen className="mx-auto h-12 w-12 text-gray-400" />
-          <h3 className="mt-2 text-sm font-semibold text-gray-900">No projects</h3>
+          <h3 className="mt-2 text-sm font-semibold text-gray-900">{t('project:noProjectsTitle')}</h3>
           <p className="mt-1 text-sm text-gray-500">
-            Create a project to start tracking your work.
+            {t('project:noProjectsDescription')}
           </p>
           <div className="mt-6">
             <CreateProjectDialog
@@ -122,14 +124,14 @@ export function Projects() {
               trigger={
                 <Button className="gap-2">
                   <Plus className="h-4 w-4" />
-                  Create First Project
+                  {t('project:createFirstProject')}
                 </Button>
               }
             />
           </div>
         </div>
       ) : (
-        <section aria-label="Projects list">
+        <section aria-label={t('project:projectsListAriaLabel')}>
           <ul role="list" className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
             {projects.map((project) => (
               <li key={project.id}>

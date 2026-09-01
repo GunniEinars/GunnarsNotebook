@@ -6,6 +6,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Plus, Trash2, Check, HelpCircle, MessageSquare } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -15,24 +16,29 @@ import { formatDate } from '../../lib/dateFormat';
 type Kind = 'query' | 'clarification';
 
 interface Cfg {
-  prefix: string; label: string; icon: React.ElementType;
+  prefix: string; labelKey: string; singularTextPlaceholderKey: string; icon: React.ElementType;
   textField: string; dateAField: string; dateBField: string;
-  dateALabel: string; dateBLabel: string;
-  openStatus: string; resolvedStatus: string; resolveLabel: string;
+  dateALabelKey: string; dateBLabelKey: string;
+  // openStatus/resolvedStatus are STORED data values (persisted on the record) —
+  // stable English constants, never translated. *LabelKey are display-only.
+  openStatus: string; resolvedStatus: string;
+  openStatusLabelKey: string; resolvedStatusLabelKey: string; resolveLabelKey: string;
 }
 
 const CONFIG: Record<Kind, Cfg> = {
   query: {
-    prefix: 'Q', label: 'Queries', icon: HelpCircle,
+    prefix: 'Q', labelKey: 'registers:queriesLabel', singularTextPlaceholderKey: 'registers:querySingularTextPlaceholder', icon: HelpCircle,
     textField: 'queryText', dateAField: 'receivedDate', dateBField: 'answeredDate',
-    dateALabel: 'Received', dateBLabel: 'Answered',
-    openStatus: 'Pending', resolvedStatus: 'Answered', resolveLabel: 'Answer',
+    dateALabelKey: 'registers:receivedLabel', dateBLabelKey: 'registers:answeredLabel',
+    openStatus: 'Pending', resolvedStatus: 'Answered',
+    openStatusLabelKey: 'registers:bidderItemPendingLabel', resolvedStatusLabelKey: 'registers:answeredLabel', resolveLabelKey: 'registers:answerActionLabel',
   },
   clarification: {
-    prefix: 'C', label: 'Clarifications', icon: MessageSquare,
+    prefix: 'C', labelKey: 'registers:clarificationsLabel', singularTextPlaceholderKey: 'registers:clarificationSingularTextPlaceholder', icon: MessageSquare,
     textField: 'requestText', dateAField: 'sentDate', dateBField: 'receivedDate',
-    dateALabel: 'Sent', dateBLabel: 'Received',
-    openStatus: 'Pending', resolvedStatus: 'Resolved', resolveLabel: 'Resolve',
+    dateALabelKey: 'registers:sentLabel', dateBLabelKey: 'registers:receivedLabel',
+    openStatus: 'Pending', resolvedStatus: 'Resolved',
+    openStatusLabelKey: 'registers:bidderItemPendingLabel', resolvedStatusLabelKey: 'registers:resolvedLabel', resolveLabelKey: 'registers:resolveActionLabel',
   },
 };
 
@@ -46,6 +52,7 @@ export function BidderItemsManager({
   items: any[];
   onChange: (next: any[]) => void | Promise<void>;
 }) {
+  const { t } = useTranslation(['registers', 'common']);
   const cfg = CONFIG[kind];
   const Icon = cfg.icon;
   const [adding, setAdding] = useState(false);
@@ -85,11 +92,11 @@ export function BidderItemsManager({
     <div className="space-y-1.5">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-          <Icon className="h-3 w-3" /> {cfg.label} ({sorted.length})
+          <Icon className="h-3 w-3" /> {t(cfg.labelKey)} ({sorted.length})
         </div>
         {!adding && (
           <Button variant="ghost" size="sm" className="h-5 px-1.5 text-[11px] gap-1" onClick={() => setAdding(true)}>
-            <Plus className="h-2.5 w-2.5" /> Add
+            <Plus className="h-2.5 w-2.5" /> {t('common:add')}
           </Button>
         )}
       </div>
@@ -102,13 +109,13 @@ export function BidderItemsManager({
             return (
               <div key={it.index} className="flex items-center gap-2 px-2 py-1 text-[11px]">
                 <span className="font-mono font-semibold w-6 shrink-0">{cfg.prefix}{it.index}</span>
-                <span className="flex-1 truncate">{it[cfg.textField] || <span className="text-muted-foreground">(no text)</span>}</span>
-                <span className="text-muted-foreground shrink-0">{cfg.dateALabel} {fmtDate(it[cfg.dateAField])}</span>
+                <span className="flex-1 truncate">{it[cfg.textField] || <span className="text-muted-foreground">{t('registers:noTextFallback')}</span>}</span>
+                <span className="text-muted-foreground shrink-0">{t(cfg.dateALabelKey)} {fmtDate(it[cfg.dateAField])}</span>
                 <span className={`shrink-0 ${overdue ? 'text-red-500 font-semibold' : 'text-muted-foreground'}`}>
-                  {resolved ? `${cfg.dateBLabel} ${fmtDate(it[cfg.dateBField])}` : overdue ? 'overdue' : cfg.openStatus}
+                  {resolved ? `${t(cfg.dateBLabelKey)} ${fmtDate(it[cfg.dateBField])}` : overdue ? t('registers:overdueLabel') : t(cfg.openStatusLabelKey)}
                 </span>
                 {!resolved && (
-                  <Button variant="ghost" size="sm" className="h-5 w-5 p-0 text-green-600 hover:text-green-700" title={cfg.resolveLabel} onClick={() => resolve(it.index)}>
+                  <Button variant="ghost" size="sm" className="h-5 w-5 p-0 text-green-600 hover:text-green-700" title={t(cfg.resolveLabelKey)} onClick={() => resolve(it.index)}>
                     <Check className="h-3 w-3" />
                   </Button>
                 )}
@@ -125,12 +132,12 @@ export function BidderItemsManager({
         <div className="rounded-md border p-2 space-y-1.5 bg-muted/30">
           <div className="flex items-center gap-2">
             <span className="font-mono font-semibold text-[11px] w-6">{cfg.prefix}{nextIndex}</span>
-            <Input value={text} onChange={(e) => setText(e.target.value)} placeholder={`${cfg.label.slice(0, -1)} text`} className="h-7 text-[11px] flex-1" />
+            <Input value={text} onChange={(e) => setText(e.target.value)} placeholder={t(cfg.singularTextPlaceholderKey)} className="h-7 text-[11px] flex-1" />
             <div className="w-32"><DatePicker date={dateA} setDate={setDateA} /></div>
           </div>
           <div className="flex justify-end gap-1.5">
-            <Button variant="outline" size="sm" className="h-6 text-[11px]" onClick={() => { setAdding(false); setText(''); }}>Cancel</Button>
-            <Button size="sm" className="h-6 text-[11px]" onClick={add}>Add</Button>
+            <Button variant="outline" size="sm" className="h-6 text-[11px]" onClick={() => { setAdding(false); setText(''); }}>{t('common:cancel')}</Button>
+            <Button size="sm" className="h-6 text-[11px]" onClick={add}>{t('common:add')}</Button>
           </div>
         </div>
       )}

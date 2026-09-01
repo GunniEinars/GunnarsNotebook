@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { CheckCircle2, AlertTriangle, XCircle, Bot, BellOff, ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { cn } from '@/shared/utils/cn';
@@ -39,6 +40,7 @@ interface AgentActionLogProps {
 }
 
 export function AgentActionLog({ maxEntries = 20 }: AgentActionLogProps) {
+  const { t } = useTranslation(['dashboard', 'common']);
   const [entries, setEntries] = useState<AgentActionLogEntry[]>([]);
   const [snoozedIds, setSnoozedIds] = useState<Set<string>>(new Set());
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
@@ -93,7 +95,7 @@ export function AgentActionLog({ maxEntries = 20 }: AgentActionLogProps) {
     return (
       <div className="text-center py-4 text-muted-foreground text-xs">
         <Bot className="h-5 w-5 mx-auto mb-1 opacity-40" />
-        No autonomous actions yet
+        {t('dashboard:noAutonomousActions')}
       </div>
     );
   }
@@ -106,10 +108,10 @@ export function AgentActionLog({ maxEntries = 20 }: AgentActionLogProps) {
         size="sm"
         onClick={handleClearLog}
         className="h-5 px-1.5 text-[10px] text-muted-foreground/40 hover:text-muted-foreground gap-1"
-        title="Clear action log"
+        title={t('dashboard:clearActionLogTooltip')}
       >
         <Trash2 className="h-2.5 w-2.5" />
-        Clear
+        {t('common:clear')}
       </Button>
     </div>
     <ul role="list" className="space-y-1.5 max-h-48 overflow-y-auto">
@@ -138,7 +140,7 @@ export function AgentActionLog({ maxEntries = 20 }: AgentActionLogProps) {
                   <button
                     onClick={() => toggleReasoning(entry.id)}
                     className="ml-auto text-muted-foreground/40 hover:text-muted-foreground/70 transition-colors shrink-0"
-                    title={isExpanded ? 'Hide reasoning' : 'Show reasoning'}
+                    title={isExpanded ? t('dashboard:hideReasoningTooltip') : t('dashboard:showReasoningTooltip')}
                   >
                     {isExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                   </button>
@@ -158,7 +160,7 @@ export function AgentActionLog({ maxEntries = 20 }: AgentActionLogProps) {
               <div className="shrink-0 flex items-center">
                 {isSnoozed ? (
                   <span className="text-[10px] text-slate-500 flex items-center gap-0.5">
-                    <BellOff className="h-3 w-3" /> snoozed
+                    <BellOff className="h-3 w-3" /> {t('dashboard:snoozedLabel')}
                   </span>
                 ) : (
                   <div className="flex gap-0.5">
@@ -167,18 +169,18 @@ export function AgentActionLog({ maxEntries = 20 }: AgentActionLogProps) {
                       size="sm"
                       onClick={() => handleSnooze(entry, 3)}
                       className="h-5 px-1 text-[10px] text-slate-400 hover:text-slate-200"
-                      title="Snooze 3 days — agent won't flag this task again until then"
+                      title={t('dashboard:snooze3DaysTooltip')}
                     >
-                      3d
+                      {t('dashboard:snooze3d')}
                     </Button>
                     <Button
                       variant="ghost"
                       size="sm"
                       onClick={() => handleSnooze(entry, 7)}
                       className="h-5 px-1 text-[10px] text-slate-400 hover:text-slate-200"
-                      title="Snooze 7 days"
+                      title={t('dashboard:snooze7DaysTooltip')}
                     >
-                      7d
+                      {t('dashboard:snooze7d')}
                     </Button>
                   </div>
                 )}

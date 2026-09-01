@@ -10,6 +10,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription
 } from '../ui/dialog';
@@ -67,6 +68,7 @@ function Section({ title, content }: { title: string; content: string }) {
 
 export function WeeklyStatusDialog({ open, onOpenChange, projectId, projectName }: Props) {
   const toast    = useToast();
+  const { t }    = useTranslation(['project', 'common']);
   const appLang  = useSettingsStore((s) => s.language);
   const [lang, setLang] = useState<StatusReportLanguage>(() => appLang === 'is' ? 'is' : 'en');
   const [loading, setLoading]   = useState(false);
@@ -80,7 +82,7 @@ export function WeeklyStatusDialog({ open, onOpenChange, projectId, projectName 
       const r = await generateWeeklyStatus(projectId, projectName, language);
       setReport(r);
     } catch (err) {
-      toast.error('Report generation failed', String(err));
+      toast.error(t('project:reportGenerationFailed'), String(err));
     } finally {
       setLoading(false);
     }
@@ -104,9 +106,9 @@ export function WeeklyStatusDialog({ open, onOpenChange, projectId, projectName 
       await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-      toast.success('Copied to clipboard');
+      toast.success(t('common:copiedToClipboard'));
     } catch {
-      toast.error('Copy failed', 'Could not access clipboard');
+      toast.error(t('project:copyFailed'), t('project:copyFailedDetail'));
     }
   };
 
@@ -158,8 +160,8 @@ ${section(lbl.coming,     report.sections.comingNext)}
 </body></html>`;
 
     const ok = printHtmlReport(html);
-    if (ok) toast.success('Report sent to printer');
-    else toast.error('Could not open print dialog');
+    if (ok) toast.success(t('project:reportSentToPrinter'));
+    else toast.error(t('project:printDialogFailed'));
   };
 
   const lbl = SECTION_LABELS[lang];
@@ -170,9 +172,9 @@ ${section(lbl.coming,     report.sections.comingNext)}
         <DialogHeader className="px-6 pt-5 pb-3 border-b">
           <div className="flex items-center justify-between">
             <div>
-              <DialogTitle>Weekly Status Report</DialogTitle>
+              <DialogTitle>{t('project:weeklyStatusReportTitle')}</DialogTitle>
               <DialogDescription className="text-xs mt-0.5">
-                {projectName} · Client-facing summary of the last 7 days
+                {projectName} · {t('project:weeklyStatusReportSubtitle')}
               </DialogDescription>
             </div>
             <Button
@@ -180,7 +182,7 @@ ${section(lbl.coming,     report.sections.comingNext)}
               size="sm"
               className="h-8 px-2.5 gap-1.5 text-xs"
               onClick={toggleLang}
-              title="Switch language"
+              title={t('project:switchLanguageTooltip')}
             >
               <Globe className="h-3.5 w-3.5" />
               {lang === 'en' ? 'English' : 'Íslenska'}
@@ -192,11 +194,11 @@ ${section(lbl.coming,     report.sections.comingNext)}
           {!report && !loading && (
             <div className="text-center py-8 space-y-3">
               <p className="text-sm text-muted-foreground">
-                Atlas will analyse the last 7 days of project activity and write a structured client update.
+                {t('project:weeklyStatusGenerateHint')}
               </p>
               <Button onClick={() => generate()} className="gap-2">
                 <Loader2 className="h-4 w-4" style={{ display: 'none' }} />
-                Generate Status Report
+                {t('project:generateStatusReport')}
               </Button>
             </div>
           )}
@@ -204,7 +206,7 @@ ${section(lbl.coming,     report.sections.comingNext)}
           {loading && (
             <div className="flex items-center justify-center py-12 gap-3 text-muted-foreground">
               <Loader2 className="h-5 w-5 animate-spin" />
-              <span className="text-sm">Atlas is reading your project data…</span>
+              <span className="text-sm">{t('project:weeklyStatusLoadingHint')}</span>
             </div>
           )}
 
@@ -228,19 +230,19 @@ ${section(lbl.coming,     report.sections.comingNext)}
             {report && (
               <>
                 <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5" onClick={() => generate()}>
-                  <RefreshCw className="h-3.5 w-3.5" />Refresh
+                  <RefreshCw className="h-3.5 w-3.5" />{t('common:refresh')}
                 </Button>
                 <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5" onClick={handleCopy}>
                   {copied ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copied ? 'Copied!' : 'Copy'}
+                  {copied ? t('project:copiedLabel') : t('common:copy')}
                 </Button>
                 <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5" onClick={handlePrint}>
-                  <Printer className="h-3.5 w-3.5" />Print
+                  <Printer className="h-3.5 w-3.5" />{t('common:print')}
                 </Button>
               </>
             )}
           </div>
-          <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>Close</Button>
+          <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>{t('common:close')}</Button>
         </div>
       </DialogContent>
     </Dialog>

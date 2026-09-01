@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent } from '../ui/card';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -11,6 +12,7 @@ interface DocumentUploadProps {
 }
 
 export function DocumentUpload({ onUpload, onNativeUpload }: DocumentUploadProps) {
+  const { t } = useTranslation(['notebook', 'common']);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -79,9 +81,9 @@ export function DocumentUpload({ onUpload, onNativeUpload }: DocumentUploadProps
             <div className="flex items-center gap-3 mb-3">
               <FolderOpen className="h-6 w-6 text-primary" />
               <div>
-                <h3 className="font-semibold">Recommended: Use File Browser</h3>
+                <h3 className="font-semibold">{t('notebook:uploadRecommendedTitle')}</h3>
                 <p className="text-xs text-muted-foreground">
-                  Best for PDF, Word, and Excel documents
+                  {t('notebook:uploadRecommendedHint')}
                 </p>
               </div>
             </div>
@@ -94,12 +96,12 @@ export function DocumentUpload({ onUpload, onNativeUpload }: DocumentUploadProps
               {uploading ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Processing...
+                  {t('common:processing')}
                 </>
               ) : (
                 <>
                   <FolderOpen className="mr-2 h-5 w-5" />
-                  Browse and Upload Files
+                  {t('notebook:uploadBrowseAndUpload')}
                 </>
               )}
             </Button>
@@ -119,12 +121,12 @@ export function DocumentUpload({ onUpload, onNativeUpload }: DocumentUploadProps
         >
           <Upload className="h-12 w-12 mx-auto mb-4 text-muted-foreground" />
           <h3 className="font-semibold mb-2">
-            {onNativeUpload ? 'Or Drag and Drop' : 'Upload Documents'}
+            {onNativeUpload ? t('notebook:uploadOrDragDrop') : t('notebook:uploadDocumentsTitle')}
           </h3>
           <p className="text-sm text-muted-foreground mb-4">
             {onNativeUpload
-              ? 'Drop text files here (TXT, MD, JSON)'
-              : 'Drag and drop files here, or click to browse'}
+              ? t('notebook:uploadDropTextFilesHint')
+              : t('notebook:uploadDragDropHint')}
           </p>
           <Label htmlFor="file-upload">
             <Input
@@ -136,17 +138,17 @@ export function DocumentUpload({ onUpload, onNativeUpload }: DocumentUploadProps
               accept=".txt,.md,.pdf,.doc,.docx,.xlsx,.xls,.csv,.json"
             />
             <Button type="button" variant="outline" asChild>
-              <span>Browse Files</span>
+              <span>{t('notebook:uploadBrowseFiles')}</span>
             </Button>
           </Label>
           <p className="text-xs text-muted-foreground mt-2">
-            Supported: TXT, MD, PDF, DOC, DOCX, XLSX, XLS, CSV, JSON
+            {t('notebook:uploadSupportedTypes')}
           </p>
         </div>
 
         {selectedFiles.length > 0 && (
           <div className="mt-4">
-            <h4 className="font-semibold mb-2 text-sm">Selected Files:</h4>
+            <h4 className="font-semibold mb-2 text-sm">{t('notebook:uploadSelectedFiles')}</h4>
             <div className="space-y-2">
               {selectedFiles.map((file, index) => (
                 <div
@@ -179,12 +181,14 @@ export function DocumentUpload({ onUpload, onNativeUpload }: DocumentUploadProps
               {uploading ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Uploading...
+                  {t('notebook:uploadUploadingFiles')}
                 </>
               ) : (
                 <>
                   <Upload className="mr-2 h-4 w-4" />
-                  Upload {selectedFiles.length} File{selectedFiles.length !== 1 ? 's' : ''}
+                  {selectedFiles.length === 1
+                    ? t('notebook:uploadFilesOne', { n: selectedFiles.length })
+                    : t('notebook:uploadFilesOther', { n: selectedFiles.length })}
                 </>
               )}
             </Button>

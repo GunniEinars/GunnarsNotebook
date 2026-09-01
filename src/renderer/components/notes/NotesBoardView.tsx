@@ -11,6 +11,7 @@
  */
 
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Brain, Clock, FolderOpen, Sparkles, List, CheckCheck, RotateCcw } from 'lucide-react';
 import { Button } from '../ui/button';
@@ -45,7 +46,9 @@ interface ScoredNote {
 type BadgeKind = 'atlas' | 'today' | 'recent' | 'project' | 'dismissed';
 interface Badge { kind: BadgeKind; label: string }
 
-function scoreNotes(notes: Note[], projects: Project[]): ScoredNote[] {
+type TFn = (key: string, options?: Record<string, unknown>) => string;
+
+function scoreNotes(notes: Note[], projects: Project[], t: TFn): ScoredNote[] {
   const now = Date.now();
   return notes.map((note) => {
     const updatedMs = note.updatedAt ? new Date(note.updatedAt).getTime() : 0;
@@ -65,11 +68,11 @@ function scoreNotes(notes: Note[], projects: Project[]): ScoredNote[] {
 
     if (meta.type === 'atlas_memory') {
       score += 25;
-      badges.push({ kind: 'atlas', label: 'Atlas Memory' });
+      badges.push({ kind: 'atlas', label: t('misc:notesAtlasMemoryBadge') });
     }
 
     if (meta.dismissed) {
-      badges.push({ kind: 'dismissed', label: 'Dismissed' });
+      badges.push({ kind: 'dismissed', label: t('misc:notesDismissedBadgeLabel') });
     }
 
     if (note.projectId) {
@@ -78,8 +81,8 @@ function scoreNotes(notes: Note[], projects: Project[]): ScoredNote[] {
       if (proj) badges.push({ kind: 'project', label: proj.name });
     }
 
-    if (daysSince < 1) badges.push({ kind: 'today', label: 'Today' });
-    else if (daysSince < 3) badges.push({ kind: 'recent', label: 'Recent' });
+    if (daysSince < 1) badges.push({ kind: 'today', label: t('misc:notesTodayBadge') });
+    else if (daysSince < 3) badges.push({ kind: 'recent', label: t('misc:notesRecentBadge') });
 
     return { note, score, badges };
   }).sort((a, b) => b.score - a.score);
@@ -98,14 +101,14 @@ function BadgeChip({ badge }: { badge: Badge }) {
   if (badge.kind === 'today') {
     return (
       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300">
-        <Sparkles className="h-2.5 w-2.5" /> Today
+        <Sparkles className="h-2.5 w-2.5" /> {badge.label}
       </span>
     );
   }
   if (badge.kind === 'recent') {
     return (
       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-100 text-blue-600 dark:bg-blue-900/50 dark:text-blue-300">
-        <Clock className="h-2.5 w-2.5" /> Recent
+        <Clock className="h-2.5 w-2.5" /> {badge.label}
       </span>
     );
   }
@@ -120,7 +123,7 @@ function BadgeChip({ badge }: { badge: Badge }) {
   if (badge.kind === 'dismissed') {
     return (
       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-muted text-muted-foreground">
-        <CheckCheck className="h-2.5 w-2.5" /> Dismissed
+        <CheckCheck className="h-2.5 w-2.5" /> {badge.label}
       </span>
     );
   }
@@ -137,6 +140,7 @@ function NoteCard({
   onDismiss,
   showDismissed,
   index,
+  t,
 }: {
   scored: ScoredNote;
   projects: Project[];
@@ -145,6 +149,7 @@ function NoteCard({
   onDismiss: () => void;
   showDismissed: boolean;
   index: number;
+  t: TFn;
 }) {
   const { note, badges } = scored;
   const palette = cardPalette(note.id);
@@ -179,7 +184,7 @@ function NoteCard({
       {/* Dismiss / Restore button — visible on hover */}
       <button
         type="button"
-        title={showDismissed ? 'Restore — move back to active notes' : 'Dismiss — I\'ve acted on this'}
+        title={showDismissed ? t('misc:notesBoardRestoreTooltip') : t('misc:notesBoardDismissTooltip')}
         onClick={(e) => { e.stopPropagation(); onDismiss(); }}
         className={`
           absolute top-2 right-2 z-10
@@ -191,14 +196,14 @@ function NoteCard({
         `}
       >
         {showDismissed
-          ? <><RotateCcw className="h-3 w-3" />Restore</>
-          : <><CheckCheck className="h-3 w-3" />Done</>
+          ? <><RotateCcw className="h-3 w-3" />{t('misc:notesBoardRestoreLabel')}</>
+          : <><CheckCheck className="h-3 w-3" />{t('misc:notesBoardDoneLabel')}</>
         }
       </button>
 
       {/* Title */}
       <div className="font-semibold text-sm text-foreground leading-snug mb-1.5 line-clamp-2 pr-16">
-        {note.title || '(untitled)'}
+        {note.title || t('misc:notesUntitled')}
       </div>
 
       {/* Content preview */}
@@ -242,9 +247,10 @@ export function NotesBoardView({
   onDismiss,
   showDismissed,
 }: Props) {
+  const { t } = useTranslation(['misc']);
   const [mode, setMode] = useState<'suggested' | 'all'>('suggested');
 
-  const scored = useMemo(() => scoreNotes(notes, projects), [notes, projects]);
+  const scored = useMemo(() => scoreNotes(notes, projects, t), [notes, projects, t]);
   const displayed = mode === 'suggested' ? scored.slice(0, SUGGESTED_LIMIT) : scored;
 
   const handleSelect = (note: Note) => {
@@ -256,7 +262,7 @@ export function NotesBoardView({
     return (
       <div className="flex flex-col items-center justify-center py-24 text-muted-foreground">
         <p className="text-sm">
-          {showDismissed ? 'No dismissed notes.' : 'No notes match your current filters.'}
+          {showDismissed ? t('misc:notesBoardNoDismissed') : t('misc:notesBoardNoMatch')}
         </p>
       </div>
     );
@@ -277,7 +283,7 @@ export function NotesBoardView({
               >
                 <span className="flex items-center gap-1.5">
                   <Sparkles className="h-3 w-3" />
-                  Suggested by Atlas
+                  {t('misc:notesBoardSuggested')}
                 </span>
               </button>
               <button
@@ -286,32 +292,32 @@ export function NotesBoardView({
                   mode === 'all' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                All notes ({notes.length})
+                {t('misc:notesBoardAllNotes', { n: notes.length })}
               </button>
             </>
           )}
           {showDismissed && (
             <span className="px-3 py-1.5 rounded-full text-xs font-semibold bg-muted text-muted-foreground flex items-center gap-1.5">
               <CheckCheck className="h-3 w-3" />
-              Dismissed notes ({notes.length})
+              {t('misc:notesBoardDismissedNotes', { n: notes.length })}
             </span>
           )}
         </div>
         <Button variant="outline" size="sm" className="gap-1.5 text-xs h-8" onClick={onSwitchToList}>
           <List className="h-3.5 w-3.5" />
-          List view
+          {t('misc:notesBoardListView')}
         </Button>
       </div>
 
       {!showDismissed && mode === 'suggested' && scored.length > SUGGESTED_LIMIT && (
         <p className="text-xs text-muted-foreground">
-          Showing {SUGGESTED_LIMIT} most relevant notes — ranked by recency, project activity, and Atlas memory.
+          {t('misc:notesBoardShowingRelevant', { n: SUGGESTED_LIMIT })}
         </p>
       )}
 
       {showDismissed && (
         <p className="text-xs text-muted-foreground">
-          These notes have been actioned. Hover a card and click <strong>Restore</strong> to bring it back.
+          {t('misc:notesBoardDismissedHintPre')} <strong>{t('misc:notesBoardRestoreLabel')}</strong> {t('misc:notesBoardDismissedHintPost')}
         </p>
       )}
 
@@ -328,6 +334,7 @@ export function NotesBoardView({
               onDismiss={() => onDismiss(s.note)}
               showDismissed={showDismissed}
               index={i}
+              t={t}
             />
           ))}
         </div>

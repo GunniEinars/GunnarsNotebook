@@ -8,6 +8,7 @@
  */
 
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link2, CheckSquare, AlertTriangle, Loader2, ExternalLink } from 'lucide-react';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { isCompletedTask } from '../../lib/taskStatus';
@@ -15,6 +16,7 @@ import { isCompletedTask } from '../../lib/taskStatus';
 // ── RFI → related Tasks ───────────────────────────────────────────────────────
 
 function RfiTasksSection({ sourceId, projectId, subject, rfiNo }: { sourceId: string; projectId: string; subject: string; rfiNo?: string }) {
+  const { t } = useTranslation(['registers']);
   const [tasks, setTasks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -43,11 +45,11 @@ function RfiTasksSection({ sourceId, projectId, subject, rfiNo }: { sourceId: st
       .finally(() => setLoading(false));
   }, [sourceId, projectId, subject, rfiNo]);
 
-  if (loading) return <SectionShell title="Related Tasks"><Loader2 className="h-3 w-3 animate-spin text-muted-foreground" /></SectionShell>;
+  if (loading) return <SectionShell title={t('registers:relatedTasksLoadingTitle')}><Loader2 className="h-3 w-3 animate-spin text-muted-foreground" /></SectionShell>;
   if (tasks.length === 0) return null;
 
   return (
-    <SectionShell title="Tasks referencing this RFI">
+    <SectionShell title={t('registers:tasksReferencingRfiTitle')}>
       {tasks.map(t => (
         <div key={t.id} className="flex items-center gap-2">
           <CheckSquare className="h-3 w-3 text-blue-500 shrink-0" />
@@ -66,6 +68,7 @@ function RfiTasksSection({ sourceId, projectId, subject, rfiNo }: { sourceId: st
 // ── CO → source RFI ───────────────────────────────────────────────────────────
 
 function CoSourceRfiSection({ linkedRfiId, projectId }: { linkedRfiId: string; projectId: string }) {
+  const { t } = useTranslation(['registers']);
   const [rfi, setRfi] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
@@ -79,24 +82,24 @@ function CoSourceRfiSection({ linkedRfiId, projectId }: { linkedRfiId: string; p
       .finally(() => setLoading(false));
   }, [linkedRfiId, projectId]);
 
-  if (loading) return <SectionShell title="Source RFI"><Loader2 className="h-3 w-3 animate-spin text-muted-foreground" /></SectionShell>;
+  if (loading) return <SectionShell title={t('registers:sourceRfiTitle')}><Loader2 className="h-3 w-3 animate-spin text-muted-foreground" /></SectionShell>;
   if (!rfi) return (
-    <SectionShell title="Source RFI">
-      <span className="text-xs text-muted-foreground italic">RFI ID: {linkedRfiId.slice(0, 8)}… (not found in this project)</span>
+    <SectionShell title={t('registers:sourceRfiTitle')}>
+      <span className="text-xs text-muted-foreground italic">{t('registers:rfiNotFoundInProject', { id: linkedRfiId.slice(0, 8) })}</span>
     </SectionShell>
   );
 
   return (
-    <SectionShell title="Raised from RFI">
+    <SectionShell title={t('registers:raisedFromRfiTitle')}>
       <div className="rounded-md border border-orange-200 dark:border-orange-800 bg-orange-50 dark:bg-orange-950/30 p-2.5 space-y-1">
         <div className="flex items-center gap-2">
           <ExternalLink className="h-3 w-3 text-orange-500 shrink-0" />
           <span className="text-xs font-medium">{rfi.rfiNo ? `RFI ${rfi.rfiNo} — ` : ''}{rfi.subject}</span>
         </div>
         <div className="text-[10px] text-muted-foreground flex gap-3">
-          <span>Status: <strong>{rfi.status}</strong></span>
-          {rfi.costImpact && <span className="text-orange-600 dark:text-orange-400 font-medium">⚠ Cost impact</span>}
-          {rfi.response && <span className="text-green-600 dark:text-green-400">Response received</span>}
+          <span>{t('registers:statusColonLabel')} <strong>{rfi.status}</strong></span>
+          {rfi.costImpact && <span className="text-orange-600 dark:text-orange-400 font-medium">{t('registers:costImpactBadge')}</span>}
+          {rfi.response && <span className="text-green-600 dark:text-green-400">{t('registers:responseReceivedBadge')}</span>}
         </div>
         {rfi.response && (
           <p className="text-xs text-muted-foreground line-clamp-2">{rfi.response}</p>
@@ -109,6 +112,7 @@ function CoSourceRfiSection({ linkedRfiId, projectId }: { linkedRfiId: string; p
 // ── Risk → mitigation tasks ───────────────────────────────────────────────────
 
 function RiskTasksSection({ riskTitle, projectId }: { riskTitle: string; projectId: string }) {
+  const { t } = useTranslation(['registers']);
   const [tasks, setTasks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -136,7 +140,7 @@ function RiskTasksSection({ riskTitle, projectId }: { riskTitle: string; project
   if (loading || tasks.length === 0) return null;
 
   return (
-    <SectionShell title="Mitigation tasks">
+    <SectionShell title={t('registers:mitigationTasksTitle')}>
       {tasks.map(t => (
         <div key={t.id} className="flex items-center gap-2">
           <AlertTriangle className="h-3 w-3 text-amber-500 shrink-0" />

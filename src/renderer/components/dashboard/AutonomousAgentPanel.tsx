@@ -13,6 +13,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Bot,
@@ -58,14 +59,14 @@ import { cn } from '@/shared/utils/cn';
 import { providerUsesCloud } from '../../lib/aiRouting';
 import { formatTime } from '../../lib/dateFormat';
 
-const LOOP_STATE_LABELS: Record<AgentLoopState, { label: string; color: string; dot: string }> = {
-  idle:      { label: 'Idle',      color: 'text-slate-400',   dot: 'bg-slate-400' },
-  observing: { label: 'Observing', color: 'text-sky-400',     dot: 'bg-sky-400 animate-pulse' },
-  planning:  { label: 'Planning',  color: 'text-violet-400',  dot: 'bg-violet-400 animate-pulse' },
-  executing: { label: 'Executing', color: 'text-amber-400',   dot: 'bg-amber-400 animate-pulse' },
-  reporting: { label: 'Reporting', color: 'text-emerald-400', dot: 'bg-emerald-400' },
-  paused:    { label: 'Paused',    color: 'text-orange-400',  dot: 'bg-orange-400' },
-  stopped:   { label: 'Stopped',   color: 'text-slate-500',   dot: 'bg-slate-500' },
+const LOOP_STATE_META: Record<AgentLoopState, { labelKey: string; color: string; dot: string }> = {
+  idle:      { labelKey: 'dashboard:loopStateIdle',      color: 'text-slate-400',   dot: 'bg-slate-400' },
+  observing: { labelKey: 'dashboard:loopStateObserving', color: 'text-sky-400',     dot: 'bg-sky-400 animate-pulse' },
+  planning:  { labelKey: 'dashboard:loopStatePlanning',  color: 'text-violet-400',  dot: 'bg-violet-400 animate-pulse' },
+  executing: { labelKey: 'dashboard:loopStateExecuting', color: 'text-amber-400',   dot: 'bg-amber-400 animate-pulse' },
+  reporting: { labelKey: 'dashboard:loopStateReporting', color: 'text-emerald-400', dot: 'bg-emerald-400' },
+  paused:    { labelKey: 'dashboard:loopStatePaused',    color: 'text-orange-400',  dot: 'bg-orange-400' },
+  stopped:   { labelKey: 'dashboard:loopStateStopped',   color: 'text-slate-500',   dot: 'bg-slate-500' },
 };
 
 interface Project {
@@ -91,16 +92,17 @@ function formatCountdown(seconds: number): string {
   return s > 0 ? `${m}m ${s}s` : `${m}m`;
 }
 
-function urgencyLabel(score: number): { text: string; color: string } {
-  if (score === 0) return { text: 'quiet',    color: 'text-slate-400' };
-  if (score < 5)   return { text: 'low',      color: 'text-emerald-400' };
-  if (score < 10)  return { text: 'moderate', color: 'text-amber-400' };
-  if (score < 15)  return { text: 'elevated', color: 'text-orange-400' };
-  return               { text: 'critical',  color: 'text-red-400' };
+function urgencyLabel(score: number, t: (key: string, opts?: any) => string): { text: string; color: string } {
+  if (score === 0) return { text: t('dashboard:urgencyQuiet'),    color: 'text-slate-400' };
+  if (score < 5)   return { text: t('dashboard:urgencyLow'),      color: 'text-emerald-400' };
+  if (score < 10)  return { text: t('dashboard:urgencyModerate'), color: 'text-amber-400' };
+  if (score < 15)  return { text: t('dashboard:urgencyElevated'), color: 'text-orange-400' };
+  return               { text: t('dashboard:urgencyCritical'),  color: 'text-red-400' };
 }
 
 export function AutonomousAgentPanel() {
   const toast = useToast();
+  const { t } = useTranslation(['dashboard', 'common']);
   const {
     loopState,
     activeGoals,
@@ -194,13 +196,13 @@ export function AutonomousAgentPanel() {
               const result = await executeApprovedAction(req.plan, req.projectId);
               reportResult(req.plan, result, req.projectId, req.projectName ?? req.projectId);
               store.removeApprovalRequest(req.id);
-              toast.success('Telegram approved', `Atlas executed: ${req.toolName.replace(/_/g, ' ')}`);
+              toast.success(t('dashboard:telegramApprovedTitle'), t('dashboard:telegramApprovedDetail', { tool: req.toolName.replace(/_/g, ' ') }));
             } catch (err) {
               console.error('[TelegramApproval] Execution failed', err);
             }
           } else {
             store.removeApprovalRequest(req.id);
-            toast.success('Telegram rejected', `Atlas action dismissed: ${req.toolName.replace(/_/g, ' ')}`);
+            toast.success(t('dashboard:telegramRejectedTitle'), t('dashboard:telegramRejectedDetail', { tool: req.toolName.replace(/_/g, ' ') }));
           }
         }
       } catch {
@@ -219,7 +221,8 @@ export function AutonomousAgentPanel() {
 
   const activeGoalList = activeGoals.filter((g) => g.status === 'active');
   const completedGoalList = activeGoals.filter((g) => g.status === 'completed');
-  const stateInfo = LOOP_STATE_LABELS[loopState] ?? LOOP_STATE_LABELS.stopped;
+  const stateMeta = LOOP_STATE_META[loopState] ?? LOOP_STATE_META.stopped;
+  const stateInfo = { label: t(stateMeta.labelKey), color: stateMeta.color, dot: stateMeta.dot };
   const cloudAvailable = providerUsesCloud(aiProvider) && isAnyCloudConfigured();
 
   const handleAddGoal = useCallback(() => {
@@ -332,57 +335,57 @@ export function AutonomousAgentPanel() {
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-semibold">Autonomous Agent</h3>
+              <h3 className="text-sm font-semibold">{t('dashboard:autonomousAgentHeading')}</h3>
               <Badge variant="outline" className={cn('text-[10px] h-5 px-1.5', stateInfo.color)}>
                 {stateInfo.label}
               </Badge>
               {cloudAvailable ? (
-                <Globe className="h-3 w-3 text-sky-400" aria-label="Cloud AI active" />
+                <Globe className="h-3 w-3 text-sky-400" aria-label={t('dashboard:cloudAiActiveAriaLabel')} />
               ) : (
-                <Cpu className="h-3 w-3 text-slate-400" aria-label="Local AI only" />
+                <Cpu className="h-3 w-3 text-slate-400" aria-label={t('dashboard:localAiOnlyAriaLabel')} />
               )}
               {pendingApprovals.length > 0 && (
                 <Badge variant="destructive" className="text-[10px] h-5 px-1.5 animate-pulse">
-                  {pendingApprovals.length} approval{pendingApprovals.length !== 1 ? 's' : ''} needed
+                  {pendingApprovals.length === 1 ? t('dashboard:approvalsNeededOne', { n: pendingApprovals.length }) : t('dashboard:approvalsNeededOther', { n: pendingApprovals.length })}
                 </Badge>
               )}
               {pendingQuestions.length > 0 && (
                 <Badge variant="outline" className="text-[10px] h-5 px-1.5 animate-pulse text-sky-400 border-sky-400/40">
                   <HelpCircle className="h-2.5 w-2.5 mr-0.5" />
-                  {pendingQuestions.length} question{pendingQuestions.length !== 1 ? 's' : ''}
+                  {pendingQuestions.length === 1 ? t('dashboard:atlasQuestionsOne', { n: pendingQuestions.length }) : t('dashboard:atlasQuestionsOther', { n: pendingQuestions.length })}
                 </Badge>
               )}
               {errorState.hasError && (
                 <Badge variant="destructive" className="text-[10px] h-5 px-1.5 gap-0.5">
                   <AlertCircle className="h-2.5 w-2.5" />
-                  Error
+                  {t('dashboard:errorLabel')}
                 </Badge>
               )}
             </div>
             {isEnabled ? (
               <div className="mt-0.5 space-y-0.5">
                 <p className="text-xs text-muted-foreground">
-                  {activeGoalList.length} goal{activeGoalList.length !== 1 ? 's' : ''} · {dailyActionCount}/{autonomousActionsPerDay} today
-                  {rateSecs > 0 && <span className="text-amber-400/70"> · next in {formatCountdown(rateSecs)}</span>}
+                  {activeGoalList.length === 1 ? t('dashboard:goalsCountOne', { n: activeGoalList.length }) : t('dashboard:goalsCountOther', { n: activeGoalList.length })} · {dailyActionCount}/{autonomousActionsPerDay} {t('dashboard:todaySuffix')}
+                  {rateSecs > 0 && <span className="text-amber-400/70"> · {t('dashboard:nextInLabel', { duration: formatCountdown(rateSecs) })}</span>}
                   {loopState !== 'stopped' && currentIntervalMs > 0 && (() => {
-                    const { text: uText, color: uColor } = urgencyLabel(lastUrgencyScore);
+                    const { text: uText, color: uColor } = urgencyLabel(lastUrgencyScore, t);
                     const intervalStr = currentIntervalMs >= 60_000
                       ? `${Math.round(currentIntervalMs / 60_000)}min`
                       : `${Math.round(currentIntervalMs / 1_000)}s`;
                     return (
-                      <> · <span className={uColor}>{uText}</span><span className="text-slate-500"> · scan every {intervalStr}</span></>
+                      <> · <span className={uColor}>{uText}</span><span className="text-slate-500"> · {t('dashboard:scanEveryLabel', { interval: intervalStr })}</span></>
                     );
                   })()}
                 </p>
                 {!isExpanded && actionLog.length > 0 && (
                   <p className="text-[11px] text-muted-foreground/60 truncate max-w-[340px]">
-                    Last: {actionLog[0].toolName.replace(/_/g, ' ')} — {actionLog[0].resultSummary || actionLog[0].result}
+                    {t('dashboard:lastActionPrefix')}: {actionLog[0].toolName.replace(/_/g, ' ')} — {actionLog[0].resultSummary || actionLog[0].result}
                   </p>
                 )}
               </div>
             ) : (
               <p className="text-xs text-muted-foreground mt-0.5">
-                Disabled — enable to activate autonomous project management
+                {t('dashboard:disabledEnableHint')}
               </p>
             )}
           </div>
@@ -392,7 +395,7 @@ export function AutonomousAgentPanel() {
           <Switch
             checked={isEnabled}
             onCheckedChange={toggleEnabled}
-            aria-label="Enable autonomous agent"
+            aria-label={t('dashboard:enableAgentAriaLabel')}
           />
           {isExpanded ? (
             <ChevronUp className="h-4 w-4 text-muted-foreground" />
@@ -424,20 +427,20 @@ export function AutonomousAgentPanel() {
                     className="h-7 text-xs gap-1.5"
                   >
                     {loopState === 'paused' ? (
-                      <><Play className="h-3 w-3" /> Resume</>
+                      <><Play className="h-3 w-3" /> {t('dashboard:resumeButton')}</>
                     ) : (
-                      <><Pause className="h-3 w-3" /> Pause</>
+                      <><Pause className="h-3 w-3" /> {t('dashboard:pauseButton')}</>
                     )}
                   </Button>
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <Activity className="h-3 w-3" />
-                    Session: {sessionActionCount} · Today: {dailyActionCount}/{autonomousActionsPerDay}
+                    {t('dashboard:sessionCountLabel', { n: sessionActionCount })} · {t('dashboard:todayCountLabel', { done: dailyActionCount, total: autonomousActionsPerDay })}
                   </div>
                   {/* Fix I: Rate-limit countdown */}
                   {rateSecs > 0 && (
                     <div className="flex items-center gap-1 text-xs text-amber-400/70 ml-auto">
                       <Clock className="h-3 w-3" />
-                      <span>Next action in {formatCountdown(rateSecs)}</span>
+                      <span>{t('dashboard:nextActionInLabel', { duration: formatCountdown(rateSecs) })}</span>
                     </div>
                   )}
                 </div>
@@ -449,11 +452,11 @@ export function AutonomousAgentPanel() {
                   <div className="flex items-center gap-1.5 mb-1.5">
                     <MessageSquare className="h-3.5 w-3.5 text-violet-400/70" />
                     <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60">
-                      Session Directive
+                      {t('dashboard:sessionDirectiveLabel')}
                     </p>
                     {sessionOverride && (
                       <Badge variant="outline" className="text-[10px] h-4 px-1 text-violet-400 border-violet-400/30 ml-auto">
-                        Active
+                        {t('dashboard:activeBadge')}
                       </Badge>
                     )}
                   </div>
@@ -469,7 +472,7 @@ export function AutonomousAgentPanel() {
                           overrideInputRef.current?.blur();
                         }
                       }}
-                      placeholder="Direct the agent this session, e.g. 'Focus only on overdue RFIs'…"
+                      placeholder={t('dashboard:sessionDirectivePlaceholder')}
                       rows={2}
                       className="flex-1 text-xs bg-muted/20 border border-border/50 rounded-md px-2 py-1.5 resize-none placeholder:text-muted-foreground/30 focus:outline-none focus:border-violet-500/40 focus:bg-muted/40 transition-colors"
                     />
@@ -478,7 +481,7 @@ export function AutonomousAgentPanel() {
                         variant="ghost"
                         size="sm"
                         onClick={commitOverride}
-                        title="Apply directive"
+                        title={t('dashboard:applyDirectiveTooltip')}
                         className="h-7 w-7 p-0 text-violet-400 hover:text-violet-300 hover:bg-violet-400/10"
                       >
                         <Check className="h-3.5 w-3.5" />
@@ -491,7 +494,7 @@ export function AutonomousAgentPanel() {
                             setOverrideDraft('');
                             setSessionOverride(null);
                           }}
-                          title="Clear directive"
+                          title={t('dashboard:clearDirectiveTooltip')}
                           className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
                         >
                           <X className="h-3.5 w-3.5" />
@@ -508,7 +511,7 @@ export function AutonomousAgentPanel() {
                   <div className="flex items-center gap-1.5 mb-2">
                     <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
                     <p className="text-xs font-semibold uppercase tracking-widest text-amber-400/80">
-                      Awaiting Approval
+                      {t('dashboard:awaitingApprovalLabel')}
                     </p>
                   </div>
                   <ul className="space-y-2">
@@ -541,7 +544,7 @@ export function AutonomousAgentPanel() {
                                     ? 'text-amber-400 hover:text-amber-300 hover:bg-amber-400/10'
                                     : 'text-slate-400 hover:text-slate-300 hover:bg-slate-400/10'
                                 )}
-                                title={isEditingThis ? 'Cancel edit' : 'Edit before approving'}
+                                title={isEditingThis ? t('dashboard:cancelEditTooltip') : t('dashboard:editBeforeApprovingTooltip')}
                               >
                                 <Pencil className="h-3 w-3" />
                               </Button>
@@ -551,7 +554,7 @@ export function AutonomousAgentPanel() {
                                 onClick={() => handleApprove(req)}
                                 disabled={approvingId === req.id}
                                 className="h-6 w-6 p-0 text-emerald-400 hover:text-emerald-300 hover:bg-emerald-400/10"
-                                title={editedArgsMap[req.id] ? 'Approve with edits' : 'Approve'}
+                                title={editedArgsMap[req.id] ? t('dashboard:approveWithEditsTooltip') : t('dashboard:approveTooltip')}
                               >
                                 <Check className="h-3.5 w-3.5" />
                               </Button>
@@ -561,7 +564,7 @@ export function AutonomousAgentPanel() {
                                 onClick={() => handleReject(req)}
                                 disabled={approvingId === req.id}
                                 className="h-6 w-6 p-0 text-rose-400 hover:text-rose-300 hover:bg-rose-400/10"
-                                title="Reject"
+                                title={t('dashboard:rejectTooltip')}
                               >
                                 <X className="h-3.5 w-3.5" />
                               </Button>

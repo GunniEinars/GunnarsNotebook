@@ -15,6 +15,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
@@ -44,12 +45,12 @@ interface Props {
 
 type Step = 'mode' | 'documents' | 'form' | 'generating' | 'review';
 
-const PROJECT_TYPES: { value: ProjectType; label: string }[] = [
-  { value: 'construction', label: '🏗️ Construction' },
-  { value: 'design',       label: '🎨 Design' },
-  { value: 'software',     label: '💻 Software' },
-  { value: 'research',     label: '🔬 Research' },
-  { value: 'general',      label: '📋 General' },
+const PROJECT_TYPES: { value: ProjectType; labelKey: string }[] = [
+  { value: 'construction', labelKey: 'project:projectTypeConstruction' },
+  { value: 'design',       labelKey: 'project:projectTypeDesign' },
+  { value: 'software',     labelKey: 'project:projectTypeSoftware' },
+  { value: 'research',     labelKey: 'project:projectTypeResearch' },
+  { value: 'general',      labelKey: 'project:projectTypeGeneral' },
 ];
 
 const PROJECT_COLORS = [
@@ -58,6 +59,7 @@ const PROJECT_COLORS = [
 ];
 
 export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props) {
+  const { t }       = useTranslation(['project', 'common']);
   const navigate    = useNavigate();
   const toast       = useToast();
   const appLang     = useSettingsStore((s) => s.language);
@@ -104,7 +106,7 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
    */
   const handleStartFromDocuments = async () => {
     const projectName = name.trim();
-    if (!projectName) { toast.error('Project name is required'); return; }
+    if (!projectName) { toast.error(t('project:nameRequiredError')); return; }
 
     setPreparingNotebook(true);
     try {
@@ -133,15 +135,15 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
       }
 
       toast.success(
-        'Project ready',
-        `Upload the contract, tender package or scope documents — Atlas builds "${projectName}" from them.`
+        t('project:projectReadyToast'),
+        t('project:uploadContractDetail', { name: projectName })
       );
       onProjectCreated?.();
       handleClose();
       navigate('/notebook');
     } catch (err: any) {
       console.error('[NewProjectWithAI] document setup failed:', err);
-      toast.error('Could not set up the project', err?.message || String(err));
+      toast.error(t('project:couldNotSetUpProjectToast'), err?.message || String(err));
     } finally {
       setPreparingNotebook(false);
     }
@@ -156,8 +158,8 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
   };
 
   const handleGenerate = async () => {
-    if (!name.trim()) { toast.error('Project name is required'); return; }
-    if (!description.trim()) { toast.error('Project description is required'); return; }
+    if (!name.trim()) { toast.error(t('project:nameRequiredError')); return; }
+    if (!description.trim()) { toast.error(t('project:projectDescRequiredToast')); return; }
 
     setStep('generating');
 
@@ -203,7 +205,7 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
         );
         setCreatedProjectId('');
       }
-      toast.error('Generation failed', String(err));
+      toast.error(t('project:generationFailedToast'), String(err));
       setStep('form');
     }
   };
@@ -219,10 +221,10 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2">
                   <Sparkles className="h-5 w-5 text-primary" />
-                  New Project with AI
+                  {t('project:newProjectWithAiTitle')}
                 </DialogTitle>
                 <DialogDescription>
-                  How would you like to set up this project?
+                  {t('project:howToSetUpQuestion')}
                 </DialogDescription>
               </DialogHeader>
 
@@ -235,9 +237,9 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
                     <Sparkles className="h-5 w-5 text-primary" />
                   </div>
                   <div>
-                    <p className="font-semibold text-sm">Start from a description</p>
+                    <p className="font-semibold text-sm">{t('project:startFromDescriptionTitle')}</p>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      Describe your project in plain language. Atlas generates tasks, risks, milestones, and a schedule from scratch.
+                      {t('project:startFromDescriptionDesc')}
                     </p>
                   </div>
                   <ArrowRight className="h-5 w-5 text-muted-foreground/40 shrink-0 mt-1" />
@@ -251,9 +253,9 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
                     <FileText className="h-5 w-5 text-muted-foreground" />
                   </div>
                   <div>
-                    <p className="font-semibold text-sm">Set up from documents</p>
+                    <p className="font-semibold text-sm">{t('project:setUpFromDocumentsTitle')}</p>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      You have a contract, scope document or tender package. Atlas reads them and builds the project — phases, tasks, milestones, risks and stakeholders.
+                      {t('project:setUpFromDocumentsDesc')}
                     </p>
                   </div>
                   <ArrowRight className="h-5 w-5 text-muted-foreground/40 shrink-0 mt-1" />
@@ -261,7 +263,7 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
               </div>
 
               <DialogFooter>
-                <Button variant="ghost" onClick={handleClose}>Cancel</Button>
+                <Button variant="ghost" onClick={handleClose}>{t('common:cancel')}</Button>
               </DialogFooter>
             </>
           )}
@@ -272,17 +274,16 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2">
                   <FileText className="h-5 w-5 text-primary" />
-                  Set Up From Documents
+                  {t('project:setUpFromDocumentsDialogTitle')}
                 </DialogTitle>
                 <DialogDescription>
-                  Name the project first. Atlas creates it with a linked notebook, then you drop the
-                  documents in and it extracts the structure for you to review.
+                  {t('project:setUpFromDocumentsDialogDesc')}
                 </DialogDescription>
               </DialogHeader>
 
               <div className="grid gap-4 py-3">
                 <div className="grid gap-1.5">
-                  <Label>Project Name *</Label>
+                  <Label>{t('project:projectNameRequired')}</Label>
                   <Input
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -291,21 +292,21 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
                         handleStartFromDocuments();
                       }
                     }}
-                    placeholder="e.g. Menningarhusid i Skagafirdi"
+                    placeholder={t('project:documentsNamePlaceholder')}
                     autoFocus
                   />
                 </div>
 
                 <div className="grid gap-1.5">
-                  <Label>Project Type</Label>
+                  <Label>{t('project:projectType')}</Label>
                   <Select value={type} onValueChange={(v) => setType(v as ProjectType)}>
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {PROJECT_TYPES.map((t) => (
-                        <SelectItem key={t.value} value={t.value}>
-                          {t.label}
+                      {PROJECT_TYPES.map((pt) => (
+                        <SelectItem key={pt.value} value={pt.value}>
+                          {t(pt.labelKey)}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -313,36 +314,36 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
                 </div>
 
                 <div className="grid gap-1.5">
-                  <Label>Description (optional)</Label>
+                  <Label>{t('project:descriptionOptionalLabel')}</Label>
                   <Textarea
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="One line of context — the documents supply the detail."
+                    placeholder={t('project:documentsDescPlaceholder')}
                     rows={2}
                   />
                 </div>
 
                 <ol className="text-xs text-muted-foreground space-y-1 rounded-lg bg-muted/40 p-3">
-                  <li>1. The project and its notebook are created and linked.</li>
-                  <li>2. You upload the contract, tender package or scope documents.</li>
-                  <li>3. Atlas extracts phases, tasks, milestones, risks and stakeholders.</li>
-                  <li>4. You review every item before anything is written.</li>
+                  <li>1. {t('project:docsStep1')}</li>
+                  <li>2. {t('project:docsStep2')}</li>
+                  <li>3. {t('project:docsStep3')}</li>
+                  <li>4. {t('project:docsStep4')}</li>
                 </ol>
               </div>
 
               <DialogFooter>
                 <Button variant="ghost" onClick={() => setStep('mode')} disabled={preparingNotebook}>
-                  Back
+                  {t('common:back')}
                 </Button>
                 <Button onClick={handleStartFromDocuments} disabled={!name.trim() || preparingNotebook}>
                   {preparingNotebook ? (
                     <>
                       <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                      Setting up…
+                      {t('project:settingUpEllipsis')}
                     </>
                   ) : (
                     <>
-                      Create and open notebook
+                      {t('project:createAndOpenNotebookButton')}
                       <ArrowRight className="h-4 w-4 ml-2" />
                     </>
                   )}
@@ -357,10 +358,10 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2">
                   <Sparkles className="h-5 w-5 text-primary" />
-                  Describe Your Project
+                  {t('project:describeYourProjectTitle')}
                 </DialogTitle>
                 <DialogDescription>
-                  Atlas will generate tasks, phases, risks, and milestones based on your description.
+                  {t('project:describeYourProjectDesc')}
                 </DialogDescription>
               </DialogHeader>
 
@@ -368,7 +369,7 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
                 {/* Name + type */}
                 <div className="grid grid-cols-2 gap-3">
                   <div className="grid gap-1.5">
-                    <Label>Project Name *</Label>
+                    <Label>{t('project:projectNameRequired')}</Label>
                     <Input
                       value={name}
                       onChange={(e) => setName(e.target.value)}
@@ -376,12 +377,12 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
                     />
                   </div>
                   <div className="grid gap-1.5">
-                    <Label>Type</Label>
+                    <Label>{t('common:type')}</Label>
                     <Select value={type} onValueChange={(v) => setType(v as ProjectType)}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        {PROJECT_TYPES.map((t) => (
-                          <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                        {PROJECT_TYPES.map((pt) => (
+                          <SelectItem key={pt.value} value={pt.value}>{t(pt.labelKey)}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
@@ -390,26 +391,26 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
 
                 {/* Description */}
                 <div className="grid gap-1.5">
-                  <Label>Project Description *</Label>
+                  <Label>{t('project:projectDescriptionRequiredLabel')}</Label>
                   <Textarea
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Describe the project scope, key objectives, site conditions, and any constraints. The more detail you provide, the better the generated structure will be."
+                    placeholder={t('project:projectDescPlaceholder')}
                     rows={4}
                   />
                   <p className="text-xs text-muted-foreground">
-                    Example: &ldquo;New HVAC system installation for a 3-storey office building in Reykjavík. Includes design, procurement of chillers and AHUs, installation, and commissioning. Building stays occupied during construction.&rdquo;
+                    {t('project:projectDescExampleHint')}
                   </p>
                 </div>
 
                 {/* Deadline + language */}
                 <div className="grid grid-cols-2 gap-3">
                   <div className="grid gap-1.5">
-                    <Label>Deadline (optional)</Label>
-                    <DatePicker date={deadline} setDate={setDeadline} placeholder="Project end date" />
+                    <Label>{t('project:deadlineOptionalLabel')}</Label>
+                    <DatePicker date={deadline} setDate={setDeadline} placeholder={t('project:projectEndDatePlaceholder')} />
                   </div>
                   <div className="grid gap-1.5">
-                    <Label>Language</Label>
+                    <Label>{t('project:languageLabel')}</Label>
                     <Select value={language} onValueChange={(v) => setLanguage(v as 'en' | 'is')}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
@@ -422,13 +423,13 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
 
                 {/* Team members */}
                 <div className="grid gap-1.5">
-                  <Label>Team Members (optional)</Label>
+                  <Label>{t('project:teamMembersOptionalLabel')}</Label>
                   <div className="flex gap-2">
                     <Input
                       value={teamInput}
                       onChange={(e) => setTeamInput(e.target.value)}
                       onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTeamMember(); } }}
-                      placeholder="Type a name and press Enter"
+                      placeholder={t('project:teamMemberPlaceholder')}
                       className="flex-1"
                     />
                     <Button type="button" variant="outline" size="icon" onClick={addTeamMember}>
@@ -451,7 +452,7 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
 
                 {/* Color picker */}
                 <div className="grid gap-1.5">
-                  <Label>Project Color</Label>
+                  <Label>{t('project:projectColorLabel')}</Label>
                   <div className="flex gap-2">
                     {PROJECT_COLORS.map((c) => (
                       <button
@@ -466,14 +467,14 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
               </div>
 
               <DialogFooter className="gap-2">
-                <Button variant="ghost" onClick={() => setStep('mode')}>Back</Button>
+                <Button variant="ghost" onClick={() => setStep('mode')}>{t('common:back')}</Button>
                 <Button
                   onClick={handleGenerate}
                   disabled={!name.trim() || !description.trim()}
                   className="gap-2"
                 >
                   <Sparkles className="h-4 w-4" />
-                  Generate Project Structure
+                  {t('project:generateProjectStructureButton')}
                 </Button>
               </DialogFooter>
             </>
@@ -485,15 +486,15 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2">
                   <Loader2 className="h-5 w-5 animate-spin text-primary" />
-                  Atlas is building your project…
+                  {t('project:atlasBuildingProjectTitle')}
                 </DialogTitle>
                 <DialogDescription>
-                  Creating the project and generating tasks, phases, risks, and milestones. This takes about 15–30 seconds.
+                  {t('project:atlasBuildingProjectDesc')}
                 </DialogDescription>
               </DialogHeader>
               <div className="py-8 flex flex-col items-center gap-4 text-muted-foreground">
                 <div className="h-10 w-10 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
-                <p className="text-sm">Analysing project description…</p>
+                <p className="text-sm">{t('project:analysingProjectDescriptionStep')}</p>
               </div>
             </>
           )}
@@ -513,7 +514,7 @@ export function NewProjectWithAI({ open, onOpenChange, onProjectCreated }: Props
           }}
           session={session}
           projectName={createdProjectName}
-          sourceLabel={`AI-generated from description · ${session.synthesisResult?.synthesis.allItems.length ?? 0} items`}
+          sourceLabel={t('project:aiGeneratedSourceLabel', { n: session.synthesisResult?.synthesis.allItems.length ?? 0 })}
           onApplied={() => {
             onProjectCreated?.();
             navigate(`/projects/${createdProjectId}`);

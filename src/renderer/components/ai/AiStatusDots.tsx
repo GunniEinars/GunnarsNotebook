@@ -6,6 +6,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { getCloudServiceSync, getCachedCloudTestResult, runCloudModelTest } from '../../lib/cloudProviderFactory';
 
@@ -29,6 +30,7 @@ const POLL_INTERVAL_MS = 60_000;
 
 export function AiStatusDots() {
   const navigate = useNavigate();
+  const { t } = useTranslation(['ai', 'common']);
 
   const [status, setStatus] = useState<AiStatus>({
     local: 'checking',
@@ -83,24 +85,25 @@ export function AiStatusDots() {
     status.local === 'checking' || status.cloud === 'checking' || status.embeddings === 'checking';
 
   const tooltip = [
-    `Local AI: ${status.local === 'ok' ? 'Online' : status.local === 'checking' ? 'Checking…' : 'Offline'}${status.localModel ? ` (${status.localModel})` : ''}`,
-    `Cloud AI: ${
-      status.cloud === 'checking'
-        ? 'Checking…'
-        : status.cloudProvider
-          ? `${status.cloud === 'ok' ? 'Responding' : 'Not responding — check model/key'} (${status.cloudProvider})`
-          : 'Not configured'
-    }`,
-    `Embeddings: ${status.embeddings === 'ok' ? 'Online' : status.embeddings === 'checking' ? 'Checking…' : 'Offline'}`,
+    t('ai:statusTooltipLocal', { status: `${status.local === 'ok' ? t('ai:statusOnline') : status.local === 'checking' ? t('ai:statusChecking') : t('ai:statusOffline')}${status.localModel ? ` (${status.localModel})` : ''}` }),
+    t('ai:statusTooltipCloud', {
+      status:
+        status.cloud === 'checking'
+          ? t('ai:statusChecking')
+          : status.cloudProvider
+            ? `${status.cloud === 'ok' ? t('ai:statusResponding') : t('ai:statusNotResponding')} (${status.cloudProvider})`
+            : t('ai:statusNotConfigured'),
+    }),
+    t('ai:statusTooltipEmbeddings', { status: status.embeddings === 'ok' ? t('ai:statusOnline') : status.embeddings === 'checking' ? t('ai:statusChecking') : t('ai:statusOffline') }),
     '',
-    'Click to open Settings',
+    t('ai:clickToOpenSettings'),
   ].join('\n');
 
   return (
     <button
       onClick={() => navigate('/settings')}
       title={tooltip}
-      aria-label={`AI status: ${allOk ? 'all systems online' : anyChecking ? 'checking' : 'some systems offline'}`}
+      aria-label={t('ai:ariaAiStatus', { status: allOk ? t('ai:ariaAllSystemsOnline') : anyChecking ? t('ai:ariaChecking') : t('ai:ariaSomeSystemsOffline') })}
       className="flex items-center gap-1 px-2 py-1 rounded hover:bg-white/5 transition-colors"
     >
       {(['local', 'cloud', 'embeddings'] as const).map((key) => (

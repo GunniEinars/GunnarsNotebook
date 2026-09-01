@@ -9,6 +9,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Brain, Plus, Trash2, Edit2, Search, X, Bot, User } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
@@ -44,11 +45,11 @@ import { formatDate } from '../lib/dateFormat';
 // Helpers
 // ============================================================================
 
-const CATEGORY_META: Record<MemoryCategory, { label: string; color: string; bg: string }> = {
-  decision: { label: 'Decision',  color: 'text-violet-400',  bg: 'bg-violet-500/15 border-violet-500/30' },
-  pattern:  { label: 'Pattern',   color: 'text-sky-400',     bg: 'bg-sky-500/15 border-sky-500/30' },
-  insight:  { label: 'Insight',   color: 'text-emerald-400', bg: 'bg-emerald-500/15 border-emerald-500/30' },
-  fact:     { label: 'Fact',      color: 'text-amber-400',   bg: 'bg-amber-500/15 border-amber-500/30' },
+const CATEGORY_META: Record<MemoryCategory, { labelKey: string; color: string; bg: string }> = {
+  decision: { labelKey: 'misc:memoryVaultCategoryDecision', color: 'text-violet-400',  bg: 'bg-violet-500/15 border-violet-500/30' },
+  pattern:  { labelKey: 'misc:memoryVaultCategoryPattern',  color: 'text-sky-400',     bg: 'bg-sky-500/15 border-sky-500/30' },
+  insight:  { labelKey: 'misc:memoryVaultCategoryInsight',  color: 'text-emerald-400', bg: 'bg-emerald-500/15 border-emerald-500/30' },
+  fact:     { labelKey: 'misc:memoryVaultCategoryFact',     color: 'text-amber-400',   bg: 'bg-amber-500/15 border-amber-500/30' },
 };
 
 // Dates come from lib/dateFormat — see the import above.
@@ -78,6 +79,7 @@ interface MemoryFormProps {
 }
 
 function MemoryForm({ initial, projects, onSave, onCancel }: MemoryFormProps) {
+  const { t } = useTranslation(['misc', 'common']);
   const [title, setTitle] = useState(initial?.title ?? '');
   const [content, setContent] = useState(initial?.content ?? '');
   const [category, setCategory] = useState<MemoryCategory>(initial?.metadata?.category ?? 'insight');
@@ -88,13 +90,13 @@ function MemoryForm({ initial, projects, onSave, onCancel }: MemoryFormProps) {
   return (
     <div className="space-y-4">
       <Input
-        placeholder="Memory title *"
+        placeholder={t('misc:memoryVaultTitlePlaceholder')}
         value={title}
         onChange={(e) => setTitle(e.target.value)}
         className="bg-white/5 border-white/10"
       />
       <Textarea
-        placeholder="Memory content — what did Atlas learn or decide?"
+        placeholder={t('misc:memoryVaultContentPlaceholder')}
         value={content}
         onChange={(e) => setContent(e.target.value)}
         rows={5}
@@ -103,20 +105,20 @@ function MemoryForm({ initial, projects, onSave, onCancel }: MemoryFormProps) {
       <div className="grid grid-cols-2 gap-3">
         <Select value={category} onValueChange={(v) => setCategory(v as MemoryCategory)}>
           <SelectTrigger className="bg-white/5 border-white/10">
-            <SelectValue placeholder="Category" />
+            <SelectValue placeholder={t('misc:memoryVaultCategoryPlaceholder')} />
           </SelectTrigger>
           <SelectContent>
             {(Object.keys(CATEGORY_META) as MemoryCategory[]).map((c) => (
-              <SelectItem key={c} value={c}>{CATEGORY_META[c].label}</SelectItem>
+              <SelectItem key={c} value={c}>{t(CATEGORY_META[c].labelKey)}</SelectItem>
             ))}
           </SelectContent>
         </Select>
         <Select value={projectId || '__global'} onValueChange={(v) => setProjectId(v === '__global' ? '' : v)}>
           <SelectTrigger className="bg-white/5 border-white/10">
-            <SelectValue placeholder="Project (optional)" />
+            <SelectValue placeholder={t('misc:memoryVaultProjectPlaceholder')} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="__global">Global (all projects)</SelectItem>
+            <SelectItem value="__global">{t('misc:memoryVaultGlobalOption')}</SelectItem>
             {projects.map((p) => (
               <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
             ))}
@@ -124,13 +126,13 @@ function MemoryForm({ initial, projects, onSave, onCancel }: MemoryFormProps) {
         </Select>
       </div>
       <div className="flex justify-end gap-2 pt-2">
-        <Button variant="outline" size="sm" onClick={onCancel}>Cancel</Button>
+        <Button variant="outline" size="sm" onClick={onCancel}>{t('common:cancel')}</Button>
         <Button
           size="sm"
           onClick={() => onSave({ title, content, category, projectId: projectId || undefined, projectName: selectedProject?.name })}
           disabled={!title.trim() || !content.trim()}
         >
-          Save Memory
+          {t('misc:memoryVaultSaveMemory')}
         </Button>
       </div>
     </div>
@@ -149,10 +151,11 @@ interface MemoryCardProps {
 }
 
 function MemoryCard({ memory, projects, onEdit, onDelete }: MemoryCardProps) {
+  const { t } = useTranslation(['misc']);
   const [expanded, setExpanded] = useState(false);
   const cat = CATEGORY_META[memory.metadata.category] ?? CATEGORY_META.insight;
   const projectName = memory.metadata.projectId
-    ? (projects.find((p) => p.id === memory.metadata.projectId)?.name ?? memory.metadata.tags?.[0] ?? 'Project')
+    ? (projects.find((p) => p.id === memory.metadata.projectId)?.name ?? memory.metadata.tags?.[0] ?? t('misc:playbooksCategoryProject'))
     : null;
 
   const preview = memory.content.length > 200 && !expanded
@@ -182,7 +185,7 @@ function MemoryCard({ memory, projects, onEdit, onDelete }: MemoryCardProps) {
 
       <div className="flex items-center gap-2 flex-wrap">
         <Badge variant="outline" className={`text-[10px] h-4 px-1.5 ${cat.color} border-current/30`}>
-          {cat.label}
+          {t(cat.labelKey)}
         </Badge>
         {projectName && (
           <Badge variant="outline" className="text-[10px] h-4 px-1.5 text-slate-400">
@@ -190,7 +193,7 @@ function MemoryCard({ memory, projects, onEdit, onDelete }: MemoryCardProps) {
           </Badge>
         )}
         <span className="text-[10px] text-muted-foreground">{formatDate(memory.createdAt)}</span>
-        <span className="text-[10px] text-muted-foreground">accessed {memory.metadata.accessCount ?? 0}×</span>
+        <span className="text-[10px] text-muted-foreground">{t('misc:memoryVaultAccessedSuffix', { n: memory.metadata.accessCount ?? 0 })}</span>
       </div>
 
       <ConfidenceBar value={memory.metadata.confidence ?? 0.7} />
@@ -201,7 +204,7 @@ function MemoryCard({ memory, projects, onEdit, onDelete }: MemoryCardProps) {
           className="text-[11px] text-sky-400 hover:underline"
           onClick={() => setExpanded(!expanded)}
         >
-          {expanded ? 'Show less' : 'Show more'}
+          {expanded ? t('misc:memoryVaultShowLess') : t('misc:memoryVaultShowMore')}
         </button>
       )}
     </div>
@@ -213,6 +216,7 @@ function MemoryCard({ memory, projects, onEdit, onDelete }: MemoryCardProps) {
 // ============================================================================
 
 export default function MemoryVault() {
+  const { t } = useTranslation(['misc', 'common']);
   const { success, error: showError } = useToast();
   const [memories, setMemories] = useState<AtlasMemoryEntry[]>([]);
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
@@ -236,22 +240,22 @@ export default function MemoryVault() {
       setMemories(mems);
       setProjects((projs ?? []).map((p: any) => ({ id: p.id, name: p.name })));
     } catch (err) {
-      showError('Failed to load memories');
+      showError(t('misc:memoryVaultLoadFailed'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => { void load(); }, [load]);
 
   const handleSaveNew = async (data: { title: string; content: string; category: MemoryCategory; projectId?: string; projectName?: string }) => {
     try {
       await saveManualMemory(data.title, data.content, data.category, data.projectId, data.projectName);
-      success('Memory saved');
+      success(t('misc:memoryVaultSaved'));
       setShowAddDialog(false);
       await load();
     } catch {
-      showError('Failed to save memory');
+      showError(t('misc:memoryVaultSaveFailed'));
     }
   };
 
@@ -259,11 +263,11 @@ export default function MemoryVault() {
     if (!editing) return;
     try {
       await updateMemory(editing.id, { title: data.title, content: data.content, category: data.category });
-      success('Memory updated');
+      success(t('misc:memoryVaultUpdated'));
       setEditing(null);
       await load();
     } catch {
-      showError('Failed to update memory');
+      showError(t('misc:memoryVaultUpdateFailed'));
     }
   };
 
@@ -271,11 +275,11 @@ export default function MemoryVault() {
     if (!deletingId) return;
     try {
       await deleteMemory(deletingId);
-      success('Memory deleted');
+      success(t('misc:memoryVaultDeleted'));
       setDeletingId(null);
       setMemories((prev) => prev.filter((m) => m.id !== deletingId));
     } catch {
-      showError('Failed to delete memory');
+      showError(t('misc:memoryVaultDeleteFailed'));
     }
   };
 
@@ -311,23 +315,23 @@ export default function MemoryVault() {
         <div className="flex items-center gap-3">
           <Brain className="h-5 w-5 text-primary/80" />
           <div>
-            <h1 className="text-base font-semibold">Memory Vault</h1>
-            <p className="text-xs text-muted-foreground">Atlas&rsquo;s persistent knowledge — decisions, patterns, and insights</p>
+            <h1 className="text-base font-semibold">{t('misc:memoryVaultTitle')}</h1>
+            <p className="text-xs text-muted-foreground">{t('misc:memoryVaultSubtitle')}</p>
           </div>
         </div>
         <Button size="sm" onClick={() => setShowAddDialog(true)}>
           <Plus className="h-4 w-4 mr-1.5" />
-          Add Memory
+          {t('misc:memoryVaultAddMemory')}
         </Button>
       </div>
 
       {/* Stats bar */}
       <div className="grid grid-cols-4 gap-px border-b border-white/5 bg-white/5">
         {[
-          { label: 'Total', value: stats.total },
-          { label: 'By Atlas', value: stats.atlas },
-          { label: 'Global', value: stats.global },
-          { label: 'Project-specific', value: stats.project },
+          { label: t('common:total'), value: stats.total },
+          { label: t('misc:memoryVaultStatByAtlas'), value: stats.atlas },
+          { label: t('misc:memoryVaultStatGlobal'), value: stats.global },
+          { label: t('misc:memoryVaultStatProjectSpecific'), value: stats.project },
         ].map((s) => (
           <div key={s.label} className="bg-background/80 px-5 py-3">
             <div className="text-lg font-bold">{s.value}</div>
@@ -340,7 +344,7 @@ export default function MemoryVault() {
       {stats.lastExtracted && (
         <div className="px-6 py-2 border-b border-white/5 text-[11px] text-muted-foreground flex items-center gap-1.5">
           <Bot className="h-3 w-3 text-sky-400" />
-          Last extracted By Atlas: {formatDate(stats.lastExtracted)}
+          {t('misc:memoryVaultLastExtracted', { date: formatDate(stats.lastExtracted) })}
         </div>
       )}
 
@@ -349,7 +353,7 @@ export default function MemoryVault() {
         <div className="relative flex-1 min-w-48 max-w-72">
           <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
           <Input
-            placeholder="Search memories…"
+            placeholder={t('misc:memoryVaultSearchPlaceholder')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="pl-8 h-8 text-xs bg-white/5 border-white/10"
@@ -363,23 +367,23 @@ export default function MemoryVault() {
 
         <Select value={categoryFilter} onValueChange={(v) => setCategoryFilter(v as MemoryCategory | 'all')}>
           <SelectTrigger className="h-8 text-xs bg-white/5 border-white/10 w-32">
-            <SelectValue placeholder="Category" />
+            <SelectValue placeholder={t('misc:memoryVaultCategoryPlaceholder')} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All categories</SelectItem>
+            <SelectItem value="all">{t('misc:memoryVaultAllCategories')}</SelectItem>
             {(Object.keys(CATEGORY_META) as MemoryCategory[]).map((c) => (
-              <SelectItem key={c} value={c}>{CATEGORY_META[c].label}</SelectItem>
+              <SelectItem key={c} value={c}>{t(CATEGORY_META[c].labelKey)}</SelectItem>
             ))}
           </SelectContent>
         </Select>
 
         <Select value={projectFilter} onValueChange={setProjectFilter}>
           <SelectTrigger className="h-8 text-xs bg-white/5 border-white/10 w-36">
-            <SelectValue placeholder="Project" />
+            <SelectValue placeholder={t('misc:playbooksCategoryProject')} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All projects</SelectItem>
-            <SelectItem value="global">Global only</SelectItem>
+            <SelectItem value="all">{t('misc:memoryVaultAllProjects')}</SelectItem>
+            <SelectItem value="global">{t('misc:memoryVaultGlobalOnly')}</SelectItem>
             {projects.map((p) => (
               <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
             ))}
@@ -388,40 +392,44 @@ export default function MemoryVault() {
 
         <Select value={sortBy} onValueChange={(v) => setSortBy(v as typeof sortBy)}>
           <SelectTrigger className="h-8 text-xs bg-white/5 border-white/10 w-36">
-            <SelectValue placeholder="Sort by" />
+            <SelectValue placeholder={t('misc:memoryVaultSortByPlaceholder')} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="newest">Newest first</SelectItem>
-            <SelectItem value="accessed">Most accessed</SelectItem>
-            <SelectItem value="confidence">Highest confidence</SelectItem>
+            <SelectItem value="newest">{t('misc:memoryVaultSortNewest')}</SelectItem>
+            <SelectItem value="accessed">{t('misc:memoryVaultSortAccessed')}</SelectItem>
+            <SelectItem value="confidence">{t('misc:memoryVaultSortConfidence')}</SelectItem>
           </SelectContent>
         </Select>
 
-        <span className="text-xs text-muted-foreground ml-auto">{filtered.length} memor{filtered.length !== 1 ? 'ies' : 'y'}</span>
+        <span className="text-xs text-muted-foreground ml-auto">
+          {filtered.length === 1
+            ? t('misc:memoryVaultCountOne', { n: filtered.length })
+            : t('misc:memoryVaultCountOther', { n: filtered.length })}
+        </span>
       </div>
 
       {/* Memory grid */}
       <div className="flex-1 overflow-y-auto px-6 py-4">
         {loading ? (
           <div className="flex items-center justify-center h-40 text-muted-foreground text-sm">
-            Loading memories…
+            {t('misc:memoryVaultLoading')}
           </div>
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-60 text-center gap-3">
             <Brain className="h-10 w-10 text-muted-foreground/30" />
             <div>
               <p className="text-sm font-medium text-muted-foreground">
-                {memories.length === 0 ? 'No memories yet' : 'No memories match your filters'}
+                {memories.length === 0 ? t('misc:memoryVaultEmptyNone') : t('misc:memoryVaultEmptyFiltered')}
               </p>
               <p className="text-xs text-muted-foreground/60 mt-1">
                 {memories.length === 0
-                  ? 'Atlas will start extracting memories as it takes autonomous actions. You can also add memories manually.'
-                  : 'Try clearing your filters.'}
+                  ? t('misc:memoryVaultEmptyNoneDesc')
+                  : t('misc:memoryVaultEmptyFilteredDesc')}
               </p>
             </div>
             {memories.length === 0 && (
               <Button size="sm" variant="outline" onClick={() => setShowAddDialog(true)}>
-                <Plus className="h-4 w-4 mr-1.5" /> Add first memory
+                <Plus className="h-4 w-4 mr-1.5" /> {t('misc:memoryVaultAddFirst')}
               </Button>
             )}
           </div>
@@ -446,7 +454,7 @@ export default function MemoryVault() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Brain className="h-4 w-4 text-primary" />
-              Add Memory
+              {t('misc:memoryVaultAddDialogTitle')}
             </DialogTitle>
           </DialogHeader>
           <MemoryForm projects={projects} onSave={handleSaveNew} onCancel={() => setShowAddDialog(false)} />
@@ -459,7 +467,7 @@ export default function MemoryVault() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Edit2 className="h-4 w-4 text-primary" />
-              Edit Memory
+              {t('misc:memoryVaultEditDialogTitle')}
             </DialogTitle>
           </DialogHeader>
           {editing && (
@@ -477,8 +485,8 @@ export default function MemoryVault() {
       <ConfirmDialog
         open={!!deletingId}
         onOpenChange={(o) => { if (!o) setDeletingId(null); }}
-        title="Delete Memory"
-        description="This memory will be permanently deleted. Atlas may re-extract similar information in future cycles."
+        title={t('misc:memoryVaultDeleteTitle')}
+        description={t('misc:memoryVaultDeleteDescription')}
         onConfirm={handleDelete}
       />
     </div>

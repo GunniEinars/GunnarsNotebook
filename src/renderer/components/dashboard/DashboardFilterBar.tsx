@@ -6,8 +6,8 @@
  */
 
 import { useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { X, Calendar, Folder, CheckCircle } from 'lucide-react';
-import { useSettingsStore } from '../../store/useSettingsStore';
 import { Button } from '../ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Badge } from '../ui/badge';
@@ -31,25 +31,22 @@ export function DashboardFilterBar({
   onExport,
   exportLoading = false,
 }: DashboardFilterBarProps) {
-  const language = useSettingsStore((state) => state.language);
-  const isIs = language === 'is';
+  const { t } = useTranslation(['dashboard']);
 
-  // Date range options — English by default, Icelandic when selected
   const dateRangeOptions = [
-    { value: 'today', label: isIs ? 'Í dag' : 'Today' },
-    { value: 'this-week', label: isIs ? 'Í þessari viku' : 'This week' },
-    { value: 'this-month', label: isIs ? 'Í þessum mánuði' : 'This month' },
-    { value: 'this-quarter', label: isIs ? 'Í þessum ársfjórðungi' : 'This quarter' },
-    { value: 'all-time', label: isIs ? 'Allan tímann' : 'All time' },
+    { value: 'today', label: t('dashboard:filterDateRangeToday') },
+    { value: 'this-week', label: t('dashboard:filterDateRangeThisWeek') },
+    { value: 'this-month', label: t('dashboard:filterDateRangeThisMonth') },
+    { value: 'this-quarter', label: t('dashboard:filterDateRangeThisQuarter') },
+    { value: 'all-time', label: t('dashboard:filterDateRangeAllTime') },
   ];
 
-  // Task status options — English by default, Icelandic when selected
   const statusOptions = [
-    { value: 'all', label: isIs ? 'Allir' : 'All' },
-    { value: 'pending', label: isIs ? 'Í bið' : 'Pending' },
-    { value: 'in-progress', label: isIs ? 'Í vinnslu' : 'In progress' },
-    { value: 'completed', label: isIs ? 'Lokið' : 'Completed' },
-    { value: 'overdue', label: isIs ? 'Fram yfir tíma' : 'Overdue' },
+    { value: 'all', label: t('dashboard:filterStatusAll') },
+    { value: 'pending', label: t('dashboard:filterStatusPending') },
+    { value: 'in-progress', label: t('dashboard:filterStatusInProgress') },
+    { value: 'completed', label: t('dashboard:filterStatusCompleted') },
+    { value: 'overdue', label: t('dashboard:filterStatusOverdue') },
   ];
 
   // Count active filters
@@ -90,10 +87,10 @@ export function DashboardFilterBar({
             onValueChange={(value) => updateFilter('projectId', value)}
           >
             <SelectTrigger className="w-[180px] h-9 bg-background/50">
-              <SelectValue placeholder="All Projects" />
+              <SelectValue placeholder={t('dashboard:filterAllProjectsPlaceholder')} />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Projects</SelectItem>
+              <SelectItem value="all">{t('dashboard:filterAllProjectsPlaceholder')}</SelectItem>
               {projects.map((project) => (
                 <SelectItem key={project.id} value={project.id}>
                   {project.name}
@@ -115,7 +112,7 @@ export function DashboardFilterBar({
             }}
           >
             <SelectTrigger className="w-[160px] h-9 bg-background/50">
-              <SelectValue placeholder="Date Range" />
+              <SelectValue placeholder={t('dashboard:filterDateRangePlaceholder')} />
             </SelectTrigger>
             <SelectContent>
               {dateRangeOptions.map((option) => (
@@ -135,7 +132,7 @@ export function DashboardFilterBar({
             onValueChange={(value) => updateFilter('taskStatus', value as TaskStatusFilter)}
           >
             <SelectTrigger className="w-[140px] h-9 bg-background/50">
-              <SelectValue placeholder="Status" />
+              <SelectValue placeholder={t('dashboard:filterStatusPlaceholder')} />
             </SelectTrigger>
             <SelectContent>
               {statusOptions.map((option) => (
@@ -151,7 +148,7 @@ export function DashboardFilterBar({
         {activeFilterCount > 0 && (
           <div className="flex items-center gap-2">
             <Badge variant="secondary" className="h-6 px-2">
-              {activeFilterCount} active
+              {t('dashboard:filterActiveCountLabel', { n: activeFilterCount })}
             </Badge>
             <Button
               variant="ghost"
@@ -160,7 +157,7 @@ export function DashboardFilterBar({
               className="h-8 px-2 text-muted-foreground hover:text-foreground"
             >
               <X className="h-3 w-3 mr-1" />
-              Clear
+              {t('dashboard:filterClearButton')}
             </Button>
           </div>
         )}
@@ -178,7 +175,7 @@ export function DashboardFilterBar({
               {exportLoading ? (
                 <div className="h-4 w-4 border-2 border-current border-t-transparent rounded-full animate-spin mr-2" />
               ) : null}
-              Export
+              {t('dashboard:filterExportButton')}
             </Button>
           </div>
         )}
@@ -187,29 +184,29 @@ export function DashboardFilterBar({
       {/* Filter Summary (when filters are active) */}
       {activeFilterCount > 0 && (
         <div className="mt-3 pt-3 border-t border-border/50 text-xs text-muted-foreground">
-          <span className="font-medium">Filtered view: </span>
+          <span className="font-medium">{t('dashboard:filterFilteredViewLabel')}</span>
           {filters.projectId !== 'all' && (
             <span>
-              Project: {projects.find((p) => p.id === filters.projectId)?.name || 'Unknown'}
+              {t('dashboard:filterProjectColonLabel')}{projects.find((p) => p.id === filters.projectId)?.name || t('dashboard:filterUnknownLabel')}
               {' • '}
             </span>
           )}
           {filters.dateRange !== 'this-month' && (
             <span>
-              Date:{' '}
+              {t('dashboard:filterDateColonLabel')}
               {typeof filters.dateRange === 'string'
                 ? dateRangeOptions.find((o) => o.value === filters.dateRange)?.label
-                : 'Custom range'}
+                : t('dashboard:filterCustomRangeLabel')}
               {' • '}
             </span>
           )}
           {filters.taskStatus !== 'all' && (
             <span>
-              Date:{' '}
+              {t('dashboard:filterDateColonLabel')}
               {typeof filters.dateRange === 'string'
                 ? dateRangeOptions.find((o) => o.value === filters.dateRange)?.label ||
                   filters.dateRange
-                : 'Custom range'}
+                : t('dashboard:filterCustomRangeLabel')}
               {' • '}
             </span>
           )}

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -38,6 +39,7 @@ export function CreateEventDialog({
   onEventCreated,
   trigger,
 }: CreateEventDialogProps) {
+  const { t } = useTranslation(['calendar', 'common']);
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -73,7 +75,7 @@ export function CreateEventDialog({
       setProjects(list || []);
     } catch (error) {
       console.error('Failed to load projects:', error);
-      toast.error('Failed to load projects');
+      toast.error(t('calendar:failedToLoadProjects'));
     }
   };
 
@@ -135,7 +137,7 @@ export function CreateEventDialog({
       onEventCreated?.();
     } catch (error) {
       console.error('Failed to create event:', error);
-      toast.error('Create failed', 'Could not create event');
+      toast.error(t('calendar:createFailedTitle'), t('calendar:couldNotCreateEvent'));
     } finally {
       setLoading(false);
     }
@@ -143,50 +145,50 @@ export function CreateEventDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>{trigger || <Button>New Event</Button>}</DialogTrigger>
+      <DialogTrigger asChild>{trigger || <Button>{t('calendar:newEventTrigger')}</Button>}</DialogTrigger>
       <DialogContent className="sm:max-w-[525px]">
         <DialogHeader>
-          <DialogTitle>Create New Event</DialogTitle>
-          <DialogDescription>Schedule a new event on your calendar.</DialogDescription>
+          <DialogTitle>{t('calendar:createNewEventTitle')}</DialogTitle>
+          <DialogDescription>{t('calendar:scheduleNewEventDesc')}</DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit}>
           <div className="grid gap-4 py-4">
             <div className="grid gap-2">
-              <Label htmlFor="title">Event Title *</Label>
+              <Label htmlFor="title">{t('calendar:eventTitleRequiredLabel')}</Label>
               <Input
                 id="title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Team Meeting"
+                placeholder={t('calendar:eventTitlePlaceholder')}
                 required
               />
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
-                <Label htmlFor="type">Event Type *</Label>
+                <Label htmlFor="type">{t('calendar:eventTypeRequiredLabel')}</Label>
                 <Select value={type} onValueChange={(value) => setType(value as EventType)}>
                   <SelectTrigger id="type">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="meeting">🤝 Meeting</SelectItem>
-                    <SelectItem value="deadline">⏰ Deadline</SelectItem>
-                    <SelectItem value="milestone">🎯 Milestone</SelectItem>
-                    <SelectItem value="reminder">🔔 Reminder</SelectItem>
-                    <SelectItem value="other">📌 Other</SelectItem>
+                    <SelectItem value="meeting">{t('calendar:eventTypeMeetingEmoji')}</SelectItem>
+                    <SelectItem value="deadline">{t('calendar:eventTypeDeadlineEmoji')}</SelectItem>
+                    <SelectItem value="milestone">{t('calendar:eventTypeMilestoneEmoji')}</SelectItem>
+                    <SelectItem value="reminder">{t('calendar:eventTypeReminderEmoji')}</SelectItem>
+                    <SelectItem value="other">{t('calendar:eventTypeOtherEmoji')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
 
               <div className="grid gap-2">
-                <Label htmlFor="project">Link to Project</Label>
+                <Label htmlFor="project">{t('calendar:linkToProjectLabel')}</Label>
                 <Select value={projectId} onValueChange={setProjectId}>
                   <SelectTrigger id="project">
-                    <SelectValue placeholder="No project" />
+                    <SelectValue placeholder={t('calendar:noProjectPlaceholder')} />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="none">None</SelectItem>
+                    <SelectItem value="none">{t('calendar:noneOption')}</SelectItem>
                     {projects.map((p) => (
                       <SelectItem key={p.id} value={p.id}>
                         {p.name}
@@ -198,18 +200,18 @@ export function CreateEventDialog({
             </div>
 
             <div className="grid gap-2">
-              <Label htmlFor="startDate">Date *</Label>
+              <Label htmlFor="startDate">{t('calendar:dateRequiredLabel')}</Label>
               <DatePicker
                 id="startDate"
                 date={startDate}
                 setDate={setStartDate}
-                placeholder="Select date"
+                placeholder={t('calendar:selectDatePlaceholder')}
               />
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
-                <Label htmlFor="startTime">Start Time</Label>
+                <Label htmlFor="startTime">{t('calendar:startTimeLabel')}</Label>
                 <Input
                   id="startTime"
                   type="time"
@@ -219,7 +221,7 @@ export function CreateEventDialog({
               </div>
 
               <div className="grid gap-2">
-                <Label htmlFor="endTime">End Time</Label>
+                <Label htmlFor="endTime">{t('calendar:endTimeLabel')}</Label>
                 <Input
                   id="endTime"
                   type="time"
@@ -233,7 +235,7 @@ export function CreateEventDialog({
             <div className="grid gap-3 rounded-lg border border-border p-3">
               <div className="flex items-center justify-between">
                 <Label htmlFor="repeat-toggle" className="cursor-pointer">
-                  Repeat
+                  {t('calendar:repeatLabel')}
                 </Label>
                 <Switch
                   id="repeat-toggle"
@@ -245,7 +247,7 @@ export function CreateEventDialog({
               {repeatEnabled && (
                 <>
                   <div className="grid gap-2">
-                    <Label>Frequency</Label>
+                    <Label>{t('calendar:frequencyLabel')}</Label>
                     <Select
                       value={repeatFreq}
                       onValueChange={(v) => setRepeatFreq(v as RepeatFreq)}
@@ -254,16 +256,16 @@ export function CreateEventDialog({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="daily">Daily</SelectItem>
-                        <SelectItem value="weekly">Weekly</SelectItem>
-                        <SelectItem value="monthly">Monthly</SelectItem>
-                        <SelectItem value="yearly">Yearly</SelectItem>
+                        <SelectItem value="daily">{t('calendar:recurrenceDaily')}</SelectItem>
+                        <SelectItem value="weekly">{t('calendar:recurrenceWeekly')}</SelectItem>
+                        <SelectItem value="monthly">{t('calendar:recurrenceMonthly')}</SelectItem>
+                        <SelectItem value="yearly">{t('calendar:recurrenceYearly')}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
 
                   <div className="grid gap-2">
-                    <Label>Ends</Label>
+                    <Label>{t('calendar:endsLabel')}</Label>
                     <div className="flex gap-2">
                       <Button
                         type="button"
@@ -271,7 +273,7 @@ export function CreateEventDialog({
                         variant={repeatEnds === 'never' ? 'default' : 'outline'}
                         onClick={() => setRepeatEnds('never')}
                       >
-                        Never
+                        {t('calendar:neverButton')}
                       </Button>
                       <Button
                         type="button"
@@ -279,18 +281,18 @@ export function CreateEventDialog({
                         variant={repeatEnds === 'on' ? 'default' : 'outline'}
                         onClick={() => setRepeatEnds('on')}
                       >
-                        On date
+                        {t('calendar:onDateButton')}
                       </Button>
                     </div>
                   </div>
 
                   {repeatEnds === 'on' && (
                     <div className="grid gap-2">
-                      <Label>End date</Label>
+                      <Label>{t('calendar:endDateLabel')}</Label>
                       <DatePicker
                         date={repeatUntil}
                         setDate={setRepeatUntil}
-                        placeholder="Select end date"
+                        placeholder={t('calendar:selectEndDatePlaceholder')}
                       />
                     </div>
                   )}
@@ -299,12 +301,12 @@ export function CreateEventDialog({
             </div>
 
             <div className="grid gap-2">
-              <Label htmlFor="description">Description (optional)</Label>
+              <Label htmlFor="description">{t('calendar:descriptionOptionalLabel')}</Label>
               <Textarea
                 id="description"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Additional details about the event..."
+                placeholder={t('calendar:additionalDetailsPlaceholder')}
                 rows={3}
               />
             </div>
@@ -317,10 +319,10 @@ export function CreateEventDialog({
               onClick={() => setOpen(false)}
               disabled={loading}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button type="submit" disabled={loading || !title || !startDate}>
-              {loading ? 'Creating...' : 'Create Event'}
+              {loading ? t('calendar:creatingEllipsis') : t('calendar:createEventButton')}
             </Button>
           </DialogFooter>
         </form>

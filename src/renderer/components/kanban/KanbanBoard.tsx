@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { KanbanColumn } from './KanbanColumn';
 import type { Task, TaskStatus } from '@/shared/types';
 
@@ -8,14 +9,18 @@ interface KanbanBoardProps {
   onTaskClick?: (task: Task) => void;
 }
 
-const columns: { id: TaskStatus; title: string; color: string }[] = [
-  { id: 'todo', title: 'To Do', color: '#6366f1' },
-  { id: 'in-progress', title: 'In Progress', color: '#f59e0b' },
-  { id: 'review', title: 'Review', color: '#8b5cf6' },
-  { id: 'done', title: 'Done', color: '#10b981' },
-];
+function getColumns(t: (key: string, opts?: any) => string): { id: TaskStatus; title: string; color: string }[] {
+  return [
+    { id: 'todo', title: t('tasks:statusTodoOption'), color: '#6366f1' },
+    { id: 'in-progress', title: t('tasks:statusInProgressOption'), color: '#f59e0b' },
+    { id: 'review', title: t('tasks:statusReviewLabel'), color: '#8b5cf6' },
+    { id: 'done', title: t('tasks:statusDoneOption'), color: '#10b981' },
+  ];
+}
 
 export function KanbanBoard({ tasks, onTaskUpdate, onTaskClick }: KanbanBoardProps) {
+  const { t } = useTranslation(['tasks', 'common']);
+  const columns = useMemo(() => getColumns(t), [t]);
   const [isDragging, setIsDragging] = useState(false);
 
   // Stable drop handler — only recreated when onTaskUpdate identity changes
@@ -38,7 +43,7 @@ export function KanbanBoard({ tasks, onTaskUpdate, onTaskClick }: KanbanBoardPro
   }, [tasks]);
 
   return (
-    <section aria-label="Kanban board" className="flex gap-4 overflow-x-auto pb-4">
+    <section aria-label={t('tasks:kanbanBoardTab')} className="flex gap-4 overflow-x-auto pb-4">
       {columns.map((column) => (
         <KanbanColumn
           key={column.id}

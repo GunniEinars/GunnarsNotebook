@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { isOverdueRfi } from '../lib/rfiStatus';
 import { printHtmlReport, downloadCSV } from '../lib/exportUtils';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -57,6 +58,10 @@ import { formatDate } from '../lib/dateFormat';
 export type RfiStatus = 'draft' | 'submitted' | 'under_review' | 'answered' | 'closed' | 'rejected';
 export type RfiPriority = 'low' | 'medium' | 'high' | 'critical';
 
+// Translation function shape — module-level helpers (print/CSV/status label
+// lookups) run outside React so they take `t` as a parameter rather than the hook.
+type TFn = (key: string, options?: Record<string, unknown>) => string;
+
 // Rfi derives from the ts-rs–generated wire type (`lib/bindings/Rfi.ts`, the single
 // source of truth from the Rust struct). If Rust renames/retypes/removes a field,
 // this fails to compile — eliminating the silent field-name drift bug class.
@@ -70,20 +75,41 @@ export interface Rfi extends Omit<RfiWire, 'status' | 'priority' | 'projectId'> 
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
-const STATUS_CONFIG: Record<RfiStatus, { label: string; color: string; icon: React.ComponentType<any> }> = {
-  draft:        { label: 'Draft',        color: 'bg-muted text-muted-foreground border-border',                      icon: MessageSquare },
-  submitted:    { label: 'Submitted',    color: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300',      icon: HelpCircle },
-  under_review: { label: 'Under Review', color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300', icon: Clock },
-  answered:     { label: 'Answered',     color: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300',   icon: CheckCircle2 },
-  closed:       { label: 'Closed',       color: 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400',       icon: CheckCircle2 },
-  rejected:     { label: 'Rejected',     color: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300',           icon: XCircle },
+const STATUS_CONFIG: Record<RfiStatus, { color: string; icon: React.ComponentType<any> }> = {
+  draft:        { color: 'bg-muted text-muted-foreground border-border',                      icon: MessageSquare },
+  submitted:    { color: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300',      icon: HelpCircle },
+  under_review: { color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300', icon: Clock },
+  answered:     { color: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300',   icon: CheckCircle2 },
+  closed:       { color: 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400',       icon: CheckCircle2 },
+  rejected:     { color: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300',           icon: XCircle },
+};
+
+const STATUS_LABEL_KEY: Record<RfiStatus, string> = {
+  draft: 'registers:rfiStatusDraft',
+  submitted: 'registers:rfiStatusSubmitted',
+  under_review: 'registers:rfiStatusUnderReview',
+  answered: 'registers:rfiStatusAnswered',
+  closed: 'registers:rfiStatusClosed',
+  rejected: 'registers:rfiStatusRejected',
+};
+
+const PRIORITY_LABEL_KEY: Record<RfiPriority, string> = {
+  low: 'registers:priorityLow',
+  medium: 'registers:priorityMedium',
+  high: 'registers:priorityHigh',
+  critical: 'registers:priorityCritical',
 };
 
 // Safe accessor — an RFI whose status isn't in STATUS_CONFIG (legacy/dirty data) must
 // not crash the page; fall back to a neutral chip showing the raw status string.
-function statusCfg(status: string): { label: string; color: string; icon: React.ComponentType<any> } {
-  return STATUS_CONFIG[status as RfiStatus]
-    ?? { label: status || 'Unknown', color: 'bg-muted text-muted-foreground border-border', icon: STATUS_CONFIG.draft.icon };
+function statusCfg(status: string, t: TFn): { label: string; color: string; icon: React.ComponentType<any> } {
+  const known = STATUS_CONFIG[status as RfiStatus];
+  if (known) return { ...known, label: t(STATUS_LABEL_KEY[status as RfiStatus]) };
+  return { label: status || t('common:unknown'), color: 'bg-muted text-muted-foreground border-border', icon: STATUS_CONFIG.draft.icon };
+}
+
+function priorityLabel(priority: RfiPriority, t: TFn): string {
+  return t(PRIORITY_LABEL_KEY[priority]);
 }
 
 const PRIORITY_COLOR: Record<RfiPriority, string> = {
@@ -122,20 +148,24 @@ function backendToRfi(r: any, projects: Project[]): Rfi {
   };
 }
 
-function exportRfisToCSV(rfis: Rfi[]): boolean {
-  const headers = ['RFI No.', 'Subject', 'Status', 'Priority', 'Raised By', 'Sent To', 'Date Raised', 'Response Due', 'Cost Impact', 'Project', 'Question', 'Response'];
+function exportRfisToCSV(rfis: Rfi[], t: TFn): boolean {
+  const headers = [
+    t('registers:rfiNo'), t('registers:subject'), t('common:status'), t('common:priority'),
+    t('registers:raisedBy'), t('registers:sentTo'), t('registers:dateRaised'), t('registers:responseDue'),
+    t('registers:costImpact'), t('common:project'), t('registers:question'), t('registers:response'),
+  ];
   const rows = rfis.map(r => [
-    r.rfiNo, r.subject, statusCfg(r.status).label, r.priority,
+    r.rfiNo, r.subject, statusCfg(r.status, t).label, r.priority,
     r.raisedBy, r.sentTo,
     r.dateRaised ? formatDate(r.dateRaised) : '',
     r.responseDue ? formatDate(r.responseDue) : '',
-    r.costImpact ? 'Yes' : 'No',
+    r.costImpact ? t('common:yes') : t('common:no'),
     r.projectName || r.projectId, r.question, r.response,
   ]);
   return downloadCSV(headers, rows, `rfi-log-${new Date().toISOString().slice(0, 10)}.csv`);
 }
 
-function printRfiRegister(rfis: Rfi[], projectName = 'All Projects'): boolean {
+function printRfiRegister(rfis: Rfi[], projectName: string, t: TFn): boolean {
   const fmtDate = (ms: number | null) => ms ? formatDate(ms) : '—';
   const now = formatDate(Date.now());
   const today = Date.now();
@@ -165,12 +195,12 @@ function printRfiRegister(rfis: Rfi[], projectName = 'All Projects'): boolean {
     return `<tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'}${overdue ? ';border-left:3px solid #ef4444' : ''}">
       <td style="font-weight:700;font-family:monospace;color:#0f172a;white-space:nowrap">${r.rfiNo || '—'}</td>
       <td style="font-weight:600;color:#0f172a">${r.subject}</td>
-      <td><span style="display:inline-block;padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[r.status]};color:${statusColor[r.status]};border:1px solid ${statusColor[r.status]}40">${statusCfg(r.status).label}</span></td>
-      <td style="font-weight:700;color:${priorityColor[r.priority]}">${r.priority.charAt(0).toUpperCase() + r.priority.slice(1)}</td>
+      <td><span style="display:inline-block;padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[r.status]};color:${statusColor[r.status]};border:1px solid ${statusColor[r.status]}40">${statusCfg(r.status, t).label}</span></td>
+      <td style="font-weight:700;color:${priorityColor[r.priority]}">${priorityLabel(r.priority, t)}</td>
       <td style="color:#475569;font-size:8.5pt">${r.raisedBy || '—'}</td>
       <td style="color:#475569;font-size:8.5pt">${r.sentTo || '—'}</td>
       <td style="color:#64748b;white-space:nowrap;font-size:8.5pt">${fmtDate(r.dateRaised)}</td>
-      <td style="color:${overdue ? '#ef4444' : '#64748b'};font-weight:${overdue ? '700' : '400'};white-space:nowrap;font-size:8.5pt">${fmtDate(r.responseDue)}${overdue ? ' ⚠' : ''}</td>
+      <td style="color:${overdue ? '#ef4444' : '#64748b'};font-weight:${overdue ? '700' : '400'};white-space:nowrap;font-size:8.5pt">${fmtDate(r.responseDue)}${overdue ? t('registers:overdueAllCapsSuffix') : ''}</td>
       <td style="text-align:center;color:${r.costImpact ? '#ea580c' : '#94a3b8'};font-weight:${r.costImpact ? '700' : '400'}">${r.costImpact ? '✓' : '—'}</td>
     </tr>`;
   }).join('');
@@ -184,26 +214,26 @@ function printRfiRegister(rfis: Rfi[], projectName = 'All Projects'): boolean {
           <span class="detail-ref">${r.rfiNo || '—'}</span>
           <span class="detail-subject">${r.subject}</span>
           <span style="margin-left:auto;display:flex;gap:6px;align-items:center">
-            <span style="padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[r.status]};color:${statusColor[r.status]};border:1px solid ${statusColor[r.status]}40">${statusCfg(r.status).label}</span>
-            <span style="font-weight:700;color:${priorityColor[r.priority]};font-size:8pt">${r.priority.toUpperCase()}</span>
+            <span style="padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[r.status]};color:${statusColor[r.status]};border:1px solid ${statusColor[r.status]}40">${statusCfg(r.status, t).label}</span>
+            <span style="font-weight:700;color:${priorityColor[r.priority]};font-size:8pt">${priorityLabel(r.priority, t).toUpperCase()}</span>
           </span>
         </div>
         <div class="detail-meta">
-          Raised by: <strong>${r.raisedBy || '—'}</strong> &nbsp;·&nbsp;
-          Sent to: <strong>${r.sentTo || '—'}</strong> &nbsp;·&nbsp;
-          Date raised: <strong>${fmtDate(r.dateRaised)}</strong> &nbsp;·&nbsp;
-          Response due: <strong style="color:${overdue ? '#ef4444' : 'inherit'}">${fmtDate(r.responseDue)}${overdue ? ' ⚠ OVERDUE' : ''}</strong>
-          ${r.specRef ? ` &nbsp;·&nbsp; Spec Ref: <strong>${r.specRef}</strong>` : ''}
-          ${r.costImpact ? ` &nbsp;·&nbsp; <span style="color:#ea580c;font-weight:700">⚑ Cost Impact${r.costNote ? ': ' + r.costNote : ''}</span>` : ''}
+          ${t('registers:raisedByColon')} <strong>${r.raisedBy || '—'}</strong> &nbsp;·&nbsp;
+          ${t('registers:sentToColon')} <strong>${r.sentTo || '—'}</strong> &nbsp;·&nbsp;
+          ${t('registers:dateRaisedColon')} <strong>${fmtDate(r.dateRaised)}</strong> &nbsp;·&nbsp;
+          ${t('registers:responseDueColon')} <strong style="color:${overdue ? '#ef4444' : 'inherit'}">${fmtDate(r.responseDue)}${overdue ? t('registers:overdueAllCapsSuffix') : ''}</strong>
+          ${r.specRef ? ` &nbsp;·&nbsp; ${t('registers:specRefColon')} <strong>${r.specRef}</strong>` : ''}
+          ${r.costImpact ? ` &nbsp;·&nbsp; <span style="color:#ea580c;font-weight:700">${t('registers:costImpactFlagLabel')}${r.costNote ? ': ' + r.costNote : ''}</span>` : ''}
         </div>
-        ${r.question ? `<div class="detail-section"><div class="detail-label">Question</div><div class="detail-text">${r.question}</div></div>` : ''}
-        ${r.response ? `<div class="detail-section" style="background:#f0fdf4;border-left-color:#22c55e"><div class="detail-label" style="color:#16a34a">Response</div><div class="detail-text">${r.response}</div></div>` : ''}
+        ${r.question ? `<div class="detail-section"><div class="detail-label">${t('registers:question')}</div><div class="detail-text">${r.question}</div></div>` : ''}
+        ${r.response ? `<div class="detail-section" style="background:#f0fdf4;border-left-color:#22c55e"><div class="detail-label" style="color:#16a34a">${t('registers:response')}</div><div class="detail-text">${r.response}</div></div>` : ''}
       </div>`;
     }).join('');
 
   const html = `<!DOCTYPE html><html lang="en"><head>
 <meta charset="UTF-8">
-<title>RFI Log — ${projectName}</title>
+<title>${t('registers:rfiLogTitle')} — ${projectName}</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   @page{size:A4 landscape;margin:0}
@@ -236,44 +266,44 @@ function printRfiRegister(rfis: Rfi[], projectName = 'All Projects'): boolean {
 
 <div class="report-header">
   <div>
-    <div class="report-title">RFI Log</div>
+    <div class="report-title">${t('registers:rfiLogTitle')}</div>
     <div class="report-sub">${projectName}</div>
   </div>
-  <div class="report-date">Generated ${now}<br>${rfis.length} RFI${rfis.length !== 1 ? 's' : ''}</div>
+  <div class="report-date">${t('registers:generatedOn', { date: now })}<br>${rfis.length === 1 ? t('registers:rfiCountOne', { n: rfis.length }) : t('registers:rfiCountOther', { n: rfis.length })}</div>
 </div>
 
 <div class="stats">
-  <div class="stat"><div class="stat-val">${summary.total}</div><div class="stat-lbl">Total RFIs</div></div>
-  <div class="stat" style="background:#eff6ff;border-color:#bfdbfe"><div class="stat-val" style="color:#2563eb">${summary.open}</div><div class="stat-lbl">Open</div></div>
-  <div class="stat" style="background:#f0fdf4;border-color:#bbf7d0"><div class="stat-val" style="color:#16a34a">${summary.answered}</div><div class="stat-lbl">Answered / Closed</div></div>
-  <div class="stat" style="background:#fef2f2;border-color:#fecaca"><div class="stat-val" style="color:#dc2626">${summary.overdue}</div><div class="stat-lbl">Overdue</div></div>
-  <div class="stat" style="background:#fff7ed;border-color:#fed7aa"><div class="stat-val" style="color:#ea580c">${summary.costImpact}</div><div class="stat-lbl">Cost Impact</div></div>
+  <div class="stat"><div class="stat-val">${summary.total}</div><div class="stat-lbl">${t('registers:totalRfis')}</div></div>
+  <div class="stat" style="background:#eff6ff;border-color:#bfdbfe"><div class="stat-val" style="color:#2563eb">${summary.open}</div><div class="stat-lbl">${t('registers:open')}</div></div>
+  <div class="stat" style="background:#f0fdf4;border-color:#bbf7d0"><div class="stat-val" style="color:#16a34a">${summary.answered}</div><div class="stat-lbl">${t('registers:answeredOrClosed')}</div></div>
+  <div class="stat" style="background:#fef2f2;border-color:#fecaca"><div class="stat-val" style="color:#dc2626">${summary.overdue}</div><div class="stat-lbl">${t('registers:overdue')}</div></div>
+  <div class="stat" style="background:#fff7ed;border-color:#fed7aa"><div class="stat-val" style="color:#ea580c">${summary.costImpact}</div><div class="stat-lbl">${t('registers:costImpact')}</div></div>
 </div>
 
-<div class="section-title">RFI Register</div>
+<div class="section-title">${t('registers:rfiRegisterSectionTitle')}</div>
 <table>
   <thead><tr>
-    <th style="width:70px">RFI No.</th>
-    <th>Subject</th>
-    <th style="width:100px">Status</th>
-    <th style="width:70px">Priority</th>
-    <th style="width:100px">Raised By</th>
-    <th style="width:110px">Sent To</th>
-    <th style="width:75px">Date Raised</th>
-    <th style="width:80px">Due</th>
-    <th style="width:40px;text-align:center">Cost</th>
+    <th style="width:70px">${t('registers:rfiNo')}</th>
+    <th>${t('registers:subject')}</th>
+    <th style="width:100px">${t('common:status')}</th>
+    <th style="width:70px">${t('common:priority')}</th>
+    <th style="width:100px">${t('registers:raisedBy')}</th>
+    <th style="width:110px">${t('registers:sentTo')}</th>
+    <th style="width:75px">${t('registers:dateRaised')}</th>
+    <th style="width:80px">${t('registers:due')}</th>
+    <th style="width:40px;text-align:center">${t('registers:cost')}</th>
   </tr></thead>
-  <tbody>${tableRows || '<tr><td colspan="9" style="text-align:center;color:#94a3b8;font-style:italic;padding:16px">No RFIs logged.</td></tr>'}</tbody>
+  <tbody>${tableRows || `<tr><td colspan="9" style="text-align:center;color:#94a3b8;font-style:italic;padding:16px">${t('registers:noRfisLogged')}</td></tr>`}</tbody>
 </table>
 
 ${detailSections ? `
   <div class="page-break"></div>
-  <div class="section-title" style="margin-top:0">RFI Details</div>
+  <div class="section-title" style="margin-top:0">${t('registers:rfiDetailsSectionTitle')}</div>
   ${detailSections}
 ` : ''}
 
 <div class="footer">
-  <span>RFI Log — ${projectName}</span>
+  <span>${t('registers:rfiLogTitle')} — ${projectName}</span>
   <span>GunnarsNotebook · ${now}</span>
 </div>
 </body></html>`;
@@ -281,8 +311,8 @@ ${detailSections ? `
   return printHtmlReport(html);
 }
 
-function printRfi(r: Rfi) {
-  const sc = statusCfg(r.status);
+function printRfi(r: Rfi, t: TFn) {
+  const sc = statusCfg(r.status, t);
   const badgeColors: Record<RfiStatus, string> = {
     draft: '#94a3b8', submitted: '#3b82f6', under_review: '#f59e0b',
     answered: '#22c55e', closed: '#6b7280', rejected: '#ef4444',
@@ -305,7 +335,7 @@ function printRfi(r: Rfi) {
 </style></head><body>
 <div class="header">
   <div>
-    <p style="font-size:10px;color:#888;text-transform:uppercase;font-weight:700;margin-bottom:4px;">Request for Information</p>
+    <p style="font-size:10px;color:#888;text-transform:uppercase;font-weight:700;margin-bottom:4px;">${t('registers:requestForInformation')}</p>
     <h1>${r.rfiNo ? `RFI ${r.rfiNo}` : 'RFI'}</h1>
     <p class="subtitle">${r.projectName || r.projectId} &nbsp;&bull;&nbsp; ${formatDate(Date.now())}</p>
   </div>
@@ -313,16 +343,16 @@ function printRfi(r: Rfi) {
 </div>
 <p class="subject">${r.subject}</p>
 <div class="grid2">
-  <div class="field"><label>Raised By</label><span>${r.raisedBy || '—'}</span></div>
-  <div class="field"><label>Sent To</label><span>${r.sentTo || '—'}</span></div>
-  <div class="field"><label>Date Raised</label><span>${r.dateRaised ? formatDate(r.dateRaised) : '—'}</span></div>
-  <div class="field"><label>Response Due</label><span>${r.responseDue ? formatDate(r.responseDue) : '—'}</span></div>
-  <div class="field"><label>Priority</label><span style="font-weight:600;">${r.priority.charAt(0).toUpperCase() + r.priority.slice(1)}</span></div>
-  <div class="field"><label>Spec. Reference</label><span>${r.specRef || '—'}</span></div>
+  <div class="field"><label>${t('registers:raisedBy')}</label><span>${r.raisedBy || '—'}</span></div>
+  <div class="field"><label>${t('registers:sentTo')}</label><span>${r.sentTo || '—'}</span></div>
+  <div class="field"><label>${t('registers:dateRaised')}</label><span>${r.dateRaised ? formatDate(r.dateRaised) : '—'}</span></div>
+  <div class="field"><label>${t('registers:responseDue')}</label><span>${r.responseDue ? formatDate(r.responseDue) : '—'}</span></div>
+  <div class="field"><label>${t('common:priority')}</label><span style="font-weight:600;">${priorityLabel(r.priority, t)}</span></div>
+  <div class="field"><label>${t('registers:specReference')}</label><span>${r.specRef || '—'}</span></div>
 </div>
-${r.question ? `<div class="section"><div class="section-title">Question</div><p>${r.question.replace(/\n/g, '<br>')}</p></div>` : ''}
-${r.response ? `<div class="section"><div class="section-title">Response</div><p>${r.response.replace(/\n/g, '<br>')}</p></div>` : ''}
-${r.costImpact ? `<div class="cost-alert">⚠ Cost Impact${r.costNote ? ` — ${r.costNote}` : ''}</div>` : ''}
+${r.question ? `<div class="section"><div class="section-title">${t('registers:question')}</div><p>${r.question.replace(/\n/g, '<br>')}</p></div>` : ''}
+${r.response ? `<div class="section"><div class="section-title">${t('registers:response')}</div><p>${r.response.replace(/\n/g, '<br>')}</p></div>` : ''}
+${r.costImpact ? `<div class="cost-alert">${t('registers:costImpactWarningLabel')}${r.costNote ? ` — ${r.costNote}` : ''}</div>` : ''}
 </body></html>`;
   printHtmlReport(html);
 }
@@ -340,6 +370,7 @@ interface RfiFormProps {
 
 function RfiForm({ open, onOpenChange, initial, projects, defaultProjectId, onSaved }: RfiFormProps) {
   const toast = useToast();
+  const { t } = useTranslation(['registers', 'common']);
   const [loading, setLoading] = useState(false);
   const [rfiNo, setRfiNo] = useState('');
   const [subject, setSubject] = useState('');
@@ -390,17 +421,17 @@ function RfiForm({ open, onOpenChange, initial, projects, defaultProjectId, onSa
       if (initial) {
         await tauriAdapter.invoke('rfi:update', { id: initial.id, data: payload });
         emitDataChanged({ type: 'rfi', action: 'update', id: initial.id });
-        toast.success('RFI updated');
+        toast.success(t('registers:rfiUpdated'));
       } else {
         const rfi = await tauriAdapter.invoke<any>('rfi:create', payload);
         if (rfi) emitDataChanged({ type: 'rfi', action: 'create', id: rfi.id });
-        toast.success('RFI created');
+        toast.success(t('registers:rfiCreated'));
       }
       onOpenChange(false);
       onSaved();
     } catch (err) {
       console.error('[RfiForm] save failed:', err);
-      toast.error('Failed to save RFI');
+      toast.error(t('registers:rfiSaveFailed'));
     } finally {
       setLoading(false);
     }
@@ -410,14 +441,14 @@ function RfiForm({ open, onOpenChange, initial, projects, defaultProjectId, onSa
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[600px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{initial ? 'Edit RFI' : 'New RFI'}</DialogTitle>
+          <DialogTitle>{initial ? t('registers:editRfi') : t('registers:newRfi')}</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="grid gap-3 py-2">
           {/* Row 1: Project */}
           <div className="grid gap-1.5">
-            <Label>Project</Label>
+            <Label>{t('common:project')}</Label>
             <Select value={projectId} onValueChange={setProjectId}>
-              <SelectTrigger><SelectValue placeholder="Select project" /></SelectTrigger>
+              <SelectTrigger><SelectValue placeholder={t('registers:selectProject')} /></SelectTrigger>
               <SelectContent>
                 {projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
               </SelectContent>
@@ -426,38 +457,38 @@ function RfiForm({ open, onOpenChange, initial, projects, defaultProjectId, onSa
           {/* Row 2: RFI No + Subject */}
           <div className="grid grid-cols-4 gap-3">
             <div className="grid gap-1.5 col-span-1">
-              <Label>RFI No.</Label>
+              <Label>{t('registers:rfiNo')}</Label>
               <Input value={rfiNo} onChange={(e) => setRfiNo(e.target.value)} placeholder="RFI-001" />
             </div>
             <div className="grid gap-1.5 col-span-3">
-              <Label>Subject *</Label>
-              <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Brief RFI subject" required />
+              <Label>{t('registers:subjectRequired')}</Label>
+              <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder={t('registers:subjectPlaceholder')} required />
             </div>
           </div>
           {/* Row 3: Spec Ref + Priority + Status */}
           <div className="grid grid-cols-3 gap-3">
             <div className="grid gap-1.5">
-              <Label>Spec. Reference</Label>
-              <Input value={specRef} onChange={(e) => setSpecRef(e.target.value)} placeholder="Clause / Drawing ref" />
+              <Label>{t('registers:specReference')}</Label>
+              <Input value={specRef} onChange={(e) => setSpecRef(e.target.value)} placeholder={t('registers:specRefPlaceholder')} />
             </div>
             <div className="grid gap-1.5">
-              <Label>Priority</Label>
+              <Label>{t('common:priority')}</Label>
               <Select value={priority} onValueChange={(v) => setPriority(v as RfiPriority)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="low">Low</SelectItem>
-                  <SelectItem value="medium">Medium</SelectItem>
-                  <SelectItem value="high">High</SelectItem>
-                  <SelectItem value="critical">Critical</SelectItem>
+                  <SelectItem value="low">{t('registers:priorityLow')}</SelectItem>
+                  <SelectItem value="medium">{t('registers:priorityMedium')}</SelectItem>
+                  <SelectItem value="high">{t('registers:priorityHigh')}</SelectItem>
+                  <SelectItem value="critical">{t('registers:priorityCritical')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="grid gap-1.5">
-              <Label>Status</Label>
+              <Label>{t('common:status')}</Label>
               <Select value={status} onValueChange={(v) => setStatus(v as RfiStatus)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {Object.entries(STATUS_CONFIG).map(([k, v]) => <SelectItem key={k} value={k}>{v.label}</SelectItem>)}
+                  {Object.keys(STATUS_CONFIG).map((k) => <SelectItem key={k} value={k}>{t(STATUS_LABEL_KEY[k as RfiStatus])}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
@@ -465,34 +496,34 @@ function RfiForm({ open, onOpenChange, initial, projects, defaultProjectId, onSa
           {/* Row 4: Raised By + Sent To */}
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5">
-              <Label>Raised By</Label>
-              <Input value={raisedBy} onChange={(e) => setRaisedBy(e.target.value)} placeholder="Your name / team" />
+              <Label>{t('registers:raisedBy')}</Label>
+              <Input value={raisedBy} onChange={(e) => setRaisedBy(e.target.value)} placeholder={t('registers:raisedByPlaceholder')} />
             </div>
             <div className="grid gap-1.5">
-              <Label>Sent To</Label>
-              <Input value={sentTo} onChange={(e) => setSentTo(e.target.value)} placeholder="Client / consultant" />
+              <Label>{t('registers:sentTo')}</Label>
+              <Input value={sentTo} onChange={(e) => setSentTo(e.target.value)} placeholder={t('registers:sentToPlaceholder')} />
             </div>
           </div>
           {/* Row 5: Dates */}
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5">
-              <Label>Date Raised</Label>
-              <DatePicker date={dateRaised} setDate={setDateRaised} placeholder="Pick date" />
+              <Label>{t('registers:dateRaised')}</Label>
+              <DatePicker date={dateRaised} setDate={setDateRaised} placeholder={t('registers:pickDate')} />
             </div>
             <div className="grid gap-1.5">
-              <Label>Response Due</Label>
-              <DatePicker date={responseDue} setDate={setResponseDue} placeholder="Pick date" />
+              <Label>{t('registers:responseDue')}</Label>
+              <DatePicker date={responseDue} setDate={setResponseDue} placeholder={t('registers:pickDate')} />
             </div>
           </div>
           {/* Question */}
           <div className="grid gap-1.5">
-            <Label>Question / Description</Label>
-            <Textarea value={question} onChange={(e) => setQuestion(e.target.value)} rows={3} placeholder="Describe the question or clarification needed…" />
+            <Label>{t('registers:questionDescription')}</Label>
+            <Textarea value={question} onChange={(e) => setQuestion(e.target.value)} rows={3} placeholder={t('registers:questionPlaceholder')} />
           </div>
           {/* Response */}
           <div className="grid gap-1.5">
-            <Label>Response Received</Label>
-            <Textarea value={response} onChange={(e) => setResponse(e.target.value)} rows={2} placeholder="Fill in when response is received…" />
+            <Label>{t('registers:responseReceived')}</Label>
+            <Textarea value={response} onChange={(e) => setResponse(e.target.value)} rows={2} placeholder={t('registers:responsePlaceholder')} />
           </div>
           {/* Cost Impact */}
           <div className="flex items-center gap-3">
@@ -504,19 +535,19 @@ function RfiForm({ open, onOpenChange, initial, projects, defaultProjectId, onSa
               className="h-4 w-4 rounded border-input"
             />
             <Label htmlFor="costImpact" className="cursor-pointer flex items-center gap-1.5">
-              <DollarSign className="h-3.5 w-3.5" />Has Cost / Programme Impact
+              <DollarSign className="h-3.5 w-3.5" />{t('registers:hasCostImpact')}
             </Label>
           </div>
           {costImpact && (
             <div className="grid gap-1.5">
-              <Label>Cost / Impact Note</Label>
-              <Input value={costNote} onChange={(e) => setCostNote(e.target.value)} placeholder="Estimated cost or programme impact…" />
+              <Label>{t('registers:costImpactNote')}</Label>
+              <Input value={costNote} onChange={(e) => setCostNote(e.target.value)} placeholder={t('registers:costImpactNotePlaceholder')} />
             </div>
           )}
           <DialogFooter className="mt-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t('common:cancel')}</Button>
             <Button type="submit" disabled={loading || !subject.trim() || !projectId}>
-              {loading ? 'Saving…' : initial ? 'Save Changes' : 'Create RFI'}
+              {loading ? t('common:saving') : initial ? t('registers:saveChanges') : t('registers:createRfi')}
             </Button>
           </DialogFooter>
         </form>
@@ -538,8 +569,9 @@ function Field({ label, value, block }: { label: string; value?: string | number
 }
 
 function RfiDetailDialog({ rfi, onClose, onEdit }: { rfi: Rfi | null; onClose: () => void; onEdit: (r: Rfi) => void }) {
+  const { t } = useTranslation(['registers', 'common']);
   if (!rfi) return null;
-  const sc = statusCfg(rfi.status);
+  const sc = statusCfg(rfi.status, t);
   const isOverdue = rfi.responseDue && rfi.responseDue < Date.now() && !['answered', 'closed'].includes(rfi.status);
   return (
     <Dialog open={!!rfi} onOpenChange={(v) => !v && onClose()}>
@@ -553,30 +585,30 @@ function RfiDetailDialog({ rfi, onClose, onEdit }: { rfi: Rfi | null; onClose: (
                   {sc.label}
                 </span>
                 <span className={`text-xs font-medium ${PRIORITY_COLOR[rfi.priority]}`}>
-                  {rfi.priority.charAt(0).toUpperCase() + rfi.priority.slice(1)}
+                  {priorityLabel(rfi.priority, t)}
                 </span>
               </div>
             </div>
             <Button size="sm" variant="outline" className="shrink-0 mt-0.5" onClick={() => { onEdit(rfi); onClose(); }}>
-              <Edit2 className="h-3.5 w-3.5 mr-1.5" />Edit
+              <Edit2 className="h-3.5 w-3.5 mr-1.5" />{t('common:edit')}
             </Button>
           </div>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-2">
-          <Field label="Project" value={rfi.projectName || rfi.projectId} />
-          <Field label="RFI No." value={rfi.rfiNo} />
-          <Field label="Spec. Reference" value={rfi.specRef} />
-          <Field label="Raised By" value={rfi.raisedBy} />
-          <Field label="Sent To" value={rfi.sentTo} />
-          <Field label="Date Raised" value={rfi.dateRaised ? formatDate(rfi.dateRaised) : null} />
-          <Field label="Response Due" value={rfi.responseDue ? `${formatDate(rfi.responseDue)}${isOverdue ? ' ⚠ Overdue' : ''}` : null} />
-          <Field label="Question" value={rfi.question} block />
-          <Field label="Response" value={rfi.response} block />
+          <Field label={t('common:project')} value={rfi.projectName || rfi.projectId} />
+          <Field label={t('registers:rfiNo')} value={rfi.rfiNo} />
+          <Field label={t('registers:specReference')} value={rfi.specRef} />
+          <Field label={t('registers:raisedBy')} value={rfi.raisedBy} />
+          <Field label={t('registers:sentTo')} value={rfi.sentTo} />
+          <Field label={t('registers:dateRaised')} value={rfi.dateRaised ? formatDate(rfi.dateRaised) : null} />
+          <Field label={t('registers:responseDue')} value={rfi.responseDue ? `${formatDate(rfi.responseDue)}${isOverdue ? t('registers:overdueInlineSuffix') : ''}` : null} />
+          <Field label={t('registers:question')} value={rfi.question} block />
+          <Field label={t('registers:response')} value={rfi.response} block />
           {rfi.costImpact && (
             <div className="col-span-2">
-              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">Cost / Impact Note</div>
+              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">{t('registers:costImpactNote')}</div>
               <div className="text-sm text-amber-600 dark:text-amber-400">
-                ⚠ Has cost/programme impact{rfi.costNote ? ` — ${rfi.costNote}` : ''}
+                {t('registers:hasCostImpactNote')}{rfi.costNote ? ` — ${rfi.costNote}` : ''}
               </div>
             </div>
           )}
@@ -592,6 +624,7 @@ function RfiDetailDialog({ rfi, onClose, onEdit }: { rfi: Rfi | null; onClose: (
 
 export function RfiLog() {
   const toast = useToast();
+  const { t } = useTranslation(['registers', 'common']);
   const [rfis, setRfis] = useState<Rfi[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
@@ -664,11 +697,11 @@ export function RfiLog() {
     try {
       await tauriAdapter.invoke('rfi:delete', deleting.id);
       emitDataChanged({ type: 'rfi', action: 'delete', id: deleting.id });
-      toast.success('RFI deleted');
+      toast.success(t('registers:rfiDeleted'));
       setDeleting(null);
       load();
     } catch {
-      toast.error('Failed to delete');
+      toast.error(t('common:deleteFailed'));
     }
   };
 
@@ -679,7 +712,7 @@ export function RfiLog() {
     reader.onload = (ev) => {
       const text = ev.target?.result as string;
       const lines = text.split(/\r?\n/).filter(Boolean);
-      if (lines.length < 2) { toast.error('CSV must have a header row and at least one data row'); return; }
+      if (lines.length < 2) { toast.error(t('registers:csvHeaderRowRequired')); return; }
       const headers = lines[0].split(',').map((h) => h.replace(/^"|"$/g, '').trim().toLowerCase());
       const rows = lines.slice(1).map((line) => {
         const vals = line.match(/(".*?"|[^,]+|(?<=,)(?=,)|(?<=,)$|^(?=,))/g) || [];
@@ -725,12 +758,12 @@ export function RfiLog() {
         created++;
       }
       emitDataChanged({ type: 'rfi', action: 'create', id: '' });
-      toast.success(`Imported ${created} RFI${created !== 1 ? 's' : ''}`);
+      toast.success(created === 1 ? t('registers:importRfiCountOne', { n: created }) : t('registers:importRfiCountOther', { n: created }));
       setCsvModalOpen(false);
       setCsvRows([]);
       load();
     } catch (err) {
-      toast.error('Import failed');
+      toast.error(t('registers:csvImportFailed'));
       console.error('[RfiLog] CSV import error:', err);
     } finally {
       setCsvImporting(false);
@@ -770,11 +803,11 @@ export function RfiLog() {
         await tauriAdapter.invoke('rfi:delete', id);
       }
       emitDataChanged({ type: 'rfi', action: 'delete', id: '' });
-      toast.success(`Deleted ${selectedIds.size} RFI${selectedIds.size !== 1 ? 's' : ''}`);
+      toast.success(selectedIds.size === 1 ? t('registers:deletedRfiCountOne', { n: selectedIds.size }) : t('registers:deletedRfiCountOther', { n: selectedIds.size }));
       setSelectedIds(new Set());
       load();
     } catch {
-      toast.error('Bulk delete failed');
+      toast.error(t('registers:bulkDeleteFailed'));
     } finally {
       setBulkDeleting(false);
     }
@@ -797,54 +830,54 @@ export function RfiLog() {
         <div className="flex items-center gap-3">
           <ClipboardList className="h-5 w-5 text-primary" />
           <div>
-            <h1 className="text-lg font-semibold">RFI Log</h1>
-            <p className="text-xs text-muted-foreground">Requests for Information — track, send, and close</p>
+            <h1 className="text-lg font-semibold">{t('registers:rfiLogTitle')}</h1>
+            <p className="text-xs text-muted-foreground">{t('registers:rfiLogSubtitle')}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
           {overdue > 0 && (
             <span className="flex items-center gap-1 rounded-full bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300 px-3 py-1 text-xs font-semibold">
-              <AlertTriangle className="h-3 w-3" />{overdue} overdue
+              <AlertTriangle className="h-3 w-3" />{t('registers:overdueCountLabel', { n: overdue })}
             </span>
           )}
           <button
             onClick={() => setCompact(c => !c)}
             className={`h-8 px-2.5 rounded border text-xs font-medium transition-colors ${compact ? 'bg-primary/10 border-primary/30 text-primary' : 'border-border text-muted-foreground hover:text-foreground'}`}
-            title="Toggle compact rows"
+            title={t('registers:toggleCompactRows')}
           >
-            {compact ? 'Comfortable' : 'Compact'}
+            {compact ? t('registers:comfortable') : t('registers:compact')}
           </button>
           <button
             onClick={() => setShowCols(s => ({ ...s, raisedBy: !s.raisedBy }))}
             className={`h-8 px-2.5 rounded border text-xs font-medium transition-colors ${!showCols.raisedBy ? 'bg-muted border-border text-muted-foreground line-through' : 'border-border text-muted-foreground hover:text-foreground'}`}
-            title="Toggle Raised By column"
-          >From</button>
+            title={t('registers:toggleRaisedByColumn')}
+          >{t('registers:fromColumnShort')}</button>
           <button
             onClick={() => setShowCols(s => ({ ...s, sentTo: !s.sentTo }))}
             className={`h-8 px-2.5 rounded border text-xs font-medium transition-colors ${!showCols.sentTo ? 'bg-muted border-border text-muted-foreground line-through' : 'border-border text-muted-foreground hover:text-foreground'}`}
-            title="Toggle Sent To column"
-          >To</button>
+            title={t('registers:toggleSentToColumn')}
+          >{t('registers:toColumnShort')}</button>
           <Button variant="outline" size="sm" className="gap-1.5 h-8 text-xs" onClick={() => {
-            const pName = projectFilter !== 'all' ? projects.find(p => p.id === projectFilter)?.name : 'All Projects';
-            const ok = printRfiRegister(filtered, pName);
-            if (ok) toast.success('Report sent to printer'); else toast.error('Could not open print dialog');
+            const pName = projectFilter !== 'all' ? projects.find(p => p.id === projectFilter)?.name : t('registers:allProjects');
+            const ok = printRfiRegister(filtered, pName || t('registers:allProjects'), t);
+            if (ok) toast.success(t('registers:reportSentToPrinter')); else toast.error(t('registers:printDialogFailed'));
           }} disabled={filtered.length === 0}>
-            <Printer className="h-3.5 w-3.5" />Report
+            <Printer className="h-3.5 w-3.5" />{t('registers:reportButton')}
           </Button>
           <Button variant="outline" size="sm" className="gap-1.5 h-8 text-xs" onClick={() => {
-            const ok = exportRfisToCSV(filtered);
-            if (ok) toast.success(`Exported ${filtered.length} RFI${filtered.length !== 1 ? 's' : ''} to CSV`); else toast.error('CSV export failed');
+            const ok = exportRfisToCSV(filtered, t);
+            if (ok) toast.success(filtered.length === 1 ? t('registers:exportedRfisToCsvOne', { n: filtered.length }) : t('registers:exportedRfisToCsvOther', { n: filtered.length })); else toast.error(t('registers:csvExportFailed'));
           }} disabled={filtered.length === 0}>
             <Download className="h-3.5 w-3.5" />CSV
           </Button>
-          <label title="Import RFIs from CSV">
+          <label title={t('registers:importRfisFromCsv')}>
             <Button variant="outline" size="sm" className="gap-1.5 h-8 text-xs pointer-events-none" asChild>
-              <span><Upload className="h-3.5 w-3.5" />Import</span>
+              <span><Upload className="h-3.5 w-3.5" />{t('common:import')}</span>
             </Button>
             <input type="file" accept=".csv" className="hidden" onChange={handleCsvFile} />
           </label>
           <Button onClick={() => { setEditing(null); setFormOpen(true); }} size="sm" className="gap-1.5">
-            <Plus className="h-4 w-4" />New RFI
+            <Plus className="h-4 w-4" />{t('registers:newRfi')}
           </Button>
         </div>
       </div>
@@ -861,33 +894,33 @@ export function RfiLog() {
               className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium border transition-all ${statusFilter === s ? 'ring-2 ring-primary' : ''} ${cfg.color}`}
             >
               <Icon className="h-3 w-3" />
-              {cfg.label}
+              {t(STATUS_LABEL_KEY[s])}
               <span className="font-bold ml-0.5">{counts[s] || 0}</span>
             </button>
           );
         })}
-        <span className="ml-auto text-xs text-muted-foreground self-center">{rfis.length} total</span>
+        <span className="ml-auto text-xs text-muted-foreground self-center">{t('registers:totalCount', { n: rfis.length })}</span>
       </div>
 
       {/* Filter bar */}
       <div className="flex items-center gap-2 px-6 py-2 border-b shrink-0 flex-wrap">
         <Filter className="h-3.5 w-3.5 text-muted-foreground" />
-        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search subject, RFI no…" className="h-7 w-52 text-sm" />
+        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('registers:rfiSearchPlaceholder')} className="h-7 w-52 text-sm" />
         <Select value={projectFilter} onValueChange={setProjectFilter}>
-          <SelectTrigger className="h-7 w-40 text-xs"><SelectValue placeholder="All Projects" /></SelectTrigger>
+          <SelectTrigger className="h-7 w-40 text-xs"><SelectValue placeholder={t('registers:allProjects')} /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Projects</SelectItem>
+            <SelectItem value="all">{t('registers:allProjects')}</SelectItem>
             {projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
           </SelectContent>
         </Select>
         <Select value={priorityFilter} onValueChange={setPriorityFilter}>
-          <SelectTrigger className="h-7 w-36 text-xs"><SelectValue placeholder="All Priorities" /></SelectTrigger>
+          <SelectTrigger className="h-7 w-36 text-xs"><SelectValue placeholder={t('registers:allPriorities')} /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Priorities</SelectItem>
-            <SelectItem value="low">Low</SelectItem>
-            <SelectItem value="medium">Medium</SelectItem>
-            <SelectItem value="high">High</SelectItem>
-            <SelectItem value="critical">Critical</SelectItem>
+            <SelectItem value="all">{t('registers:allPriorities')}</SelectItem>
+            <SelectItem value="low">{t('registers:priorityLow')}</SelectItem>
+            <SelectItem value="medium">{t('registers:priorityMedium')}</SelectItem>
+            <SelectItem value="high">{t('registers:priorityHigh')}</SelectItem>
+            <SelectItem value="critical">{t('registers:priorityCritical')}</SelectItem>
           </SelectContent>
         </Select>
         {overdueOnly && (
@@ -895,39 +928,39 @@ export function RfiLog() {
             onClick={() => setOverdueOnly(false)}
             className="flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 border border-red-300 dark:border-red-700"
           >
-            Overdue only <X className="h-2.5 w-2.5" />
+            {t('registers:overdueOnlyFilter')} <X className="h-2.5 w-2.5" />
           </button>
         )}
         {hasFilters && (
           <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={() => { setProjectFilter('all'); setStatusFilter('all'); setPriorityFilter('all'); setOverdueOnly(false); setSearch(''); }}>
-            <X className="h-3 w-3" />Clear
+            <X className="h-3 w-3" />{t('common:clear')}
           </Button>
         )}
-        <span className="ml-auto text-xs text-muted-foreground">{filtered.length} of {rfis.length}</span>
+        <span className="ml-auto text-xs text-muted-foreground">{t('registers:filteredOfTotal', { filtered: filtered.length, total: rfis.length })}</span>
       </div>
 
       {/* Table */}
       <div className="flex-1 overflow-y-auto">
         {loading ? (
-          <div className="flex items-center justify-center h-40 text-muted-foreground text-sm">Loading…</div>
+          <div className="flex items-center justify-center h-40 text-muted-foreground text-sm">{t('common:loading')}</div>
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-60 gap-3 text-muted-foreground">
             <HelpCircle className="h-10 w-10 opacity-30" />
-            <p className="text-sm">{hasFilters ? 'No RFIs match your filters.' : 'No RFIs yet. Create your first one.'}</p>
-            {!hasFilters && <Button size="sm" onClick={() => { setEditing(null); setFormOpen(true); }}>New RFI</Button>}
+            <p className="text-sm">{hasFilters ? t('registers:noRfisMatchFilters') : t('registers:noRfisYet')}</p>
+            {!hasFilters && <Button size="sm" onClick={() => { setEditing(null); setFormOpen(true); }}>{t('registers:newRfi')}</Button>}
           </div>
         ) : (
           <>
           {selectedIds.size > 0 && (
             <div className="mx-4 mt-3 mb-1 flex items-center gap-3 px-3 py-2 rounded-lg bg-primary/5 border border-primary/20">
-              <span className="text-sm font-medium text-primary">{selectedIds.size} selected</span>
+              <span className="text-sm font-medium text-primary">{t('registers:selectedCount', { n: selectedIds.size })}</span>
               <Button size="sm" variant="outline" onClick={toggleSelectAll} className="h-7 gap-1 text-xs">
                 {allSelected ? <Square className="h-3 w-3" /> : <CheckSquare2 className="h-3 w-3" />}
-                {allSelected ? 'Deselect all' : 'Select all'}
+                {allSelected ? t('registers:deselectAll') : t('registers:selectAll')}
               </Button>
               <Button size="sm" variant="destructive" onClick={handleBulkDelete} disabled={bulkDeleting} className="h-7 gap-1 text-xs ml-auto">
                 <Trash2 className="h-3 w-3" />
-                {bulkDeleting ? 'Deleting…' : `Delete ${selectedIds.size}`}
+                {bulkDeleting ? t('common:deleting') : t('registers:deleteCount', { n: selectedIds.size })}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())} className="h-7 w-7 p-0">
                 <X className="h-3 w-3" />
@@ -945,19 +978,19 @@ export function RfiLog() {
                     onChange={toggleSelectAll}
                   />
                 </th>
-                <th className="text-left px-4 py-2 w-24">RFI No.</th>
-                <th className="text-left px-4 py-2">Subject</th>
-                {showCols.raisedBy && <th className="text-left px-4 py-2 w-28">Raised By</th>}
-                {showCols.sentTo && <th className="text-left px-4 py-2 w-32">Sent To</th>}
-                <th className="text-left px-4 py-2 w-28">Due</th>
-                <th className="text-left px-4 py-2 w-36">Status</th>
+                <th className="text-left px-4 py-2 w-24">{t('registers:rfiNo')}</th>
+                <th className="text-left px-4 py-2">{t('registers:subject')}</th>
+                {showCols.raisedBy && <th className="text-left px-4 py-2 w-28">{t('registers:raisedBy')}</th>}
+                {showCols.sentTo && <th className="text-left px-4 py-2 w-32">{t('registers:sentTo')}</th>}
+                <th className="text-left px-4 py-2 w-28">{t('registers:due')}</th>
+                <th className="text-left px-4 py-2 w-36">{t('common:status')}</th>
                 <th className="px-4 py-2 w-20"></th>
               </tr>
             </thead>
             <tbody>
               <AnimatePresence initial={false}>
                 {filtered.map((r) => {
-                  const sc = statusCfg(r.status);
+                  const sc = statusCfg(r.status, t);
                   const StatusIcon = sc.icon;
                   // Was hand-rolled: `!['answered','closed'].includes(status)`,
                   // which counts a REJECTED RFI — and any unknown status — as
@@ -988,7 +1021,7 @@ export function RfiLog() {
                         </td>
                         <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'}`}>
                           <div className="font-mono text-xs font-semibold">{r.rfiNo || '—'}</div>
-                          {!compact && <div className={`text-xs font-medium ${PRIORITY_COLOR[r.priority]}`}>{r.priority}</div>}
+                          {!compact && <div className={`text-xs font-medium ${PRIORITY_COLOR[r.priority]}`}>{priorityLabel(r.priority, t)}</div>}
                         </td>
                         <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'}`}>
                           <div className="font-medium line-clamp-1">{r.subject}</div>
@@ -1008,11 +1041,11 @@ export function RfiLog() {
                           <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium border ${sc.color}`}>
                             <StatusIcon className="h-3 w-3" />{sc.label}
                           </span>
-                          {r.costImpact && <span className="ml-1 text-xs text-orange-600" title="Has cost impact">💰</span>}
+                          {r.costImpact && <span className="ml-1 text-xs text-orange-600" title={t('registers:costImpact')}>💰</span>}
                         </td>
                         <td className={`px-4 ${compact ? 'py-1' : 'py-2.5'}`}>
                           <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <Button variant="ghost" size="icon" className="h-6 w-6" title="Print RFI" onClick={(e) => { e.stopPropagation(); printRfi(r); }}>
+                            <Button variant="ghost" size="icon" className="h-6 w-6" title={t('registers:printRfiTooltip')} onClick={(e) => { e.stopPropagation(); printRfi(r, t); }}>
                               <Printer className="h-3.5 w-3.5" />
                             </Button>
                             <Button variant="ghost" size="icon" className="h-6 w-6" onClick={(e) => { e.stopPropagation(); setEditing(r); setFormOpen(true); }}>
@@ -1047,9 +1080,9 @@ export function RfiLog() {
       <ConfirmDialog
         open={!!deleting}
         onOpenChange={(v) => !v && setDeleting(null)}
-        title="Delete RFI"
-        description={`Delete RFI "${deleting?.rfiNo || deleting?.subject}"? This cannot be undone.`}
-        confirmText="Delete"
+        title={t('registers:deleteRfiTitle')}
+        description={t('registers:deleteRfiConfirmDescription', { ref: deleting?.rfiNo || deleting?.subject })}
+        confirmText={t('common:delete')}
         variant="destructive"
         onConfirm={handleDelete}
       />
@@ -1058,14 +1091,14 @@ export function RfiLog() {
       <Dialog open={csvModalOpen} onOpenChange={(v) => !csvImporting && setCsvModalOpen(v)}>
         <DialogContent className="sm:max-w-2xl max-h-[80vh] flex flex-col">
           <DialogHeader>
-            <DialogTitle>Import RFIs from CSV</DialogTitle>
+            <DialogTitle>{t('registers:importRfisFromCsv')}</DialogTitle>
           </DialogHeader>
-          <p className="text-sm text-muted-foreground">{csvRows.length} row{csvRows.length !== 1 ? 's' : ''} detected. Review before importing:</p>
+          <p className="text-sm text-muted-foreground">{csvRows.length === 1 ? t('registers:csvRowsDetectedOne', { n: csvRows.length }) : t('registers:csvRowsDetectedOther', { n: csvRows.length })}</p>
           <div className="overflow-auto flex-1 rounded border text-xs">
             <table className="w-full">
               <thead className="bg-muted sticky top-0">
                 <tr>
-                  {['RFI No.', 'Subject', 'Status', 'Priority', 'Project'].map((h) => (
+                  {[t('registers:rfiNo'), t('registers:subject'), t('common:status'), t('common:priority'), t('common:project')].map((h) => (
                     <th key={h} className="text-left px-3 py-2 font-semibold">{h}</th>
                   ))}
                 </tr>
@@ -1077,17 +1110,17 @@ export function RfiLog() {
                     <td className="px-3 py-1.5 max-w-[200px] truncate">{row['subject'] || '—'}</td>
                     <td className="px-3 py-1.5">{row['status'] || 'submitted'}</td>
                     <td className="px-3 py-1.5">{row['priority'] || 'medium'}</td>
-                    <td className="px-3 py-1.5 max-w-[120px] truncate">{row['project'] || '(default)'}</td>
+                    <td className="px-3 py-1.5 max-w-[120px] truncate">{row['project'] || t('registers:defaultProjectLabel')}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          {csvRows.length > 20 && <p className="text-xs text-muted-foreground">Showing first 20 of {csvRows.length} rows</p>}
+          {csvRows.length > 20 && <p className="text-xs text-muted-foreground">{t('registers:showingFirstRows', { shown: 20, total: csvRows.length })}</p>}
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setCsvModalOpen(false)} disabled={csvImporting}>Cancel</Button>
+            <Button variant="outline" onClick={() => setCsvModalOpen(false)} disabled={csvImporting}>{t('common:cancel')}</Button>
             <Button onClick={handleCsvImport} disabled={csvImporting}>
-              {csvImporting ? 'Importing…' : `Import ${csvRows.length} RFI${csvRows.length !== 1 ? 's' : ''}`}
+              {csvImporting ? t('registers:importingEllipsis') : (csvRows.length === 1 ? t('registers:importRfiCountOne', { n: csvRows.length }) : t('registers:importRfiCountOther', { n: csvRows.length }))}
             </Button>
           </div>
         </DialogContent>

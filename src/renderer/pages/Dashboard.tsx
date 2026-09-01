@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, lazy, Suspense } from 'react';
+import { useTranslation } from 'react-i18next';
 // Lazy-load chart components so recharts stays out of the initial bundle
 const TasksByStatusChart = lazy(() =>
   import('../components/charts/TasksByStatusChart').then((m) => ({ default: m.TasksByStatusChart }))
@@ -58,16 +59,24 @@ function healthDotColor(score: number): string {
   return 'bg-red-500';
 }
 
-function healthLabel(score: number): { text: string; class: string } {
-  if (score >= 80) return { text: 'Healthy', class: 'text-emerald-400' };
-  if (score >= 60) return { text: 'Watch',   class: 'text-amber-400' };
-  if (score >= 40) return { text: 'At Risk',  class: 'text-orange-400' };
-  return               { text: 'Critical', class: 'text-red-400' };
+function healthLabel(score: number, t: (key: string, opts?: any) => string): { text: string; class: string } {
+  if (score >= 80) return { text: t('dashboard:healthHealthy'), class: 'text-emerald-400' };
+  if (score >= 60) return { text: t('dashboard:healthWatch'),   class: 'text-amber-400' };
+  if (score >= 40) return { text: t('dashboard:healthAtRisk'),  class: 'text-orange-400' };
+  return               { text: t('dashboard:healthCritical'), class: 'text-red-400' };
 }
+
+const PRIORITY_LABEL_KEY: Record<string, string> = {
+  critical: 'dashboard:priorityCritical',
+  high: 'dashboard:priorityHigh',
+  medium: 'dashboard:priorityMedium',
+  low: 'dashboard:priorityLow',
+};
 
 export function Dashboard() {
   const navigate = useNavigate();
   const toasts = useToast();
+  const { t } = useTranslation(['dashboard', 'common']);
   const { scores: healthScores } = useProjectHealthStore();
 
   const [stats, setStats] = useState({
@@ -129,7 +138,7 @@ export function Dashboard() {
       });
     } catch (error) {
       console.error('Failed to load dashboard data:', error);
-      toasts.error('Failed to load dashboard data');
+      toasts.error(t('dashboard:loadDashboardDataFailed'));
     } finally {
       setLoading(false);
     }
@@ -153,7 +162,7 @@ export function Dashboard() {
             className="w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full animate-spin mx-auto mb-4"
             aria-hidden="true"
           />
-          <p className="text-muted-foreground text-sm">Loading dashboard…</p>
+          <p className="text-muted-foreground text-sm">{t('dashboard:loadingDashboard')}</p>
         </div>
       </div>
     );
@@ -180,9 +189,9 @@ export function Dashboard() {
       <div className="flex justify-between items-start">
         <div>
           <h1 className="text-4xl font-bold bg-gradient-to-r from-primary to-primary/80 bg-clip-text text-transparent tracking-tight">
-            Dashboard
+            {t('dashboard:pageTitle')}
           </h1>
-          <p className="text-muted-foreground mt-1">Welcome to Gunnars Notebook</p>
+          <p className="text-muted-foreground mt-1">{t('dashboard:welcomeMessage')}</p>
         </div>
 
         <div className="flex gap-3">
@@ -193,10 +202,10 @@ export function Dashboard() {
                 variant="outline"
                 size="sm"
                 className="bg-gradient-to-r from-background to-background/95 backdrop-blur-sm border-primary/20 hover:border-primary/40 transition-all duration-200 hover:scale-105"
-                aria-label="Create quick event"
+                aria-label={t('dashboard:quickEventAriaLabel')}
               >
                 <CalendarIcon className="h-4 w-4 mr-2" aria-hidden="true" />
-                Quick Event
+                {t('dashboard:quickEvent')}
               </Button>
             }
           />
@@ -209,22 +218,22 @@ export function Dashboard() {
                 setSelectedProjectName(project?.name || 'Project');
                 setHandoverOpen(true);
               } else {
-                toasts.warning('Please select a project from the filter to generate a hand-over');
+                toasts.warning(t('dashboard:handOverNoProjectWarning'));
               }
             }}
             className="bg-gradient-to-r from-primary to-primary/90 shadow-lg shadow-primary/20 hover:shadow-xl hover:shadow-primary/30 transition-all duration-200 hover:scale-105"
           >
             <FileOutput className="h-4 w-4 mr-2" />
-            Hand-Over
+            {t('dashboard:handOver')}
           </Button>
           <Button
             size="sm"
             onClick={() => navigate('/projects')}
             className="bg-gradient-to-r from-primary to-primary/90 shadow-lg shadow-primary/20 hover:shadow-xl hover:shadow-primary/30 transition-all duration-200 hover:scale-105"
-            aria-label="Create new project"
+            aria-label={t('dashboard:newProjectAriaLabel')}
           >
             <PlusCircle className="h-4 w-4 mr-2" aria-hidden="true" />
-            New Project
+            {t('dashboard:newProject')}
           </Button>
         </div>
       </div>
@@ -248,8 +257,8 @@ export function Dashboard() {
         >
           <div className="flex items-start justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/70 mb-1">Projects</p>
-              <div className="text-4xl font-bold tabular-nums tracking-tight" aria-label={`${stats.totalProjects} total projects`}>
+              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/70 mb-1">{t('dashboard:statProjects')}</p>
+              <div className="text-4xl font-bold tabular-nums tracking-tight" aria-label={t('dashboard:statProjectsAriaLabel', { n: stats.totalProjects })}>
                 {stats.totalProjects}
               </div>
             </div>
@@ -266,8 +275,8 @@ export function Dashboard() {
         >
           <div className="flex items-start justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/70 mb-1">Active Tasks</p>
-              <div className="text-4xl font-bold tabular-nums tracking-tight" aria-label={`${stats.activeTasks} active tasks`}>
+              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/70 mb-1">{t('dashboard:statActiveTasks')}</p>
+              <div className="text-4xl font-bold tabular-nums tracking-tight" aria-label={t('dashboard:statActiveTasksAriaLabel', { n: stats.activeTasks })}>
                 {stats.activeTasks}
               </div>
             </div>
@@ -284,8 +293,8 @@ export function Dashboard() {
         >
           <div className="flex items-start justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/70 mb-1">Completed</p>
-              <div className="text-4xl font-bold tabular-nums tracking-tight text-green-500" aria-label={`${stats.completedTasks} completed tasks`}>
+              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/70 mb-1">{t('dashboard:statCompleted')}</p>
+              <div className="text-4xl font-bold tabular-nums tracking-tight text-green-500" aria-label={t('dashboard:statCompletedAriaLabel', { n: stats.completedTasks })}>
                 {stats.completedTasks}
               </div>
             </div>
@@ -302,8 +311,8 @@ export function Dashboard() {
         >
           <div className="flex items-start justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/70 mb-1">Open RFIs</p>
-              <div className="text-4xl font-bold tabular-nums tracking-tight" aria-label={`${stats.openRfis} open RFIs`}>
+              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/70 mb-1">{t('dashboard:statOpenRfis')}</p>
+              <div className="text-4xl font-bold tabular-nums tracking-tight" aria-label={t('dashboard:statOpenRfisAriaLabel', { n: stats.openRfis })}>
                 {stats.openRfis}
               </div>
             </div>
@@ -346,26 +355,26 @@ export function Dashboard() {
         <section aria-labelledby="needs-attention-heading" className="rounded-xl border bg-card p-6">
           <div className="flex items-center justify-between mb-5">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60 mb-0.5">Projects</p>
-              <h2 id="needs-attention-heading" className="text-lg font-semibold">Needs Attention</h2>
+              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60 mb-0.5">{t('common:project')}</p>
+              <h2 id="needs-attention-heading" className="text-lg font-semibold">{t('dashboard:needsAttention')}</h2>
             </div>
             <Button variant="ghost" size="sm" className="text-xs h-7 text-muted-foreground" onClick={() => navigate('/projects')}>
-              View all →
+              {t('dashboard:viewAll')} →
             </Button>
           </div>
 
           {recentProjects.length === 0 ? (
             <div role="status" aria-live="polite" className="text-center py-8">
               <FolderOpen className="mx-auto h-12 w-12 text-gray-400" />
-              <h3 className="mt-2 text-sm font-semibold text-gray-900">No projects yet</h3>
-              <p className="mt-1 text-sm text-gray-500">Get started by creating your first project.</p>
+              <h3 className="mt-2 text-sm font-semibold text-gray-900">{t('dashboard:noProjectsYet')}</h3>
+              <p className="mt-1 text-sm text-gray-500">{t('dashboard:noProjectsHint')}</p>
               <div className="mt-6">
                 <CreateProjectDialog
                   onProjectCreated={loadDashboardData}
                   trigger={
                     <Button size="sm" className="gap-2">
                       <PlusCircle className="h-4 w-4" />
-                      Create Project
+                      {t('dashboard:createProject')}
                     </Button>
                   }
                 />
@@ -380,7 +389,7 @@ export function Dashboard() {
                 const pct          = projectTasks.length > 0 ? Math.round((doneTasks / projectTasks.length) * 100) : 0;
                 const hs           = healthScores[project.id];
                 const dotColor     = hs ? healthDotColor(hs.healthScore) : 'bg-muted-foreground/30';
-                const lbl          = hs ? healthLabel(hs.healthScore) : null;
+                const lbl          = hs ? healthLabel(hs.healthScore, t) : null;
 
                 return (
                   <li
@@ -415,7 +424,7 @@ export function Dashboard() {
                     {/* Open task count */}
                     {openTasks > 0 && (
                       <span className="text-xs bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded font-medium shrink-0">
-                        {openTasks} open
+                        {openTasks} {t('dashboard:openSuffix')}
                       </span>
                     )}
 
@@ -431,21 +440,21 @@ export function Dashboard() {
         <section aria-labelledby="upcoming-tasks-heading" className="rounded-xl border bg-card p-6">
           <div className="flex items-center justify-between mb-5">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60 mb-0.5">Upcoming</p>
-              <h2 id="upcoming-tasks-heading" className="text-lg font-semibold">Tasks</h2>
+              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60 mb-0.5">{t('dashboard:upcomingLabel')}</p>
+              <h2 id="upcoming-tasks-heading" className="text-lg font-semibold">{t('dashboard:tasksHeading')}</h2>
             </div>
             <Button variant="ghost" size="sm" className="text-xs h-7 text-muted-foreground" onClick={() => navigate('/tasks')}>
-              View all →
+              {t('dashboard:viewAll')} →
             </Button>
           </div>
 
           {upcomingTasks.length === 0 ? (
             <div role="status" aria-live="polite" className="text-center py-8">
               <CalendarCheck className="mx-auto h-12 w-12 text-gray-400" />
-              <h3 className="mt-2 text-sm font-semibold text-gray-900">No upcoming tasks</h3>
-              <p className="mt-1 text-sm text-gray-500">Add tasks to your projects to see them here.</p>
+              <h3 className="mt-2 text-sm font-semibold text-gray-900">{t('dashboard:noUpcomingTasks')}</h3>
+              <p className="mt-1 text-sm text-gray-500">{t('dashboard:noUpcomingTasksHint')}</p>
               <div className="mt-6">
-                <Button size="sm" onClick={() => navigate('/tasks')}>View Tasks</Button>
+                <Button size="sm" onClick={() => navigate('/tasks')}>{t('dashboard:viewTasks')}</Button>
               </div>
             </div>
           ) : (
@@ -465,7 +474,7 @@ export function Dashboard() {
                     <div className="flex-1 min-w-0">
                       <p className="font-medium text-sm truncate">{task.title}</p>
                       <p className={`text-xs ${isOverdue ? 'text-red-500 font-medium' : 'text-muted-foreground'}`}>
-                        {isOverdue ? 'Overdue · ' : 'Due '}{formatDate(task.dueDate!)}
+                        {isOverdue ? `${t('dashboard:overduePrefix')} · ` : `${t('dashboard:duePrefix')} `}{formatDate(task.dueDate!)}
                       </p>
                     </div>
                     <div className={cn(
@@ -476,7 +485,7 @@ export function Dashboard() {
                           ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300'
                           : 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300'
                     )}>
-                      {task.priority}
+                      {PRIORITY_LABEL_KEY[task.priority] ? t(PRIORITY_LABEL_KEY[task.priority]) : task.priority}
                     </div>
                   </li>
                 );
@@ -491,8 +500,8 @@ export function Dashboard() {
       {/* ── Finance & Deliverables ── */}
       <div>
         <div className="mb-5">
-          <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60 mb-0.5">Overview</p>
-          <h2 className="text-xl font-semibold">Finance &amp; Deliverables</h2>
+          <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60 mb-0.5">{t('dashboard:overviewLabel')}</p>
+          <h2 className="text-xl font-semibold">{t('dashboard:financeAndDeliverables')}</h2>
         </div>
         <div className="grid gap-6 lg:grid-cols-2">
           <FinanceOverviewWidget />
@@ -505,27 +514,27 @@ export function Dashboard() {
       {/* ── Analytics ── */}
       <div>
         <div className="mb-5">
-          <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60 mb-0.5">Insights</p>
-          <h2 className="text-xl font-semibold">Analytics</h2>
+          <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60 mb-0.5">{t('dashboard:insightsLabel')}</p>
+          <h2 className="text-xl font-semibold">{t('dashboard:analyticsHeading')}</h2>
         </div>
         <div className="grid gap-6 lg:grid-cols-2">
           <Suspense fallback={null}>
             <TasksByStatusChart
               data={[
-                { name: 'To Do',       value: allTasks.filter((t) => t.status === 'todo').length },
-                { name: 'In Progress', value: allTasks.filter((t) => t.status === 'in-progress').length },
-                { name: 'Review',      value: allTasks.filter((t) => t.status === 'review').length },
-                { name: 'Done',        value: allTasks.filter((t) => isCompletedTask(t)).length },
+                { name: t('dashboard:statusTodo'),       value: allTasks.filter((t) => t.status === 'todo').length },
+                { name: t('dashboard:statusInProgress'), value: allTasks.filter((t) => t.status === 'in-progress').length },
+                { name: t('dashboard:statusReview'),      value: allTasks.filter((t) => t.status === 'review').length },
+                { name: t('dashboard:statusDone'),        value: allTasks.filter((t) => isCompletedTask(t)).length },
               ].filter((d) => d.value > 0)}
             />
           </Suspense>
           <Suspense fallback={null}>
             <TasksByPriorityChart
               data={[
-                { name: 'Low',      count: allTasks.filter((t) => t.priority === 'low').length },
-                { name: 'Medium',   count: allTasks.filter((t) => t.priority === 'medium').length },
-                { name: 'High',     count: allTasks.filter((t) => t.priority === 'high').length },
-                { name: 'Critical', count: allTasks.filter((t) => t.priority === 'critical').length },
+                { name: t('dashboard:priorityLow'),      count: allTasks.filter((t) => t.priority === 'low').length },
+                { name: t('dashboard:priorityMedium'),   count: allTasks.filter((t) => t.priority === 'medium').length },
+                { name: t('dashboard:priorityHigh'),     count: allTasks.filter((t) => t.priority === 'high').length },
+                { name: t('dashboard:priorityCritical'), count: allTasks.filter((t) => t.priority === 'critical').length },
               ]}
             />
           </Suspense>
@@ -538,8 +547,8 @@ export function Dashboard() {
           <div className="h-px bg-border/40" />
           <div>
             <div className="mb-5">
-              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60 mb-0.5">Progress</p>
-              <h2 className="text-xl font-semibold">Project Completion</h2>
+              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60 mb-0.5">{t('dashboard:progressLabel')}</p>
+              <h2 className="text-xl font-semibold">{t('dashboard:projectCompletionHeading')}</h2>
             </div>
             <Suspense fallback={null}>
               <ProjectProgressChart data={progressData} />

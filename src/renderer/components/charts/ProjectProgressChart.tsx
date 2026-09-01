@@ -9,6 +9,7 @@
  */
 
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 
 interface ProjectProgressChartProps {
@@ -29,6 +30,7 @@ function healthColor(pct: number): string {
 
 export function ProjectProgressChart({ data }: ProjectProgressChartProps) {
   const navigate = useNavigate();
+  const { t } = useTranslation(['dashboard']);
 
   const rows = data.filter((d) => d.total > 0);
 
@@ -36,10 +38,10 @@ export function ProjectProgressChart({ data }: ProjectProgressChartProps) {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Project Completion</CardTitle>
+          <CardTitle>{t('dashboard:projectCompletionHeading')}</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="text-sm text-muted-foreground py-4 text-center">No tasks found for these projects.</p>
+          <p className="text-sm text-muted-foreground py-4 text-center">{t('dashboard:chartNoTasksFound')}</p>
         </CardContent>
       </Card>
     );
@@ -48,7 +50,7 @@ export function ProjectProgressChart({ data }: ProjectProgressChartProps) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Project Completion</CardTitle>
+        <CardTitle>{t('dashboard:projectCompletionHeading')}</CardTitle>
       </CardHeader>
       <CardContent>
         <div className="space-y-4">
@@ -72,7 +74,7 @@ export function ProjectProgressChart({ data }: ProjectProgressChartProps) {
                   <div className="flex items-center gap-2 text-xs text-muted-foreground shrink-0">
                     <span className="font-semibold tabular-nums">{pct}%</span>
                     <span className="text-muted-foreground/50">·</span>
-                    <span>{row.completed} / {row.total} tasks</span>
+                    <span>{t('dashboard:chartTasksFractionLabel', { completed: row.completed, total: row.total })}</span>
                   </div>
                 </div>
 

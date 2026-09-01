@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNotebookChatStore } from '../../store/useNotebookChatStore';
 import type { StoredMessage } from '../../store/useNotebookChatStore';
 import { Card, CardContent } from '../ui/card';
@@ -68,13 +69,6 @@ interface EnhancedChatPanelProps {
   projectId?: string;
 }
 
-const WELCOME_MESSAGE: StoredMessage = {
-  role: 'assistant',
-  content:
-    "Hello! I'm Gunnar's Notebook AI.\nHow can I help you manage your projects and knowledge today?",
-  timestamp: new Date(),
-};
-
 export function EnhancedChatPanel({
   knowledgeBaseId,
   documents,
@@ -86,7 +80,13 @@ export function EnhancedChatPanel({
   onScaffoldSessionCreated,
   projectId,
 }: EnhancedChatPanelProps) {
+  const { t } = useTranslation(['notebook']);
   const conversationId = `nb_${knowledgeBaseId || 'default'}`;
+  const welcomeMessage: StoredMessage = {
+    role: 'assistant',
+    content: t('notebook:chatWelcomeMessage'),
+    timestamp: new Date(),
+  };
 
   // Ensure shared conversation store has this notebook conversation
   useEffect(() => {
@@ -110,7 +110,7 @@ export function EnhancedChatPanel({
   // The streaming for-await loop writes directly to the store, so content
   // accumulates even when the component is unmounted between chunks.
   const messages = useNotebookChatStore(
-    (state) => state.messagesByConversation[conversationId] ?? [WELCOME_MESSAGE]
+    (state) => state.messagesByConversation[conversationId] ?? [welcomeMessage]
   );
   const {
     appendMessage,
@@ -423,7 +423,7 @@ export function EnhancedChatPanel({
         for (const toolCall of finalResponse.toolCalls) {
           const toolExecutingMessage: Message = {
             role: 'system',
-            content: `Executing: ${toolCall.name}...`,
+            content: t('notebook:chatExecutingTool', { tool: toolCall.name }),
             timestamp: new Date(),
             status: 'executing',
           };
@@ -447,7 +447,7 @@ export function EnhancedChatPanel({
           } catch (error) {
             updateLastMessage(conversationId, (msg) => ({
               ...msg,
-              content: `Error executing ${toolCall.name}: ${error instanceof Error ? error.message : String(error)}`,
+              content: t('notebook:chatToolExecutionError', { tool: toolCall.name, error: error instanceof Error ? error.message : String(error) }),
               status: 'error' as const,
             }));
           }
@@ -533,7 +533,7 @@ export function EnhancedChatPanel({
     // Synthesis queries (summarize, compare, extract all items) use the full budget.
     // Specific queries (find X, what is Y) use keyword windowing to extract only
     // relevant paragraphs — faster TTF, same or better answer quality.
-    setThinkingStep('Loading document content...');
+    setThinkingStep(t('notebook:chatLoadingDocumentContent'));
 
     const numDocs = validDocs.length;
     const PER_DOC_CHARS =
@@ -898,7 +898,7 @@ export function EnhancedChatPanel({
               documentReferences: [],
             });
             assistantPlaceholderCreated = true;
-            setThinkingStep('Loading document content...');
+            setThinkingStep(t('notebook:chatLoadingDocumentContent'));
             const docContext = await buildRefTreeContext(query.trim());
             const docNames = selectedDocuments.map((d) => d.name).join(', ');
 
@@ -954,7 +954,7 @@ export function EnhancedChatPanel({
                 if (abortControllerRef.current?.signal?.aborted) break;
 
                 const doc = selectedDocuments[i];
-                const progressMsg = `📋 Step ${i + 1}/${numDocs}: Extracting key info from "${doc.name}"...`;
+                const progressMsg = t('notebook:chatStepExtracting', { current: i + 1, total: numDocs, name: doc.name });
                 setThinkingStep(progressMsg);
                 // Update the assistant message in chat with visible progress
                 updateLastMessage(conversationId, (msg) => {
@@ -1071,7 +1071,7 @@ LANGUAGE RULE: Write your output in the SAME LANGUAGE as the document content ab
               }
 
               // Stage 2: Synthesize summaries into the final structured output
-              const synthMsg = `📋 Step ${numDocs + 1}: Synthesizing ${summaries.length} document analyses...`;
+              const synthMsg = t('notebook:chatStepSynthesizing', { n: numDocs + 1, docCount: summaries.length });
               setThinkingStep(synthMsg);
               // Update the assistant message in chat with visible progress
               updateLastMessage(conversationId, (msg) => {
@@ -1212,7 +1212,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
           // No documents selected — check for app help, then try RAG → PROJECT_STATE memory injection
           const helpTopic = getHelpByKeyword(query.trim());
           if (helpTopic) {
-            setThinkingStep('Looking up app help...');
+            setThinkingStep(t('notebook:chatLookingUpAppHelp'));
             enhancedPrompt = `[APP HELP - reference for this answer]\n${helpTopic.title}\n${helpTopic.content}\n\nSteps: ${helpTopic.steps?.join(' | ') || 'N/A'}\n\nQuestion: ${query.trim()}`;
           } else {
             // RAG-augmented context: try semantic search first, fall back to project state
@@ -1253,7 +1253,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
       // Handle reasoning mode vs normal mode
       if (reasoningMode) {
         setReasoningLoading(true);
-        setThinkingStep('Reasoning with tools...');
+        setThinkingStep(t('notebook:chatReasoningWithTools'));
 
         const result = await executeWithReasoningLoop(
           enhancedPrompt,
@@ -1268,7 +1268,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
             stopOnUserResponse: true,
           },
           (iteration, toolCall, status) => {
-            setThinkingStep(`Iteration ${iteration}: ${toolCall.name} - ${status}`);
+            setThinkingStep(t('notebook:chatToolIteration', { n: iteration, tool: toolCall.name, status }));
           }
         );
 
@@ -1306,7 +1306,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
       }
 
       if (hasActiveIngest && !hasSelectedDocuments) {
-        setThinkingStep('Fast mode — document processing in progress...');
+        setThinkingStep(t('notebook:chatFastModeProcessing'));
       }
 
       // CRITICAL FIX: Force cloud for doc_analysis OR source_grounded in cloud/hybrid mode
@@ -1328,7 +1328,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
       // Add document content for source_grounded intent when in cloud/hybrid mode
       if (hasSelectedDocuments && queryIntent === 'source_grounded' && shouldForceCloud) {
         // Fetch document content and add to prompt for cloud model
-        setThinkingStep('Loading document content...');
+        setThinkingStep(t('notebook:chatLoadingDocumentContent'));
         const _sgDocCount = selectedDocuments.length;
         const PER_DOC_CHARS =
           _sgDocCount === 1
@@ -1404,7 +1404,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         removeLastIfEmpty(conversationId);
         appendMessage(conversationId, {
           role: 'assistant',
-          content: `I apologize, but I encountered an error: ${error.message}. Please try again.`,
+          content: t('notebook:chatErrorEncountered', { error: error.message }),
           timestamp: new Date(),
         });
       }
@@ -1477,7 +1477,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
     // Mark the last assistant placeholder as stopped (if it has no content yet)
     updateLastMessage(conversationId, (msg) => {
       if (msg.role === 'assistant' && !msg.content) {
-        return { ...msg, content: '[Generation stopped by user]', timestamp: new Date() };
+        return { ...msg, content: t('notebook:chatGenerationStoppedByUser'), timestamp: new Date() };
       }
       return msg;
     });
@@ -1490,7 +1490,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-2">
             <BookOpen className="h-4 w-4 text-primary" />
-            <h3 className="font-semibold text-xs uppercase tracking-wider">Document Chat</h3>
+            <h3 className="font-semibold text-xs uppercase tracking-wider">{t('notebook:chatDocumentChat')}</h3>
             <Button
               variant="ghost"
               size="icon"
@@ -1499,7 +1499,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                 // Dispatch custom event to toggle DebugPanel
                 window.dispatchEvent(new CustomEvent('toggle-debug-panel'));
               }}
-              title="Debug"
+              title={t('notebook:chatDebugTooltip')}
             >
               <Terminal className="h-3 w-3" />
             </Button>
@@ -1511,7 +1511,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                 className="text-[9px] font-bold uppercase tracking-wider bg-blue-500/10 text-blue-400 border-blue-500/20 gap-1.5 h-6 px-2 rounded-full"
               >
                 <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                Loading model...
+                {t('notebook:chatLoadingModel')}
               </Badge>
             ) : aiProvider !== 'ollama' ? (
               // Cloud mode (openrouter / hybrid) — always show cloud badge regardless of Ollama status
@@ -1520,7 +1520,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                 className="text-[9px] font-bold uppercase tracking-wider bg-blue-500/10 text-blue-400 border-blue-500/20 gap-1.5 h-6 px-2 rounded-full"
               >
                 <div className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
-                Cloud AI Live
+                {t('notebook:chatCloudAiLive')}
               </Badge>
             ) : serverStatus &&
               Array.isArray(serverStatus) &&
@@ -1530,7 +1530,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                 className="text-[9px] font-bold uppercase tracking-wider bg-green-500/10 text-green-500 border-green-500/20 gap-1.5 h-6 px-2 rounded-full"
               >
                 <div className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
-                Local AI Live
+                {t('notebook:chatLocalAiLive')}
               </Badge>
             ) : llamacppHealthy ? (
               // llama-server is healthy even if Ollama has no running models
@@ -1539,7 +1539,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                 className="text-[9px] font-bold uppercase tracking-wider bg-green-500/10 text-green-500 border-green-500/20 gap-1.5 h-6 px-2 rounded-full"
               >
                 <div className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
-                Local AI Live
+                {t('notebook:chatLocalAiLive')}
               </Badge>
             ) : (
               <Badge
@@ -1547,7 +1547,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                 className="text-[9px] font-bold uppercase tracking-wider bg-amber-500/10 text-amber-500 border-amber-500/20 gap-1.5 h-6 px-2 rounded-full"
               >
                 <div className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                AI Unavailable
+                {t('notebook:chatAiUnavailable')}
               </Badge>
             )}
             <Badge
@@ -1555,8 +1555,10 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
               className="text-[9px] font-bold uppercase tracking-wider h-6 px-2 rounded-full"
             >
               {selectedDocuments.length > 0
-                ? `${selectedDocuments.length} selected`
-                : 'All documents'}
+                ? (selectedDocuments.length === 1
+                    ? t('notebook:chatSelectedDocsOne', { n: selectedDocuments.length })
+                    : t('notebook:chatSelectedDocsOther', { n: selectedDocuments.length }))
+                : t('notebook:chatAllDocuments')}
             </Badge>
           </div>
         </div>
@@ -1571,7 +1573,11 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
           >
             <span className="flex items-center gap-1">
               <FileText className="h-3 w-3" />
-              {selectedDocuments.length > 0 ? `${selectedDocuments.length} docs` : 'All docs'}
+              {selectedDocuments.length > 0
+                ? (selectedDocuments.length === 1
+                    ? t('notebook:chatDocsCountOne', { n: selectedDocuments.length })
+                    : t('notebook:chatDocsCountOther', { n: selectedDocuments.length }))
+                : t('notebook:chatAllDocs')}
             </span>
             {showDocumentSelector ? (
               <ChevronUp className="h-3 w-3" />
@@ -1584,7 +1590,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
             <div className="bg-card border rounded-md p-2 space-y-1 max-h-48 overflow-y-auto relative">
               <div className="flex items-center justify-between mb-1 pb-1 border-b">
                 <span className="text-[10px] font-medium uppercase text-muted-foreground">
-                  Select Documents
+                  {t('notebook:chatSelectDocuments')}
                 </span>
                 <Button
                   variant="ghost"
@@ -1668,7 +1674,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                         <div className="relative rounded-lg overflow-hidden border bg-background">
                           <img
                             src={message.metadata.imagePath}
-                            alt="Generated image"
+                            alt={t('notebook:chatGeneratedImageAlt')}
                             className="max-w-full h-auto max-h-[300px] object-contain mx-auto"
                             onError={(e) => {
                               const target = e.target as HTMLImageElement;
@@ -1676,14 +1682,14 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                               const parent = target.parentElement;
                               if (parent) {
                                 parent.innerHTML =
-                                  '<div class="p-3 text-center text-muted-foreground text-xs"><p>Image could not be loaded</p></div>';
+                                  `<div class="p-3 text-center text-muted-foreground text-xs"><p>${t('notebook:chatImageLoadError')}</p></div>`;
                               }
                             }}
                           />
                         </div>
                         <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
                           <ImageIcon className="h-2.5 w-2.5" />
-                          <span>Generated</span>
+                          <span>{t('notebook:chatGeneratedImageLabel')}</span>
                           {message.metadata.generationTime && (
                             <span>({(message.metadata.generationTime / 1000).toFixed(1)}s)</span>
                           )}
@@ -1695,7 +1701,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                               className="ml-auto flex items-center gap-0.5 hover:text-primary"
                             >
                               <ExternalLink className="h-2.5 w-2.5" />
-                              Open
+                              {t('notebook:chatOpenImage')}
                             </a>
                           )}
                         </div>
@@ -1707,7 +1713,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                       <div className="mt-2 pt-2 border-t border-border/50">
                         <div className="flex items-center gap-1 mb-1">
                           <Quote className="h-3 w-3" />
-                          <span className="text-xs font-medium">Refs:</span>
+                          <span className="text-xs font-medium">{t('notebook:chatRefsLabel')}</span>
                         </div>
                         <div className="space-y-1">
                           {message.documentReferences.map((ref, i) => (
@@ -1738,8 +1744,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                       <>
                         <span>•</span>
                         <span className="text-amber-600 dark:text-amber-400">
-                          {Math.round((message.metadata.responseDurationMs as number) / 1000)}s
-                          response
+                          {t('notebook:chatResponseDurationSuffix', { n: Math.round((message.metadata.responseDurationMs as number) / 1000) })}
                         </span>
                       </>
                     )}
@@ -1752,7 +1757,11 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                   {message.sources && message.sources.length > 0 && (
                     <>
                       <span>•</span>
-                      <span>{message.sources.length} sources</span>
+                      <span>
+                        {message.sources.length === 1
+                          ? t('notebook:chatSourcesCountOne', { n: message.sources.length })
+                          : t('notebook:chatSourcesCountOther', { n: message.sources.length })}
+                      </span>
                     </>
                   )}
                 </div>
@@ -1776,7 +1785,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
               <CardContent className="p-3">
                 <div className="flex items-center gap-1 text-xs text-muted-foreground">
                   <Sparkles className="h-3 w-3 animate-pulse" />
-                  {streamingStatus || thinkingStep || 'Analyzing...'}
+                  {streamingStatus || thinkingStep || t('notebook:chatAnalyzing')}
                 </div>
               </CardContent>
             </Card>
@@ -1789,14 +1798,14 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
       {/* Quick templates — shown when documents are selected */}
       {selectedDocuments.length > 0 && !loading && (
         <div className="px-3 pt-2 pb-0 flex items-center gap-2 flex-wrap border-t border-dashed border-muted">
-          <span className="text-[10px] text-muted-foreground shrink-0">Quick:</span>
+          <span className="text-[10px] text-muted-foreground shrink-0">{t('notebook:chatQuick')}</span>
           <button
             onClick={() => sendMessage(MEETING_PREP_PROMPT)}
             className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-primary/8 hover:bg-primary/15 text-primary border border-primary/20 transition-colors"
-            title="Generate a preparation brief for the next meeting"
+            title={t('notebook:chatMeetingPrepTooltip')}
           >
             <ClipboardList className="h-2.5 w-2.5" />
-            Meeting Prep
+            {t('notebook:chatMeetingPrep')}
           </button>
         </div>
       )}
@@ -1807,7 +1816,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         <div className="px-3 py-2 border-t bg-amber-50/80 border-amber-200 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs text-amber-800">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span>Local model timed out. Use cloud to complete this request?</span>
+            <span>{t('notebook:chatLocalModelTimedOut')}</span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <Button
@@ -1816,7 +1825,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
               className="h-6 text-[10px] px-2 border-amber-300 text-amber-700 hover:bg-amber-100"
               onClick={() => setCloudConsentQuery(null)}
             >
-              Dismiss
+              {t('notebook:chatDismiss')}
             </Button>
             <Button
               size="sm"
@@ -1827,7 +1836,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                 if (q) sendMessage(q, true);
               }}
             >
-              Use Cloud
+              {t('notebook:chatUseCloud')}
             </Button>
           </div>
         </div>
@@ -1839,23 +1848,25 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
           <Textarea
             placeholder={
               selectedDocuments.length > 0
-                ? `Ask about ${selectedDocuments.length} docs...`
-                : 'Ask about docs...'
+                ? (selectedDocuments.length === 1
+                    ? t('notebook:chatAskAboutDocsOne', { n: selectedDocuments.length })
+                    : t('notebook:chatAskAboutDocsOther', { n: selectedDocuments.length }))
+                : t('notebook:chatAskAboutDocs')
             }
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyPress={handleKeyPress}
             className="min-h-[40px] max-h-[80px] resize-none text-xs"
             disabled={loading}
-            aria-label="Chat message input"
+            aria-label={t('notebook:chatMessageInput')}
           />
           <Button
             onClick={() => (loading ? stopGeneration() : sendMessage())}
             disabled={!loading && !input.trim()}
             className={`px-2 ${loading ? 'bg-red-500 hover:bg-red-600' : ''}`}
             size="icon"
-            title={loading ? 'Stop generation' : 'Send message'}
-            aria-label={loading ? 'Stop message generation' : 'Send message'}
+            title={loading ? t('notebook:chatStopGeneration') : t('notebook:chatSendMessage')}
+            aria-label={loading ? t('notebook:chatStopMessageGeneration') : t('notebook:chatSendMessage')}
           >
             {loading ? <Square className="h-3 w-3" /> : <Send className="h-3 w-3" />}
           </Button>
@@ -1870,22 +1881,22 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
               }`}
               title={
                 reasoningMode
-                  ? 'Reasoning mode ON - Atlas will use tools iteratively'
-                  : 'Enable reasoning mode for complex multi-step tasks'
+                  ? t('notebook:chatReasoningOnTooltip')
+                  : t('notebook:chatReasoningOffTooltip')
               }
             >
               <Sparkles className={`h-3 w-3 ${reasoningMode ? 'fill-purple-600' : ''}`} />
-              {reasoningMode ? 'Reasoning' : 'Reasoning'}
+              {t('notebook:chatReasoning')}
             </button>
             <span>•</span>
-            <span>Enter to send</span>
+            <span>{t('notebook:chatEnterToSend')}</span>
             <span>•</span>
             <button
               onClick={() => setShowClearConfirm(true)}
               className="hover:text-destructive transition-colors flex items-center gap-1"
             >
               <Trash2 className="h-2.5 w-2.5" />
-              Clear Chat
+              {t('notebook:chatClearChat')}
             </button>
           </div>
           <div className="flex items-center gap-2">
@@ -1895,7 +1906,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                 className="text-xs text-amber-600 border-amber-300 flex items-center gap-1"
               >
                 <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                Fast mode
+                {t('notebook:chatFastMode')}
               </Badge>
             )}
             {selectedDocuments.length === 0 && digestService.getProjectStateContent(documents) && (
@@ -1903,12 +1914,14 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                 variant="outline"
                 className="text-xs text-violet-600 border-violet-300 flex items-center gap-1"
               >
-                Project memory active
+                {t('notebook:chatProjectMemoryActive')}
               </Badge>
             )}
             {selectedDocuments.length > 0 && (
               <Badge variant="outline" className="text-xs">
-                {selectedDocuments.length} docs
+                {selectedDocuments.length === 1
+                  ? t('notebook:chatDocsCountOne', { n: selectedDocuments.length })
+                  : t('notebook:chatDocsCountOther', { n: selectedDocuments.length })}
               </Badge>
             )}
           </div>
@@ -1918,9 +1931,9 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
       <ConfirmDialog
         open={showClearConfirm}
         onOpenChange={setShowClearConfirm}
-        title="Clear Chat History"
-        description="Are you sure you want to clear the chat history? This action cannot be undone."
-        confirmText="Clear"
+        title={t('notebook:chatClearChatHistoryTitle')}
+        description={t('notebook:chatClearChatHistoryDescription')}
+        confirmText={t('notebook:chatClear')}
         variant="destructive"
         onConfirm={clearChat}
       />

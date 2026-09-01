@@ -10,6 +10,7 @@
  */
 
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
 import { MapPin, Users, Clock } from 'lucide-react';
 import type { CalendarEvent, Project, Task } from '@/shared/types';
@@ -43,7 +44,16 @@ const TYPE_COLORS: Record<string, string> = {
   other:     'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
 };
 
+const TYPE_LABEL_KEY: Record<string, string> = {
+  meeting: 'calendar:eventTypeMeeting',
+  deadline: 'calendar:eventTypeDeadline',
+  milestone: 'calendar:eventTypeMilestone',
+  reminder: 'calendar:eventTypeReminder',
+  other: 'calendar:eventTypeOther',
+};
+
 export function TodayStrip({ events, allTasks, projects, selectedEventId, onEventSelect }: Props) {
+  const { t } = useTranslation(['calendar']);
   // Compute fresh on each render — computing a Date is trivial and avoids stale date past midnight
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -72,7 +82,7 @@ export function TodayStrip({ events, allTasks, projects, selectedEventId, onEven
     return (
       <div className="flex items-center gap-2 px-1 py-2 text-sm text-muted-foreground">
         <Clock className="h-4 w-4" />
-        <span>No meetings scheduled for today</span>
+        <span>{t('calendar:noMeetingsToday')}</span>
       </div>
     );
   }
@@ -114,7 +124,7 @@ export function TodayStrip({ events, allTasks, projects, selectedEventId, onEven
               {isNow && (
                 <span className="flex items-center gap-1 text-[10px] font-bold text-primary">
                   <span className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse" />
-                  NOW
+                  {t('calendar:nowBadge')}
                 </span>
               )}
             </div>
@@ -134,12 +144,12 @@ export function TodayStrip({ events, allTasks, projects, selectedEventId, onEven
                     <span className="text-[10px] text-muted-foreground truncate">{project.name}</span>
                   </>
                 ) : (
-                  <span className="text-[10px] text-muted-foreground">Stand-alone</span>
+                  <span className="text-[10px] text-muted-foreground">{t('calendar:standaloneLabel')}</span>
                 )}
               </div>
               {event.projectId && (
                 <div
-                  title={`${overdue} overdue task${overdue !== 1 ? 's' : ''}`}
+                  title={overdue === 1 ? t('calendar:overdueTaskTooltipOne', { n: overdue }) : t('calendar:overdueTaskTooltipOther', { n: overdue })}
                   className={`h-2 w-2 rounded-full shrink-0 ${health.dot}`}
                 />
               )}
@@ -147,7 +157,7 @@ export function TodayStrip({ events, allTasks, projects, selectedEventId, onEven
 
             {/* Extra meta */}
             <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-              <span className={`text-[10px] px-1.5 py-0.5 rounded capitalize ${typeCls}`}>{event.type}</span>
+              <span className={`text-[10px] px-1.5 py-0.5 rounded capitalize ${typeCls}`}>{t(TYPE_LABEL_KEY[event.type] ?? 'calendar:eventTypeOther')}</span>
               {event.location && (
                 <span className="text-[10px] text-muted-foreground flex items-center gap-0.5 truncate">
                   <MapPin className="h-2.5 w-2.5 shrink-0" />{event.location.slice(0, 18)}

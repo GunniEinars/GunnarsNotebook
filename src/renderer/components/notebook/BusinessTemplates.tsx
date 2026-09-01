@@ -7,6 +7,7 @@
  * model to invent a drawings register and a project timeline.
  */
 
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../ui/card';
 import { Button } from '../ui/button';
 import {
@@ -55,39 +56,62 @@ const ICONS: Record<string, LucideIcon> = {
   Users,
 };
 
-const GROUPS: Array<{ id: NotebookTemplate['group']; label: string; blurb: string }> = [
+const GROUPS: Array<{ id: NotebookTemplate['group']; labelKey: string; blurbKey: string }> = [
   {
     id: 'register',
-    label: 'Registers',
-    blurb: 'The formal construction admin — grounded strictly in your sources.',
+    labelKey: 'notebook:templatesRegistersLabel',
+    blurbKey: 'notebook:templatesRegistersBlurb',
   },
-  { id: 'project', label: 'Project documents', blurb: 'Charters, status, minutes, programme.' },
-  { id: 'analysis', label: 'Analysis', blurb: 'Comparison, risk and summary work.' },
+  { id: 'project', labelKey: 'notebook:templatesProjectLabel', blurbKey: 'notebook:templatesProjectBlurb' },
+  { id: 'analysis', labelKey: 'notebook:templatesAnalysisLabel', blurbKey: 'notebook:templatesAnalysisBlurb' },
 ];
+
+// UI labels for each template's Card — the AI-facing prompt body stays in notebookTemplates.ts.
+const TEMPLATE_LABEL_KEY: Record<string, { name: string; description: string }> = {
+  'rfi-log': { name: 'notebook:templateRfiLogName', description: 'notebook:templateRfiLogDescription' },
+  'change-order-register': { name: 'notebook:templateChangeOrderName', description: 'notebook:templateChangeOrderDescription' },
+  'transmittal-register': { name: 'notebook:templateTransmittalName', description: 'notebook:templateTransmittalDescription' },
+  'submittal-log': { name: 'notebook:templateSubmittalName', description: 'notebook:templateSubmittalDescription' },
+  'bid-comparison': { name: 'notebook:templateBidComparisonName', description: 'notebook:templateBidComparisonDescription' },
+  'interface-matrix': { name: 'notebook:templateInterfaceMatrixName', description: 'notebook:templateInterfaceMatrixDescription' },
+  'site-inspection': { name: 'notebook:templateSiteInspectionName', description: 'notebook:templateSiteInspectionDescription' },
+  'handover-index': { name: 'notebook:templateHandoverIndexName', description: 'notebook:templateHandoverIndexDescription' },
+  'drawings-register': { name: 'notebook:templateDrawingsRegisterName', description: 'notebook:templateDrawingsRegisterDescription' },
+  'project-charter': { name: 'notebook:templateProjectCharterName', description: 'notebook:templateProjectCharterDescription' },
+  'status-report': { name: 'notebook:templateStatusReportName', description: 'notebook:templateStatusReportDescription' },
+  'meeting-minutes': { name: 'notebook:templateMeetingMinutesName', description: 'notebook:templateMeetingMinutesDescription' },
+  'timeline-milestones': { name: 'notebook:templateTimelineMilestonesName', description: 'notebook:templateTimelineMilestonesDescription' },
+  'risk-assessment': { name: 'notebook:templateRiskAssessmentName', description: 'notebook:templateRiskAssessmentDescription' },
+  'stakeholder-analysis': { name: 'notebook:templateStakeholderAnalysisName', description: 'notebook:templateStakeholderAnalysisDescription' },
+  comparison: { name: 'notebook:templateComparisonName', description: 'notebook:templateComparisonDescription' },
+  'executive-summary': { name: 'notebook:templateExecutiveSummaryName', description: 'notebook:templateExecutiveSummaryDescription' },
+};
 
 interface BusinessTemplatesProps {
   onSelectTemplate: (prompt: string) => void;
 }
 
 export function BusinessTemplates({ onSelectTemplate }: BusinessTemplatesProps) {
+  const { t } = useTranslation(['notebook']);
   return (
     <div className="space-y-6">
       {GROUPS.map((group) => {
-        const templates = NOTEBOOK_TEMPLATES.filter((t) => t.group === group.id);
+        const templates = NOTEBOOK_TEMPLATES.filter((tpl) => tpl.group === group.id);
         if (templates.length === 0) return null;
 
         return (
           <section key={group.id}>
             <div className="mb-3">
               <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                {group.label}
+                {t(group.labelKey)}
               </h4>
-              <p className="text-[11px] text-muted-foreground/80 mt-0.5">{group.blurb}</p>
+              <p className="text-[11px] text-muted-foreground/80 mt-0.5">{t(group.blurbKey)}</p>
             </div>
 
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               {templates.map((template) => {
                 const Icon = ICONS[template.icon] ?? FileText;
+                const labels = TEMPLATE_LABEL_KEY[template.id];
                 return (
                   <Card
                     key={template.id}
@@ -98,10 +122,10 @@ export function BusinessTemplates({ onSelectTemplate }: BusinessTemplatesProps) 
                         <div className="p-2 bg-primary/10 rounded-lg group-hover:bg-primary group-hover:text-primary-foreground transition-colors">
                           <Icon className="h-5 w-5" />
                         </div>
-                        <CardTitle className="text-sm font-bold">{template.name}</CardTitle>
+                        <CardTitle className="text-sm font-bold">{labels ? t(labels.name) : template.name}</CardTitle>
                       </div>
                       <CardDescription className="text-xs min-h-[40px]">
-                        {template.description}
+                        {labels ? t(labels.description) : template.description}
                       </CardDescription>
                     </CardHeader>
                     <CardContent className="p-4 pt-0">
@@ -114,7 +138,7 @@ export function BusinessTemplates({ onSelectTemplate }: BusinessTemplatesProps) 
                         }
                       >
                         <FileText className="h-3.5 w-3.5" />
-                        Use Template
+                        {t('notebook:templatesUseTemplate')}
                       </Button>
                     </CardContent>
                   </Card>

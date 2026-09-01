@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useState, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { DollarSign, TrendingUp, TrendingDown, AlertTriangle, Loader2 } from 'lucide-react';
 import type { FinanceRowSummary, Project } from '@/shared/types';
@@ -32,6 +33,7 @@ interface FinanceOverviewWidgetProps {
 }
 
 export function FinanceOverviewWidget({ projectId }: FinanceOverviewWidgetProps) {
+    const { t } = useTranslation(['dashboard']);
     const [loading, setLoading] = useState(true);
     const [summary, setSummary] = useState<FinanceRowSummary | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -94,11 +96,11 @@ export function FinanceOverviewWidget({ projectId }: FinanceOverviewWidgetProps)
             setSummary(summaryData);
         } catch (err) {
             console.error('Failed to load finance overview:', err);
-            setError('Failed to load finance data');
+            setError(t('dashboard:failedToLoadFinanceData'));
         } finally {
             setLoading(false);
         }
-    }, [projectId]);
+    }, [projectId, t]);
 
     useEffect(() => {
         loadSummary();
@@ -120,11 +122,11 @@ export function FinanceOverviewWidget({ projectId }: FinanceOverviewWidgetProps)
                 <CardHeader className="pb-2">
                     <CardTitle className="text-sm font-medium flex items-center gap-2">
                         <DollarSign className="h-4 w-4" />
-                        Finance Overview
+                        {t('dashboard:financeOverviewTitle')}
                     </CardTitle>
                 </CardHeader>
                 <CardContent>
-                    <p className="text-sm text-muted-foreground">No finance data available</p>
+                    <p className="text-sm text-muted-foreground">{t('dashboard:noFinanceData')}</p>
                 </CardContent>
             </Card>
         );
@@ -138,33 +140,33 @@ export function FinanceOverviewWidget({ projectId }: FinanceOverviewWidgetProps)
             <CardHeader className="pb-2">
                 <CardTitle className="text-sm font-medium flex items-center gap-2">
                     <DollarSign className="h-4 w-4" />
-                    Finance Overview
+                    {t('dashboard:financeOverviewTitle')}
                     {!!summary.warningCount && summary.warningCount > 0 && (
-                        <span className="text-yellow-600">({summary.warningCount} warnings)</span>
+                        <span className="text-yellow-600">{t('dashboard:warningsCountLabel', { n: summary.warningCount })}</span>
                     )}
                     {!!summary.criticalCount && summary.criticalCount > 0 && (
-                        <span className="text-red-600">({summary.criticalCount} critical)</span>
+                        <span className="text-red-600">{t('dashboard:criticalCountLabel', { n: summary.criticalCount })}</span>
                     )}
                 </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
                 {/* Budget vs Actual */}
                 <div className="flex justify-between items-center">
-                    <span className="text-sm text-muted-foreground">Budget (BAC)</span>
+                    <span className="text-sm text-muted-foreground">{t('dashboard:budgetBacLabel')}</span>
                     <span className="font-semibold">{formatHours(summary.totalBudgetHours)}h</span>
                 </div>
                 <div className="flex justify-between items-center">
-                    <span className="text-sm text-muted-foreground">Actual (AC)</span>
+                    <span className="text-sm text-muted-foreground">{t('dashboard:actualAcLabel')}</span>
                     <span className="font-semibold">{formatHours(summary.totalActualHours)}h</span>
                 </div>
                 <div className="flex justify-between items-center">
-                    <span className="text-sm text-muted-foreground">AC/BAC</span>
+                    <span className="text-sm text-muted-foreground">{t('dashboard:acBacLabel')}</span>
                     <span className="font-semibold">{((summary.budgetRatioPercent || 0)).toFixed(1)}%</span>
                 </div>
 
                 <div className="border-t pt-2">
                     <div className="flex justify-between items-center">
-                        <span className="text-sm text-muted-foreground">CPI</span>
+                        <span className="text-sm text-muted-foreground">{t('dashboard:cpiLabel')}</span>
                         <span className={`font-semibold flex items-center gap-1 ${cpi < 0.9 ? 'text-yellow-600' : cpi < 0.7 ? 'text-red-600' : 'text-green-600'
                             }`}>
                             {cpi < 0.9 ? <TrendingDown className="h-3 w-3" /> : cpi >= 1 ? <TrendingUp className="h-3 w-3" /> : null}
@@ -172,11 +174,11 @@ export function FinanceOverviewWidget({ projectId }: FinanceOverviewWidgetProps)
                         </span>
                     </div>
                     <div className="flex justify-between items-center">
-                        <span className="text-sm text-muted-foreground">EAC</span>
+                        <span className="text-sm text-muted-foreground">{t('dashboard:eacLabel')}</span>
                         <span className="font-semibold">{formatHours(summary.totalEacHours)}h</span>
                     </div>
                     <div className="flex justify-between items-center">
-                        <span className="text-sm text-muted-foreground">Variance</span>
+                        <span className="text-sm text-muted-foreground">{t('dashboard:varianceLabel')}</span>
                         <span className={`font-semibold flex items-center gap-1 ${variance > 0 ? 'text-red-600' : 'text-green-600'
                             }`}>
                             {variance > 0 ? <TrendingDown className="h-3 w-3" /> : <TrendingUp className="h-3 w-3" />}
@@ -190,7 +192,7 @@ export function FinanceOverviewWidget({ projectId }: FinanceOverviewWidgetProps)
                     <div className="border-t pt-2 flex items-center gap-2 text-xs">
                         <AlertTriangle className="h-3 w-3 text-yellow-600" />
                         <span className="text-muted-foreground">
-                            {(summary.warningCount || 0) + (summary.criticalCount || 0)} items at risk
+                            {t('dashboard:itemsAtRiskLabel', { n: (summary.warningCount || 0) + (summary.criticalCount || 0) })}
                         </span>
                     </div>
                 )}

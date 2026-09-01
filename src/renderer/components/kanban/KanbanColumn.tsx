@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useDrop } from 'react-dnd';
 import { KanbanCard } from './KanbanCard';
 import type { Task, TaskStatus } from '@/shared/types';
@@ -28,6 +29,7 @@ export const KanbanColumn = memo(
     setIsDragging,
     onTaskClick,
   }: KanbanColumnProps) {
+    const { t } = useTranslation(['tasks', 'common']);
     const [{ isOver, canDrop }, drop] = useDrop({
       accept: 'TASK',
       drop: (item: { id: string; status: TaskStatus }) => {
@@ -45,7 +47,7 @@ export const KanbanColumn = memo(
 
     return (
       <article
-        aria-label={`${title} column with ${tasks.length} tasks`}
+        aria-label={t('tasks:columnAriaLabel', { title, n: tasks.length })}
         className="flex-shrink-0 w-80 flex flex-col"
         style={{ height: 'calc(100vh - 260px)', minHeight: '320px' }}
       >
@@ -57,7 +59,7 @@ export const KanbanColumn = memo(
           <h3 className="font-semibold text-lg">{title}</h3>
           <span
             className="text-sm text-muted-foreground bg-muted px-2 py-1 rounded"
-            aria-label={`${tasks.length} tasks`}
+            aria-label={t('tasks:tasksCountAriaLabel', { n: tasks.length })}
           >
             {tasks.length}
           </span>
@@ -67,7 +69,7 @@ export const KanbanColumn = memo(
         <div
           ref={drop}
           role="list"
-          aria-label={`${title} task drop zone`}
+          aria-label={t('tasks:dropZoneAriaLabel', { title })}
           className={`flex-1 min-h-0 overflow-y-auto p-3 rounded-lg transition-colors ${
             isActive
               ? 'bg-primary/10 border-2 border-primary border-dashed'
@@ -79,7 +81,7 @@ export const KanbanColumn = memo(
           <div className="space-y-3">
             {tasks.length === 0 ? (
               <div role="status" className="text-center py-8 text-muted-foreground text-sm">
-                {isDragging ? 'Drop here' : 'No tasks'}
+                {isDragging ? t('tasks:dropHereLabel') : t('tasks:noTasksTitle')}
               </div>
             ) : (
               tasks.map((task) => (

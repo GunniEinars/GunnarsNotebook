@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -31,6 +32,7 @@ export function EditProjectDialog({
   onProjectUpdated,
 }: EditProjectDialogProps) {
   const toast = useToast();
+  const { t } = useTranslation(['project', 'common']);
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState('');
   const [projectNr, setProjectNr] = useState('');
@@ -88,7 +90,7 @@ export function EditProjectDialog({
       onProjectUpdated?.();
     } catch (error) {
       console.error('Failed to update project:', error);
-      toast.error('Update failed', 'Could not update project. Check console for details.');
+      toast.error(t('common:updateFailed'), t('project:updateProjectFailedDetail'));
     } finally {
       setLoading(false);
     }
@@ -109,13 +111,13 @@ export function EditProjectDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[525px]">
         <DialogHeader>
-          <DialogTitle>Edit Project</DialogTitle>
-          <DialogDescription>Update the project details below.</DialogDescription>
+          <DialogTitle>{t('project:editProject')}</DialogTitle>
+          <DialogDescription>{t('project:editProjectDescription')}</DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit}>
           <div className="grid gap-4 py-4">
             <div className="grid gap-2">
-              <Label htmlFor="edit-name">Project Name *</Label>
+              <Label htmlFor="edit-name">{t('project:projectNameRequired')}</Label>
               <Input
                 id="edit-name"
                 value={name}
@@ -126,7 +128,7 @@ export function EditProjectDialog({
             </div>
 
             <div className="grid gap-2">
-              <Label htmlFor="edit-project-nr">Project Number</Label>
+              <Label htmlFor="edit-project-nr">{t('project:projectNumber')}</Label>
               <Input
                 id="edit-project-nr"
                 value={projectNr}
@@ -137,7 +139,7 @@ export function EditProjectDialog({
 
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
-                <Label htmlFor="edit-type">Project Type</Label>
+                <Label htmlFor="edit-type">{t('project:projectType')}</Label>
                 <Select
                   value={type}
                   onValueChange={(value) => {
@@ -149,27 +151,27 @@ export function EditProjectDialog({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="construction">🏗️ Construction</SelectItem>
-                    <SelectItem value="software">💻 Software</SelectItem>
-                    <SelectItem value="general">📋 General</SelectItem>
-                    <SelectItem value="research">🔬 Research</SelectItem>
-                    <SelectItem value="design">🎨 Design</SelectItem>
+                    <SelectItem value="construction">{t('project:projectTypeConstruction')}</SelectItem>
+                    <SelectItem value="software">{t('project:projectTypeSoftware')}</SelectItem>
+                    <SelectItem value="general">{t('project:projectTypeGeneral')}</SelectItem>
+                    <SelectItem value="research">{t('project:projectTypeResearch')}</SelectItem>
+                    <SelectItem value="design">{t('project:projectTypeDesign')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
 
               <div className="grid gap-2">
-                <Label htmlFor="edit-status">Status</Label>
+                <Label htmlFor="edit-status">{t('common:status')}</Label>
                 <Select value={status} onValueChange={(value) => setStatus(value as ProjectStatus)}>
                   <SelectTrigger id="edit-status">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="planning">📝 Planning</SelectItem>
-                    <SelectItem value="active">🚀 Active</SelectItem>
-                    <SelectItem value="on_hold">⏸️ On Hold</SelectItem>
-                    <SelectItem value="completed">✅ Completed</SelectItem>
-                    <SelectItem value="archived">📦 Archived</SelectItem>
+                    <SelectItem value="planning">{t('project:projectStatusPlanningEmoji')}</SelectItem>
+                    <SelectItem value="active">{t('project:projectStatusActiveEmoji')}</SelectItem>
+                    <SelectItem value="on_hold">{t('project:projectStatusOnHoldEmoji')}</SelectItem>
+                    <SelectItem value="completed">{t('project:projectStatusCompletedEmoji')}</SelectItem>
+                    <SelectItem value="archived">{t('project:projectStatusArchivedEmoji')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -177,7 +179,7 @@ export function EditProjectDialog({
 
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
-                <Label htmlFor="edit-budget">Budget</Label>
+                <Label htmlFor="edit-budget">{t('project:budget')}</Label>
                 <Input
                   id="edit-budget"
                   type="number"
@@ -190,7 +192,7 @@ export function EditProjectDialog({
               </div>
 
               <div className="grid gap-2">
-                <Label htmlFor="edit-color">Color</Label>
+                <Label htmlFor="edit-color">{t('project:color')}</Label>
                 <div className="flex gap-2">
                   <Input
                     id="edit-color"
@@ -211,22 +213,22 @@ export function EditProjectDialog({
 
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
-                <Label>Start Date</Label>
-                <DatePicker date={startDate} setDate={setStartDate} placeholder="Pick start date" />
+                <Label>{t('common:startDate')}</Label>
+                <DatePicker date={startDate} setDate={setStartDate} placeholder={t('project:pickStartDate')} />
               </div>
               <div className="grid gap-2">
-                <Label>End Date</Label>
-                <DatePicker date={endDate} setDate={setEndDate} placeholder="Pick end date" />
+                <Label>{t('common:endDate')}</Label>
+                <DatePicker date={endDate} setDate={setEndDate} placeholder={t('project:pickEndDate')} />
               </div>
             </div>
 
             <div className="grid gap-2">
-              <Label htmlFor="edit-description">Description</Label>
+              <Label htmlFor="edit-description">{t('common:description')}</Label>
               <Textarea
                 id="edit-description"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="What is this project about?"
+                placeholder={t('project:projectDescriptionPlaceholder')}
                 rows={3}
               />
             </div>
@@ -239,10 +241,10 @@ export function EditProjectDialog({
               onClick={() => onOpenChange(false)}
               disabled={loading}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button type="submit" disabled={loading || !name}>
-              {loading ? 'Saving...' : 'Save Changes'}
+              {loading ? t('common:saving') : t('project:saveChanges')}
             </Button>
           </DialogFooter>
         </form>

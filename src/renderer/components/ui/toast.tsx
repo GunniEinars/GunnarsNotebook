@@ -1,4 +1,5 @@
 import { useState, useEffect, createContext, useContext, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { X, CheckCircle, AlertCircle, Info, AlertTriangle } from 'lucide-react';
 import { cn } from '@/shared/utils/cn';
 
@@ -108,10 +109,11 @@ function ToastContainer({
   toasts: Toast[];
   removeToast: (id: string) => void;
 }) {
+  const { t } = useTranslation(['common']);
   return (
     <div
       role="region"
-      aria-label="Notifications"
+      aria-label={t('common:notificationsAriaLabel')}
       className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-md"
     >
       {toasts.map((toast) => (
@@ -126,6 +128,7 @@ function ToastContainer({
 // ============================================================================
 
 function ToastItem({ toast, onClose }: { toast: Toast; onClose: () => void }) {
+  const { t } = useTranslation(['common']);
   useEffect(() => {
     if (toast.duration && toast.duration > 0) {
       const timer = setTimeout(onClose, toast.duration);
@@ -171,7 +174,7 @@ function ToastItem({ toast, onClose }: { toast: Toast; onClose: () => void }) {
       </div>
       <button
         onClick={onClose}
-        aria-label="Dismiss notification"
+        aria-label={t('common:dismissNotificationAriaLabel')}
         className="flex-shrink-0 p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
       >
         <X className="h-4 w-4" aria-hidden="true" />
