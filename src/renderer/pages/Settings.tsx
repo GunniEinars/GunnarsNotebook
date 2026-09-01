@@ -1788,6 +1788,51 @@ export function Settings() {
                 </p>
               </>
             )}
+            {/* Calendar watcher — the forward-looking half of the inbound
+                sense. Same opt-in reasoning as the inbox watcher above. */}
+            <div className="flex items-center justify-between mt-5 pt-4 border-t">
+              <div className="pr-4">
+                <div className="text-sm font-medium">Watch Outlook calendar</div>
+                <div className="text-xs text-muted-foreground">
+                  Check for upcoming meetings that mention a live project, and let Atlas add them
+                  to Dagatal. Read-only &mdash; never creates, moves or responds to anything in
+                  Outlook. Needs
+                  <span className="font-medium"> classic Outlook</span>, same as the inbox check.
+                </div>
+              </div>
+              <button
+                onClick={() => patchAiDraft({ calendarWatchEnabled: !aiDraft.calendarWatchEnabled })}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  aiDraft.calendarWatchEnabled ? 'bg-primary' : 'bg-muted'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                    aiDraft.calendarWatchEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+            {aiDraft.calendarWatchEnabled && (
+              <div className="flex items-center justify-between mt-3">
+                <div className="text-xs text-muted-foreground">
+                  Check every
+                  <span className="ml-1 font-medium text-foreground">
+                    {aiDraft.calendarWatchMinutes ?? 60} min
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={15}
+                  max={180}
+                  step={15}
+                  value={aiDraft.calendarWatchMinutes ?? 60}
+                  onChange={(e) => patchAiDraft({ calendarWatchMinutes: Number(e.target.value) })}
+                  className="w-40"
+                  aria-label="Calendar check interval in minutes"
+                />
+              </div>
+            )}
 
             <div className="flex items-center gap-2 mt-4 mb-1">
               <p className="text-[11px] text-muted-foreground">

@@ -1,9 +1,69 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-01
-**Version:** 3.36.1
+**Version:** 3.37.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors (warnings 1636→1578) · unit suite 868/868 · Rust suite 62/62 · native WebView2 e2e PASS (fresh release build) · release build PASS (`Finished release profile [optimized]`, NSIS installer produced)
+**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors (warnings 1578→1584) · unit suite 886/886 · Rust suite 62/62 (3 drill tests ignored, need a real DB copy) · native WebView2 e2e PASS (fresh release build) · release build PASS (`Finished release profile [optimized]`, NSIS installer produced)
+
+---
+
+## v3.37.0 (2026-09-01) — Outlook Calendar sync, and the Forma digest Atlas never acted on
+
+An hourly Autodesk Forma digest (open coordination clashes, who's overdue, who it's assigned to)
+landed for a live project and Atlas never acted on it — two bugs in `inboxWatcher.ts` at once.
+
+- **Matching window too short.** The project-relevance matcher only searched the first 600
+  characters of the plain-text body; the digest's project header sat past it. Widened to 1600,
+  sized off the real captured digest rather than guessed.
+- **Prompt-visible window too short, independently.** Even a matched digest handed Atlas only the
+  first 300 characters in the planning prompt — entirely consumed by the header/greeting, never
+  reaching Issue #134, who's overdue, or who it's assigned to. Widened to 1000. **This alone
+  explained the miss**, regardless of the matching fix.
+- **New digest dedup**, so a sender that re-mails the same open issue every cycle does not get
+  re-filed hourly for the life of the project. `extractTicketRefs()`/`dedupeTicketRefs()` pull
+  `#134`-style refs **deterministically** — never left to the model, because `log_email`'s `body`
+  is model-summarised and can drop the exact number it paraphrased away. A message whose issues are
+  all already logged is suppressed before it costs a model call; one with a genuinely new issue is
+  still surfaced, flagged `NEW:`.
+- Guard: `inboxWatcher.test.ts` extended with the real Forma digest as a fixture (verbatim,
+  including the padded-boilerplate case that actually exercises the widened window rather than
+  matching within the old 600-char cutoff by accident).
+
+**New: Outlook Calendar → Dagatal sync**, the forward-looking half of the one inbound sense that
+previously only read mail. `calendarWatcher.ts` polls upcoming meetings (opt-in, off by default —
+`calendarWatchEnabled` / `calendarWatchMinutes`), matches them to a live project using the
+**identical** five-tier engine mail already uses — extracted out of `inboxWatcher.ts` into shared
+`projectTextMatch.ts` rather than risk two copies drifting — and hands matches to the planning
+cycle to `create_event` on, same separation as mail deciding `log_email`.
+
+- **Dedup is a real column, not a guess**: `events.outlook_entry_id` (schema **v30**) is checked
+  before a matched meeting is even surfaced, so a still-open recurring meeting cannot be proposed
+  twice across polls. `create_event` gained an `outlookEntryId` field for exactly this, and the
+  planning prompt hands Atlas the exact value to set.
+- **A meeting marked Private or Confidential never reaches the app at all** — filtered inside the
+  new `outlook_calendar.ps1` itself, before the JSON is even written.
+- **No approval gate** — `create_event` stays out of `APPROVAL_REQUIRED_TOOLS`, same risk tier as
+  `create_task`/`log_email`. Safety is the dedup key plus `repeatGuard`'s existing 72h same-title
+  window as a backstop.
+- **Reschedule detection is deliberately not built.** If a synced meeting moves in Outlook, the
+  Dagatal copy does not follow — v1 is create-once-and-dedupe, not keep-in-sync.
+- One honest caveat: the calendar script's `Restrict()` date-range query has not been verified
+  against a live mailbox the way `outlook_inbox.ps1` was — that script found `Restrict()`
+  unreliable on this mailbox for a different item type, and the same risk has not been ruled out
+  here yet. Treat it as unproven until confirmed against a real Outlook session.
+- Guard: `calendarWatcher.test.ts` (10 tests) mirroring `inboxWatcher.test.ts`'s structure.
+
+Unit suite 868→886, Rust 62/62 (unchanged count, new `outlook_fetch_calendar` command + v30
+migration both covered by the existing generic backup/migration test harness rather than new
+dedicated tests). `tsc` 0 (caught and fixed one real miss along the way: `mockElectron.ts`'s dev
+browser mock built a `CalendarEvent` literal missing the new field — the ts-rs binding regeneration
+made that a compile error rather than a silent gap).
+
+**Verification:** `tsc` 0, `cargo check`/`cargo test -- --skip export_bindings` 62/62, `npm run
+test` 886/886, `npm run lint:ps1` clean on the new `outlook_calendar.ps1`. Built the real release
+binary via `build.ps1` and re-ran `npm run test:e2e:tauri` against it — native boot → IPC write →
+SQLite → UI render, all five register status vocabularies, multi-project isolation and the
+generated-document library still verified end-to-end.
 
 ---
 

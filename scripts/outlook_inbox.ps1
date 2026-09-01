@@ -35,7 +35,7 @@ param(
     [int]$HoursBack = 24,
     [int]$MaxItems  = 25,
     [switch]$UnreadOnly,
-    [int]$BodyChars = 1500
+    [int]$BodyChars = 3000
 )
 
 $ErrorActionPreference = 'Stop'

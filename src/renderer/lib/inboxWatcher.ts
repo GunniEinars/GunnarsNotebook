@@ -24,14 +24,28 @@
  *
  *   * **Seen messages are remembered by EntryID**, so the same mail is never
  *     raised twice however often the watcher runs.
+ *
+ *   * **A digest-style sender (Forma, ACC, …) re-mails the same open issue
+ *     every cycle.** Ticket references (`#134`) are extracted deterministically
+ *     — never left to the model, which summarises `log_email`'s `body` and can
+ *     drop the number it paraphrased away — and a message whose issues are ALL
+ *     already logged for that project is suppressed before it ever reaches the
+ *     planner. One with a genuinely new issue is still surfaced, flagged NEW.
  */
 
 import { tauriAdapter } from './tauriAdapter';
 import { appLog } from '../store/useLogStore';
+import { matchTextToProject, type ProjectRef } from './projectTextMatch';
+
+export type { ProjectRef };
 
 const SEEN_KEY = 'gn_inbox_seen_entry_ids_v1';
 /** Keep the seen-set bounded; an EntryID is ~70 chars and a mailbox is busy. */
 const SEEN_CAP = 800;
+
+const SEEN_TICKETS_KEY = 'gn_inbox_seen_tickets_v1';
+/** Keep each project's remembered ticket refs bounded. */
+const TICKET_CAP = 200;
 
 export interface InboxMessage {
   entryId: string;
@@ -53,6 +67,8 @@ export interface InboxMatch {
   projectName: string;
   /** Why it matched — shown to the planner so the reasoning is inspectable. */
   matchedOn: string;
+  /** Ticket refs (`#134`) in this message not already logged for this project. */
+  newTicketRefs?: string[];
 }
 
 // ── Seen set ─────────────────────────────────────────────────────────────────
@@ -84,120 +100,85 @@ export function __resetSeen(): void {
   try { globalThis.localStorage?.removeItem(SEEN_KEY); } catch { /* noop */ }
 }
 
+// ── Ticket-ref dedup ─────────────────────────────────────────────────────────
+
+/**
+ * "Issue #134", "Clash Group #22" — a digest-style sender numbers the thing it
+ * is telling you about. Generic on purpose (not Forma-specific): any sender
+ * that references work by `#<number>` gets the same dedup for free.
+ */
+const TICKET_RE = /#(\d{2,6})\b/g;
+
+export function extractTicketRefs(text: string): string[] {
+  const refs = new Set<string>();
+  for (const m of String(text ?? '').matchAll(TICKET_RE)) refs.add(m[1]);
+  return [...refs];
+}
+
+export interface TicketDedupResult {
+  /** All ticket refs found in this text. */
+  refs: string[];
+  /** Refs not already in `alreadySeen`. */
+  newRefs: string[];
+  /** True when refs exist but every one was already seen — a pure repeat. */
+  suppressed: boolean;
+}
+
+/**
+ * Pure decision: given a message's text and what has already been logged for
+ * its project, is this a genuinely new issue or a repeat digest?
+ *
+ * Split out from `pollInbox` so the rule is testable without mocking Outlook.
+ */
+export function dedupeTicketRefs(text: string, alreadySeen: string[]): TicketDedupResult {
+  const refs = extractTicketRefs(text);
+  if (refs.length === 0) return { refs: [], newRefs: [], suppressed: false };
+  const known = new Set(alreadySeen);
+  const newRefs = refs.filter((r) => !known.has(r));
+  return { refs, newRefs, suppressed: newRefs.length === 0 };
+}
+
+function loadSeenTickets(): Record<string, string[]> {
+  try {
+    const raw = globalThis.localStorage?.getItem(SEEN_TICKETS_KEY);
+    if (!raw) return {};
+    const obj = JSON.parse(raw);
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSeenTickets(byProject: Record<string, string[]>): void {
+  try {
+    const capped: Record<string, string[]> = {};
+    for (const [pid, refs] of Object.entries(byProject)) {
+      capped[pid] = refs.length > TICKET_CAP ? refs.slice(refs.length - TICKET_CAP) : refs;
+    }
+    globalThis.localStorage?.setItem(SEEN_TICKETS_KEY, JSON.stringify(capped));
+  } catch {
+    /* private window / storage disabled — dedup just stops helping, matching still works */
+  }
+}
+
+/** Test seam. */
+export function __resetSeenTickets(): void {
+  try { globalThis.localStorage?.removeItem(SEEN_TICKETS_KEY); } catch { /* noop */ }
+}
+
 // ── Matching ─────────────────────────────────────────────────────────────────
 
 /**
- * Normalise for comparison: lowercase, and collapse the punctuation that varies
- * between how a project is named and how it is typed in a subject line.
- *
- * The comma matters more than it looks. The real subject is
- * "RE: M-hús, loftræsing í varðveisluhúsi" — with only `-_.` stripped, the
- * abbreviation "m hús" is followed by a comma rather than a space and the match
- * silently fails. That is the exact shape of bug this whole module is at risk
- * of: it looks implemented and matches nothing.
- */
-function norm(s: string): string {
-  return String(s ?? '')
-    .toLowerCase()
-    .replace(/[\s\-_.,;:!?()[\]{}/\\"'|]+/g, ' ')
-    .trim();
-}
-
-/**
- * Distinctive words from a project name, for a looser match than the full name.
- *
- * "Menningarhúsið í Skagafirði" is rarely typed in full in a subject line —
- * "M-hús" and "M-Hús samræming" are what actually arrive. Matching on the whole
- * name would therefore never fire, which is the failure mode where a feature
- * looks implemented and does nothing.
- */
-function projectTokens(name: string): string[] {
-  const stop = new Set(['the', 'and', 'for', 'með', 'og', 'í', 'á', 'um', 'við', 'af']);
-  return norm(name)
-    .split(' ')
-    .filter((w) => w.length >= 4 && !stop.has(w));
-}
-
-/**
- * "<letter> <word>" shapes in a normalised subject/body — the residue of an
- * abbreviation like "M-hus" once punctuation has been collapsed to a space.
- * Requires 3+ letters after the initial so "a of" and "3 new" cannot match.
- */
-const ABBREV_RE = /(?:^|\s)([a-zà-ÿ])\s+([a-zà-ÿ]{3,})(?=\s|$)/g;
-
-export interface ProjectRef {
-  id: string;
-  name: string;
-  projectNr?: string;
-}
-
-/**
- * Does this message concern one of these projects?
- *
- * Returns the first match. A message about two projects is rare, and raising it
- * once against the strongest signal beats raising it twice.
+ * Does this message concern one of these projects? Thin wrapper over the
+ * shared engine in `projectTextMatch.ts` — see there for the actual rules.
  */
 export function matchMessageToProject(
   msg: InboxMessage,
   projects: ProjectRef[],
   knownContacts: Map<string, string[]> = new Map()
 ): InboxMatch | null {
-  const haystack = `${norm(msg.subject)} ${norm(msg.body).slice(0, 600)}`;
-
-  for (const p of projects) {
-    // 1. Project number — the strongest signal, and how Verkís actually files things.
-    const nr = String(p.projectNr ?? '').trim();
-    if (nr && nr.length >= 4 && haystack.includes(nr.toLowerCase())) {
-      return { message: msg, projectId: p.id, projectName: p.name, matchedOn: `project no. ${nr}` };
-    }
-
-    // 2. Full project name.
-    const full = norm(p.name);
-    if (full.length >= 4 && haystack.includes(full)) {
-      return { message: msg, projectId: p.id, projectName: p.name, matchedOn: 'project name' };
-    }
-
-    // 3. A distinctive word from the name.
-    for (const token of projectTokens(p.name)) {
-      if (haystack.includes(token)) {
-        return { message: msg, projectId: p.id, projectName: p.name, matchedOn: `"${token}"` };
-      }
-    }
-
-    // 4. An abbreviation of a compound name, read FROM the message.
-    //
-    // Real mail says "M-hús", never "Menningarhúsið í Skagafirði". Generating a
-    // guess from the token does not work — the abbreviation takes a syllable
-    // from the MIDDLE of the compound ("menningar-HÚS-ið"), not the end. So
-    // instead: pull "<letter> <word>" shapes out of the message and ask whether
-    // any project token both starts with that letter and contains that word.
-    for (const [, initial, rest] of haystack.matchAll(ABBREV_RE)) {
-      for (const token of projectTokens(p.name)) {
-        if (token.length >= 6 && token.startsWith(initial) && token.includes(rest)) {
-          return {
-            message: msg,
-            projectId: p.id,
-            projectName: p.name,
-            matchedOn: `"${initial}-${rest}" (abbreviation of "${token}")`,
-          };
-        }
-      }
-    }
-
-    // 5. The sender already appears in this project's correspondence.
-    const senders = knownContacts.get(p.id) ?? [];
-    const from = norm(msg.senderEmail) || norm(msg.senderName);
-    if (from && senders.some((s) => norm(s) === from)) {
-      return {
-        message: msg,
-        projectId: p.id,
-        projectName: p.name,
-        matchedOn: `${msg.senderName} already corresponds on this project`,
-      };
-    }
-  }
-
-  return null;
+  const hit = matchTextToProject(msg.subject, msg.body, msg.senderEmail, msg.senderName, projects, knownContacts);
+  return hit ? { message: msg, ...hit } : null;
 }
 
 // ── Poll ─────────────────────────────────────────────────────────────────────
@@ -300,14 +281,35 @@ export async function pollInbox(hoursBack = 6, maxItems = 40): Promise<InboxPoll
   }
 
   const matches: InboxMatch[] = [];
+  const seenTickets = loadSeenTickets();
   for (const m of fresh) {
     const hit = matchMessageToProject(m, projects, knownContacts);
-    if (hit) matches.push(hit);
+    if (hit) {
+      const { refs, newRefs, suppressed } = dedupeTicketRefs(
+        `${m.subject} ${m.body}`,
+        seenTickets[hit.projectId] ?? []
+      );
+      if (suppressed) {
+        // Every issue in this digest was already logged for this project —
+        // a pure repeat. Suppress it: no reactive trigger, no model call.
+        appLog('[InboxWatcher]', 'Suppressed repeat digest (no new issues)', {
+          subject: m.subject,
+          projectId: hit.projectId,
+          refs,
+        });
+      } else {
+        matches.push(refs.length > 0 ? { ...hit, newTicketRefs: newRefs } : hit);
+      }
+      if (refs.length > 0) {
+        seenTickets[hit.projectId] = [...new Set([...(seenTickets[hit.projectId] ?? []), ...refs])];
+      }
+    }
     // Mark EVERY fresh message seen, matched or not. An unmatched message that
     // stays unseen would be re-evaluated forever.
     seen.add(m.entryId);
   }
   saveSeen(seen);
+  saveSeenTickets(seenTickets);
 
   if (matches.length > 0) {
     appLog('[InboxWatcher]', `${matches.length} new message(s) concern a live project`, {
@@ -332,12 +334,20 @@ export function renderInboxMatchesForPrompt(matches: InboxMatch[], projectId: st
   const lines = mine
     .slice(0, 4)
     .map((m) => {
-      const body = String(m.message.body ?? '').slice(0, 300);
+      // 1000 chars, not 300 — a digest email's substance (issue numbers, who's
+      // overdue, who it's assigned to) sits well past the header/greeting that
+      // used to be all that fit.
+      const body = String(m.message.body ?? '').slice(0, 1000);
+      const newRefsLine =
+        m.newTicketRefs && m.newTicketRefs.length > 0
+          ? `\n    NEW: ${m.newTicketRefs.map((r) => `#${r}`).join(', ')} (not previously logged for this project)`
+          : '';
       return (
         `  • [${m.message.receivedText}] ${m.message.senderName}` +
         `${m.message.senderEmail ? ` <${m.message.senderEmail}>` : ''} — matched on ${m.matchedOn}\n` +
-        `    SUBJECT: ${m.message.subject}\n` +
-        `    ${body}` +
+        `    SUBJECT: ${m.message.subject}` +
+        newRefsLine +
+        `\n    ${body}` +
         (m.message.hasAttachments ? `\n    ATTACHMENTS: ${m.message.attachments.join(', ')}` : '')
       );
     })

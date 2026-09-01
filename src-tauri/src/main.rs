@@ -482,6 +482,7 @@ fn main() {
             commands::entity_link_list,
             commands::entity_link_delete,
             commands::outlook_fetch_inbox,
+            commands::outlook_fetch_calendar,
             // Contact Registry commands (schema v17)
             commands::contact_create,
             commands::contact_list,

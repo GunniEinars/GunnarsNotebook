@@ -1345,11 +1345,17 @@ pub fn event_create(data: serde_json::Value) -> Result<CalendarEvent, String> {
             .map(|s| s.to_string()),
         created_at: now,
         updated_at: now,
+        // Set only by the Outlook Calendar watcher, never by a normal chat-time
+        // create — the tool description says so, this just doesn't invent one.
+        outlook_entry_id: data
+            .get("outlookEntryId")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
     };
 
     database::execute(
-        "INSERT INTO events (id, project_id, task_id, title, description, type, start_date, end_date, start_time, end_time, all_day, recurrence, attendees, location, color, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
-        &[&event.id, &event.project_id, &event.task_id, &event.title, &event.description, &event.event_type, &event.start_date, &event.end_date, &event.start_time, &event.end_time, &(event.all_day as i32), &serde_json::to_string(&event.recurrence).unwrap(), &serde_json::to_string(&event.attendees).unwrap(), &event.location, &event.color, &event.created_at, &event.updated_at]
+        "INSERT INTO events (id, project_id, task_id, title, description, type, start_date, end_date, start_time, end_time, all_day, recurrence, attendees, location, color, created_at, updated_at, outlook_entry_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+        &[&event.id, &event.project_id, &event.task_id, &event.title, &event.description, &event.event_type, &event.start_date, &event.end_date, &event.start_time, &event.end_time, &(event.all_day as i32), &serde_json::to_string(&event.recurrence).unwrap(), &serde_json::to_string(&event.attendees).unwrap(), &event.location, &event.color, &event.created_at, &event.updated_at, &event.outlook_entry_id]
     ).map_err(|e| e.to_string())?;
 
     Ok(event)
@@ -1390,6 +1396,7 @@ pub fn event_list(
             color: row.get(14)?,
             created_at: row.get(15)?,
             updated_at: row.get(16)?,
+            outlook_entry_id: row.get(17)?,
         })
     };
 
@@ -1450,6 +1457,7 @@ pub fn event_get(id: String) -> Result<Option<CalendarEvent>, String> {
             color: row.get(14)?,
             created_at: row.get(15)?,
             updated_at: row.get(16)?,
+            outlook_entry_id: row.get(17)?,
         })
     });
 
@@ -1541,6 +1549,9 @@ pub fn event_update(id: String, data: serde_json::Value) -> Result<CalendarEvent
             .or(current.color),
         created_at: current.created_at,
         updated_at: now,
+        // Never changed by update_event — set once at creation by whatever
+        // synced the event in, if anything did.
+        outlook_entry_id: current.outlook_entry_id,
     };
 
     database::execute(

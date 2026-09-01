@@ -126,6 +126,11 @@ pub struct CalendarEvent {
     pub created_at: i64,
     #[serde(rename = "updatedAt")]
     pub updated_at: i64,
+    /// The Outlook calendar item this event was synced from, if any — the
+    /// dedup key that stops the Outlook Calendar watcher from re-creating the
+    /// same occurrence on every poll. Never set by a normal chat-time create.
+    #[serde(rename = "outlookEntryId")]
+    pub outlook_entry_id: Option<String>,
 }
 
 impl CalendarEvent {

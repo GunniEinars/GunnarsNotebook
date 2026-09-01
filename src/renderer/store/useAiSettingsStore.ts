@@ -121,6 +121,17 @@ export interface AiSettings {
   /** How often to look, in minutes (default 30, min 10). */
   inboxWatchMinutes: number;
 
+  // ── Calendar watcher (the forward-looking half of the inbound sense) ──────
+  /**
+   * Whether Atlas checks Outlook Calendar on a schedule for upcoming meetings
+   * concerning a live project. OFF by default, same reasoning as the inbox
+   * watcher. Matched meetings are surfaced to the planning cycle to decide
+   * `create_event` on — the watcher never writes to Dagatal by itself.
+   */
+  calendarWatchEnabled: boolean;
+  /** How often to look, in minutes (default 60, min 15 — meetings change less often than mail). */
+  calendarWatchMinutes: number;
+
   // ── Autonomous Agent (v1.7.0 Atlas mode) ──────────────────────────────────
   /** Whether the autonomous agent is enabled (disabled by default — opt-in). */
   autonomousAgentEnabled: boolean;
@@ -175,6 +186,8 @@ export const AI_SETTINGS_DEFAULTS: AiSettings = {
   morningBriefAiSynthesis: false, // Risk 2: AI synthesis off by default (adds latency)
   inboxWatchEnabled: false, // reading the mailbox on a timer is opt-in
   inboxWatchMinutes: 30,
+  calendarWatchEnabled: false, // reading the calendar on a timer is opt-in
+  calendarWatchMinutes: 60,
   autonomousAgentEnabled: false, // v1.7.0: Disabled by default — opt-in
   autonomousActionsPerHour: 2, // Conservative default
   autonomousActionsPerDay: 50, // Matches RATE_LIMITS.maxPerDay
@@ -240,7 +253,7 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
     }),
     {
       name: 'gunnars-ai-settings',
-      version: 25, // v25: inbox watcher settings added
+      version: 26, // v26: calendar watcher settings added (v25 pattern: new keys just take their default)
       migrate: (persistedState: any, version: number) => {
         const state = { ...AI_SETTINGS_DEFAULTS, ...persistedState };
 

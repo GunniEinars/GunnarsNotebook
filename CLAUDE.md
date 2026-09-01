@@ -1185,10 +1185,52 @@ anything relevant to the planning cycle.
 - A match queues a reactive trigger for that project, so mail that just landed is reasoned about in
   THIS cycle rather than next hour's.
 
+**A digest-style sender defeated both halves of the watcher at once.** An hourly Autodesk Forma
+summary (open coordination clashes, who's overdue, who it's assigned to) matched nothing, because
+the matching window only searched the first 600 characters of the plain-text body and the digest's
+project header sat past it. Fixed the project name (renamed to match), but that alone would not
+have fixed the bug: even a matched digest handed Atlas only the first **300** characters in the
+planning prompt — entirely consumed by the header/greeting, never reaching the actual issues. Both
+windows are wider now (1600 / 1000 — see `projectTextMatch.ts` / `inboxWatcher.ts`), sized off a
+real captured digest, not guessed. A second problem this surfaced: a digest sender re-mails the
+SAME open issue every cycle, so without dedup Atlas would re-file it hourly for the life of the
+project. `extractTicketRefs()`/`dedupeTicketRefs()` extract `#134`-style refs deterministically —
+**never left to the model**, because `log_email`'s `body` is model-summarised and can drop the
+number it paraphrased away — and suppress a message whose issues are all already logged, while
+still surfacing one with a genuinely new issue (flagged `NEW:` in the prompt).
+
 **Impact links are read back, not only written.** `observationLayer` resolves `entity_links` into
 labelled edges (`RFI-007 --affects--> task "Steypuvinna"`) and the planner is instructed to reason
 about consequence from them. Writing edges that nobody reads would leave downstream impact exactly
 as inferable-from-prose as it was before the table existed.
+
+### The forward-looking half — [`calendarWatcher.ts`](src/renderer/lib/calendarWatcher.ts)
+
+`inboxWatcher.ts` looks backward at mail already arrived. This looks forward at meetings already on
+the Outlook calendar, so a project meeting can land on Dagatal before it happens rather than only
+being reconstructed afterward from the minutes. Same opt-in-off-by-default shape
+(`calendarWatchEnabled` / `calendarWatchMinutes`), and the identical five-tier matching engine —
+extracted out of `inboxWatcher.ts` into [`projectTextMatch.ts`](src/renderer/lib/projectTextMatch.ts)
+once a second watcher needed it, rather than risk the two copies drifting the way `taskStatus.ts`
+exists to prevent for register vocabularies.
+
+- **Dedup is a real column, not a guess.** `events.outlook_entry_id` (schema v30) is checked
+  before a matched meeting is even surfaced to the planner, so a still-open recurring meeting
+  cannot be proposed for `create_event` twice across polls. The planning-prompt block hands Atlas
+  the exact Outlook entry id to set — omitted or invented, dedup breaks.
+- **A meeting marked Private or Confidential never reaches this process at all** — filtered inside
+  `outlook_calendar.ps1` itself, before the JSON is even written, not downstream.
+- **No approval gate.** `create_event` stays out of `APPROVAL_REQUIRED_TOOLS` — same risk tier as
+  `create_task` / `log_email`, not the register `create_*` tier. Safety is the dedup key plus
+  `repeatGuard`'s existing 72h same-title window as a backstop.
+- **Reschedule detection is deliberately not built.** If a synced meeting moves in Outlook, the
+  Dagatal copy does not follow — v1 is "create once and dedupe," not "keep in sync." A natural v2
+  once creation is proven in practice, not built ahead of that evidence.
+- Recurring meetings need `IncludeRecurrences = $true` and a `Sort('[Start]')` **before** anything
+  else runs, or the Items collection returns only the series master with no real occurrence dates —
+  the calendar analogue of the inbox script's `Restrict()` distrust. This script has not yet been
+  verified against a live mailbox the way `outlook_inbox.ps1` was; treat its `Restrict()` usage as
+  unproven until it has been.
 
 ### Atlas now sees the whole board
 
@@ -1379,7 +1421,9 @@ downgrade in safety.
 | `src/renderer/lib/autonomousAgent/intentRunner.ts` | Deferred CONDITIONAL follow-up. Expires quietly if the reason cleared |
 | `src/renderer/lib/updateDiff.ts` | `diffUpdate()` — an update that changes nothing is not an action |
 | `scripts/outlook_inbox.ps1` | The one inbound sense. Classic Outlook COM, read-only, ICU-safe dates |
-| `src/renderer/lib/inboxWatcher.ts` | Polls that sense, matches mail to a live project, hands it to the planner |
+| `src/renderer/lib/inboxWatcher.ts` | Polls that sense, matches mail to a live project, hands it to the planner. Also owns the digest ticket-ref dedup |
+| `src/renderer/lib/calendarWatcher.ts` | Forward-looking half — polls upcoming Outlook meetings, matches to a project, dedupes via `events.outlook_entry_id` |
+| `src/renderer/lib/projectTextMatch.ts` | The shared five-tier "does this text concern this project" engine both watchers use |
 | `src/renderer/lib/workingSet.ts` | Ids from this conversation`s `list_*` calls, injected into the live-context tail so a follow-up turn can address a row |
 | `src/renderer/lib/toolOutcome.ts` | `wasApplied()` — did the tool change anything? **Check before composing any confirmation**; a refused write must never be announced as done |
 | `src/renderer/lib/notebookTemplates.ts` | **All notebook templates + the shared grounding frame.** Never inline a prompt in a component |

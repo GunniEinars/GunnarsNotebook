@@ -491,6 +491,11 @@ const CHAT_TOOLS: ToolSchema[] = [
             type: 'string',
             enum: ['meeting', 'deadline', 'milestone', 'reminder', 'other'],
           },
+          outlookEntryId: {
+            type: 'string',
+            description:
+              'Internal — set only when creating this event from a synced Outlook meeting invite. Do not set for a normally-requested meeting.',
+          },
         },
         required: ['title', 'startDate', 'startTime'],
       },

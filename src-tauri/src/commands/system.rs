@@ -1779,3 +1779,111 @@ pub fn outlook_fetch_inbox(
     serde_json::from_str::<serde_json::Value>(trimmed)
         .map_err(|e| format!("Could not parse the Outlook reader's output ({}): {}", e, trimmed.chars().take(300).collect::<String>()))
 }
+
+// ============================================================================
+// OUTLOOK CALENDAR (the forward-looking half of the inbound sense)
+// ============================================================================
+
+/// Read upcoming meetings from classic Outlook and return them as structured JSON.
+///
+/// The companion to `outlook_fetch_inbox`: that one looks backward at mail
+/// already arrived, this looks forward at meetings already scheduled, so a
+/// project meeting can land on Dagatal before it happens rather than only
+/// being reconstructed afterward from the minutes.
+///
+/// STRICTLY READ-ONLY, same guarantee as the inbox reader. A meeting marked
+/// Private or Confidential is filtered out inside the script itself — it never
+/// reaches this process at all.
+#[command]
+pub fn outlook_fetch_calendar(
+    days_ahead: Option<i64>,
+    max_items: Option<i64>,
+) -> Result<serde_json::Value, String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    const SCRIPT: &str = include_str!("../../../scripts/outlook_calendar.ps1");
+
+    let mut path = std::env::temp_dir();
+    path.push(format!("gn_outlook_calendar_{}.ps1", std::process::id()));
+    {
+        let mut f = std::fs::File::create(&path).map_err(|e| format!("Could not stage the Outlook script: {}", e))?;
+        f.write_all(SCRIPT.as_bytes())
+            .map_err(|e| format!("Could not stage the Outlook script: {}", e))?;
+    }
+
+    let ps_exe = {
+        let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        let candidates = [
+            format!(r"{}\System32\WindowsPowerShell\v1.0\powershell.exe", sysroot),
+            format!(r"{}\SysWOW64\WindowsPowerShell\v1.0\powershell.exe", sysroot),
+        ];
+        candidates
+            .iter()
+            .find(|c| std::path::Path::new(c).exists())
+            .cloned()
+            .unwrap_or_else(|| "powershell.exe".to_string())
+    };
+
+    let mut cmd = Command::new(&ps_exe);
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+    ])
+    .arg(&path)
+    .arg("-DaysAhead")
+    .arg(days_ahead.unwrap_or(14).to_string())
+    .arg("-MaxItems")
+    .arg(max_items.unwrap_or(50).to_string())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW — no console flash
+    }
+
+    let child = cmd.spawn().map_err(|e| format!("Could not start PowerShell: {}", e))?;
+
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+
+    let output = match rx.recv_timeout(Duration::from_secs(90)) {
+        Ok(Ok(o)) => o,
+        Ok(Err(e)) => {
+            let _ = std::fs::remove_file(&path);
+            return Err(format!("PowerShell failed: {}", e));
+        }
+        Err(_) => {
+            let _ = std::fs::remove_file(&path);
+            return Err(
+                "Outlook did not respond within 90 seconds. It may be showing a prompt that nothing can see \
+                 — open classic Outlook, clear any dialog, and try again."
+                    .to_string(),
+            );
+        }
+    };
+    let _ = std::fs::remove_file(&path);
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let trimmed = stdout.trim();
+
+    if trimmed.is_empty() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "The Outlook calendar reader produced no output. {}",
+            if stderr.trim().is_empty() { "No error was reported." } else { stderr.trim() }
+        ));
+    }
+
+    serde_json::from_str::<serde_json::Value>(trimmed)
+        .map_err(|e| format!("Could not parse the Outlook calendar reader's output ({}): {}", e, trimmed.chars().take(300).collect::<String>()))
+}

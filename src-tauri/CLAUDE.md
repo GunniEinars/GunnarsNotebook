@@ -65,7 +65,7 @@ start_date: if data.get("startDate").is_some() {
 
 ## Schema migrations — `database.rs`
 
-**PRAGMA user_version = 29.**
+**PRAGMA user_version = 30.**
 
 Rules:
 - All migrations use `CREATE TABLE IF NOT EXISTS`.
@@ -97,6 +97,7 @@ Rules:
 | 27 | `site_photos` | photo records left localStorage. `SITE_PHOTOS_V27_MIGRATION` |
 | 28 | `app_state` | key/value home for renderer records that had no table. `APP_STATE_V28_MIGRATION` |
 | 29 | `project_contacts.is_internal` | staff-vs-external flag for the Team page; also runs the contact-project-link backfill once. Plain `ALTER TABLE ADD COLUMN` + `extract_and_link_contacts_impl()` call, no new-table const |
+| 30 | `events.outlook_entry_id` | dedup key for the Outlook Calendar watcher (`calendarWatcher.ts`) — stops a still-open recurring meeting being re-created on every poll. Plain `ALTER TABLE ADD COLUMN` + partial index, no backfill |
 
 ### Detail worth knowing before editing these
 

@@ -43,6 +43,7 @@ import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { checkRepeat } from './repeatGuard';
 import { runDueIntents } from './intentRunner';
 import { pollInbox, renderInboxMatchesForPrompt, isPollDue, pollLookbackHours, type InboxMatch } from '../inboxWatcher';
+import { pollCalendar, renderCalendarMatchesForPrompt, isCalendarPollDue, type CalendarMatch } from '../calendarWatcher';
 
 const STARTUP_DELAY_MS = 15_000;
 const REACTIVE_DEBOUNCE_MS = 5_000;
@@ -75,6 +76,10 @@ class AutonomousAgent {
   /** Inbox watcher: last poll, and the matches held for the next planning cycle. */
   private lastInboxPollAt = 0;
   private inboxMatches: InboxMatch[] = [];
+
+  /** Calendar watcher: last poll, and the matches held for the next planning cycle. */
+  private lastCalendarPollAt = 0;
+  private calendarMatches: CalendarMatch[] = [];
 
   // Self-trigger cooldown — when Atlas acts on a project, suppress reactive
   // cycles from that project's data-change events for 90s. This prevents
@@ -149,6 +154,8 @@ class AutonomousAgent {
     this.lastAtlasActionByProject.clear();
     this.inboxMatches = [];
     this.lastInboxPollAt = 0;
+    this.calendarMatches = [];
+    this.lastCalendarPollAt = 0;
     this.sessionOverride = null;
 
     this.unsubscribeFromUserActivity();
@@ -248,11 +255,13 @@ class AutonomousAgent {
       appError('[AutonomousAgent]', 'Intent runner failed', { error: String(e) });
     }
 
-    // Look for new mail before planning, so anything that just arrived is part
-    // of THIS cycle's reasoning rather than next hour's. Costs no model call —
-    // it is string matching over what Outlook already has — so it runs on its
-    // own cadence independently of the planning rate limit.
+    // Look for new mail and upcoming meetings before planning, so anything
+    // that just arrived is part of THIS cycle's reasoning rather than next
+    // hour's. Costs no model call — it is string matching over what Outlook
+    // already has — so it runs on its own cadence independently of the
+    // planning rate limit.
     await this.pollInboxIfDue();
+    await this.pollCalendarIfDue();
 
     if (!canExecuteNow() || this.isPaused) {
       this.scheduleNextTick();
@@ -326,6 +335,36 @@ class AutonomousAgent {
       }
     } catch (e) {
       appError('[AutonomousAgent]', 'Inbox poll failed', { error: String(e) });
+    }
+  }
+
+  /**
+   * Check Outlook Calendar for meetings concerning a live project, at most
+   * every `calendarWatchMinutes`. Matches are held for the planning cycle to
+   * decide `create_event` on; the watcher itself never writes to Dagatal.
+   */
+  private async pollCalendarIfDue(): Promise<void> {
+    const { calendarWatchEnabled, calendarWatchMinutes } = useAiSettingsStore.getState();
+    if (!calendarWatchEnabled) return;
+
+    if (!isCalendarPollDue(this.lastCalendarPollAt, calendarWatchMinutes)) return;
+    this.lastCalendarPollAt = Date.now();
+
+    try {
+      const result = await pollCalendar(14, 50);
+
+      if (!result.ok) {
+        appLog('[AutonomousAgent]', 'Calendar poll skipped', { reason: result.reason });
+        return;
+      }
+
+      this.calendarMatches = result.matches;
+      if (result.matches.length > 0) {
+        appLog('[AutonomousAgent]', `Calendar: ${result.matches.length} upcoming meeting(s) concern a live project`);
+        for (const m of result.matches) this.pendingTriggers.add(m.projectId);
+      }
+    } catch (e) {
+      appError('[AutonomousAgent]', 'Calendar poll failed', { error: String(e) });
     }
   }
 
@@ -500,7 +539,8 @@ class AutonomousAgent {
           this.sessionOverride,
           crossProjectContext,
           observation.urgencyScore,
-          renderInboxMatchesForPrompt(this.inboxMatches, projectId)
+          renderInboxMatchesForPrompt(this.inboxMatches, projectId) +
+            renderCalendarMatchesForPrompt(this.calendarMatches, projectId)
         );
         if (!plan) continue;
 

@@ -254,6 +254,7 @@ const handlers: Record<string, (input: any) => any> = {
       color: data.color || '#3b82f6',
       createdAt: Date.now(),
       updatedAt: Date.now(),
+      outlookEntryId: data.outlookEntryId || null,
     };
     storage.events.push(event);
     persistMockData();

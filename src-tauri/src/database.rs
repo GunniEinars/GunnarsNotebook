@@ -1946,6 +1946,28 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
         println!("[Database] Schema v29 migration complete (project_contacts.is_internal + link backfill)");
     }
 
+    // v30: events.outlook_entry_id — dedup key for the Outlook Calendar watcher.
+    // Without it, re-polling a still-open recurring meeting risks a fresh
+    // create_event on every poll instead of recognising the same occurrence.
+    // Plain column add, no backfill — no event was ever Outlook-sourced before this.
+    if schema_version < 30 {
+        let add_col = |sql: &str| -> Result<(), String> {
+            match conn.execute_batch(sql) {
+                Ok(_) => Ok(()),
+                Err(e) => {
+                    let msg = e.to_string().to_lowercase();
+                    if msg.contains("duplicate column") { Ok(()) } else { Err(e.to_string()) }
+                }
+            }
+        };
+        let _ = add_col("ALTER TABLE events ADD COLUMN outlook_entry_id TEXT");
+        let _ = conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_events_outlook_entry ON events(outlook_entry_id) WHERE outlook_entry_id IS NOT NULL;",
+        );
+        let _ = conn.execute_batch("PRAGMA user_version = 30;");
+        println!("[Database] Schema v30 migration complete (events.outlook_entry_id)");
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).

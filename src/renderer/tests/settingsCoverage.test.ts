@@ -53,6 +53,12 @@ describe('every AI setting is reachable', () => {
     expect(SETTINGS_TSX).toContain('inboxWatchMinutes');
     expect(SETTINGS_TSX).toMatch(/patchAiDraft\(\{\s*inboxWatchEnabled/);
   });
+
+  it('has a control for the calendar watcher, not just a stored value', () => {
+    expect(SETTINGS_TSX).toContain('calendarWatchEnabled');
+    expect(SETTINGS_TSX).toContain('calendarWatchMinutes');
+    expect(SETTINGS_TSX).toMatch(/patchAiDraft\(\{\s*calendarWatchEnabled/);
+  });
 });
 
 describe('the save path cannot drop a field', () => {
