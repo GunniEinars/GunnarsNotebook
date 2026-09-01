@@ -38,7 +38,7 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
   The 16 offenders — regenerate this list with
   `find src src-tauri/src -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.rs' \) | xargs wc -l | awk '$1>1500'`:
   `agentController.ts` (4327), `toolExecutor.ts` (4209), `knowledge.rs` (3507), `telegram_bot.rs` (2420),
-  `registers.rs` (2369), `Settings.tsx` (2367), `database.rs` (2297), `finance.rs` (2184),
+  `registers.rs` (2490), `Settings.tsx` (2367), `database.rs` (2608), `finance.rs` (2184),
   `api_server.rs` (2110), `CatchUp.tsx` (2035), `entities.rs` (1958), `EnhancedChatPanel.tsx` (1929),
   `ingest_worker.rs` (1904), `settings.rs` (1843), `ai.rs` (1691), `Notebook.tsx` (1669).
 - `docs/BUILD_STATUS.md` is **134 KB** and `docs/APP_STATUS.md` is **41 KB** — grep them, never `cat`.
@@ -277,7 +277,7 @@ the table into a `no-break` div.
 ## 5. PROJECT CONTEXT
 
 Engineering PM app for **Verkís hf.** (Icelandic engineering consultancy). Icelandic-language content,
-ÍST 35:2018 construction contract workflows. Schema **v28** (history: `src-tauri/CLAUDE.md`).
+ÍST 35:2018 construction contract workflows. Schema **v29** (history: `src-tauri/CLAUDE.md`).
 
 ### Registers
 
@@ -296,7 +296,8 @@ Engineering PM app for **Verkís hf.** (Icelandic engineering consultancy). Icel
 | Photo Documentation | localStorage meta + `photos/<projectId>/` | project tab | mode-aware AI analysis |
 | Generated documents | `{app_data_dir}/library/<kbId>/` + a `knowledge_base_documents` row | notebook Sources | `create_document` tool / Results panel Export |
 | Tímayfirlit (Hours) | `project_disciplines` + monthly tables | finance tab | schema v14 |
-| Contacts | `project_contacts` (v17) | `/contacts` | `contact:*` + `extractFromRegisters` |
+| Contacts | `project_contacts` (v17, `is_internal` v29) | `/contacts` | `contact:*` + `extractFromRegisters` |
+| Team (roster view) | derived from `project_contacts.is_internal` + `task.assignee` — no table of its own | `/team` | reuses `contact:list` / `task:*` |
 
 Procurement traffic-light and coordination RAG are **computed in TS at read time**
 (`lib/procurement/`, `lib/coordination/`), never stored. Coordination is **standup-driven — no ACC
@@ -306,6 +307,43 @@ API by design.**
 RFI→CO (rich prefill), RFI overdue→Risk, Risk→Task, CO→Budget note, Email→RFI,
 Photo safety→Risk / quality→Task / receipt→Cost, Coordination blocked→Risk / overdue→Task.
 Meeting action items naming two disciplines → suggested `create_interface`.
+
+### Contacts extraction was orphaning every row it created
+
+`contact_extract_from_registers()` pulled names out of RFI/CO/submittal columns but never
+selected `project_id` alongside them, and hardcoded `projects:'[]'` on every insert. Every
+auto-extracted contact — which is most of them, since that's the whole point of the button —
+belonged to **no project**, so it silently vanished from every project-scoped Contacts tab and
+from anything (like the Team page) that filters contacts by project. `extract_and_link_contacts_impl()`
+now selects `project_id` per source row and, for a contact that already exists, backfills the
+project onto its `projects` array instead of skipping it — so re-running extraction (or booting
+past schema v29, which runs it once automatically) self-heals every previously orphaned row from
+the register data that's still there. Guard: `commands::registers::contact_extraction_tests` in
+`registers.rs`, which replays the exact bug against a real on-disk SQLite DB.
+
+A second, compounding bug lived entirely in the renderer: `ContactsRegister.tsx`'s manual
+"linked projects" picker sent `projects: JSON.stringify(linkedProjectIds)` — a pre-stringified
+JSON string — while the Rust side does `data.get("projects").map(|v| v.to_string())`, which is
+correct for a `Value::Array` (produces the array's own JSON text) but **re-encodes a `Value::String`
+with an extra layer of quoting**. So every project link made by hand through the Contacts UI was
+stored double-encoded, and `JSON.parse()` on read got back a string, not an array — `Array.isArray()`
+then silently dropped it. Atlas's `create_contact` tool path was never affected; it already sent
+`projects` as a raw array. Fixed by sending the array, not `JSON.stringify(array)`, matching what
+Atlas's path did all along. **The lesson generalizes: never call `JSON.stringify` on a field the
+Rust side treats as a generic `serde_json::Value` and re-serializes itself — send the structured
+value, let one layer own the encoding.**
+
+**`project_contacts.is_internal`** (schema v29) distinguishes Verkís staff from external
+client/contractor/consultant contacts, so the Team page (`/team`) can show a roster instead of
+everyone who's ever emailed the project. "Who's working on what" is a **name match** against
+`task.assignee` (`lib/teamRollup.ts`) — option A from the plan, not a new `assigneeContactId`
+schema column (option B). This is deliberately the cheap version: `assignee` is free text typed
+into `EditTaskDialog`, matched trimmed + case-insensitive, **never accent-stripped** ("Jón" and
+"jon" are different people until proven otherwise). If name drift turns out to lose real
+assignments in practice, that's the signal to build option B — a real foreign key — not a reason
+to add fuzzier matching to option A. Drag-and-drop between the unassigned pool and a member's
+card (or between two members) reuses the Kanban board's `react-dnd` `'TASK'` drag type, so a drop
+target only ever needs `item.id`.
 
 ### Images and ingest
 
@@ -1279,6 +1317,7 @@ downgrade in safety.
 | `src/renderer/lib/cloudErrors.ts` | Classifies a provider failure into a cause the user can act on. Never guess a diagnosis |
 | `src/renderer/lib/scheduling.ts` | Forward-pass re-baseline from task dependencies; refuses cycles. Pure |
 | `src/renderer/lib/taskStatus.ts` | **What "open"/"done"/"overdue" mean.** Never compare `status` to a string |
+| `src/renderer/lib/teamRollup.ts` | "Who's working on what" — name-matches `task.assignee` against a contact's name. Pure, trimmed + case-insensitive, never accent-stripped |
 | `src/renderer/lib/dateFormat.ts` | **All user-facing date rendering (is-IS, day first).** Never call `toLocaleDateString` directly |
 | `src/renderer/lib/riskStatus.ts` | **What "open"/"critical" mean for a risk.** `mitigating` is OPEN — never compare `status` to a string |
 | `src/renderer/lib/registerStatus.ts` | Status vocabularies for transmittal / submittal / change order / project. **Never retype an enum in `toolSchemas`** |

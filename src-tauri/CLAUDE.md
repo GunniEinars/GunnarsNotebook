@@ -13,7 +13,7 @@ matching one; `mod.rs` holds shared types + flat `pub use` re-exports.
 | Module | Owns | Lines |
 |---|---|---|
 | `entities.rs` | project / task / note / event | 1958 |
-| `registers.rs` | rfi / risk / change_order / submittal / transmittal / contact | 2369 |
+| `registers.rs` | rfi / risk / change_order / submittal / transmittal / contact | 2490 |
 | `knowledge.rs` | KB / embedding / RAG / scaffold | 3379 |
 | `finance.rs` | disciplines, monthly plan/actuals, EVM | 2184 |
 | `ai.rs` | inference, backend router | 1647 |
@@ -21,7 +21,7 @@ matching one; `mod.rs` holds shared types + flat `pub use` re-exports.
 | `settings.rs` | preferences | 1843 |
 | `telegram.rs` | bot IPC surface | — |
 
-Other large files: `database.rs` (2297), `telegram_bot.rs` (2420), `api_server.rs` (2100),
+Other large files: `database.rs` (2608), `telegram_bot.rs` (2420), `api_server.rs` (2100),
 `ingest_worker.rs` (1639), `main.rs` (630). **All are too big to read whole — grep for the
 `pub fn` / `const` you need and read that range.**
 
@@ -65,7 +65,7 @@ start_date: if data.get("startDate").is_some() {
 
 ## Schema migrations — `database.rs`
 
-**PRAGMA user_version = 28.**
+**PRAGMA user_version = 29.**
 
 Rules:
 - All migrations use `CREATE TABLE IF NOT EXISTS`.
@@ -96,6 +96,7 @@ Rules:
 | 26 | `meeting_intelligence` | a table that had only ever been created LAZILY by its own command. `MEETING_INTELLIGENCE_V26_MIGRATION` |
 | 27 | `site_photos` | photo records left localStorage. `SITE_PHOTOS_V27_MIGRATION` |
 | 28 | `app_state` | key/value home for renderer records that had no table. `APP_STATE_V28_MIGRATION` |
+| 29 | `project_contacts.is_internal` | staff-vs-external flag for the Team page; also runs the contact-project-link backfill once. Plain `ALTER TABLE ADD COLUMN` + `extract_and_link_contacts_impl()` call, no new-table const |
 
 ### Detail worth knowing before editing these
 
@@ -153,6 +154,18 @@ Rules:
   omitted the column from its UPDATE — exactly the `task_create` `dependencies` bug, on a
   different column. Fixed with `parse_attendees`, which accepts an array, a single string, or a
   comma/semicolon list, because a 4B local model produces all three.
+- **v29 `is_internal` also runs a data backfill, not just a schema change.** Before this,
+  `contact_extract_from_registers()` selected only the name column from RFI/CO/submittal tables —
+  never `project_id` — and hardcoded `projects:'[]'` on every insert, so every auto-extracted
+  contact belonged to no project. The migration doesn't just add the column; it calls
+  `commands::extract_and_link_contacts_impl(conn)` (now project-aware) once, which re-derives the
+  correct `projects` link for every already-orphaned contact from the current register data.
+  Both the column add and the backfill call are best-effort and non-fatal — a backfill failure
+  logs and moves on rather than blocking the schema version forever, because the backfill is data
+  correction, not a structural requirement. Test: `contact_extraction_tests` in `registers.rs`
+  drives the real function against an on-disk SQLite DB and asserts the exact old-orphan row gets
+  linked, a brand-new candidate is linked on creation, and running it twice does not duplicate
+  either the contact or the project id in its array.
 
 Only the notes-based pattern that remains is **Tilkynning** — it lives in `change_orders.notes` JSON
 with `subtype:'tilkynning'`. Re-serialize the entire metadata blob on every save, never partially.

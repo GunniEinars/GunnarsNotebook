@@ -1,9 +1,61 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-08-28
-**Version:** 3.34.0
+**Build Date:** 2026-08-31
+**Version:** 3.36.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 840/840 · Rust suite 61/61 · native WebView2 e2e PASS · restore drill on a real exported backup PASS
+**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 868/868 · Rust suite 62/62 · native WebView2 e2e PASS · restore drill on a real exported backup PASS
+
+---
+
+## v3.36.0 (2026-08-31) — Contacts stopped orphaning itself, and a Team page to put it to use
+
+Two Contacts bugs, found while building the feature that needed the data to actually be there.
+
+### 1. Every auto-extracted contact belonged to no project
+
+`contact_extract_from_registers()` pulled names out of RFI `sent_to`/`raised_by`/`assigned_to`,
+CO `submitted_to`/`raised_by`, and submittal `submitted_to`/`submitted_by` — but selected **only
+the name column**, never `project_id`, and hardcoded `projects:'[]'` on every insert. Extraction
+is the primary way contacts get into the register at all, so this meant the overwhelming majority
+of contacts belonged to **no project** — invisible from every project-scoped Contacts tab, and
+from anything (like the new Team page) that filters by project.
+
+`extract_and_link_contacts_impl()` now selects `project_id` alongside each name, and for a
+contact that already exists (case-insensitive name match) **backfills** the project onto its
+`projects` array instead of skipping the row. Schema **v29** calls it once automatically on
+migration, so upgrading self-heals every contact the old code already orphaned, using the
+register data that was there all along — no historical data was lost, it just needed re-deriving.
+Guard: `contact_extraction_tests::extraction_links_new_and_backfills_orphaned_contacts` drives the
+real function against an on-disk SQLite DB with a pre-existing orphaned contact and a fresh RFI,
+and asserts both the backfill and the new-insert path link correctly, and that running it twice
+does not duplicate the contact or the project id in its array.
+
+### 2. The manual "linked projects" picker silently discarded every link
+
+A second, unrelated bug in the same feature: `ContactsRegister.tsx`'s create/edit dialog sent
+`projects: JSON.stringify(linkedProjectIds)` — a pre-stringified JSON string. Rust's
+`contact_create`/`contact_update` do `data.get("projects").map(|v| v.to_string())`, which is
+correct for a `serde_json::Value::Array` (produces the array's own JSON text) but **re-encodes a
+`Value::String` with an extra layer of quoting and escaping**. The stored value round-tripped
+through `JSON.parse()` on read into a *string*, not an array, so `Array.isArray()` silently
+dropped it — every project a user linked by hand through the Contacts UI failed to persist,
+while Atlas's `create_contact` tool path (which already sent a raw array) worked fine. Fixed by
+sending the array, not its stringified form.
+
+### 3. New: Team page (`project_contacts.is_internal`, schema v29)
+
+A new column distinguishes Verkís staff from external client/contractor/consultant contacts, and
+a new `/team` page shows a roster of internal staff with their current workload — open, overdue,
+and completed-this-week task counts (`lib/teamRollup.ts`, sharing `taskStatus.ts`'s definitions,
+never a bare `status !== 'done'` check). "Who's working on what" is a **name match** against the
+free-text `task.assignee` field — option A from the plan, not a new `assigneeContactId` schema
+column (option B). Deliberately the cheap version: trimmed + case-insensitive, **never
+accent-stripped** ("Jón" and "jon" are different people until proven otherwise). If name drift
+turns out to lose real assignments in practice, that's the signal to build the real foreign key,
+not a reason to make the matching fuzzier. Tasks can be dragged from an "unassigned / unmatched"
+pool onto a team member's card, or between two members' cards, to reassign — reusing the Kanban
+board's `react-dnd` `'TASK'` drag type, so the drop handler only needs `item.id`. 6 new frontend
+tests (`teamRollup.test.ts`), 1 new Rust test.
 
 ---
 

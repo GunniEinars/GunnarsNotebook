@@ -1,9 +1,11 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.34.0
-**Last Updated:** 2026-08-28
+**Version:** 3.36.0
+**Last Updated:** 2026-08-31
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 840/840 · Rust suite 61/61 · native WebView2 e2e PASS · restore drill on a real exported backup PASS (`npm run test:e2e:tauri`)
+**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 868/868 · Rust suite 62/62 · native WebView2 e2e PASS · restore drill on a real exported backup PASS (`npm run test:e2e:tauri`)
+
+> **v3.36.0 (2026-08-31) — Contacts orphaning fixed + new Team page (schema v29).** `contact_extract_from_registers()` selected only the name column from RFI/CO/submittal rows and hardcoded `projects:'[]'` on every insert, so every auto-extracted contact belonged to no project and silently dropped out of every project-scoped Contacts tab. `extract_and_link_contacts_impl()` now captures `project_id` per source row and, for a contact that already exists, backfills the project onto it instead of skipping — schema v29 runs this once automatically, self-healing every previously orphaned contact from register data that's still there. A second bug lived in the renderer: `ContactsRegister.tsx`'s manual "linked projects" picker sent `JSON.stringify(linkedProjectIds)` — a pre-stringified string — into a field Rust treats as a generic `serde_json::Value` and re-serializes itself, so a `Value::String` got double-encoded and every hand-linked project silently failed `Array.isArray()` on read. Fixed by sending the raw array, matching what Atlas's `create_contact` tool path did all along. New **`project_contacts.is_internal`** column (v29) distinguishes Verkís staff from external contacts, powering a new **Team page** (`/team`) — a roster of internal staff with drag-and-drop task (re)assignment, reusing the Kanban board's `react-dnd` `'TASK'` type. "Who's working on what" is a name match against `task.assignee` (`lib/teamRollup.ts`, trimmed + case-insensitive, never accent-stripped) rather than a new `assigneeContactId` schema column — the cheap option, with a clear signal (real assignments getting lost to name drift) for when to build the expensive one. Unit suite 862→868, Rust 61→62. See `BUILD_STATUS.md` → v3.36.0.
 
 > **v3.33.0 (2026-08-28) — Closing the five gaps, and a sixth the real backup found.** Running the drill against the user's own 19.3 MB export restored 4,164 of 4,165 rows: the missing one was `settings`, because migrations seed a placeholder row that `INSERT OR IGNORE` collided with — so a restore silently kept default theme, language, provider, models and keys while reporting success. Fixed with `REPLACE_ON_RESTORE` (config replaced, records still additive). Then the five: (1) **photos are in the backup**, records via schema v27 and the image/document files in a folder beside the JSON, with a missing companion folder reported rather than passed over; (2) **automatic backups run**, reading the `backup_enabled`/`backup_frequency` columns that had been in the schema since v1 with nothing reading them — bounded retention, a missed window runs at the next opportunity, failures shown not logged; (3) **the Telegram chat TURN is routed** through the renderer so it uses the configured provider instead of always the local 4B, with `routedChat.ts` replacing five hand-written copies of the same fallback; (4) **Contacts got a project tab**, the last register you had to leave a project to see, plus a matrix guard that requires every register to be observed by the loop or carry a written reason why not; (5) **no user record lives only in the browser** — schema v28 `app_state` plus `durableState.ts`, with a guard that every localStorage key is a known preference or a known cache. Unit suite 790→840, Rust 52→61. See `BUILD_STATUS.md` → v3.32.0–3.33.0.
 
@@ -150,7 +152,8 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 | Data Type | Storage | Discriminator |
 |-----------|---------|---------------|
 | Transmittals | **SQLite `transmittals` table (v18)** | Proper indexed table, migrated from notes on boot |
-| Contacts | SQLite `project_contacts` table (v17) | name, company, email, phone, role, projects JSON |
+| Contacts | SQLite `project_contacts` table (v17, `is_internal` v29) | name, company, email, phone, role, projects JSON, is_internal |
+| Team (roster) | Derived — `project_contacts.is_internal` + `task.assignee` name match | No table of its own; `/team` |
 | Email Intel | **SQLite `email_intel` table (v19)** | Proper indexed table, migrated from notes on boot |
 | Atlas Memory | **SQLite `atlas_memory` table (v20)** | Proper indexed table, migrated from notes on boot |
 | Meeting Minutes | **SQLite `meeting_minutes` table (v21)** | Proper indexed table (full data in `data` JSON), migrated from notes on boot |
