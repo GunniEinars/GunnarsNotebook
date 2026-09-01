@@ -48,7 +48,6 @@ import { TouchBackend } from 'react-dnd-touch-backend';
 import { ReminderManager } from './components/ReminderManager';
 import { JobTracker } from './components/JobTracker';
 import { CommandPalette } from './components/CommandPalette';
-import { initializeAgents, shutdownAgents } from './lib/agents/initAgents';
 import { initRendererToolBridge, shutdownRendererToolBridge } from './lib/rendererToolBridge';
 import { hydrateAllDurableState } from './lib/durableState';
 import { ollamaService } from './lib/ollamaService';
@@ -92,23 +91,9 @@ function App() {
     }
   }, []);
 
-  // Initialize AI agents on mount
+  // Warm the local model + start renderer-side infrastructure on mount
   useEffect(() => {
-    // Start model warmup immediately so it runs in parallel with initializeAgents' async setup
-    // (userPreferences.load, aiNotificationService.init). initAgents.ts awaits the same promise
-    // via deduplication, then fires eventBus.start() only after warmup completes — ensuring
-    // background agents (MorningBrief etc.) never compete with cold model loading.
     ollamaService.warmupEssentialModel().catch(() => {});
-
-    // Initialize the agent context provider with a way to get the current project
-    // This will be updated by ProjectDetail when a project is viewed
-    initializeAgents()
-      .then(() => {
-        console.log('[App] AI Agents initialized');
-      })
-      .catch((err) => {
-        console.error('[App] Failed to initialize AI agents:', err);
-      });
 
     // Telegram and any other Rust-side surface execute their tool calls through
     // THIS executor, so they inherit target resolution, wasApplied and the
@@ -136,9 +121,7 @@ function App() {
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       shutdownRendererToolBridge();
-      shutdownAgents();
       aiMonitor.stop();
-      console.log('[App] AI Agents shut down');
     };
   }, []);
 

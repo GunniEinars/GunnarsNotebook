@@ -1,9 +1,11 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.36.0
-**Last Updated:** 2026-08-31
+**Version:** 3.36.1
+**Last Updated:** 2026-09-01
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 868/868 · Rust suite 62/62 · native WebView2 e2e PASS · restore drill on a real exported backup PASS (`npm run test:e2e:tauri`)
+**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 868/868 · Rust suite 62/62 · native WebView2 e2e PASS (re-verified against a fresh release build) · release build PASS (`npm run test:e2e:tauri`)
+
+> **v3.36.1 (2026-09-01) — A second, undocumented autonomous-agent system, found and removed.** A full-app audit found `agentPool.ts` + 11 agents in `lib/agents/*`, wired live from `App.tsx` on every boot alongside Atlas since before Atlas existed, mentioned nowhere in this repo's own docs. It called Ollama directly (bypassing `BackendRouter`), and 3 of its 11 agents wrote to the database via `toolExecutor.execute()` directly — outside `AutonomousAgent`/`executionLayer.ts`, skipping the approval gate and `repeatGuard.ts` dedup this repo treats as mandatory. `scheduleAgent.ts` had no dedup at all, spamming a "Schedule Risk" note every hourly cycle a project stayed high-risk — the exact bug class `repeatGuard.ts` was built to kill, reintroduced through a second, unmonitored path. The other 8 agents' output had no UI consumer at all — real LLM calls computed into a void. Removed whole (19 files: `agentPool.ts`, `agentContext.ts`, `agentScheduler.ts`, `contextCache.ts`, `aiNotificationService.ts`, `userPreferences.ts`, all of `lib/agents/*`), verified as a self-contained island first; `eventBus.ts`/`aiActivity.ts` are genuinely shared (Atlas, `PlaybookEngine.ts`, `ollamaService.ts` depend on them) and were kept. Also deleted a dead debug script (`update_db_settings.ts`) and fixed two stale rows in this file's own Known Limitations table. Re-verified with a full release build (`build.ps1`) and `npm run test:e2e:tauri` against it — native boot → IPC → SQLite → UI render still passes end-to-end. See `BUILD_STATUS.md` → v3.36.1.
 
 > **v3.36.0 (2026-08-31) — Contacts orphaning fixed + new Team page (schema v29).** `contact_extract_from_registers()` selected only the name column from RFI/CO/submittal rows and hardcoded `projects:'[]'` on every insert, so every auto-extracted contact belonged to no project and silently dropped out of every project-scoped Contacts tab. `extract_and_link_contacts_impl()` now captures `project_id` per source row and, for a contact that already exists, backfills the project onto it instead of skipping — schema v29 runs this once automatically, self-healing every previously orphaned contact from register data that's still there. A second bug lived in the renderer: `ContactsRegister.tsx`'s manual "linked projects" picker sent `JSON.stringify(linkedProjectIds)` — a pre-stringified string — into a field Rust treats as a generic `serde_json::Value` and re-serializes itself, so a `Value::String` got double-encoded and every hand-linked project silently failed `Array.isArray()` on read. Fixed by sending the raw array, matching what Atlas's `create_contact` tool path did all along. New **`project_contacts.is_internal`** column (v29) distinguishes Verkís staff from external contacts, powering a new **Team page** (`/team`) — a roster of internal staff with drag-and-drop task (re)assignment, reusing the Kanban board's `react-dnd` `'TASK'` type. "Who's working on what" is a name match against `task.assignee` (`lib/teamRollup.ts`, trimmed + case-insensitive, never accent-stripped) rather than a new `assigneeContactId` schema column — the cheap option, with a clear signal (real assignments getting lost to name drift) for when to build the expensive one. Unit suite 862→868, Rust 61→62. See `BUILD_STATUS.md` → v3.36.0.
 
@@ -220,12 +222,12 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 
 | Area | Status |
 |------|--------|
-| App UI language | Icelandic UI language toggle not yet implemented (planned) |
+| App UI language | **Done (v3.36.0).** Full English/Icelandic UI-language toggle shipped. |
 | Scaffold | Not extensively tested with real Icelandic PDF docs at scale — verify on real documents before relying on it |
 | OCR ingest → cloud | Intentionally NOT done — local LightOnOCR is right for bulk ingest; cloud-grade OCR available on-demand via Photos document/receipt modes |
 | Chat-tier vision path | `executeOllamaTask` vision/OCR tier still uses Ollama in cloud mode (minor; main image flows — chat paste, CatchUp, Photos — are mode-aware) |
 | Local mode throughput | Inherent to CPU 4B inference; single-queue serialization is by design. See `docs/LOCAL_MODE_GUIDE.md` |
-| Photo storage | Site photos in localStorage (metadata) + disk (files), not SQLite — fine for current scale; revisit if photo volume grows large |
+| Photo storage | **Records in SQLite `site_photos` (v27)**, files still on disk under `photos/<projectId>/` — only the raw images are outside the DB now, so they ride in the backup as a companion file folder. |
 | Phase 3 notes→tables | **Complete.** transmittals (v18), email_intel (v19), atlas_memory (v20), meeting_minutes (v21) all migrated to proper tables. Tilkynning is intentionally NOT migrated: it already lives in the proper `change_orders` table (`subtype:'tilkynning'` inside the `notes` JSON column), not the shared notes register — it shares the unified Change Order register UI, so splitting it into a separate table would be a regression, not an improvement. The only residual smell is the opaque JSON blob in `change_orders.notes`, which Rust never deserializes (purely frontend-managed). |
 
 ---

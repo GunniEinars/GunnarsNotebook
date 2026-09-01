@@ -747,6 +747,49 @@ surface they were not using.
 - Guards: `oneAssistant.test.ts` (metadata survives, no live `execute_crud_action` on that
   path, both channels registered, bridge started at boot) + Rust `renderer_bridge::tests`.
 
+### There was a second agent system too, silently, since before Atlas existed (removed v3.36.1)
+
+The "one assistant" work above closed the Rust-side gap. A full-app audit (2026-09-01) found a
+second one on the renderer side: `agentPool.ts` + 11 agents in `lib/agents/*` (TaskAgent,
+ScheduleAgent, RiskAgent, DocumentAgent, InsightAgent, VisionAgent, PortfolioAgent,
+MorningBriefAgent, ResourceGuardAgent, RFIWatchdogAgent, SelfAnnealAgent), wired live from
+`App.tsx` on every boot via `initAgents.ts`, gated only by a 2-minute idle check. It predates or
+is contemporaneous with Atlas and was never mentioned anywhere in this file — superseded but
+never removed.
+
+- **Called Ollama directly**, bypassing `BackendRouter`/`aiRouting.ts` — contending for the same
+  CPU-bound local model as Atlas and interactive chat, which the idle-gate was specifically
+  trying to avoid and only partly did.
+- **3 of 11 agents wrote to the database via `toolExecutor.execute()` directly**, outside
+  `AutonomousAgent`/`executionLayer.ts` — skipping the approval gate, `repeatGuard.ts` dedup and
+  rate limiting that this file documents as mandatory for every autonomous write.
+  `scheduleAgent.ts` had **no dedup at all**: every hourly cycle where the model returned
+  `delayRisk: 'high'` it fired `create_note` again, because `toolExecutor`'s `create_note` case
+  has no built-in dedup of its own — that guard lives in the planning layer around
+  `AutonomousAgent`, which this path never went through. The exact bug class `repeatGuard.ts`
+  was built to kill (see the Atlas repeat-guard section above), reintroduced through a second,
+  unmonitored code path.
+- **8 of 11 agents' output had no UI consumer at all.** Real LLM calls ran, `AgentResult` objects
+  were built, and sat in a capped in-memory array nothing ever read — confirmed by grepping every
+  `.tsx` for `agentPool.onResult`/`getResultHistory`/`getUnreadResults`: zero matches.
+- Its data layer, `agentContext.ts`, had its own drift: `getRFIs()` filtered `note:list` for
+  `metadata?.type === 'rfi'`, which is not how RFIs are stored (the dedicated `rfis` table) —
+  likely always empty — while `getCrossProjectRisks()` two functions below correctly used
+  `rfi:list` IPC. Same file, same bug class the rest of this document exists to prevent, just
+  never caught because nothing consumed the output to notice it was wrong.
+
+**Removed whole**, not disabled: `agentPool.ts`, `agentContext.ts`, `agentScheduler.ts`,
+`contextCache.ts`, `aiNotificationService.ts`, `userPreferences.ts` (the old
+notify-on-task-due/schedule-risk/budget-risk preferences service — superseded by
+`useAiSettingsStore`) and all of `lib/agents/*` — a self-contained island; nothing outside it
+imported from any of these files except `App.tsx`'s `initializeAgents()`/`shutdownAgents()` calls,
+verified by grepping every import site before deleting anything. `eventBus.ts` and `aiActivity.ts`
+looked related but are genuinely shared (Atlas, `PlaybookEngine.ts` and `ollamaService.ts`
+depend on them) and were kept untouched. Atlas's own `observationLayer.ts`/`reportingLayer.ts`
+already cover the same ground — risk scanning, portfolio checks, a daily brief — correctly, with
+guards. If a background insight agent is wanted again, it should be a planning-layer step inside
+`AutonomousAgent`, not a parallel pool with its own executor call.
+
 ### The backup must contain the thing you are backing up
 
 `export_backup` was labelled *"Export a full backup of your data"* and saved projects, tasks,

@@ -16,12 +16,6 @@ describe('module-load prompt construction', () => {
       { PROMPTS },
       planning,
       weekly,
-      morning,
-      insight,
-      risk,
-      schedule,
-      task,
-      resource,
       gantt,
       narrative,
       kickoff,
@@ -29,19 +23,13 @@ describe('module-load prompt construction', () => {
       import('../lib/icelandicPrompts'),
       import('../lib/autonomousAgent/planningLayer'),
       import('../lib/weeklyStatusService'),
-      import('../lib/agents/morningBriefAgent'),
-      import('../lib/agents/insightAgent'),
-      import('../lib/agents/riskAgent'),
-      import('../lib/agents/scheduleAgent'),
-      import('../lib/agents/taskAgent'),
-      import('../lib/agents/resourceGuardAgent'),
       import('../lib/atlasGanttService'),
       import('../lib/atlasRiskNarrativeService'),
       import('../lib/kickoffWizardService'),
     ]);
 
     // Every module must have loaded — a cycle would throw or yield undefined.
-    for (const mod of [planning, weekly, morning, insight, risk, schedule, task, resource, gantt, narrative, kickoff]) {
+    for (const mod of [planning, weekly, gantt, narrative, kickoff]) {
       expect(mod).toBeTruthy();
     }
 
