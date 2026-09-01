@@ -1,9 +1,51 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-08-31
-**Version:** 3.36.0
+**Build Date:** 2026-09-01
+**Version:** 3.36.1
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 868/868 · Rust suite 62/62 · native WebView2 e2e PASS · restore drill on a real exported backup PASS
+**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors (warnings 1636→1578) · unit suite 868/868 · Rust suite 62/62 · native WebView2 e2e PASS (fresh release build) · release build PASS (`Finished release profile [optimized]`, NSIS installer produced)
+
+---
+
+## v3.36.1 (2026-09-01) — A second, undocumented autonomous-agent system, found and removed
+
+A full-app audit (see `CLAUDE.md` → "There was a second agent system too, silently, since before
+Atlas existed") found `agentPool.ts` + 11 agents in `lib/agents/*`, wired live from `App.tsx` on
+every boot, running alongside Atlas since before Atlas existed and never mentioned anywhere in
+this repo's own documentation.
+
+- **Called Ollama directly**, bypassing `BackendRouter`/`aiRouting.ts` — contending for the same
+  CPU-bound local model as Atlas and interactive chat.
+- **3 of 11 agents wrote to the database via `toolExecutor.execute()` directly**, outside
+  `AutonomousAgent`/`executionLayer.ts` — skipping the approval gate and `repeatGuard.ts` dedup
+  this repo treats as mandatory for every autonomous write. `scheduleAgent.ts` had **no dedup at
+  all**: every hourly cycle where the model returned `delayRisk: 'high'` it fired `create_note`
+  again — the exact bug class `repeatGuard.ts` exists to kill, reintroduced through a second,
+  unmonitored code path.
+- **8 of 11 agents' output had no UI consumer at all** — real LLM calls ran, results were built,
+  and sat in a capped in-memory array nothing ever read.
+- Its data layer, `agentContext.ts`, had its own drift bug: `getRFIs()` filtered `note:list` by a
+  metadata shape RFIs are never stored in — likely always empty, silently starving the agents that
+  called it.
+
+**Removed whole**, not disabled: `agentPool.ts`, `agentContext.ts`, `agentScheduler.ts`,
+`contextCache.ts`, `aiNotificationService.ts`, `userPreferences.ts` and all of `lib/agents/*` (19
+files) — verified as a self-contained island (nothing outside it imported from any of these files
+except `App.tsx`'s two init/shutdown calls) before deleting anything. `App.tsx`'s boot effect and
+`atlasPromptRuntime.test.ts`'s module-load smoke test updated accordingly. `eventBus.ts` and
+`aiActivity.ts` looked related but are genuinely shared (Atlas, `PlaybookEngine.ts`,
+`ollamaService.ts` depend on them) and were kept untouched.
+
+Also removed a dead debug script (`update_db_settings.ts`, hardcoded a long-gone Electron-era DB
+path) and corrected two stale rows in `docs/APP_STATUS.md`'s Known Limitations table (the i18n
+toggle and photo storage location had both since shipped/changed without the doc catching up).
+
+**Verification:** `tsc` 0 (unchanged), ESLint 0 errors (warnings dropped 1636→1578 — the deleted
+files' `any` casts went with them), vitest 868/868 (unchanged count — confirms nothing depended on
+the removed agents), Rust untouched (renderer-only change, still 62/62). Built the real release
+binary via `build.ps1` and re-ran `npm run test:e2e:tauri` against it — native boot → IPC write →
+SQLite → UI render still verified end-to-end, confirming the trimmed `App.tsx` boot sequence
+mounts cleanly with the removed agent system gone.
 
 ---
 
