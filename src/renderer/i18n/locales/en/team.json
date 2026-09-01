@@ -1,0 +1,18 @@
+{
+  "title": "Team",
+  "loadFailed": "Failed to load team data",
+  "noTeamYet": "No team members yet.",
+  "noTeamHint": "Mark a contact as an internal team member on the Contacts page to see them here.",
+  "unassignedHeader": "Unassigned / unmatched ({{n}})",
+  "allAssigned": "Nothing unassigned — everything is on someone's plate.",
+  "noRoleSet": "No role set",
+  "openCountBadge": "{{n}} open",
+  "overdueCountBadge": "{{n}} overdue",
+  "completedThisWeekBadge": "{{n}} done this week",
+  "dropTaskHint": "Drop a task here to assign it",
+  "moreTasksHint": "+{{n}} more",
+  "taskProjectTooltip": "Project: {{project}}",
+  "taskAssignedTitle": "Task assigned",
+  "taskAssignedDesc": "Assigned to {{name}}",
+  "assignFailed": "Failed to assign task"
+}

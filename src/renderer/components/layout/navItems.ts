@@ -14,6 +14,7 @@ import {
   GitMerge,
   Mail,
   Users,
+  UsersRound,
   BarChart3,
   Zap,
   Workflow,
@@ -70,6 +71,7 @@ export const NAV_ITEMS: NavItem[] = [
   // Long-tail tools → desktop "More" dropdown (still first-class on mobile)
   { name: 'Submittals', href: '/submittals', icon: FileCheck, group: 'secondary' },
   { name: 'Contacts', href: '/contacts', icon: Users, group: 'secondary' },
+  { name: 'Team', href: '/team', icon: UsersRound, group: 'secondary' },
   { name: 'Capacity', href: '/capacity', icon: BarChart3, group: 'secondary' },
   { name: 'Catch-Up', href: '/catchup', icon: Zap, group: 'secondary' },
   { name: 'Automations', href: '/playbooks', icon: Workflow, group: 'secondary' },

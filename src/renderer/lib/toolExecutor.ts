@@ -3048,6 +3048,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             notes: ca.notes || '',
             projects: contactProjectId ? [contactProjectId] : [],
             source: 'atlas',
+            isInternal: ca.isInternal === true,
           });
           if (!created) return { content: 'Error: could not create the contact.', metadata: { isError: true } };
           emitDataChanged({ type: 'contact', action: 'create', id: created.id });
@@ -3069,7 +3070,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const patch: Record<string, any> = {};
           // A name used to FIND the row must not also be applied as a rename.
           if (ua.name && !target.usedTitleAsLookup) patch.name = ua.name;
-          for (const k of ['company', 'email', 'phone', 'role', 'notes']) {
+          for (const k of ['company', 'email', 'phone', 'role', 'notes', 'isInternal']) {
             if (ua[k] !== undefined) patch[k] = ua[k];
           }
           if (Object.keys(patch).length === 0)
@@ -3350,7 +3351,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             content:
               `Found ${contacts.length} contact(s):\n` +
               contacts.map((c: any) =>
-                `- ${c.name}${c.company ? ` @ ${c.company}` : ''}${c.role ? ` (${c.role})` : ''}${c.email ? ` <${c.email}>` : ''}${c.phone ? ` ☎ ${c.phone}` : ''} (ID: ${c.id})`
+                `- ${c.name}${c.isInternal ? ' [Team]' : ''}${c.company ? ` @ ${c.company}` : ''}${c.role ? ` (${c.role})` : ''}${c.email ? ` <${c.email}>` : ''}${c.phone ? ` ☎ ${c.phone}` : ''} (ID: ${c.id})`
               ).join('\n'),
           };
         }

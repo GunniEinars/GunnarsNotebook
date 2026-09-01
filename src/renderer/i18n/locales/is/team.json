@@ -1,0 +1,18 @@
+{
+  "title": "Teymi",
+  "loadFailed": "Ekki tókst að sækja teymisgögn",
+  "noTeamYet": "Engir starfsmenn skráðir í teymi ennþá.",
+  "noTeamHint": "Merktu tengilið sem starfsmann Verkís á tengiliðasíðunni til að sjá hann hér.",
+  "unassignedHeader": "Óúthlutað / ekki samsvarandi ({{n}})",
+  "allAssigned": "Ekkert óúthlutað — allt er í höndum einhvers.",
+  "noRoleSet": "Ekkert hlutverk skráð",
+  "openCountBadge": "{{n}} opið",
+  "overdueCountBadge": "{{n}} á eftir áætlun",
+  "completedThisWeekBadge": "{{n}} lokið í vikunni",
+  "dropTaskHint": "Slepptu verkefni hér til að úthluta því",
+  "moreTasksHint": "+{{n}} til viðbótar",
+  "taskProjectTooltip": "Verkefni: {{project}}",
+  "taskAssignedTitle": "Verkefni úthlutað",
+  "taskAssignedDesc": "Úthlutað til {{name}}",
+  "assignFailed": "Ekki tókst að úthluta verkefni"
+}

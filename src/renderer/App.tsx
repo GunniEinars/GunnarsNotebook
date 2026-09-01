@@ -27,6 +27,7 @@ const AtlasActivity = lazy(() => import('./pages/AtlasActivity'));
 const MemoryVault = lazy(() => import('./pages/MemoryVault'));
 const Aog = lazy(() => import('./pages/Aog').then((m) => ({ default: m.Aog })));
 const ContactsRegister = lazy(() => import('./pages/ContactsRegister').then((m) => ({ default: m.ContactsRegister })));
+const Team = lazy(() => import('./pages/Team').then((m) => ({ default: m.Team })));
 const CapacityView     = lazy(() => import('./pages/CapacityView').then((m) => ({ default: m.CapacityView })));
 import { NAVIGATE_EVENT } from './lib/constants';
 
@@ -280,6 +281,7 @@ function App() {
                   <Route path="/emails" element={<Suspense fallback={<PageLoader />}><EmailRegister /></Suspense>} />
                   <Route path="/aog" element={<Suspense fallback={<PageLoader />}><Aog /></Suspense>} />
                   <Route path="/contacts"  element={<Suspense fallback={<PageLoader />}><ContactsRegister /></Suspense>} />
+                  <Route path="/team" element={<Suspense fallback={<PageLoader />}><Team /></Suspense>} />
                   <Route path="/capacity" element={<Suspense fallback={<PageLoader />}><CapacityView /></Suspense>} />
                   <Route path="/settings" element={<Settings />} />
                   <Route path="*" element={<Navigate to="/" replace />} />

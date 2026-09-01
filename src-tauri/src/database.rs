@@ -1922,6 +1922,30 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
         }
     }
 
+    // v29: project_contacts.is_internal — distinguishes Verkís staff (shown on the
+    // Team page) from external client/contractor contacts. Also backfills the
+    // `projects` links that contact_extract_from_registers used to hardcode to
+    // '[]' on every extracted contact, orphaning it from the project its source
+    // RFI/CO/submittal actually belonged to — see extract_and_link_contacts_impl.
+    if schema_version < 29 {
+        let add_col = |sql: &str| -> Result<(), String> {
+            match conn.execute_batch(sql) {
+                Ok(_) => Ok(()),
+                Err(e) => {
+                    let msg = e.to_string().to_lowercase();
+                    if msg.contains("duplicate column") { Ok(()) } else { Err(e.to_string()) }
+                }
+            }
+        };
+        let _ = add_col("ALTER TABLE project_contacts ADD COLUMN is_internal INTEGER NOT NULL DEFAULT 0");
+        match crate::commands::extract_and_link_contacts_impl(conn) {
+            Ok(n) => println!("[Database] Schema v29 backfill: {} new contact(s), existing ones re-linked to their project", n),
+            Err(e) => eprintln!("[Database] Schema v29 contact backfill warning (non-fatal): {}", e),
+        }
+        let _ = conn.execute_batch("PRAGMA user_version = 29;");
+        println!("[Database] Schema v29 migration complete (project_contacts.is_internal + link backfill)");
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).

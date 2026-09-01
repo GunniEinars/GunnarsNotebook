@@ -1375,6 +1375,10 @@ const CHAT_TOOLS: ToolSchema[] = [
           notes: { type: 'string', description: 'Anything worth remembering about them' },
           projectId: { type: 'string', description: 'Project this contact belongs to, if any' },
           _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          isInternal: {
+            type: 'boolean',
+            description: 'True if this person is Verkís staff, not a client/contractor/consultant. Shown on the Team page.',
+          },
         },
         required: ['name'],
       },
@@ -1397,6 +1401,10 @@ const CHAT_TOOLS: ToolSchema[] = [
           phone: { type: 'string' },
           role: { type: 'string' },
           notes: { type: 'string' },
+          isInternal: {
+            type: 'boolean',
+            description: 'True if this person is Verkís staff, not a client/contractor/consultant. Shown on the Team page.',
+          },
         },
       },
     },

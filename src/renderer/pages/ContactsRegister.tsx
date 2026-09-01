@@ -5,10 +5,12 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, Trash2, Users, Download, RefreshCw, Search, Building2, Mail, Phone, X, Pencil } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { Plus, Trash2, Users, UsersRound, Download, RefreshCw, Search, Building2, Mail, Phone, X, Pencil } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
+import { Checkbox } from '../components/ui/checkbox';
 import { Badge } from '../components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { useToast } from '../components/ui/toast';
@@ -23,7 +25,7 @@ import { formatDate } from '../lib/dateFormat';
 export interface Contact extends ProjectContact {}
 
 const EMPTY_FORM: Partial<Contact> = {
-  name: '', company: '', email: '', phone: '', role: '', notes: '',
+  name: '', company: '', email: '', phone: '', role: '', notes: '', isInternal: false,
 };
 
 interface Props {
@@ -38,10 +40,12 @@ interface Props {
 
 export function ContactsRegister({ projectId }: Props = {}) {
   const toast = useToast();
+  const { t } = useTranslation(['contacts', 'common']);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filterCompany, setFilterCompany] = useState('');
+  const [filterInternal, setFilterInternal] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
   const [form, setForm] = useState<Partial<Contact>>(EMPTY_FORM);
@@ -70,11 +74,11 @@ export function ContactsRegister({ projectId }: Props = {}) {
           : all
       );
     } catch (err) {
-      toast.error('Failed to load contacts', String(err));
+      toast.error(t('contacts:loadFailed'), String(err));
     } finally {
       setLoading(false);
     }
-  }, [toast, projectId]);
+  }, [toast, projectId, t]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -96,7 +100,7 @@ export function ContactsRegister({ projectId }: Props = {}) {
 
   const openEdit = (c: Contact) => {
     setEditingContact(c);
-    setForm({ name: c.name, company: c.company, email: c.email, phone: c.phone, role: c.role, notes: c.notes });
+    setForm({ name: c.name, company: c.company, email: c.email, phone: c.phone, role: c.role, notes: c.notes, isInternal: c.isInternal });
     try {
       const ids: string[] = JSON.parse(c.projects || '[]');
       setLinkedProjectIds(Array.isArray(ids) ? ids : []);
@@ -113,21 +117,29 @@ export function ContactsRegister({ projectId }: Props = {}) {
   };
 
   const handleSave = async () => {
-    if (!form.name?.trim()) { toast.error('Name is required'); return; }
+    if (!form.name?.trim()) { toast.error(t('contacts:nameRequiredError')); return; }
     setSaving(true);
     try {
-      const payload = { ...form, projects: JSON.stringify(linkedProjectIds) };
+      // `projects` must go over IPC as a raw array, not a pre-stringified JSON
+      // string. Rust's contact_create/contact_update do `.to_string()` on the
+      // incoming serde_json::Value — for a Value::Array that IS the array's
+      // JSON text, but for a Value::String it re-encodes the string with an
+      // extra layer of quoting/escaping. A stringified array stored that way
+      // round-trips into something JSON.parse resolves to a *string*, not an
+      // array — so every project link made through this form was silently
+      // discarded the moment isArray() was checked on read.
+      const payload = { ...form, projects: linkedProjectIds };
       if (editingContact) {
         await tauriAdapter.invoke('contact:update', { id: editingContact.id, data: payload });
-        toast.success('Contact updated');
+        toast.success(t('contacts:contactUpdated'));
       } else {
         await tauriAdapter.invoke('contact:create', { data: payload });
-        toast.success('Contact created');
+        toast.success(t('contacts:contactCreated'));
       }
       setDialogOpen(false);
       load();
     } catch (err) {
-      toast.error('Save failed', String(err));
+      toast.error(t('common:saveFailed'), String(err));
     } finally {
       setSaving(false);
     }
@@ -137,11 +149,11 @@ export function ContactsRegister({ projectId }: Props = {}) {
     if (!deletingId) return;
     try {
       await tauriAdapter.invoke('contact:delete', deletingId);
-      toast.success('Contact deleted');
+      toast.success(t('contacts:contactDeleted'));
       setDeletingId(null);
       load();
     } catch (err) {
-      toast.error('Delete failed', String(err));
+      toast.error(t('common:deleteFailed'), String(err));
     }
   };
 
@@ -150,12 +162,12 @@ export function ContactsRegister({ projectId }: Props = {}) {
     try {
       const count = await tauriAdapter.invoke<number>('contact:extractFromRegisters', {});
       toast.success(
-        count > 0 ? `Extracted ${count} new contact(s)` : 'No new contacts found',
-        count > 0 ? 'Contacts auto-populated from RFI, CO, and Submittal records.' : 'All existing contacts are already in the registry.'
+        count > 0 ? t('contacts:extractedCount', { n: count }) : t('contacts:noNewContacts'),
+        count > 0 ? t('contacts:extractedDetail') : t('contacts:allExtracted')
       );
       load();
     } catch (err) {
-      toast.error('Extraction failed', String(err));
+      toast.error(t('contacts:extractionFailed'), String(err));
     } finally {
       setExtracting(false);
     }
@@ -166,8 +178,12 @@ export function ContactsRegister({ projectId }: Props = {}) {
       c.name, c.company, c.email, c.phone, c.role, c.notes, c.source,
       formatDate(c.createdAt),
     ]);
-    downloadCSV(['Name', 'Company', 'Email', 'Phone', 'Role', 'Notes', 'Source', 'Added'], rows, 'contacts.csv');
-    toast.success('CSV downloaded');
+    downloadCSV(
+      [t('common:name'), t('common:company'), t('common:email'), t('common:phone'), t('common:role'), t('common:notes'), t('contacts:csvSource'), t('contacts:csvAdded')],
+      rows,
+      'contacts.csv'
+    );
+    toast.success(t('common:csvDownloaded'));
   };
 
   // Unique companies for quick filter chips
@@ -181,7 +197,8 @@ export function ContactsRegister({ projectId }: Props = {}) {
       c.email.toLowerCase().includes(q) ||
       c.role.toLowerCase().includes(q);
     const matchCompany = !filterCompany || c.company === filterCompany;
-    return matchSearch && matchCompany;
+    const matchInternal = !filterInternal || c.isInternal;
+    return matchSearch && matchCompany && matchInternal;
   });
 
   const grouped = filtered.reduce<Record<string, Contact[]>>((acc, c) => {
@@ -197,7 +214,7 @@ export function ContactsRegister({ projectId }: Props = {}) {
       <div className="flex items-center justify-between px-6 py-4 border-b border-border/40">
         <div className="flex items-center gap-2">
           <Users className="h-5 w-5 text-primary/70" />
-          <h1 className="text-lg font-semibold">Contacts</h1>
+          <h1 className="text-lg font-semibold">{t('contacts:title')}</h1>
           <Badge variant="outline" className="text-xs">{contacts.length}</Badge>
         </div>
         <div className="flex items-center gap-2">
@@ -207,10 +224,10 @@ export function ContactsRegister({ projectId }: Props = {}) {
             onClick={handleExtract}
             disabled={extracting}
             className="gap-1.5 text-xs"
-            title="Auto-populate contacts from RFI/CO/Submittal records"
+            title={t('contacts:extractTooltip')}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${extracting ? 'animate-spin' : ''}`} />
-            Extract from registers
+            {t('contacts:extractFromRegisters')}
           </Button>
           <Button variant="outline" size="sm" onClick={handleCSV} className="gap-1.5 text-xs">
             <Download className="h-3.5 w-3.5" />
@@ -218,7 +235,7 @@ export function ContactsRegister({ projectId }: Props = {}) {
           </Button>
           <Button size="sm" onClick={openCreate} className="gap-1.5 text-xs">
             <Plus className="h-3.5 w-3.5" />
-            Add contact
+            {t('contacts:addContact')}
           </Button>
         </div>
       </div>
@@ -230,7 +247,7 @@ export function ContactsRegister({ projectId }: Props = {}) {
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search name, company, email…"
+            placeholder={t('contacts:searchPlaceholder')}
             className="pl-8 h-8 text-sm"
           />
           {search && (
@@ -245,7 +262,7 @@ export function ContactsRegister({ projectId }: Props = {}) {
             className="cursor-pointer text-xs"
             onClick={() => setFilterCompany('')}
           >
-            All
+            {t('common:all')}
           </Badge>
           {companies.slice(0, 8).map((co) => (
             <Badge
@@ -257,18 +274,26 @@ export function ContactsRegister({ projectId }: Props = {}) {
               {co}
             </Badge>
           ))}
+          <Badge
+            variant={filterInternal ? 'default' : 'outline'}
+            className="cursor-pointer text-xs gap-1"
+            onClick={() => setFilterInternal((v) => !v)}
+          >
+            <UsersRound className="h-3 w-3" />
+            {t('contacts:teamOnlyFilter')}
+          </Badge>
         </div>
       </div>
 
       {/* Contact list */}
       <div className="flex-1 overflow-y-auto px-6 py-4">
         {loading ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
+          <p className="text-sm text-muted-foreground">{t('common:loading')}</p>
         ) : filtered.length === 0 ? (
           <div className="text-center py-16 text-muted-foreground">
             <Users className="h-10 w-10 mx-auto mb-3 opacity-20" />
-            <p className="text-sm">No contacts yet.</p>
-            <p className="text-xs mt-1">Use &ldquo;Extract from registers&rdquo; to auto-populate from RFI/CO/Submittal records.</p>
+            <p className="text-sm">{t('contacts:noContactsYet')}</p>
+            <p className="text-xs mt-1">{t('contacts:extractHint', { button: t('contacts:extractFromRegisters') })}</p>
           </div>
         ) : (
           <div className="space-y-6">
@@ -289,12 +314,18 @@ export function ContactsRegister({ projectId }: Props = {}) {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-medium truncate">{c.name}</span>
+                          {c.isInternal && (
+                            <Badge variant="outline" className="text-[10px] h-4 px-1.5 shrink-0 gap-0.5 text-primary border-primary/30">
+                              <UsersRound className="h-2.5 w-2.5" />
+                              {t('contacts:internalBadge')}
+                            </Badge>
+                          )}
                           {c.role && (
                             <Badge variant="outline" className="text-[10px] h-4 px-1.5 shrink-0">{c.role}</Badge>
                           )}
                           {c.source !== 'manual' && (
                             <Badge variant="outline" className="text-[10px] h-4 px-1.5 text-muted-foreground/50 shrink-0">
-                              from {c.source}
+                              {t('contacts:fromSource', { source: c.source })}
                             </Badge>
                           )}
                         </div>
@@ -331,7 +362,7 @@ export function ContactsRegister({ projectId }: Props = {}) {
                           size="sm"
                           className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground hover:bg-muted/60"
                           onClick={(e) => { e.stopPropagation(); openEdit(c); }}
-                          title="Edit contact"
+                          title={t('contacts:editContact')}
                         >
                           <Pencil className="h-3 w-3" />
                         </Button>
@@ -340,7 +371,7 @@ export function ContactsRegister({ projectId }: Props = {}) {
                           size="sm"
                           className="h-6 w-6 p-0 text-rose-400 hover:text-rose-300 hover:bg-rose-400/10"
                           onClick={(e) => { e.stopPropagation(); setDeletingId(c.id); }}
-                          title="Delete contact"
+                          title={t('contacts:deleteContact')}
                         >
                           <Trash2 className="h-3 w-3" />
                         </Button>
@@ -358,45 +389,55 @@ export function ContactsRegister({ projectId }: Props = {}) {
       <Dialog open={dialogOpen} onOpenChange={(v) => !v && setDialogOpen(false)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>{editingContact ? 'Edit Contact' : 'Add Contact'}</DialogTitle>
+            <DialogTitle>{editingContact ? t('contacts:editContactTitle') : t('contacts:addContactTitle')}</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-2">
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">Name *</label>
-              <Input value={form.name ?? ''} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Jón Sigurðsson" />
+              <label className="text-xs text-muted-foreground mb-1 block">{t('contacts:nameRequired')}</label>
+              <Input value={form.name ?? ''} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={t('contacts:namePlaceholder')} />
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="text-xs text-muted-foreground mb-1 block">Company</label>
-                <Input value={form.company ?? ''} onChange={(e) => setForm({ ...form, company: e.target.value })} placeholder="Ístak hf." />
+                <label className="text-xs text-muted-foreground mb-1 block">{t('common:company')}</label>
+                <Input value={form.company ?? ''} onChange={(e) => setForm({ ...form, company: e.target.value })} placeholder={t('contacts:companyPlaceholder')} />
               </div>
               <div>
-                <label className="text-xs text-muted-foreground mb-1 block">Role</label>
-                <Input value={form.role ?? ''} onChange={(e) => setForm({ ...form, role: e.target.value })} placeholder="Contractor, Reviewer…" />
+                <label className="text-xs text-muted-foreground mb-1 block">{t('common:role')}</label>
+                <Input value={form.role ?? ''} onChange={(e) => setForm({ ...form, role: e.target.value })} placeholder={t('contacts:rolePlaceholder')} />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="text-xs text-muted-foreground mb-1 block">Email</label>
-                <Input value={form.email ?? ''} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="jon@istak.is" type="email" />
+                <label className="text-xs text-muted-foreground mb-1 block">{t('common:email')}</label>
+                <Input value={form.email ?? ''} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder={t('contacts:emailPlaceholder')} type="email" />
               </div>
               <div>
-                <label className="text-xs text-muted-foreground mb-1 block">Phone</label>
-                <Input value={form.phone ?? ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+354 555 1234" />
+                <label className="text-xs text-muted-foreground mb-1 block">{t('common:phone')}</label>
+                <Input value={form.phone ?? ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder={t('contacts:phonePlaceholder')} />
               </div>
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">Notes</label>
+              <label className="text-xs text-muted-foreground mb-1 block">{t('common:notes')}</label>
               <Textarea
                 value={form.notes ?? ''}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                placeholder="Any relevant context about this contact…"
+                placeholder={t('contacts:notesPlaceholder')}
                 rows={2}
               />
             </div>
+            <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <Checkbox
+                checked={!!form.isInternal}
+                onCheckedChange={(v) => setForm({ ...form, isInternal: v === true })}
+              />
+              <span className="flex items-center gap-1.5">
+                <UsersRound className="h-3.5 w-3.5 text-muted-foreground" />
+                {t('contacts:internalToggleLabel')}
+              </span>
+            </label>
             {allProjects.length > 0 && (
               <div>
-                <label className="text-xs text-muted-foreground mb-1.5 block">Linked Projects</label>
+                <label className="text-xs text-muted-foreground mb-1.5 block">{t('contacts:linkedProjects')}</label>
                 <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
                   {allProjects.map((p) => (
                     <button
@@ -415,15 +456,17 @@ export function ContactsRegister({ projectId }: Props = {}) {
                 </div>
                 {linkedProjectIds.length > 0 && (
                   <p className="text-[10px] text-muted-foreground/50 mt-1">
-                    {linkedProjectIds.length} project{linkedProjectIds.length !== 1 ? 's' : ''} linked
+                    {linkedProjectIds.length === 1
+                      ? t('contacts:linkedProjectsCountOne', { n: linkedProjectIds.length })
+                      : t('contacts:linkedProjectsCountOther', { n: linkedProjectIds.length })}
                   </p>
                 )}
               </div>
             )}
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-            <Button onClick={handleSave} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+            <Button variant="outline" onClick={() => setDialogOpen(false)}>{t('common:cancel')}</Button>
+            <Button onClick={handleSave} disabled={saving}>{saving ? t('common:saving') : t('common:save')}</Button>
           </div>
         </DialogContent>
       </Dialog>
@@ -431,8 +474,8 @@ export function ContactsRegister({ projectId }: Props = {}) {
       <ConfirmDialog
         open={!!deletingId}
         onOpenChange={(v) => !v && setDeletingId(null)}
-        title="Delete contact?"
-        description="This contact will be permanently removed."
+        title={t('contacts:deleteConfirmTitle')}
+        description={t('contacts:deleteConfirmDescription')}
         variant="destructive"
         onConfirm={handleDelete}
       />

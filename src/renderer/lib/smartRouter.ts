@@ -447,6 +447,7 @@ const NAV_ALIASES: Record<string, string[]> = {
   '/coordination': ['coordination', 'samræming(?:u|una)?', 'interfaces', 'snertifletir'],
   '/submittals': ['submittal', 'efnissamþykktir'],
   '/contacts': ['contact', 'tengiliðir'],
+  '/team': ['team', 'staff', 'teymi', 'starfsfólk', 'starfsmenn'],
   '/capacity': ['capacity', 'workload', 'álag', 'geta'],
   '/catchup': ['catch-?up', 'yfirferð'],
   '/playbooks': ['playbook', 'automation', 'sjálfvirkni'],

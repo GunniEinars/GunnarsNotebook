@@ -31,7 +31,7 @@ describe('scaffold entry points', () => {
 
   it('creates the project when the notebook has none, instead of refusing', () => {
     const src = read('pages/Notebook.tsx');
-    expect(src).toContain('Create project from these documents');
+    expect(src).toContain("t('notebook:nbCreateProjectFromDocs')");
     expect(src).toContain("name: 'create_project_from_documents'");
   });
 

@@ -318,11 +318,15 @@ pub struct ProjectContact {
     pub notes: String,
     pub projects: String, // JSON array of project IDs/names
     pub source: String,   // "manual" | "rfi" | "co" | "submittal" | "email"
+    #[serde(rename = "isInternal")]
+    pub is_internal: bool, // Verkís staff (shown on the Team page) vs external client/contractor
     #[serde(rename = "createdAt")]
     pub created_at: i64,
     #[serde(rename = "updatedAt")]
     pub updated_at: i64,
 }
+
+const CONTACT_COLUMNS: &str = "id,name,company,email,phone,role,notes,projects,source,is_internal,created_at,updated_at";
 
 fn row_to_contact(row: &rusqlite::Row) -> rusqlite::Result<ProjectContact> {
     Ok(ProjectContact {
@@ -335,8 +339,9 @@ fn row_to_contact(row: &rusqlite::Row) -> rusqlite::Result<ProjectContact> {
         notes: row.get(6)?,
         projects: row.get(7)?,
         source: row.get(8)?,
-        created_at: row.get(9)?,
-        updated_at: row.get(10)?,
+        is_internal: row.get::<_, i64>(9)? != 0,
+        created_at: row.get(10)?,
+        updated_at: row.get(11)?,
     })
 }
 
@@ -355,15 +360,16 @@ pub fn contact_create(data: serde_json::Value) -> Result<ProjectContact, String>
     let notes = data.get("notes").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let projects = data.get("projects").map(|v| v.to_string()).unwrap_or_else(|| "[]".to_string());
     let source = data.get("source").and_then(|v| v.as_str()).unwrap_or("manual").to_string();
+    let is_internal = data.get("isInternal").and_then(|v| v.as_bool()).unwrap_or(false);
 
     conn.execute(
-        "INSERT INTO project_contacts (id,name,company,email,phone,role,notes,projects,source,created_at,updated_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-        rusqlite::params![id, name, company, email, phone, role, notes, projects, source, now, now],
+        "INSERT INTO project_contacts (id,name,company,email,phone,role,notes,projects,source,is_internal,created_at,updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+        rusqlite::params![id, name, company, email, phone, role, notes, projects, source, is_internal, now, now],
     ).map_err(|e| e.to_string())?;
 
     conn.query_row(
-        "SELECT id,name,company,email,phone,role,notes,projects,source,created_at,updated_at FROM project_contacts WHERE id=?1",
+        &format!("SELECT {} FROM project_contacts WHERE id=?1", CONTACT_COLUMNS),
         rusqlite::params![id],
         row_to_contact,
     ).map_err(|e| e.to_string())
@@ -374,8 +380,7 @@ pub fn contact_list() -> Result<Vec<ProjectContact>, String> {
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
     let mut stmt = conn.prepare(
-        "SELECT id,name,company,email,phone,role,notes,projects,source,created_at,updated_at
-         FROM project_contacts ORDER BY company ASC, name ASC"
+        &format!("SELECT {} FROM project_contacts ORDER BY company ASC, name ASC", CONTACT_COLUMNS)
     ).map_err(|e| e.to_string())?;
     let rows = stmt.query_map([], row_to_contact).map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
@@ -386,7 +391,7 @@ pub fn contact_get(id: String) -> Result<ProjectContact, String> {
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
     conn.query_row(
-        "SELECT id,name,company,email,phone,role,notes,projects,source,created_at,updated_at FROM project_contacts WHERE id=?1",
+        &format!("SELECT {} FROM project_contacts WHERE id=?1", CONTACT_COLUMNS),
         rusqlite::params![id],
         row_to_contact,
     ).map_err(|e| e.to_string())
@@ -399,7 +404,7 @@ pub fn contact_update(id: String, data: serde_json::Value) -> Result<ProjectCont
     let now = chrono::Utc::now().timestamp_millis();
 
     let current = conn.query_row(
-        "SELECT id,name,company,email,phone,role,notes,projects,source,created_at,updated_at FROM project_contacts WHERE id=?1",
+        &format!("SELECT {} FROM project_contacts WHERE id=?1", CONTACT_COLUMNS),
         rusqlite::params![id],
         row_to_contact,
     ).map_err(|e| e.to_string())?;
@@ -411,14 +416,15 @@ pub fn contact_update(id: String, data: serde_json::Value) -> Result<ProjectCont
     let role = data.get("role").and_then(|v| v.as_str()).unwrap_or(&current.role).to_string();
     let notes = data.get("notes").and_then(|v| v.as_str()).unwrap_or(&current.notes).to_string();
     let projects = data.get("projects").map(|v| v.to_string()).unwrap_or(current.projects.clone());
+    let is_internal = data.get("isInternal").and_then(|v| v.as_bool()).unwrap_or(current.is_internal);
 
     conn.execute(
-        "UPDATE project_contacts SET name=?2,company=?3,email=?4,phone=?5,role=?6,notes=?7,projects=?8,updated_at=?9 WHERE id=?1",
-        rusqlite::params![id, name, company, email, phone, role, notes, projects, now],
+        "UPDATE project_contacts SET name=?2,company=?3,email=?4,phone=?5,role=?6,notes=?7,projects=?8,is_internal=?9,updated_at=?10 WHERE id=?1",
+        rusqlite::params![id, name, company, email, phone, role, notes, projects, is_internal, now],
     ).map_err(|e| e.to_string())?;
 
     conn.query_row(
-        "SELECT id,name,company,email,phone,role,notes,projects,source,created_at,updated_at FROM project_contacts WHERE id=?1",
+        &format!("SELECT {} FROM project_contacts WHERE id=?1", CONTACT_COLUMNS),
         rusqlite::params![id],
         row_to_contact,
     ).map_err(|e| e.to_string())
@@ -434,26 +440,38 @@ pub fn contact_delete(id: String) -> Result<(), String> {
 }
 
 /// Auto-extract unique contacts from all RFI sent_to / raised_by, CO submitted_to,
-/// and submittal submitted_to fields. Inserts new records, skips duplicates by name+company.
-#[command]
-pub fn contact_extract_from_registers() -> Result<usize, String> {
-    let guard = database::get_connection();
-    let conn = guard.as_ref().ok_or("Database not initialized")?;
+/// and submittal submitted_to fields. Inserts new records, skips duplicates by name.
+///
+/// Takes a `&Connection` directly (rather than going through `database::get_connection()`)
+/// so it can also run from the v29 migration's backfill pass, before the `DB` static is
+/// populated. The extraction used to select only the name column and hardcode
+/// `projects='[]'` on insert, so every extracted contact was orphaned — belonging to no
+/// project even though the source RFI/CO/submittal row it came from had one. Re-running
+/// this (now project-aware) version re-derives the correct links from current register
+/// data for existing contacts too, which is what backfills the old orphaned rows.
+pub fn extract_and_link_contacts_impl(conn: &rusqlite::Connection) -> Result<usize, String> {
     let now = chrono::Utc::now().timestamp_millis();
     let mut inserted = 0usize;
 
-    // Collect name candidates from multiple columns
-    let mut candidates: Vec<(String, String)> = Vec::new(); // (name, source)
+    // (name, source, project_id)
+    let mut candidates: Vec<(String, String, Option<String>)> = Vec::new();
 
-    let collect_column = |table: &str, col: &str, source: &str, rows: &mut Vec<(String, String)>| {
-        let sql = format!("SELECT DISTINCT {} FROM {} WHERE {} IS NOT NULL AND {} != ''", col, table, col, col);
+    let collect_column = |table: &str, col: &str, source: &str, rows: &mut Vec<(String, String, Option<String>)>| {
+        let sql = format!(
+            "SELECT project_id, {} FROM {} WHERE {} IS NOT NULL AND {} != ''",
+            col, table, col, col
+        );
         let _ = conn.prepare(&sql).and_then(|mut stmt| {
-            stmt.query_map([], |row| row.get::<_, String>(0)).map(|it| {
-                for val in it.flatten() {
+            stmt.query_map([], |row| {
+                let project_id: Option<String> = row.get(0)?;
+                let val: String = row.get(1)?;
+                Ok((project_id, val))
+            }).map(|it| {
+                for (project_id, val) in it.flatten() {
                     for name in val.split([',', ';', '/', '\n']) {
                         let trimmed = name.trim().to_string();
                         if !trimmed.is_empty() && trimmed.len() < 100 {
-                            rows.push((trimmed, source.to_string()));
+                            rows.push((trimmed, source.to_string(), project_id.clone()));
                         }
                     }
                 }
@@ -469,28 +487,131 @@ pub fn contact_extract_from_registers() -> Result<usize, String> {
     collect_column("project_submittals", "submitted_to", "submittal", &mut candidates);
     collect_column("project_submittals", "submitted_by", "submittal", &mut candidates);
 
-    for (raw_name, source) in candidates {
-        // Check for duplicate by name (case-insensitive)
-        let exists: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM project_contacts WHERE LOWER(name)=LOWER(?1))",
+    for (raw_name, source, project_id) in candidates {
+        // Look up an existing contact by name (case-insensitive)
+        let existing: Option<(String, String)> = conn.query_row(
+            "SELECT id, projects FROM project_contacts WHERE LOWER(name)=LOWER(?1)",
             rusqlite::params![raw_name],
-            |row| row.get(0),
-        ).unwrap_or(false);
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).ok();
 
-        if !exists {
-            let id = uuid::Uuid::new_v4().to_string();
-            let _ = conn.execute(
-                "INSERT INTO project_contacts (id,name,company,email,phone,role,notes,projects,source,created_at,updated_at)
-                 VALUES (?1,?2,'','','','','','[]',?3,?4,?4)",
-                rusqlite::params![id, raw_name, source, now],
-            );
-            inserted += 1;
+        match existing {
+            Some((id, projects_json)) => {
+                // Backfill: attach this project if the row doesn't already carry it.
+                if let Some(pid) = &project_id {
+                    let mut ids: Vec<String> = serde_json::from_str(&projects_json).unwrap_or_default();
+                    if !ids.iter().any(|x| x == pid) {
+                        ids.push(pid.clone());
+                        let updated = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_string());
+                        let _ = conn.execute(
+                            "UPDATE project_contacts SET projects=?2, updated_at=?3 WHERE id=?1",
+                            rusqlite::params![id, updated, now],
+                        );
+                    }
+                }
+            }
+            None => {
+                let id = uuid::Uuid::new_v4().to_string();
+                let projects_json = match &project_id {
+                    Some(pid) => serde_json::to_string(&vec![pid.clone()]).unwrap_or_else(|_| "[]".to_string()),
+                    None => "[]".to_string(),
+                };
+                let _ = conn.execute(
+                    "INSERT INTO project_contacts (id,name,company,email,phone,role,notes,projects,source,created_at,updated_at)
+                     VALUES (?1,?2,'','','','','',?3,?4,?5,?5)",
+                    rusqlite::params![id, raw_name, projects_json, source, now],
+                );
+                inserted += 1;
+            }
         }
     }
 
     Ok(inserted)
 }
 
+#[command]
+pub fn contact_extract_from_registers() -> Result<usize, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    extract_and_link_contacts_impl(conn)
+}
+
+#[cfg(test)]
+mod contact_extraction_tests {
+    use super::*;
+    use crate::database;
+
+    /// Replays the actual bug: extraction used to select only the name column
+    /// and hardcode `projects='[]'` on every insert, so a contact pulled from
+    /// an RFI's `sent_to` field was never linked to the project that RFI
+    /// belonged to. Also proves the fix self-heals contacts that were already
+    /// orphaned by the old code, and that re-running it is idempotent.
+    #[test]
+    fn extraction_links_new_and_backfills_orphaned_contacts() {
+        let path_buf = std::env::temp_dir().join(format!("gn_contact_extract_{}.db", std::process::id()));
+        let path = path_buf.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        database::init_database(path).expect("init db");
+
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+
+        conn.execute(
+            "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES ('proj-1','Menningarhúsið','active',0,0)",
+            [],
+        ).unwrap();
+
+        // A contact already extracted by the pre-fix code: orphaned, projects='[]'.
+        conn.execute(
+            "INSERT INTO project_contacts (id,name,company,email,phone,role,notes,projects,source,is_internal,created_at,updated_at)
+             VALUES ('c-orphan','Jón Sigurðsson','','','','','','[]','rfi',0,0,0)",
+            [],
+        ).unwrap();
+
+        // An RFI on that project naming both the pre-existing orphan and a brand-new person.
+        conn.execute(
+            "INSERT INTO rfis (id, project_id, subject, sent_to, raised_by, status, priority, created_at, updated_at)
+             VALUES ('rfi-1','proj-1','Steypustyrkur','Jón Sigurðsson, Ný Manneskja','','draft','medium',0,0)",
+            [],
+        ).unwrap();
+
+        let inserted = extract_and_link_contacts_impl(conn).expect("extraction succeeds");
+        assert_eq!(inserted, 1, "only the genuinely new name is inserted");
+
+        let orphan_projects: String = conn.query_row(
+            "SELECT projects FROM project_contacts WHERE id='c-orphan'",
+            [],
+            |r| r.get(0),
+        ).unwrap();
+        assert_eq!(orphan_projects, "[\"proj-1\"]", "the orphaned contact is backfilled to the RFI's project");
+
+        let new_contact_projects: String = conn.query_row(
+            "SELECT projects FROM project_contacts WHERE name='Ný Manneskja'",
+            [],
+            |r| r.get(0),
+        ).unwrap();
+        assert_eq!(new_contact_projects, "[\"proj-1\"]", "a newly extracted contact is linked on creation, not left at '[]'");
+
+        // Re-running must not duplicate the contact or the project link.
+        let inserted_again = extract_and_link_contacts_impl(conn).expect("second run succeeds");
+        assert_eq!(inserted_again, 0, "re-extraction inserts nothing new");
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM project_contacts WHERE name='Ný Manneskja'",
+            [],
+            |r| r.get(0),
+        ).unwrap();
+        assert_eq!(count, 1, "no duplicate contact row");
+        let orphan_projects_again: String = conn.query_row(
+            "SELECT projects FROM project_contacts WHERE id='c-orphan'",
+            [],
+            |r| r.get(0),
+        ).unwrap();
+        assert_eq!(orphan_projects_again, "[\"proj-1\"]", "re-running does not duplicate the project id in the array");
+
+        drop(guard);
+        let _ = std::fs::remove_file(path);
+    }
+}
 
 // ============================================================================
 // RFI (Request for Information) COMMANDS
