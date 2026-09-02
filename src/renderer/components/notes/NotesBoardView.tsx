@@ -175,7 +175,7 @@ function NoteCard({
         transition-all duration-150
         hover:shadow-lg hover:-translate-y-0.5 hover:scale-[1.01]
         ${palette.bg} ${palette.border}
-        ${isSelected ? 'ring-2 ring-primary ring-offset-2' : ''}
+        ${isSelected ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : ''}
         ${showDismissed ? 'opacity-60' : ''}
       `}
       onClick={onClick}

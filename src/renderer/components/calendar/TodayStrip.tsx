@@ -113,7 +113,7 @@ export function TodayStrip({ events, allTasks, projects, selectedEventId, onEven
               hover:shadow-md hover:-translate-y-0.5
               ${isNow ? 'border-primary bg-primary/5 shadow-sm' : 'bg-card border-border'}
               ${isPast ? 'opacity-60' : ''}
-              ${isSelected ? 'ring-2 ring-primary ring-offset-1' : ''}
+              ${isSelected ? 'ring-2 ring-primary ring-offset-1 ring-offset-background' : ''}
             `}
           >
             {/* Time + status */}
