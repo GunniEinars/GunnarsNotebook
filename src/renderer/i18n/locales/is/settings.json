@@ -216,7 +216,7 @@
   "dataManagementTitle": "Gagnastjórnun",
   "dataManagementDescription": "Taka afrit af og endurheimta allan gagnagrunninn",
   "backUpEverythingLabel": "Taka afrit af öllu",
-  "backUpEverythingDesc": "Hvert verkefni, hver skrá og stilling — RFI, breytingabeiðnir, áhættur, fylgibréf, innsendingar, útboð, samræming, tengiliðir, fundir, fjármál og tímaskráning — sem ein JSON-skrá.",
+  "backUpEverythingDesc": "Hvert verkefni, hver skrá og stilling — upplýsingabeiðnir, breytingabeiðnir, áhættur, fylgibréf, innsendingar, útboð, samræming, tengiliðir, fundir, fjármál og tímaskráning — sem ein JSON-skrá.",
   "backUpEverythingSubNotePart1": "Ljósmyndir af vinnusvæði og skjöl eru skrifuð í möppu við hlið skrárinnar (",
   "backUpEverythingSubNotePart2": "). Haltu þessu tvennu saman — endurheimtin leitar að því þar.",
   "exportButton": "Flytja út",
