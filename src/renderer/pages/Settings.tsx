@@ -1704,7 +1704,7 @@ export function Settings() {
             <CardDescription>
               Atlas Mode: Atlas observes your projects and takes proactive actions
               like creating tasks, updating briefs, and surfacing insights — without manual prompting.
-              Disabled by default. Opt-in.
+              Runs live by default — this is Atlas acting as your project manager while the app is open.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -1729,8 +1729,9 @@ export function Settings() {
                 />
               </button>
             </div>
-            {/* Inbox watcher — the one inbound sense. Opt-in: reading the
-                mailbox on a timer is not something to switch on for someone. */}
+            {/* Inbox watcher — the one inbound sense. On by default (v3.38.0):
+                a PM who does not read the mail is not doing the job. Still a
+                real toggle — turning it off here stays off. */}
             <div className="flex items-center justify-between mt-5 pt-4 border-t">
               <div className="pr-4">
                 <div className="text-sm font-medium">Watch Outlook inbox</div>
@@ -1789,7 +1790,8 @@ export function Settings() {
               </>
             )}
             {/* Calendar watcher — the forward-looking half of the inbound
-                sense. Same opt-in reasoning as the inbox watcher above. */}
+                sense. On by default (v3.38.0), same reasoning as the inbox
+                watcher above. */}
             <div className="flex items-center justify-between mt-5 pt-4 border-t">
               <div className="pr-4">
                 <div className="text-sm font-medium">Watch Outlook calendar</div>

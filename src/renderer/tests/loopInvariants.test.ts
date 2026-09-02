@@ -180,3 +180,32 @@ describe('a deliberate outcome is never reported as a failure', () => {
     expect(notif).toMatch(/metadata\?\.requiresApproval/);
   });
 });
+
+describe('the mail/calendar watchers are not silently gated by loop backoff', () => {
+  const src = read('AutonomousAgent.ts');
+
+  it('scheduleNextTick clamps the computed delay to the enabled watcher intervals', () => {
+    // pollInboxIfDue/pollCalendarIfDue only ever run at the top of a tick, so a
+    // "check every 30 min" setting was meaningless the moment a quiet project
+    // backed the loop off to its 3h zero-urgency ceiling — Outlook was never
+    // even looked at. The watchers must not be at the mercy of the urgency ladder.
+    const clampDef = src.indexOf('private clampToWatcherIntervals');
+    const scheduleFn = src.indexOf('private scheduleNextTick');
+    expect(clampDef, 'clampToWatcherIntervals not found').toBeGreaterThan(-1);
+    expect(scheduleFn, 'scheduleNextTick not found').toBeGreaterThan(-1);
+    expect(src.slice(scheduleFn, scheduleFn + 400)).toContain('clampToWatcherIntervals');
+  });
+});
+
+describe("fresh Outlook signals have a ranked place in the loop's priorities", () => {
+  const planning = read('planningLayer.ts');
+
+  it('both prompts rank new mail/meetings explicitly, not just as unranked data', () => {
+    // observationLayer injects matched mail/meetings as data blocks carrying
+    // their own ACTION instructions, but the fixed priority list predates both
+    // watchers — without an explicit tier, a fresh RFI answer by email had no
+    // ranked place against overdue tasks when the cycle's action budget is tight.
+    expect(planning).toMatch(/NEW MAIL or an UPCOMING MEETING/);
+    expect(planning).toMatch(/New mail or an upcoming meeting/);
+  });
+});

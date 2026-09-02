@@ -1,9 +1,29 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.37.0
-**Last Updated:** 2026-09-01
+**Version:** 3.38.0
+**Last Updated:** 2026-09-02
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 886/886 · Rust suite 62/62 · native WebView2 e2e PASS (re-verified against a fresh release build) · release build PASS (`npm run test:e2e:tauri`)
+**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 888/888 · release build PASS via `build.ps1`
+
+> **v3.38.0 (2026-09-02) — Atlas defaults to live, and two bugs that only showed up once it ran.**
+> The app had built substantial "ultimate PM" scaffolding — full register write coverage, the
+> `resolveWriteTarget`/`wasApplied`/`diffUpdate` safety rails, dual Outlook watchers, memory,
+> escalation — but the autonomous loop and both watchers were opt-in, dormant on every fresh
+> install behind a switch nobody found. `autonomousAgentEnabled`, `inboxWatchEnabled`,
+> `calendarWatchEnabled` now default `true` (persist v27, one-time migration for existing
+> installs). Turning the loop on for real exposed two bugs: (1) Outlook polling only ever ran at
+> the top of the loop's own tick, which backs off to 3h when a project is quiet — so a "check
+> every 30 min" setting meant nothing on exactly the projects where an unexpected message
+> matters most; fixed via `clampToWatcherIntervals()`, which floors the tick delay to the
+> shortest enabled watcher interval. (2) The loop's fixed priority hierarchy predated both
+> watchers and never ranked fresh mail/meetings against overdue tasks and stale risks when
+> competing for the cycle's action budget; both prompts now carry an explicit tier 2 for them,
+> right after safety/permit blockers. Also: the calendar watcher's `Restrict()` distrust — carried
+> over from the mail script's reasoning but never confirmed — was verified live against the real
+> mailbox (200 candidates → 10 real meetings in a 14-day window, recurring series expanded
+> correctly onto real occurrence dates), and its header now records that rather than "unproven."
+> Unit suite 886→888. See `BUILD_STATUS.md` → v3.38.0 and `CLAUDE.md` → "Atlas defaults to live
+> (v3.38.0)".
 
 > **v3.37.0 (2026-09-01) — Outlook Calendar sync, and the Forma digest Atlas never acted on.** An hourly Autodesk Forma digest (open coordination clashes, overdue, assignee) landed for a live project and Atlas never acted on it — two independent bugs in `inboxWatcher.ts`. The relevance-matching window only searched the first 600 characters of the plain-text body, past which the digest's project header sat; widened to 1600. Separately, even a matched digest handed Atlas only the first 300 characters in the planning prompt — entirely consumed by the header/greeting, never reaching the actual issue content — widened to 1000, which alone explained the miss. New deterministic ticket-ref dedup (`extractTicketRefs()`/`dedupeTicketRefs()`, generic `#134`-style refs) stops a digest sender re-mailing the same open issue from getting re-filed every cycle; kept out of the model's hands because `log_email`'s `body` is model-summarised and can drop the exact number it paraphrased away. New **Outlook Calendar → Dagatal sync** (`calendarWatcher.ts`), the forward-looking half of the one inbound sense that previously only read mail — opt-in, off by default, using the identical five-tier project-matching engine mail already uses (extracted to shared `projectTextMatch.ts` rather than risk two copies drifting). Dedup is a real column (`events.outlook_entry_id`, schema **v30**), not a guess, checked before a matched meeting is even surfaced; a meeting marked Private/Confidential never reaches the app, filtered inside the new `outlook_calendar.ps1` itself; no approval gate (same risk tier as `create_task`/`log_email`); reschedule detection is deliberately not built for v1. One caveat: the calendar script's `Restrict()` date-range query is unverified against a live mailbox, unlike the inbox script which found `Restrict()` unreliable on this mailbox for a different item type. Unit suite 868→886. See `BUILD_STATUS.md` → v3.37.0.
 

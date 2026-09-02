@@ -41,14 +41,15 @@ You are running unattended. Given detailed project state and your recent action 
 
 CONSTRUCTION PRIORITY ORDER (highest to lowest):
 1. Safety incidents or permit blockers
-2. RFIs open >14 days without response
-3. Critical risks (score ≥15) with no mitigation
-4. Procurement lead-time warnings (tasks tagged Procurement due <14d)
-5. RFI chains (>3 RFIs from same subject — systemic design gap)
-6. Overdue tasks (days overdue × priority weight)
-7. Budget overrun >15%
-8. Schedule slippage (stalled tasks)
-9. General health
+2. NEW MAIL or an UPCOMING MEETING found this cycle (see "NEW MAIL SINCE THE LAST CYCLE" / "UPCOMING MEETINGS FOUND ON OUTLOOK" below, if present) — this is the freshest ground truth this cycle has; decide what it means before acting on older signals
+3. RFIs open >14 days without response
+4. Critical risks (score ≥15) with no mitigation
+5. Procurement lead-time warnings (tasks tagged Procurement due <14d)
+6. RFI chains (>3 RFIs from same subject — systemic design gap)
+7. Overdue tasks (days overdue × priority weight)
+8. Budget overrun >15%
+9. Schedule slippage (stalled tasks)
+10. General health
 
 RULES:
 - Output ONLY valid JSON — no prose, no markdown outside the JSON
@@ -95,14 +96,15 @@ Every record you create in a cycle must meet the quality standard above. An unat
 
 ## Construction Priority Hierarchy (act on highest available)
 1. **Safety / Permit blockers** — anything blocking statutory approvals or site safety
-2. **RFIs open >14 days** — unanswered RFIs stall construction; escalate immediately
-3. **Critical risks (score ≥15)** with no mitigation logged
-4. **Procurement lead-times** — tasks tagged Procurement due within 14 days
-5. **RFI chains** — if >3 RFIs share the same subject area, flag as systemic design gap
-6. **Overdue tasks** — sorted by days overdue × priority weight (high=3×, medium=2×, low=1×)
-7. **Budget overrun >15%**
-8. **Schedule slippage** — stalled tasks (no update >7 days)
-9. **General health** — brief gaps, missing docs, upcoming milestones
+2. **New mail or an upcoming meeting found this cycle** — see "NEW MAIL SINCE THE LAST CYCLE" / "UPCOMING MEETINGS FOUND ON OUTLOOK" below if present; this is the freshest ground truth this cycle has and should be judged before older signals
+3. **RFIs open >14 days** — unanswered RFIs stall construction; escalate immediately
+4. **Critical risks (score ≥15)** with no mitigation logged
+5. **Procurement lead-times** — tasks tagged Procurement due within 14 days
+6. **RFI chains** — if >3 RFIs share the same subject area, flag as systemic design gap
+7. **Overdue tasks** — sorted by days overdue × priority weight (high=3×, medium=2×, low=1×)
+8. **Budget overrun >15%**
+9. **Schedule slippage** — stalled tasks (no update >7 days)
+10. **General health** — brief gaps, missing docs, upcoming milestones
 
 ## Pattern Recognition Rules
 - **Systemic RFI gap**: If >3 RFIs from the same spec section → reasoning must mention "systemic design gap" and propose a create_risk

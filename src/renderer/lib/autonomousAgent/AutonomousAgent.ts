@@ -42,8 +42,21 @@ import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { checkRepeat } from './repeatGuard';
 import { runDueIntents } from './intentRunner';
-import { pollInbox, renderInboxMatchesForPrompt, isPollDue, pollLookbackHours, type InboxMatch } from '../inboxWatcher';
-import { pollCalendar, renderCalendarMatchesForPrompt, isCalendarPollDue, type CalendarMatch } from '../calendarWatcher';
+import {
+  pollInbox,
+  renderInboxMatchesForPrompt,
+  isPollDue,
+  pollLookbackHours,
+  MIN_POLL_MINUTES as INBOX_MIN_POLL_MINUTES,
+  type InboxMatch,
+} from '../inboxWatcher';
+import {
+  pollCalendar,
+  renderCalendarMatchesForPrompt,
+  isCalendarPollDue,
+  MIN_POLL_MINUTES as CALENDAR_MIN_POLL_MINUTES,
+  type CalendarMatch,
+} from '../calendarWatcher';
 
 const STARTUP_DELAY_MS = 15_000;
 const REACTIVE_DEBOUNCE_MS = 5_000;
@@ -231,6 +244,33 @@ class AutonomousAgent {
   }
 
   /**
+   * `pollInboxIfDue`/`pollCalendarIfDue` only ever run at the top of a tick —
+   * so a "check every 30 min" setting was silently overridden by the urgency
+   * ladder above the moment a project went quiet (urgency 0 → next tick in 3h,
+   * during which Outlook is never even looked at). That defeats the watchers
+   * on exactly the projects where an unexpected message would matter most.
+   * Clamp the computed delay to the shortest ENABLED watcher interval so the
+   * promised cadence actually holds; a watcher's own `isPollDue`/
+   * `isCalendarPollDue` still gates the real Outlook read against its floor.
+   */
+  private clampToWatcherIntervals(delay: number): number {
+    try {
+      const { inboxWatchEnabled, inboxWatchMinutes, calendarWatchEnabled, calendarWatchMinutes } =
+        useAiSettingsStore.getState();
+      let clamped = delay;
+      if (inboxWatchEnabled) {
+        clamped = Math.min(clamped, Math.max(INBOX_MIN_POLL_MINUTES, Number(inboxWatchMinutes) || 30) * 60_000);
+      }
+      if (calendarWatchEnabled) {
+        clamped = Math.min(clamped, Math.max(CALENDAR_MIN_POLL_MINUTES, Number(calendarWatchMinutes) || 60) * 60_000);
+      }
+      return clamped;
+    } catch {
+      return delay; // settings unavailable — fall back to the urgency-only delay
+    }
+  }
+
+  /**
    * Main interval tick — drains pending triggers, then runs a full scan.
    * Self-schedules the next tick with a dynamic delay based on last urgency.
    */
@@ -291,7 +331,7 @@ class AutonomousAgent {
 
   private scheduleNextTick(): void {
     if (this.loopState === 'stopped') return;
-    const delay = this.computeNextInterval(this.lastUrgencyScore);
+    const delay = this.clampToWatcherIntervals(this.computeNextInterval(this.lastUrgencyScore));
     appLog('[AutonomousAgent]', `Next cycle in ${Math.round(delay / 1000)}s (urgency=${this.lastUrgencyScore})`);
     if (this.loopIntervalId) clearTimeout(this.loopIntervalId);
     this.loopIntervalId = setTimeout(() => void this.tickInterval(), delay);

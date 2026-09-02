@@ -1354,6 +1354,48 @@ downgrade in safety.
 - **Multi-action:** urgency > 9 → 2 actions/cycle; steps 2+ bypass the inter-step rate limit.
 - **Fallback:** cloud failure → local; TTF timeout → consent dialog or auto-fallback.
 
+### Atlas defaults to live (v3.38.0)
+
+The autonomous loop and both Outlook watchers were opt-in since they were built, each behind its
+own switch in Settings. That made Atlas capable of being a live, watching PM and dormant by
+default on every fresh install — the exact gap between "the app can do this" and "this is what the
+app does." `autonomousAgentEnabled`, `inboxWatchEnabled` and `calendarWatchEnabled` in
+`AI_SETTINGS_DEFAULTS` (`useAiSettingsStore.ts`) now default `true`. A v27 migration flips an
+existing install's stored `false` to `true` once — the same one-time-nudge pattern as other forced
+migrations in this file (e.g. v13's foreground-model override) — and is honest about its own
+blind spot: it cannot tell "never touched the toggle" from "deliberately turned it off," and
+accepts that ambiguity only on this one upgrade path, never as ongoing enforcement. All existing
+safety rails (approval gate on `create_*`, rate limits, `repeatGuard`, `wasApplied`) are unchanged
+by this — this flip only decides whether the loop runs at all, not what it's allowed to do once
+running.
+
+**Turning the loop on exposed a real bug in its own cadence.** `pollInboxIfDue`/`pollCalendarIfDue`
+only ever run at the top of `tickInterval` — so a "check every 30 min" setting was silently
+overridden by the urgency ladder the moment a project went quiet: zero urgency schedules the next
+tick 3h out, during which Outlook is never even looked at. That defeats the watchers on exactly the
+projects where an unexpected message would matter most — the quiet ones. `scheduleNextTick()` now
+calls `clampToWatcherIntervals()`, which floors the computed delay to the shortest *enabled*
+watcher interval, so the promised cadence actually holds; each watcher's own `isPollDue`/
+`isCalendarPollDue` still gates the real Outlook read against its configured floor.
+
+**The loop's priority hierarchy never mentioned Outlook.** `observationLayer` injects matched mail
+and meetings into the prompt as data blocks with their own ACTION instructions (`inboxWatcher.ts` /
+`calendarWatcher.ts`), but the fixed CONSTRUCTION PRIORITY ORDER list in `planningLayer.ts`'s
+`SYSTEM_PROMPT_LOCAL`/`SYSTEM_PROMPT_CLOUD` was written before either watcher existed and never
+updated — so when multiple signals competed for the cycle's 1-3 action budget, a fresh RFI answer
+by email had no ranked place next to overdue tasks and stale risks. Both prompts now carry an
+explicit tier 2 ("NEW MAIL or an UPCOMING MEETING found this cycle... the freshest ground truth")
+right after safety/permit blockers.
+
+**The calendar watcher's `Restrict()` distrust was verified live, not just inherited from the mail
+script's reasoning.** Run against the real mailbox on 2026-09-02 (14-day window): `Restrict()`
+returned ~200 candidate items for a window that genuinely held 10 real meetings — the same
+over-return failure mode `outlook_inbox.ps1` found on this mailbox — and the existing post-Restrict
+re-check (every returned item's own `Start` re-validated against the window) correctly narrowed 200
+down to the true 10. Recurring meetings expanded onto their real occurrence dates, not just the
+series master. `scripts/outlook_calendar.ps1`'s header now records this as verified rather than
+"not yet proven" — do not remove the re-check on the theory that `Restrict()` can be trusted here.
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)

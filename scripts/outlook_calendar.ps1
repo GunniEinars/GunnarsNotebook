@@ -24,15 +24,17 @@
 #     anything, or a weekly coordination meeting never appears in the output.
 #
 #  3. Restrict() WAS FOUND UNRELIABLE ON THIS MAILBOX for mail
-#     (outlook_inbox.ps1), and that finding was specific to this mailbox, not
-#     to mail as an item type. This script therefore treats a date-range
-#     Restrict() as a coarse pre-filter only, never as ground truth - every
-#     returned item's own Start property is re-checked against the requested
-#     window before being trusted. THIS HAS NOT YET BEEN VERIFIED AGAINST A
-#     LIVE MAILBOX THE WAY outlook_inbox.ps1 WAS - run it for real before
-#     relying on it, and if Restrict() turns out to drop or duplicate items
-#     here too, replace it with a full manual scan bounded by -MaxScan like
-#     the inbox script already does for ReceivedTime.
+#     (outlook_inbox.ps1). VERIFIED against this live calendar too (2026-09-02,
+#     14-day window): Restrict() returned ~200 candidate items for a window
+#     that genuinely held 10 real meetings - a wide over-return, same failure
+#     mode as the mail folder. This script treats a date-range Restrict() as a
+#     coarse pre-filter only, never as ground truth - every returned item's
+#     own Start property is re-checked against the requested window before
+#     being trusted, and that re-check is what actually narrowed 200 down to
+#     the correct 10. Recurring meetings expanded correctly (a weekly series
+#     appeared on each real occurrence date, not just its master). Do not
+#     remove the re-check or trust Restrict()'s item set directly - it over-
+#     returns by design here, not by accident.
 #
 #  4. PRIVATE MEETINGS. A meeting the user marked Private (or Confidential)
 #     must never be read, matched to a project, or logged anywhere - skipped

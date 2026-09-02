@@ -1,9 +1,53 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-09-01
-**Version:** 3.37.0
+**Build Date:** 2026-09-02
+**Version:** 3.38.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors (warnings 1578→1584) · unit suite 886/886 · Rust suite 62/62 (3 drill tests ignored, need a real DB copy) · native WebView2 e2e PASS (fresh release build) · release build PASS (`Finished release profile [optimized]`, NSIS installer produced)
+**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors (warnings 1584, unchanged) · unit suite 888/888 · release build via `build.ps1` (`Finished release profile [optimized]`, NSIS installer produced)
+
+---
+
+## v3.38.0 (2026-09-02) — Atlas defaults to live, and two bugs that only showed up once it ran
+
+The app had built substantial "ultimate PM" scaffolding — full register write coverage, the
+`resolveWriteTarget`/`wasApplied`/`diffUpdate` safety rails, dual Outlook watchers, memory,
+escalation — but the autonomous loop and both watchers were opt-in, dormant on every fresh install
+behind a switch nobody found. Capability without activation isn't the product.
+
+- **The loop and both watchers now default ON.** `autonomousAgentEnabled`, `inboxWatchEnabled`,
+  `calendarWatchEnabled` in `AI_SETTINGS_DEFAULTS` (`useAiSettingsStore.ts`) flip to `true`.
+  Persist bumped to **v27** with a one-time migration that flips an existing install's stored
+  `false` → `true` for these three keys — the same one-time-nudge pattern as other forced
+  migrations here (e.g. v13's foreground-model override), and honest about its own blind spot: it
+  cannot tell "never touched the toggle" from "deliberately turned it off" once both read `false`,
+  and accepts that ambiguity only on this one upgrade path, never as ongoing enforcement. Every
+  safety rail (approval gate, rate limits, `repeatGuard`, `wasApplied`) is unchanged — this only
+  decides whether the loop runs, not what it's allowed to do once running.
+- **Turning it on exposed a real cadence bug.** `pollInboxIfDue`/`pollCalendarIfDue` only ever run
+  at the top of `tickInterval`, and the tick backs off to 3h when a project is quiet — so a "check
+  every 30 min" setting was silently meaningless on exactly the projects where an unexpected
+  message matters most. `scheduleNextTick()` now calls `clampToWatcherIntervals()`, flooring the
+  computed delay to the shortest *enabled* watcher interval; each watcher's own `isPollDue`/
+  `isCalendarPollDue` still gates the real Outlook read against its configured floor.
+- **The loop's priority hierarchy predated both watchers.** `observationLayer` injects matched
+  mail/meetings as data blocks carrying their own ACTION instructions, but the fixed CONSTRUCTION
+  PRIORITY ORDER list in `planningLayer.ts` was written before either watcher existed — so a fresh
+  RFI answer by email had no ranked place against overdue tasks when competing for the cycle's
+  action budget. Both `SYSTEM_PROMPT_LOCAL` and `SYSTEM_PROMPT_CLOUD` now carry an explicit tier 2
+  ("NEW MAIL or an UPCOMING MEETING found this cycle... the freshest ground truth") right after
+  safety/permit blockers.
+- **The calendar watcher's `Restrict()` distrust was verified live**, not just inherited reasoning
+  from the mail script. Run against the real mailbox on 2026-09-02 (14-day window): `Restrict()`
+  returned ~200 candidate items for a window that genuinely held 10 real meetings — the same
+  over-return failure mode `outlook_inbox.ps1` found on this mailbox — and the existing
+  post-Restrict re-check (every item's own `Start` re-validated against the window) correctly
+  narrowed 200 down to the true 10. Recurring meetings expanded onto their real occurrence dates,
+  not just the series master. `scripts/outlook_calendar.ps1`'s header now records this as verified.
+- Guard: `loopInvariants.test.ts` gained two new describe blocks (the clamp exists and is wired
+  into `scheduleNextTick`; both prompts carry the explicit mail/meeting priority tier). Unit suite
+  886→888.
+
+See `CLAUDE.md` → "Atlas defaults to live (v3.38.0)" for the full rationale.
 
 ---
 

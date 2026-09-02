@@ -112,10 +112,13 @@ export interface AiSettings {
   // ── Inbox watcher (the one inbound sense, on a timer) ─────────────────────
   /**
    * Whether Atlas checks Outlook on a schedule for mail concerning a live
-   * project. OFF by default — reading your mailbox on a timer is opt-in, not a
-   * default. Requires CLASSIC Outlook (new Outlook exposes no COM interface).
-   * The watcher never files mail by itself; it only surfaces what looks
-   * relevant to the planning cycle, which then decides what to do.
+   * project. ON by default as of v3.38.0 — Atlas is meant to be a live PM
+   * while the app is open, and a PM who does not read the mail is not doing
+   * the job. Requires CLASSIC Outlook (new Outlook exposes no COM interface);
+   * a closed/missing Outlook is handled as a normal "skipped" case, not an
+   * error. The watcher never files mail by itself; it only surfaces what
+   * looks relevant to the planning cycle, which then decides what to do.
+   * Still a real toggle — a user who turns it off stays off.
    */
   inboxWatchEnabled: boolean;
   /** How often to look, in minutes (default 30, min 10). */
@@ -124,16 +127,22 @@ export interface AiSettings {
   // ── Calendar watcher (the forward-looking half of the inbound sense) ──────
   /**
    * Whether Atlas checks Outlook Calendar on a schedule for upcoming meetings
-   * concerning a live project. OFF by default, same reasoning as the inbox
-   * watcher. Matched meetings are surfaced to the planning cycle to decide
-   * `create_event` on — the watcher never writes to Dagatal by itself.
+   * concerning a live project. ON by default as of v3.38.0, same reasoning as
+   * the inbox watcher. Matched meetings are surfaced to the planning cycle to
+   * decide `create_event` on — the watcher never writes to Dagatal by itself.
    */
   calendarWatchEnabled: boolean;
   /** How often to look, in minutes (default 60, min 15 — meetings change less often than mail). */
   calendarWatchMinutes: number;
 
   // ── Autonomous Agent (v1.7.0 Atlas mode) ──────────────────────────────────
-  /** Whether the autonomous agent is enabled (disabled by default — opt-in). */
+  /**
+   * Whether the autonomous agent is enabled. ON by default as of v3.38.0 —
+   * Atlas is the resident PM and is meant to actually run, observe and act
+   * while the app is open, not sit dormant behind a switch nobody finds.
+   * Every safety rail (approval gate, rate limits, repeatGuard, wasApplied)
+   * applies regardless of this default; turning it off is still one toggle.
+   */
   autonomousAgentEnabled: boolean;
   /** Max autonomous actions per hour (default: 2, max: 10). */
   autonomousActionsPerHour: number;
@@ -184,11 +193,11 @@ export const AI_SETTINGS_DEFAULTS: AiSettings = {
   aiTrustLevel: 'supervised' as const, // Default: AI can create/update, deletes need confirmation
   morningBriefEnabled: true, // Phase 8C: Show morning brief on Dashboard by default
   morningBriefAiSynthesis: false, // Risk 2: AI synthesis off by default (adds latency)
-  inboxWatchEnabled: false, // reading the mailbox on a timer is opt-in
+  inboxWatchEnabled: true, // v3.38.0: Atlas watches Outlook by default — see AiSettings.inboxWatchEnabled
   inboxWatchMinutes: 30,
-  calendarWatchEnabled: false, // reading the calendar on a timer is opt-in
+  calendarWatchEnabled: true, // v3.38.0: same reasoning as inboxWatchEnabled
   calendarWatchMinutes: 60,
-  autonomousAgentEnabled: false, // v1.7.0: Disabled by default — opt-in
+  autonomousAgentEnabled: true, // v3.38.0: Atlas runs live by default — see AiSettings.autonomousAgentEnabled
   autonomousActionsPerHour: 2, // Conservative default
   autonomousActionsPerDay: 50, // Matches RATE_LIMITS.maxPerDay
   autonomousAutoResumeMinutes: 2, // 2 minutes of inactivity → resume
@@ -253,7 +262,7 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
     }),
     {
       name: 'gunnars-ai-settings',
-      version: 26, // v26: calendar watcher settings added (v25 pattern: new keys just take their default)
+      version: 27, // v27: Atlas defaults to live — see the v27 migration below
       migrate: (persistedState: any, version: number) => {
         const state = { ...AI_SETTINGS_DEFAULTS, ...persistedState };
 
@@ -429,6 +438,33 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
             console.log(
               `[AiSettings] Migrated to v24: localContextChars ${prev} → ${DEFAULT_LOCAL_CONTEXT_CHARS}`
             );
+          }
+        }
+
+        // v27: Atlas moves from opt-in to on-by-default — the autonomous loop
+        // and both Outlook watchers now start live rather than sitting behind
+        // a switch nobody found. This is a one-time nudge for an install that
+        // never touched these toggles (still sitting at the old `false`
+        // default); a value already saved as anything else, including an
+        // explicit `false` a user chose deliberately, is left exactly as is —
+        // there is no way to tell "never touched" from "chose off" once both
+        // read `false`, and this migration accepts that ambiguity ONLY on the
+        // one-time upgrade path, not as an ongoing enforcement.
+        if (version < 27) {
+          if (persistedState?.autonomousAgentEnabled === undefined) {
+            // Never persisted at all (fresh key) — the spread above already
+            // picked up the new default; nothing to do.
+          } else if (persistedState.autonomousAgentEnabled === false) {
+            state.autonomousAgentEnabled = true;
+            console.log('[AiSettings] Migrated to v27: autonomousAgentEnabled → true (Atlas runs live by default)');
+          }
+          if (persistedState?.inboxWatchEnabled === false) {
+            state.inboxWatchEnabled = true;
+            console.log('[AiSettings] Migrated to v27: inboxWatchEnabled → true');
+          }
+          if (persistedState?.calendarWatchEnabled === false) {
+            state.calendarWatchEnabled = true;
+            console.log('[AiSettings] Migrated to v27: calendarWatchEnabled → true');
           }
         }
 
