@@ -1,9 +1,28 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.39.0
+**Version:** 3.40.0
 **Last Updated:** 2026-09-03
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 930/930 · release build PASS via `build.ps1`
+**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 937/937 · release build PASS via `build.ps1`
+
+> **v3.40.0 (2026-09-03) — Atlas narrates the why, and Settings finally speaks Icelandic.** Atlas
+> had a chat window to talk in (v3.39.0) but only ever said WHAT it did — a templated "Created a
+> task in Project: …" — never why, and `send_telegram_message`'s own prompt instructions still
+> said "use ONLY for genuinely critical alerts," the framing from when its only output was a
+> phone interruption. `buildRoutineNarration()` now appends the model's own `plan.reasoning`
+> (already generated per step, just never read — no extra model call); both system prompts now
+> describe the tool as "THIS IS HOW YOU TALK TO THE USER," for genuine findings and judgment
+> calls, not only emergencies; and the planning prompt now carries a `USER PRESENCE` line so the
+> model knows whether a message lands as a chat bubble, a notification, or a phone push, and is
+> told to be more forthcoming at the desk. The existing 12h-per-project alert cooldown is
+> unchanged. Separately: `Settings.tsx` was the one page the Icelandic/English toggle never
+> reached — 345 translation keys already existed in `settings.json` (a prior pass had written
+> them all) but only 14 were ever called from the component; wiring the rest across all six tabs
+> found two real bugs along the way — a stale string still claiming the autonomous agent was
+> "disabled by default" (true before v3.38.0, false since) in both languages, and a character
+> COUNT being run through `formatDateTime()`. See `BUILD_STATUS.md` → v3.40.0 and `CLAUDE.md` →
+> "Atlas narrated the log, not the reasoning" / "The Settings page was the one page the language
+> toggle never reached".
 
 > **v3.39.0 (2026-09-03) — Atlas talks back, and cloud backs up cloud.** Atlas's only proactive
 > channel was Telegram — sitting at the desk, it never spoke, just created a row and let a toast

@@ -1481,6 +1481,72 @@ caller's OWN existing local fallback ever runs — cloud backs up cloud; local i
   a design problem.
 - Guard: `cloudFallback.test.ts`.
 
+### Atlas narrated the log, not the reasoning (v3.40.0)
+
+Presence-aware delivery (above) shipped Atlas a chat bubble to talk in — and it used it to say
+only *what* it did (`buildRoutineNarration()`'s templated "Created a task in **Project**: …"),
+never *why*. The model itself already produces a 1-2 sentence `reasoning` string for every plan
+step (`plan.reasoning`, required by the planning prompt's JSON schema), captured into
+`logEntry.reasoning` all along — the narration function just never read it.
+
+- **`buildRoutineNarration()` now appends the model's own reasoning** after the action clause
+  (`"<action> — <reasoning>"`), skipping it only when it's too short (<15 chars) or restates the
+  result summary verbatim. No extra model call — the reasoning was already generated for the
+  plan step regardless of whether anything read it.
+- **The bigger gap: the model was never told anyone was watching.** `send_telegram_message`'s
+  own instructions in both `SYSTEM_PROMPT_LOCAL` and `SYSTEM_PROMPT_CLOUD` still said, verbatim,
+  "use ONLY for genuinely critical alerts" — the exact framing from when this tool's only output
+  was a phone interruption. Building the whole presence-aware delivery ladder changed nothing
+  about the model's own behaviour, because its instructions never changed with it. Both prompts
+  now describe the tool as "THIS IS HOW YOU TALK TO THE USER" — genuine findings, conclusions
+  from email/meetings, and judgment calls, not only emergencies; routine writes already narrate
+  themselves, so this tool is for the thinking behind them.
+- **`buildUserPrompt()` now injects a `USER PRESENCE` line** (`presenceLineForPrompt()` in
+  `planningLayer.ts`, reading `getCurrentPresence()`) so the model knows whether a
+  `send_telegram_message` call lands as a live chat bubble, a desktop notification, or a phone
+  push — and is told explicitly to be more forthcoming at the desk than away. `repeatGuard.ts`'s
+  existing 12h-per-project cooldown on this tool is untouched and still paces it — chattier
+  framing does not mean unthrottled.
+- Guard: `presencePromptLine.test.ts` (the prompt actually carries the line and it changes with
+  the setting), `routineNarration.test.ts` (extended for the reasoning clause).
+
+### The Settings page was the one page the language toggle never reached
+
+`useTranslation(['settings', 'common'])` was wired up, and a prior pass had even written out
+**all 345** of `settings.json`'s en/is key pairs — but only 14 of them were ever actually called
+from `Settings.tsx`. Every other string across all six tabs (AI & Models, Infrastructure,
+Display, Integrations, Data, Performance — ~2,500 lines) was still English literals, so
+switching the interface language to Icelandic translated every other page in the app and left
+Settings exactly as it was. The keys existed; the component was never wired to read them.
+
+- **Wiring, not translation** — since the JSON was already there (mostly matching the current
+  source text verbatim, evidence it was generated from an earlier pass over this same file), the
+  work was replacing each hardcoded string with `t('settings:key')` against the existing key,
+  not authoring new copy. ~17 genuinely new keys were needed for content that had no match at
+  all — the calendar-watcher toggle section (added after the inbox-watcher keys were written) and
+  the "Your presence" card (added this same session, in English, and never wired either).
+- **Two stale keys found and corrected, not just wired.** `autonomousAgentDescription` still read
+  "Disabled by default. Opt-in." in both languages — true before v3.38.0 flipped
+  `autonomousAgentEnabled` to default `true`, false since. Wiring it as-is would have shipped a
+  correct English UI and an Icelandic one actively lying about the default. Fixed in both
+  `en/settings.json` and `is/settings.json` to match current behaviour, not just connected.
+- **A real bug found and fixed as a side effect**: the Local Context Budget hint ran
+  `LOCAL_DIRECTIVE_RESERVE_CHARS` — a character count — through `formatDateTime()`, rendering a
+  reserve size as if it were a timestamp. Wiring the `{{n}}` interpolation for
+  `localContextBudgetHint` replaced the call with the raw number, which is what the sentence
+  ("About {{n}} chars of this is the standing Atlas directive…") always meant.
+- **Provider brand names (`OpenRouter`, `Google Gemini Direct`) are left untranslated
+  deliberately** — no key exists for them and translating a proper noun would be wrong in either
+  language; the sweep at the end of this pass confirmed these are the only two remaining
+  hardcoded JSX text nodes in the file.
+- **The `identifier: 'ns:key'` lookup-map shape** (already used by `PresenceToggle.tsx`'s
+  `RESOLVED_LABEL_KEY`, and validated by `i18nDiscipline.test.ts`'s `LOOKUP_MAP_VALUE` regex) is
+  what let `TIER_INFO` stay at module scope (outside the component's `t()` hook) while still
+  having its `labelKey`/`purposeKey` string literals checked against real keys — never a
+  template-literal `t(\`settings:${x}\`)`, which the discipline test cannot see into at all.
+- Guard: `settingsCoverage.test.ts` (unchanged, already generic), `i18nDiscipline.test.ts` — run
+  both after touching this file, not just `tsc`.
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)

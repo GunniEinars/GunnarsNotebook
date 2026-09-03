@@ -1,9 +1,40 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-03
-**Version:** 3.39.0
+**Version:** 3.40.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors (warnings 1592, unchanged) · unit suite 930/930 · release build via `build.ps1` (`Finished release profile [optimized]`, NSIS installer produced)
+**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors (warnings 1592, unchanged) · unit suite 937/937 · release build via `build.ps1` (`Finished release profile [optimized]`, NSIS installer produced)
+
+---
+
+## v3.40.0 (2026-09-03) — Atlas narrates the why, and Settings finally speaks Icelandic
+
+Two follow-ups on the same day's earlier presence-aware delivery work. First: Atlas had a chat
+window to talk in now, but only ever said WHAT it did — the routine narration was a template
+("Created a task in **Project**: …"), and `send_telegram_message`'s own prompt instructions
+still said "use ONLY for genuinely critical alerts," the exact framing from when its only output
+was a phone interruption. Second: the Settings page never responded to the language toggle
+that translates every other page in the app.
+
+- **Narration now says why, not just what.** `buildRoutineNarration()` appends the model's own
+  `plan.reasoning` (already generated for every plan step, just never read) after the action
+  clause — no extra model call. `send_telegram_message`'s instructions in both
+  `SYSTEM_PROMPT_LOCAL` and `SYSTEM_PROMPT_CLOUD` now describe it as "THIS IS HOW YOU TALK TO THE
+  USER" — genuine findings and judgment calls, not only emergencies — and `buildUserPrompt()`
+  injects a `USER PRESENCE` line so the model knows whether a message lands as a chat bubble, a
+  desktop notification, or a phone push, and is told to be more forthcoming at the desk.
+  `repeatGuard.ts`'s 12h-per-project cooldown on the tool is untouched.
+- **Settings.tsx wired to the 345 translation keys that already existed but were never called** —
+  only 14 of them were. ~17 new keys added for content with no match (the calendar-watcher
+  section, the "Your presence" card). Found and fixed two real bugs along the way: a stale
+  Icelandic/English string still claiming the autonomous agent was "disabled by default" (true
+  before v3.38.0, false since), and the Local Context Budget hint running a character COUNT
+  through `formatDateTime()`.
+- Guard: `presencePromptLine.test.ts`, `routineNarration.test.ts` (extended),
+  `settingsCoverage.test.ts` + `i18nDiscipline.test.ts` (both green against the fully-wired page).
+
+See `CLAUDE.md` → "Atlas narrated the log, not the reasoning" and "The Settings page was the one
+page the language toggle never reached" for the full rationale.
 
 ---
 

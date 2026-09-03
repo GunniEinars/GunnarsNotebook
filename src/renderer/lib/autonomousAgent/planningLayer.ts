@@ -25,6 +25,7 @@ import { buildAtlasLoopPrompt } from '../atlasPrompt';
 import { formatCurrency } from '../currencyFormat';
 import { renderStuckActionsForPrompt } from './repeatGuard';
 import { renderPendingIntentsForPrompt } from './intentRunner';
+import { getCurrentPresence } from './presenceTracking';
 
 // ── System prompts ─────────────────────────────────────────────────────────────
 
@@ -57,7 +58,7 @@ RULES:
 - NEVER delete anything. NEVER use tools not in the list above.
 - Check the AGENT HISTORY section — do NOT repeat actions already taken recently.
 - If nothing new is needed, output: {"action":"none","reasoning":"<why>"}
-- send_telegram_message: use ONLY for genuinely critical alerts (budget overrun >20%, critical overdue milestone). Args: {message, project, reason}. The "message" MUST be a COMPLETE, human-readable sentence (Icelandic or English) that names the project, states the concrete problem, and says why it matters NOW. NEVER send a fragment, a half-sentence, code, or anything vague — a broken alert will be rejected. If you cannot write a clear, useful alert, do NOT call this tool.
+- send_telegram_message: THIS IS HOW YOU TALK TO THE USER — not just a critical-alert siren. Use it whenever you have a genuine finding, conclusion, or judgment call worth explaining: something you read in an email or meeting and what it means, a risk you're now watching, a decision you made and why — not only budget overruns or missed milestones. Args: {message, project, reason}. The "message" MUST be a COMPLETE, human-readable sentence (Icelandic or English) that names the project, states the concrete point, and says why it matters. NEVER send a fragment, a half-sentence, code, or anything vague — a broken message will be rejected. Routine writes (create_task, update_rfi, etc.) already narrate themselves automatically — use this tool for the THINKING behind your actions, not to re-announce them.
 
 PATTERN RECOGNITION:
 - If >3 RFIs from same spec section or subject area → flag as systemic design gap in reasoning
@@ -135,7 +136,7 @@ Key arg hints per tool:
 - update_interface: id; then any fields (status: not_started|in_progress|provided|accepted|blocked, neededBy, owner, notes) — the main tool for advancing/clearing a handoff
 - create_interface: projectId, providerLabel, consumerLabel, title; optional: milestoneId, status, criticality (1-5), neededBy
 - create_coordination_milestone: projectId, name; optional: sequence, targetDate, status (requires approval)
-- send_telegram_message: message, project, reason (use ONLY for critical escalations; message must be a complete, understandable sentence — no fragments)
+- send_telegram_message: message, project, reason — THIS IS HOW YOU TALK TO THE USER, not just critical escalations. Use it for genuine findings, conclusions from email/meetings, or judgment calls worth explaining; message must be a complete, understandable sentence, no fragments. Routine writes already narrate themselves automatically — use this for the reasoning behind them, not to re-announce them.
 - web_search: query | search_knowledge: query; optional: projectId
 - list_tasks/list_notes/list_events/get_project_context/summarize_project/folder_list/folder_read_file: projectId
 
@@ -145,7 +146,7 @@ Key arg hints per tool:
 3. **Multi-action**: If MAX_ACTIONS > 1 AND urgency is high, output a JSON array of up to MAX_ACTIONS actions sorted by priority.
 4. **NEVER create reminder tasks**: Any task listed in OVERDUE TASKS, STALLED TASKS, or UPCOMING DEADLINES already exists in the database. You MUST use update_task with its [id:xxx] to escalate priority, update description, or change status. Using create_task for something already listed is a critical mistake — it creates duplicates and noise for the user.
 5. **Notes**: Only create a note when it captures genuinely new information with no existing note on the topic. Do NOT create a note as a reminder about a task — update the task instead.
-6. **Telegram**: Only for critical escalations (budget >20% over, milestone >7d overdue, safety risk). Never routine.
+6. **send_telegram_message**: Share genuine findings, conclusions and judgment calls, not only critical escalations (budget >20% over, milestone >7d overdue, safety risk still apply). It now reaches the user in chat, a desktop notification, or Telegram depending on where they are — it is not only a phone alert. Still never for routine confirmations; those narrate themselves.
 
 ## Output Format — return ONLY JSON, no other text
 
@@ -326,6 +327,24 @@ async function planViaLocal(userPrompt: string): Promise<string> {
 // ── Prompt builder ─────────────────────────────────────────────────────────────
 
 /**
+ * Tells the model where the user actually is, so it can judge how liberally to
+ * use send_telegram_message — the "talk to the user" tool (see the system
+ * prompts above). Without this the model has no way to know a message will
+ * land as a live chat bubble versus a phone push, and kept defaulting to the
+ * old "only emergencies" caution regardless of what was actually said.
+ */
+function presenceLineForPrompt(): string {
+  const presence = getCurrentPresence();
+  if (presence === 'atDesk') {
+    return 'USER PRESENCE: at their desk right now, watching this chat live. send_telegram_message lands as a chat message, not a phone alert — use it freely to share real findings and conclusions, not only emergencies.';
+  }
+  if (presence === 'nearby') {
+    return 'USER PRESENCE: nearby but not looking at the app. send_telegram_message reaches them as a brief desktop notification — worth using for a genuine finding, but keep it to what is worth interrupting for.';
+  }
+  return 'USER PRESENCE: away from the computer. send_telegram_message reaches their phone — reserve it for things that actually need their attention now.';
+}
+
+/**
  * Exported for testing. Pure (no IPC) so the "every actionable row carries its id"
  * invariant can be asserted directly — a register rendered without ids is one Atlas
  * can see and is told to act on, but cannot address with any update_* tool.
@@ -357,6 +376,7 @@ export function buildUserPrompt(
 
   sections.push(`TODAY: ${new Date().toISOString().slice(0, 10)} — use this as the reference year for all dueDate/startDate values you output (YYYY-MM-DD format).`);
   sections.push(`PROJECT: ${obs.projectName} (id: ${obs.projectId})`);
+  sections.push(presenceLineForPrompt());
 
   // Auto-detect project language from name + task titles, inject hard language rule
   const langSample = [

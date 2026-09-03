@@ -2,8 +2,14 @@
  * The cheap half of Atlas's chat narration — a one-line summary of a routine
  * write built from fields already sitting in the action log, no extra model
  * call. Real judgment-call prose still comes from the model via
- * send_telegram_message (atlasMessenger.ts); this is only ever for the
- * mechanical "I did X" confirmations reportResult() already logs.
+ * send_telegram_message (atlasMessenger.ts).
+ *
+ * The first version only ever said WHAT happened ("created a task") — every
+ * write already carries the model's own `reasoning` (`plan.reasoning`, the
+ * 1-2 sentence justification required by the planning prompt's JSON schema),
+ * and not appending it is exactly the "narrates a log instead of talking to
+ * you" complaint. It's still zero extra model cost — the reasoning was
+ * generated for the plan step regardless of whether anything reads it.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -22,12 +28,12 @@ function entry(over: Partial<AgentActionLogEntry> = {}): AgentActionLogEntry {
     result: 'success',
     resultSummary: 'Created "Steypuvinna" due 2026-09-10',
     relatedTaskId: 't1',
-    reasoning: 'Concrete pour needs a tracked task',
+    reasoning: '',
     ...over,
   };
 }
 
-describe('buildRoutineNarration', () => {
+describe('buildRoutineNarration — the action clause', () => {
   it('names the project and echoes the result summary', () => {
     const text = buildRoutineNarration(entry());
     expect(text).toBe(
@@ -72,5 +78,34 @@ describe('buildRoutineNarration', () => {
     const text = buildRoutineNarration(entry({ resultSummary: 'Done.' }));
     expect(text.endsWith('Done.')).toBe(true);
     expect(text.endsWith('Done..')).toBe(false);
+  });
+});
+
+describe('buildRoutineNarration — the "why" clause', () => {
+  it('appends the model\'s own reasoning after the action, so the line says WHY not just WHAT', () => {
+    const text = buildRoutineNarration(
+      entry({ reasoning: 'The RFI answer pushes the concrete pour to Monday' })
+    );
+    expect(text).toBe(
+      'Created a task in **Menningarhúsið í Skagafirði**: Created "Steypuvinna" due 2026-09-10' +
+        ' — The RFI answer pushes the concrete pour to Monday'
+    );
+  });
+
+  it('says only the action when there is no reasoning at all', () => {
+    const text = buildRoutineNarration(entry({ reasoning: '' }));
+    expect(text).toBe('Created a task in **Menningarhúsið í Skagafirði**: Created "Steypuvinna" due 2026-09-10');
+  });
+
+  it('drops a reasoning string too short to say anything real', () => {
+    const text = buildRoutineNarration(entry({ reasoning: 'routine' }));
+    expect(text).not.toContain('—');
+  });
+
+  it('drops reasoning that just restates the result summary verbatim', () => {
+    const text = buildRoutineNarration(
+      entry({ resultSummary: 'Task created', reasoning: 'Task created' })
+    );
+    expect(text).toBe('Created a task in **Menningarhúsið í Skagafirði**: Task created');
   });
 });

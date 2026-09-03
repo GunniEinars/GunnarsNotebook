@@ -85,27 +85,29 @@ export type SimpleAIProvider = 'ollama' | 'openrouter' | 'hybrid';
 export type CloudProvider = 'openrouter' | 'gemini' | 'openai-compatible';
 
 // ─── Model tier descriptions shown in the UI ──────────────────────────────────
+// labelKey/purposeKey are full 'ns:key' i18n lookup keys, read via t(tier.labelKey)
+// at render time — this array stays data-only so it can live at module scope,
+// outside the component's `t()` hook. (Lookup-map shape validated by i18nDiscipline.test.ts.)
 const TIER_INFO = [
   {
     key: 'foreground' as const,
-    label: 'Main Model',
+    labelKey: 'settings:tierMainModelLabel',
     model: MODELS.foreground,
-    purpose:
-      `One always-live brain — chat, tools, document Q&A, synthesis, catch-up. keep_alive=∞. Optimised for ${MODELS.foreground} — not interchangeable.`,
+    purposeKey: 'settings:tierMainModelPurpose',
     locked: true,
   },
   {
     key: 'vision' as const,
-    label: 'Vision / OCR',
+    labelKey: 'settings:tierVisionLabel',
     model: MODELS.vision,
-    purpose: 'Photos, OCR, diagrams (Ollama). Not configurable.',
+    purposeKey: 'settings:tierVisionPurpose',
     locked: true,
   },
   {
     key: 'embed' as const,
-    label: 'Embeddings',
+    labelKey: 'settings:embeddingsLabel',
     model: MODELS.embedding,
-    purpose: 'Semantic search / RAG. Not configurable.',
+    purposeKey: 'settings:tierEmbeddingsPurpose',
     locked: true,
   },
 ];
@@ -173,7 +175,7 @@ export function Settings() {
    */
   const fetchOpenRouterModels = async () => {
     if (!openRouterApiKey) {
-      toast.error('API key required', 'Enter your OpenRouter API key first, then fetch models.');
+      toast.error(t('settings:apiKeyRequiredTitle'), t('settings:enterOpenRouterKeyFirst'));
       return;
     }
     setFetchingOpenRouterModels(true);
@@ -198,14 +200,14 @@ export function Settings() {
         })
         .sort((a: CloudModelOption, b: CloudModelOption) => a.id.localeCompare(b.id));
       setCloudModelOptions(all);
-      if (all.length === 0) toast.info('No models returned', 'The key may not have access to any model.');
+      if (all.length === 0) toast.info(t('settings:noModelsReturnedTitle'), t('settings:keyMayNotHaveAccess'));
       else
         toast.success(
-          `${all.length} models available`,
-          'Paid models are included — free ones are rate-limited per minute whatever your balance.'
+          t('settings:modelsAvailableToastTitle', { n: all.length }),
+          t('settings:paidModelsIncludedDetail')
         );
     } catch (e: any) {
-      toast.error('Fetch failed', explainCloudFailure(e));
+      toast.error(t('settings:fetchFailedTitle'), explainCloudFailure(e));
     } finally {
       setFetchingOpenRouterModels(false);
     }
@@ -220,7 +222,7 @@ export function Settings() {
    */
   const fetchGeminiModels = async () => {
     if (!geminiApiKey) {
-      toast.error('API key required', 'Enter your Google Gemini API key first, then fetch models.');
+      toast.error(t('settings:apiKeyRequiredTitle'), t('settings:enterGeminiKeyFirst'));
       return;
     }
     setFetchingOpenRouterModels(true);
@@ -243,10 +245,10 @@ export function Settings() {
         .filter((m: CloudModelOption) => m.id)
         .sort((a: CloudModelOption, b: CloudModelOption) => a.id.localeCompare(b.id));
       setCloudModelOptions(all);
-      if (all.length === 0) toast.info('No usable models', 'This key returned no chat-capable models.');
-      else toast.success(`${all.length} Gemini models available`, 'Pick one that your key actually lists.');
+      if (all.length === 0) toast.info(t('settings:noUsableModelsTitle'), t('settings:keyReturnedNoChatModels'));
+      else toast.success(t('settings:geminiModelsAvailableToastTitle', { n: all.length }), t('settings:pickOneKeyListsDetail'));
     } catch (e: any) {
-      toast.error('Fetch failed', explainCloudFailure(e));
+      toast.error(t('settings:fetchFailedTitle'), explainCloudFailure(e));
     } finally {
       setFetchingOpenRouterModels(false);
     }
@@ -318,7 +320,7 @@ export function Settings() {
       });
       const ok = !!reply?.response?.trim();
       setModelTestResult(ok ? 'ok' : 'fail');
-      if (!ok) setModelTestDetail('The model accepted the request but returned an empty reply.');
+      if (!ok) setModelTestDetail(t('settings:emptyReplyDetail'));
       setCachedCloudTestResult(ok ? 'ok' : 'fail');
     } catch (e: any) {
       // The reason MUST reach the user. This catch used to be bare `catch {}`,
@@ -408,9 +410,9 @@ export function Settings() {
       const logs =
         (await (window as any).__TAURI__?.core?.invoke('get_log_content')) ||
         (await tauriAdapter.invoke<string>('log:getContent'));
-      setLogContent(logs || 'No system logs available');
+      setLogContent(logs || t('settings:noSystemLogsAvailable'));
     } catch (e) {
-      setLogContent(`System logs unavailable: ${e}`);
+      setLogContent(t('settings:systemLogsUnavailableText', { error: String(e) }));
     }
     setLoadingLogs(false);
   };
@@ -567,7 +569,7 @@ export function Settings() {
 
   const handleTelegramConnect = async () => {
     if (!telegramToken.trim()) {
-      toast.error('Token required', 'Paste your Telegram Bot Token first.');
+      toast.error(t('settings:tokenRequiredTitle'), t('settings:pasteTelegramTokenFirst'));
       return;
     }
     setTelegramConnecting(true);
@@ -577,9 +579,9 @@ export function Settings() {
       });
       setTelegramBotStatus({ running: true, username });
       setTelegramToken(''); // Clear field after connecting
-      toast.success('Bot connected', `Running as ${username}`);
+      toast.success(t('settings:botConnectedTitle'), t('settings:runningAsDetail', { username }));
     } catch (e) {
-      toast.error('Connection failed', String(e));
+      toast.error(t('settings:connectionFailedTitle'), String(e));
     } finally {
       setTelegramConnecting(false);
     }
@@ -589,15 +591,15 @@ export function Settings() {
     try {
       await tauriAdapter.invoke<any>('telegram:stop', undefined);
       setTelegramBotStatus({ running: false, username: null });
-      toast.success('Bot disconnected', 'Telegram bot stopped and token cleared.');
+      toast.success(t('settings:botDisconnectedTitle'), t('settings:telegramStoppedDetail'));
     } catch (e) {
-      toast.error('Disconnect failed', String(e));
+      toast.error(t('settings:disconnectFailedTitle'), String(e));
     }
   };
 
   const handleTelegramTest = async () => {
     if (!telegramToken.trim()) {
-      toast.error('Token required', 'Paste your Telegram Bot Token first.');
+      toast.error(t('settings:tokenRequiredTitle'), t('settings:pasteTelegramTokenFirst'));
       return;
     }
     setTelegramTesting(true);
@@ -606,12 +608,12 @@ export function Settings() {
         token: telegramToken.trim(),
       });
       if (result?.ok) {
-        toast.success('Token valid', `Bot username: @${result.username}`);
+        toast.success(t('settings:tokenValidTitle'), t('settings:botUsernameDetail', { username: result.username }));
       } else {
-        toast.error('Token invalid', result?.error || 'Unknown error');
+        toast.error(t('settings:tokenInvalidTitle'), result?.error || t('settings:unknownErrorFallback'));
       }
     } catch (e) {
-      toast.error('Test failed', String(e));
+      toast.error(t('settings:testFailedTitle'), String(e));
     } finally {
       setTelegramTesting(false);
     }
@@ -625,9 +627,9 @@ export function Settings() {
       await tauriAdapter.invoke<any>('user_preferences_save', {
         preferences: { ...existing, telegramAllowlist },
       });
-      toast.success('Allowlist saved', 'Telegram allowlist updated.');
+      toast.success(t('settings:allowlistSavedTitle'), t('settings:telegramAllowlistUpdatedDetail'));
     } catch (e) {
-      toast.error('Save failed', String(e));
+      toast.error(t('settings:allowlistSaveFailedTitle'), String(e));
     } finally {
       setSavingAllowlist(false);
     }
@@ -655,8 +657,8 @@ export function Settings() {
       if (providerUsesCloud(aiProvider)) {
         if (cloudProvider === 'gemini' && !geminiApiKey) {
           toast.error(
-            'Missing API key',
-            'Please enter your Google Gemini API key for Gemini Direct mode.'
+            t('settings:missingApiKeyTitle'),
+            t('settings:pleaseEnterGeminiKeyDetail')
           );
           setSaving(false);
           return;
@@ -664,16 +666,16 @@ export function Settings() {
         if (cloudProvider === 'openrouter') {
           if (!openRouterApiKey) {
             toast.error(
-              'Missing API key',
-              'Please enter your OpenRouter API key for OpenRouter mode.'
+              t('settings:missingApiKeyTitle'),
+              t('settings:pleaseEnterOpenRouterKeyDetail')
             );
             setSaving(false);
             return;
           }
           if (openRouterApiKey.startsWith('AIza')) {
             toast.error(
-              'Wrong API key type',
-              'OpenRouter requires a key starting with "sk-or-v1-". Your key starts with "AIza" which is a Google/Gemini key. Switch to Gemini Direct provider or get an OpenRouter key.'
+              t('settings:wrongApiKeyTypeTitle'),
+              t('settings:wrongApiKeyTypeDetail')
             );
             setSaving(false);
             return;
@@ -755,8 +757,8 @@ export function Settings() {
           if (resolvedGeminiModel !== requestedGeminiModel) {
             setGeminiModel(resolvedGeminiModel);
             toast.info(
-              'Model substituted',
-              `"${requestedGeminiModel}" was retired by Google — saved as "${resolvedGeminiModel}" instead.`
+              t('settings:modelSubstitutedTitle'),
+              t('settings:modelSubstitutedDetail', { old: requestedGeminiModel, new: resolvedGeminiModel })
             );
           }
         }
@@ -767,10 +769,10 @@ export function Settings() {
         setCachedCloudProvider(cloudProvider as 'openrouter' | 'gemini' | 'openai-compatible');
       }
 
-      toast.success('Settings saved', 'All preferences updated');
+      toast.success(t('settings:settingsSavedTitle'), t('settings:allPreferencesUpdatedDetail'));
     } catch (error) {
       console.error('Failed to save settings:', error);
-      toast.error('Failed to save settings', 'Check console for details');
+      toast.error(t('settings:failedToSaveSettingsTitle'), t('settings:checkConsoleDetail'));
     } finally {
       setSaving(false);
     }
@@ -809,10 +811,10 @@ export function Settings() {
     setRunningBackup(true);
     try {
       const r = await tauriAdapter.invoke<any>('backup:runNow', undefined);
-      if (r?.success) toast.success('Backup written', r.path);
-      else toast.error('Backup failed', 'The scheduler could not write a backup.');
+      if (r?.success) toast.success(t('settings:backupWrittenTitle'), r.path);
+      else toast.error(t('settings:backupFailedTitle'), t('settings:schedulerCouldNotWriteDetail'));
     } catch (e) {
-      toast.error('Backup failed', e instanceof Error ? e.message : String(e));
+      toast.error(t('settings:backupFailedTitle'), e instanceof Error ? e.message : String(e));
     } finally {
       setRunningBackup(false);
       void refreshBackupStatus();
@@ -824,7 +826,7 @@ export function Settings() {
       const dir = await tauriAdapter.invoke<string | null>('dialog:openFolder', undefined);
       if (dir) setBackupLocation(dir);
     } catch (e) {
-      toast.error('Could not open the folder picker', e instanceof Error ? e.message : String(e));
+      toast.error(t('settings:couldNotOpenFolderPickerTitle'), e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -844,27 +846,27 @@ export function Settings() {
         // saving seven collections, so the count is the one number that tells
         // the user whether it worked.
         const what =
-          `${formatNumber(rows)} rows across ${tables} tables` +
-          (files > 0 ? ` + ${formatNumber(files)} file(s)` : '');
+          t('settings:rowsAcrossTablesText', { rows: formatNumber(rows), tables }) +
+          (files > 0 ? t('settings:plusFileCountSuffix', { n: formatNumber(files) }) : '');
 
         if (fileErrors.length > 0) {
           // The database is saved but the documents are not all there. That is
           // a partial backup and must never read as a clean one.
           toast.error(
-            'Backup saved, but some files were not copied',
-            `${what}. ${fileErrors.length} problem(s): ${fileErrors[0]}`
+            t('settings:backupSavedButFilesTitle'),
+            t('settings:backupSavedButFilesDetail', { what, n: fileErrors.length, firstError: fileErrors[0] })
           );
         } else {
-          toast.success('Backup saved', `${what} → ${result.path}`);
+          toast.success(t('settings:backupSavedTitle'), t('settings:backupSavedDetail', { what, path: result.path }));
         }
         void refreshBackupStatus();
       } else if (result && result.reason !== 'cancelled') {
-        toast.error('Backup failed', 'The file could not be written. Check the destination is writable.');
+        toast.error(t('settings:backupFailedTitle'), t('settings:backupFailedWritableDetail'));
       }
     } catch (error) {
       console.error('Failed to export data:', error);
       toast.error(
-        'Backup failed',
+        t('settings:backupFailedTitle'),
         error instanceof Error ? error.message : String(error)
       );
     }
@@ -880,8 +882,8 @@ export function Settings() {
         const { imported, skipped } = result;
         const summary =
           typeof imported === 'number'
-            ? `${imported} row${imported === 1 ? '' : 's'} restored` +
-              (skipped ? `, ${skipped} already present` : '')
+            ? (imported === 1 ? t('settings:rowRestoredOne', { n: imported }) : t('settings:rowRestoredOther', { n: imported })) +
+              (skipped ? t('settings:alreadyPresentSuffix', { n: skipped }) : '')
             : Object.entries((imported ?? {}) as Record<string, number>)
                 .filter(([, v]) => v > 0)
                 .map(([k, v]) => `${v} ${k}`)
@@ -892,32 +894,32 @@ export function Settings() {
           // A backup from a newer build. Say so rather than reporting success
           // on a restore that quietly dropped tables this version cannot hold.
           toast.error(
-            'Restored, but not completely',
-            `This backup contains ${unknown.length} table(s) this version does not know: ${unknown.join(', ')}. Update the app and import again.`
+            t('settings:restoredButNotCompleteTitle'),
+            t('settings:restoredButNotCompleteDetail', { n: unknown.length, tables: unknown.join(', ') })
           );
         } else if ((result.fileErrors ?? []).length > 0) {
           // A missing companion folder means the documents and site photos did
           // not come back. The database restoring cleanly must not disguise that.
           toast.error(
-            'Database restored — files were not',
-            `${summary}. ${result.fileErrors[0]}`
+            t('settings:dbRestoredFilesNotTitle'),
+            t('settings:summaryFileErrorDetail', { summary, error: result.fileErrors[0] })
           );
         } else {
           const files = Number(result.fileCount ?? 0);
           toast.success(
-            'Restore complete',
-            (summary || 'Everything in this backup was already present') +
-              (files > 0 ? `, ${formatNumber(files)} file(s) restored` : '')
+            t('settings:restoreCompleteTitle'),
+            (summary || t('settings:everythingAlreadyPresentText')) +
+              (files > 0 ? t('settings:filesRestoredSuffix', { n: formatNumber(files) }) : '')
           );
         }
         void refreshBackupStatus();
       } else if (result && result.reason !== 'cancelled') {
-        toast.error('Restore failed', 'The backup file could not be read.');
+        toast.error(t('settings:restoreFailedTitle'), t('settings:backupFileNotReadableDetail'));
       }
     } catch (error) {
       console.error('Failed to import data:', error);
       toast.error(
-        'Restore failed',
+        t('settings:restoreFailedTitle'),
         error instanceof Error ? error.message : String(error)
       );
     }
@@ -942,14 +944,14 @@ export function Settings() {
       {/* Header */}
       <div className="mb-6 flex justify-between items-center">
         <div>
-          <h1 className="text-3xl font-bold mb-1">Settings</h1>
+          <h1 className="text-3xl font-bold mb-1">{t('settings:pageTitle')}</h1>
           <p className="text-muted-foreground text-sm">
-            Configure your application and AI preferences
+            {t('settings:pageDescription')}
           </p>
         </div>
         <div className="flex items-center gap-3">
           {aiDirty && (
-            <span className="text-xs text-amber-500 font-medium">Unsaved changes</span>
+            <span className="text-xs text-amber-500 font-medium">{t('settings:unsavedChanges')}</span>
           )}
           <Button onClick={handleSave} disabled={saving} variant={aiDirty ? 'default' : 'outline'}>
           {saving ? (
@@ -957,7 +959,7 @@ export function Settings() {
           ) : (
             <Save className="h-4 w-4 mr-2" />
           )}
-          Save Changes
+          {t('settings:saveChangesButton')}
         </Button>
         </div>
       </div>
@@ -965,22 +967,22 @@ export function Settings() {
       <Tabs defaultValue="ai" className="max-w-3xl">
         <TabsList className="mb-6 h-9 gap-1 bg-muted/50 p-1 rounded-lg">
           <TabsTrigger value="ai" className="gap-1.5 text-xs">
-            <Bot className="h-3.5 w-3.5" />AI &amp; Models
+            <Bot className="h-3.5 w-3.5" />{t('settings:tabAiModels')}
           </TabsTrigger>
           <TabsTrigger value="infra" className="gap-1.5 text-xs">
-            <Server className="h-3.5 w-3.5" />Infrastructure
+            <Server className="h-3.5 w-3.5" />{t('settings:tabInfrastructure')}
           </TabsTrigger>
           <TabsTrigger value="appearance" className="gap-1.5 text-xs">
-            <Palette className="h-3.5 w-3.5" />Display
+            <Palette className="h-3.5 w-3.5" />{t('settings:tabDisplay')}
           </TabsTrigger>
           <TabsTrigger value="integrations" className="gap-1.5 text-xs">
-            <Link2 className="h-3.5 w-3.5" />Integrations
+            <Link2 className="h-3.5 w-3.5" />{t('settings:tabIntegrations')}
           </TabsTrigger>
           <TabsTrigger value="data" className="gap-1.5 text-xs">
-            <Database className="h-3.5 w-3.5" />Data
+            <Database className="h-3.5 w-3.5" />{t('settings:tabData')}
           </TabsTrigger>
           <TabsTrigger value="performance" className="gap-1.5 text-xs">
-            <BarChart3 className="h-3.5 w-3.5" />Performance
+            <BarChart3 className="h-3.5 w-3.5" />{t('settings:tabPerformance')}
           </TabsTrigger>
         </TabsList>
 
@@ -991,13 +993,13 @@ export function Settings() {
           <CardHeader>
             <div className="flex items-center gap-2">
               <Palette className="h-5 w-5 text-primary" />
-              <CardTitle>Appearance</CardTitle>
+              <CardTitle>{t('settings:appearanceTitle')}</CardTitle>
             </div>
-            <CardDescription>Customize how the application looks</CardDescription>
+            <CardDescription>{t('settings:appearanceDescription')}</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="grid gap-2 max-w-xs">
-              <Label htmlFor="theme">Theme</Label>
+              <Label htmlFor="theme">{t('settings:themeLabel')}</Label>
               <Select
                 value={themeState}
                 onValueChange={(v) => setThemeState(v as 'light' | 'dark' | 'system')}
@@ -1006,9 +1008,9 @@ export function Settings() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="system">System default</SelectItem>
-                  <SelectItem value="light">Light</SelectItem>
-                  <SelectItem value="dark">Dark</SelectItem>
+                  <SelectItem value="system">{t('settings:themeSystemDefault')}</SelectItem>
+                  <SelectItem value="light">{t('settings:themeLight')}</SelectItem>
+                  <SelectItem value="dark">{t('settings:themeDark')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -1084,10 +1086,10 @@ export function Settings() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Zap className="h-4 w-4 text-primary" />
-                <CardTitle className="text-sm">Connection Status</CardTitle>
+                <CardTitle className="text-sm">{t('settings:connectionStatusTitle')}</CardTitle>
               </div>
               <Button variant="ghost" size="sm" className="h-7 text-[11px] gap-1" onClick={refreshInfrastructure}>
-                <RefreshCw className="h-3 w-3" />Refresh
+                <RefreshCw className="h-3 w-3" />{t('common:refresh')}
               </Button>
             </div>
           </CardHeader>
@@ -1097,9 +1099,9 @@ export function Settings() {
               <div className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs ${llamaStatus?.healthy ? 'bg-emerald-500/10 border-emerald-500/30' : llamaStatus === null ? 'bg-amber-500/10 border-amber-500/30' : 'bg-red-500/10 border-red-500/30'}`}>
                 <div className={`w-2 h-2 rounded-full shrink-0 ${llamaStatus?.healthy ? 'bg-emerald-500' : llamaStatus === null ? 'bg-amber-500 animate-pulse' : 'bg-red-500'}`} />
                 <div className="min-w-0">
-                  <p className="font-semibold truncate">Local AI</p>
+                  <p className="font-semibold truncate">{t('settings:localAiLabel')}</p>
                   <p className="text-[10px] text-muted-foreground truncate">
-                    {llamaStatus === null ? 'Checking…' : llamaStatus.healthy ? 'Online' : 'Offline — check llama-server'}
+                    {llamaStatus === null ? t('settings:statusChecking') : llamaStatus.healthy ? t('settings:statusOnline') : t('settings:localAiOfflineDetail')}
                   </p>
                 </div>
               </div>
@@ -1107,12 +1109,12 @@ export function Settings() {
               <div className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs ${modelTestResult === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30' : modelTestResult === 'fail' ? 'bg-red-500/10 border-red-500/30' : 'bg-muted/40 border-border/40'}`}>
                 <div className={`w-2 h-2 rounded-full shrink-0 ${modelTestResult === 'ok' ? 'bg-emerald-500' : modelTestResult === 'fail' ? 'bg-red-500' : 'bg-muted-foreground/40'}`} />
                 <div className="min-w-0 flex-1">
-                  <p className="font-semibold truncate">Cloud AI</p>
+                  <p className="font-semibold truncate">{t('settings:cloudAiLabel')}</p>
                   <p className="text-[10px] text-muted-foreground truncate">
-                    {modelTestResult === 'ok' ? 'Responding' : modelTestResult === 'fail' ? 'Not responding' : cloudProvider.toUpperCase()}
+                    {modelTestResult === 'ok' ? t('settings:cloudAiResponding') : modelTestResult === 'fail' ? t('settings:cloudAiNotResponding') : cloudProvider.toUpperCase()}
                   </p>
                 </div>
-                <Button variant="ghost" size="sm" className="h-6 w-6 p-0 shrink-0" onClick={testCloudModel} disabled={testingModel} title="Test cloud model">
+                <Button variant="ghost" size="sm" className="h-6 w-6 p-0 shrink-0" onClick={testCloudModel} disabled={testingModel} title={t('settings:testCloudModelTooltip')}>
                   <RefreshCw className={`h-2.5 w-2.5 ${testingModel ? 'animate-spin' : ''}`} />
                 </Button>
               </div>
@@ -1120,9 +1122,9 @@ export function Settings() {
               <div className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs ${ollamaStatus?.healthy ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-red-500/10 border-red-500/30'}`}>
                 <div className={`w-2 h-2 rounded-full shrink-0 ${ollamaStatus?.healthy ? 'bg-emerald-500' : 'bg-red-500'}`} />
                 <div className="min-w-0">
-                  <p className="font-semibold truncate">Embeddings</p>
+                  <p className="font-semibold truncate">{t('settings:embeddingsLabel')}</p>
                   <p className="text-[10px] text-muted-foreground truncate">
-                    {ollamaStatus?.healthy ? 'Ollama online' : 'Ollama offline'}
+                    {ollamaStatus?.healthy ? t('settings:ollamaOnlineDetail') : t('settings:ollamaOfflineDetail')}
                   </p>
                 </div>
               </div>
@@ -1135,12 +1137,9 @@ export function Settings() {
           <CardHeader>
             <div className="flex items-center gap-2">
               <Bot className="h-5 w-5 text-primary" />
-              <CardTitle>AI Models</CardTitle>
+              <CardTitle>{t('settings:aiModelsTitle')}</CardTitle>
             </div>
-            <CardDescription>
-              Single-brain local stack: one main model for all text intelligence, plus specialist
-              vision and embedding models.
-            </CardDescription>
+            <CardDescription>{t('settings:aiModelsDescription')}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             {TIER_INFO.map((tier) => {
@@ -1151,14 +1150,16 @@ export function Settings() {
                 >
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1">
-                      <span className="text-sm font-semibold">{tier.label}</span>
+                      <span className="text-sm font-semibold">{t(tier.labelKey)}</span>
                       {tier.locked && (
                         <Badge variant="secondary" className="text-[10px] py-0 px-1.5">
-                          Fixed
+                          {t('settings:fixedBadge')}
                         </Badge>
                       )}
                     </div>
-                    <p className="text-xs text-muted-foreground leading-relaxed">{tier.purpose}</p>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      {t(tier.purposeKey, { model: MODELS.foreground })}
+                    </p>
                   </div>
                   <div className="shrink-0 w-56">
                     <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-md bg-background border text-xs text-muted-foreground font-mono">
@@ -1172,7 +1173,7 @@ export function Settings() {
             {/* ── Provider selector ────────────────────────────────────────────── */}
             <div className="border-t pt-4 mt-4 grid gap-4">
               <div className="grid gap-2 max-w-xs">
-                <Label>AI Provider</Label>
+                <Label>{t('settings:aiProviderLabel')}</Label>
                 <Select
                   value={aiProvider}
                   onValueChange={(v) => {
@@ -1186,8 +1187,8 @@ export function Settings() {
                       autonomousActionsPerHour: adaptive.autonomousActionsPerHour,
                       autonomousActionsPerDay: adaptive.autonomousActionsPerDay,
                     });
-                    const label = newProvider === 'ollama' ? 'local' : newProvider === 'hybrid' ? 'hybrid' : 'cloud';
-                    toast.success(`Optimized for ${label} mode`, 'Token limits and Atlas rate caps adjusted. Review below and save to apply.');
+                    const label = newProvider === 'ollama' ? t('settings:modeLocal') : newProvider === 'hybrid' ? t('settings:modeHybrid') : t('settings:modeCloud');
+                    toast.success(t('settings:providerOptimizedToastTitle', { mode: label }), t('settings:providerOptimizedToastDetail'));
                   }}
                 >
                   <SelectTrigger>
@@ -1197,33 +1198,31 @@ export function Settings() {
                     <SelectItem value="ollama">
                       <div className="flex items-center gap-2">
                         <Cpu className="h-4 w-4" />
-                        <span>Local — Private (llama.cpp + Ollama)</span>
+                        <span>{t('settings:providerOptionLocal', { tech: 'llama.cpp + Ollama' })}</span>
                       </div>
                     </SelectItem>
                     <SelectItem value="hybrid">
                       <div className="flex items-center gap-2">
                         <Layers className="h-4 w-4" />
-                        <span>Hybrid — Local + Cloud</span>
+                        <span>{t('settings:providerOptionHybrid')}</span>
                       </div>
                     </SelectItem>
                     <SelectItem value="openrouter">
                       <div className="flex items-center gap-2">
                         <Server className="h-4 w-4" />
-                        <span>Cloud</span>
+                        <span>{t('settings:providerOptionCloud')}</span>
                       </div>
                     </SelectItem>
                   </SelectContent>
                 </Select>
                 {aiProvider === 'ollama' && (
                   <p className="text-[11px] text-muted-foreground leading-relaxed mt-1">
-                    Text inference (chat, tools, agents) runs on the local llama.cpp server.
-                    Vision and embeddings run on Ollama. Both stay fully on this machine — nothing leaves your device.
+                    {t('settings:providerLocalHint')}
                   </p>
                 )}
                 {aiProvider === 'hybrid' && (
                   <p className="text-[11px] text-muted-foreground leading-relaxed mt-1">
-                    The local llama.cpp model handles chat &amp; tools. Document analysis routes
-                    to the cloud model below. Vision &amp; embeddings (Ollama) always stay local.
+                    {t('settings:providerHybridHint')}
                   </p>
                 )}
               </div>
@@ -1231,7 +1230,7 @@ export function Settings() {
               {/* ── Cloud provider selector (shown for openrouter AND hybrid) ──── */}
               {providerUsesCloud(aiProvider) && (
                 <div className="grid gap-2 max-w-xs mt-3">
-                  <Label>Cloud Provider</Label>
+                  <Label>{t('settings:cloudProviderLabel')}</Label>
                   <Select
                     value={cloudProvider}
                     onValueChange={(v) => setCloudProvider(v as CloudProvider)}
@@ -1255,17 +1254,17 @@ export function Settings() {
                       <SelectItem value="openai-compatible">
                         <div className="flex items-center gap-2">
                           <Link2 className="h-4 w-4" />
-                          <span>Custom Endpoint (OpenAI-compatible)</span>
+                          <span>{t('settings:cloudProviderCustomOption')}</span>
                         </div>
                       </SelectItem>
                     </SelectContent>
                   </Select>
                   <p className="text-[11px] text-muted-foreground leading-relaxed mt-1">
                     {cloudProvider === 'openrouter'
-                      ? 'Routes through OpenRouter proxy with unified billing.'
+                      ? t('settings:cloudProviderOpenRouterHint')
                       : cloudProvider === 'gemini'
-                        ? 'Direct access to Google Gemini API - requires separate API key.'
-                        : 'Any server that speaks the OpenAI /v1/chat/completions API (LM Studio, Groq, vLLM, llama.cpp, LocalAI, Azure OpenAI, etc.).'}
+                        ? t('settings:cloudProviderGeminiHint')
+                        : t('settings:cloudProviderCustomHint')}
                   </p>
                 </div>
               )}
@@ -1276,8 +1275,8 @@ export function Settings() {
                     <div>
                       <Label htmlFor="orApiKey" className="text-xs mb-1 block">
                         {cloudProvider === 'gemini'
-                          ? 'Google Gemini API Key'
-                          : 'OpenRouter API Key'}
+                          ? t('settings:geminiApiKeyLabel')
+                          : t('settings:openRouterApiKeyLabel')}
                       </Label>
                       <Input
                         id="orApiKey"
@@ -1294,7 +1293,7 @@ export function Settings() {
                     </div>
                     <div className="grid gap-1.5">
                       <Label className="text-xs">
-                        {aiProvider === 'hybrid' ? 'Heavy / Synthesis Cloud Model' : 'Model'}
+                        {aiProvider === 'hybrid' ? t('settings:heavySynthesisModelLabel') : t('settings:modelLabelGeneric')}
                       </Label>
                       {/* One picker for every provider. Fetch lists what the KEY can
                           actually reach: the Gemini list used to be hardcoded and
@@ -1309,11 +1308,11 @@ export function Settings() {
                           className="h-7 text-[11px]"
                         >
                           <RefreshCw className={`h-3 w-3 mr-1 ${fetchingOpenRouterModels ? 'animate-spin' : ''}`} />
-                          {fetchingOpenRouterModels ? 'Loading…' : cloudModelOptions.length > 0 ? 'Refresh list' : 'Fetch available models'}
+                          {fetchingOpenRouterModels ? t('common:loading') : cloudModelOptions.length > 0 ? t('settings:refreshListButton') : t('settings:fetchAvailableModelsButton')}
                         </Button>
                         {cloudModelOptions.length > 0 && (
                           <span className="text-[10px] text-muted-foreground">
-                            {cloudModelOptions.length} available
+                            {t('settings:modelsAvailableCount', { n: cloudModelOptions.length })}
                           </span>
                         )}
                       </div>
@@ -1323,29 +1322,29 @@ export function Settings() {
                           <Input
                             value={modelSearch}
                             onChange={(e) => setModelSearch(e.target.value)}
-                            placeholder="Filter models…"
+                            placeholder={t('settings:filterModelsPlaceholder')}
                             className="h-7 text-[11px]"
                           />
                           <Select value={currentCloudModel} onValueChange={setCurrentCloudModel}>
                             <SelectTrigger className="h-8 text-xs">
-                              <SelectValue placeholder="Select model" />
+                              <SelectValue placeholder={t('settings:selectModelPlaceholder')} />
                             </SelectTrigger>
                             <SelectContent className="max-h-72">
                               {visibleCloudModels.map((m) => (
                                 <SelectItem key={m.id} value={m.id} className="text-xs">
                                   <span className="font-mono">{m.id}</span>
                                   {m.free ? (
-                                    <span className="ml-2 text-[10px] text-amber-600">free · rate-limited</span>
+                                    <span className="ml-2 text-[10px] text-amber-600">{t('settings:freeRateLimitedTag')}</span>
                                   ) : m.promptPerM != null ? (
                                     <span className="ml-2 text-[10px] text-muted-foreground">
-                                      ${m.promptPerM.toFixed(2)}/M in
+                                      {t('settings:pricePerMillionTag', { price: m.promptPerM.toFixed(2) })}
                                     </span>
                                   ) : null}
                                 </SelectItem>
                               ))}
                               {visibleCloudModels.length === 0 && (
                                 <div className="px-2 py-1.5 text-[11px] text-muted-foreground">
-                                  Nothing matches “{modelSearch}”.
+                                  {t('settings:noModelsMatchQuery', { query: modelSearch })}
                                 </div>
                               )}
                             </SelectContent>
@@ -1359,8 +1358,8 @@ export function Settings() {
                         onChange={(e) => setCurrentCloudModel(e.target.value)}
                         placeholder={
                           cloudProvider === 'gemini'
-                            ? 'or type a model id, e.g. gemini-3.1-flash-lite'
-                            : 'or type a model id, e.g. google/gemini-3.1-flash-lite'
+                            ? t('settings:orTypeModelIdGemini')
+                            : t('settings:orTypeModelIdOpenRouter')
                         }
                         className="h-7 text-[11px] font-mono"
                       />
@@ -1376,16 +1375,16 @@ export function Settings() {
                         className="h-7 text-[11px] w-fit"
                       >
                         <RefreshCw className={`h-3 w-3 mr-1 ${testingModel ? 'animate-spin' : ''}`} />
-                        {testingModel ? 'Testing...' : 'Test Model'}
+                        {testingModel ? t('settings:testingEllipsis') : t('settings:testModelButton')}
                       </Button>
                       {modelTestResult === 'ok' && (
                         <span className="text-[11px] text-green-600 font-medium flex items-center gap-1">
-                          ✓ Model responding
+                          {t('settings:modelRespondingText')}
                         </span>
                       )}
                       {modelTestResult === 'fail' && (
                         <span className="text-[11px] text-destructive font-medium flex items-center gap-1">
-                          ✗ Not responding
+                          {t('settings:modelNotRespondingText')}
                         </span>
                       )}
                     </div>
@@ -1398,9 +1397,7 @@ export function Settings() {
                     )}
                     {isFreeOpenRouterModel(openRouterModel) && (
                       <p className="mt-1.5 text-[11px] leading-relaxed text-amber-600">
-                        Free model selected. OpenRouter caps <code>:free</code> models per minute and
-                        per day regardless of your credit balance, and one Atlas turn can make several
-                        calls. If you hit rate limits, switch to a paid model — your credit covers it.
+                        {t('settings:freeModelWarningPart1')} <code>:free</code> {t('settings:freeModelWarningPart2')}
                       </p>
                     )}
                   </div>
@@ -1411,7 +1408,7 @@ export function Settings() {
                 <div className="grid gap-3 p-3 rounded-lg bg-primary/5 border border-primary/20 max-w-sm">
                   <div className="grid gap-1.5">
                     <Label htmlFor="customEndpointUrl" className="text-xs">
-                      Endpoint URL
+                      {t('settings:endpointUrlLabel')}
                     </Label>
                     <Input
                       id="customEndpointUrl"
@@ -1422,25 +1419,25 @@ export function Settings() {
                       className="h-8 text-xs font-mono"
                     />
                     <p className="text-[10px] text-muted-foreground leading-snug">
-                      Base URL ending in <code>/v1</code>. LM Studio: <code>http://localhost:1234/v1</code> · Groq: <code>https://api.groq.com/openai/v1</code>
+                      {t('settings:endpointUrlHintPart1')} <code>/v1</code>{t('settings:endpointUrlHintPart2')} <code>http://localhost:1234/v1</code> {t('settings:endpointUrlHintPart3')} <code>https://api.groq.com/openai/v1</code>
                     </p>
                   </div>
                   <div className="grid gap-1.5">
                     <Label htmlFor="customEndpointApiKey" className="text-xs">
-                      API Key
+                      {t('settings:apiKeyLabelGeneric')}
                     </Label>
                     <Input
                       id="customEndpointApiKey"
                       type="password"
                       value={customEndpointApiKey}
                       onChange={(e) => setCustomEndpointApiKey(e.target.value)}
-                      placeholder="sk-... (leave blank for local servers)"
+                      placeholder={t('settings:customEndpointKeyPlaceholder')}
                       className="h-8 text-xs font-mono"
                     />
                   </div>
                   <div className="grid gap-1.5">
                     <Label htmlFor="customEndpointModel" className="text-xs">
-                      Model Name
+                      {t('settings:modelNameLabel')}
                     </Label>
                     <Input
                       id="customEndpointModel"
@@ -1451,7 +1448,7 @@ export function Settings() {
                       className="h-8 text-xs font-mono"
                     />
                     <p className="text-[10px] text-muted-foreground leading-snug">
-                      Model ID to send in the request body (e.g. <code>gpt-4o</code>, <code>llama-3-8b</code>, <code>phi-4</code>).
+                      {t('settings:modelIdHintPart1')} <code>gpt-4o</code>, <code>llama-3-8b</code>, <code>phi-4</code>).
                     </p>
                   </div>
                   {/* ── Model test button ── */}
@@ -1464,16 +1461,16 @@ export function Settings() {
                       className="h-7 text-[11px] w-fit"
                     >
                       <RefreshCw className={`h-3 w-3 mr-1 ${testingModel ? 'animate-spin' : ''}`} />
-                      {testingModel ? 'Testing...' : 'Test Endpoint'}
+                      {testingModel ? t('settings:testingEllipsis') : t('settings:testEndpointButton')}
                     </Button>
                     {modelTestResult === 'ok' && (
                       <span className="text-[11px] text-green-600 font-medium flex items-center gap-1">
-                        ✓ Endpoint responding
+                        {t('settings:endpointRespondingText')}
                       </span>
                     )}
                     {modelTestResult === 'fail' && (
                       <span className="text-[11px] text-destructive font-medium flex items-center gap-1">
-                        ✗ Not responding — check URL / key / model
+                        {t('settings:endpointNotRespondingText')}
                       </span>
                     )}
                   </div>
@@ -1489,7 +1486,7 @@ export function Settings() {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Zap className="h-5 w-5 text-primary" />
-                <CardTitle>Performance</CardTitle>
+                <CardTitle>{t('settings:performanceTitle')}</CardTitle>
               </div>
               <Badge
                 variant="outline"
@@ -1501,11 +1498,11 @@ export function Settings() {
                       : 'border-blue-500/50 text-blue-400'
                 }`}
               >
-                {aiProvider === 'ollama' ? '💻 local mode' : aiProvider === 'hybrid' ? '⚡ hybrid mode' : '☁️ cloud mode'}
+                {aiProvider === 'ollama' ? t('settings:modeBadgeLocal') : aiProvider === 'hybrid' ? t('settings:modeBadgeHybrid') : t('settings:modeBadgeCloud')}
               </Badge>
             </div>
             <CardDescription>
-              Token output limits auto-adjusted for your AI provider. Change provider above to reconfigure, or tune manually.
+              {t('settings:performanceDescription')}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -1513,9 +1510,9 @@ export function Settings() {
             {(aiProvider === 'ollama' || aiProvider === 'hybrid') && (
               <div className="mb-6 p-3 rounded-lg bg-primary/5 border border-primary/20">
                 <div className="flex items-center justify-between mb-2">
-                  <Label className="text-sm">Local Context Budget</Label>
+                  <Label className="text-sm">{t('settings:localContextBudgetLabel')}</Label>
                   <Badge variant="outline" className="text-xs">
-                    {aiDraft.localContextChars || DEFAULT_LOCAL_CONTEXT_CHARS} chars
+                    {t('settings:charsCount', { n: aiDraft.localContextChars || DEFAULT_LOCAL_CONTEXT_CHARS })}
                   </Badge>
                 </div>
                 <input
@@ -1528,10 +1525,7 @@ export function Settings() {
                   className="w-full mb-2"
                 />
                 <p className="text-[10px] text-muted-foreground">
-                  Total prompt budget for the local model. About{' '}
-                  {formatDateTime(LOCAL_DIRECTIVE_RESERVE_CHARS)} chars of this is the standing Atlas
-                  directive and tool list; the rest is conversation, retrieved
-                  documents and your message. Higher = more context, slower first token.
+                  {t('settings:localContextBudgetHint', { n: LOCAL_DIRECTIVE_RESERVE_CHARS })}
                 </p>
               </div>
             )}
@@ -1540,15 +1534,9 @@ export function Settings() {
             {(aiProvider === 'ollama' || aiProvider === 'hybrid') && (
               <div className="mb-6 flex items-start justify-between gap-4 p-3 rounded-lg bg-primary/5 border border-primary/20">
                 <div className="min-w-0">
-                  <Label className="text-sm">Local extended thinking</Label>
+                  <Label className="text-sm">{t('settings:localThinkingLabel')}</Label>
                   <p className="text-[10px] text-muted-foreground mt-1 leading-relaxed">
-                    Lets the local model reason in a hidden <code>&lt;think&gt;</code> block before it
-                    answers. Measurably better on multi-step and date/number questions — in testing it
-                    fixed an overdue-days calculation the fast path got wrong. The cost is real: the
-                    reasoning is generated at ~9 tok/s before the first visible word, so a hard
-                    question takes about a minute instead of a few seconds. The block is capped so it
-                    cannot run away. Chat only — tools, agents and the Atlas loop always stay
-                    non-thinking. Applies from your next message once you hit Save - no restart needed.
+                    {t('settings:localThinkingDescPart1')} <code>&lt;think&gt;</code> {t('settings:localThinkingDescPart2')}
                   </p>
                 </div>
                 <Switch
@@ -1560,8 +1548,8 @@ export function Settings() {
             <div className="grid grid-cols-2 gap-x-6 gap-y-4">
               {/* numCtx is fixed at MODELS.DEFAULT_NUM_CTX (16384) — not user-configurable (prevents KV cache reallocation) */}
               <NumericField
-                label="Chat max output (tokens)"
-                description="Foreground model — max tokens for standard chat responses."
+                label={t('settings:chatMaxOutputLabel')}
+                description={t('settings:chatMaxOutputDesc')}
                 value={aiDraft.chatNumPredict}
                 min={128}
                 max={4096}
@@ -1570,8 +1558,8 @@ export function Settings() {
                 defaultValue={AI_SETTINGS_DEFAULTS.chatNumPredict}
               />
               <NumericField
-                label="Deep analysis max output (tokens)"
-                description="Main / cloud model — doc synthesis, Notebook Q&A, and complex analysis."
+                label={t('settings:deepMaxOutputLabel')}
+                description={t('settings:deepMaxOutputDesc')}
                 value={aiDraft.deepNumPredict}
                 min={256}
                 max={8192}
@@ -1580,8 +1568,8 @@ export function Settings() {
                 defaultValue={AI_SETTINGS_DEFAULTS.deepNumPredict}
               />
               <NumericField
-                label="Tool max output (tokens)"
-                description="Foreground model — tool routing and structured output generation."
+                label={t('settings:toolMaxOutputLabel')}
+                description={t('settings:toolMaxOutputDesc')}
                 value={aiDraft.toolNumPredict}
                 min={64}
                 max={1024}
@@ -1596,9 +1584,9 @@ export function Settings() {
         {/* ── AI TRUST LEVEL ─────────────────────────────────────────────── */}
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm">AI Trust Level</CardTitle>
+            <CardTitle className="text-sm">{t('settings:aiTrustLevelTitle')}</CardTitle>
             <CardDescription>
-              Control what actions Atlas can take without asking for confirmation.
+              {t('settings:aiTrustLevelDescription')}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -1606,20 +1594,20 @@ export function Settings() {
               {[
                 {
                   value: 'sandbox' as const,
-                  label: '🔒 Sandbox',
-                  desc: 'Read-only. Atlas can search and list data but cannot create, update, or delete anything.',
+                  label: t('settings:trustSandboxLabel'),
+                  desc: t('settings:trustSandboxDesc'),
                   color: 'border-amber-500/50 bg-amber-500/5',
                 },
                 {
                   value: 'supervised' as const,
-                  label: '👁️ Supervised',
-                  desc: 'Atlas can create and update freely. Deletes require your confirmation.',
+                  label: t('settings:trustSupervisedLabel'),
+                  desc: t('settings:trustSupervisedDesc'),
                   color: 'border-blue-500/50 bg-blue-500/5',
                 },
                 {
                   value: 'autonomous' as const,
-                  label: '🚀 Autonomous',
-                  desc: 'Atlas can do anything including deletes, without confirmation. Use with caution.',
+                  label: t('settings:trustAutonomousLabel'),
+                  desc: t('settings:trustAutonomousDesc'),
                   color: 'border-red-500/50 bg-red-500/5',
                 },
               ].map((option) => (
@@ -1645,17 +1633,17 @@ export function Settings() {
         {/* ── PROACTIVE MONITORING (Phase 8) ──────────────────────────────────── */}
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm">Proactive Monitoring</CardTitle>
+            <CardTitle className="text-sm">{t('settings:proactiveMonitoringTitle')}</CardTitle>
             <CardDescription>
-              Background checks for overdue tasks, upcoming deadlines, and stale projects.
+              {t('settings:proactiveMonitoringDescription')}
             </CardDescription>
           </CardHeader>
           <CardContent>
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-sm font-medium">Morning Brief</div>
+                <div className="text-sm font-medium">{t('settings:morningBriefLabel')}</div>
                 <div className="text-xs text-muted-foreground">
-                  Show a workspace summary on the Dashboard when the app starts.
+                  {t('settings:morningBriefDesc')}
                 </div>
               </div>
               <button
@@ -1673,10 +1661,9 @@ export function Settings() {
             </div>
             <div className="flex items-center justify-between mt-3">
               <div>
-                <div className="text-sm font-medium">AI-Enhanced Brief</div>
+                <div className="text-sm font-medium">{t('settings:aiEnhancedBriefLabel')}</div>
                 <div className="text-xs text-muted-foreground">
-                  Add an AI-synthesized paragraph with prioritized insights and recommendations.
-                  Adds ~5-8s to Dashboard load.
+                  {t('settings:aiEnhancedBriefDesc')}
                 </div>
               </div>
               <button
@@ -1700,20 +1687,17 @@ export function Settings() {
         {/* ── AUTONOMOUS AGENT (Atlas Mode) ────────────────────────────────── */}
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm">Autonomous Agent</CardTitle>
+            <CardTitle className="text-sm">{t('settings:autonomousAgentTitle')}</CardTitle>
             <CardDescription>
-              Atlas Mode: Atlas observes your projects and takes proactive actions
-              like creating tasks, updating briefs, and surfacing insights — without manual prompting.
-              Runs live by default — this is Atlas acting as your project manager while the app is open.
+              {t('settings:autonomousAgentDescription')}
             </CardDescription>
           </CardHeader>
           <CardContent>
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-sm font-medium">Enable Autonomous Agent</div>
+                <div className="text-sm font-medium">{t('settings:enableAutonomousAgentLabel')}</div>
                 <div className="text-xs text-muted-foreground">
-                  Allow the agent to observe and act on your projects autonomously. Safe by default —
-                  no deletes, rate-limited, auto-pauses when you&rsquo;re chatting.
+                  {t('settings:enableAutonomousAgentDesc')}
                 </div>
               </div>
               <button
@@ -1734,12 +1718,11 @@ export function Settings() {
                 real toggle — turning it off here stays off. */}
             <div className="flex items-center justify-between mt-5 pt-4 border-t">
               <div className="pr-4">
-                <div className="text-sm font-medium">Watch Outlook inbox</div>
+                <div className="text-sm font-medium">{t('settings:watchInboxLabel')}</div>
                 <div className="text-xs text-muted-foreground">
-                  Check for new mail that mentions a live project, and let Atlas decide what it
-                  means. Read-only &mdash; never sends, moves or marks anything read. Needs
-                  <span className="font-medium"> classic Outlook</span>; the new Outlook has no
-                  interface for this.
+                  {t('settings:watchInboxDescPart1')}
+                  <span className="font-medium"> {t('settings:watchInboxDescClassicOutlook')}</span>
+                  {t('settings:watchInboxDescPart2')}
                 </div>
               </div>
               <button
@@ -1759,9 +1742,9 @@ export function Settings() {
               <>
                 <div className="flex items-center justify-between mt-3">
                   <div className="text-xs text-muted-foreground">
-                    Check every
+                    {t('settings:checkEveryLabel')}
                     <span className="ml-1 font-medium text-foreground">
-                      {aiDraft.inboxWatchMinutes ?? 30} min
+                      {t('settings:minutesUnit', { n: aiDraft.inboxWatchMinutes ?? 30 })}
                     </span>
                   </div>
                   <input
@@ -1772,20 +1755,19 @@ export function Settings() {
                     value={aiDraft.inboxWatchMinutes ?? 30}
                     onChange={(e) => patchAiDraft({ inboxWatchMinutes: Number(e.target.value) })}
                     className="w-40"
-                    aria-label="Inbox check interval in minutes"
+                    aria-label={t('settings:inboxCheckIntervalAriaLabel')}
                   />
                 </div>
                 {/* Checking and acting are separate budgets, and conflating them
                     is the obvious reading of two numbers sitting next to each
                     other. Say it plainly rather than leaving it to be inferred. */}
                 <p className="text-[11px] text-muted-foreground leading-snug mt-2">
-                  Checking costs nothing &mdash; no AI call, no writes &mdash; so it does{' '}
-                  <span className="font-medium text-foreground">not</span> use up the action
-                  limits below. Those cap what Atlas may <em>change</em>: at{' '}
-                  {aiDraft.autonomousActionsPerHour} per hour it writes at most once every{' '}
-                  {Math.round(60 / Math.max(1, aiDraft.autonomousActionsPerHour))} minutes. One
-                  check can therefore find several things and act on them over the following
-                  hours.
+                  {t('settings:checkingCostsNothingPart1')}{' '}
+                  {t('settings:checkingCostsNothingPart2', {
+                    n: aiDraft.autonomousActionsPerHour,
+                    m: Math.round(60 / Math.max(1, aiDraft.autonomousActionsPerHour)),
+                  })}{' '}
+                  {t('settings:checkingCostsNothingPart3')}
                 </p>
               </>
             )}
@@ -1794,12 +1776,11 @@ export function Settings() {
                 watcher above. */}
             <div className="flex items-center justify-between mt-5 pt-4 border-t">
               <div className="pr-4">
-                <div className="text-sm font-medium">Watch Outlook calendar</div>
+                <div className="text-sm font-medium">{t('settings:watchCalendarLabel')}</div>
                 <div className="text-xs text-muted-foreground">
-                  Check for upcoming meetings that mention a live project, and let Atlas add them
-                  to Dagatal. Read-only &mdash; never creates, moves or responds to anything in
-                  Outlook. Needs
-                  <span className="font-medium"> classic Outlook</span>, same as the inbox check.
+                  {t('settings:watchCalendarDescPart1')}
+                  <span className="font-medium"> {t('settings:watchInboxDescClassicOutlook')}</span>
+                  {t('settings:watchCalendarDescPart2')}
                 </div>
               </div>
               <button
@@ -1818,9 +1799,9 @@ export function Settings() {
             {aiDraft.calendarWatchEnabled && (
               <div className="flex items-center justify-between mt-3">
                 <div className="text-xs text-muted-foreground">
-                  Check every
+                  {t('settings:checkEveryLabel')}
                   <span className="ml-1 font-medium text-foreground">
-                    {aiDraft.calendarWatchMinutes ?? 60} min
+                    {t('settings:minutesUnit', { n: aiDraft.calendarWatchMinutes ?? 60 })}
                   </span>
                 </div>
                 <input
@@ -1831,28 +1812,28 @@ export function Settings() {
                   value={aiDraft.calendarWatchMinutes ?? 60}
                   onChange={(e) => patchAiDraft({ calendarWatchMinutes: Number(e.target.value) })}
                   className="w-40"
-                  aria-label="Calendar check interval in minutes"
+                  aria-label={t('settings:calendarCheckIntervalAriaLabel')}
                 />
               </div>
             )}
 
             <div className="flex items-center gap-2 mt-4 mb-1">
               <p className="text-[11px] text-muted-foreground">
-                Rate limits auto-configured for{' '}
+                {t('settings:rateLimitsAutoConfigPart1')}{' '}
                 <span className={
                   (aiDraft.autonomousAgentEngine || 'local') === 'local'
                     ? 'text-green-400'
                     : 'text-blue-400'
                 }>
-                  {(aiDraft.autonomousAgentEngine || 'local') === 'local' ? 'local loop (free — generous limits)' : 'cloud loop (paid — conservative limits)'}
+                  {(aiDraft.autonomousAgentEngine || 'local') === 'local' ? t('settings:loopEngineLocalDesc') : t('settings:loopEngineCloudDesc')}
                 </span>
-                . Change loop engine below to reconfigure.
+                {t('settings:rateLimitsAutoConfigPart2')}
               </p>
             </div>
             <div className="grid grid-cols-2 gap-x-6 gap-y-4">
               <NumericField
-                label="Actions per hour"
-                description="Max autonomous actions per hour (1-10)."
+                label={t('settings:actionsPerHourLabel')}
+                description={t('settings:actionsPerHourDesc')}
                 value={aiDraft.autonomousActionsPerHour}
                 min={1}
                 max={10}
@@ -1861,8 +1842,8 @@ export function Settings() {
                 defaultValue={AI_SETTINGS_DEFAULTS.autonomousActionsPerHour}
               />
               <NumericField
-                label="Actions per day"
-                description="Max autonomous actions per day (10-100)."
+                label={t('settings:actionsPerDayLabel')}
+                description={t('settings:actionsPerDayDesc')}
                 value={aiDraft.autonomousActionsPerDay}
                 min={10}
                 max={100}
@@ -1871,8 +1852,8 @@ export function Settings() {
                 defaultValue={AI_SETTINGS_DEFAULTS.autonomousActionsPerDay}
               />
               <NumericField
-                label="Auto-resume delay (min)"
-                description="Minutes of inactivity before agent resumes after auto-pause (1-10). Default: 2"
+                label={t('settings:autoResumeDelayLabel')}
+                description={t('settings:autoResumeDelayDesc')}
                 value={aiDraft.autonomousAutoResumeMinutes}
                 min={1}
                 max={10}
@@ -1884,32 +1865,29 @@ export function Settings() {
 
             {/* Engine for the background loop — independent of the chat provider */}
             <div className="mt-5 pt-4 border-t">
-              <div className="text-sm font-medium mb-1">Background loop engine</div>
+              <div className="text-sm font-medium mb-1">{t('settings:backgroundLoopEngineTitle')}</div>
               <div className="text-xs text-muted-foreground mb-3">
-                Which model runs the frequent Atlas observe→plan loop. On <strong>Local</strong> it is a
-                hybrid: routine low-urgency cycles run free on-device, and only high-urgency cycles escalate
-                to your cloud provider — cloud-quality judgment &amp; alerts exactly when stakes are real,
-                zero cloud cost the rest of the time. Interactive chat &amp; notebook analysis always use
-                your configured cloud provider.
+                {t('settings:backgroundLoopEngineDescPart1')} <strong>{t('settings:localStrong')}</strong>{' '}
+                {t('settings:backgroundLoopEngineDescPart2')}
               </div>
               <div className="grid grid-cols-3 gap-3">
                 {[
                   {
                     value: 'local' as const,
-                    label: '💻 Local (hybrid)',
-                    desc: `Recommended. Routine cycles run free on local ; high-urgency cycles escalate to cloud for better judgment + a reliable alert. Content actions stay approval-gated.`,
+                    label: t('settings:loopLocalLabel'),
+                    desc: t('settings:loopLocalDesc'),
                     color: 'border-green-500/50 bg-green-500/5',
                   },
                   {
                     value: 'cloud' as const,
-                    label: '☁️ Cloud',
-                    desc: 'Runs on your configured cloud provider. Best prose quality but uses quota every cycle. Falls back to local on failure.',
+                    label: t('settings:loopCloudLabel'),
+                    desc: t('settings:loopCloudDesc'),
                     color: 'border-blue-500/50 bg-blue-500/5',
                   },
                   {
                     value: 'inherit' as const,
-                    label: '🔗 Follow chat',
-                    desc: 'Legacy: the loop uses cloud whenever chat does. Will consume cloud quota in cloud mode.',
+                    label: t('settings:loopInheritLabel'),
+                    desc: t('settings:loopInheritDesc'),
                     color: 'border-amber-500/50 bg-amber-500/5',
                   },
                 ].map((option) => (
@@ -1941,8 +1919,8 @@ export function Settings() {
               {(aiDraft.autonomousAgentEngine || 'local') === 'local' && (
                 <div className="mt-4 pt-4 border-t">
                   <NumericField
-                    label="Cloud escalation threshold (urgency)"
-                    description="A loop cycle escalates to your cloud provider when its urgency score reaches this value. Lower = more eager to use cloud (more proactive, more quota); higher = stingier. 99 ≈ pure local. Needs a cloud provider configured. Default 10 (the high-urgency band that also unlocks 2 actions/cycle)."
+                    label={t('settings:cloudEscalationThresholdLabel')}
+                    description={t('settings:cloudEscalationThresholdDesc')}
                     value={aiDraft.autonomousCloudUrgencyThreshold ?? AI_SETTINGS_DEFAULTS.autonomousCloudUrgencyThreshold}
                     min={1}
                     max={99}
@@ -1956,31 +1934,30 @@ export function Settings() {
 
             {/* Presence — where the user is right now, for how Atlas reaches them */}
             <div className="mt-5 pt-4 border-t">
-              <div className="text-sm font-medium mb-1">Your presence</div>
+              <div className="text-sm font-medium mb-1">{t('settings:presenceSectionTitle')}</div>
               <div className="text-xs text-muted-foreground mb-3">
-                Whether Atlas talks to you in this chat window, with a Windows notification, or
-                over Telegram. <strong>Auto</strong> derives it from window focus and recent
-                activity. Forcing <strong>Away</strong> reverts to Auto the next time you move the
-                mouse or type, so it cannot stay stuck away after one meeting.
+                {t('settings:presenceSectionDescPart1')} <strong>{t('settings:presenceAutoStrong')}</strong>{' '}
+                {t('settings:presenceSectionDescPart2')} <strong>{t('settings:presenceAwayStrong')}</strong>{' '}
+                {t('settings:presenceSectionDescPart3')}
               </div>
               <div className="grid grid-cols-3 gap-3">
                 {[
                   {
                     value: 'auto' as const,
-                    label: '🧭 Auto',
-                    desc: 'Derived from window focus + activity. Recommended.',
+                    label: t('settings:presenceOptionAutoLabel'),
+                    desc: t('settings:presenceOptionAutoDesc'),
                     color: 'border-green-500/50 bg-green-500/5',
                   },
                   {
                     value: 'atDesk' as const,
-                    label: '🖥️ At desk',
-                    desc: 'Always chat-only — no Telegram, no OS toast.',
+                    label: t('settings:presenceOptionAtDeskLabel'),
+                    desc: t('settings:presenceOptionAtDeskDesc'),
                     color: 'border-blue-500/50 bg-blue-500/5',
                   },
                   {
                     value: 'away' as const,
-                    label: '🚪 Away',
-                    desc: 'Telegram only, no on-screen popups. Reverts to Auto on activity.',
+                    label: t('settings:presenceOptionAwayLabel'),
+                    desc: t('settings:presenceOptionAwayDesc'),
                     color: 'border-amber-500/50 bg-amber-500/5',
                   },
                 ].map((option) => (
@@ -2009,19 +1986,17 @@ export function Settings() {
           <CardHeader>
             <div className="flex items-center gap-2">
               <MessageSquare className="h-5 w-5 text-primary" />
-              <CardTitle>Conversation Memory</CardTitle>
+              <CardTitle>{t('settings:conversationMemoryTitle')}</CardTitle>
             </div>
             <CardDescription>
-              When a conversation grows long, older messages are compressed into a structured memory
-              note by the foreground model (Qwen3.5 4B) — covering working context, decisions, and
-              open items.
+              {t('settings:conversationMemoryDescription')}
             </CardDescription>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-2 gap-x-6 gap-y-4">
               <NumericField
-                label="Compress after (messages)"
-                description="Total messages before compression triggers. Default 8 (4 turns) — keeps context lean for CPU inference."
+                label={t('settings:compressAfterLabel')}
+                description={t('settings:compressAfterDesc')}
                 value={aiDraft.compressionThreshold}
                 min={6}
                 max={50}
@@ -2030,8 +2005,8 @@ export function Settings() {
                 defaultValue={AI_SETTINGS_DEFAULTS.compressionThreshold}
               />
               <NumericField
-                label="Keep recent (messages)"
-                description="Most recent messages kept verbatim after compression. Default 4 — preserves the last 2 turns for continuity."
+                label={t('settings:keepRecentLabel')}
+                description={t('settings:keepRecentDesc')}
                 value={aiDraft.keepRecentMessages}
                 min={2}
                 max={20}
@@ -2042,7 +2017,7 @@ export function Settings() {
             </div>
             <p className="text-xs text-muted-foreground mt-3 flex items-center gap-1">
               <ChevronRight className="h-3 w-3" />
-              Summary is injected as a system note and persisted across sessions.
+              {t('settings:summaryInjectedNote')}
             </p>
           </CardContent>
         </Card>
@@ -2052,19 +2027,18 @@ export function Settings() {
           <CardHeader>
             <div className="flex items-center gap-2">
               <Brain className="h-5 w-5 text-primary" />
-              <CardTitle>Background Agents</CardTitle>
+              <CardTitle>{t('settings:backgroundAgentsTitle')}</CardTitle>
             </div>
             <CardDescription>
-              Background agents analyse project events when you are idle — risk detection, stalled
-              task alerts, etc. They never run while you are actively chatting.
+              {t('settings:backgroundAgentsDescription')}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm font-medium">Enable background agents</p>
+                <p className="text-sm font-medium">{t('settings:enableBackgroundAgentsLabel')}</p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  When disabled, no background LLM jobs run — zero CPU during idle.
+                  {t('settings:enableBackgroundAgentsDesc')}
                 </p>
               </div>
               <Switch
@@ -2076,8 +2050,8 @@ export function Settings() {
             {aiDraft.backgroundAgentsEnabled && (
               <div className="max-w-xs">
                 <NumericField
-                  label="Idle threshold (minutes)"
-                  description="Minutes without a user request before background agents may run."
+                  label={t('settings:idleThresholdLabel')}
+                  description={t('settings:idleThresholdDesc')}
                   value={aiDraft.idleThresholdMinutes}
                   min={1}
                   max={30}
@@ -2090,7 +2064,7 @@ export function Settings() {
 
             <div className="flex justify-end">
               <Button variant="ghost" size="sm" className="text-xs" onClick={handleResetAiSettings}>
-                Reset AI settings to defaults
+                {t('settings:resetAiSettingsButton')}
               </Button>
             </div>
           </CardContent>
@@ -2101,10 +2075,10 @@ export function Settings() {
           <CardHeader>
             <div className="flex items-center gap-2">
               <Zap className="h-5 w-5 text-primary" />
-              <CardTitle>AI Performance</CardTitle>
+              <CardTitle>{t('settings:aiPerformanceTitle')}</CardTitle>
             </div>
             <CardDescription>
-              Last 7 days — all AI requests across cloud and local modes.
+              {t('settings:aiPerformanceDescription')}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -2112,18 +2086,18 @@ export function Settings() {
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {[
                   {
-                    label: 'Requests (7d)',
+                    label: t('settings:requestsLast7dLabel'),
                     value: formatNumber(telemetryStats.totalRequests),
                   },
                   {
-                    label: 'Avg response',
+                    label: t('settings:avgResponseLabel'),
                     value:
                       telemetryStats.avgTtfMs != null
                         ? `${(telemetryStats.avgTtfMs / 1000).toFixed(1)}s`
                         : '—',
                   },
                   {
-                    label: 'Errors',
+                    label: t('settings:errorsLabel'),
                     value: telemetryStats.fallbackCount.toString(),
                     highlight: telemetryStats.fallbackCount > 0,
                   },
@@ -2145,7 +2119,7 @@ export function Settings() {
               </div>
             ) : (
               <p className="text-xs text-muted-foreground italic">
-                No telemetry data yet — stats appear after the first AI request.
+                {t('settings:noTelemetryDataYet')}
               </p>
             )}
           </CardContent>
@@ -2162,11 +2136,11 @@ export function Settings() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Cpu className="h-5 w-5 text-primary" />
-                <CardTitle>llama-server (Main AI)</CardTitle>
+                <CardTitle>{t('settings:llamaServerTitle')}</CardTitle>
               </div>
             </div>
             <CardDescription>
-              Primary inference engine — handles all local text AI (chat, tools, analysis).
+              {t('settings:llamaServerDescription')}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -2180,21 +2154,21 @@ export function Settings() {
                       : 'bg-red-500'
                 }`} />
                 <div>
-                  <p className="text-sm font-medium">llama-server process</p>
+                  <p className="text-sm font-medium">{t('settings:llamaServerProcessLabel')}</p>
                   <p className="text-xs text-muted-foreground">
                     http://127.0.0.1:{llamaStatus?.port ?? 8080}
                   </p>
                 </div>
               </div>
               <Badge variant={llamaStatus?.healthy ? 'default' : llamaStatus === null ? 'secondary' : 'destructive'}>
-                {llamaStatus === null ? 'Checking…' : llamaStatus.healthy ? 'Online' : 'Offline'}
+                {llamaStatus === null ? t('settings:statusChecking') : llamaStatus.healthy ? t('settings:statusOnline') : t('settings:statusOffline')}
               </Badge>
             </div>
 
             {llamaStatus && (
               <div className="grid gap-2">
                 <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  Loaded model
+                  {t('settings:loadedModelLabel')}
                 </p>
                 <div className="flex items-start gap-2 p-2.5 rounded-md bg-muted/40 border border-border/40">
                   <Brain className="h-3.5 w-3.5 text-muted-foreground mt-0.5 shrink-0" />
@@ -2208,8 +2182,7 @@ export function Settings() {
                 {!llamaStatus.healthy && (
                   <div className="p-2 rounded bg-red-500/10 border border-red-500/20">
                     <p className="text-xs text-red-400">
-                      llama-server is not responding on port {llamaStatus.port}. The app starts it
-                      automatically on launch — check that the model file exists at the path above.
+                      {t('settings:llamaServerOfflineDetail', { port: llamaStatus.port })}
                     </p>
                   </div>
                 )}
@@ -2224,7 +2197,7 @@ export function Settings() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Server className="h-5 w-5 text-primary" />
-                <CardTitle>Ollama Status</CardTitle>
+                <CardTitle>{t('settings:ollamaStatusTitle')}</CardTitle>
               </div>
               <div className="flex gap-2">
                 <Button
@@ -2236,11 +2209,11 @@ export function Settings() {
                   <RefreshCw
                     className={`h-3.5 w-3.5 mr-1.5 ${isRefreshing ? 'animate-spin' : ''}`}
                   />
-                  Refresh
+                  {t('common:refresh')}
                 </Button>
                 <Button variant="ghost" size="sm" onClick={handleShowLogs}>
                   <FileText className="h-3.5 w-3.5 mr-1.5" />
-                  Logs
+                  {t('settings:logsButton')}
                 </Button>
               </div>
             </div>
@@ -2250,12 +2223,12 @@ export function Settings() {
               <div className="flex items-center gap-2">
                 <Cpu className="h-4 w-4 text-muted-foreground" />
                 <div>
-                  <p className="text-sm font-medium">Local Ollama server</p>
+                  <p className="text-sm font-medium">{t('settings:localOllamaServerLabel')}</p>
                   <p className="text-xs text-muted-foreground">http://localhost:11434</p>
                 </div>
               </div>
               <Badge variant={ollamaStatus?.healthy ? 'default' : 'destructive'}>
-                {ollamaStatus?.healthy ? 'Online' : 'Offline'}
+                {ollamaStatus?.healthy ? t('settings:statusOnline') : t('settings:statusOffline')}
               </Badge>
             </div>
 
@@ -2263,17 +2236,17 @@ export function Settings() {
             {ollamaStatus === null && (
               <div className="mt-2 p-2 rounded bg-red-500/10 border border-red-500/20">
                 <p className="text-xs text-red-400 font-mono">
-                  ❌ Cannot connect to Ollama at http://127.0.0.1:11434
+                  {t('settings:ollamaCannotConnect')}
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Make sure Ollama is running and accessible.
+                  {t('settings:ollamaMakeSureRunning')}
                 </p>
               </div>
             )}
 
             <div>
               <p className="text-xs font-medium text-muted-foreground mb-2 uppercase tracking-wider">
-                Installed models
+                {t('settings:installedModelsLabel')}
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {installedModels.length > 0 ? (
@@ -2284,7 +2257,7 @@ export function Settings() {
                   ))
                 ) : (
                   <p className="text-xs text-muted-foreground italic">
-                    No models found — make sure Ollama is running.
+                    {t('settings:noModelsFoundText')}
                   </p>
                 )}
               </div>
@@ -2297,7 +2270,7 @@ export function Settings() {
                   <div className="flex items-center gap-2 text-yellow-600 mb-2">
                     <AlertCircle className="h-4 w-4" />
                     <span className="text-xs font-bold uppercase tracking-wider">
-                      System Recommendations
+                      {t('settings:systemRecommendationsLabel')}
                     </span>
                   </div>
                   <ul className="text-xs space-y-1 list-disc ml-4 text-muted-foreground">
@@ -2323,19 +2296,17 @@ export function Settings() {
         {/* ── AUTOMATIC BACKUPS ─────────────────────────────────────────── */}
         <Card>
           <CardHeader>
-            <CardTitle>Automatic backups</CardTitle>
+            <CardTitle>{t('settings:autoBackupsTitle')}</CardTitle>
             <CardDescription>
-              Written on a schedule to a folder you choose, with photos and
-              documents alongside. The five most recent are kept.
+              {t('settings:autoBackupsDescription')}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
               <div>
-                <p className="text-sm font-medium">Back up automatically</p>
+                <p className="text-sm font-medium">{t('settings:backupAutomaticallyLabel')}</p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Checked every 30 minutes. A missed window runs at the next
-                  opportunity, so a laptop that was closed still gets its backup.
+                  {t('settings:backupAutomaticallyDesc')}
                 </p>
               </div>
               <Switch
@@ -2348,7 +2319,7 @@ export function Settings() {
               <>
                 <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
                   <div>
-                    <p className="text-sm font-medium">How often</p>
+                    <p className="text-sm font-medium">{t('settings:howOftenLabel')}</p>
                   </div>
                   <Select
                     value={backupFrequency}
@@ -2356,22 +2327,22 @@ export function Settings() {
                   >
                     <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="daily">Daily</SelectItem>
-                      <SelectItem value="weekly">Weekly</SelectItem>
-                      <SelectItem value="monthly">Monthly</SelectItem>
+                      <SelectItem value="daily">{t('settings:frequencyDaily')}</SelectItem>
+                      <SelectItem value="weekly">{t('settings:frequencyWeekly')}</SelectItem>
+                      <SelectItem value="monthly">{t('settings:frequencyMonthly')}</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
 
                 <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
                   <div className="min-w-0 mr-3">
-                    <p className="text-sm font-medium">Where</p>
+                    <p className="text-sm font-medium">{t('settings:whereLabel')}</p>
                     <p className="text-xs text-muted-foreground mt-0.5 truncate">
-                      {backupLocation || 'App data folder (backups)'}
+                      {backupLocation || t('settings:defaultBackupLocationText')}
                     </p>
                   </div>
                   <Button variant="outline" size="sm" onClick={handlePickBackupFolder}>
-                    Choose…
+                    {t('settings:chooseButton')}
                   </Button>
                 </div>
               </>
@@ -2379,20 +2350,20 @@ export function Settings() {
 
             <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
               <div className="min-w-0 mr-3">
-                <p className="text-sm font-medium">Last backup</p>
+                <p className="text-sm font-medium">{t('settings:lastBackupLabel')}</p>
                 <p className="text-xs text-muted-foreground mt-0.5 truncate">
                   {backupStatus.lastRunAt
                     ? `${formatDateTime(backupStatus.lastRunAt)} — ${backupStatus.lastPath ?? ''}`
-                    : 'Never'}
+                    : t('settings:neverText')}
                 </p>
                 {backupStatus.lastError && (
                   <p className="text-xs text-destructive mt-1">
-                    Last attempt failed: {backupStatus.lastError}
+                    {t('settings:lastAttemptFailedText', { error: backupStatus.lastError })}
                   </p>
                 )}
               </div>
               <Button variant="outline" size="sm" onClick={handleBackupNow} disabled={runningBackup}>
-                {runningBackup ? 'Working…' : 'Back up now'}
+                {runningBackup ? t('settings:workingEllipsis') : t('settings:backUpNowButton')}
               </Button>
             </div>
           </CardContent>
@@ -2400,46 +2371,38 @@ export function Settings() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Data Management</CardTitle>
-            <CardDescription>Back up and restore the whole database</CardDescription>
+            <CardTitle>{t('settings:dataManagementTitle')}</CardTitle>
+            <CardDescription>{t('settings:dataManagementDescription')}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
               <div>
-                <p className="text-sm font-medium">Back up everything</p>
+                <p className="text-sm font-medium">{t('settings:backUpEverythingLabel')}</p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Every project, register and setting — RFIs, change orders, risks,
-                  transmittals, submittals, procurement, coordination, contacts,
-                  meetings, finance and hours — as a single JSON file.
+                  {t('settings:backUpEverythingDesc')}
                   <span className="block mt-1 text-muted-foreground">
-                    Site photos and documents are written to a folder beside the file
-                    (<code>…-files</code>). Keep the two together — the restore looks
-                    for it there.
+                    {t('settings:backUpEverythingSubNotePart1')}<code>…-files</code>{t('settings:backUpEverythingSubNotePart2')}
                   </span>
                 </p>
               </div>
               <Button variant="outline" size="sm" onClick={handleExportData}>
                 <Download className="h-4 w-4 mr-2" />
-                Export
+                {t('settings:exportButton')}
               </Button>
             </div>
             <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
               <div>
-                <p className="text-sm font-medium">Restore from backup</p>
+                <p className="text-sm font-medium">{t('settings:restoreFromBackupLabel')}</p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Adds anything missing and never overwrites existing records, so it
-                  is safe against a live database and safe to run twice.
+                  {t('settings:restoreFromBackupDesc')}
                   <span className="block mt-1 text-amber-600 dark:text-amber-500">
-                    Your settings ARE replaced — theme, language, AI provider, models
-                    and keys come from the backup. A fresh install seeds a default
-                    settings row, so anything else would silently leave you
-                    unconfigured after a restore.
+                    {t('settings:restoreFromBackupWarning')}
                   </span>
                 </p>
               </div>
               <Button variant="outline" size="sm" onClick={handleImportData}>
                 <Upload className="h-4 w-4 mr-2" />
-                Import
+                {t('settings:importButton')}
               </Button>
             </div>
 
@@ -2448,22 +2411,26 @@ export function Settings() {
             {backupStatus.lastExport && (
               <div className="p-3 rounded-lg border border-border">
                 <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
-                  Last backup taken
+                  {t('settings:lastBackupTakenLabel')}
                 </p>
                 <p className="text-sm mt-1">
                   {formatDateTime(backupStatus.lastExport.at)} —{' '}
-                  {formatNumber(backupStatus.lastExport.rowCount)} rows across{' '}
-                  {backupStatus.lastExport.tableCount} tables
+                  {t('settings:rowsAcrossTablesText', {
+                    rows: formatNumber(backupStatus.lastExport.rowCount),
+                    tables: backupStatus.lastExport.tableCount,
+                  })}
                   {backupStatus.lastExport.fileCount > 0 &&
-                    `, ${formatNumber(backupStatus.lastExport.fileCount)} file(s)`}
+                    t('settings:fileCountSuffix', { n: formatNumber(backupStatus.lastExport.fileCount) })}
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5 break-all">
                   {backupStatus.lastExport.path}
                 </p>
                 {backupStatus.lastExport.fileErrors?.length > 0 && (
                   <p className="text-xs text-destructive mt-1">
-                    {backupStatus.lastExport.fileErrors.length} file(s) could not be copied:{' '}
-                    {backupStatus.lastExport.fileErrors[0]}
+                    {t('settings:filesCouldNotBeCopiedText', {
+                      n: backupStatus.lastExport.fileErrors.length,
+                      error: backupStatus.lastExport.fileErrors[0],
+                    })}
                   </p>
                 )}
               </div>
@@ -2472,15 +2439,15 @@ export function Settings() {
             {backupStatus.lastRestore && (
               <div className="p-3 rounded-lg border border-border">
                 <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
-                  Last restore
+                  {t('settings:lastRestoreLabel')}
                 </p>
                 <p className="text-sm mt-1">
                   {formatDateTime(backupStatus.lastRestore.at)} —{' '}
-                  {formatNumber(backupStatus.lastRestore.imported)} rows restored
+                  {t('settings:rowsRestoredPlain', { n: formatNumber(backupStatus.lastRestore.imported) })}
                   {backupStatus.lastRestore.skipped > 0 &&
-                    `, ${formatNumber(backupStatus.lastRestore.skipped)} already present`}
+                    t('settings:alreadyPresentSuffix', { n: formatNumber(backupStatus.lastRestore.skipped) })}
                   {backupStatus.lastRestore.fileCount > 0 &&
-                    `, ${formatNumber(backupStatus.lastRestore.fileCount)} file(s)`}
+                    t('settings:fileCountSuffix', { n: formatNumber(backupStatus.lastRestore.fileCount) })}
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5 break-all">
                   {backupStatus.lastRestore.path}
@@ -2491,15 +2458,15 @@ export function Settings() {
                     back, and it must not scroll past in five seconds. */}
                 {backupStatus.lastRestore.failed > 0 && (
                   <p className="text-xs text-destructive mt-1">
-                    {formatNumber(backupStatus.lastRestore.failed)} row(s) REJECTED —{' '}
-                    {backupStatus.lastRestore.failures?.[0] ?? 'see the app log'}
+                    {t('settings:rowsRejectedText', {
+                      n: formatNumber(backupStatus.lastRestore.failed),
+                      detail: backupStatus.lastRestore.failures?.[0] ?? t('settings:seeAppLogFallback'),
+                    })}
                   </p>
                 )}
                 {backupStatus.lastRestore.unknownTables?.length > 0 && (
                   <p className="text-xs text-destructive mt-1">
-                    This build has no schema for:{' '}
-                    {backupStatus.lastRestore.unknownTables.join(', ')} — update the app and
-                    import again.
+                    {t('settings:noSchemaForText', { tables: backupStatus.lastRestore.unknownTables.join(', ') })}
                   </p>
                 )}
                 {backupStatus.lastRestore.fileErrors?.length > 0 && (
@@ -2511,7 +2478,7 @@ export function Settings() {
                   !backupStatus.lastRestore.unknownTables?.length &&
                   !backupStatus.lastRestore.fileErrors?.length && (
                     <p className="text-xs text-green-600 dark:text-green-500 mt-1">
-                      Nothing rejected, nothing unknown — the backup restored completely.
+                      {t('settings:restoreCompleteCleanText')}
                     </p>
                   )}
               </div>
@@ -2527,10 +2494,10 @@ export function Settings() {
           <CardHeader>
             <div className="flex items-center gap-2">
               <Link2 className="h-5 w-5 text-primary" />
-              <CardTitle>Integrations</CardTitle>
+              <CardTitle>{t('settings:integrationsTitle')}</CardTitle>
             </div>
             <CardDescription>
-              ZeroClaw webhook gateway, Telegram bot, and allowlist configuration.
+              {t('settings:integrationsDescription')}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
@@ -2557,7 +2524,7 @@ export function Settings() {
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-medium flex items-center gap-1.5">
-                  OpenAI-Compatible API
+                  {t('settings:openAiCompatibleApiLabel')}
                   <span
                     className={`text-[10px] font-normal ${
                       apiServerOnline === null
@@ -2568,20 +2535,20 @@ export function Settings() {
                     }`}
                   >
                     {apiServerOnline === null
-                      ? '— checking…'
+                      ? t('settings:apiStatusChecking')
                       : apiServerOnline
-                        ? '— Online'
-                        : '— Offline (port 9001 unavailable)'}
+                        ? t('settings:apiStatusOnline')
+                        : t('settings:apiStatusOffline')}
                   </span>
                 </p>
                 <p className="text-[11px] text-muted-foreground truncate">
                   <code className="bg-muted px-0.5 rounded">
                     http://127.0.0.1:9001/v1/chat/completions
                   </code>{' '}
-                  — ZeroClaw connects here
+                  {t('settings:zeroClawConnectsHereText')}
                 </p>
                 <p className="text-[11px] text-muted-foreground mt-0.5">
-                  ZeroClaw config:{' '}
+                  {t('settings:zeroClawConfigLabel')}{' '}
                   <code className="bg-muted px-0.5 rounded">~\.zeroclaw\config.toml</code>
                   {' → '}
                   <code className="bg-muted px-0.5 rounded">
@@ -2597,10 +2564,10 @@ export function Settings() {
                 <div>
                   <p className="text-sm font-medium flex items-center gap-1.5">
                     <SendHorizonal className="h-3.5 w-3.5 text-primary" />
-                    Telegram Bot
+                    {t('settings:telegramBotLabel')}
                   </p>
                   <p className="text-[11px] text-muted-foreground mt-0.5">
-                    Create tasks, notes and events by messaging your bot on Telegram.
+                    {t('settings:telegramBotDescription')}
                   </p>
                 </div>
                 {/* Status badge */}
@@ -2611,15 +2578,15 @@ export function Settings() {
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${telegramBotStatus.running ? 'bg-emerald-400' : 'bg-muted-foreground/50'}`}
                   />
-                  {telegramBotStatus.running ? telegramBotStatus.username || 'Online' : 'Offline'}
+                  {telegramBotStatus.running ? telegramBotStatus.username || t('settings:statusOnline') : t('settings:statusOffline')}
                 </Badge>
               </div>
 
               {telegramBotStatus.running ? (
                 <div className="flex items-center justify-between p-3 rounded-lg bg-emerald-500/8 border border-emerald-500/20">
                   <p className="text-xs text-emerald-700 dark:text-emerald-400">
-                    Bot is running as <strong>{telegramBotStatus.username}</strong>. Messages are
-                    being processed.
+                    {t('settings:botRunningAsPart1')} <strong>{telegramBotStatus.username}</strong>.{' '}
+                    {t('settings:botRunningAsPart2')}
                   </p>
                   <Button
                     size="sm"
@@ -2627,13 +2594,13 @@ export function Settings() {
                     onClick={handleTelegramDisconnect}
                     className="h-7 text-xs ml-4 shrink-0 text-destructive border-destructive/30 hover:bg-destructive/10"
                   >
-                    Disconnect
+                    {t('settings:disconnectButton')}
                   </Button>
                 </div>
               ) : (
                 <div className="space-y-2">
                   <Label htmlFor="telegram-token" className="text-xs">
-                    Bot Token
+                    {t('settings:botTokenLabel')}
                   </Label>
                   <div className="flex gap-2">
                     <div className="relative flex-1">
@@ -2664,7 +2631,7 @@ export function Settings() {
                       disabled={telegramTesting || !telegramToken.trim()}
                       onClick={handleTelegramTest}
                     >
-                      {telegramTesting ? <RefreshCw className="h-3 w-3 animate-spin" /> : 'Test'}
+                      {telegramTesting ? <RefreshCw className="h-3 w-3 animate-spin" /> : t('settings:testButton')}
                     </Button>
                     <Button
                       size="sm"
@@ -2675,12 +2642,12 @@ export function Settings() {
                       {telegramConnecting ? (
                         <RefreshCw className="h-3 w-3 mr-1 animate-spin" />
                       ) : null}
-                      Connect
+                      {t('settings:connectButton')}
                     </Button>
                   </div>
                   <p className="text-[11px] text-muted-foreground leading-snug">
-                    Create a bot via <strong>@BotFather</strong> on Telegram, copy the token, and
-                    click Connect. The bot starts automatically on next launch.
+                    {t('settings:createBotHintPart1')} <strong>@BotFather</strong>{' '}
+                    {t('settings:createBotHintPart2')}
                   </p>
                 </div>
               )}
@@ -2689,7 +2656,7 @@ export function Settings() {
             {/* Allowed senders (inbound access control) */}
             <div className="space-y-2 border-t pt-4">
               <Label htmlFor="telegram-allowlist" className="text-xs font-medium">
-                Allowed senders
+                {t('settings:allowedSendersLabel')}
               </Label>
               <Textarea
                 id="telegram-allowlist"
@@ -2699,10 +2666,9 @@ export function Settings() {
                 onChange={(e) => setTelegramAllowlist(e.target.value)}
               />
               <p className="text-[11px] text-muted-foreground leading-snug">
-                Controls <strong>who may message this bot</strong> — one Telegram @username or
-                numeric chat ID per line. This is an <strong>incoming</strong> access filter only;
-                it does not by itself let Atlas send you alerts (see delivery below). Leave empty to
-                allow all senders — recommended only for private bots.
+                {t('settings:allowedSendersHintPart1')} <strong>{t('settings:allowedSendersWhoMayMessage')}</strong>{' '}
+                {t('settings:allowedSendersHintPart2')} <strong>{t('settings:allowedSendersIncoming')}</strong>{' '}
+                {t('settings:allowedSendersHintPart3')}
               </p>
               <div className="flex justify-end">
                 <Button
@@ -2713,7 +2679,7 @@ export function Settings() {
                   className="h-7 text-xs gap-1.5"
                 >
                   <Save className="h-3 w-3" />
-                  {savingAllowlist ? 'Saving…' : 'Save Allowlist'}
+                  {savingAllowlist ? t('common:saving') : t('settings:saveAllowlistButton')}
                 </Button>
               </div>
 
@@ -2734,27 +2700,27 @@ export function Settings() {
                   const name = entry.replace(/^@/, '').toLowerCase();
                   // Telegram requires bot usernames to end in "bot" — bots can't receive pushes.
                   if (isAt && name.endsWith('bot')) {
-                    return { label: "Bot — can't receive alerts", tone: 'muted' };
+                    return { label: t('settings:classifyBotCannotReceive'), tone: 'muted' };
                   }
                   const matches =
                     reachable &&
                     ((isAt && !!telegramPushTarget!.username &&
                       telegramPushTarget!.username.toLowerCase() === name) ||
                       (!isAt && String(telegramPushTarget!.chatId) === entry));
-                  if (matches) return { label: 'Receives Atlas alerts', tone: 'ok' };
-                  return { label: 'Can message the bot', tone: 'muted' };
+                  if (matches) return { label: t('settings:classifyReceivesAlerts'), tone: 'ok' };
+                  return { label: t('settings:classifyCanMessageBot'), tone: 'muted' };
                 };
 
                 return (
                   <div className="mt-3 rounded-lg border border-border/60 bg-muted/30 p-3 space-y-2">
                     <div className="flex items-center justify-between">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        Alert delivery
+                        {t('settings:alertDeliveryLabel')}
                       </p>
                       <button
                         type="button"
                         className="text-muted-foreground/60 hover:text-foreground transition-colors"
-                        title="Re-check delivery status"
+                        title={t('settings:recheckDeliveryStatusTooltip')}
                         onClick={() =>
                           tauriAdapter
                             .invoke<any>('telegram:getPushTarget', undefined)
@@ -2770,15 +2736,14 @@ export function Settings() {
                       <div className="flex items-start gap-2 text-xs text-emerald-700 dark:text-emerald-400">
                         <CheckCircle2 className="h-3.5 w-3.5 mt-0.5 shrink-0" />
                         <span>
-                          Atlas can send alerts to {targetUser ? <strong>{targetUser}</strong> : 'your chat'}.
+                          {t('settings:alertsCanSendToPrefix')} {targetUser ? <strong>{targetUser}</strong> : t('settings:yourChatFallback')}.
                         </span>
                       </div>
                     ) : (
                       <div className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-400">
                         <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
                         <span>
-                          Atlas can&rsquo;t send alerts yet. Open Telegram and send your bot any message
-                          — you only need to do this once, and it&rsquo;s remembered across restarts.
+                          {t('settings:alertsCannotSendYet')}
                         </span>
                       </div>
                     )}
@@ -2809,8 +2774,7 @@ export function Settings() {
                     )}
 
                     <p className="text-[10px] text-muted-foreground/70 leading-snug pt-0.5">
-                      Telegram only lets a bot message someone who has messaged it first, so alerts go
-                      to whoever last messaged the bot. Other bots (names ending in “bot”) can&rsquo;t receive alerts.
+                      {t('settings:telegramBotLimitationNote')}
                     </p>
                   </div>
                 );
@@ -2831,7 +2795,7 @@ export function Settings() {
         <DialogContent className="max-w-4xl max-h-[90vh] flex flex-col gap-0 p-0">
           <DialogHeader className="px-5 py-4 border-b shrink-0">
             <div className="flex items-center justify-between">
-              <DialogTitle className="text-base">Application Logs</DialogTitle>
+              <DialogTitle className="text-base">{t('settings:applicationLogsTitle')}</DialogTitle>
               <div className="flex items-center gap-2">
                 {/* Level filter */}
                 <select
@@ -2839,11 +2803,11 @@ export function Settings() {
                   value={logLevelFilter}
                   onChange={(e) => setLogLevelFilter(e.target.value as LogLevel | 'all')}
                 >
-                  <option value="all">All levels</option>
-                  <option value="error">Errors only</option>
-                  <option value="warn">Warn+</option>
-                  <option value="info">Info+</option>
-                  <option value="debug">Debug</option>
+                  <option value="all">{t('settings:logLevelAll')}</option>
+                  <option value="error">{t('settings:logLevelErrors')}</option>
+                  <option value="warn">{t('settings:logLevelWarn')}</option>
+                  <option value="info">{t('settings:logLevelInfo')}</option>
+                  <option value="debug">{t('settings:logLevelDebug')}</option>
                 </select>
                 <Button
                   variant="ghost"
@@ -2851,7 +2815,7 @@ export function Settings() {
                   className="h-7 text-xs gap-1.5"
                   onClick={clearInAppLogs}
                 >
-                  Clear
+                  {t('settings:clearButton')}
                 </Button>
               </div>
             </div>
@@ -2861,13 +2825,13 @@ export function Settings() {
           <div className="flex-1 overflow-y-auto">
             <div className="px-3 py-2 border-b bg-muted/30">
               <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                AI + App Logs ({filteredInAppLogs.length} entries)
+                {t('settings:aiAppLogsHeader', { n: filteredInAppLogs.length })}
               </p>
             </div>
 
             {filteredInAppLogs.length === 0 ? (
               <p className="text-xs text-muted-foreground text-center py-8">
-                No log entries yet. Activity will appear here.
+                {t('settings:noLogEntriesYet')}
               </p>
             ) : (
               <div className="font-mono text-[11px] divide-y divide-border/30">
@@ -2911,7 +2875,7 @@ export function Settings() {
             <div className="px-3 py-2 border-t border-b bg-muted/30 mt-2">
               <div className="flex items-center justify-between">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                  System Logs (Rust backend)
+                  {t('settings:systemLogsLabel')}
                 </p>
                 <Button
                   variant="ghost"
@@ -2921,12 +2885,12 @@ export function Settings() {
                   disabled={loadingLogs}
                 >
                   <RefreshCw className={`h-2.5 w-2.5 ${loadingLogs ? 'animate-spin' : ''}`} />
-                  Load
+                  {t('settings:loadButton')}
                 </Button>
               </div>
             </div>
             <pre className="text-[10px] font-mono text-muted-foreground px-3 py-2 whitespace-pre-wrap break-all max-h-[200px] overflow-y-auto">
-              {loadingLogs ? 'Loading...' : logContent || 'Click Load to fetch system logs.'}
+              {loadingLogs ? t('common:loading') : logContent || t('settings:fetchSystemLogsPrompt')}
             </pre>
           </div>
         </DialogContent>

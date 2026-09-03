@@ -214,12 +214,26 @@ const ROUTINE_ACTION_VERBS: Record<string, string> = {
   create_transmittal: 'Logged a transmittal',
 };
 
-/** Exported for routineNarration.test.ts — the template builder, pinned in isolation. */
+/**
+ * Exported for routineNarration.test.ts — the template builder, pinned in isolation.
+ *
+ * `entry.reasoning` is the model's own 1-2 sentence justification for the step
+ * (captured from `plan.reasoning` in `reportResult`) — appending it is what
+ * turns "created a task" into "created a task because the RFI answer pushes
+ * the pour date." Without it the narration only ever said WHAT happened,
+ * never WHY, which is a PM assistant narrating a log, not talking to you.
+ */
 export function buildRoutineNarration(entry: AgentActionLogEntry): string {
   const verb = ROUTINE_ACTION_VERBS[entry.toolName] ?? `Ran ${entry.toolName.replace(/_/g, ' ')}`;
   const detail = entry.resultSummary?.trim();
   const project = entry.projectName ? ` in **${entry.projectName}**` : '';
-  return detail ? `${verb}${project}: ${detail}` : `${verb}${project}.`;
+  const action = detail ? `${verb}${project}: ${detail}` : `${verb}${project}.`;
+
+  const why = entry.reasoning?.trim();
+  // Too short to say anything real, or just restates the action itself —
+  // either way it adds nothing worth a second clause.
+  if (!why || why.length < 15 || why.toLowerCase() === detail?.toLowerCase()) return action;
+  return `${action} — ${why}`;
 }
 
 function summarizeArgs(args: Record<string, unknown>): string {
