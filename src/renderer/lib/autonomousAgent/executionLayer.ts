@@ -15,6 +15,8 @@ import { appLog, appWarn } from '../../store/useLogStore';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { tauriAdapter } from '../tauriAdapter';
 import { wasApplied } from '../toolOutcome';
+import { getCurrentPresence } from './presenceTracking';
+import { deliverToChat } from './atlasMessenger';
 
 let lastExecutionTime = 0;
 let sessionActionCount = 0;
@@ -137,16 +139,30 @@ export async function executePlan(
       plan,
     };
 
-    // Notify the store so the UI can show an approve/reject prompt
+    // Notify the store so the UI can show an approve/reject prompt — this
+    // feeds the dashboard's AutonomousAgentPanel regardless of presence, so
+    // it's always the backup view even when the primary surface is chat.
     eventBus.emit('agent:approval_required', { approvalRequest }, projectId);
 
-    // Also push to Telegram as inline keyboard — fire-and-forget, no blocking
-    tauriAdapter.invoke('telegram:sendApprovalRequest', {
-      approvalId: approvalRequest.id,
-      toolName: step.toolName,
-      reasoning: plan.reasoning.slice(0, 200),
-      projectName: (step.args as any)?.projectName || projectId,
-    }).catch(() => { /* Telegram may not be configured — non-fatal */ });
+    // At the desk, ask inline in chat instead of reaching for Telegram the
+    // user isn't looking at. Away (or nearby, same as any other alert), keep
+    // the existing Telegram inline-keyboard prompt — fire-and-forget, no
+    // blocking. Either way the SAME `pendingApprovals` entry resolves it.
+    const projectName = (step.args as any)?.projectName || projectId;
+    if (getCurrentPresence() === 'atDesk') {
+      void deliverToChat(
+        `Atlas wants to ${step.toolName.replace(/_/g, ' ')}: ${plan.reasoning}`,
+        projectName,
+        { approvalId: approvalRequest.id }
+      );
+    } else {
+      tauriAdapter.invoke('telegram:sendApprovalRequest', {
+        approvalId: approvalRequest.id,
+        toolName: step.toolName,
+        reasoning: plan.reasoning.slice(0, 200),
+        projectName,
+      }).catch(() => { /* Telegram may not be configured — non-fatal */ });
+    }
 
     return {
       success: false,

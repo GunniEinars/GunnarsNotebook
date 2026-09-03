@@ -1,9 +1,50 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-09-02
-**Version:** 3.38.0
+**Build Date:** 2026-09-03
+**Version:** 3.39.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors (warnings 1584, unchanged) · unit suite 888/888 · release build via `build.ps1` (`Finished release profile [optimized]`, NSIS installer produced)
+**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors (warnings 1592, unchanged) · unit suite 930/930 · release build via `build.ps1` (`Finished release profile [optimized]`, NSIS installer produced)
+
+---
+
+## v3.39.0 (2026-09-03) — Atlas talks back, and cloud backs up cloud
+
+Two independent stability features. First: Atlas's only proactive channel was Telegram, built
+for "away from the desk" — sitting at the computer, Atlas never spoke, it just created a row and
+let a toast flash for three seconds. Second: a cloud provider hitting its own limit (a Gemini
+daily free-tier cap, say) fell straight to the local CPU model even with a second cloud provider
+configured and sitting unused.
+
+- **Presence-aware delivery.** `userPresence` (`'auto' | 'atDesk' | 'away'` — Settings → AI, plus
+  a header quick-toggle) drives a delivery ladder: an in-app chat bubble at the desk, a native
+  Windows toast when nearby (active on the machine, app just unfocused), Telegram when away —
+  deliberately no toast when away, since one popping mid-meeting onto a possibly screen-shared
+  desktop is a privacy risk. `atlasMessenger.ts`'s `deliverAtlasMessage()` is now the ONE
+  chokepoint every outbound alert goes through, replacing five separate `telegram:sendPush` call
+  sites — only one of which was previously gated by the quality/dedup checks. Centralizing found
+  a live bug: `intentRunner.ts` sent the wrong payload key and had likely never actually
+  delivered a scheduled reminder to Telegram.
+- **Approvals render inline in chat**, not just Telegram — `ApprovalCard.tsx`, extracted from
+  `AutonomousAgentPanel.tsx`'s inlined approval list, is shared verbatim between the dashboard and
+  a chat bubble; both resolve the same `pendingApprovals` entry.
+- **Routine writes narrate themselves at the desk** — a cheap templated one-liner, no extra model
+  call — while real judgment-call findings still get full model-composed prose. The old
+  bottom-corner toast for the same action is suppressed at the desk so nothing says the same
+  thing twice.
+- **Cloud-to-cloud-to-local.** `getCloudServiceWithFallback()` tries the configured cloud
+  provider, then any OTHER cloud provider that also holds valid credentials, before the caller's
+  own local fallback ever runs. Streaming only switches providers if the failure happens BEFORE
+  any token was yielded — a mid-stream failure still propagates as before, so two providers'
+  output is never spliced into one garbled answer. Wired into the main chat (streaming and
+  non-streaming), the autonomous loop's cloud planning step, and the Telegram/API-bridge chat.
+  `getCloudService()` (unwrapped, single-provider) is kept exactly as-is for anything that must
+  test/report on ONE specific provider — Settings' "Test Model" and the header status dots.
+- Guard: six new test files across the two features — `presence.test.ts`,
+  `presenceTracking.test.ts`, `atlasMessenger.test.ts`, `useAtlasProactiveStore.test.ts`,
+  `routineNarration.test.ts`, `cloudFallback.test.ts`. Unit suite 900→930.
+
+See `CLAUDE.md` → "Atlas talks back — presence-aware delivery (v3.39.0)" and "Cloud backs up
+cloud before it backs up local (v3.39.0)" for the full rationale.
 
 ---
 

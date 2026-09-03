@@ -62,6 +62,7 @@ export type AppEventType =
   | 'app:project_changed'
   | 'app:user_idle'
   | 'app:user_active'
+  | 'app:window_focus_changed'
   // Timer events for periodic agent checks
   | 'timer:minute'
   | 'timer:five_minutes'

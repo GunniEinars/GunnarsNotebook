@@ -177,6 +177,113 @@ export function getCloudService(): CloudService {
 }
 
 /**
+ * The configured primary, then every OTHER cloud provider that also holds
+ * valid credentials — deduplicated, in a stable order. `openai-compatible`
+ * is never treated as a substitute for anyone else (it's a single custom
+ * endpoint, not a swappable alternative), but it can still be tried AS the
+ * primary with Gemini/OpenRouter as its fallbacks if that's what's selected.
+ */
+export function getCloudServicesInOrder(): CloudService[] {
+  const primary = getCloudService();
+  const candidates = [primary, new GeminiAdapter(), new OpenRouterAdapter()];
+  const seen = new Set<string>();
+  const ordered: CloudService[] = [];
+  for (const svc of candidates) {
+    const name = svc.getProviderName();
+    if (seen.has(name)) continue;
+    seen.add(name);
+    if (svc.isConfigured()) ordered.push(svc);
+  }
+  return ordered;
+}
+
+/**
+ * Cloud-to-cloud-to-local stability chain (v3.39.0): the user's configured
+ * provider running out of quota (a daily free-tier cap, say) used to mean
+ * every request quietly downgraded straight to the local CPU model, even
+ * when a second cloud provider sat configured and unused. This tries the
+ * primary, then any other configured cloud provider, before the CALLER's
+ * own local fallback (routedChat.ts, agentController.ts, planningLayer.ts)
+ * ever needs to run — cloud backs up cloud; local is the last resort.
+ *
+ * Use this for real operational chat/plan calls. Keep `getCloudService()`
+ * (unwrapped, single-provider) for anything that must test or report on ONE
+ * SPECIFIC provider — Settings' "Test Model" button and the header status
+ * dots would be lying about which provider actually answered if this
+ * silently substituted a different one on failure.
+ */
+export function getCloudServiceWithFallback(): CloudService {
+  const services = getCloudServicesInOrder();
+  if (services.length <= 1) return services[0] ?? getCloudService();
+  return new FallbackCloudService(services);
+}
+
+class FallbackCloudService implements CloudService {
+  constructor(private readonly services: CloudService[]) {}
+
+  // Representative of the PRIMARY candidate — these are identity/config
+  // getters and setters, not "make a request" calls, so there is nothing to
+  // retry across providers here.
+  isConfigured(): boolean {
+    return this.services.some((s) => s.isConfigured());
+  }
+  getModel(): string {
+    return this.services[0]?.getModel() ?? '';
+  }
+  setApiKey(key: string): void {
+    this.services[0]?.setApiKey(key);
+  }
+  setModel(model: string): void {
+    this.services[0]?.setModel(model);
+  }
+  getProviderName(): 'openrouter' | 'gemini' | 'openai-compatible' {
+    return this.services[0]?.getProviderName() ?? 'openrouter';
+  }
+  ping(): Promise<boolean> {
+    return this.services[0]?.ping() ?? Promise.resolve(false);
+  }
+
+  async chat(prompt: string, systemPrompt?: string, options?: CloudChatOptions): Promise<CloudResponse> {
+    let lastError: unknown;
+    for (const svc of this.services) {
+      try {
+        return await svc.chat(prompt, systemPrompt, options);
+      } catch (e) {
+        lastError = e;
+        console.warn(`[CloudFallback] ${svc.getProviderName()} chat failed — trying next candidate`, e);
+      }
+    }
+    throw lastError ?? new Error('No cloud provider configured');
+  }
+
+  async *streamChat(
+    messages: Array<{ role: string; content: string }>,
+    options?: CloudChatOptions
+  ): AsyncGenerator<string, void, unknown> {
+    let lastError: unknown;
+    for (const svc of this.services) {
+      let startedYielding = false;
+      try {
+        for await (const chunk of svc.streamChat(messages, options)) {
+          startedYielding = true;
+          yield chunk;
+        }
+        return;
+      } catch (e) {
+        lastError = e;
+        // Once any output has reached the caller, splicing in a second
+        // provider's continuation would produce a garbled, duplicated
+        // answer — a mid-stream failure propagates exactly as it did before
+        // this wrapper existed, letting the caller's own local fallback run.
+        if (startedYielding) throw e;
+        console.warn(`[CloudFallback] ${svc.getProviderName()} stream failed before any output — trying next candidate`, e);
+      }
+    }
+    throw lastError ?? new Error('No cloud provider configured');
+  }
+}
+
+/**
  * Get cloud service synchronously (without React) - uses last known value
  * Useful for non-React contexts
  */

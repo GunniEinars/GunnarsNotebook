@@ -1953,6 +1953,54 @@ export function Settings() {
                 </div>
               )}
             </div>
+
+            {/* Presence — where the user is right now, for how Atlas reaches them */}
+            <div className="mt-5 pt-4 border-t">
+              <div className="text-sm font-medium mb-1">Your presence</div>
+              <div className="text-xs text-muted-foreground mb-3">
+                Whether Atlas talks to you in this chat window, with a Windows notification, or
+                over Telegram. <strong>Auto</strong> derives it from window focus and recent
+                activity. Forcing <strong>Away</strong> reverts to Auto the next time you move the
+                mouse or type, so it cannot stay stuck away after one meeting.
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                {[
+                  {
+                    value: 'auto' as const,
+                    label: '🧭 Auto',
+                    desc: 'Derived from window focus + activity. Recommended.',
+                    color: 'border-green-500/50 bg-green-500/5',
+                  },
+                  {
+                    value: 'atDesk' as const,
+                    label: '🖥️ At desk',
+                    desc: 'Always chat-only — no Telegram, no OS toast.',
+                    color: 'border-blue-500/50 bg-blue-500/5',
+                  },
+                  {
+                    value: 'away' as const,
+                    label: '🚪 Away',
+                    desc: 'Telegram only, no on-screen popups. Reverts to Auto on activity.',
+                    color: 'border-amber-500/50 bg-amber-500/5',
+                  },
+                ].map((option) => (
+                  <button
+                    key={option.value}
+                    onClick={() => patchAiDraft({ userPresence: option.value })}
+                    className={`p-3 rounded-lg border-2 text-left transition-all ${
+                      (aiDraft.userPresence || 'auto') === option.value
+                        ? `${option.color} ring-2 ring-primary/30`
+                        : 'border-border hover:border-muted-foreground/30'
+                    }`}
+                  >
+                    <div className="font-medium text-sm mb-1">{option.label}</div>
+                    <div className="text-[10px] text-muted-foreground leading-tight">
+                      {option.desc}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
           </CardContent>
         </Card>
 

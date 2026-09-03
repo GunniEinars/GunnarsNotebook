@@ -9,6 +9,7 @@ import { cn } from '@/shared/utils/cn';
 import { NavLink } from 'react-router-dom';
 import { useAgentNotifications } from '../../lib/autonomousAgent/useAgentNotifications';
 import { NAV_ITEMS, type NavItem } from './navItems';
+import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
 
 interface LayoutProps {
   children: ReactNode;
@@ -34,6 +35,11 @@ export function Layout({ children }: LayoutProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const location = useLocation();
   const { t } = useTranslation(['nav', 'layout']);
+
+  // Opening the Atlas panel is "reading" whatever it posted proactively while closed.
+  useEffect(() => {
+    if (isChatOpen) useAtlasProactiveStore.getState().markRead();
+  }, [isChatOpen]);
   // item.name stays the stable English identifier — smartRouter's navigation-intent
   // matching and Icelandic aliases key off it regardless of display language.
   const navLabel = (item: NavItem) => t(`nav:${item.href}`, item.name);

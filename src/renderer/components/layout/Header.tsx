@@ -5,6 +5,8 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { cn } from '@/shared/utils/cn';
 import { AiActionsPanel } from '../ai/AiActionsPanel';
 import { AiStatusDots } from '../ai/AiStatusDots';
+import { PresenceToggle } from '../ai/PresenceToggle';
+import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -29,6 +31,7 @@ export function Header({
 }) {
   const location = useLocation();
   const { t } = useTranslation(['nav', 'layout']);
+  const atlasUnreadCount = useAtlasProactiveStore((s) => s.unreadCount);
   // item.name stays the stable English identifier — smartRouter's navigation-intent
   // matching and Icelandic aliases key off it regardless of display language.
   const navLabel = (item: NavItem) => t(`nav:${item.href}`, item.name);
@@ -99,6 +102,9 @@ export function Header({
         {/* AI Connection Status */}
         <AiStatusDots />
 
+        {/* Where Atlas should reach the user — chat, OS toast, or Telegram */}
+        <PresenceToggle />
+
         {/* AI Actions Panel */}
         <AiActionsPanel />
 
@@ -111,7 +117,7 @@ export function Header({
           aria-controls="ai-assistant-panel"
           aria-label={isChatOpen ? t('layout:closeAtlasPanel') : t('layout:openAtlasPanel')}
           className={cn(
-            'transition-all duration-200',
+            'relative transition-all duration-200',
             isChatOpen
               ? 'bg-primary text-primary-foreground'
               : 'border-primary/30 bg-primary/5 hover:bg-primary/10 hover:border-primary/50'
@@ -119,6 +125,14 @@ export function Header({
         >
           <Bot className="mr-2 h-4 w-4" aria-hidden="true" />
           {isChatOpen ? t('layout:closeAtlas') : 'Atlas'}
+          {!isChatOpen && atlasUnreadCount > 0 && (
+            <span
+              className="absolute -top-1.5 -right-1.5 h-4 min-w-4 px-0.5 rounded-full bg-primary text-primary-foreground text-[10px] font-bold flex items-center justify-center"
+              aria-label={t('layout:unreadAtlasMessages', { n: atlasUnreadCount })}
+            >
+              {atlasUnreadCount > 9 ? '9+' : atlasUnreadCount}
+            </span>
+          )}
         </Button>
 
         {/* User Menu */}

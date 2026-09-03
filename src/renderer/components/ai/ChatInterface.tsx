@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 // Note: AI Diagnostics and Debug features have been moved to Settings page
 import type { AIProvider } from '@/shared/types';
-import { agentController } from '@/renderer/lib/agentController';
+import { agentController, MAIN_CHAT_CONVERSATION_ID } from '@/renderer/lib/agentController';
 import { initCloudServicesFromDB } from '@/renderer/lib/cloudProviderFactory';
 import { tauriAdapter } from '@/renderer/lib/tauriAdapter';
 import { ConfirmDialog } from '../ui/confirm-dialog';
@@ -33,6 +33,9 @@ import { ConfirmDialog } from '../ui/confirm-dialog';
 import type { ToolCall } from '@/shared/types';
 
 import { useAiConversationStore } from '../../store/useAiConversationStore';
+import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
+import { ApprovalCard } from './ApprovalCard';
+import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { MODELS } from '../../lib/models';
 import { formatTime } from '../../lib/dateFormat';
 
@@ -71,6 +74,22 @@ const modelLabels: Record<string, string> = {
   'OpenRouter-Fallback': 'Cloud Fallback',
 };
 
+/**
+ * Renders the same ApprovalCard the dashboard uses, for a chat message that
+ * carries an `approvalId`. Resolves through `useAutonomousAgentStore` live —
+ * approving here, on the dashboard, or via Telegram are the same request, so
+ * once it's gone (approved/rejected anywhere) the card just disappears.
+ */
+function InlineApproval({ approvalId }: { approvalId: string }) {
+  const request = useAutonomousAgentStore((s) => s.pendingApprovals.find((r) => r.id === approvalId));
+  if (!request) return null;
+  return (
+    <div className="mt-3">
+      <ApprovalCard request={request} />
+    </div>
+  );
+}
+
 export function ChatInterface() {
   const params = useParams();
   const { t } = useTranslation(['ai', 'common']);
@@ -94,7 +113,7 @@ export function ChatInterface() {
     () => typeof localStorage !== 'undefined' && localStorage.getItem('gunnars-local-mode-hint-dismissed') === '1'
   );
   const [serverStatus, setServerStatus] = useState<any[]>([]);
-  const [conversationId] = useState('default-main-chat');
+  const [conversationId] = useState(MAIN_CHAT_CONVERSATION_ID);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
   // Ensure shared conversation store has this conversation
@@ -102,6 +121,33 @@ export function ChatInterface() {
     useAiConversationStore.getState().getOrCreateConversation(conversationId, 'chat');
     useAiConversationStore.getState().setActiveConversation(conversationId);
   }, [conversationId]);
+
+  // Atlas can post here on its own — a proactive finding or routine narration
+  // from the autonomous loop, not a reply to something typed here. This panel
+  // stays mounted for the app's life (Layout only CSS-slides it), so a plain
+  // subscription is enough — no "queue while closed" dance needed.
+  const proactiveSeenRef = useRef(0);
+  useEffect(() => {
+    proactiveSeenRef.current = useAtlasProactiveStore.getState().messages.length;
+    const unsubscribe = useAtlasProactiveStore.subscribe((state) => {
+      const newOnes = state.messages.slice(proactiveSeenRef.current);
+      if (newOnes.length === 0) return;
+      proactiveSeenRef.current = state.messages.length;
+      setMessages((prev) => [
+        ...prev,
+        ...newOnes.map(
+          (m): Message => ({
+            role: 'assistant',
+            content: m.content,
+            timestamp: new Date(m.timestamp),
+            agentName: 'Atlas',
+            metadata: m.metadata,
+          })
+        ),
+      ]);
+    });
+    return unsubscribe;
+  }, []);
   const [warmupStatus, setWarmupStatus] = useState<{ isWarmingUp: boolean; modelName: string }>({
     isWarmingUp: false,
     modelName: '',
@@ -720,6 +766,11 @@ export function ChatInterface() {
               >
                 <CardContent className="p-3">
                   <p className="text-sm whitespace-pre-wrap">{message.content}</p>
+
+                  {/* Atlas asked for a decision while the user was at their desk */}
+                  {typeof message.metadata?.approvalId === 'string' && (
+                    <InlineApproval approvalId={message.metadata.approvalId} />
+                  )}
 
                   {/* Display generated image if present */}
                   {message.metadata?.imagePath && (

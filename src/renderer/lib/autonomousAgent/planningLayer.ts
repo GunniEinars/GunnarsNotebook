@@ -11,7 +11,7 @@
 
 import { ollamaService } from '../ollamaService';
 import { cloudAvailable } from '../aiRouting';
-import { getCloudService, isAnyCloudConfigured } from '../cloudProviderFactory';
+import { getCloudServiceWithFallback, isAnyCloudConfigured } from '../cloudProviderFactory';
 import { MODELS } from '../models';
 import { getRecentHistoryForProject, getRecentNoteCountForProject } from './reportingLayer';
 import { getRecentFeedback, formatFeedbackForPrompt } from './agentFeedbackService';
@@ -302,7 +302,10 @@ export async function generatePlan(
 // ── AI execution paths ─────────────────────────────────────────────────────────
 
 async function planViaCloud(userPrompt: string, maxActions = 1): Promise<string> {
-  const cloud = getCloudService();
+  // Cloud-to-cloud-to-local: this already sits inside a caller-level try/catch
+  // that falls back to the local model on ANY throw — trying a second cloud
+  // provider here means that local fallback only fires once BOTH clouds fail.
+  const cloud = getCloudServiceWithFallback();
   const response = await cloud.chat(userPrompt, SYSTEM_PROMPT_CLOUD, {
     temperature: 0.2,
     maxTokens: maxActions > 1 ? 1200 : 600,

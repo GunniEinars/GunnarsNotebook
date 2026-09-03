@@ -18,12 +18,7 @@ import {
   resolveWriteTarget,
 } from './targetResolution';
 import { recordAiCreation } from '../store/useAiAuditStore';
-import {
-  validateAlertMessage,
-  composeAlert,
-  isDuplicateAlert,
-  rememberAlert,
-} from './autonomousAgent/alertQuality';
+import { deliverAtlasMessage } from './autonomousAgent/atlasMessenger';
 
 // Custom event to signal data changes for UI refresh
 import { DATA_CHANGED_EVENT } from './constants';
@@ -2223,47 +2218,47 @@ export class ToolExecutor {
         case 'send_telegram_message': {
           const raw = (toolCall.args.message || toolCall.args.text || '') as string;
 
-          // Quality gate — a small local model authors this text; never let a
-          // garbled or half-finished alert reach the user's phone.
-          const check = validateAlertMessage(raw);
-          if (!check.ok) {
-            // Intentional non-send: classify as skipped so it is NOT logged as a
-            // successful action and never surfaces a "sent" toast to the user.
-            return {
-              content:
-                `Telegram alert BLOCKED — ${check.reason}. Do NOT resend the same text. ` +
-                `Only alert the user when you can write a COMPLETE, understandable sentence that names ` +
-                `the project, the concrete problem, and why it matters right now. If you cannot, output {"action":"none"}.`,
-              metadata: { skipped: true, reason: 'alert_blocked' },
-            };
-          }
+          // Presence-aware delivery: chat bubble at the desk, an OS toast when
+          // nearby, Telegram when away — see atlasMessenger.ts. The quality gate
+          // inside it applies regardless of channel; a small local model authors
+          // this text and a garbled/half-finished alert must never reach the user.
+          const result = await deliverAtlasMessage({
+            text: raw,
+            project: toolCall.args.project as string | undefined,
+            reason: toolCall.args.reason as string | undefined,
+          });
 
-          const text = composeAlert(
-            check.text,
-            toolCall.args.project as string | undefined,
-            toolCall.args.reason as string | undefined
-          );
-
-          // Suppress repeats — Atlas re-observes on every loop and used to re-send
-          // the identical alert each cycle.
-          if (isDuplicateAlert(text)) {
-            return {
-              content:
-                'Telegram alert SUPPRESSED — an identical/near-identical alert was already sent to the user recently. Do not repeat it; take a different action or output {"action":"none"}.',
-              metadata: { skipped: true, reason: 'alert_duplicate' },
-            };
+          switch (result.status) {
+            case 'blocked':
+              // Intentional non-send: classify as skipped so it is NOT logged as a
+              // successful action and never surfaces a "sent" toast to the user.
+              return {
+                content:
+                  `Telegram alert BLOCKED — ${result.reason}. Do NOT resend the same text. ` +
+                  `Only alert the user when you can write a COMPLETE, understandable sentence that names ` +
+                  `the project, the concrete problem, and why it matters right now. If you cannot, output {"action":"none"}.`,
+                metadata: { skipped: true, reason: 'alert_blocked' },
+              };
+            case 'duplicate':
+              // Suppress repeats — Atlas re-observes on every loop and used to re-send
+              // the identical alert each cycle.
+              return {
+                content:
+                  'Telegram alert SUPPRESSED — an identical/near-identical alert was already sent to the user recently. Do not repeat it; take a different action or output {"action":"none"}.',
+                metadata: { skipped: true, reason: 'alert_duplicate' },
+              };
+            case 'telegram_failed':
+              return {
+                content:
+                  'Telegram push failed — bot not configured or no chat history yet. Ask the user to send the bot a message first.',
+                metadata: { isError: true },
+              };
+            case 'sent':
+              return { content: `Notification sent (${result.channel}): "${result.text}"` };
           }
-
-          const sent = await tauriAdapter.invoke<boolean>('telegram:sendPush', { text });
-          if (sent) {
-            rememberAlert(text);
-            return { content: `Telegram notification sent: "${text}"` };
-          }
-          return {
-            content:
-              'Telegram push failed — bot not configured or no chat history yet. Ask the user to send the bot a message first.',
-            metadata: { isError: true },
-          };
+          // Exhaustive above (AtlasDeliveryResult is a closed union) — this is
+          // unreachable, just satisfying static fallthrough analysis.
+          return { content: 'Notification delivery status unknown.', metadata: { isError: true } };
         }
 
         case 'list_knowledge_bases':

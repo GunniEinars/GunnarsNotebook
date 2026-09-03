@@ -49,6 +49,7 @@ import { ReminderManager } from './components/ReminderManager';
 import { JobTracker } from './components/JobTracker';
 import { CommandPalette } from './components/CommandPalette';
 import { initRendererToolBridge, shutdownRendererToolBridge } from './lib/rendererToolBridge';
+import { initPresenceTracking, shutdownPresenceTracking } from './lib/autonomousAgent/presenceTracking';
 import { hydrateAllDurableState } from './lib/durableState';
 import { ollamaService } from './lib/ollamaService';
 import { aiMonitor } from './lib/aiMonitor';
@@ -105,6 +106,10 @@ function App() {
 
     initRendererToolBridge();
 
+    // Feeds Atlas's presence resolution (chat vs OS toast vs Telegram) with real
+    // window-focus/activity signals — see lib/autonomousAgent/presenceTracking.ts.
+    initPresenceTracking();
+
     // Phase 8B: Start background AI monitor for overdue tasks and deadline checks
     aiMonitor.start();
 
@@ -121,6 +126,7 @@ function App() {
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       shutdownRendererToolBridge();
+      shutdownPresenceTracking();
       aiMonitor.stop();
     };
   }, []);

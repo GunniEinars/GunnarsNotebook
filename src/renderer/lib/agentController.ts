@@ -29,7 +29,7 @@ import { appError } from '../store/useLogStore';
 import { renderWorkingSet, clearWorkingSet, WORKING_SET_CAP } from './workingSet';
 import { useAiConversationStore } from '../store/useAiConversationStore';
 import {
-  getCloudService,
+  getCloudServiceWithFallback,
   setCachedCloudProvider,
   initCloudServicesFromDB,
 } from './cloudProviderFactory';
@@ -539,6 +539,9 @@ function getCurrentDateTime(): {
 // ============================================================================
 // AGENT CONTROLLER CLASS
 // ============================================================================
+
+/** The one Atlas main-chat conversation — the header panel's `ChatInterface` reads this same id. */
+export const MAIN_CHAT_CONVERSATION_ID = 'default-main-chat';
 
 export class AgentController {
   private static readonly MAX_CONTENT_SIZE = 100 * 1024; // 100KB
@@ -1133,7 +1136,9 @@ export class AgentController {
 
     // Get cloud provider setting
     // Compute cloud service based on provider setting
-    const cloudService = getCloudService();
+    // Cloud-to-cloud-to-local: the primary provider is backed by any other
+    // configured cloud provider before this method's own Ollama fallback runs.
+    const cloudService = getCloudServiceWithFallback();
     const useCloudConfigured = cloudService.isConfigured();
     const providerName = cloudService.getProviderName();
 
@@ -2854,7 +2859,8 @@ User's original request: "${message}"`;
     // AI MODE ROUTING: CLOUD, HYBRID, or OLLAMA
     // =========================================================================
     const { aiProvider } = useAiSettingsStore.getState();
-    const cloudSvc = getCloudService();
+    // Cloud-to-cloud-to-local: same fallback chain as the streaming path above.
+    const cloudSvc = getCloudServiceWithFallback();
     const useCloud =
       providerUsesCloud(aiProvider) && cloudSvc.isConfigured();
     const policy = getModePolicy(aiProvider, useCloud);
@@ -3151,7 +3157,7 @@ User's original request: "${message}"`;
     // IMPORTANT: Never trim tool confirmations ("Done —", "created", "logged") — these
     // prevent hallucination on the next turn by showing the model what was already done.
     const { aiProvider: _trimProvider } = useAiSettingsStore.getState();
-    const trimCloudSvc = getCloudService();
+    const trimCloudSvc = getCloudServiceWithFallback();
     const trimUseCloud =
       (_trimProvider === 'openrouter' || _trimProvider === 'hybrid') && trimCloudSvc.isConfigured();
     const trimPolicy = getModePolicy(_trimProvider, trimUseCloud);
@@ -3177,7 +3183,7 @@ User's original request: "${message}"`;
     // Conversation length management — use policy-driven maxHistoryTurns.
     // Each turn = 1 user message + 1 assistant message = 2 history entries.
     const { aiProvider, compressionThreshold, keepRecentMessages } = useAiSettingsStore.getState();
-    const histCloudSvc = getCloudService();
+    const histCloudSvc = getCloudServiceWithFallback();
     const histUseCloud =
       providerUsesCloud(aiProvider) && histCloudSvc.isConfigured();
     const histPolicy = getModePolicy(aiProvider, histUseCloud);
@@ -3226,7 +3232,7 @@ User's original request: "${message}"`;
 
     // Check policy - local mode uses sliding window only, no generative summary
     const { aiProvider: _comprProvider } = useAiSettingsStore.getState();
-    const comprCloudSvc = getCloudService();
+    const comprCloudSvc = getCloudServiceWithFallback();
     const comprUseCloud =
       (_comprProvider === 'openrouter' || _comprProvider === 'hybrid') &&
       comprCloudSvc.isConfigured();
@@ -3327,6 +3333,29 @@ User's original request: "${message}"`;
         })
       );
     }
+  }
+
+  /**
+   * Append an assistant message Atlas is sending UNPROMPTED — a proactive
+   * chat-delivered finding or routine narration, not a reply to a request.
+   * Everything else that touches `context.history` goes through
+   * `processMessageStream`'s request/response cycle; this is the one
+   * additive exception, so a restarted app and a later "what did you find"
+   * question both still see it.
+   */
+  async recordAssistantNotice(
+    text: string,
+    opts?: { conversationId?: string; projectId?: string; agentName?: string; metadata?: Record<string, any> }
+  ): Promise<void> {
+    const conversationId = opts?.conversationId ?? MAIN_CHAT_CONVERSATION_ID;
+    const context = await this.getContext(conversationId, opts?.projectId);
+    context.history.push({
+      role: 'assistant',
+      content: text,
+      agentName: opts?.agentName ?? 'Atlas',
+      metadata: opts?.metadata,
+    });
+    await this.saveContext(context);
   }
 
   // ============================================================================

@@ -1,6 +1,6 @@
 [package]
 name = "gunnars-notebook"
-version = "3.38.2"
+version = "3.39.0"
 edition = "2021"
 
 [build-dependencies]
@@ -33,6 +33,7 @@ tower-http = { version = "0.5", features = ["cors"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-shell = "2"
+tauri-plugin-notification = "2"
 open = "5.3.3"
 
 # Image resizing for vision model (CPU-efficient inference needs smaller images)

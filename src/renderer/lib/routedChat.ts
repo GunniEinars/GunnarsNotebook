@@ -18,7 +18,7 @@
  * the tool bridge did not cover.
  */
 import { cloudAvailable } from './aiRouting';
-import { getCloudService } from './cloudProviderFactory';
+import { getCloudServiceWithFallback } from './cloudProviderFactory';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { explainCloudFailure } from './cloudErrors';
@@ -86,7 +86,9 @@ export async function routedChat(
   }
 
   try {
-    const cloud = getCloudService();
+    // Cloud-to-cloud-to-local: tries every configured cloud provider before
+    // this function's own local fallback ever runs — see cloudProviderFactory.ts.
+    const cloud = getCloudServiceWithFallback();
     const res = await cloud.chat(prompt, system, { temperature, maxTokens });
     return { text: (res.response || '').trim(), usedCloud: true };
   } catch (e) {

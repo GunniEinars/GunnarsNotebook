@@ -1,9 +1,33 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.38.0
-**Last Updated:** 2026-09-02
+**Version:** 3.39.0
+**Last Updated:** 2026-09-03
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 888/888 · release build PASS via `build.ps1`
+**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 930/930 · release build PASS via `build.ps1`
+
+> **v3.39.0 (2026-09-03) — Atlas talks back, and cloud backs up cloud.** Atlas's only proactive
+> channel was Telegram — sitting at the desk, it never spoke, just created a row and let a toast
+> flash. New `userPresence` setting (`auto`/`atDesk`/`away`, Settings + a header quick-toggle)
+> drives a delivery ladder: an in-app chat bubble at the desk, a native Windows toast when nearby
+> but unfocused, Telegram when away — deliberately no toast when away, since one popping mid-
+> meeting onto a possibly screen-shared desktop is a privacy risk. `atlasMessenger.ts`'s
+> `deliverAtlasMessage()` is now the ONE chokepoint every outbound alert goes through, replacing
+> five separate `telegram:sendPush` call sites (only one of which was previously quality-gated) —
+> centralizing found a live bug where `intentRunner.ts` sent the wrong payload key and had likely
+> never actually delivered a scheduled reminder. Approval requests now render as an interactive
+> card inline in chat (`ApprovalCard.tsx`, extracted from the dashboard panel, shared verbatim
+> between both surfaces — same underlying request either way), and a routine successful write
+> gets a cheap templated one-line narration at the desk while real findings still get full
+> model-composed prose. Separately: `getCloudServiceWithFallback()` now tries the configured
+> cloud provider, then any OTHER configured cloud provider, before ever falling back to the local
+> model — a Gemini daily-quota exhaustion no longer silently downgrades every request to the CPU
+> model while a configured OpenRouter key sits unused. Streaming only switches providers before
+> any token has been yielded, so a mid-stream failure never splices two providers' output
+> together. Wired into the main chat, the autonomous loop's cloud planning step, and the
+> Telegram/API-bridge chat; the single-provider `getCloudService()` is kept as-is for Settings'
+> "Test Model" and the header status dots, which must report on one specific provider, not
+> whichever one happened to answer. Unit suite 900→930. See `BUILD_STATUS.md` → v3.39.0 and
+> `CLAUDE.md` → "Atlas talks back" / "Cloud backs up cloud".
 
 > **v3.38.0 (2026-09-02) — Atlas defaults to live, and two bugs that only showed up once it ran.**
 > The app had built substantial "ultimate PM" scaffolding — full register write coverage, the

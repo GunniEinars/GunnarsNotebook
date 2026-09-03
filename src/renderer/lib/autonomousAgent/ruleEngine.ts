@@ -11,6 +11,7 @@ import { ipc } from '../ipc';
 import type { AgentObservation } from './types';
 import { appLog } from '../../store/useLogStore';
 import { v4 as uuidv4 } from 'uuid';
+import { deliverAtlasMessage } from './atlasMessenger';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -195,7 +196,7 @@ async function executeRuleAction(rule: WorkflowRule, obs: AgentObservation): Pro
     }
     case 'send_telegram': {
       const message = interpolate((args['message'] as string) || `Workflow rule triggered: ${rule.name} in ${obs.projectName}`, obs);
-      await tauriAdapter.invoke('telegram:sendPush', { text: message });
+      await deliverAtlasMessage({ text: message, project: obs.projectName });
       break;
     }
   }

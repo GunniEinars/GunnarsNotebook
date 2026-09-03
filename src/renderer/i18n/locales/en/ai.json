@@ -137,5 +137,12 @@
   "overdueTasks": "Overdue tasks",
   "upcomingDeadlines": "Upcoming deadlines",
   "staleProjects": "Stale projects",
-  "allClearProductiveDay": "All clear — have a productive day!"
+  "allClearProductiveDay": "All clear — have a productive day!",
+  "presenceTooltip": "Where should Atlas reach you? Chat, a toast, or Telegram.",
+  "presenceAuto": "Auto",
+  "presenceAtDesk": "At desk",
+  "presenceAway": "Away",
+  "presenceResolvedAtDesk": "At desk",
+  "presenceResolvedNearby": "Nearby",
+  "presenceResolvedAway": "Away"
 }

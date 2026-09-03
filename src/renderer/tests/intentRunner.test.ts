@@ -42,11 +42,18 @@ vi.mock('../lib/tauriAdapter', () => ({
       if (cmd === 'task:get') return tasks[args.id] ?? null;
       if (cmd === 'rfi:list') return rfis;
       if (cmd === 'deliverable_list') return deliverables;
-      if (cmd === 'telegram:sendPush') { pushed.push(args.message); return true; }
+      if (cmd === 'telegram:sendPush') { pushed.push(args.text); return true; }
       return null;
     },
     listen: async () => () => {},
   },
+}));
+
+// This file predates presence — every `notify` intent is expected to reach
+// Telegram, which is what 'away' resolves to. Presence-specific routing is
+// covered by atlasMessenger.test.ts.
+vi.mock('../lib/autonomousAgent/presenceTracking', () => ({
+  getCurrentPresence: () => 'away',
 }));
 
 import { runDueIntents, renderPendingIntentsForPrompt } from '../lib/autonomousAgent/intentRunner';

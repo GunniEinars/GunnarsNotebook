@@ -1335,9 +1335,12 @@ downgrade in safety.
   mitigations"* for risks already open. If you add a register to the observation, render its ids.
   Guard: `planningPromptIds.test.ts` (and it asserts no section carries an affirmative
   `create_*` instruction for rows that already exist).
-- **Approval gate:** all `create_*` register tools require approval; alerts go to Telegram with ✅/❌
-  inline keyboard. Outbound alerts pass `alertQuality.ts` (rejects truncated/short/garbled/repetitive
-  text, 6h dedup, `⚠️ Atlas alert — <project>` header) — never a raw model fragment.
+- **Approval gate:** all `create_*` register tools require approval; the request renders as an
+  inline chat card at the desk or Telegram's ✅/❌ inline keyboard otherwise (v3.39.0 — see "Atlas
+  talks back," above) — both resolve the same `pendingApprovals` entry. Outbound alerts pass
+  `alertQuality.ts` (rejects truncated/short/garbled/repetitive text, 6h dedup) via
+  `atlasMessenger.ts`, which adds the `⚠️ Atlas alert — <project>` header only for the Telegram
+  channel — never a raw model fragment on any channel.
 - **The alert repetition gate must not eat enumerations.** `hasExcessiveRepetition` rejected any
   repeated 3-word sequence, but *any* alert listing two items in parallel repeats the stock phrase —
   and Icelandic repeats more of it than English because the qualifier trails the noun. Three of six
@@ -1352,7 +1355,8 @@ downgrade in safety.
   UI at `/memory`. `atlasMemory.ts` has 4 spam guards (tool gate, keyword gate, dedup, 5/day cap).
 - **Self-trigger suppression:** 90s cooldown after each action so Atlas doesn't re-observe its own writes.
 - **Multi-action:** urgency > 9 → 2 actions/cycle; steps 2+ bypass the inter-step rate limit.
-- **Fallback:** cloud failure → local; TTF timeout → consent dialog or auto-fallback.
+- **Fallback:** cloud failure → the OTHER configured cloud provider → local (v3.39.0, see "Cloud
+  backs up cloud," below); TTF timeout → consent dialog or auto-fallback.
 
 ### Atlas defaults to live (v3.38.0)
 
@@ -1395,6 +1399,87 @@ re-check (every returned item's own `Start` re-validated against the window) cor
 down to the true 10. Recurring meetings expanded onto their real occurrence dates, not just the
 series master. `scripts/outlook_calendar.ps1`'s header now records this as verified rather than
 "not yet proven" — do not remove the re-check on the theory that `Restrict()` can be trusted here.
+
+### Atlas talks back — presence-aware delivery (v3.39.0)
+
+Atlas's only proactive channel was Telegram, built for "away from the desk." Sitting at the
+computer, Atlas never spoke — a task got created, a toast flashed for three seconds, and that
+was the entire communication. `userPresence` (`'auto' | 'atDesk' | 'away'`, Settings → AI, plus
+a header quick-toggle `PresenceToggle.tsx`) now drives a delivery ladder for every message Atlas
+would otherwise blindly send to Telegram: an in-app chat bubble **at the desk**, a native
+Windows toast when **nearby** (active on the machine, app just unfocused — auto-resolved only,
+not a user-facing option), or **Telegram** when **away**. `'away'` deliberately gets no toast —
+one popping mid-meeting onto a possibly screen-shared desktop is a privacy risk, not just noise.
+
+- **One new chokepoint, five old ones.** `src/renderer/lib/autonomousAgent/atlasMessenger.ts`'s
+  `deliverAtlasMessage()` is now the only place that composes/gates/sends an alert-class
+  message. Before this, only the `send_telegram_message` tool handler in `toolExecutor.ts` ran
+  text through `alertQuality.ts`'s quality/dedup gate — `AutonomousAgent.ts`'s "ask" flow,
+  `intentRunner.ts`, `reportingLayer.ts`'s daily digest and `ruleEngine.ts` each fired
+  `telegram:sendPush` directly, ungated. **Found while centralizing: `intentRunner.ts` sent
+  `{ message }` but the Rust command expects `{ text }`** — scheduled-intent Telegram
+  notifications had likely never actually delivered. Dedup fingerprints the RAW validated
+  message, never the channel-specific formatted text, so the same finding switching channels
+  between cycles is still recognised as a repeat.
+- **`src/renderer/lib/presence.ts`** is the pure resolver (`resolvePresence()` →
+  `'atDesk' | 'nearby' | 'away'`, no IPC) — an explicit `atDesk`/`away` setting wins outright;
+  `'auto'` derives from idle-threshold → window focus. **`src/renderer/lib/autonomousAgent/
+  presenceTracking.ts`** owns the side effects the pure resolver deliberately doesn't: a forced
+  `'away'` auto-reverts to `'auto'` the instant real activity is seen, so it can't stay stuck
+  away for weeks after one meeting. Wiring real `mousemove`/`keydown` listeners here also
+  revived a dormant feature — `AutonomousAgent.ts`'s `subscribeToUserActivity()` had listened
+  for `eventBus`'s `'app:user_active'` since it was written, and nothing had ever emitted it.
+- **Approvals render inline in chat, not just Telegram.** `ApprovalCard.tsx` (extracted from
+  `AutonomousAgentPanel.tsx`'s inlined `.map()`, which only needed id-keyed state maps because
+  it wasn't a real component yet) is shared verbatim between the dashboard and a chat message
+  carrying `metadata.approvalId` — both resolve the exact same
+  `useAutonomousAgentStore.pendingApprovals` entry, never a second approval path.
+  `executionLayer.ts`'s approval gate routes to the chat card at the desk, Telegram otherwise.
+- **Two narration types, one presence gate.** At the desk, a routine successful write
+  (`create_task`, `update_rfi`, …) gets a cheap templated one-liner
+  (`reportingLayer.ts`'s `buildRoutineNarration()`, no extra model call) in chat; a real
+  judgment-call finding still gets full model-composed prose via the `send_telegram_message`
+  tool path. The existing bottom-corner toast for significant actions is suppressed at the desk
+  specifically **because** the chat narration already said it — saying the same thing twice is
+  not more helpful.
+- Guard: `presence.test.ts`, `presenceTracking.test.ts`, `atlasMessenger.test.ts`,
+  `useAtlasProactiveStore.test.ts`, `routineNarration.test.ts`.
+
+### Cloud backs up cloud before it backs up local (v3.39.0)
+
+A cloud provider hitting its own limit (a Gemini daily free-tier cap, say) used to mean every
+request quietly downgraded straight to the local CPU model — even with a second cloud provider
+(OpenRouter) sitting configured and unused. `cloudProviderFactory.ts`'s
+`getCloudServiceWithFallback()` returns a `FallbackCloudService` implementing the exact same
+`CloudService` interface every caller already used, so `chat()` and `streamChat()` now try the
+configured primary, then any OTHER cloud provider that also holds valid credentials, before the
+caller's OWN existing local fallback ever runs — cloud backs up cloud; local is the last resort.
+
+- **Streaming never splices two providers' output together.** A `streamChat()` failure only
+  triggers a fallback to the next provider if it happens BEFORE any chunk was yielded (the
+  common shape of a 429/quota/auth failure — it fails on the request, not mid-token-stream). A
+  failure AFTER output has already reached the caller propagates exactly as it did before this
+  wrapper existed; silently switching providers mid-stream would splice a second answer onto a
+  partial one and show a garbled reply.
+- **`getCloudService()` (unwrapped, single-provider) stays exactly as it was** for anything that
+  must test or report on ONE SPECIFIC provider — Settings' "Test Model" button and the header
+  status dots would be lying about which provider actually answered if either silently
+  substituted a different one on failure.
+- **Wired into the three real request-making chokepoints**: the main interactive chat in
+  `agentController.ts` (both the streaming and non-streaming paths, plus the three
+  local-vs-cloud policy checks — those are now correctly "is ANY cloud provider configured,"
+  not just the primary), the autonomous loop's `planningLayer.ts::planViaCloud()` (sits inside
+  the existing cloud→local catch block, so the chain is cloud → cloud → local), and the
+  Telegram/API-bridge chat in `routedChat.ts`.
+- **Deliberately not yet wired**: the ~18 other places that call `getCloudService()` directly for
+  a specific content-generation feature — `atlasGanttService.ts`, `atlasRiskNarrativeService.ts`,
+  `weeklyStatusService.ts`, `digestService.ts`, `kickoffWizardService.ts`, `scaffoldService.ts`,
+  `multiDocSynthesisService.ts`, the catchup handlers, meeting minutes, change-order
+  notifications, playbooks, vision input, email import, finance tracker, photo documentation.
+  Each has its own prompt/tool-schema shape that needs reading before swapping safely — the
+  primitive exists and is tested, so extending coverage is a one-line import swap per file, not
+  a design problem.
+- Guard: `cloudFallback.test.ts`.
 
 ---
 
@@ -1452,6 +1537,7 @@ series master. `scripts/outlook_calendar.ps1`'s header now records this as verif
 | `src-tauri/src/text.rs` | **Character-safe truncation.** Never cut Icelandic text at a byte offset |
 | `src/renderer/lib/durableState.ts` | **Records go in the database, preferences stay in the browser.** Never add a localStorage key for user data |
 | `src/renderer/lib/routedChat.ts` | **One routed chat turn.** Never hand-write "cloud if configured, else local" again |
+| `src/renderer/lib/cloudProviderFactory.ts` | `getCloudServiceWithFallback()` — cloud-to-cloud-to-local. Keep unwrapped `getCloudService()` for single-provider tests/diagnostics only |
 | `src-tauri/src/scheduled_backup.rs` | Automatic backups. A missed window runs at the next opportunity; failures are shown, not logged |
 | `src-tauri/src/backup.rs` | Whole-database backup/restore, coverage derived from `sqlite_master`. Never hand-list tables |
 | `src/renderer/lib/aiRouting.ts` | **The one cloud-routing policy.** `cloudAvailable()` / `providerUsesCloud()` — never re-derive it |
@@ -1475,7 +1561,12 @@ series master. `scripts/outlook_calendar.ps1`'s header now records this as verif
 | `src/renderer/lib/autonomousAgent/executionLayer.ts` | Rate limiting, approval gate, `isWithinCycle` |
 | `src/renderer/lib/autonomousAgent/AutonomousAgent.ts` | Loop, self-trigger suppression, reactive subscriptions |
 | `src/renderer/lib/autonomousAgent/reportingLayer.ts` | Action log (1000-row cap), daily digest / morning brief |
-| `src/renderer/lib/autonomousAgent/alertQuality.ts` | Outbound Telegram alert gate |
+| `src/renderer/lib/autonomousAgent/alertQuality.ts` | Quality/dedup gate for a model-authored alert message — channel-agnostic, feeds `atlasMessenger.ts` |
+| `src/renderer/lib/autonomousAgent/atlasMessenger.ts` | **The one place Atlas decides how a message reaches the user** — chat / OS toast / Telegram by presence. Every outbound alert-class message goes through `deliverAtlasMessage()` |
+| `src/renderer/lib/presence.ts` | Pure `resolvePresence()` — `'atDesk' \| 'nearby' \| 'away'` from a setting + focus + activity. No IPC |
+| `src/renderer/lib/autonomousAgent/presenceTracking.ts` | Real focus/activity signals feeding `presence.ts`; owns the forced-Away-reverts-on-activity side effect |
+| `src/renderer/lib/autonomousAgent/osToast.ts` | Native Windows toast for the 'nearby' presence tier only — never 'away' (privacy) |
+| `src/renderer/store/useAtlasProactiveStore.ts` | Live-append + unread badge for a message Atlas posts unprompted into the chat panel |
 | `src/renderer/lib/atlasMemory.ts` | Memory extraction, loading, prompt formatting |
 | `src/renderer/lib/registerChainService.ts` | Inter-register chain rules |
 | `src/renderer/lib/coordination/` | RAG (`trafficLight.ts`), `heatmap.ts`, `interfaceTemplates.ts`, `meetingSync.ts` |
@@ -1484,7 +1575,9 @@ series master. `scripts/outlook_calendar.ps1`'s header now records this as verif
 | `src/renderer/components/layout/navItems.ts` | **Single source of truth for nav** (`NAV_ITEMS`) — imported by `Header.tsx`, `Layout.tsx` **and `smartRouter.checkNavigationIntent`**. Add nav items HERE only; every href needs an App.tsx route |
 | `src/renderer/lib/smartRouter.ts` | Fast-path/CRUD routing. `checkNavigationIntent` derives its patterns from `NAV_ITEMS` + `NAV_ALIASES` (Icelandic included) — never hand-list routes here again |
 | `src/renderer/pages/ProjectDetail.tsx` | 19 project tabs, all register embeds |
-| `src/renderer/components/dashboard/AutonomousAgentPanel.tsx` | Approval panel, edit-before-approve, Telegram polling |
+| `src/renderer/components/dashboard/AutonomousAgentPanel.tsx` | Approval panel (renders `ApprovalCard` per pending request), Telegram polling |
+| `src/renderer/components/ai/ApprovalCard.tsx` | Approve/reject/edit-before-approve for ONE request. Shared verbatim between the dashboard and an inline chat bubble |
+| `src/renderer/components/ai/PresenceToggle.tsx` | Header quick-toggle for `userPresence` — writes straight to the settings store, no draft/save step |
 | `src/renderer/components/changeorder/ChangeNotificationDocx.ts` | Tilkynning → editable .docx (hours col must be a plain number) |
 | `src-tauri/src/commands/` | 8 domain modules — see `src-tauri/CLAUDE.md` |
 | `src-tauri/src/database.rs` | Schema migrations v1–v24 |

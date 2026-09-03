@@ -30,7 +30,7 @@ use crate::reminders::ReminderManager;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 /// Get the log file content
 #[tauri::command]
@@ -126,6 +126,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(ReminderManager::new())
         .setup(|app| {
             // Initialize encryption module for API key protection
@@ -632,18 +633,24 @@ fn main() {
             commands::ai_text_chat_blocking,
         ])
         .on_window_event(|window, event| match event {
-            tauri::WindowEvent::Focused(true) => {
-                // Window regained focus - check model health after potential sleep/wake
-                log_msg("[Tauri] Window focused - checking model health after potential sleep/wake");
-                let _app_handle = window.app_handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    let healthy = health_monitor::check_ollama_health().await;
-                    if !healthy {
-log_msg("[Tauri] Model health check failed after focus - attempting re-warm");
-                         // Try to warm the model again
-                         let _ = commands::warm_model(&crate::constants::default_foreground_model()).await;
-                    }
-                });
+            tauri::WindowEvent::Focused(focused) => {
+                // Presence: tell the renderer whenever the window gains or loses focus,
+                // so it can decide whether Atlas talks in-app, via an OS toast, or Telegram.
+                let _ = window.emit("window-focus-changed", serde_json::json!({ "focused": *focused }));
+
+                if *focused {
+                    // Window regained focus - check model health after potential sleep/wake
+                    log_msg("[Tauri] Window focused - checking model health after potential sleep/wake");
+                    let _app_handle = window.app_handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        let healthy = health_monitor::check_ollama_health().await;
+                        if !healthy {
+                            log_msg("[Tauri] Model health check failed after focus - attempting re-warm");
+                            // Try to warm the model again
+                            let _ = commands::warm_model(&crate::constants::default_foreground_model()).await;
+                        }
+                    });
+                }
             }
             _ => {}
         })

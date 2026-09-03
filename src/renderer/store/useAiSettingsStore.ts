@@ -171,6 +171,16 @@ export interface AiSettings {
    * existing "high-urgency" band (the same threshold that already unlocks 2 actions/cycle).
    */
   autonomousCloudUrgencyThreshold: number;
+
+  /**
+   * Where the user is, for deciding how Atlas reaches them — chat bubble, OS toast, or
+   * Telegram (see `lib/presence.ts` / `lib/autonomousAgent/atlasMessenger.ts`).
+   * 'auto'   = derived from window focus + recent mouse/keyboard activity (recommended)
+   * 'atDesk' = force chat-only delivery regardless of focus/activity
+   * 'away'   = force Telegram-only delivery; auto-reverts to 'auto' on the next real
+   *            activity signal, so a forced Away from one meeting can't get stuck
+   */
+  userPresence: 'auto' | 'atDesk' | 'away';
 }
 
 export const AI_SETTINGS_DEFAULTS: AiSettings = {
@@ -203,6 +213,7 @@ export const AI_SETTINGS_DEFAULTS: AiSettings = {
   autonomousAutoResumeMinutes: 2, // 2 minutes of inactivity → resume
   autonomousAgentEngine: 'local', // Urgency-gated hybrid: routine cycles local, high-stakes cycles escalate to cloud
   autonomousCloudUrgencyThreshold: 10, // Escalate to cloud when a cycle's urgency ≥ 10 (the existing high-urgency band)
+  userPresence: 'auto', // Auto-detect at-desk vs away from window focus + activity
 };
 
 /**
@@ -262,7 +273,7 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
     }),
     {
       name: 'gunnars-ai-settings',
-      version: 27, // v27: Atlas defaults to live — see the v27 migration below
+      version: 28, // v28: userPresence — see the v28 migration below
       migrate: (persistedState: any, version: number) => {
         const state = { ...AI_SETTINGS_DEFAULTS, ...persistedState };
 
@@ -465,6 +476,15 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
           if (persistedState?.calendarWatchEnabled === false) {
             state.calendarWatchEnabled = true;
             console.log('[AiSettings] Migrated to v27: calendarWatchEnabled → true');
+          }
+        }
+
+        // v28: user presence (At Desk / Away / Auto) — the delivery ladder that decides
+        // whether Atlas talks in-app, via an OS toast, or over Telegram.
+        if (version < 28) {
+          if (state.userPresence === undefined) {
+            state.userPresence = 'auto';
+            console.log('[AiSettings] Migrated to v28: userPresence defaults to auto');
           }
         }
 

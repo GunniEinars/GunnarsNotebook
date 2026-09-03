@@ -137,5 +137,12 @@
   "overdueTasks": "Verkefni í vanskilum",
   "upcomingDeadlines": "Yfirvofandi skiladagar",
   "staleProjects": "Verkefni án hreyfingar",
-  "allClearProductiveDay": "Allt á hreinu — góðan og gjöfulan dag!"
+  "allClearProductiveDay": "Allt á hreinu — góðan og gjöfulan dag!",
+  "presenceTooltip": "Hvar á Atlas að ná í þig? Spjall, tilkynning eða Telegram.",
+  "presenceAuto": "Sjálfvirkt",
+  "presenceAtDesk": "Við tölvuna",
+  "presenceAway": "Fjarverandi",
+  "presenceResolvedAtDesk": "Við tölvuna",
+  "presenceResolvedNearby": "Í nágrenninu",
+  "presenceResolvedAway": "Fjarverandi"
 }

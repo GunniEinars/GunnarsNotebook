@@ -747,6 +747,49 @@ surface they were not using.
 - Guards: `oneAssistant.test.ts` (metadata survives, no live `execute_crud_action` on that
   path, both channels registered, bridge started at boot) + Rust `renderer_bridge::tests`.
 
+### There was a second agent system too, silently, since before Atlas existed (removed v3.36.1)
+
+The "one assistant" work above closed the Rust-side gap. A full-app audit (2026-09-01) found a
+second one on the renderer side: `agentPool.ts` + 11 agents in `lib/agents/*` (TaskAgent,
+ScheduleAgent, RiskAgent, DocumentAgent, InsightAgent, VisionAgent, PortfolioAgent,
+MorningBriefAgent, ResourceGuardAgent, RFIWatchdogAgent, SelfAnnealAgent), wired live from
+`App.tsx` on every boot via `initAgents.ts`, gated only by a 2-minute idle check. It predates or
+is contemporaneous with Atlas and was never mentioned anywhere in this file — superseded but
+never removed.
+
+- **Called Ollama directly**, bypassing `BackendRouter`/`aiRouting.ts` — contending for the same
+  CPU-bound local model as Atlas and interactive chat, which the idle-gate was specifically
+  trying to avoid and only partly did.
+- **3 of 11 agents wrote to the database via `toolExecutor.execute()` directly**, outside
+  `AutonomousAgent`/`executionLayer.ts` — skipping the approval gate, `repeatGuard.ts` dedup and
+  rate limiting that this file documents as mandatory for every autonomous write.
+  `scheduleAgent.ts` had **no dedup at all**: every hourly cycle where the model returned
+  `delayRisk: 'high'` it fired `create_note` again, because `toolExecutor`'s `create_note` case
+  has no built-in dedup of its own — that guard lives in the planning layer around
+  `AutonomousAgent`, which this path never went through. The exact bug class `repeatGuard.ts`
+  was built to kill (see the Atlas repeat-guard section above), reintroduced through a second,
+  unmonitored code path.
+- **8 of 11 agents' output had no UI consumer at all.** Real LLM calls ran, `AgentResult` objects
+  were built, and sat in a capped in-memory array nothing ever read — confirmed by grepping every
+  `.tsx` for `agentPool.onResult`/`getResultHistory`/`getUnreadResults`: zero matches.
+- Its data layer, `agentContext.ts`, had its own drift: `getRFIs()` filtered `note:list` for
+  `metadata?.type === 'rfi'`, which is not how RFIs are stored (the dedicated `rfis` table) —
+  likely always empty — while `getCrossProjectRisks()` two functions below correctly used
+  `rfi:list` IPC. Same file, same bug class the rest of this document exists to prevent, just
+  never caught because nothing consumed the output to notice it was wrong.
+
+**Removed whole**, not disabled: `agentPool.ts`, `agentContext.ts`, `agentScheduler.ts`,
+`contextCache.ts`, `aiNotificationService.ts`, `userPreferences.ts` (the old
+notify-on-task-due/schedule-risk/budget-risk preferences service — superseded by
+`useAiSettingsStore`) and all of `lib/agents/*` — a self-contained island; nothing outside it
+imported from any of these files except `App.tsx`'s `initializeAgents()`/`shutdownAgents()` calls,
+verified by grepping every import site before deleting anything. `eventBus.ts` and `aiActivity.ts`
+looked related but are genuinely shared (Atlas, `PlaybookEngine.ts` and `ollamaService.ts`
+depend on them) and were kept untouched. Atlas's own `observationLayer.ts`/`reportingLayer.ts`
+already cover the same ground — risk scanning, portfolio checks, a daily brief — correctly, with
+guards. If a background insight agent is wanted again, it should be a planning-layer step inside
+`AutonomousAgent`, not a parallel pool with its own executor call.
+
 ### The backup must contain the thing you are backing up
 
 `export_backup` was labelled *"Export a full backup of your data"* and saved projects, tasks,
@@ -1142,10 +1185,52 @@ anything relevant to the planning cycle.
 - A match queues a reactive trigger for that project, so mail that just landed is reasoned about in
   THIS cycle rather than next hour's.
 
+**A digest-style sender defeated both halves of the watcher at once.** An hourly Autodesk Forma
+summary (open coordination clashes, who's overdue, who it's assigned to) matched nothing, because
+the matching window only searched the first 600 characters of the plain-text body and the digest's
+project header sat past it. Fixed the project name (renamed to match), but that alone would not
+have fixed the bug: even a matched digest handed Atlas only the first **300** characters in the
+planning prompt — entirely consumed by the header/greeting, never reaching the actual issues. Both
+windows are wider now (1600 / 1000 — see `projectTextMatch.ts` / `inboxWatcher.ts`), sized off a
+real captured digest, not guessed. A second problem this surfaced: a digest sender re-mails the
+SAME open issue every cycle, so without dedup Atlas would re-file it hourly for the life of the
+project. `extractTicketRefs()`/`dedupeTicketRefs()` extract `#134`-style refs deterministically —
+**never left to the model**, because `log_email`'s `body` is model-summarised and can drop the
+number it paraphrased away — and suppress a message whose issues are all already logged, while
+still surfacing one with a genuinely new issue (flagged `NEW:` in the prompt).
+
 **Impact links are read back, not only written.** `observationLayer` resolves `entity_links` into
 labelled edges (`RFI-007 --affects--> task "Steypuvinna"`) and the planner is instructed to reason
 about consequence from them. Writing edges that nobody reads would leave downstream impact exactly
 as inferable-from-prose as it was before the table existed.
+
+### The forward-looking half — [`calendarWatcher.ts`](src/renderer/lib/calendarWatcher.ts)
+
+`inboxWatcher.ts` looks backward at mail already arrived. This looks forward at meetings already on
+the Outlook calendar, so a project meeting can land on Dagatal before it happens rather than only
+being reconstructed afterward from the minutes. Same opt-in-off-by-default shape
+(`calendarWatchEnabled` / `calendarWatchMinutes`), and the identical five-tier matching engine —
+extracted out of `inboxWatcher.ts` into [`projectTextMatch.ts`](src/renderer/lib/projectTextMatch.ts)
+once a second watcher needed it, rather than risk the two copies drifting the way `taskStatus.ts`
+exists to prevent for register vocabularies.
+
+- **Dedup is a real column, not a guess.** `events.outlook_entry_id` (schema v30) is checked
+  before a matched meeting is even surfaced to the planner, so a still-open recurring meeting
+  cannot be proposed for `create_event` twice across polls. The planning-prompt block hands Atlas
+  the exact Outlook entry id to set — omitted or invented, dedup breaks.
+- **A meeting marked Private or Confidential never reaches this process at all** — filtered inside
+  `outlook_calendar.ps1` itself, before the JSON is even written, not downstream.
+- **No approval gate.** `create_event` stays out of `APPROVAL_REQUIRED_TOOLS` — same risk tier as
+  `create_task` / `log_email`, not the register `create_*` tier. Safety is the dedup key plus
+  `repeatGuard`'s existing 72h same-title window as a backstop.
+- **Reschedule detection is deliberately not built.** If a synced meeting moves in Outlook, the
+  Dagatal copy does not follow — v1 is "create once and dedupe," not "keep in sync." A natural v2
+  once creation is proven in practice, not built ahead of that evidence.
+- Recurring meetings need `IncludeRecurrences = $true` and a `Sort('[Start]')` **before** anything
+  else runs, or the Items collection returns only the series master with no real occurrence dates —
+  the calendar analogue of the inbox script's `Restrict()` distrust. This script has not yet been
+  verified against a live mailbox the way `outlook_inbox.ps1` was; treat its `Restrict()` usage as
+  unproven until it has been.
 
 ### Atlas now sees the whole board
 
@@ -1250,9 +1335,12 @@ downgrade in safety.
   mitigations"* for risks already open. If you add a register to the observation, render its ids.
   Guard: `planningPromptIds.test.ts` (and it asserts no section carries an affirmative
   `create_*` instruction for rows that already exist).
-- **Approval gate:** all `create_*` register tools require approval; alerts go to Telegram with ✅/❌
-  inline keyboard. Outbound alerts pass `alertQuality.ts` (rejects truncated/short/garbled/repetitive
-  text, 6h dedup, `⚠️ Atlas alert — <project>` header) — never a raw model fragment.
+- **Approval gate:** all `create_*` register tools require approval; the request renders as an
+  inline chat card at the desk or Telegram's ✅/❌ inline keyboard otherwise (v3.39.0 — see "Atlas
+  talks back," above) — both resolve the same `pendingApprovals` entry. Outbound alerts pass
+  `alertQuality.ts` (rejects truncated/short/garbled/repetitive text, 6h dedup) via
+  `atlasMessenger.ts`, which adds the `⚠️ Atlas alert — <project>` header only for the Telegram
+  channel — never a raw model fragment on any channel.
 - **The alert repetition gate must not eat enumerations.** `hasExcessiveRepetition` rejected any
   repeated 3-word sequence, but *any* alert listing two items in parallel repeats the stock phrase —
   and Icelandic repeats more of it than English because the qualifier trails the noun. Three of six
@@ -1267,7 +1355,131 @@ downgrade in safety.
   UI at `/memory`. `atlasMemory.ts` has 4 spam guards (tool gate, keyword gate, dedup, 5/day cap).
 - **Self-trigger suppression:** 90s cooldown after each action so Atlas doesn't re-observe its own writes.
 - **Multi-action:** urgency > 9 → 2 actions/cycle; steps 2+ bypass the inter-step rate limit.
-- **Fallback:** cloud failure → local; TTF timeout → consent dialog or auto-fallback.
+- **Fallback:** cloud failure → the OTHER configured cloud provider → local (v3.39.0, see "Cloud
+  backs up cloud," below); TTF timeout → consent dialog or auto-fallback.
+
+### Atlas defaults to live (v3.38.0)
+
+The autonomous loop and both Outlook watchers were opt-in since they were built, each behind its
+own switch in Settings. That made Atlas capable of being a live, watching PM and dormant by
+default on every fresh install — the exact gap between "the app can do this" and "this is what the
+app does." `autonomousAgentEnabled`, `inboxWatchEnabled` and `calendarWatchEnabled` in
+`AI_SETTINGS_DEFAULTS` (`useAiSettingsStore.ts`) now default `true`. A v27 migration flips an
+existing install's stored `false` to `true` once — the same one-time-nudge pattern as other forced
+migrations in this file (e.g. v13's foreground-model override) — and is honest about its own
+blind spot: it cannot tell "never touched the toggle" from "deliberately turned it off," and
+accepts that ambiguity only on this one upgrade path, never as ongoing enforcement. All existing
+safety rails (approval gate on `create_*`, rate limits, `repeatGuard`, `wasApplied`) are unchanged
+by this — this flip only decides whether the loop runs at all, not what it's allowed to do once
+running.
+
+**Turning the loop on exposed a real bug in its own cadence.** `pollInboxIfDue`/`pollCalendarIfDue`
+only ever run at the top of `tickInterval` — so a "check every 30 min" setting was silently
+overridden by the urgency ladder the moment a project went quiet: zero urgency schedules the next
+tick 3h out, during which Outlook is never even looked at. That defeats the watchers on exactly the
+projects where an unexpected message would matter most — the quiet ones. `scheduleNextTick()` now
+calls `clampToWatcherIntervals()`, which floors the computed delay to the shortest *enabled*
+watcher interval, so the promised cadence actually holds; each watcher's own `isPollDue`/
+`isCalendarPollDue` still gates the real Outlook read against its configured floor.
+
+**The loop's priority hierarchy never mentioned Outlook.** `observationLayer` injects matched mail
+and meetings into the prompt as data blocks with their own ACTION instructions (`inboxWatcher.ts` /
+`calendarWatcher.ts`), but the fixed CONSTRUCTION PRIORITY ORDER list in `planningLayer.ts`'s
+`SYSTEM_PROMPT_LOCAL`/`SYSTEM_PROMPT_CLOUD` was written before either watcher existed and never
+updated — so when multiple signals competed for the cycle's 1-3 action budget, a fresh RFI answer
+by email had no ranked place next to overdue tasks and stale risks. Both prompts now carry an
+explicit tier 2 ("NEW MAIL or an UPCOMING MEETING found this cycle... the freshest ground truth")
+right after safety/permit blockers.
+
+**The calendar watcher's `Restrict()` distrust was verified live, not just inherited from the mail
+script's reasoning.** Run against the real mailbox on 2026-09-02 (14-day window): `Restrict()`
+returned ~200 candidate items for a window that genuinely held 10 real meetings — the same
+over-return failure mode `outlook_inbox.ps1` found on this mailbox — and the existing post-Restrict
+re-check (every returned item's own `Start` re-validated against the window) correctly narrowed 200
+down to the true 10. Recurring meetings expanded onto their real occurrence dates, not just the
+series master. `scripts/outlook_calendar.ps1`'s header now records this as verified rather than
+"not yet proven" — do not remove the re-check on the theory that `Restrict()` can be trusted here.
+
+### Atlas talks back — presence-aware delivery (v3.39.0)
+
+Atlas's only proactive channel was Telegram, built for "away from the desk." Sitting at the
+computer, Atlas never spoke — a task got created, a toast flashed for three seconds, and that
+was the entire communication. `userPresence` (`'auto' | 'atDesk' | 'away'`, Settings → AI, plus
+a header quick-toggle `PresenceToggle.tsx`) now drives a delivery ladder for every message Atlas
+would otherwise blindly send to Telegram: an in-app chat bubble **at the desk**, a native
+Windows toast when **nearby** (active on the machine, app just unfocused — auto-resolved only,
+not a user-facing option), or **Telegram** when **away**. `'away'` deliberately gets no toast —
+one popping mid-meeting onto a possibly screen-shared desktop is a privacy risk, not just noise.
+
+- **One new chokepoint, five old ones.** `src/renderer/lib/autonomousAgent/atlasMessenger.ts`'s
+  `deliverAtlasMessage()` is now the only place that composes/gates/sends an alert-class
+  message. Before this, only the `send_telegram_message` tool handler in `toolExecutor.ts` ran
+  text through `alertQuality.ts`'s quality/dedup gate — `AutonomousAgent.ts`'s "ask" flow,
+  `intentRunner.ts`, `reportingLayer.ts`'s daily digest and `ruleEngine.ts` each fired
+  `telegram:sendPush` directly, ungated. **Found while centralizing: `intentRunner.ts` sent
+  `{ message }` but the Rust command expects `{ text }`** — scheduled-intent Telegram
+  notifications had likely never actually delivered. Dedup fingerprints the RAW validated
+  message, never the channel-specific formatted text, so the same finding switching channels
+  between cycles is still recognised as a repeat.
+- **`src/renderer/lib/presence.ts`** is the pure resolver (`resolvePresence()` →
+  `'atDesk' | 'nearby' | 'away'`, no IPC) — an explicit `atDesk`/`away` setting wins outright;
+  `'auto'` derives from idle-threshold → window focus. **`src/renderer/lib/autonomousAgent/
+  presenceTracking.ts`** owns the side effects the pure resolver deliberately doesn't: a forced
+  `'away'` auto-reverts to `'auto'` the instant real activity is seen, so it can't stay stuck
+  away for weeks after one meeting. Wiring real `mousemove`/`keydown` listeners here also
+  revived a dormant feature — `AutonomousAgent.ts`'s `subscribeToUserActivity()` had listened
+  for `eventBus`'s `'app:user_active'` since it was written, and nothing had ever emitted it.
+- **Approvals render inline in chat, not just Telegram.** `ApprovalCard.tsx` (extracted from
+  `AutonomousAgentPanel.tsx`'s inlined `.map()`, which only needed id-keyed state maps because
+  it wasn't a real component yet) is shared verbatim between the dashboard and a chat message
+  carrying `metadata.approvalId` — both resolve the exact same
+  `useAutonomousAgentStore.pendingApprovals` entry, never a second approval path.
+  `executionLayer.ts`'s approval gate routes to the chat card at the desk, Telegram otherwise.
+- **Two narration types, one presence gate.** At the desk, a routine successful write
+  (`create_task`, `update_rfi`, …) gets a cheap templated one-liner
+  (`reportingLayer.ts`'s `buildRoutineNarration()`, no extra model call) in chat; a real
+  judgment-call finding still gets full model-composed prose via the `send_telegram_message`
+  tool path. The existing bottom-corner toast for significant actions is suppressed at the desk
+  specifically **because** the chat narration already said it — saying the same thing twice is
+  not more helpful.
+- Guard: `presence.test.ts`, `presenceTracking.test.ts`, `atlasMessenger.test.ts`,
+  `useAtlasProactiveStore.test.ts`, `routineNarration.test.ts`.
+
+### Cloud backs up cloud before it backs up local (v3.39.0)
+
+A cloud provider hitting its own limit (a Gemini daily free-tier cap, say) used to mean every
+request quietly downgraded straight to the local CPU model — even with a second cloud provider
+(OpenRouter) sitting configured and unused. `cloudProviderFactory.ts`'s
+`getCloudServiceWithFallback()` returns a `FallbackCloudService` implementing the exact same
+`CloudService` interface every caller already used, so `chat()` and `streamChat()` now try the
+configured primary, then any OTHER cloud provider that also holds valid credentials, before the
+caller's OWN existing local fallback ever runs — cloud backs up cloud; local is the last resort.
+
+- **Streaming never splices two providers' output together.** A `streamChat()` failure only
+  triggers a fallback to the next provider if it happens BEFORE any chunk was yielded (the
+  common shape of a 429/quota/auth failure — it fails on the request, not mid-token-stream). A
+  failure AFTER output has already reached the caller propagates exactly as it did before this
+  wrapper existed; silently switching providers mid-stream would splice a second answer onto a
+  partial one and show a garbled reply.
+- **`getCloudService()` (unwrapped, single-provider) stays exactly as it was** for anything that
+  must test or report on ONE SPECIFIC provider — Settings' "Test Model" button and the header
+  status dots would be lying about which provider actually answered if either silently
+  substituted a different one on failure.
+- **Wired into the three real request-making chokepoints**: the main interactive chat in
+  `agentController.ts` (both the streaming and non-streaming paths, plus the three
+  local-vs-cloud policy checks — those are now correctly "is ANY cloud provider configured,"
+  not just the primary), the autonomous loop's `planningLayer.ts::planViaCloud()` (sits inside
+  the existing cloud→local catch block, so the chain is cloud → cloud → local), and the
+  Telegram/API-bridge chat in `routedChat.ts`.
+- **Deliberately not yet wired**: the ~18 other places that call `getCloudService()` directly for
+  a specific content-generation feature — `atlasGanttService.ts`, `atlasRiskNarrativeService.ts`,
+  `weeklyStatusService.ts`, `digestService.ts`, `kickoffWizardService.ts`, `scaffoldService.ts`,
+  `multiDocSynthesisService.ts`, the catchup handlers, meeting minutes, change-order
+  notifications, playbooks, vision input, email import, finance tracker, photo documentation.
+  Each has its own prompt/tool-schema shape that needs reading before swapping safely — the
+  primitive exists and is tested, so extending coverage is a one-line import swap per file, not
+  a design problem.
+- Guard: `cloudFallback.test.ts`.
 
 ---
 
@@ -1325,6 +1537,7 @@ downgrade in safety.
 | `src-tauri/src/text.rs` | **Character-safe truncation.** Never cut Icelandic text at a byte offset |
 | `src/renderer/lib/durableState.ts` | **Records go in the database, preferences stay in the browser.** Never add a localStorage key for user data |
 | `src/renderer/lib/routedChat.ts` | **One routed chat turn.** Never hand-write "cloud if configured, else local" again |
+| `src/renderer/lib/cloudProviderFactory.ts` | `getCloudServiceWithFallback()` — cloud-to-cloud-to-local. Keep unwrapped `getCloudService()` for single-provider tests/diagnostics only |
 | `src-tauri/src/scheduled_backup.rs` | Automatic backups. A missed window runs at the next opportunity; failures are shown, not logged |
 | `src-tauri/src/backup.rs` | Whole-database backup/restore, coverage derived from `sqlite_master`. Never hand-list tables |
 | `src/renderer/lib/aiRouting.ts` | **The one cloud-routing policy.** `cloudAvailable()` / `providerUsesCloud()` — never re-derive it |
@@ -1336,7 +1549,9 @@ downgrade in safety.
 | `src/renderer/lib/autonomousAgent/intentRunner.ts` | Deferred CONDITIONAL follow-up. Expires quietly if the reason cleared |
 | `src/renderer/lib/updateDiff.ts` | `diffUpdate()` — an update that changes nothing is not an action |
 | `scripts/outlook_inbox.ps1` | The one inbound sense. Classic Outlook COM, read-only, ICU-safe dates |
-| `src/renderer/lib/inboxWatcher.ts` | Polls that sense, matches mail to a live project, hands it to the planner |
+| `src/renderer/lib/inboxWatcher.ts` | Polls that sense, matches mail to a live project, hands it to the planner. Also owns the digest ticket-ref dedup |
+| `src/renderer/lib/calendarWatcher.ts` | Forward-looking half — polls upcoming Outlook meetings, matches to a project, dedupes via `events.outlook_entry_id` |
+| `src/renderer/lib/projectTextMatch.ts` | The shared five-tier "does this text concern this project" engine both watchers use |
 | `src/renderer/lib/workingSet.ts` | Ids from this conversation`s `list_*` calls, injected into the live-context tail so a follow-up turn can address a row |
 | `src/renderer/lib/toolOutcome.ts` | `wasApplied()` — did the tool change anything? **Check before composing any confirmation**; a refused write must never be announced as done |
 | `src/renderer/lib/notebookTemplates.ts` | **All notebook templates + the shared grounding frame.** Never inline a prompt in a component |
@@ -1346,7 +1561,12 @@ downgrade in safety.
 | `src/renderer/lib/autonomousAgent/executionLayer.ts` | Rate limiting, approval gate, `isWithinCycle` |
 | `src/renderer/lib/autonomousAgent/AutonomousAgent.ts` | Loop, self-trigger suppression, reactive subscriptions |
 | `src/renderer/lib/autonomousAgent/reportingLayer.ts` | Action log (1000-row cap), daily digest / morning brief |
-| `src/renderer/lib/autonomousAgent/alertQuality.ts` | Outbound Telegram alert gate |
+| `src/renderer/lib/autonomousAgent/alertQuality.ts` | Quality/dedup gate for a model-authored alert message — channel-agnostic, feeds `atlasMessenger.ts` |
+| `src/renderer/lib/autonomousAgent/atlasMessenger.ts` | **The one place Atlas decides how a message reaches the user** — chat / OS toast / Telegram by presence. Every outbound alert-class message goes through `deliverAtlasMessage()` |
+| `src/renderer/lib/presence.ts` | Pure `resolvePresence()` — `'atDesk' \| 'nearby' \| 'away'` from a setting + focus + activity. No IPC |
+| `src/renderer/lib/autonomousAgent/presenceTracking.ts` | Real focus/activity signals feeding `presence.ts`; owns the forced-Away-reverts-on-activity side effect |
+| `src/renderer/lib/autonomousAgent/osToast.ts` | Native Windows toast for the 'nearby' presence tier only — never 'away' (privacy) |
+| `src/renderer/store/useAtlasProactiveStore.ts` | Live-append + unread badge for a message Atlas posts unprompted into the chat panel |
 | `src/renderer/lib/atlasMemory.ts` | Memory extraction, loading, prompt formatting |
 | `src/renderer/lib/registerChainService.ts` | Inter-register chain rules |
 | `src/renderer/lib/coordination/` | RAG (`trafficLight.ts`), `heatmap.ts`, `interfaceTemplates.ts`, `meetingSync.ts` |
@@ -1355,7 +1575,9 @@ downgrade in safety.
 | `src/renderer/components/layout/navItems.ts` | **Single source of truth for nav** (`NAV_ITEMS`) — imported by `Header.tsx`, `Layout.tsx` **and `smartRouter.checkNavigationIntent`**. Add nav items HERE only; every href needs an App.tsx route |
 | `src/renderer/lib/smartRouter.ts` | Fast-path/CRUD routing. `checkNavigationIntent` derives its patterns from `NAV_ITEMS` + `NAV_ALIASES` (Icelandic included) — never hand-list routes here again |
 | `src/renderer/pages/ProjectDetail.tsx` | 19 project tabs, all register embeds |
-| `src/renderer/components/dashboard/AutonomousAgentPanel.tsx` | Approval panel, edit-before-approve, Telegram polling |
+| `src/renderer/components/dashboard/AutonomousAgentPanel.tsx` | Approval panel (renders `ApprovalCard` per pending request), Telegram polling |
+| `src/renderer/components/ai/ApprovalCard.tsx` | Approve/reject/edit-before-approve for ONE request. Shared verbatim between the dashboard and an inline chat bubble |
+| `src/renderer/components/ai/PresenceToggle.tsx` | Header quick-toggle for `userPresence` — writes straight to the settings store, no draft/save step |
 | `src/renderer/components/changeorder/ChangeNotificationDocx.ts` | Tilkynning → editable .docx (hours col must be a plain number) |
 | `src-tauri/src/commands/` | 8 domain modules — see `src-tauri/CLAUDE.md` |
 | `src-tauri/src/database.rs` | Schema migrations v1–v24 |

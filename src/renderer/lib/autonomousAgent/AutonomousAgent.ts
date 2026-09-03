@@ -29,6 +29,7 @@ import { generatePlan, autonomousUsesCloud } from './planningLayer';
 import { executePlan, resetSessionCount, canExecuteNow } from './executionLayer';
 import { reportResult, generateAgentDailyDigest, digestAlreadySentToday } from './reportingLayer';
 import { getAnsweredQuestions, markQuestionExecuted, saveQuestion } from './agentQuestionService';
+import { deliverAtlasMessage } from './atlasMessenger';
 import { extractMemory } from '../atlasMemory';
 import { eventBus } from '../eventBus';
 import { ollamaService } from '../ollamaService';
@@ -602,16 +603,18 @@ class AutonomousAgent {
               proposedTool: step?.toolName || '',
               proposedArgs: JSON.stringify(step?.args || {}),
             });
-            // Push to Telegram for remote yes/no
-            const telegramMsg =
-              `🤔 Atlas needs your confirmation:\n\n` +
-              `Project: ${observation.projectName}\n` +
-              `Question: ${plan.question}\n\n` +
-              `Reply YES to approve or NO to skip.`;
+            // Presence-aware delivery — chat bubble at the desk, Telegram when
+            // away (see atlasMessenger.ts). Telegram replies of "yes"/"no" resolve
+            // the most recent pending question regardless of the outbound message's
+            // exact wording (telegram_bot.rs), so this doesn't depend on channel.
             try {
-              await tauriAdapter.invoke('telegram:sendPush', { text: telegramMsg });
+              await deliverAtlasMessage({
+                text: `Atlas needs your confirmation: ${plan.question}`,
+                project: observation.projectName,
+                reason: plan.reasoning,
+              });
             } catch {
-              // Telegram optional — question still saved for in-app answer
+              // Delivery optional — question still saved for in-app answer
             }
             appLog('[AutonomousAgent]', `Asked user: ${plan.question.slice(0, 80)}`);
             // Log as approval_needed so AtlasTodayCard counts it

@@ -21,7 +21,7 @@ import { tauriAdapter } from '../tauriAdapter';
 import { isOpenTask } from '../taskStatus';
 import { formatDate } from '../dateFormat';
 import { appLog, appError } from '../../store/useLogStore';
-import { validateAlertMessage } from './alertQuality';
+import { deliverAtlasMessage } from './atlasMessenger';
 import type { ScheduledIntent } from '../bindings';
 
 /** Outcome of one evaluation pass, for logging and tests. */
@@ -132,15 +132,19 @@ export async function runDueIntents(now: number = Date.now()): Promise<IntentRun
 
       if (intent.action === 'notify') {
         // Same quality gate as any other outbound alert — a reminder is still a
-        // message on the user's phone and must be a complete sentence.
-        const check = validateAlertMessage(message);
-        if (!check.ok) {
-          await ipc.scheduledIntent.resolve(intent.id, 'fired', `Raised in-app only — ${check.reason}.`);
+        // message that reaches the user and must be a complete sentence.
+        // Presence-aware delivery (chat / OS toast / Telegram) reuses the same
+        // choke point as every other outbound Atlas message — atlasMessenger.ts.
+        const result = await deliverAtlasMessage({ text: message });
+        if (result.status === 'blocked' || result.status === 'duplicate') {
+          const reason = result.status === 'blocked' ? result.reason : 'duplicate of a recent alert';
+          await ipc.scheduledIntent.resolve(intent.id, 'fired', `Raised in-app only — ${reason}.`);
           summary.fired += 1;
           summary.messages.push(message);
           continue;
         }
-        await tauriAdapter.invoke('telegram:sendPush', { message }).catch(() => null);
+        // A failed Telegram push (bot not configured, etc.) is swallowed the same
+        // way the old fire-and-forget send was — the intent still resolves below.
       }
 
       await ipc.scheduledIntent.resolve(intent.id, 'fired', message.split('\n')[0]);

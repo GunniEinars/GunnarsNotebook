@@ -62,7 +62,8 @@ Your Documents & Data
  Playbooks & Rules             ← scheduled + conditional automations
         │
         ▼
- Telegram Push                 ← alerts and yes/no questions to your phone
+ Presence-Aware Delivery       ← chat bubble at your desk, a Windows toast when
+                                  nearby, Telegram when away — see §2
 ```
 
 ---
@@ -96,11 +97,17 @@ Projects are processed in urgency order. If urgency > 9, Atlas takes 2 actions t
 
 ### Approval gates
 
-Some actions require your approval before executing (by default): creating RFIs, change orders, risks with high scores. These appear in the **AutonomousAgentPanel** on the Dashboard. You can approve or reject. Enable **Autopilot** on a project to skip approval gates for that project.
+Some actions require your approval before executing (by default): creating RFIs, change orders, risks with high scores. These always appear in the **AutonomousAgentPanel** on the Dashboard, and — depending on your presence setting — also as an approve/reject card right inside the Atlas chat window (when you're at your desk) or a ✅/❌ Telegram message (when you're away). Approving from any of the three resolves the same request. Enable **Autopilot** on a project to skip approval gates for that project.
 
 ### Asking questions
 
-When Atlas is uncertain about a significant action, it outputs a YES/NO question instead of acting. These appear in the **Atlas Asks** section on the Dashboard. If Telegram is set up, the question is also pushed to your phone — reply YES or NO and Atlas acts on the next cycle.
+When Atlas is uncertain about a significant action, it outputs a YES/NO question instead of acting. These appear in the **Atlas Asks** section on the Dashboard, and Atlas also says so in whichever channel your presence setting picks (see **Your presence**, below) — a chat message at your desk, a Windows notification if you're nearby but not looking at the app, or a Telegram push if you're away. Reply YES or NO (in chat or on Telegram) and Atlas acts on the next cycle.
+
+### Your presence
+
+Atlas decides where to talk to you — not just Telegram — based on **Settings → AI → Your presence** (or the quick-toggle pill in the header): **Auto** (the default — derived from whether the app window is focused and whether you've touched the mouse/keyboard recently), **At desk** (always chat, never Telegram or a toast), or **Away** (Telegram only, no on-screen popups — useful before you step into a meeting, since a toast landing on a shared screen would be a real problem). Forcing **Away** automatically reverts to **Auto** the next time you move the mouse or type, so it can't stay stuck away after one meeting.
+
+Routine actions (a task created, an RFI updated) get a short one-line note in chat when you're at your desk — Atlas narrating its own work, not just logging it silently. Real findings that need your attention still read like a normal message, wherever they land.
 
 ---
 
@@ -249,15 +256,20 @@ For internal projects or phases where you trust Atlas completely, enable **Autop
 
 Keep approval gates on client-facing projects where an incorrect RFI or risk entry would be embarrassing.
 
-### Rule 6 — Set up Telegram
+### Rule 6 — Set up Telegram (for when you're away from the desk)
 
-Without Telegram, Atlas is limited to the app. With Telegram:
-- You get a daily digest every morning before you open the app
-- Critical events are pushed immediately (budget overrun, critical risk detected)
+Atlas talks to you in the app itself now — a chat message when you're at your desk, a Windows
+toast when you're nearby but not looking at the window (see **Your presence**, above). Telegram
+is specifically the channel for when you're **away**:
+- A daily digest every morning before you open the app, if you're not already at your desk
+- Critical events pushed immediately (budget overrun, critical risk detected) when you're off site
 - Atlas can ask you YES/NO questions when you are on site and you can respond from your phone
 - The answer is queued — Atlas acts on it within the next 60-second cycle
 
-This is what makes it a real PM assistant rather than a dashboard.
+Set **Settings → AI → Your presence** to **Away** before you step out, or leave it on **Auto** and
+let Atlas work it out from whether the app window is focused. Either way, this is what makes it a
+real PM assistant that reaches you wherever you actually are, rather than a dashboard you have to
+remember to check.
 
 ### Rule 7 — Use chat for complex one-off tasks
 

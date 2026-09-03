@@ -37,12 +37,12 @@ import {
   Clock,
   MessageSquare,
   HelpCircle,
-  Pencil,
 } from 'lucide-react';
 import { Switch } from '../ui/switch';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { AgentActionLog } from './AgentActionLog';
+import { ApprovalCard } from '../ai/ApprovalCard';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { executeApprovedAction } from '../../lib/autonomousAgent/executionLayer';
 import { reportResult } from '../../lib/autonomousAgent/reportingLayer';
@@ -51,9 +51,8 @@ import { getLastExecutionTime, getEffectiveRateLimits } from '../../lib/autonomo
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { isAnyCloudConfigured } from '../../lib/cloudProviderFactory';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
-import type { AgentLoopState, AgentApprovalRequest } from '../../lib/autonomousAgent/types';
+import type { AgentLoopState } from '../../lib/autonomousAgent/types';
 import { getSnoozedTasks, unsnoozeTask, type SnoozedTask } from '../../lib/autonomousAgent/snoozeService';
-import { recordFeedback } from '../../lib/autonomousAgent/agentFeedbackService';
 import { getPendingQuestions, answerQuestion, type AgentQuestion } from '../../lib/autonomousAgent/agentQuestionService';
 import { cn } from '@/shared/utils/cn';
 import { providerUsesCloud } from '../../lib/aiRouting';
@@ -120,7 +119,6 @@ export function AutonomousAgentPanel() {
     completeGoal,
     refreshCounts,
     refreshActionLog,
-    removeApprovalRequest,
     clearError,
     setSessionOverride,
   } = useAutonomousAgentStore();
@@ -132,10 +130,6 @@ export function AutonomousAgentPanel() {
   const [newGoalText, setNewGoalText] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState<string>('*');
   const [projects, setProjects] = useState<Project[]>([]);
-  const [approvingId, setApprovingId] = useState<string | null>(null);
-  // Edit-before-approve state
-  const [editingApprovalId, setEditingApprovalId] = useState<string | null>(null);
-  const [editedArgsMap, setEditedArgsMap] = useState<Record<string, Record<string, unknown>>>({});
   const [snoozedTasks, setSnoozedTasks] = useState<SnoozedTask[]>([]);
   const [pendingQuestions, setPendingQuestions] = useState<AgentQuestion[]>([]);
   const [answeringId, setAnsweringId] = useState<string | null>(null);
@@ -239,64 +233,6 @@ export function AutonomousAgentPanel() {
       else autonomousAgent.pause();
     });
   }, [loopState]);
-
-  const handleApprove = useCallback(async (request: AgentApprovalRequest) => {
-    setApprovingId(request.id);
-    try {
-      // Apply any user-edited args before executing
-      const editedArgs = editedArgsMap[request.id];
-      const planToExecute = editedArgs
-        ? {
-            ...request.plan,
-            steps: request.plan.steps.map((s, i) =>
-              i === 0 ? { ...s, args: { ...s.args, ...editedArgs } } : s
-            ),
-          }
-        : request.plan;
-
-      const result = await executeApprovedAction(planToExecute, request.projectId);
-      reportResult(planToExecute, result, request.projectId, request.projectName ?? request.projectId);
-      removeApprovalRequest(request.id);
-      setEditingApprovalId(null);
-      setEditedArgsMap((prev) => { const n = { ...prev }; delete n[request.id]; return n; });
-      recordFeedback(
-        request.toolName,
-        JSON.stringify(request.args || {}).slice(0, 200),
-        'approved',
-        editedArgs ? 'user-edited args before approving' : '',
-        request.projectId
-      ).catch(() => {});
-    } catch (err) {
-      console.error('[AutonomousAgentPanel] Approval execution failed', err);
-    } finally {
-      setApprovingId(null);
-    }
-  }, [removeApprovalRequest, editedArgsMap]);
-
-  const handleStartEdit = useCallback((req: AgentApprovalRequest) => {
-    setEditingApprovalId(req.id);
-    // Initialise editable args from the plan's first step
-    const stepArgs = req.plan?.steps?.[0]?.args ?? req.args ?? {};
-    setEditedArgsMap((prev) => ({ ...prev, [req.id]: { ...stepArgs as Record<string, unknown> } }));
-  }, []);
-
-  const handleArgChange = useCallback((approvalId: string, key: string, value: unknown) => {
-    setEditedArgsMap((prev) => ({
-      ...prev,
-      [approvalId]: { ...prev[approvalId], [key]: value },
-    }));
-  }, []);
-
-  const handleReject = useCallback((request: AgentApprovalRequest) => {
-    removeApprovalRequest(request.id);
-    recordFeedback(
-      request.toolName,
-      JSON.stringify(request.args || {}).slice(0, 200),
-      'rejected',
-      '',
-      request.projectId
-    ).catch(() => {});
-  }, [removeApprovalRequest]);
 
   const handleAnswerQuestion = useCallback(async (id: string, answer: 'yes' | 'no') => {
     setAnsweringId(id);
@@ -515,110 +451,11 @@ export function AutonomousAgentPanel() {
                     </p>
                   </div>
                   <ul className="space-y-2">
-                    {pendingApprovals.map((req) => {
-                      const isEditingThis = editingApprovalId === req.id;
-                      const currentArgs = editedArgsMap[req.id] ?? (req.plan?.steps?.[0]?.args ?? req.args ?? {}) as Record<string, unknown>;
-                      return (
-                        <li
-                          key={req.id}
-                          className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex-1 min-w-0">
-                              <p className="font-semibold text-amber-300 truncate">
-                                {req.toolName.replace(/_/g, ' ')}
-                              </p>
-                              <p className="text-muted-foreground mt-0.5 line-clamp-2">
-                                {req.reasoning}
-                              </p>
-                            </div>
-                            <div className="flex gap-1 shrink-0">
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => isEditingThis ? setEditingApprovalId(null) : handleStartEdit(req)}
-                                disabled={approvingId === req.id}
-                                className={cn(
-                                  'h-6 w-6 p-0',
-                                  isEditingThis
-                                    ? 'text-amber-400 hover:text-amber-300 hover:bg-amber-400/10'
-                                    : 'text-slate-400 hover:text-slate-300 hover:bg-slate-400/10'
-                                )}
-                                title={isEditingThis ? t('dashboard:cancelEditTooltip') : t('dashboard:editBeforeApprovingTooltip')}
-                              >
-                                <Pencil className="h-3 w-3" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleApprove(req)}
-                                disabled={approvingId === req.id}
-                                className="h-6 w-6 p-0 text-emerald-400 hover:text-emerald-300 hover:bg-emerald-400/10"
-                                title={editedArgsMap[req.id] ? t('dashboard:approveWithEditsTooltip') : t('dashboard:approveTooltip')}
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleReject(req)}
-                                disabled={approvingId === req.id}
-                                className="h-6 w-6 p-0 text-rose-400 hover:text-rose-300 hover:bg-rose-400/10"
-                                title={t('dashboard:rejectTooltip')}
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </Button>
-                            </div>
-                          </div>
-
-                          {/* Inline edit form — fields from the tool's args */}
-                          {isEditingThis && (
-                            <div className="mt-2.5 pt-2.5 border-t border-amber-500/20 space-y-2">
-                              <p className="text-[10px] text-amber-400/60 uppercase tracking-widest">Edit before approving</p>
-                              {Object.entries(currentArgs).map(([key, value]) => {
-                                if (key === 'projectId' || key === 'project_id') return null;
-                                const isLong = key === 'description' || key === 'content' || key === 'mitigation';
-                                const isNumber = typeof value === 'number' || key === 'likelihood' || key === 'impact' || key === 'costImpact';
-                                return (
-                                  <div key={key}>
-                                    <label className="block text-[10px] text-muted-foreground/60 mb-0.5 capitalize">
-                                      {key.replace(/([A-Z])/g, ' $1').trim()}
-                                    </label>
-                                    {isLong ? (
-                                      <textarea
-                                        value={String(currentArgs[key] ?? '')}
-                                        onChange={(e) => handleArgChange(req.id, key, e.target.value)}
-                                        rows={3}
-                                        className="w-full text-xs bg-background/60 border border-border/50 rounded px-2 py-1 resize-none focus:outline-none focus:border-amber-500/50"
-                                      />
-                                    ) : isNumber ? (
-                                      <input
-                                        type="number"
-                                        value={Number(currentArgs[key] ?? 0)}
-                                        onChange={(e) => handleArgChange(req.id, key, Number(e.target.value))}
-                                        className="w-full text-xs bg-background/60 border border-border/50 rounded px-2 py-1 focus:outline-none focus:border-amber-500/50"
-                                        min={key === 'likelihood' || key === 'impact' ? 1 : undefined}
-                                        max={key === 'likelihood' || key === 'impact' ? 5 : undefined}
-                                      />
-                                    ) : (
-                                      <input
-                                        type="text"
-                                        value={String(currentArgs[key] ?? '')}
-                                        onChange={(e) => handleArgChange(req.id, key, e.target.value)}
-                                        className="w-full text-xs bg-background/60 border border-border/50 rounded px-2 py-1 focus:outline-none focus:border-amber-500/50"
-                                      />
-                                    )}
-                                  </div>
-                                );
-                              })}
-                              <p className="text-[10px] text-muted-foreground/40">
-                                Hit ✓ to approve with these edits, or ✕ to reject entirely.
-                              </p>
-                            </div>
-                          )}
-                        </li>
-                      );
-                    })}
+                    {pendingApprovals.map((req) => (
+                      <li key={req.id}>
+                        <ApprovalCard request={req} />
+                      </li>
+                    ))}
                   </ul>
                 </div>
               )}

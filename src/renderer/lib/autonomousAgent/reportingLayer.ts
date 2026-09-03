@@ -19,6 +19,9 @@ import { formatDateShort, formatTime } from '../dateFormat';
 import { isOpenTask } from '../taskStatus';
 import { isCriticalOpenRisk } from '../riskStatus';
 import { formatCurrency } from '../currencyFormat';
+import { getCurrentPresence } from './presenceTracking';
+import { deliverToChat } from './atlasMessenger';
+import { sendOsToast } from './osToast';
 
 const MAX_CACHE_ENTRIES = 200;
 
@@ -139,13 +142,24 @@ export function reportResult(
     result,
   }, projectId);
 
-  // For significant actions, also emit a user-visible notification
+  // For significant actions, also emit a user-visible notification — unless the
+  // user is at their desk, where the routine narration below already puts the
+  // same information in the chat window and a bottom-corner toast on top of it
+  // would just be saying the same thing twice.
   if (result.success && isSignificantAction(step.toolName)) {
-    eventBus.emit('agent:notification', {
-      title: 'Autonomous Agent',
-      message: `${step.toolName.replace(/_/g, ' ')}: ${result.content.substring(0, 100)}`,
-      projectId,
-    });
+    const atDesk = getCurrentPresence() === 'atDesk';
+    if (!atDesk) {
+      eventBus.emit('agent:notification', {
+        title: 'Autonomous Agent',
+        message: `${step.toolName.replace(/_/g, ' ')}: ${result.content.substring(0, 100)}`,
+        projectId,
+      });
+    }
+    // send_telegram_message already delivers its own (better) chat message via
+    // atlasMessenger — a second, truncated "sent: ..." line would be redundant.
+    if (atDesk && step.toolName !== 'send_telegram_message') {
+      void deliverToChat(buildRoutineNarration(logEntry), projectName);
+    }
   }
 
   // Update in-memory cache
@@ -178,6 +192,34 @@ function isSignificantAction(toolName: string): boolean {
     'create_transmittal',
     'send_telegram_message',
   ].includes(toolName);
+}
+
+// Cheap, deterministic narration for routine writes — no model call, so it
+// costs nothing to say out loud while the user is at their desk. Real
+// judgment-call findings still get real model-composed prose, via the
+// send_telegram_message tool path (atlasMessenger.ts).
+const ROUTINE_ACTION_VERBS: Record<string, string> = {
+  create_task: 'Created a task',
+  create_event: 'Added a calendar event',
+  create_note: 'Added a note',
+  update_project: 'Updated the project',
+  create_rfi: 'Logged a new RFI',
+  update_rfi: 'Updated an RFI',
+  create_risk: 'Logged a new risk',
+  update_risk: 'Updated a risk',
+  create_change_order: 'Logged a change order',
+  update_change_order: 'Updated a change order',
+  create_submittal: 'Logged a submittal',
+  update_submittal: 'Updated a submittal',
+  create_transmittal: 'Logged a transmittal',
+};
+
+/** Exported for routineNarration.test.ts — the template builder, pinned in isolation. */
+export function buildRoutineNarration(entry: AgentActionLogEntry): string {
+  const verb = ROUTINE_ACTION_VERBS[entry.toolName] ?? `Ran ${entry.toolName.replace(/_/g, ' ')}`;
+  const detail = entry.resultSummary?.trim();
+  const project = entry.projectName ? ` in **${entry.projectName}**` : '';
+  return detail ? `${verb}${project}: ${detail}` : `${verb}${project}.`;
 }
 
 function summarizeArgs(args: Record<string, unknown>): string {
@@ -472,10 +514,21 @@ export async function generateAgentDailyDigest(
   markDigestSentToday();
 
   if (pushViaTelegram) {
-    try {
-      await tauriAdapter.invoke('telegram:sendPush', { text: digest });
-    } catch {
-      // Telegram not configured — silent
+    // The digest is long, structured, code-composed report text — not a short
+    // free-text alert — so it skips atlasMessenger's garbled-text validator and
+    // branches on presence directly, reusing the same chat-delivery primitive.
+    const presence = getCurrentPresence();
+    if (presence === 'away') {
+      try {
+        await tauriAdapter.invoke('telegram:sendPush', { text: digest });
+      } catch {
+        // Telegram not configured — silent
+      }
+    } else {
+      await deliverToChat(digest);
+      if (presence === 'nearby') {
+        await sendOsToast('Atlas', 'Your morning brief is ready.');
+      }
     }
   }
 
