@@ -143,6 +143,25 @@ const CHAT_TOOLS: ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'update_project_profile',
+      description:
+        'Set or update this project\'s durable operating profile — contract type, client disposition, current phase, and priority notes that should reweight how Atlas treats THIS project specifically. This is NOT a register entry: it never expires, and is read into every future autonomous planning cycle for the project. Only the fields you provide are changed; leave the rest out to keep them as they are. Use this when the user tells you something durable about how a project should be run, e.g. "this is fixed-price, watch costs closely" or "the client wants everything in writing" — not for one-off facts, which belong in a note.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Project ID or project name' },
+          contractType: { type: 'string', description: 'Contract basis, e.g. "Fixed-price ÍST 35", "Unit-rate", "Time & materials"' },
+          clientDisposition: { type: 'string', description: 'What matters about how this client expects to be worked with' },
+          currentPhase: { type: 'string', description: 'Current project phase, e.g. "Tender", "Detailed design", "Construction", "Handover"' },
+          priorityNotes: { type: 'string', description: 'Explicit instruction for how Atlas should weight priorities on this project, overriding the default order where relevant' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'list_projects',
       description: 'List all projects',
       parameters: {
@@ -1915,6 +1934,7 @@ const LOCAL_TOOL_NAMES = new Set([
   'update_coordination_milestone',
   'update_procurement_package',
   'update_project',
+  'update_project_profile',
   // Tasks
   'create_task',
   'update_task',

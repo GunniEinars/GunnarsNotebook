@@ -1,9 +1,26 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.41.0
+**Version:** 3.42.0
 **Last Updated:** 2026-09-04
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 937/937 · release build PASS via `build.ps1`
+**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 961/961 · release build PASS via `build.ps1`
+
+> **v3.42.0 (2026-09-04) — Atlas now knows each project is different.** The autonomous loop ran
+> the same static priority ladder on every project, with no durable notion that Project A is a
+> fixed-price ÍST 35 job with a demanding client while Project B is a slow internal job. Minni
+> (`atlas_memory`) looked like the fix and wasn't — investigation found it was write-only for the
+> loop: decisions were extracted every cycle but never read back into the loop's own prompt, only
+> into interactive chat. New `lib/projectProfile.ts` adds a durable per-project record (contract
+> type, client disposition, phase, priority notes) stored inside the **existing**
+> `projects.metadata` column — no migration, no Rust changes — guaranteed-injected into every
+> planning cycle, never decayed or ranked against other projects the way Minni is. Both system
+> prompts now let a project's priority notes reweight the default hierarchy for that project
+> specifically. Minni itself is now also wired into the loop's prompt for the first time, closing
+> the write-only gap. Write path is user-directed only: a Project Profile card on the Overview tab
+> plus an `update_project_profile` chat tool — deliberately excluded from the autonomous loop's
+> own tool whitelist, so the unattended loop can read the profile but never write or drift it
+> unsupervised. Unit suite 937→961. See `BUILD_STATUS.md` → v3.42.0 and `CLAUDE.md` → "Atlas now
+> knows each project is different — the operating profile (v3.42.0)".
 
 > **v3.41.0 (2026-09-04) — A real "Save As" export for Atlas results.** The Results panel's only
 > "Export" button called `create_document` — genuine PDF/DOCX/XLSX/MD bytes, but always filed

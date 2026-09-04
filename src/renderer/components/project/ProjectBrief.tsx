@@ -43,6 +43,7 @@ import type { Project } from '@/shared/types';
 import { formatDate } from '../../lib/dateFormat';
 import { isOpenTask, isCompletedTask } from '../../lib/taskStatus';
 import { isOpenRisk, isCriticalOpenRisk, isHighOpenRisk } from '../../lib/riskStatus';
+import { ProjectProfileCard } from './ProjectProfileCard';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -360,6 +361,8 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
 
   return (
     <div className="space-y-4">
+
+      {project && <ProjectProfileCard project={project} />}
 
       {/* ── Attention Panel ──────────────────────────────────────────────────── */}
       <div className="rounded-xl border bg-card">

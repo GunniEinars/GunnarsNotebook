@@ -26,6 +26,8 @@ import { formatCurrency } from '../currencyFormat';
 import { renderStuckActionsForPrompt } from './repeatGuard';
 import { renderPendingIntentsForPrompt } from './intentRunner';
 import { getCurrentPresence } from './presenceTracking';
+import { loadRelevantMemories, formatMemoriesForPrompt } from '../atlasMemory';
+import { formatProjectProfileForPrompt } from '../projectProfile';
 
 // ── System prompts ─────────────────────────────────────────────────────────────
 
@@ -51,6 +53,8 @@ CONSTRUCTION PRIORITY ORDER (highest to lowest):
 8. Budget overrun >15%
 9. Schedule slippage (stalled tasks)
 10. General health
+
+If PROJECT PROFILE below has priority notes, they may reweight this order for THIS project.
 
 RULES:
 - Output ONLY valid JSON — no prose, no markdown outside the JSON
@@ -106,6 +110,11 @@ Every record you create in a cycle must meet the quality standard above. An unat
 8. **Budget overrun >15%**
 9. **Schedule slippage** — stalled tasks (no update >7 days)
 10. **General health** — brief gaps, missing docs, upcoming milestones
+
+If a PROJECT PROFILE section is present below, its priority notes may reweight this default
+hierarchy for THIS project specifically (e.g. a fixed-price contract should watch cost variance
+more closely than the default order implies) — treat it as a standing instruction for this
+project, not a one-off.
 
 ## Pattern Recognition Rules
 - **Systemic RFI gap**: If >3 RFIs from the same spec section → reasoning must mention "systemic design gap" and propose a create_risk
@@ -244,7 +253,12 @@ export async function generatePlan(
   const pendingIntents = await renderPendingIntentsForPrompt(observation.projectId).catch(() => '');
   const recentFeedback = await getRecentFeedback(20);
   const feedbackSection = formatFeedbackForPrompt(recentFeedback);
-  const userPrompt = buildUserPrompt(observation, activeGoals, agentHistory, sessionOverride, feedbackSection, crossProjectContext, maxActions, pendingIntents, inboxBlock);
+  // Minni was extraction-only for the loop — it wrote decisions via extractMemory()
+  // but never read them back into its own planning prompt (only the chat surface did,
+  // via agentController.ts). This closes that loop.
+  const recentMemories = await loadRelevantMemories(observation.projectId, 3).catch(() => []);
+  const memoriesSection = formatMemoriesForPrompt(recentMemories);
+  const userPrompt = buildUserPrompt(observation, activeGoals, agentHistory, sessionOverride, feedbackSection, crossProjectContext, maxActions, pendingIntents, inboxBlock, memoriesSection);
 
   try {
     let rawContent: string;
@@ -358,7 +372,8 @@ export function buildUserPrompt(
   crossProjectContext?: string | null,
   maxActions = 1,
   pendingIntents = '',
-  inboxBlock = ''
+  inboxBlock = '',
+  memoriesSection = ''
 ): string {
   const goalLines = goals.map((g) => `  • ${g.description}`).join('\n');
 
@@ -395,6 +410,9 @@ export function buildUserPrompt(
   if (obs.projectDescription) {
     sections.push(`DESCRIPTION: ${obs.projectDescription.slice(0, 200)}`);
   }
+
+  const profileBlock = formatProjectProfileForPrompt(obs.projectProfile);
+  if (profileBlock) sections.push(profileBlock);
 
   // ── Overdue tasks ─────────────────────────────────────────────────────────
   if (obs.overdueTasks.length > 0) {
@@ -728,6 +746,11 @@ export function buildUserPrompt(
   // ── User feedback (learning loop) ────────────────────────────────────────
   if (feedbackSection) {
     sections.push(`\n${feedbackSection}`);
+  }
+
+  // ── Minni — Atlas's own past decisions on this project (top 3, recency-ranked) ──
+  if (memoriesSection) {
+    sections.push(`\nRECENT ATLAS DECISIONS (Minni — for continuity, do not just repeat):\n${memoriesSection}`);
   }
 
   // ── Agent history (advisory) ──────────────────────────────────────────────

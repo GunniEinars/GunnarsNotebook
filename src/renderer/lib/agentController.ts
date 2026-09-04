@@ -3997,6 +3997,7 @@ User's original request: "${message}"`;
       'create_project',
       'create_project_from_documents',
       'update_project',
+      'update_project_profile',
       'delete_project',
       'list_projects',
       'link_notebook_to_project',

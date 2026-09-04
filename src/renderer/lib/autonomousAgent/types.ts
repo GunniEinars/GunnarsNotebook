@@ -6,6 +6,8 @@
  * executes them via toolExecutor, and reports results via eventBus.
  */
 
+import type { ProjectOperatingProfile } from '../projectProfile';
+
 // ── Goal & Step Types ────────────────────────────────────────────────────────
 
 export interface AgentGoal {
@@ -63,6 +65,8 @@ export interface AgentObservation {
   projectId: string;
   projectName: string;
   projectDescription?: string;
+  /** Durable per-project facts (contract type, client, phase, priority notes) — never expires. */
+  projectProfile?: ProjectOperatingProfile;
 
   taskSummary: {
     total: number;

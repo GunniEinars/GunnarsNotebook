@@ -1558,6 +1558,53 @@ Settings exactly as it was. The keys existed; the component was never wired to r
 - Guard: `settingsCoverage.test.ts` (unchanged, already generic), `i18nDiscipline.test.ts` — run
   both after touching this file, not just `tsc`.
 
+### Atlas now knows each project is different — the operating profile (v3.42.0)
+
+The autonomous loop ran one static `CONSTRUCTION PRIORITY ORDER` on every project — no way to
+know Project A is a fixed-price ÍST 35 job with a demanding client (watch cost variance closely)
+while Project B is a slow internal job. Minni (`atlas_memory`) looked like the answer and wasn't:
+investigation found it was **write-only for the loop** — `extractMemory()` wrote decisions every
+cycle, but `loadRelevantMemories()`/`formatMemoriesForPrompt()` were only ever called from the
+interactive-chat path (`agentController.ts`), never from `planningLayer.ts`'s own prompt. The
+loop had been writing memories about itself it never read back. Separately Minni decays by
+recency (~2wk half-life) and ranks/caps **globally across the whole portfolio** — right for
+"don't repeat a decision," wrong for "always know this project is fixed-price."
+
+- **[`lib/projectProfile.ts`](src/renderer/lib/projectProfile.ts)** is the opposite of Minni on
+  every axis that matters here: a small durable per-project record (contract type, client
+  disposition, current phase, priority notes) that **never decays, never competes with other
+  projects for a ranked slot, and is guaranteed-injected** into every planning cycle for its own
+  project. Stored as a `profile` sub-object inside the **existing** `projects.metadata` JSON
+  column — already `Option<serde_json::Value>` on the Rust struct, already round-trips
+  generically through `project_get`/`project_update`, already used for `attachedFolder`.
+  **Deliberately no new table, no schema migration, no Rust changes at all** — a pure TypeScript
+  feature riding on already-tested IPC. `project:update` replaces the whole `metadata` value if
+  the key is present at all, so `mergeProjectProfile()` is the ONE place that reads the current
+  blob, merges in just the requested fields, and writes the whole thing back — never partial.
+- **Fields are free text, not enums.** Unlike RFI/Risk/Task `status`, nothing in the app branches
+  on `contractType`/`clientDisposition`/`currentPhase`/`priorityNotes` — they're narrative
+  context handed to the model, so "vocabularies live in `lib`, never retype an enum" doesn't
+  apply; an enum here would invent structure the feature doesn't need.
+- **`planningLayer.ts`'s `buildUserPrompt` renders it right after `DESCRIPTION`**, before any
+  volatile register section, and both `SYSTEM_PROMPT_LOCAL`/`SYSTEM_PROMPT_CLOUD` now tell the
+  model it may reweight the default priority hierarchy per-project when one is present.
+- **The Minni bug is fixed in the same pass** — `generatePlan()` now calls
+  `loadRelevantMemories(projectId, 3)` before building the prompt, same functions
+  `agentController.ts` already used for chat, rendered as a `RECENT ATLAS DECISIONS` section.
+- **Write path is user-directed only.** A `ProjectProfileCard` on the project Overview tab
+  (`ProjectBrief.tsx`) for manual edits, and an `update_project_profile` chat tool (cloud + local,
+  resolves by id-or-name through `pickUpdateReference`/`resolveWriteTarget` exactly like
+  `update_project` — refuses rather than guesses) for "Atlas, remember this client wants
+  everything in writing." **Deliberately excluded from `AUTONOMOUS_TOOL_WHITELIST`** — the
+  unattended loop can read the profile every cycle but can never write or drift it on its own. A
+  stale/wrong profile degrades to "just doesn't help this cycle," never silently corrupts one —
+  same fail-safe asymmetry as `taskStatus.ts`/`riskStatus.ts`.
+- Guard: `projectProfile.test.ts` (pure merge/format logic — never clobbers unrelated metadata
+  keys, truncates, stamps `updatedAt`/`updatedBy` only when something changed),
+  `projectProfilePrompt.test.ts` (the profile and Minni sections actually land in
+  `buildUserPrompt`'s output, in the right place), `updateProjectProfileTool.test.ts` (resolution,
+  refusal, no clobbering — same shape as `registerTargeting.test.ts`).
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)
@@ -1609,6 +1656,7 @@ Settings exactly as it was. The keys existed; the component was never wired to r
 | `src/renderer/lib/teamRollup.ts` | "Who's working on what" — name-matches `task.assignee` against a contact's name. Pure, trimmed + case-insensitive, never accent-stripped |
 | `src/renderer/lib/dateFormat.ts` | **All user-facing date rendering (is-IS, day first).** Never call `toLocaleDateString` directly |
 | `src/renderer/lib/riskStatus.ts` | **What "open"/"critical" mean for a risk.** `mitigating` is OPEN — never compare `status` to a string |
+| `src/renderer/lib/projectProfile.ts` | **The durable per-project facts** (contract type, client, phase, priority notes) — read into every planning cycle, never decays, never a Minni-style ranked/capped competitor across projects |
 | `src/renderer/lib/registerStatus.ts` | Status vocabularies for transmittal / submittal / change order / project. **Never retype an enum in `toolSchemas`** |
 | `src/renderer/lib/rfiStatus.ts` | **What "awaiting a response" means for an RFI.** The register never writes `open` — never compare `status` to a string |
 | `src-tauri/src/text.rs` | **Character-safe truncation.** Never cut Icelandic text at a byte offset |

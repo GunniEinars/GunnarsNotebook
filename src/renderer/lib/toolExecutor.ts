@@ -27,6 +27,7 @@ import { recordListing } from './workingSet';
 import { normalizeTaskStatus } from './taskStatus';
 import { normalizeRfiStatus, RFI_STATUSES } from './rfiStatus';
 import { RISK_STATUSES } from './riskStatus';
+import { mergeProjectProfile, getProjectProfile } from './projectProfile';
 import {
   resolveStatus,
   PROJECT_STATUSES,
@@ -1428,6 +1429,59 @@ export class ToolExecutor {
           return {
             content: `Successfully updated project "${result.name}"${updates.length > 0 ? ` (${updates.join(', ')})` : ''}`,
             previousState: prevProjectState,
+          };
+        }
+
+        case 'update_project_profile': {
+          const { id: profileRefId, contractType, clientDisposition, currentPhase, priorityNotes } = toolCall.args as {
+            id?: string;
+            contractType?: string;
+            clientDisposition?: string;
+            currentPhase?: string;
+            priorityNotes?: string;
+          };
+
+          const { reference } = pickUpdateReference({ id: profileRefId, targetName: (toolCall.args as any)._projectName });
+          const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+          const target = resolveWriteTarget(projects, reference, (p: any) => p.name, 'project');
+          if (target.kind !== 'resolved') {
+            return { content: target.message, metadata: { notApplied: true } };
+          }
+          const projectId = target.entity.id;
+
+          const updates = { contractType, clientDisposition, currentPhase, priorityNotes };
+          const hasAnyUpdate = Object.values(updates).some((v) => v !== undefined);
+          if (!hasAnyUpdate) {
+            return {
+              content: `No profile fields provided for "${(target.entity as any).name}". Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+
+          const current = await tauriAdapter.invoke<any>('project:get', { id: projectId });
+          if (!current) return { content: `Error: Project with ID ${projectId} not found.`, metadata: { notApplied: true } };
+
+          const mergedMetadata = mergeProjectProfile(current.metadata, updates, 'atlas');
+          const updateResult = await tauriAdapter.invoke<any>('project:update', {
+            id: projectId,
+            data: { metadata: mergedMetadata },
+          });
+          if (!updateResult) return { content: `Error: Failed to update project profile.`, metadata: { notApplied: true } };
+
+          emitDataChanged({ type: 'project', action: 'update', id: projectId });
+
+          const savedProfile = getProjectProfile({ metadata: mergedMetadata });
+          const summary = savedProfile
+            ? [
+                savedProfile.contractType && `contract: ${savedProfile.contractType}`,
+                savedProfile.clientDisposition && `client: ${savedProfile.clientDisposition}`,
+                savedProfile.currentPhase && `phase: ${savedProfile.currentPhase}`,
+                savedProfile.priorityNotes && `priority notes: ${savedProfile.priorityNotes}`,
+              ].filter(Boolean).join('; ')
+            : '';
+
+          return {
+            content: `Updated the operating profile for "${(target.entity as any).name}"${summary ? ` (${summary})` : ''}. This will be read into every future planning cycle for this project.`,
           };
         }
 

@@ -1,9 +1,40 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-04
-**Version:** 3.41.0
+**Version:** 3.42.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (warnings 1594, +2 from `as any` tool-call casts matching the existing `create_document` pattern) · unit suite 937/937 (unchanged) · release build via `build.ps1` (`Finished release profile [optimized]` in 6m55s, NSIS installer produced)
+**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (warnings 1615, +21 from the new pure-logic and mocked-adapter test files, consistent with existing `any` usage in test fixtures) · unit suite 961/961 (937→961, new project-profile coverage) · release build via `build.ps1` (`Finished release profile [optimized]` in 6m43s, NSIS installer produced)
+
+---
+
+## v3.42.0 (2026-09-04) — Atlas now knows each project is different
+
+The autonomous loop ran the identical `CONSTRUCTION PRIORITY ORDER` on every project — no way to
+know Project A is a fixed-price ÍST 35 job with a demanding client (watch cost variance closely)
+while Project B is a slow internal job. Minni (`atlas_memory`) looked like it should already
+solve this and didn't: it was write-only for the loop — `extractMemory()` wrote decisions every
+cycle, but the functions that read memories back (`loadRelevantMemories`/`formatMemoriesForPrompt`)
+were only ever called from the interactive-chat path, never from the loop's own `buildUserPrompt`.
+
+- **New durable per-project profile** (`lib/projectProfile.ts`): contract type, client
+  disposition, current phase, priority notes. Never decays, never ranked/capped against other
+  projects the way Minni is, guaranteed-injected into every planning cycle for its own project.
+  Stored inside the **existing** `projects.metadata` JSON column — zero schema migration, zero
+  Rust changes, riding already-tested `project:get`/`project:update` IPC.
+- **`planningLayer.ts`** renders it right after `DESCRIPTION` in the per-cycle prompt, before any
+  volatile register section, and both system prompts now say a project's priority notes may
+  reweight the default hierarchy for that project specifically.
+- **Minni is wired into the loop for the first time** — `generatePlan()` now loads the 3 most
+  relevant memories per project and renders a `RECENT ATLAS DECISIONS` section every cycle,
+  closing the write-only gap.
+- **Write path is user-directed only**: a `ProjectProfileCard` on the project Overview tab, plus
+  an `update_project_profile` chat tool (resolves by id-or-name, refuses rather than guesses,
+  same contract as `update_project`) — deliberately kept OUT of `AUTONOMOUS_TOOL_WHITELIST`, so
+  the unattended loop can read the profile every cycle but never write or drift it unsupervised.
+- New i18n keys in `en`/`is` `project.json`. Guard: `projectProfile.test.ts`,
+  `projectProfilePrompt.test.ts`, `updateProjectProfileTool.test.ts`. Unit suite 937→961.
+
+See `CLAUDE.md` → "Atlas now knows each project is different — the operating profile (v3.42.0)".
 
 ---
 

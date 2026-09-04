@@ -15,6 +15,7 @@ import { appLog, appWarn } from '../../store/useLogStore';
 import { isCompletedTask } from '../taskStatus';
 import { isOpenRisk, riskScoreOf } from '../riskStatus';
 import { displayEmailUrgency, isActionableEmail, isUrgentEmail } from '../emailStatus';
+import { getProjectProfile } from '../projectProfile';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -106,6 +107,7 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
       observation.docSummary.folderAttached = !!(
         project.metadata?.attachedFolder || project.attachedFolder
       );
+      observation.projectProfile = getProjectProfile(project) ?? undefined;
     }
   } catch (err) {
     appWarn('[ObservationLayer]', 'Failed to get project', { error: String(err) });
