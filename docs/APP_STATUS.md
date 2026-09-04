@@ -1,9 +1,19 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.40.0
-**Last Updated:** 2026-09-03
+**Version:** 3.41.0
+**Last Updated:** 2026-09-04
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
 **Build Readiness:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors · unit suite 937/937 · release build PASS via `build.ps1`
+
+> **v3.41.0 (2026-09-04) — A real "Save As" export for Atlas results.** The Results panel's only
+> "Export" button called `create_document` — genuine PDF/DOCX/XLSX/MD bytes, but always filed
+> into the notebook's own library, never handed to the user. `generate_document` (same bytes,
+> native Save dialog) already existed as an Atlas tool but had no UI path to it — reaching it
+> meant typing a chat request and hoping the right tool got picked. The Export dropdown now has
+> two sections, "Save to notebook library" and "Save as file" (native Save As, same four
+> formats), and a cancelled save dialog is recognised explicitly so it doesn't toast a false
+> failure. Unit suite unchanged at 937/937. See `BUILD_STATUS.md` → v3.41.0 and `CLAUDE.md` →
+> "Notebook documents — templates and real files".
 
 > **v3.40.0 (2026-09-03) — Atlas narrates the why, and Settings finally speaks Icelandic.** Atlas
 > had a chat window to talk in (v3.39.0) but only ever said WHAT it did — a templated "Created a

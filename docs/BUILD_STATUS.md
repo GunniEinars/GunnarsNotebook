@@ -1,9 +1,34 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-09-03
-**Version:** 3.40.0
+**Build Date:** 2026-09-04
+**Version:** 3.41.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · `cargo check` 0 errors · ESLint 0 errors (warnings 1592, unchanged) · unit suite 937/937 · release build via `build.ps1` (`Finished release profile [optimized]`, NSIS installer produced)
+**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (warnings 1594, +2 from `as any` tool-call casts matching the existing `create_document` pattern) · unit suite 937/937 (unchanged) · release build via `build.ps1` (`Finished release profile [optimized]` in 6m55s, NSIS installer produced)
+
+---
+
+## v3.41.0 (2026-09-04) — Results panel gets a real "Save As" export
+
+Atlas's Results panel had one "Export" button, and it only ever called `create_document` — a
+genuine PDF/DOCX/XLSX/MD, but always filed into the notebook's own library, never handed to the
+user. The `generate_document` tool (real bytes + a native Save dialog) already existed and was
+reachable by Atlas via chat, but had no button anywhere — getting a file onto disk meant typing a
+chat request and hoping the right tool got picked.
+
+- **Export dropdown now has two sections** — "Save to notebook library" (`create_document`,
+  unchanged) and "Save as file" (`generate_document`, native Save As dialog letting the user pick
+  Downloads/Desktop/anywhere) — same four formats (PDF/Word/Excel/Markdown), same generated
+  bytes, different destination.
+- A cancelled save dialog is not an error — `generate_document` returns a "cancelled by user"
+  string rather than an `Error:`/`Failed` prefix, and the handler checks for that explicitly so
+  closing the dialog doesn't toast a false failure.
+- New i18n keys wired in both `en`/`is` `notebook.json`; `i18nDiscipline.test.ts` still green.
+- No new business logic — `generate_document`'s own routing was already implemented and tested by
+  proxy through `toolInvariant.test.ts` (advertised ⊆ gate ⊆ implemented); this closes the UI gap
+  to it. Unit suite unchanged at 937/937.
+
+See `CLAUDE.md` → "Notebook documents — templates and real files" ("`generate_document` existed
+as a tool but had no UI path to it").
 
 ---
 

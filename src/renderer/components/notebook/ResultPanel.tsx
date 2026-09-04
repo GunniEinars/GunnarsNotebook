@@ -63,6 +63,7 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
   // These must stay above the `if (!result)` bail-out — hook order has to be
   // identical on every render.
   const [exporting, setExporting] = React.useState<string | null>(null);
+  const [savingAs, setSavingAs] = React.useState<string | null>(null);
   const [showFormatMenu, setShowFormatMenu] = React.useState(false);
   const formatMenuRef = React.useRef<HTMLDivElement>(null);
 
@@ -158,6 +159,43 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
       toast.error(t('notebook:resultExportFailed'), e?.message || t('notebook:resultCouldNotGenerateDocument'));
     } finally {
       setExporting(null);
+    }
+  };
+
+  // Export to a real file on disk via a native Save As dialog — routed through
+  // the generate_document tool so the button and Atlas produce the same file.
+  // Unlike handleExportToLibrary, this never touches the notebook library.
+  const handleSaveAsFile = async (format: 'pdf' | 'docx' | 'xlsx' | 'md') => {
+    setShowFormatMenu(false);
+    if (!result.content?.trim()) {
+      toast.error(t('notebook:resultNoContent'), t('notebook:resultNothingToExport'));
+      return;
+    }
+    setSavingAs(format);
+    try {
+      const outcome = await toolExecutor.execute({
+        name: 'generate_document',
+        args: {
+          title: result.title || 'Atlas document',
+          content: result.content,
+          format,
+        },
+      } as any);
+      const content = outcome.content || '';
+      const cancelled = content.toLowerCase().includes('cancelled');
+      const failed = content.startsWith('Error') || content.startsWith('Failed');
+      if (cancelled) {
+        // User closed the save dialog — not a failure, nothing to report.
+      } else if (failed) {
+        toast.error(t('notebook:resultSaveAsFailed'), content);
+      } else {
+        toast.success(t('notebook:resultFileSaved', { format: format.toUpperCase() }), content);
+      }
+    } catch (e: any) {
+      console.error('[ResultPanel] Save as file failed:', e);
+      toast.error(t('notebook:resultSaveAsFailed'), e?.message || t('notebook:resultCouldNotGenerateDocument'));
+    } finally {
+      setSavingAs(null);
     }
   };
 
@@ -324,16 +362,20 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
                 size="sm"
                 className="h-7 px-2 text-[10px] gap-1.5 border-violet-500/40 text-violet-700 hover:bg-violet-50 hover:text-violet-800 dark:text-violet-400 dark:hover:bg-violet-950"
                 onClick={() => setShowFormatMenu((v) => !v)}
-                disabled={!!exporting}
+                disabled={!!exporting || !!savingAs}
                 title={t('notebook:resultExportTooltip')}
               >
                 <FileDown className="h-3 w-3" />
-                {exporting ? t('notebook:resultCreatingFormat', { format: exporting.toUpperCase() }) : t('notebook:resultExport')}
+                {exporting
+                  ? t('notebook:resultCreatingFormat', { format: exporting.toUpperCase() })
+                  : savingAs
+                    ? t('notebook:resultSavingFormat', { format: savingAs.toUpperCase() })
+                    : t('notebook:resultExport')}
                 <ChevronDown className="h-2.5 w-2.5 ml-0.5" />
               </Button>
 
               {showFormatMenu && (
-                <div className="absolute right-0 top-full mt-1 z-50 bg-popover border rounded-lg shadow-lg p-2 min-w-[190px]">
+                <div className="absolute right-0 top-full mt-1 z-50 bg-popover border rounded-lg shadow-lg p-2 min-w-[220px]">
                   <p className="text-[10px] text-muted-foreground px-1 pb-1.5 font-medium">
                     {t('notebook:resultSaveToLibraryAs')}
                   </p>
@@ -348,6 +390,30 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
                     <button
                       key={fmt}
                       onClick={() => handleExportToLibrary(fmt)}
+                      className="w-full text-left text-xs px-2 py-1.5 rounded hover:bg-muted"
+                    >
+                      <span className="font-medium">{label}</span>{' '}
+                      <span className="text-muted-foreground text-[10px]">— {hint}</span>
+                    </button>
+                  ))}
+                  <div className="my-1.5 border-t" />
+                  <p
+                    className="text-[10px] text-muted-foreground px-1 pb-1.5 font-medium"
+                    title={t('notebook:resultSaveAsTooltip')}
+                  >
+                    {t('notebook:resultSaveAsFileLabel')}
+                  </p>
+                  {(
+                    [
+                      ['pdf', 'PDF', t('notebook:resultFormatPdfHint')],
+                      ['docx', 'Word', t('notebook:resultFormatDocxHint')],
+                      ['xlsx', 'Excel', t('notebook:resultFormatXlsxHint')],
+                      ['md', 'Markdown', t('notebook:resultFormatMdHint')],
+                    ] as const
+                  ).map(([fmt, label, hint]) => (
+                    <button
+                      key={`saveas-${fmt}`}
+                      onClick={() => handleSaveAsFile(fmt)}
                       className="w-full text-left text-xs px-2 py-1.5 rounded hover:bg-muted"
                     >
                       <span className="font-medium">{label}</span>{' '}
