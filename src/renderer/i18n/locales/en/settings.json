@@ -187,12 +187,6 @@
   "keepRecentLabel": "Keep recent (messages)",
   "keepRecentDesc": "Most recent messages kept verbatim after compression. Default 4 — preserves the last 2 turns for continuity.",
   "summaryInjectedNote": "Summary is injected as a system note and persisted across sessions.",
-  "backgroundAgentsTitle": "Background Agents",
-  "backgroundAgentsDescription": "Background agents analyse project events when you are idle — risk detection, stalled task alerts, etc. They never run while you are actively chatting.",
-  "enableBackgroundAgentsLabel": "Enable background agents",
-  "enableBackgroundAgentsDesc": "When disabled, no background LLM jobs run — zero CPU during idle.",
-  "idleThresholdLabel": "Idle threshold (minutes)",
-  "idleThresholdDesc": "Minutes without a user request before background agents may run.",
   "resetAiSettingsButton": "Reset AI settings to defaults",
   "aiPerformanceTitle": "AI Performance",
   "aiPerformanceDescription": "Last 7 days — all AI requests across cloud and local modes.",
@@ -360,5 +354,7 @@
   "fetchSystemLogsPrompt": "Click Load to fetch system logs.",
   "noSystemLogsAvailable": "No system logs available",
   "systemLogsUnavailableText": "System logs unavailable: {{error}}",
-  "resetLinkText": "reset"
+  "resetLinkText": "reset",
+  "resetAiTitle": "Reset",
+  "resetAiDescription": "Restore every AI setting on this page to its default."
 }

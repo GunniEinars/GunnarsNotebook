@@ -252,7 +252,6 @@
   "deliverablesWidgetTitle": "Deliverables",
   "noDeliverablesDataAvailable": "No deliverables data available",
   "failedToLoadDeliverablesData": "Failed to load deliverables data",
-  "overdueParenLabel": "({{n}} overdue)",
   "deliverableOverdueSuffixOne": "{{n}} deliverable overdue",
   "deliverableOverdueSuffixOther": "{{n}} deliverables overdue",
   "coordinationLabel": "Coordination",
@@ -283,5 +282,6 @@
   "telegramRejectedTitle": "Telegram rejected",
   "telegramRejectedDetail": "Atlas action dismissed: {{tool}}",
   "registerSummaryAriaLabel": "Register summary",
-  "pmStatusBriefingAriaLabel": "PM status briefing"
+  "pmStatusBriefingAriaLabel": "PM status briefing",
+  "approvalFailedTitle": "Could not run that action"
 }

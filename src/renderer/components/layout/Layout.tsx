@@ -8,6 +8,7 @@ import { Button } from '../ui/button';
 import { cn } from '@/shared/utils/cn';
 import { NavLink } from 'react-router-dom';
 import { useAgentNotifications } from '../../lib/autonomousAgent/useAgentNotifications';
+import { AiAuditPanel } from '../ai/AiAuditPanel';
 import { NAV_ITEMS, type NavItem } from './navItems';
 import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
 
@@ -151,6 +152,18 @@ export function Layout({ children }: LayoutProps) {
           <ChatInterface />
         </div>
       </div>
+
+      {/*
+        Every row Atlas creates is recorded through `recordAiCreation` — ten call
+        sites in `toolExecutor` — into `useAiAuditStore`, complete with an unseen
+        count and a per-item undo. This panel is the ONLY thing that reads that
+        store, and it was never mounted, so the whole trail was written and never
+        shown: the user could not see what Atlas had created, let alone undo it.
+
+        It takes no props and returns null while the store is empty, so mounting
+        it here costs nothing until Atlas actually creates something.
+      */}
+      <AiAuditPanel />
     </div>
   );
 }

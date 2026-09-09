@@ -42,6 +42,7 @@ import {
   Database,
   Upload,
   BarChart3,
+  RotateCcw,
 } from 'lucide-react';
 import { PerformanceMonitor } from '../components/performance/PerformanceMonitor';
 import type { OllamaHealthStatus } from '@/shared/types';
@@ -2022,46 +2023,29 @@ export function Settings() {
           </CardContent>
         </Card>
 
-        {/* ── BACKGROUND AGENTS ──────────────────────────────────────────────── */}
+        {/*
+          ── RESET ────────────────────────────────────────────────────────────
+          This was the BACKGROUND AGENTS card. The system it configured —
+          `agentPool` and `lib/agents/*` — was removed whole in v3.36.1, but its
+          switch stayed on this page: `backgroundAgentsEnabled` (defaulting to
+          TRUE) and `idleThresholdMinutes` were read by nothing at all. The copy
+          was worse than the dead toggle, promising "risk detection, stalled task
+          alerts" from code that no longer existed. That is the `backup_enabled`
+          failure — the app describing work it does not do.
+
+          Atlas's own loop has its own switch (`autonomousAgentEnabled`), so
+          nothing here needed re-wiring. Only the reset action was real, and it
+          keeps its place.
+        */}
         <Card>
           <CardHeader>
             <div className="flex items-center gap-2">
-              <Brain className="h-5 w-5 text-primary" />
-              <CardTitle>{t('settings:backgroundAgentsTitle')}</CardTitle>
+              <RotateCcw className="h-5 w-5 text-primary" />
+              <CardTitle>{t('settings:resetAiTitle')}</CardTitle>
             </div>
-            <CardDescription>
-              {t('settings:backgroundAgentsDescription')}
-            </CardDescription>
+            <CardDescription>{t('settings:resetAiDescription')}</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-5">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium">{t('settings:enableBackgroundAgentsLabel')}</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  {t('settings:enableBackgroundAgentsDesc')}
-                </p>
-              </div>
-              <Switch
-                checked={aiDraft.backgroundAgentsEnabled}
-                onCheckedChange={(v) => patchAiDraft({ backgroundAgentsEnabled: v })}
-              />
-            </div>
-
-            {aiDraft.backgroundAgentsEnabled && (
-              <div className="max-w-xs">
-                <NumericField
-                  label={t('settings:idleThresholdLabel')}
-                  description={t('settings:idleThresholdDesc')}
-                  value={aiDraft.idleThresholdMinutes}
-                  min={1}
-                  max={30}
-                  step={1}
-                  onChange={(v) => patchAiDraft({ idleThresholdMinutes: v })}
-                  defaultValue={AI_SETTINGS_DEFAULTS.idleThresholdMinutes}
-                />
-              </div>
-            )}
-
+          <CardContent>
             <div className="flex justify-end">
               <Button variant="ghost" size="sm" className="text-xs" onClick={handleResetAiSettings}>
                 {t('settings:resetAiSettingsButton')}

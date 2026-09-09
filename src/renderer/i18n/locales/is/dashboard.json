@@ -252,7 +252,6 @@
   "deliverablesWidgetTitle": "Afurðir",
   "noDeliverablesDataAvailable": "Engin gögn um afurðir tiltæk",
   "failedToLoadDeliverablesData": "Ekki tókst að hlaða afurðagögnum",
-  "overdueParenLabel": "({{n}} á eftir áætlun)",
   "deliverableOverdueSuffixOne": "{{n}} afurð á eftir áætlun",
   "deliverableOverdueSuffixOther": "{{n}} afurðir á eftir áætlun",
   "coordinationLabel": "Samræming",
@@ -283,5 +282,6 @@
   "telegramRejectedTitle": "Hafnað í Telegram",
   "telegramRejectedDetail": "Aðgerð Atlas hafnað: {{tool}}",
   "registerSummaryAriaLabel": "Samantekt skráa",
-  "pmStatusBriefingAriaLabel": "Stöðuyfirlit verkefnisstjóra"
+  "pmStatusBriefingAriaLabel": "Stöðuyfirlit verkefnisstjóra",
+  "approvalFailedTitle": "Ekki tókst að keyra aðgerðina"
 }

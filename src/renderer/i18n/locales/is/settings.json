@@ -187,12 +187,6 @@
   "keepRecentLabel": "Halda nýlegum (skilaboðum)",
   "keepRecentDesc": "Nýjustu skilaboðin eru geymd óbreytt eftir þjöppun. Sjálfgefið 4 — varðveitir síðustu 2 umferðir fyrir samfellu.",
   "summaryInjectedNote": "Samantekt er sett inn sem kerfisathugasemd og varðveitt milli lota.",
-  "backgroundAgentsTitle": "Bakgrunnsumboðsmenn",
-  "backgroundAgentsDescription": "Bakgrunnsumboðsmenn greina verkefnaatburði þegar þú ert óvirk(ur) — áhættugreining, viðvaranir um stöðvuð verk o.fl. Þeir keyra aldrei á meðan þú ert í virku spjalli.",
-  "enableBackgroundAgentsLabel": "Virkja bakgrunnsumboðsmenn",
-  "enableBackgroundAgentsDesc": "Þegar óvirkt keyra engin bakgrunns-LLM verk — engin CPU-notkun í óvirkni.",
-  "idleThresholdLabel": "Óvirknimörk (mínútur)",
-  "idleThresholdDesc": "Mínútur án notandabeiðni áður en bakgrunnsumboðsmenn mega keyra.",
   "resetAiSettingsButton": "Endurstilla AI-stillingar í sjálfgefið",
   "aiPerformanceTitle": "Afköst AI",
   "aiPerformanceDescription": "Síðustu 7 dagar — allar AI-fyrirspurnir í ský- og staðbundnum ham.",
@@ -360,5 +354,7 @@
   "fetchSystemLogsPrompt": "Smelltu á Hlaða til að sækja kerfisannála.",
   "noSystemLogsAvailable": "Engir kerfisannálar tiltækir",
   "systemLogsUnavailableText": "Kerfisannálar ekki tiltækir: {{error}}",
-  "resetLinkText": "endurstilla"
+  "resetLinkText": "endurstilla",
+  "resetAiTitle": "Endurstilla",
+  "resetAiDescription": "Endurstilla allar gervigreindarstillingar á þessari síðu."
 }

@@ -22,6 +22,8 @@ import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { executeApprovedAction } from '../../lib/autonomousAgent/executionLayer';
 import { reportResult } from '../../lib/autonomousAgent/reportingLayer';
 import { recordFeedback } from '../../lib/autonomousAgent/agentFeedbackService';
+import { appError } from '../../store/useLogStore';
+import { toast } from '../ui/toast';
 import type { AgentApprovalRequest } from '../../lib/autonomousAgent/types';
 
 export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
@@ -69,7 +71,21 @@ export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
         request.projectId
       ).catch(() => {});
     } catch (err) {
-      console.error('[ApprovalCard] Approval execution failed', err);
+      // A discrete user action that fails must say so. `console.error` alone
+      // reaches a console the user never opens: the card stays on screen with no
+      // explanation, which reads as an unresponsive button rather than a failed
+      // write. Toast because this is one deliberate click, not a background load
+      // that would spam; appError so the reason survives in the in-app log.
+      const reason = err instanceof Error ? err.message : String(err);
+      appError('[ApprovalCard]', 'Approval execution failed', {
+        tool: request.toolName,
+        projectId: request.projectId,
+        error: reason,
+      });
+      toast.error(
+        t('dashboard:approvalFailedTitle'),
+        reason
+      );
     } finally {
       setApproving(false);
     }

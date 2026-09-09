@@ -72,9 +72,7 @@ export interface AiSettings {
 
   // ── Background Agents ───────────────────────────────────────────────────────
   /** Whether background agents are allowed to run at all. */
-  backgroundAgentsEnabled: boolean;
   /** Minutes of user inactivity required before background agents may submit jobs. */
-  idleThresholdMinutes: number;
 
   // ── Local Reasoning ─────────────────────────────────────────────────────────
   /**
@@ -196,8 +194,6 @@ export const AI_SETTINGS_DEFAULTS: AiSettings = {
   deepNumPredict: MODELS.LIMITS.deep.num_predict, // 3000
   compressionThreshold: 8,
   keepRecentMessages: 4,
-  backgroundAgentsEnabled: true,
-  idleThresholdMinutes: 2,
   localThinking: false, // local `<think>` block off by default — see AiSettings.localThinking
   localContextChars: DEFAULT_LOCAL_CONTEXT_CHARS, // must hold the Atlas directive + the user's message
   aiTrustLevel: 'supervised' as const, // Default: AI can create/update, deletes need confirmation
@@ -273,7 +269,7 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
     }),
     {
       name: 'gunnars-ai-settings',
-      version: 28, // v28: userPresence — see the v28 migration below
+      version: 29, // v29: drop the dead background-agent settings — see below
       migrate: (persistedState: any, version: number) => {
         const state = { ...AI_SETTINGS_DEFAULTS, ...persistedState };
 
@@ -486,6 +482,15 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
             state.userPresence = 'auto';
             console.log('[AiSettings] Migrated to v28: userPresence defaults to auto');
           }
+        }
+
+        // v29: the background-agent settings configured a system removed in
+        // v3.36.1 and were read by nothing. Delete them rather than leave a
+        // stored value that looks meaningful on inspection.
+        if (version < 29) {
+          delete state.backgroundAgentsEnabled;
+          delete state.idleThresholdMinutes;
+          console.log('[AiSettings] Migrated to v29: dropped dead background-agent settings');
         }
 
         return state;

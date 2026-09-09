@@ -26,8 +26,6 @@ const EXTRACTION_ONLY = new Set([
   'components/project/FinanceTracker.tsx',
   'lib/catchup/CloudCatchUpHandler.ts',
   'lib/catchup/LocalCatchUpHandler.ts',
-  'lib/contextCompressor.ts',
-  'lib/localDocAnalyzer.ts',
   'lib/toolExecutor.ts', // the date parser at the top of the file
   'pages/CatchUp.tsx',
 ]);
