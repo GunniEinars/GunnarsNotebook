@@ -55,6 +55,70 @@ export const SUBMITTAL_STATUSES = [
 ] as const;
 export type SubmittalStatus = (typeof SUBMITTAL_STATUSES)[number];
 
+/**
+ * Nothing further is owed on this submittal.
+ *
+ * Derived from SUBMITTAL_STATUSES rather than typed out, because the typed-out
+ * version is what this module exists to stop: six separate copies of
+ * `['approved','approved_as_noted','rejected']` were live across the
+ * observation layer, the hand-over PDF, the PM briefing, the project brief and
+ * the register page itself.
+ */
+export const SUBMITTAL_TERMINAL_STATUSES: ReadonlySet<string> = new Set([
+  'approved',
+  'approved_as_noted',
+  'rejected',
+]);
+
+export function isOpenSubmittal(s: { status?: string | null } | null | undefined): boolean {
+  // Unknown counts as OPEN — losing a submittal off the register is worse than
+  // showing one too many. Same asymmetry as tasks, risks and RFIs.
+  return !SUBMITTAL_TERMINAL_STATUSES.has((s?.status ?? '').trim().toLowerCase());
+}
+
+export function isOverdueSubmittal(
+  s: { status?: string | null; dueDate?: number | null } | null | undefined,
+  now: number = Date.now()
+): boolean {
+  if (!isOpenSubmittal(s)) return false;
+  const due = s?.dueDate;
+  return typeof due === 'number' && due > 0 && due < now;
+}
+
+/**
+ * Nothing further is owed on this deliverable.
+ *
+ * **This set had a value in it that does not exist.** Four places hand-rolled it
+ * as `['issued','approved','cancelled']` — but `DELIVERABLE_STATUSES` has no
+ * `issued`; the terminal state is `delivered`. So the dead entry did nothing
+ * and the real one was missing, which meant every DELIVERED deliverable counted
+ * as open and overdue: in the loop's urgency score, in the hand-over PDF handed
+ * to the incoming PM, and in `intentRunner`'s `deliverable_not_issued`
+ * condition — where it meant a reminder for finished work that could never
+ * expire.
+ *
+ * `registerStatusParity.test.ts` now asserts every value here is a real member
+ * of its vocabulary, which is what would have caught it.
+ */
+export const DELIVERABLE_TERMINAL_STATUSES: ReadonlySet<string> = new Set([
+  'delivered',
+  'approved',
+  'cancelled',
+]);
+
+export function isOpenDeliverable(d: { status?: string | null } | null | undefined): boolean {
+  return !DELIVERABLE_TERMINAL_STATUSES.has((d?.status ?? '').trim().toLowerCase());
+}
+
+export function isOverdueDeliverable(
+  d: { status?: string | null; plannedDue?: number | null } | null | undefined,
+  now: number = Date.now()
+): boolean {
+  if (!isOpenDeliverable(d)) return false;
+  const due = d?.plannedDue;
+  return typeof due === 'number' && due > 0 && due < now;
+}
+
 // ── Change orders ────────────────────────────────────────────────────────────
 export const CHANGE_ORDER_STATUSES = [
   'draft',
@@ -67,6 +131,33 @@ export const CHANGE_ORDER_STATUSES = [
   'withdrawn',
 ] as const;
 export type ChangeOrderStatus = (typeof CHANGE_ORDER_STATUSES)[number];
+
+/**
+ * A change order that somebody still owes a decision on.
+ *
+ * `approved`, `rejected` and `withdrawn` are settled — the commercial question
+ * is closed and the row is a record. The other three are live money waiting on
+ * an answer, which is what makes `dateRequired` meaningful: a CO past its
+ * required date in one of these states is an unanswered cost exposure, and a CO
+ * past it in a settled state is just history.
+ *
+ * This lives here for the same reason `isOpenRisk` lives in `riskStatus.ts`:
+ * the moment a second caller needs "is this one still live?" the two copies
+ * start to drift. Ask the module, never the string.
+ */
+export const CHANGE_ORDER_DECIDED_STATUSES: ReadonlySet<string> = new Set([
+  'approved',
+  'rejected',
+  'withdrawn',
+]);
+
+export function isPendingChangeOrder(co: { status?: string | null } | null | undefined): boolean {
+  const s = (co?.status ?? '').trim().toLowerCase();
+  // An unknown status counts as PENDING — the same asymmetry tasks, risks and
+  // RFIs settle on. Losing a live cost exposure off the register is worse than
+  // showing one that turns out to be settled.
+  return !CHANGE_ORDER_DECIDED_STATUSES.has(s);
+}
 
 /**
  * Resolve a loose value onto a vocabulary, or return `null` if it is not

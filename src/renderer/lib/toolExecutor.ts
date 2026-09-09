@@ -25,8 +25,8 @@ import { DATA_CHANGED_EVENT } from './constants';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { recordListing } from './workingSet';
 import { normalizeTaskStatus } from './taskStatus';
-import { normalizeRfiStatus, RFI_STATUSES } from './rfiStatus';
-import { RISK_STATUSES } from './riskStatus';
+import { normalizeRfiStatus, RFI_STATUSES, isOverdueRfi } from './rfiStatus';
+import { RISK_STATUSES, isOpenRisk, riskScoreOf } from './riskStatus';
 import { mergeProjectProfile, getProjectProfile } from './projectProfile';
 import {
   resolveStatus,
@@ -38,6 +38,7 @@ import {
   normalizeTransmittalStatus,
   normalizeSubmittalStatus,
   normalizeChangeOrderStatus,
+  isPendingChangeOrder,
 } from './registerStatus';
 import {
   EMAIL_STATUSES,
@@ -3414,8 +3415,27 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           recordListing('rfi', rfis.map((r: any) => ({ id: r.id, label: `${r.rfiNo ? r.rfiNo + ' — ' : ''}${r.subject ?? ''}` })));
           return {
             content:
-              `Found ${rfis.length} RFI(s):\n` +
-              rfis.map((r: any) => `- [${r.status || 'draft'}] ${r.rfiNo ? r.rfiNo + ' — ' : ''}${r.subject}${r.costImpact ? ' 💰' : ''} (ID: ${r.id})`).join('\n'),
+              `Found ${rfis.length} RFI(s) (today is ${formatTimestampAsDate(Date.now())}):\n` +
+              rfis
+                .map((r: any) => {
+                  // The response date is the whole point of an RFI log under ÍST 35.
+                  // Without it, "which RFIs are late?" reached the model with nothing
+                  // to answer from — the `list_tasks` failure, on the register the
+                  // contract workflow turns on. Flag it here rather than leaving a 4B
+                  // model to compare epoch milliseconds.
+                  const bits: string[] = [];
+                  if (typeof r.responseDue === 'number' && r.responseDue > 0) {
+                    bits.push(
+                      `response due ${formatTimestampAsDate(r.responseDue)}` +
+                        (isOverdueRfi(r) ? ' — OVERDUE' : '')
+                    );
+                  } else {
+                    bits.push('no response date');
+                  }
+                  if (r.costImpact) bits.push('cost impact');
+                  return `- [${r.status || 'draft'}] ${r.rfiNo ? r.rfiNo + ' — ' : ''}${r.subject} (${bits.join(', ')}) (ID: ${r.id})`;
+                })
+                .join('\n'),
           };
         }
 
@@ -3427,8 +3447,26 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           recordListing('risk', risks.map((r: any) => ({ id: r.id, label: r.title })));
           return {
             content:
-              `Found ${risks.length} risk(s):\n` +
-              risks.map((r: any) => `- [${r.status}] Score ${r.riskScore}/25 — ${r.title}${r.owner ? ` (Owner: ${r.owner})` : ''} (ID: ${r.id})`).join('\n'),
+              `Found ${risks.length} risk(s) (today is ${formatTimestampAsDate(Date.now())}):\n` +
+              risks
+                .map((r: any) => {
+                  // A mitigation deadline already passed on a still-open risk is the
+                  // signal the register exists to raise. `isOpenRisk`, never a string
+                  // compare — `mitigating` is open. `riskScoreOf` because a legacy row
+                  // carries `risk_score`, and reading `riskScore` alone scores it 0.
+                  const bits: string[] = [];
+                  if (typeof r.dueDate === 'number' && r.dueDate > 0) {
+                    const late = r.dueDate < Date.now() && isOpenRisk(r);
+                    bits.push(
+                      `mitigation due ${formatTimestampAsDate(r.dueDate)}` + (late ? ' — OVERDUE' : '')
+                    );
+                  } else {
+                    bits.push('no mitigation date');
+                  }
+                  if (r.owner) bits.push(`owner ${r.owner}`);
+                  return `- [${r.status}] Score ${riskScoreOf(r)}/25 — ${r.title} (${bits.join(', ')}) (ID: ${r.id})`;
+                })
+                .join('\n'),
           };
         }
 
@@ -3453,10 +3491,25 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           recordListing('transmittal', transmittals.map((t: any) => ({ id: t.id, label: `${t.refNo ? t.refNo + ' — ' : ''}${t.title ?? ''}` })));
           return {
             content:
-              `Found ${transmittals.length} transmittal(s):\n` +
-              transmittals.map((t: any) =>
-                `- [${t.status || 'sent'}] ${t.refNo ? t.refNo + ' — ' : ''}${t.title}${t.sentTo ? ` → ${t.sentTo}` : ''} (ID: ${t.id})`
-              ).join('\n'),
+              `Found ${transmittals.length} transmittal(s) (today is ${formatTimestampAsDate(Date.now())}):\n` +
+              transmittals
+                .map((t: any) => {
+                  // A transmittal carries no deadline column, so there is no OVERDUE to
+                  // flag — but "sent and still unanswered" is judged from the sent date,
+                  // and every caller that asks it (PmBriefingWidget, observationLayer,
+                  // atlasRiskNarrativeService) reads `sentDate`. Atlas was the only
+                  // reader never given it. State the date; do not invent a staleness
+                  // rule the register itself does not define.
+                  const bits: string[] = [];
+                  bits.push(
+                    typeof t.sentDate === 'number' && t.sentDate > 0
+                      ? `sent ${formatTimestampAsDate(t.sentDate)}`
+                      : 'not yet sent'
+                  );
+                  if (t.sentTo) bits.push(`to ${t.sentTo}`);
+                  return `- [${t.status || 'sent'}] ${t.refNo ? t.refNo + ' — ' : ''}${t.title} (${bits.join(', ')}) (ID: ${t.id})`;
+                })
+                .join('\n'),
           };
         }
 
@@ -3547,8 +3600,28 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           recordListing('change order', cos.map((c: any) => ({ id: c.id, label: `${c.coNumber ? c.coNumber + ' — ' : ''}${c.title ?? ''}` })));
           return {
             content:
-              `Found ${cos.length} change order(s):\n` +
-              cos.map((c: any) => `- [${c.status}] ${c.coNumber ? c.coNumber + ' — ' : ''}${c.title} | ${c.costImpact >= 0 ? '+' : ''}${c.costImpact} (ID: ${c.id})`).join('\n'),
+              `Found ${cos.length} change order(s) (today is ${formatTimestampAsDate(Date.now())}):\n` +
+              cos
+                .map((c: any) => {
+                  // `dateRequired` is when somebody owes an answer on the money. A CO
+                  // past it in a live state is an unanswered cost exposure; past it once
+                  // settled it is just history. `isPendingChangeOrder` owns that
+                  // distinction so the next caller does not re-derive it.
+                  const bits: string[] = [];
+                  if (typeof c.dateRequired === 'number' && c.dateRequired > 0) {
+                    const late = c.dateRequired < Date.now() && isPendingChangeOrder(c);
+                    bits.push(
+                      `decision due ${formatTimestampAsDate(c.dateRequired)}` + (late ? ' — OVERDUE' : '')
+                    );
+                  } else {
+                    bits.push('no decision date');
+                  }
+                  // Money is ISK and goes through formatCurrency — printing the raw
+                  // number handed the model an unlabelled integer to reason about.
+                  const money = typeof c.costImpact === 'number' ? formatCurrency(c.costImpact) : 'no cost impact';
+                  return `- [${c.status}] ${c.coNumber ? c.coNumber + ' — ' : ''}${c.title} | ${money} (${bits.join(', ')}) (ID: ${c.id})`;
+                })
+                .join('\n'),
           };
         }
 
