@@ -1,9 +1,74 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-09-04
-**Version:** 3.42.0
+**Build Date:** 2026-09-09
+**Version:** 3.43.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (warnings 1615, +21 from the new pure-logic and mocked-adapter test files, consistent with existing `any` usage in test fixtures) · unit suite 961/961 (937→961, new project-profile coverage) · release build via `build.ps1` (`Finished release profile [optimized]` in 6m43s, NSIS installer produced)
+**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (warnings 1591, −24 as dead modules were removed) · unit suite 975/975 across 70 files · Rust 62/62 (`cargo test -- --skip export_bindings`) · `lint:ps1` clean · release build via `build.ps1` (vite 43.8s, `Finished release profile [optimized]` in 7m07s, NSIS installer produced)
+
+---
+
+## v3.43.0 (2026-09-09) — full-project audit: grounding, status drift, and ~5,900 lines of dead code
+
+A whole-project audit run against a codebase where **all four gates were already green**. That was
+the point: every defect below was invisible to `tsc`, to 961 passing tests, and to `cargo test`.
+Structural wiring came back clean — 307 Rust commands all registered, all 222 IPC channels
+resolving, no WebView2 hazards, no localStorage holding records — so the findings are concentrated
+in the two classes this project keeps re-learning.
+
+**Read tools withheld the field they were asked about.** `listTasksGrounding.test.ts` fixed
+`list_tasks` and only `list_tasks`. Four register tools kept the identical defect: `list_rfis`
+returned no `responseDue`, `list_risks` no `dueDate`, `list_change_orders` no `dateRequired`,
+`list_transmittals` no `sentDate`. "Which RFIs are late?" reached the model with no dates — the
+Ölgerðin invention trap, on the register the ÍST 35 workflow turns on. All four now state the date,
+flag `OVERDUE` via the shared predicate, say `no response date` rather than omitting, and anchor
+with today; change-order cost goes through `formatCurrency` instead of printing a raw integer.
+Guard: `registerListGrounding.test.ts` (18 cases, 13 fail against the old handlers).
+
+**A predicate nobody calls is not a fix.** `rfiStatus.ts` shipped correct and ~20 hand-rolled RFI
+status expressions stayed live, in five inconsistent variants. The common one counts a REJECTED RFI
+as open and overdue — the exact expression already fixed in `RfiLog` and never propagated. It
+inflated the loop's urgency score, kept `rfi_unanswered` reminders alive for ever, and listed
+rejected RFIs as outstanding work in the hand-over PDF. **Deliverables were worse**: four places
+hand-rolled `['issued','approved','cancelled']`, but `issued` is not a deliverable status and
+`delivered` — the terminal one — was missing, so every delivered item counted as open and overdue.
+`intentRunner.test.ts` passed throughout because its fixture used the same invented status.
+
+- All call sites migrated to `isAwaitingResponse`/`isOverdueRfi`; new `isOpenSubmittal`/
+  `isOverdueSubmittal`/`isOpenDeliverable`/`isOverdueDeliverable` in `registerStatus.ts` replace
+  the 5–6 agreeing-by-coincidence copies each.
+- `rfiStatus.test.ts` now fails on a hand-rolled terminal SET, not just on `=== 'open'`.
+- `registerStatusParity.test.ts` asserts every terminal-set value is a real member of its
+  vocabulary, and that the hand-over renders a badge for every status a register can write — it
+  keyed `resubmit` (impossible) and had no `revise_resubmit` (real), so that row printed unlabelled
+  on the contract document.
+- `shared/types`: `ProjectStatus` named only the hyphen `on-hold` while the boot migration
+  converges every project on `on_hold`, and omitted `cancelled`; `TaskStatus` omitted `archived`.
+
+**~5,900 lines of dead code removed** across 19 files, each verified to have zero production
+importers (static, dynamic, re-export and string references) before deletion: superseded services
+(`notificationService`, `logger`, `gracefulDegradation`, `contextCompressor`,
+`conversationMemory`, `exportService`, `documentProcessor`, `multiModalInput`,
+`actionHandlerRegistry`), the doc-notes island (`docNotesCache` → `documentAnalysisService` →
+`localDocAnalyzer`), two self-described stubs (`modelManager`, `cpuOptimizer`), four unmounted
+components, and a dead Zod validator that rejected the stored `on_hold` value. The Rust
+`doc_notes` table and its three commands are now consumer-less — left in place deliberately, but
+noted.
+
+**Two live faults surfaced while confirming what was dead:**
+
+- `backgroundAgentsEnabled` (default **true**) and `idleThresholdMinutes` were rendered in
+  Settings and read by nothing — leftovers from the agent system removed in v3.36.1, with copy
+  still promising "risk detection, stalled task alerts". Removed; `useAiSettingsStore` persist
+  **v29** drops the stored values. The live "Reset AI settings" action keeps its place.
+- `AiAuditPanel` — the only reader of the audit trail `toolExecutor` writes via
+  `recordAiCreation` in **ten** places — **was never mounted**, so the user could not see what
+  Atlas had created, let alone undo it. Now mounted in `Layout.tsx`; it renders null while empty.
+- Approving an Atlas action reported failure only to `console.error`; now `appError` + toast.
+
+Unit suite 961→975 (net of tests removed with their dead modules). ESLint warnings 1615→1591.
+
+See `CLAUDE.md` → "A predicate nobody calls is not a fix (v3.43.0)", "The register read tools
+withheld the dates they were asked about (v3.43.0)", "Dead code removed whole (v3.43.0)".
 
 ---
 

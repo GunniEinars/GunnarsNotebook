@@ -35,12 +35,14 @@ This repo is hostile to naive filesystem commands. `src-tauri/target/`, `node_mo
 - **Use the Grep/Glob tools** — they respect `.gitignore`. Bash `grep -r` / `find` / `du` do **not**.
 - If you must use Bash, **scope the path** (`grep -rn x src/renderer/lib`), never the repo root.
 - **Files over 1,500 lines: never read whole.** Grep for the symbol, then read that range.
-  The 16 offenders — regenerate this list with
+  The 18 offenders (measured at 3.43.0) — regenerate this list with
   `find src src-tauri/src -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.rs' \) | xargs wc -l | awk '$1>1500'`:
-  `agentController.ts` (4327), `toolExecutor.ts` (4209), `knowledge.rs` (3507), `telegram_bot.rs` (2420),
-  `registers.rs` (2490), `Settings.tsx` (2367), `database.rs` (2608), `finance.rs` (2184),
-  `api_server.rs` (2110), `CatchUp.tsx` (2035), `entities.rs` (1958), `EnhancedChatPanel.tsx` (1929),
-  `ingest_worker.rs` (1904), `settings.rs` (1843), `ai.rs` (1691), `Notebook.tsx` (1669).
+  `toolExecutor.ts` (5286), `agentController.ts` (4399), `knowledge.rs` (3507), `Settings.tsx` (2995),
+  `database.rs` (2630), `registers.rs` (2490), `telegram_bot.rs` (2447), `api_server.rs` (2298),
+  `finance.rs` (2184), `CatchUp.tsx` (2074), `toolSchemas.ts` (2022), `entities.rs` (2007),
+  `ingest_worker.rs` (1954), `EnhancedChatPanel.tsx` (1942), `system.rs` (1889), `settings.rs` (1843),
+  `ai.rs` (1691), `Notebook.tsx` (1677). The previous list had drifted by up to 1,000 lines and was
+  missing `toolSchemas.ts` and `system.rs` entirely — regenerate it, do not trust it.
 - `docs/BUILD_STATUS.md` is **134 KB** and `docs/APP_STATUS.md` is **41 KB** — grep them, never `cat`.
   Both lag the code; trust the source and this file over them.
 - Start narrow, widen only if needed. But when correctness requires the whole file, read the whole
@@ -1605,6 +1607,122 @@ recency (~2wk half-life) and ranks/caps **globally across the whole portfolio** 
   `buildUserPrompt`'s output, in the right place), `updateProjectProfileTool.test.ts` (resolution,
   refusal, no clobbering — same shape as `registerTargeting.test.ts`).
 
+### A predicate nobody calls is not a fix (v3.43.0)
+
+`rfiStatus.ts` was written to end the "five opinions and no owner" problem on the RFI log. It
+ended it *in the module*. **The call sites were never migrated.** An audit found ~20 hand-rolled
+RFI status expressions still live, carrying five mutually inconsistent definitions of "open":
+
+    !['closed','answered']              12 sites — counts REJECTED and CANCELLED as open
+    !['answered','closed','rejected']    5 sites — counts CANCELLED as open
+    ['submitted','under_review']         1 site  — silently drops `draft`
+    isAwaitingResponse                   the module nobody called
+    isOpenRfi                            "
+
+The common one is the exact expression `uiDiscipline.test.ts` had already fixed **in `RfiLog`** —
+and never propagated. What it cost, all of it silent:
+
+- `observationLayer` counted dead RFIs as overdue, and `overdueCount` feeds the urgency score
+  directly, so the loop escalated and chased RFIs nobody owed an answer on.
+- `intentRunner`'s `rfi_unanswered` condition could never clear for a rejected RFI — a reminder
+  about finished work that nags for ever, the precise failure that module's expiry rule exists to
+  prevent.
+- `reportingLayer`'s digest, `registerChainService`'s RFI→Risk rule and the hand-over PDF all
+  reported rejected RFIs as outstanding work to the incoming PM.
+- `RfiLog.tsx` itself disagreed with itself: three lines included `rejected`, three did not.
+
+**The same defect was live on deliverables, and worse.** Four places hand-rolled the terminal set as
+`['issued','approved','cancelled']` — but `issued` is not a deliverable status at all, and
+`delivered`, the one that *is* terminal, was missing. So every DELIVERED deliverable counted as open
+and overdue, and `deliverable_not_issued` reminders could never expire. **`intentRunner.test.ts`
+passed the whole time because its fixture also wrote `status: 'issued'`** — the fixture and the bug
+agreed with each other. A fixture that uses an invented value proves nothing.
+
+- The rule: **ask the module.** `isAwaitingResponse` / `isOverdueRfi` for RFIs;
+  `isOpenSubmittal` / `isOverdueSubmittal` and `isOpenDeliverable` / `isOverdueDeliverable`
+  (new, in `registerStatus.ts`) for the two registers that had 5–6 agreeing copies and no owner —
+  agreeing today is not a property, it is a coincidence with a short shelf life.
+- `rfiStatus.test.ts` now also fails on a **hand-rolled terminal set**, not just on `=== 'open'`.
+  The old guard could only see literal comparisons, which is exactly how twenty array-literal copies
+  drifted underneath it.
+- `registerStatusParity.test.ts` asserts **every value in a terminal set is a real member of its
+  vocabulary** — the rule that catches `'issued'` — and that the hand-over renders a badge for every
+  status a register can write. It could not: it keyed `resubmit`, which no submittal can hold, and
+  had no entry for `revise_resubmit`, which is what the register writes, so that row printed with no
+  label on the contract document.
+- **The shared type unions must not under-describe the database.** `ProjectStatus` named only the
+  hyphen `on-hold` while the boot migration rewrites every project to `on_hold`, and omitted
+  `cancelled`; `TaskStatus` omitted `archived`. Guarded now.
+
+### The register read tools withheld the dates they were asked about (v3.43.0)
+
+`listTasksGrounding.test.ts` fixed `list_tasks`. It fixed only `list_tasks`. Four register read
+tools kept the identical defect, each withholding the one temporal field its register exists to
+track: `list_rfis` no `responseDue` (the ÍST 35 response deadline), `list_risks` no `dueDate`,
+`list_change_orders` no `dateRequired`, `list_transmittals` no `sentDate`.
+
+So "which RFIs are late?" or "what will burn me this week?" reached the model with statuses and
+titles and **no dates at all** — and as the Ölgerðin incident established, a model asked a question
+about dates with no dates does not decline. It answers, and the answer is invented.
+`PmBriefingWidget`, `observationLayer` and `atlasRiskNarrativeService` all read those fields
+already; Atlas was the only reader never handed them.
+
+All four now state the date, flag `OVERDUE` **through the shared predicate** rather than leaving a
+4B model to compare epoch milliseconds, say `no response date` instead of omitting the field, and
+anchor the list with today. `list_change_orders` also printed `costImpact` as a bare integer; money
+goes through `formatCurrency`. Guard: `registerListGrounding.test.ts` — 18 cases, verified
+non-vacuous (13 fail against the old handlers).
+
+**Before adding or reviewing a read tool, ask what question it will be asked and whether its output
+can answer it.**
+
+### Dead code removed whole (v3.43.0)
+
+The `agentPool` removal set the precedent; this is the same sweep run across the rest of the
+renderer. **19 files, ~5,900 lines**, every one verified to have zero production importers before
+deletion (static *and* dynamic imports, re-exports, and string references):
+
+- **Superseded services** — `notificationService.ts` (→ `useAgentNotifications` + toast +
+  `ReminderManager` + Rust `reminders.rs`), `logger.ts` (→ `useLogStore`),
+  `gracefulDegradation.ts` (→ `cloudErrors.ts`), `contextCompressor.ts` (→ `promptBudget.ts`),
+  `conversationMemory.ts`, `exportService.ts` (→ `exportUtils.ts`), `documentProcessor.ts`
+  (→ Rust `ingest_worker`), `multiModalInput.ts` (→ `visionInput.ts`), `actionHandlerRegistry.ts`.
+- **The doc-notes island** — `docNotesCache.ts` → `documentAnalysisService.ts` →
+  `localDocAnalyzer.ts`, each imported only by the next and the head imported by nothing.
+- **Stubs that never grew a body** — `modelManager.ts` and `cpuOptimizer.ts`, both of whose
+  headers said "stub implementation".
+- **Components nothing mounts** — `ProjectAnalyticsWidget`, `DocumentUpload`, `ExportDialog`,
+  `ApprovalModal`.
+- **`shared/utils/validation.ts`** — a dead Zod schema that was also *wrong*: it rejected
+  `on_hold`, the value the boot migration converges every project on.
+
+**The Rust `doc_notes` table and its three registered commands now have no renderer consumer at
+all.** Left in place deliberately — the table is covered by the backup and dropping schema is the
+riskier move — but nothing calls `docNotes:get/save/delete`.
+
+**Two live faults surfaced while confirming what was dead:**
+
+- **A setting that configured nothing.** `backgroundAgentsEnabled` (defaulting to **true**) and
+  `idleThresholdMinutes` were rendered in Settings, stored, and **read by nothing** — they had
+  configured the agent system removed in v3.36.1. The copy was worse than the dead toggle,
+  promising "risk detection, stalled task alerts" from code that no longer existed. That is the
+  `backup_enabled` failure: the app describing work it does not do. Card and keys removed,
+  `useAiSettingsStore` persist **v29** drops the stored values; the live "Reset AI settings" action
+  that shared the card keeps its place.
+- **An audit trail written and never shown.** `toolExecutor` calls `recordAiCreation` in ten
+  places — every row Atlas creates lands in `useAiAuditStore` with an unseen count and a per-item
+  undo — and `AiAuditPanel`, the only thing that reads that store, **was never mounted**. The
+  user could not see what Atlas had created, let alone undo it. Now mounted once in `Layout.tsx`;
+  it takes no props and renders null while the store is empty.
+
+**The lesson both share with `agentPool`: a feature is not finished when the code exists. It is
+finished when something reaches it.** When auditing, check both ends — the caller and the surface —
+because a missing one of either is invisible to `tsc` and to every test.
+
+**Approving an Atlas action reported its failure to nobody**, too: the catch reached only
+`console.error`, so a failed write left the card on screen with no explanation. It now uses
+`appError` plus a toast — one deliberate click is not a background load, so a toast cannot spam.
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)
@@ -1613,6 +1731,12 @@ recency (~2wk half-life) and ranks/caps **globally across the whole portfolio** 
 2. **Pattern propagation** — after fixing a bug in one file, grep the renderer for the same pattern
    and fix every instance. The register pages (RFI, Risk, Transmittal, CO, Email, Submittal,
    Procurement, Coordination) share patterns: fix all or fix none.
+   **Writing the predicate is half the fix — migrating the call sites is the other half.**
+   `rfiStatus.ts` shipped correct and left ~20 hand-rolled copies live for months; the deliverable
+   terminal set named a status that does not exist in four places at once. After adding a shared
+   predicate, grep for the shape it replaces (`!['a','b'].includes(x.status)`, a local
+   `const TERMINAL = [...]`, a re-derived date comparison) and leave none behind — then add a
+   guard that fails on the SHAPE, not just on the one literal you happened to fix.
 3. **Scope audit** — for every file touched, ask whether the same issue exists in a related page,
    component or service.
 4. **Every user-facing action** must satisfy all three: it works in WebView2 (no `window.open`, no
@@ -1643,8 +1767,8 @@ recency (~2wk half-life) and ranks/caps **globally across the whole portfolio** 
 | `src/renderer/lib/bindings/` | ts-rs-generated types from Rust (source of truth). `npm run gen:bindings`. Never hand-edit |
 | `src/renderer/lib/tauriAdapter.ts` | Low-level IPC transport + channel map |
 | `src/renderer/lib/exportUtils.ts` | `printHtmlReport()`, `downloadCSV()` |
-| `src/renderer/lib/agentController.ts` | Atlas chat routing, tool parsing, ROUTE_REGISTRY (4327 lines) |
-| `src/renderer/lib/toolExecutor.ts` | All tool handlers + `resolveRegisterTarget()` for register write resolution (4209 lines) |
+| `src/renderer/lib/agentController.ts` | Atlas chat routing, tool parsing, ROUTE_REGISTRY (4399 lines) |
+| `src/renderer/lib/toolExecutor.ts` | All tool handlers + `resolveRegisterTarget()` for register write resolution (5286 lines) |
 | `src/renderer/lib/toolSchemas.ts` | Live tool catalog. Invariant: advertised ⊆ `isValidToolName` gate ⊆ implemented — **all three links enforced by `toolInvariant.test.ts`**. A tool missing from the gate is silently dropped at dispatch |
 | `src/renderer/directives/` | Atlas's layered directive files — the only place identity is written |
 | `src/renderer/lib/atlasPrompt.ts` | **Prompt assembly. Every system prompt comes from here** |
@@ -1657,7 +1781,7 @@ recency (~2wk half-life) and ranks/caps **globally across the whole portfolio** 
 | `src/renderer/lib/dateFormat.ts` | **All user-facing date rendering (is-IS, day first).** Never call `toLocaleDateString` directly |
 | `src/renderer/lib/riskStatus.ts` | **What "open"/"critical" mean for a risk.** `mitigating` is OPEN — never compare `status` to a string |
 | `src/renderer/lib/projectProfile.ts` | **The durable per-project facts** (contract type, client, phase, priority notes) — read into every planning cycle, never decays, never a Minni-style ranked/capped competitor across projects |
-| `src/renderer/lib/registerStatus.ts` | Status vocabularies for transmittal / submittal / change order / project. **Never retype an enum in `toolSchemas`** |
+| `src/renderer/lib/registerStatus.ts` | Status vocabularies for transmittal / submittal / change order / project, plus `isOpenSubmittal` / `isOpenDeliverable` and their overdue predicates. **Never retype an enum in `toolSchemas`, never hand-roll a terminal set** |
 | `src/renderer/lib/rfiStatus.ts` | **What "awaiting a response" means for an RFI.** The register never writes `open` — never compare `status` to a string |
 | `src-tauri/src/text.rs` | **Character-safe truncation.** Never cut Icelandic text at a byte offset |
 | `src/renderer/lib/durableState.ts` | **Records go in the database, preferences stay in the browser.** Never add a localStorage key for user data |
