@@ -24,6 +24,8 @@ import { calculateInterfaceTrafficLight, calculateGateTrafficLight } from './coo
 import { toCoordMilestone, toCoordInterface } from './coordination/types';
 import { calculateBidderTrafficLight, calculatePackageTrafficLight } from './procurement/trafficLight';
 import { toProcPackage, toProcBidder } from './procurement/types';
+import { isAwaitingResponse, isOverdueRfi } from './rfiStatus';
+import { isOpenDeliverable, isOverdueDeliverable, isOverdueSubmittal } from './registerStatus';
 
 const invoke = (cmd: string, args?: any) => tauriAdapter.invoke(cmd, args);
 
@@ -338,8 +340,10 @@ export async function exportHandoverAsPDF(
   const taskTotal = counted.length;
   const pct = taskTotal > 0 ? Math.round((taskDone / taskTotal) * 100) : 0;
 
-  const openRfis = (rfis || []).filter((r) => !['answered', 'closed'].includes(r.status));
-  const overdueRfis = openRfis.filter((r) => r.responseDue && r.responseDue < now);
+  // Same rule as `isOpenTask`/`isOpenRisk` above: never a string compare. The
+  // hand-rolled list handed the incoming PM a rejected RFI as outstanding work.
+  const openRfis = (rfis || []).filter(isAwaitingResponse);
+  const overdueRfis = openRfis.filter((r) => isOverdueRfi(r, now));
   const rfiWithCost = (rfis || []).filter((r) => r.costImpact).length;
 
   const pendingCos = (changeOrders || []).filter((c) => ['submitted', 'under_review', 'pending'].includes(c.status));
@@ -363,7 +367,7 @@ export async function exportHandoverAsPDF(
 
   const pendingSubmittals = (submittals || []).filter((s) => ['submitted', 'under_review'].includes(s.status));
   const overdueSubmittals = (submittals || []).filter((s) =>
-    s.dueDate && s.dueDate < now && !['approved', 'approved_as_noted', 'rejected'].includes(s.status)
+    isOverdueSubmittal(s, now)
   );
 
   // Procurement / coordination RAG is computed at read time, never stored.
@@ -381,9 +385,9 @@ export async function exportHandoverAsPDF(
   const ifaceAmber = [...ifaceRag.values()].filter((r) => r.status === 'yellow').length;
   const openInterfaces = interfaces.filter((i) => i.status !== 'accepted');
 
-  const openDeliverables = deliverables.filter((d: any) => !['issued', 'approved', 'cancelled'].includes(d.status));
+  const openDeliverables = deliverables.filter(isOpenDeliverable);
   const overdueDeliverables = deliverables.filter((d: any) =>
-    d.plannedDue && d.plannedDue < now && !['issued', 'approved', 'cancelled'].includes(d.status)
+    isOverdueDeliverable(d, now)
   );
 
   const upcomingEvents = (events || [])
@@ -712,7 +716,7 @@ export async function exportHandoverAsPDF(
   const deliverableRows = deliverables.length === 0
     ? emptyRow(6, 'No deliverables recorded for this project.')
     : deliverables.map((d: any) => {
-        const od = d.plannedDue && d.plannedDue < now && !['issued', 'approved', 'cancelled'].includes(d.status);
+        const od = isOverdueDeliverable(d, now);
         return `<tr>
           <td class="col-no">${esc(rowRef(d.code, String(d.id).slice(0, 6)))}</td>
           <td><div class="title-cell">${esc(d.title)}</div>${d.phase || d.division ? `<div class="sub-cell">${esc([d.phase, d.division].filter(Boolean).join(' · '))}</div>` : ''}</td>
@@ -770,7 +774,7 @@ export async function exportHandoverAsPDF(
   const rfiRows = (rfis || []).length === 0
     ? emptyRow(6, 'No RFIs recorded for this project.')
     : (rfis || []).map((r) => {
-        const od = r.responseDue && r.responseDue < now && !['answered', 'closed'].includes(r.status);
+        const od = isOverdueRfi(r, now);
         return `<tr>
           <td class="col-no">${esc(rowRef(r.rfiNo, r.id.slice(0, 6)))}</td>
           <td><div class="title-cell">${esc(r.subject || '—')}</div>${r.raisedBy ? `<div class="sub-cell">${esc(r.raisedBy)}</div>` : ''}</td>
@@ -853,16 +857,16 @@ export async function exportHandoverAsPDF(
   };
   const SUBMITTAL_STATUS: Record<string, string> = {
     draft: 'badge-neutral', submitted: 'badge-blue', under_review: 'badge-yellow',
-    approved: 'badge-green', approved_as_noted: 'badge-blue', rejected: 'badge-red', resubmit: 'badge-red',
+    approved: 'badge-green', approved_as_noted: 'badge-blue', rejected: 'badge-red', revise_resubmit: 'badge-red',
   };
   const SUBMITTAL_STATUS_LABELS: Record<string, string> = {
     draft: 'Draft', submitted: 'Submitted', under_review: 'Under Review',
-    approved: 'Approved', approved_as_noted: 'Appr. as Noted', rejected: 'Rejected', resubmit: 'Resubmit',
+    approved: 'Approved', approved_as_noted: 'Appr. as Noted', rejected: 'Rejected', revise_resubmit: 'Revise & Resubmit',
   };
   const submittalRows = (submittals || []).length === 0
     ? emptyRow(5, 'No submittals recorded for this project.')
     : (submittals || []).map((s) => {
-        const od = s.dueDate && s.dueDate < now && !['approved', 'approved_as_noted', 'rejected'].includes(s.status);
+        const od = isOverdueSubmittal(s, now);
         return `<tr>
           <td class="col-no" style="width:96px">${esc(s.submittalNumber ? `#${s.submittalNumber}` : rowRef(s.id.slice(0, 6)))}${s.revision ? ` ${esc(`Rev ${s.revision}`)}` : ''}</td>
           <td><div class="title-cell">${esc(s.title)}</div><div class="sub-cell">${esc(peopleList(s.submittedBy))}${peopleList(s.submittedTo) ? ` → ${esc(peopleList(s.submittedTo))}` : ''}</div></td>

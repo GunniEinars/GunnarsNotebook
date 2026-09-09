@@ -22,6 +22,7 @@ import { formatCurrency } from '../currencyFormat';
 import { getCurrentPresence } from './presenceTracking';
 import { deliverToChat } from './atlasMessenger';
 import { sendOsToast } from './osToast';
+import { isAwaitingResponse, isOverdueRfi } from '../rfiStatus';
 
 const MAX_CACHE_ENTRIES = 200;
 
@@ -396,8 +397,8 @@ export async function generateAgentDailyDigest(
               tauriAdapter.invoke<any[]>('task:list', { projectId: projId }).catch(() => []),
             ]);
 
-            const openRfis    = (rfis  || []).filter((r: any) => !['answered','closed'].includes(r.status));
-            const overdueRfis = openRfis.filter((r: any) => r.responseDue && r.responseDue < now);
+            const openRfis    = (rfis  || []).filter(isAwaitingResponse);
+            const overdueRfis = openRfis.filter((r: any) => isOverdueRfi(r, now));
             const critRisks   = (risks || []).filter(isCriticalOpenRisk);
             const overdueTasks = (tasks || []).filter((t: any) => t.dueDate && t.dueDate < now && isOpenTask(t));
 
@@ -441,8 +442,8 @@ export async function generateAgentDailyDigest(
       ]);
 
       // Overdue RFIs > 14 days
-      const oldOverdue = (rfis || []).filter((r: any) =>
-        !['answered','closed'].includes(r.status) && r.responseDue && (now - r.responseDue) > 14 * 86_400_000
+      const oldOverdue = (rfis || []).filter(
+        (r: any) => isOverdueRfi(r, now) && now - r.responseDue > 14 * 86_400_000
       );
       for (const r of oldOverdue.slice(0, 2)) {
         const days = Math.floor((now - r.responseDue) / 86_400_000);

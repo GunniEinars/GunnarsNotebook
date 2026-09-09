@@ -16,6 +16,8 @@ import { isCompletedTask } from '../taskStatus';
 import { isOpenRisk, riskScoreOf } from '../riskStatus';
 import { displayEmailUrgency, isActionableEmail, isUrgentEmail } from '../emailStatus';
 import { getProjectProfile } from '../projectProfile';
+import { isAwaitingResponse, isOverdueRfi } from '../rfiStatus';
+import { isOpenDeliverable, isOverdueDeliverable, isOverdueSubmittal } from '../registerStatus';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -232,13 +234,14 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
   // ── RFIs ─────────────────────────────────────────────────────────────────────
   try {
     const rfis: any[] = await tauriAdapter.invoke<any[]>('rfi:list', { projectId }).catch(() => []) || [];
-    const openRfis = rfis.filter((r) => !['closed', 'answered'].includes(r.status));
+    // `isAwaitingResponse`, never a hand-rolled exclusion list. The old
+    // `!['closed','answered']` counted a REJECTED or CANCELLED RFI as open, so a
+    // dead RFI past its response date inflated `overdueCount` — which feeds the
+    // urgency score directly, and made the loop chase RFIs nobody owes an answer on.
+    const openRfis = rfis.filter(isAwaitingResponse);
     observation.rfiSummary.openCount = openRfis.length;
 
-    const overdueRfis = openRfis.filter((r) => {
-      if (!r.responseDue) return false;
-      return r.responseDue < now;
-    });
+    const overdueRfis = openRfis.filter((r) => isOverdueRfi(r, now));
     observation.rfiSummary.overdueCount = overdueRfis.length;
     observation.rfiSummary.topOverdue = overdueRfis
       .map((r) => ({
@@ -339,10 +342,7 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
   // ── Submittals ─────────────────────────────────────────────────────────────
   try {
     const submittals: any[] = await tauriAdapter.invoke<any[]>('submittal:list', { projectId }).catch(() => []) || [];
-    const terminalStatuses = new Set(['approved', 'approved_as_noted', 'rejected']);
-    const overdueSubmittals = submittals.filter((s) =>
-      s.dueDate && s.dueDate < now && !terminalStatuses.has(s.status)
-    );
+    const overdueSubmittals = submittals.filter((s) => isOverdueSubmittal(s, now));
     const pendingReview = submittals.filter((s) =>
       s.status === 'submitted' || s.status === 'under_review'
     );
@@ -439,9 +439,8 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
   try {
     const dels: any[] = await tauriAdapter.invoke<any[]>('deliverable_list', { projectId }).catch(() => []) || [];
     if (dels.length > 0) {
-      const terminal = new Set(['issued', 'approved', 'cancelled']);
-      const open = dels.filter((d) => !terminal.has(d.status));
-      const overdue = open.filter((d) => d.plannedDue && d.plannedDue < now);
+      const open = dels.filter(isOpenDeliverable);
+      const overdue = open.filter((d) => isOverdueDeliverable(d, now));
       observation.deliverableSummary = {
         openCount: open.length,
         overdueCount: overdue.length,

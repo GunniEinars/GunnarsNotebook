@@ -147,10 +147,51 @@ describe('conditions', () => {
     expect(s.fired).toBe(1);
   });
 
-  it('does not fire for a deliverable that has been issued', async () => {
-    deliverables = [{ id: 'd1', title: 'A-101', status: 'issued' }];
+  /**
+   * This test used to write `status: 'issued'` — a value NO deliverable can
+   * hold. `DELIVERABLE_STATUSES` is planned | in_progress | internal_review |
+   * external_review | revision_required | approved | delivered | cancelled.
+   *
+   * Production hand-rolled the same invented value (`['issued','approved',
+   * 'cancelled']`), so the fixture and the bug agreed with each other and the
+   * test passed while the feature was broken: a genuinely DELIVERED deliverable
+   * never satisfied the terminal check, so the reminder could never expire and
+   * nagged about finished work for ever — the exact failure this module's
+   * expiry rule exists to prevent. A fixture that uses an invented value
+   * proves nothing.
+   */
+  it('does not fire for a deliverable that has been delivered', async () => {
+    deliverables = [{ id: 'd1', title: 'A-101', status: 'delivered' }];
     dueIntents = [intent({ conditionType: 'deliverable_not_issued', conditionTargetId: 'd1' })];
     expect((await runDueIntents(NOW)).expired).toBe(1);
+  });
+
+  it('does not fire for an approved or cancelled deliverable either', async () => {
+    for (const status of ['approved', 'cancelled']) {
+      deliverables = [{ id: 'd1', title: 'A-101', status }];
+      dueIntents = [intent({ conditionType: 'deliverable_not_issued', conditionTargetId: 'd1' })];
+      expect((await runDueIntents(NOW)).expired, status).toBe(1);
+    }
+  });
+
+  it('still fires while a deliverable is genuinely outstanding', async () => {
+    // Anti-vacuous: if the terminal check went too wide, every intent would
+    // expire and this suite would still be green on the cases above.
+    for (const status of ['planned', 'in_progress', 'external_review', 'revision_required']) {
+      deliverables = [{ id: 'd1', title: 'A-101', status }];
+      dueIntents = [intent({ conditionType: 'deliverable_not_issued', conditionTargetId: 'd1' })];
+      expect((await runDueIntents(NOW)).fired, status).toBe(1);
+    }
+  });
+
+  it('expires an RFI reminder once the RFI is rejected, not only when answered', async () => {
+    // The old check was `['answered','closed'].includes(status)`, so a REJECTED
+    // RFI kept its reminder alive indefinitely.
+    for (const status of ['rejected', 'answered', 'closed']) {
+      rfis = [{ id: 'r1', rfiNo: 'RFI-142', status }];
+      dueIntents = [intent({ conditionType: 'rfi_unanswered', conditionTargetId: 'r1' })];
+      expect((await runDueIntents(NOW)).expired, status).toBe(1);
+    }
   });
 
   it('fires an unrecognised condition rather than dropping the commitment', async () => {

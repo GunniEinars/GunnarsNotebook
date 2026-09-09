@@ -23,6 +23,8 @@ import { formatDate } from '../dateFormat';
 import { appLog, appError } from '../../store/useLogStore';
 import { deliverAtlasMessage } from './atlasMessenger';
 import type { ScheduledIntent } from '../bindings';
+import { isAwaitingResponse } from '../rfiStatus';
+import { isOpenDeliverable } from '../registerStatus';
 
 /** Outcome of one evaluation pass, for logging and tests. */
 export interface IntentRunSummary {
@@ -61,10 +63,13 @@ async function conditionStillHolds(intent: ScheduledIntent): Promise<{ holds: bo
       const rfis = (await tauriAdapter.invoke<any[]>('rfi:list', {}).catch(() => [])) || [];
       const rfi = rfis.find((r) => r.id === target);
       if (!rfi) return { holds: false, why: 'the RFI no longer exists' };
-      const answered = ['answered', 'closed'].includes(rfi.status);
-      return answered
-        ? { holds: false, why: `${rfi.rfiNo || 'the RFI'} was answered` }
-        : { holds: true, why: `${rfi.rfiNo || 'the RFI'} is still ${rfi.status}` };
+      // A REJECTED or CANCELLED RFI is not awaiting anything. The old check only
+      // looked for answered/closed, so a rejected RFI kept its reminder alive for
+      // ever — precisely the "nags about finished work" failure this module's
+      // expiry rule exists to prevent.
+      return isAwaitingResponse(rfi)
+        ? { holds: true, why: `${rfi.rfiNo || 'the RFI'} is still ${rfi.status}` }
+        : { holds: false, why: `${rfi.rfiNo || 'the RFI'} is ${rfi.status}` };
     }
 
     case 'deliverable_not_issued': {
@@ -72,10 +77,12 @@ async function conditionStillHolds(intent: ScheduledIntent): Promise<{ holds: bo
       const dels = (await tauriAdapter.invoke<any[]>('deliverable_list', {}).catch(() => [])) || [];
       const del = dels.find((d) => d.id === target);
       if (!del) return { holds: false, why: 'the deliverable no longer exists' };
-      const issued = ['issued', 'approved', 'cancelled'].includes(del.status);
-      return issued
-        ? { holds: false, why: `"${del.title}" was issued` }
-        : { holds: true, why: `"${del.title}" is still ${del.status}` };
+      // The old set looked for 'issued', which is not a deliverable status at
+      // all, and omitted 'delivered', which is — so a DELIVERED deliverable never
+      // cleared this condition and the reminder nagged for ever.
+      return isOpenDeliverable(del)
+        ? { holds: true, why: `"${del.title}" is still ${del.status}` }
+        : { holds: false, why: `"${del.title}" is ${del.status}` };
     }
 
     default:

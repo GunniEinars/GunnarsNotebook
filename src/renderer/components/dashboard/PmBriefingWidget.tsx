@@ -26,6 +26,7 @@ import { getProjectBrief } from '../../lib/livingProjectBrief';
 import type { Task } from '@/shared/types';
 import { isOpenTask } from '../../lib/taskStatus';
 import { isCriticalOpenRisk } from '../../lib/riskStatus';
+import { isOverdueSubmittal } from '../../lib/registerStatus';
 
 interface BriefingData {
   overdue: Task[];
@@ -90,7 +91,7 @@ async function fetchBriefingData(): Promise<BriefingData> {
 
   const overdueSubmittals = (allSubmittals || []).filter((s: any) => {
     const due = s.due_date ?? s.dueDate;
-    return due && due < Date.now() && !['approved', 'approved_as_noted', 'rejected'].includes(s.status);
+    return isOverdueSubmittal({ ...s, dueDate: due });
   }).length;
 
   const staleTransmittals = (allTransmittals || []).filter((t: any) =>

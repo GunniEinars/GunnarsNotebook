@@ -185,6 +185,54 @@ describe('rfiStatus — no second opinion survives in the tree', () => {
     expect(offenders).toEqual([]);
   });
 
+  /**
+   * The second shape the drift took — and the one the original guard could not
+   * see at all.
+   *
+   * `=== 'open'` was caught. `!['answered','closed'].includes(status)` was not,
+   * and it is the same defect wearing different syntax: it silently classes a
+   * REJECTED or CANCELLED RFI as still outstanding. Twenty sites carried it,
+   * with five mutually inconsistent opinions about which statuses end an RFI —
+   * including the autonomous loop's urgency score, the daily digest, the
+   * scheduled-reminder condition, the register-chain rules and the hand-over
+   * PDF. `rfiStatus.ts` had existed the whole time; nothing made the call sites
+   * use it.
+   *
+   * So: an RFI's terminal set may not be written out inline. Ask the module.
+   */
+  it('no file hand-rolls an RFI terminal set instead of asking the module', () => {
+    const offenders: string[] = [];
+    // An array literal mixing RFI end-states, used with .includes(...).
+    const HAND_ROLLED = /\[[^\]]*'(?:answered|closed)'[^\]]*\]\s*\.includes\s*\(/;
+    for (const f of files) {
+      const src = fs.readFileSync(f, 'utf8');
+      src.split('\n').forEach((line, i) => {
+        if (line.trim().startsWith('//') || line.trim().startsWith('*')) return;
+        if (!/\brfi/i.test(line)) return;
+        if (!HAND_ROLLED.test(line)) return;
+        offenders.push(
+          `${path.relative(SRC, f)}:${i + 1} hand-rolls an RFI terminal set — use isAwaitingResponse / isOverdueRfi`
+        );
+      });
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('that second guard would have caught the sites it was written for', () => {
+    // Anti-vacuous: the exact expressions that were live in observationLayer,
+    // intentRunner, handoverService and RfiLog must all be rejected.
+    const HAND_ROLLED = /\[[^\]]*'(?:answered|closed)'[^\]]*\]\s*\.includes\s*\(/;
+    const wasLive = [
+      "const openRfis = rfis.filter((r) => !['closed', 'answered'].includes(r.status));",
+      "const answered = ['answered', 'closed'].includes(rfi.status);",
+      "const od = r.responseDue && r.responseDue < now && !['answered', 'closed'].includes(r.status);",
+      "!['answered','closed','rejected'].includes(r.status)",
+    ];
+    for (const line of wasLive) expect(HAND_ROLLED.test(line), line).toBe(true);
+    // ...and the replacement must NOT trip it.
+    expect(HAND_ROLLED.test('const openRfis = rfis.filter(isAwaitingResponse);')).toBe(false);
+  });
+
   it('the guard would have caught the original bug', () => {
     // Anti-vacuous: the pattern the five broken sites used must be rejected.
     const line = "const openRfis = rfis.filter((r: RFI) => r.status === 'open');";

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { isOverdueRfi } from '../lib/rfiStatus';
+import { isOverdueRfi, isAwaitingResponse } from '../lib/rfiStatus';
 import { printHtmlReport, downloadCSV } from '../lib/exportUtils';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -184,14 +184,17 @@ function printRfiRegister(rfis: Rfi[], projectName: string, t: TFn): boolean {
 
   const summary = {
     total: rfis.length,
-    open: rfis.filter(r => ['submitted', 'under_review'].includes(r.status)).length,
+    // `isAwaitingResponse` includes `draft` deliberately — an RFI written but
+    // never sent is still an unanswered question. Same predicate the register,
+    // the hand-over and Atlas now use, so the printed report cannot disagree.
+    open: rfis.filter(isAwaitingResponse).length,
     answered: rfis.filter(r => r.status === 'answered' || r.status === 'closed').length,
-    overdue: rfis.filter(r => r.responseDue && r.responseDue < today && !['answered', 'closed', 'rejected'].includes(r.status)).length,
+    overdue: rfis.filter((r) => isOverdueRfi(r, today)).length,
     costImpact: rfis.filter(r => r.costImpact).length,
   };
 
   const tableRows = rfis.map((r, i) => {
-    const overdue = r.responseDue && r.responseDue < today && !['answered', 'closed', 'rejected'].includes(r.status);
+    const overdue = isOverdueRfi(r, today);
     return `<tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'}${overdue ? ';border-left:3px solid #ef4444' : ''}">
       <td style="font-weight:700;font-family:monospace;color:#0f172a;white-space:nowrap">${r.rfiNo || '—'}</td>
       <td style="font-weight:600;color:#0f172a">${r.subject}</td>
@@ -208,7 +211,7 @@ function printRfiRegister(rfis: Rfi[], projectName: string, t: TFn): boolean {
   const detailSections = rfis
     .filter(r => r.question || r.response)
     .map(r => {
-      const overdue = r.responseDue && r.responseDue < today && !['answered', 'closed', 'rejected'].includes(r.status);
+      const overdue = isOverdueRfi(r, today);
       return `<div class="detail-card">
         <div class="detail-header">
           <span class="detail-ref">${r.rfiNo || '—'}</span>
@@ -572,7 +575,7 @@ function RfiDetailDialog({ rfi, onClose, onEdit }: { rfi: Rfi | null; onClose: (
   const { t } = useTranslation(['registers', 'common']);
   if (!rfi) return null;
   const sc = statusCfg(rfi.status, t);
-  const isOverdue = rfi.responseDue && rfi.responseDue < Date.now() && !['answered', 'closed'].includes(rfi.status);
+  const isOverdue = isOverdueRfi(rfi);
   return (
     <Dialog open={!!rfi} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-[620px] max-h-[88vh] overflow-y-auto">
@@ -819,7 +822,7 @@ export function RfiLog() {
     (['draft','submitted','under_review','answered','closed'] as RfiStatus[]).map((s) => [s, rfis.filter((r) => r.status === s).length])
   ) as Record<RfiStatus, number>;
 
-  const overdue = rfis.filter((r) => r.responseDue && r.responseDue < Date.now() && !['answered','closed'].includes(r.status)).length;
+  const overdue = rfis.filter((r) => isOverdueRfi(r)).length;
 
   const defaultProjectId = projects.find((p) => p.status === 'active')?.id;
 

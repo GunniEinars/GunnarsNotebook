@@ -22,6 +22,7 @@ import { emitDataChanged, DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
 import type { Project } from '../../../shared/types';
 import type { Rfi, RfiStatus, RfiPriority } from '../../pages/RfiLog';
 import { formatDate } from '../../lib/dateFormat';
+import { isOverdueRfi } from '../../lib/rfiStatus';
 
 const STATUS_CONFIG: Record<RfiStatus, { labelKey: string; color: string; icon: React.ComponentType<any> }> = {
   draft:        { labelKey: 'project:rfiStatusDraft',       color: 'bg-muted text-muted-foreground border-border',                         icon: MessageSquare },
@@ -277,7 +278,7 @@ export function RFITracker({ project }: RFITrackerProps) {
   };
 
   const filtered = statusFilter === 'all' ? rfis : rfis.filter((r) => r.status === statusFilter);
-  const overdue = rfis.filter((r) => r.responseDue && r.responseDue < Date.now() && !['answered','closed'].includes(r.status)).length;
+  const overdue = rfis.filter((r) => isOverdueRfi(r)).length;
 
   const counts = Object.fromEntries(
     (Object.keys(STATUS_CONFIG) as RfiStatus[]).map((s) => [s, rfis.filter((r) => r.status === s).length])
@@ -337,7 +338,7 @@ export function RFITracker({ project }: RFITrackerProps) {
           {filtered.map((r) => {
             const sc = STATUS_CONFIG[r.status];
             const StatusIcon = sc.icon;
-            const isOverdue = r.responseDue && r.responseDue < Date.now() && !['answered','closed'].includes(r.status);
+            const isOverdue = isOverdueRfi(r);
             const isExpanded = expanded === r.id;
             return (
               <div key={r.id} className={`rounded-lg border bg-card overflow-hidden transition-all ${isOverdue ? 'border-red-300 dark:border-red-800' : ''}`}>

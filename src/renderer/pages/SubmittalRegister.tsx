@@ -28,6 +28,7 @@ import { emitDataChanged, DATA_CHANGED_EVENT, DataChangedDetail } from '../lib/t
 import type { Project } from '@/shared/types';
 import type { ProjectSubmittal as SubmittalWire } from '../lib/bindings';
 import { formatDate } from '../lib/dateFormat';
+import { isOpenSubmittal } from '../lib/registerStatus';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -54,7 +55,8 @@ const TYPE_LABEL_KEY: Record<string, string> = {
 };
 
 function isOverdue(s: Submittal): boolean {
-  if (!s.dueDate || ['approved', 'approved_as_noted', 'rejected'].includes(s.status)) return false;
+  if (!isOpenSubmittal(s)) return false;
+  if (!s.dueDate) return false;
   return s.dueDate < Date.now();
 }
 

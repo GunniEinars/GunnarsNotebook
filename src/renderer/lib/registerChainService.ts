@@ -19,6 +19,7 @@ import { formatDate } from './dateFormat';
 import { isOpenRisk } from './riskStatus';
 import { formatCurrency } from './currencyFormat';
 import { isActionableEmail, isUrgentEmail } from './emailStatus';
+import { isAwaitingResponse } from './rfiStatus';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -94,7 +95,7 @@ export function getRfiChainSuggestions(rfi: any): ChainSuggestion[] {
   }
 
   // Rule 2: RFI overdue >14 days → Create Risk
-  if (!['answered', 'closed'].includes(rfi.status) && rfi.responseDue) {
+  if (isAwaitingResponse(rfi) && rfi.responseDue) {
     const daysOverdue = Math.floor((now - rfi.responseDue) / 86_400_000);
     if (daysOverdue > 14) {
       suggestions.push({

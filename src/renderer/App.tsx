@@ -54,6 +54,7 @@ import { hydrateAllDurableState } from './lib/durableState';
 import { ollamaService } from './lib/ollamaService';
 import { aiMonitor } from './lib/aiMonitor';
 import { tauriAdapter } from './lib/tauriAdapter';
+import { isAwaitingResponse } from './lib/rfiStatus';
 
 /**
  * Listens for navigate custom events and calls navigate().
@@ -142,10 +143,11 @@ function App() {
         if (permission !== 'granted') return;
         const now = Date.now();
         const h48 = now + 48 * 60 * 60 * 1000;
-        const closed = new Set(['answered', 'closed', 'rejected']);
         const rfis: any[] = (await tauriAdapter.invoke<any[]>('rfi:list', {})) || [];
-        const overdue = rfis.filter(r => r.responseDue && r.responseDue < now && !closed.has(r.status));
-        const dueSoon = rfis.filter(r => r.responseDue && r.responseDue >= now && r.responseDue <= h48 && !closed.has(r.status));
+        const overdue = rfis.filter((r) => r.responseDue && r.responseDue < now && isAwaitingResponse(r));
+        const dueSoon = rfis.filter(
+          (r) => r.responseDue && r.responseDue >= now && r.responseDue <= h48 && isAwaitingResponse(r)
+        );
         if (overdue.length) {
           new Notification(`${overdue.length} overdue RFI${overdue.length > 1 ? 's' : ''}`, {
             body: overdue.slice(0, 3).map((r: any) => r.subject || r.rfiNo).join(', '),

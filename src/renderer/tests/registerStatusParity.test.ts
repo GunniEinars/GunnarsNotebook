@@ -28,6 +28,8 @@ import path from 'path';
 
 import { getChatTools } from '../lib/toolSchemas';
 import { RFI_STATUSES } from '../lib/rfiStatus';
+import { DELIVERABLE_STATUSES } from '@/shared/types';
+import { TASK_STATUSES } from '../lib/taskStatus';
 import { RISK_STATUSES } from '../lib/riskStatus';
 import {
   TRANSMITTAL_STATUSES,
@@ -38,6 +40,8 @@ import {
   normalizeSubmittalStatus,
   normalizeChangeOrderStatus,
   normalizeProjectStatus,
+  SUBMITTAL_TERMINAL_STATUSES,
+  DELIVERABLE_TERMINAL_STATUSES,
 } from '../lib/registerStatus';
 import { TASK_STATUSES } from '../lib/taskStatus';
 import { EMAIL_STATUSES, EMAIL_URGENCIES } from '../lib/emailStatus';
@@ -192,4 +196,108 @@ describe('email urgency is a vocabulary too, and it crashed a page', () => {
       expect(urgencyEnumOf(tool)?.slice().sort()).toEqual([...EMAIL_URGENCIES].slice().sort());
     });
   }
+});
+
+
+/**
+ * A terminal set may only name statuses that exist.
+ *
+ * The enum-parity rules above cover what Atlas is *offered*. They say nothing
+ * about the sets the app uses to decide what is still OPEN — and that is where
+ * the same defect had been sitting, unseen, on two registers at once:
+ *
+ *   Deliverables   `['issued','approved','cancelled']`, hand-rolled in four
+ *                  places. `issued` is not a deliverable status at all, and
+ *                  `delivered` — the one that IS terminal — was missing. So
+ *                  every DELIVERED deliverable counted as open and overdue: in
+ *                  the loop's urgency score, in the hand-over PDF, and in
+ *                  `intentRunner`'s `deliverable_not_issued` condition, where it
+ *                  meant a reminder about finished work that could never expire.
+ *
+ *   Submittals     the hand-over PDF's badge map keyed `resubmit`, which no
+ *                  submittal can hold, and had no entry for `revise_resubmit`,
+ *                  which is what the register actually writes — so that row
+ *                  rendered with no badge class and no label on a document
+ *                  handed to the incoming PM.
+ *
+ * Neither is a type error; every side is `string`. The rule that catches both
+ * is simply: a status you branch on must be a member of its vocabulary.
+ */
+describe('a terminal set names only statuses that exist', () => {
+  it('every terminal submittal status is a real submittal status', () => {
+    for (const s of SUBMITTAL_TERMINAL_STATUSES) {
+      expect(SUBMITTAL_STATUSES as readonly string[], `'${s}' is not a submittal status`).toContain(s);
+    }
+  });
+
+  it('every terminal deliverable status is a real deliverable status', () => {
+    for (const s of DELIVERABLE_TERMINAL_STATUSES) {
+      expect(DELIVERABLE_STATUSES as readonly string[], `'${s}' is not a deliverable status`).toContain(s);
+    }
+  });
+
+  it('the deliverable terminal set contains the status that actually ends one', () => {
+    // Anti-vacuous: the bug was an omission, not a bad entry, so membership
+    // alone would have passed. 'delivered' is the value four call sites missed.
+    expect(DELIVERABLE_TERMINAL_STATUSES.has('delivered')).toBe(true);
+    expect(DELIVERABLE_TERMINAL_STATUSES.has('issued')).toBe(false);
+  });
+
+  it('the hand-over renders a badge for every status a register can write', () => {
+    // The PDF is the one artefact a departing PM hands over. A status it has no
+    // entry for renders as an empty cell, which reads as "nothing recorded".
+    const src = fs.readFileSync(path.resolve(__dirname, '..', 'lib', 'handoverService.ts'), 'utf8');
+    const mapFor = (name: string) => {
+      const at = src.indexOf('const ' + name);
+      expect(at, name + ' not found in handoverService').toBeGreaterThan(-1);
+      return src.slice(at, src.indexOf('};', at));
+    };
+    for (const map of ['SUBMITTAL_STATUS', 'SUBMITTAL_STATUS_LABELS']) {
+      const body = mapFor(map);
+      for (const st of SUBMITTAL_STATUSES) {
+        expect(body, `${map} has no entry for '${st}'`).toContain(st + ':');
+      }
+      expect(body, `${map} still keys 'resubmit', which no submittal can hold`)
+        .not.toMatch(/(^|[^_])\bresubmit:/m);
+    }
+  });
+});
+
+/**
+ * The shared type unions must not under-describe the database.
+ *
+ * `ProjectStatus` named only the hyphen `on-hold` while the boot migration
+ * rewrites every project to `on_hold`, and omitted `cancelled`. `TaskStatus`
+ * omitted `archived`. Neither shows up as a type error anywhere — the IPC
+ * boundary is `string` — but a `Record<TaskStatus, …>` built from such a union
+ * has no arm for the value that actually arrives.
+ */
+describe('the shared type describes every status a row can hold', () => {
+  const SRC_SHARED = fs.readFileSync(
+    path.resolve(__dirname, '..', '..', 'shared', 'types', 'index.ts'),
+    'utf8'
+  );
+  const unionOf = (name: string) => {
+    const m = SRC_SHARED.match(new RegExp('export type ' + name + '\\s*=([^;]*);'));
+    expect(m, name + ' not found').toBeTruthy();
+    return (m![1].match(/'[^']+'/g) || []).map((s) => s.slice(1, -1));
+  };
+
+  it('ProjectStatus covers every value in PROJECT_STATUSES', () => {
+    const declared = unionOf('ProjectStatus');
+    for (const s of PROJECT_STATUSES) {
+      expect(declared, `ProjectStatus is missing '${s}'`).toContain(s);
+    }
+    // The underscore is what the boot migration converges on; it must be there.
+    expect(declared).toContain('on_hold');
+  });
+
+  it('TaskStatus covers every value in TASK_STATUSES', () => {
+    const declared = unionOf('TaskStatus');
+    for (const s of TASK_STATUSES) {
+      expect(declared, `TaskStatus is missing '${s}'`).toContain(s);
+    }
+    // 'archived' is what lets work be shelved without counting as completed.
+    expect(declared).toContain('archived');
+  });
 });

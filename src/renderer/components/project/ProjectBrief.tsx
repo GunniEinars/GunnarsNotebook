@@ -44,6 +44,8 @@ import { formatDate } from '../../lib/dateFormat';
 import { isOpenTask, isCompletedTask } from '../../lib/taskStatus';
 import { isOpenRisk, isCriticalOpenRisk, isHighOpenRisk } from '../../lib/riskStatus';
 import { ProjectProfileCard } from './ProjectProfileCard';
+import { isOverdueRfi, isAwaitingResponse } from '../../lib/rfiStatus';
+import { isOverdueSubmittal } from '../../lib/registerStatus';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -141,19 +143,15 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
       const taskOverdue = tsk.filter(
         (x: any) => x.dueDate && new Date(x.dueDate).getTime() < now && isOpenTask(x)
       );
-      // RFI statuses: draft | submitted | under_review | answered | closed | rejected
-      const RFI_RESOLVED = ['closed', 'answered', 'rejected'];
-      const RFI_AWAITING = ['submitted', 'under_review'];
-      const rfiOverdue = r.filter(
-        (x: any) => x.responseDue && x.responseDue < now && RFI_AWAITING.includes(x.status)
-      );
+      // `RFI_RESOLVED` was declared here and never read; `RFI_AWAITING` omitted
+      // `draft`, so an RFI written but never sent could sit past its response
+      // date and register as nothing at all. One predicate owns this.
+      const rfiOverdue = r.filter((x: any) => isOverdueRfi(x, now));
       const riskOpen = ri.filter(isOpenRisk);
       const riskCritical = ri.filter(isCriticalOpenRisk);
       const riskHigh = ri.filter(isHighOpenRisk);
-      // Submittal statuses: draft | submitted | under_review | approved | approved_as_noted | rejected
-      const SUB_TERMINAL = ['approved', 'approved_as_noted', 'rejected'];
       const subPending = s.filter((x: any) => x.status === 'submitted' || x.status === 'under_review');
-      const subOverdue = s.filter((x: any) => x.dueDate && x.dueDate < now && !SUB_TERMINAL.includes(x.status));
+      const subOverdue = s.filter((x: any) => isOverdueSubmittal(x, now));
       // CO statuses: draft | submitted | under_review | approved | rejected | withdrawn
       const coOpen = co.filter((x: any) => !x.dateApproved && x.status !== 'approved' && x.status !== 'rejected' && x.status !== 'withdrawn');
       const coPendingCost = coOpen.reduce((sum: number, x: any) => sum + (x.costImpact || 0), 0);
@@ -165,7 +163,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
           inProgress: tsk.filter((x: any) => x.status === 'in-progress').length,
           overdue: taskOverdue.length,
         },
-        rfis: { open: r.filter((x: any) => !RFI_RESOLVED.includes(x.status)).length, overdue: rfiOverdue.length },
+        rfis: { open: r.filter(isAwaitingResponse).length, overdue: rfiOverdue.length },
         risks: { critical: riskCritical.length, high: riskHigh.length, open: riskOpen.length },
         submittals: { pendingReview: subPending.length, overdue: subOverdue.length },
         cos: { open: coOpen.length, pendingCost: coPendingCost },

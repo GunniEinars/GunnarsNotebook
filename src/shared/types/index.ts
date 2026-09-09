@@ -10,8 +10,37 @@ import type {
 } from '../../renderer/lib/bindings';
 
 export type ProjectType = 'construction' | 'software' | 'general' | 'research' | 'design';
-export type ProjectStatus = 'planning' | 'active' | 'on-hold' | 'completed' | 'archived';
-export type TaskStatus = 'todo' | 'in-progress' | 'review' | 'blocked' | 'done';
+/**
+ * These two unions must describe what a stored row can actually hold.
+ *
+ * Both had drifted from the vocabularies that own them:
+ *
+ *   ProjectStatus  declared only the HYPHEN `on-hold`, but `run_migrations`
+ *                  ends with an unconditional
+ *                  `UPDATE projects SET status='on_hold' WHERE status='on-hold'`
+ *                  that runs on every boot — so the underscore is what a row
+ *                  settles on, and the type named a value no project keeps.
+ *                  `cancelled` was missing outright, though Atlas can set it.
+ *   TaskStatus     omitted `archived`, which `taskStatus.ts` treats as a real
+ *                  terminal status — the one that lets work be shelved without
+ *                  being falsely counted as completed.
+ *
+ * A type that under-describes its data is not merely untidy: it invites an
+ * exhaustive `switch` or `Record<Status, …>` that silently has no arm for the
+ * real value. `registerStatusParity.test.ts` holds these to the vocabularies.
+ *
+ * The legacy `on-hold` spelling is kept deliberately — a row written since the
+ * last boot can still carry it, and both spellings render.
+ */
+export type ProjectStatus =
+  | 'planning'
+  | 'active'
+  | 'on_hold'
+  | 'on-hold'
+  | 'completed'
+  | 'archived'
+  | 'cancelled';
+export type TaskStatus = 'todo' | 'in-progress' | 'review' | 'blocked' | 'done' | 'archived';
 export type TaskPriority = 'low' | 'medium' | 'high' | 'critical' | 'urgent';
 export type EventType = 'meeting' | 'deadline' | 'milestone' | 'reminder' | 'other';
 export type DocumentType = 'pdf' | 'docx' | 'xlsx' | 'presentation' | 'image' | 'other';

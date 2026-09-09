@@ -39,6 +39,7 @@ import { DATA_CHANGED_EVENT, type DataChangedDetail } from '../../lib/toolExecut
 import type { CalendarEvent, Project, Task } from '@/shared/types';
 import { formatDateShort } from '../../lib/dateFormat';
 import { isOpenTask, isCompletedTask } from '../../lib/taskStatus';
+import { isAwaitingResponse } from '../../lib/rfiStatus';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -343,7 +344,7 @@ function DetailPanel({
     tauriAdapter.invoke<any[]>('rfi:list', { projectId: event.projectId })
       .then(list => {
         setRfis((list ?? [])
-          .filter((r: any) => !['closed', 'answered'].includes(r.status))
+          .filter(isAwaitingResponse)
           .slice(0, 3)
           .map((r: any) => ({ id: r.id, subject: r.subject || 'RFI', status: r.status })));
       })

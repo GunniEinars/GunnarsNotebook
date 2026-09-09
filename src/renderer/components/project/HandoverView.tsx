@@ -37,6 +37,7 @@ import { tauriAdapter } from '../../lib/tauriAdapter';
 import { formatDate, formatTime, MONTHS_IS_SHORT } from '../../lib/dateFormat';
 import { isOpenTask, isCompletedTask } from '../../lib/taskStatus';
 import { formatCurrency } from '../../lib/currencyFormat';
+import { isAwaitingResponse, isOverdueRfi } from '../../lib/rfiStatus';
 
 interface HandoverViewProps {
   project: Project;
@@ -196,7 +197,7 @@ export function HandoverView({ project }: HandoverViewProps) {
   const taskTotal = tasks.length;
   const pct = taskTotal > 0 ? Math.round((taskDone / taskTotal) * 100) : 0;
 
-  const openRfis = rfis.filter((r) => !['answered', 'closed'].includes(r.status));
+  const openRfis = rfis.filter(isAwaitingResponse);
   const overdueRfis = openRfis.filter((r) => r.responseDue && r.responseDue < now);
 
   const approvedCos = changeOrders.filter((c) => c.status === 'approved');
@@ -449,7 +450,7 @@ export function HandoverView({ project }: HandoverViewProps) {
               </thead>
               <tbody>
                 {rfis.map((r) => {
-                  const isOverdue = r.responseDue && r.responseDue < now && !['answered', 'closed'].includes(r.status);
+                  const isOverdue = isOverdueRfi(r, now);
                   return (
                     <tr key={r.id} className="border-b last:border-0 hover:bg-muted/30">
                       <td className="px-4 py-2.5 font-mono text-xs font-bold">{r.rfiNo || '—'}</td>
