@@ -258,113 +258,287 @@ pub fn extract_docx_text(path: &std::path::Path) -> Result<String, String> {
     }
 }
 
-/// Extract text from XLSX/XLS as a markdown table.
 /// Module-level so it can be reused by extract_file_content_base64 and the upload command.
+///
+/// Reads EVERY sheet, in workbook order, under its real name.
+///
+/// The previous version opened `xl/worksheets/sheet1.xml` and nothing else, so a
+/// multi-sheet workbook silently contributed one sheet and the rest vanished
+/// without a word. On the real Menningarhúsið files that is most of the content:
+/// the Verklýsinga- og verðskrá has four sheets (Stofnkostnaður, Safnblað,
+/// Verðskrá, SAk Tillaga) and only the first was indexed, and the Rafkerfi
+/// kostnaðaráætlun carries its per-building split on a second sheet ("Deilt á
+/// hús") that was dropped entirely. A user who searched the notebook for a rate
+/// that sits on sheet 2 got nothing back and no indication why.
+///
+/// It also emits the sheet NAME as a heading. Without it a retrieved chunk reads
+/// as a bare table with no clue whether it is a summary or a price book, which
+/// is exactly the grounding an answer needs to be checkable.
 pub fn extract_xlsx_text(path: &std::path::Path) -> Result<String, String> {
     use std::io::Read;
+
+    /// Hard cap so one 3,448-row workbook cannot dominate a notebook's index.
+    /// Cut on a CHARACTER boundary — every one of á é í ó ú ý þ æ ö ð is two
+    /// bytes in UTF-8 and a byte slice here panics on Icelandic content.
+    const MAX_CHARS: usize = 200_000;
 
     let file = std::fs::File::open(path).map_err(|e| format!("Cannot open XLSX: {}", e))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|_| "Not a valid XLSX file".to_string())?;
 
+    // ── Shared strings ───────────────────────────────────────────────────────
     let mut shared: Vec<String> = Vec::new();
     if let Ok(mut ss) = archive.by_name("xl/sharedStrings.xml") {
         let mut xml = String::new();
         ss.read_to_string(&mut xml).ok();
-        let mut pos = 0;
-        while let Some(rel) = xml[pos..].find("<t") {
-            let t_start = pos + rel;
-            if let Some(gt) = xml[t_start..].find('>') {
+        // Each <si> is ONE string; rich text splits it across several <t> runs,
+        // so the runs are joined rather than pushed as separate entries — which
+        // would shift every later index and mislabel every cell after it.
+        for si in xml.split("<si>").skip(1) {
+            let end = si.find("</si>").unwrap_or(si.len());
+            let body = &si[..end];
+            let mut s = String::new();
+            let mut pos = 0;
+            while let Some(rel) = body[pos..].find("<t") {
+                let t_start = pos + rel;
+                let Some(gt) = body[t_start..].find('>') else { break };
                 let cs = t_start + gt + 1;
-                if let Some(te) = xml[cs..].find("</t>") {
-                    shared.push(xml[cs..cs + te].to_string());
-                    pos = cs + te + 4;
-                } else { break; }
-            } else { break; }
+                let Some(te) = body[cs..].find("</t>") else { break };
+                s.push_str(&body[cs..cs + te]);
+                pos = cs + te + 4;
+            }
+            shared.push(decode_xml_entities(&s));
         }
     }
+
+    // ── Sheet order and names, from the workbook and its rels ────────────────
+    let mut sheets: Vec<(String, String)> = Vec::new(); // (name, zip path)
+    let mut rels: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    if let Ok(mut r) = archive.by_name("xl/_rels/workbook.xml.rels") {
+        let mut xml = String::new();
+        r.read_to_string(&mut xml).ok();
+        for rel in xml.split("<Relationship").skip(1) {
+            let id = attr(rel, "Id");
+            let target = attr(rel, "Target");
+            if let (Some(id), Some(target)) = (id, target) {
+                rels.insert(id, target);
+            }
+        }
+    }
+    if let Ok(mut wb) = archive.by_name("xl/workbook.xml") {
+        let mut xml = String::new();
+        wb.read_to_string(&mut xml).ok();
+        for sh in xml.split("<sheet ").skip(1) {
+            let head = &sh[..sh.find('>').unwrap_or(sh.len())];
+            let name = attr(head, "name").unwrap_or_else(|| "Sheet".to_string());
+            // The r:id attribute is namespaced; match on the suffix.
+            let rid = attr(head, "r:id").or_else(|| attr(head, "id"));
+            let target = rid.and_then(|id| rels.get(&id).cloned());
+            let zip_path = match target {
+                Some(t) if t.starts_with("/xl/") => t.trim_start_matches('/').to_string(),
+                Some(t) if t.starts_with("xl/") => t,
+                Some(t) => format!("xl/{}", t),
+                None => continue,
+            };
+            sheets.push((decode_xml_entities(&name), zip_path));
+        }
+    }
+    // A workbook whose rels we could not read still has its sheets on disk.
+    if sheets.is_empty() {
+        for i in 1..=32 {
+            let p = format!("xl/worksheets/sheet{}.xml", i);
+            if archive.by_name(&p).is_ok() {
+                sheets.push((format!("Sheet{}", i), p));
+            }
+        }
+    }
+
+    // ── Each sheet as a markdown table ───────────────────────────────────────
+    let mut out = String::new();
+    let mut any_rows = false;
+    let mut truncated = false;
+
+    for (name, zip_path) in &sheets {
+        let mut xml = String::new();
+        match archive.by_name(zip_path) {
+            Ok(mut s) => {
+                if s.read_to_string(&mut xml).is_err() {
+                    continue;
+                }
+            }
+            Err(_) => continue,
+        }
+
+        let rows = parse_sheet_rows(&xml, &shared);
+        if rows.is_empty() {
+            continue;
+        }
+        any_rows = true;
+
+        let num_cols = rows.iter().map(|r| r.len()).max().unwrap_or(1).max(1);
+        out.push_str(&format!("\n## {}\n\n", name));
+
+        fn cell(r: &[String], i: usize) -> &str {
+            r.get(i).map(|s| s.as_str()).unwrap_or("")
+        }
+        out.push_str("| ");
+        for i in 0..num_cols {
+            if i > 0 {
+                out.push_str(" | ");
+            }
+            out.push_str(cell(&rows[0], i));
+        }
+        out.push_str(" |\n|");
+        for _ in 0..num_cols {
+            out.push_str(" --- |");
+        }
+        out.push('\n');
+
+        for row in rows.iter().skip(1) {
+            out.push_str("| ");
+            for i in 0..num_cols {
+                if i > 0 {
+                    out.push_str(" | ");
+                }
+                out.push_str(cell(row, i));
+            }
+            out.push_str(" |\n");
+            if out.chars().count() > MAX_CHARS {
+                truncated = true;
+                break;
+            }
+        }
+        if truncated {
+            break;
+        }
+    }
+
+    if truncated {
+        out = crate::text::truncate_chars(&out, MAX_CHARS).to_string();
+        out.push_str(
+            "\n\n[Spreadsheet truncated — it is larger than the notebook indexes in one document. \
+             Split it by sheet, or export the sheet you need as CSV.]\n",
+        );
+    }
+
+    if !any_rows {
+        // Falling back to the shared-string pool is better than nothing: the
+        // labels are still searchable even when the cell grid could not be read.
+        if shared.is_empty() {
+            return Err("No text content found in XLSX".to_string());
+        }
+        return Ok(shared.join("\t"));
+    }
+
+    Ok(out.trim().to_string())
+}
+
+/// Value of `name="..."` in an XML fragment.
+fn attr(fragment: &str, name: &str) -> Option<String> {
+    let needle = format!("{}=\"", name);
+    let start = fragment.find(&needle)? + needle.len();
+    let end = fragment[start..].find('"')?;
+    Some(fragment[start..start + end].to_string())
+}
+
+/// The five XML predefined entities. Without this an ampersand in a Verkís
+/// project name reaches the index as `&amp;`.
+fn decode_xml_entities(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        // Last, or an escaped entity is decoded twice.
+        .replace("&amp;", "&")
+}
+
+/// Rows of one worksheet, cells placed at their real column index.
+fn parse_sheet_rows(xml: &str, shared: &[String]) -> Vec<Vec<String>> {
+    let Some(sd_start) = xml.find("<sheetData>") else {
+        return Vec::new();
+    };
+    let sd_end = xml.find("</sheetData>").unwrap_or(xml.len());
+    if sd_end <= sd_start {
+        return Vec::new();
+    }
+    let sheet_data = &xml[sd_start..sd_end];
 
     let mut rows: Vec<Vec<String>> = Vec::new();
-    let mut max_col = 0usize;
+    for row_xml in sheet_data.split("<row ").skip(1) {
+        let row_end = row_xml.find("</row>").unwrap_or(row_xml.len());
+        let row_xml = &row_xml[..row_end];
 
-    if let Ok(mut sheet) = archive.by_name("xl/worksheets/sheet1.xml") {
-        let mut xml = String::new();
-        sheet.read_to_string(&mut xml).ok();
+        let mut cells: Vec<(usize, String)> = Vec::new();
+        for cell_xml in row_xml.split("<c ").skip(1) {
+            let c_end = cell_xml.find("</c>").unwrap_or(cell_xml.len());
+            let cell_xml = &cell_xml[..c_end];
 
-        if let Some(sd_start) = xml.find("<sheetData>") {
-            let sd_end = xml.find("</sheetData>").unwrap_or(xml.len());
-            let sheet_data = &xml[sd_start..sd_end];
-            let mut row_pos = 0;
-            while let Some(rel) = sheet_data[row_pos..].find("<row ") {
-                let row_start = row_pos + rel;
-                let row_end = sheet_data[row_start..].find("</row>").map(|r| row_start + r + 6).unwrap_or(sheet_data.len());
-                let row_xml = &sheet_data[row_start..row_end];
-                let mut cells: Vec<(usize, String)> = Vec::new();
-                let mut cell_pos = 0;
-                while let Some(crel) = row_xml[cell_pos..].find("<c ") {
-                    let c_start = cell_pos + crel;
-                    let c_end = row_xml[c_start..].find("</c>").map(|r| c_start + r + 5).unwrap_or(row_xml.len());
-                    let cell_xml = &row_xml[c_start..c_end];
-                    let col_index = if let Some(r_start) = cell_xml.find("r=\"") {
-                        let s = r_start + 3;
-                        if let Some(e) = cell_xml[s..].find('"') {
-                            let col_str: String = cell_xml[s..s+e].chars().take_while(|c| c.is_alphabetic()).collect();
-                            let mut col = 0usize;
-                            for ch in col_str.chars() { col = col * 26 + (ch as usize - 'A' as usize + 1); }
-                            col.saturating_sub(1)
-                        } else { cells.len() }
-                    } else { cells.len() };
-                    let cell_type = if let Some(t) = cell_xml.find("t=\"") { let s = t+3; cell_xml[s..].find('"').map(|e| &cell_xml[s..s+e]).unwrap_or("") } else { "" };
-                    let value = if let Some(v) = cell_xml.find("<v>") {
-                        let s = v + 3;
-                        if let Some(e) = cell_xml[s..].find("</v>") {
-                            let v_str = &cell_xml[s..s+e];
-                            if cell_type == "s" { if let Ok(idx) = v_str.parse::<usize>() { shared.get(idx).cloned().unwrap_or_else(|| v_str.to_string()) } else { v_str.to_string() } }
-                            else { v_str.to_string() }
-                        } else { String::new() }
-                    } else { String::new() };
-                    if !value.is_empty() {
-                        if col_index + 1 > max_col { max_col = col_index + 1; }
-                        cells.push((col_index, value));
+            let col_index = attr(cell_xml, "r")
+                .map(|r| {
+                    let letters: String = r.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+                    let mut col = 0usize;
+                    for ch in letters.chars() {
+                        col = col * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1);
                     }
-                    cell_pos = c_end;
+                    col.saturating_sub(1)
+                })
+                .unwrap_or(cells.len());
+
+            let cell_type = attr(cell_xml, "t").unwrap_or_default();
+
+            // `<is><t>` inline strings are as common as shared ones in files
+            // written by non-Excel tools; reading only `<v>` dropped them.
+            let value = if cell_type == "inlineStr" {
+                cell_xml
+                    .find("<is>")
+                    .and_then(|i| cell_xml[i..].find("<t"))
+                    .and_then(|_| {
+                        let s = cell_xml.find("<t")?;
+                        let gt = cell_xml[s..].find('>')? + s + 1;
+                        let e = cell_xml[gt..].find("</t>")? + gt;
+                        Some(cell_xml[gt..e].to_string())
+                    })
+                    .unwrap_or_default()
+            } else if let Some(v) = cell_xml.find("<v>") {
+                let s = v + 3;
+                match cell_xml[s..].find("</v>") {
+                    Some(e) => {
+                        let raw = &cell_xml[s..s + e];
+                        if cell_type == "s" {
+                            raw.parse::<usize>()
+                                .ok()
+                                .and_then(|i| shared.get(i).cloned())
+                                .unwrap_or_else(|| raw.to_string())
+                        } else {
+                            raw.to_string()
+                        }
+                    }
+                    None => String::new(),
                 }
-                if !cells.is_empty() {
-                    let mut row = vec![String::new(); max_col];
-                    for (col, val) in cells { if col < max_col { row[col] = val; } }
-                    rows.push(row);
-                }
-                row_pos = row_end;
+            } else {
+                String::new()
+            };
+
+            let value = decode_xml_entities(&value);
+            if !value.is_empty() {
+                cells.push((col_index, value));
             }
         }
-    }
 
-    if rows.is_empty() && shared.is_empty() {
-        return Err("No text content found in XLSX".to_string());
-    }
-
-    if !rows.is_empty() {
-        let num_cols = max_col.max(1);
-        let mut result = String::new();
-        result.push_str("| ");
-        for i in 0..num_cols {
-            if i > 0 { result.push_str(" | "); }
-            result.push_str(rows.get(0).and_then(|r| r.get(i)).map(|s| s.as_str()).unwrap_or(""));
-        }
-        result.push_str(" |\n|");
-        for _ in 0..num_cols { result.push_str(" --- |"); }
-        result.push('\n');
-        for row in rows.iter().skip(1) {
-            result.push_str("| ");
-            for i in 0..num_cols {
-                if i > 0 { result.push_str(" | "); }
-                result.push_str(row.get(i).map(|s| s.as_str()).unwrap_or(""));
+        if !cells.is_empty() {
+            let width = cells.iter().map(|(c, _)| *c + 1).max().unwrap_or(0);
+            let mut row = vec![String::new(); width];
+            for (col, val) in cells {
+                if col < width {
+                    row[col] = val;
+                }
             }
-            result.push_str(" |\n");
+            rows.push(row);
         }
-        Ok(result)
-    } else {
-        Ok(shared.join("\t"))
     }
+    rows
 }
 
 #[command]
@@ -2082,6 +2256,235 @@ mod tests {
         sort_by_score(&mut results);
 
         assert_eq!(results[0]["name"].as_str(), Some("scored"));
+    }
+
+    // ── XLSX extraction ──────────────────────────────────────────────────────
+    //
+    // The extractor read `xl/worksheets/sheet1.xml` and nothing else, so a
+    // multi-sheet workbook silently contributed one sheet. On the real
+    // Menningarhúsið files that is most of the content: the Verklýsinga- og
+    // verðskrá has four sheets and only the first was indexed, and the Rafkerfi
+    // kostnaðaráætlun keeps its per-building split on a second sheet ("Deilt á
+    // hús") that was dropped entirely.
+
+    /// Build a minimal but REAL .xlsx in memory: the parser is fed the same
+    /// structure Excel writes, not a convenient simplification.
+    fn make_xlsx(sheets: &[(&str, &str)], shared: &[&str]) -> std::path::PathBuf {
+        use std::io::Write;
+        use zip::write::FileOptions;
+
+        let path = std::env::temp_dir().join(format!("gnn_test_{}.xlsx", uuid::Uuid::new_v4()));
+        let file = std::fs::File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts: FileOptions<()> = FileOptions::default();
+
+        let mut wb = String::from("<workbook><sheets>");
+        let mut rels = String::from("<Relationships>");
+        for (i, (name, _)) in sheets.iter().enumerate() {
+            wb.push_str(&format!(
+                "<sheet name=\"{}\" sheetId=\"{}\" r:id=\"rId{}\"/>",
+                name, i + 1, i + 1
+            ));
+            rels.push_str(&format!(
+                "<Relationship Id=\"rId{}\" Target=\"worksheets/sheet{}.xml\"/>",
+                i + 1,
+                i + 1
+            ));
+        }
+        wb.push_str("</sheets></workbook>");
+        rels.push_str("</Relationships>");
+
+        zip.start_file("xl/workbook.xml", opts).unwrap();
+        zip.write_all(wb.as_bytes()).unwrap();
+        zip.start_file("xl/_rels/workbook.xml.rels", opts).unwrap();
+        zip.write_all(rels.as_bytes()).unwrap();
+
+        if !shared.is_empty() {
+            let mut ss = String::from("<sst>");
+            for s in shared {
+                ss.push_str(&format!("<si><t>{}</t></si>", s));
+            }
+            ss.push_str("</sst>");
+            zip.start_file("xl/sharedStrings.xml", opts).unwrap();
+            zip.write_all(ss.as_bytes()).unwrap();
+        }
+
+        for (i, (_, body)) in sheets.iter().enumerate() {
+            zip.start_file(format!("xl/worksheets/sheet{}.xml", i + 1), opts)
+                .unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        path
+    }
+
+    /// One row of inline-string cells.
+    fn row_of(r: usize, cells: &[&str]) -> String {
+        let mut s = format!("<row r=\"{}\">", r);
+        for (i, v) in cells.iter().enumerate() {
+            let col = (b'A' + i as u8) as char;
+            s.push_str(&format!(
+                "<c r=\"{}{}\" t=\"inlineStr\"><is><t>{}</t></is></c>",
+                col, r, v
+            ));
+        }
+        s.push_str("</row>");
+        s
+    }
+
+    fn sheet_xml(rows: &[String]) -> String {
+        format!("<worksheet><sheetData>{}</sheetData></worksheet>", rows.join(""))
+    }
+
+    #[test]
+    fn reads_every_sheet_not_only_the_first() {
+        let s1 = sheet_xml(&[row_of(1, &["Verkþáttur", "Verð"]), row_of(2, &["Stálvirki", "63053090"])]);
+        let s2 = sheet_xml(&[row_of(1, &["Hús", "Hlutur"]), row_of(2, &["Varðveisluhús", "23317168"])]);
+        let path = make_xlsx(&[("Safnblað", s1.as_str()), ("Deilt á hús", s2.as_str())], &[]);
+
+        let text = extract_xlsx_text(&path).unwrap();
+        // The bug: everything below this line used to be missing.
+        assert!(text.contains("Deilt á hús"), "second sheet name missing:\n{}", text);
+        assert!(text.contains("Varðveisluhús"), "second sheet content missing:\n{}", text);
+        assert!(text.contains("Safnblað"));
+        assert!(text.contains("Stálvirki"));
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn names_each_sheet_so_a_retrieved_chunk_says_where_it_came_from() {
+        let s1 = sheet_xml(&[row_of(1, &["A"])]);
+        let path = make_xlsx(&[("Verðskrá", s1.as_str())], &[]);
+        let text = extract_xlsx_text(&path).unwrap();
+        assert!(text.contains("## Verðskrá"), "sheet heading missing:\n{}", text);
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn resolves_shared_strings_including_icelandic() {
+        let rows = vec![format!(
+            "<row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c></row>"
+        )];
+        let s1 = sheet_xml(&rows);
+        let path = make_xlsx(&[("Blað", s1.as_str())], &["Snjóbræðslukerfi", "Vatnsúðakerfi"]);
+        let text = extract_xlsx_text(&path).unwrap();
+        assert!(text.contains("Snjóbræðslukerfi"), "{}", text);
+        assert!(text.contains("Vatnsúðakerfi"), "{}", text);
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn joins_rich_text_runs_into_one_shared_string() {
+        // A rich-text <si> holds several <t> runs. Pushing each run as its own
+        // entry shifts every later index, so every cell after it is mislabelled.
+        let ss = "<sst><si><t>Menningar</t><t>húsið</t></si><si><t>Lagnir</t></si></sst>";
+        let rows = vec![
+            "<row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c></row>".to_string(),
+        ];
+        let s1 = sheet_xml(&rows);
+
+        use std::io::Write;
+        use zip::write::FileOptions;
+        let path = std::env::temp_dir().join(format!("gnn_rt_{}.xlsx", uuid::Uuid::new_v4()));
+        let f = std::fs::File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(f);
+        let opts: FileOptions<()> = FileOptions::default();
+        zip.start_file("xl/workbook.xml", opts).unwrap();
+        zip.write_all(b"<workbook><sheets><sheet name=\"S\" r:id=\"rId1\"/></sheets></workbook>").unwrap();
+        zip.start_file("xl/_rels/workbook.xml.rels", opts).unwrap();
+        zip.write_all(b"<Relationships><Relationship Id=\"rId1\" Target=\"worksheets/sheet1.xml\"/></Relationships>").unwrap();
+        zip.start_file("xl/sharedStrings.xml", opts).unwrap();
+        zip.write_all(ss.as_bytes()).unwrap();
+        zip.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+        zip.write_all(s1.as_bytes()).unwrap();
+        zip.finish().unwrap();
+
+        let text = extract_xlsx_text(&path).unwrap();
+        assert!(text.contains("Menningarhúsið"), "runs not joined:\n{}", text);
+        assert!(text.contains("Lagnir"), "index shifted:\n{}", text);
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn decodes_xml_entities() {
+        let s1 = sheet_xml(&[row_of(1, &["Lagnir &amp; loftr&#230;sing".replace("&#230;", "æ").as_str()])]);
+        let path = make_xlsx(&[("S", s1.as_str())], &[]);
+        let text = extract_xlsx_text(&path).unwrap();
+        assert!(text.contains("Lagnir & loftræsing"), "entity not decoded:\n{}", text);
+        assert!(!text.contains("&amp;"));
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn places_cells_at_their_real_column_even_when_some_are_empty() {
+        // A row that skips B must not shift C left into B's place — that is how a
+        // quantity ends up read as a unit price.
+        let row = "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>code</t></is></c>\
+                   <c r=\"C1\" t=\"inlineStr\"><is><t>qty</t></is></c></row>";
+        let s1 = sheet_xml(&[row.to_string()]);
+        let path = make_xlsx(&[("S", s1.as_str())], &[]);
+        let text = extract_xlsx_text(&path).unwrap();
+        let header = text.lines().find(|l| l.contains("code")).unwrap();
+        // code | (blank) | qty
+        assert!(header.contains("code |  | qty"), "columns shifted: {:?}", header);
+        std::fs::remove_file(path).ok();
+    }
+
+    /// Drill: run the extractor over REAL workbooks.
+    ///
+    /// Synthetic fixtures prove the mechanism; only real files prove the result,
+    /// which is the same reason `restore_drill` exists. Point it at a folder of
+    /// .xlsx and read what comes out:
+    ///
+    ///   GNN_XLSX_DIR=/path/to/folder cargo test xlsx_drill -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn xlsx_drill() {
+        let dir = match std::env::var("GNN_XLSX_DIR") {
+            Ok(d) => d,
+            Err(_) => {
+                println!("set GNN_XLSX_DIR to a folder of .xlsx files");
+                return;
+            }
+        };
+
+        let mut any = false;
+        for entry in std::fs::read_dir(&dir).expect("cannot read GNN_XLSX_DIR") {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("xlsx") {
+                continue;
+            }
+            any = true;
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            match extract_xlsx_text(&path) {
+                Ok(text) => {
+                    let sheets: Vec<&str> = text
+                        .lines()
+                        .filter(|l| l.starts_with("## "))
+                        .map(|l| l.trim_start_matches("## "))
+                        .collect();
+                    println!(
+                        "\n=== {}\n    {} chars, {} sheet(s): {}",
+                        name,
+                        text.chars().count(),
+                        sheets.len(),
+                        sheets.join(" | ")
+                    );
+                    // The defect this replaced: one sheet, whatever the workbook held.
+                    assert!(!text.trim().is_empty(), "{} extracted nothing", name);
+                }
+                Err(e) => println!("\n=== {}\n    EXTRACTION FAILED: {}", name, e),
+            }
+        }
+        assert!(any, "no .xlsx files found in {}", dir);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_an_error_not_silent_emptiness() {
+        let path = std::env::temp_dir().join("gnn_not_a_workbook.xlsx");
+        std::fs::write(&path, b"this is not a zip").unwrap();
+        assert!(extract_xlsx_text(&path).is_err());
+        std::fs::remove_file(path).ok();
     }
 
     #[test]
