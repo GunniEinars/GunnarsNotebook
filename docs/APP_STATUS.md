@@ -1,9 +1,20 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.46.0
+**Version:** 3.47.0
 **Last Updated:** 2026-09-10
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
 **Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1183/1183 across 76 files · Rust 72 pass / 4 ignored · release build PASS via `build.ps1`
+
+> **v3.47.0 (2026-09-10) — the AI requests panel could only ever show cloud.** Reported
+> live as a failure: four openrouter rows, 381 tokens each, five minutes apart, and no
+> sign of the chat turn just sent. Nothing had failed — those are the header status
+> dot's 5-minutely health check. The chat turn was missing because `ai:performanceCreate`
+> had exactly one caller, in the cloud factory, so a LOCAL turn could never appear in a
+> panel titled "AI requests". `calculateOllamaTokens` had been written for this and wired
+> to nothing; `logRequestMetrics` is the hook it was waiting for. Routing decisions now
+> go to the in-app log with their score and signals, which is the evidence needed to tune
+> hybrid from real use. The native harness gained entity-preflight reference-column
+> coverage — four field names `tsc` cannot check because `invoke` returns `any`.
 
 > **v3.46.0 (2026-09-10) — Atlas is one identity and three runtimes.** Local is a 4B on
 > CPU where the cost is prefill; cloud has effectively free context; hybrid is a ROUTER,

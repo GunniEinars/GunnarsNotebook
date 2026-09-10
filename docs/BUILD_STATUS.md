@@ -1,11 +1,54 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-10
-**Version:** 3.46.0
+**Version:** 3.47.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (1637 warnings, all pre-existing `any`) · unit suite 1183/1183 across 76 files (+67, +1 file) · Rust 72 pass / 4 ignored (`cargo test -- --skip export_bindings`, bindings untouched) · `lint:ps1` clean · release build via `build.ps1` (vite 21.84s, `Finished release profile [optimized]` in 6m38s, NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.46.0 binary**
+**Status:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1183/1183 across 76 files · Rust 72 pass / 4 ignored (`cargo test -- --skip export_bindings`, bindings untouched) · `lint:ps1` clean · release build via `build.ps1` (release profile 5m50s, NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.47.0 binary**, now including the entity-preflight reference columns
 
 ---
+
+## v3.47.0 (2026-09-10) — the AI requests panel could only ever show cloud
+
+Reported live and it looked like a failure: four rows in "Nýlegar
+AI-fyrirspurnir", all openrouter, all 381 tokens, all Tókst, five minutes apart,
+and no sign of the chat turn just sent.
+
+Nothing had failed. Those rows are the header status dot: `AiStatusDots` polls
+every 60s, `runCloudModelTest()` sends `chat('Say OK', …, { maxTokens: 10 })`,
+and a 5-minute cache means at most one tiny generation per five minutes.
+
+**The chat turn was missing because the panel is structurally cloud-only.**
+`ai:performanceCreate` had exactly one caller — `aiPerformanceTracker`, imported
+by `cloudProviderFactory` and nothing else — so a LOCAL turn could never appear
+there, while the title says "AI requests" without qualification. In local or
+hybrid mode the panel shows nothing but health checks, and a user reasonably
+concludes Atlas is not running or that everything is going to cloud.
+
+`calculateOllamaTokens` had been written for this and wired to nothing.
+`logRequestMetrics` is the hook it was waiting for — three local completion sites
+already call it. Provider comes from `modelBackend()` so llama.cpp and Ollama
+stay distinct; cost records 0 rather than blank, because local really is free.
+Fire-and-forget, and the import is dynamic because `aiRouting` imports `MODELS`
+from `models.ts` — a static import back is a cycle, which the suite caught
+instantly across sixteen files.
+
+**Routing decisions moved to the in-app log.** `appLog('[Atlas]', 'Turn routed
+to LOCAL — …')` with score, registers, verb, multi-step flag and resolved
+references — the only way to see which model answered and why, and the evidence
+needed to tune the hybrid thresholds from real use rather than intuition.
+
+**Harness: entity-preflight reference columns.** `entityPreflight` reads
+`rfiNo`, `coNumber`, `refNo` and `packageNo` — four field-name assumptions
+against four Rust commands that `tsc` cannot check, because `invoke` returns
+`any`. A drift does not crash; preflight silently resolves nothing. The harness
+now creates a row in each register and asserts the column round-trips
+byte-identical.
+
+**Stated plainly: the harness still runs zero chat turns.** `routeTurn`,
+`selectTools` and the `chatTools` gate remain covered by unit tests and source
+assertions, not by a conversation that happened. A real turn needs a live model,
+which would make a smoke test slow and environment-dependent. The harness proves
+the contracts the runtime depends on; the unit tests prove the decisions.
 
 ## v3.46.0 (2026-09-10) — Atlas is one identity and three runtimes
 

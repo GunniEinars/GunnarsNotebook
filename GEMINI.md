@@ -2038,6 +2038,70 @@ so a stale hint degrades to "look it up yourself", never to a wrong write.
   `chatTools` never again reads `aiProvider`, verified non-vacuous by
   reintroducing the old predicate.
 
+### The AI requests panel could only ever show cloud (v3.47.0)
+
+Reported live, and it looked like a failure: four rows in **Nýlegar
+AI-fyrirspurnir**, all `openrouter`, all 381 tokens, all `Tókst`, roughly five
+minutes apart — and no sign of the chat turn that had just been sent.
+
+Nothing had failed. Those four rows are the header status dot's health check:
+`AiStatusDots` polls every 60s, `runCloudModelTest()` sends `chat('Say OK', …,
+{ maxTokens: 10 })`, and a 5-minute cache means at most one tiny generation per
+five minutes while cloud is configured. Identical prompt, identical token count,
+$0.0001 — exactly what the log showed.
+
+**The chat turn was missing because that panel is structurally cloud-only.**
+`ai:performanceCreate` had exactly one caller — `aiPerformanceTracker`, imported
+by `cloudProviderFactory` and nothing else — so a LOCAL turn could never appear
+in it, while the panel title says "AI requests" without qualification. A user in
+local or hybrid mode therefore sees a list containing nothing but health checks
+and reasonably concludes Atlas is not running, or that everything is going to
+the cloud. Both wrong, and the panel offered no way to tell.
+
+`calculateOllamaTokens` had been written for exactly this and wired to nothing —
+the same "built but nothing reaches it" pattern this file keeps recording.
+`logRequestMetrics` in `models.ts` is the hook it was waiting for: three local
+completion sites already call it, so they all gain a row at once. Provider comes
+from `modelBackend()` so llama.cpp and Ollama are distinguished rather than
+lumped as "local", and cost records **0** rather than blank, because local really
+is free and a blank reads as unknown.
+
+- **Recording is fire-and-forget.** Observability must never break generation.
+- **The import must be dynamic.** `aiRouting` imports `MODELS` from `models.ts`,
+  so a static import back is a cycle and `MODELS` is undefined at module-eval
+  time — the suite caught it immediately, with `Cannot read properties of
+  undefined (reading 'foreground')` across sixteen files. `models.ts` already
+  carried the same warning for `tauriAdapter`.
+
+**The routing decision now goes to the in-app log, not just the console.**
+`appLog('[Atlas]', 'Turn routed to LOCAL — …')` with the score, registers, verb,
+multi-step flag and any resolved references. This is the only way to see WHICH
+model answered and why — the requests panel shows one row per call but never the
+reason — and it is the evidence needed to tune the hybrid thresholds against
+real use rather than intuition.
+
+### The harness pins what `tsc` structurally cannot (v3.47.0)
+
+`entityPreflight` reads a reference column per register — `rfiNo`, `coNumber`,
+`refNo`, `packageNo` — which is **four field-name assumptions against four real
+Rust commands**, and `invoke` returns `any`, so nothing type-checks them. A
+drifted name does not crash: preflight silently resolves nothing, and the 4B
+goes back to the four-step chain and occasionally invents an id. That is
+precisely how `global_search` rendered `undefined` for every row for as long as
+it existed.
+
+`smoke.mjs` now creates a row in each register through the live IPC and asserts
+the reference column comes back non-empty and byte-identical. Deterministic, no
+model required.
+
+**What the harness still does NOT cover, stated plainly:** it runs zero chat
+turns — there is no reference to chat, AI or streaming anywhere in it. So
+`routeTurn`, `selectTools` and the `chatTools` gate are covered by unit tests and
+source assertions, not by a conversation that actually happened. Driving a real
+turn needs a live model, which would make a smoke test slow and
+environment-dependent; the honest boundary is that the harness proves the
+CONTRACTS the runtime depends on, and the unit tests prove the decisions.
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)
