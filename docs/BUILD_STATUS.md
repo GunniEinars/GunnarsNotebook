@@ -1,11 +1,67 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-10
-**Version:** 3.45.0
+**Version:** 3.46.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (1633 warnings, all pre-existing `any`) · unit suite 1116/1116 across 75 files (+32, +3 files) · Rust 72 pass / 3 ignored (`cargo test -- --skip export_bindings`, bindings untouched) · `lint:ps1` clean · release build via `build.ps1` (vite 38.16s, `Finished release profile [optimized]` in 8m03s, NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.45.0 binary**
+**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (1637 warnings, all pre-existing `any`) · unit suite 1183/1183 across 76 files (+67, +1 file) · Rust 72 pass / 4 ignored (`cargo test -- --skip export_bindings`, bindings untouched) · `lint:ps1` clean · release build via `build.ps1` (vite 21.84s, `Finished release profile [optimized]` in 6m38s, NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.46.0 binary**
 
 ---
+
+## v3.46.0 (2026-09-10) — Atlas is one identity and three runtimes
+
+Local is a 4B on CPU where the cost is prefill and the failure mode is silence;
+cloud is fast with effectively free context; **hybrid is not a third
+personality — it is a ROUTER**, and it was exactly as good as a single boolean.
+
+New `lib/atlasRuntime/` decides the turn in software BEFORE inference: intent,
+routing, tool subsetting, entity preflight. The first three are pure.
+
+**The defect: tool delivery was chosen from the CONFIGURED provider, not the
+execution target.** `aiProvider !== 'ollama' ? getChatTools() : []` meant a
+hybrid turn routed to LOCAL — hybrid's default path — sent the CPU 4B all 89
+native tool schemas, on top of the 6,564-char markdown catalogue the local
+prompt already carries. The tool list twice, in two incompatible formats, to the
+model least able to afford it, while the comment two lines above said "even 10
+schemas add ~900 tokens = ~90s CPU prefill (unusable)". Now gated on `useCloud`.
+
+**Hybrid routed on "is a document attached".** A three-word question with a PDF
+went to cloud; a twelve-row re-baseline went to the 4B, where it failed safely
+and uselessly. `routeTurn` scores the SHAPE — multi-step (2), documents (2),
+analysis (2), long message (1), several registers (1), threshold 2. A fixed
+provider is still not a suggestion: local-only stays local even for work it will
+struggle with. `shouldEscalateAfterLocal()` adds the missing half — a local turn
+that stalls, returns nothing or cannot form a tool call is retried on cloud
+once, never twice, never against an explicit local-only choice.
+
+**Local tool subsetting — measured 6,564 chars → ~1,000–1,800, a 72–85% cut**,
+tens of seconds off every local turn at ~34 tok/s prefill. The register→tool
+mapping is DERIVED via `toolCatalog.toolGroupKey`, the same derivation the
+catalogue groups by. Starvation is worse than the cost it saves, so the rules
+are asymmetric: an unclassifiable turn, a subset below MIN_TOOLS, or one saving
+too little all fall back to the full catalogue, and the floor plus any
+register-less tool are undroppable. A coverage guard fails if a new tool's group
+key is claimed by nothing — that is what keeps a register from going silently
+unreachable.
+
+**Moving the agent runtime into the app.** `entityPreflight` resolves
+"lokaðu RFI-004" before the model runs, collapsing list_rfis → read 30 rows →
+pick the id → update_rfi into ONE step. "RFI-004" is not ambiguous to the app: a
+regex and an exact comparison find it in milliseconds with no possibility of
+invention. A reference matching rows in two projects is dropped as ambiguous
+rather than guessed. It stays a hint — writes still resolve through
+`targetResolution`, so a stale hint degrades to "look it up yourself".
+
+**The Icelandic boundary trap, made while fixing it.** `\b` is defined on
+[A-Za-z0-9_], so `\böll` never matches — there is no boundary between a space
+and 'ö'. Caught by the tests: it silently made every Icelandic batch instruction
+look like single-step work, the one classification that decides whether a turn
+reaches a model that can finish it. Every Icelandic pattern now uses
+`(?<!\p{L})` … `\p{L}*`.
+
+**Noted, not changed:** `HYBRID_POLICY` is defined with tuned middles and
+referenced nowhere — correctly, since `getModePolicy('hybrid', …)` returns the
+policy of where the turn executes rather than an average. Recorded in CLAUDE.md
+rather than deleted.
 
 ## v3.45.0 (2026-09-10) — kostnaðaráætlun: the money Atlas could not see
 

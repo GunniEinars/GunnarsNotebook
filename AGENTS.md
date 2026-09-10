@@ -1958,6 +1958,86 @@ and no indication why.
   GNN_XLSX_DIR=/path/to/folder cargo test xlsx_drill -- --ignored --nocapture
   ```
 
+### Atlas is one identity and THREE runtimes (v3.46.0)
+
+Local is a 4B on CPU where the cost is prefill and the failure mode is silence.
+Cloud is fast and context is effectively free; the cost is rate limit. **Hybrid
+is not a third personality** — there is deliberately no `surface_hybrid.md`, and
+`mode` resolves to local or cloud per turn — **it is a ROUTER, and it is exactly
+as good as the function that decides.** It was not that good.
+
+[`lib/atlasRuntime/`](src/renderer/lib/atlasRuntime/) makes the difference
+computable BEFORE inference: `intent.ts` (what is this turn about),
+`routing.ts` (which model), `toolSelection.ts` (which tools),
+`entityPreflight.ts` (what did the user already name). The first three are pure.
+
+**The defect: tools were chosen from the CONFIGURED provider, not the execution
+target.** `agentController` read `aiProvider !== 'ollama' ? getChatTools() : []`,
+so a hybrid turn routed to LOCAL — hybrid's default path — sent the CPU 4B **all
+89 native tool schemas**, on top of the 6,564-char markdown catalogue the local
+prompt already carries because `mode === 'local'`. The tool list twice, in two
+incompatible formats, to the model least able to afford it. The comment two
+lines above it had always said why that is fatal: *"even 10 schemas add ~900
+tokens = ~90s CPU prefill (unusable)."* It now gates on `useCloud`.
+
+**Hybrid routed on one boolean.** The old rule was essentially "is a document
+attached", so a three-word question with a PDF went to cloud while a twelve-row
+re-baseline — resolution plus a batch write, the shape CLAUDE.md already records
+a 4B cannot finish — went local, where it failed safely and uselessly.
+`routeTurn` scores the SHAPE instead: multi-step (2), documents (2), analysis
+(2), long message (1), several registers (1), threshold 2 — so any one strong
+signal escalates. **A fixed provider is still not a suggestion**: `ollama` stays
+local even for work it will struggle with, because the user chose offline and
+spending their cloud credit behind their back is worse than a poor answer.
+`shouldEscalateAfterLocal()` adds the half that was missing entirely — a local
+turn that stalls, returns nothing, or cannot form a tool call is retried on
+cloud once, never twice, and never against an explicit local-only choice.
+
+**Local tool subsetting — the largest capability gain available to the 4B.**
+The catalogue is that model's entire tool knowledge AND a fixed prefill cost on
+every message, whether the user said "búðu til verkþátt" or "hvað segir
+útboðsskjalið". Measured: **6,564 chars full → ~1,000–1,800 narrowed, a 72–85%
+cut**, which at ~34 tok/s prefill is tens of seconds off every local turn. The
+register→tool mapping is DERIVED via `toolCatalog.toolGroupKey` — the same
+derivation the catalogue groups by — so a new tool joins its register with no
+second edit.
+
+**The danger is starvation, and it is worse than the cost it saves**, so the
+rules are asymmetric: an unclassifiable turn, a subset below `MIN_TOOLS`, or one
+that saves too little all fall back to the FULL catalogue; the floor set and any
+tool belonging to no register are undroppable. `atlasRuntime.test.ts` fails if
+any advertised tool's group key is claimed by nothing and is not knowingly
+cross-cutting — that is the guard that keeps a new register from going silently
+unreachable.
+
+**Move the agent runtime into the app wherever the app can be certain.** This is
+the organising idea, and `entityPreflight.ts` is the clearest case. "lokaðu
+RFI-004" would cost the 4B a four-step chain — list_rfis → read 30 rows → pick
+the id → update_rfi — whose middle two steps are exactly what it is worst at,
+and where guessing an id is the Ölgerðin incident. But **"RFI-004" is not
+ambiguous to the APP**: a regex and an exact comparison find the row in
+milliseconds with no possibility of invention. So the app resolves it and hands
+the model the id, collapsing the chain to ONE step. A reference matching rows in
+two projects is **dropped as ambiguous** rather than guessed — offering a
+coin-flip as "already looked up" would be the confident-wrong-id failure this
+prevents. It stays a HINT: writes still resolve through `targetResolution.ts`,
+so a stale hint degrades to "look it up yourself", never to a wrong write.
+
+- **Icelandic boundaries, again.** Every classifier written before this one was
+  English-only (`detectTaskType`, `ragService.detectRAGQuery`), and while
+  writing this one I made the documented mistake myself: `\b` is defined on
+  [A-Za-z0-9_], so `\böll` never matches — there is no boundary between a space
+  and 'ö'. Every Icelandic pattern here uses `(?<!\p{L})` … `\p{L}*` instead.
+  It silently made every Icelandic batch instruction look like single-step work,
+  which is the one classification that decides whether a turn reaches a model
+  that can finish it.
+- **`HYBRID_POLICY` is dead config** — defined with tuned middles and referenced
+  nowhere, because `getModePolicy('hybrid', …)` correctly returns the policy of
+  where the turn EXECUTES rather than an average. Left in place, documented here.
+- Guard: `atlasRuntime.test.ts` — 67 cases, including a source assertion that
+  `chatTools` never again reads `aiProvider`, verified non-vacuous by
+  reintroducing the old predicate.
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)
@@ -2041,6 +2121,7 @@ and no indication why.
 | `src-tauri/src/scheduled_backup.rs` | Automatic backups. A missed window runs at the next opportunity; failures are shown, not logged |
 | `src-tauri/src/backup.rs` | Whole-database backup/restore, coverage derived from `sqlite_master`. Never hand-list tables |
 | `src/renderer/lib/aiRouting.ts` | **The one cloud-routing policy.** `cloudAvailable()` / `providerUsesCloud()` — never re-derive it |
+| `src/renderer/lib/atlasRuntime/` | **The three pipelines, decided in software before inference.** Intent, routing, tool subsetting, entity preflight. Gate tool delivery on the EXECUTION target, never the configured provider |
 | `src-tauri/src/renderer_bridge.rs` | Rust hands tool calls to the renderer executor. **One assistant** — never add a second executor |
 | `src/renderer/lib/rendererToolBridge.ts` | The renderer half: runs the call, returns `metadata` whole, publishes the tool catalogue |
 | `src/renderer/lib/currencyFormat.ts` | **All user-facing money and number rendering (ISK, ICU-free).** Never call `Intl.NumberFormat` directly |

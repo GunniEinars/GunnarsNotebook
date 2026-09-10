@@ -1,9 +1,20 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.45.0
+**Version:** 3.46.0
 **Last Updated:** 2026-09-10
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1116/1116 across 75 files · Rust 72 pass / 3 ignored · release build PASS via `build.ps1`
+**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1183/1183 across 76 files · Rust 72 pass / 4 ignored · release build PASS via `build.ps1`
+
+> **v3.46.0 (2026-09-10) — Atlas is one identity and three runtimes.** Local is a 4B on
+> CPU where the cost is prefill; cloud has effectively free context; hybrid is a ROUTER,
+> not a third personality — and it was exactly as good as one boolean. New
+> `lib/atlasRuntime/` decides the turn in software before inference. The headline defect:
+> tool delivery was gated on the CONFIGURED provider, so a hybrid turn routed to local
+> sent the CPU 4B all 89 native schemas on top of the markdown catalogue it already
+> carries. Hybrid now routes on the SHAPE of the work (multi-step, documents, analysis)
+> and escalates to cloud once when a local turn stalls or cannot form a tool call. Local
+> tool subsetting measured a 72–85% catalogue cut, and `entityPreflight` resolves
+> "lokaðu RFI-004" before the model runs, collapsing a four-step chain to one.
 
 > **v3.45.0 (2026-09-10) — kostnaðaráætlun: the money Atlas could not see.** The cost
 > estimate feature was complete and unreachable — 6 Rust commands, an SQLite table, an
