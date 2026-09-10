@@ -183,16 +183,41 @@ export function reportResult(
   appLog('[ReportingLayer]', `Reported: ${step.toolName} → ${logEntry.result}`);
 }
 
-function isSignificantAction(toolName: string): boolean {
-  return [
-    'create_task', 'create_event', 'create_note', 'update_project',
-    'create_rfi', 'update_rfi',
-    'create_risk', 'update_risk',
-    'create_change_order', 'update_change_order',
-    'create_submittal', 'update_submittal',
-    'create_transmittal',
-    'send_telegram_message',
-  ].includes(toolName);
+/**
+ * Tools that only READ. Everything else the loop can run changes something the
+ * user owns, and therefore has to be said out loud.
+ *
+ * Significance used to be a hand-listed allowlist of fourteen tool names, and it
+ * had drifted exactly the way every hand-listed thing in this codebase drifts:
+ * `create_procurement_package`, `add_bidder`, `update_bidder`,
+ * `create_coordination_milestone`, `create_interface` and `update_interface`
+ * were all missing, so every procurement and coordination write the autonomous
+ * loop had ever made was **completely silent** — no chat narration at the desk,
+ * no notification away from it. Atlas advanced a cross-discipline handoff or
+ * extended a bid validity and told nobody. "Silent outcomes are bugs" is the
+ * rule; an allowlist that must be remembered is how the rule gets broken.
+ *
+ * So the direction is inverted: name the READS, and treat anything else as worth
+ * reporting. A new write tool is narrated the day it is added rather than the day
+ * someone notices it wasn't. The failure mode of getting this wrong is a
+ * redundant sentence, which is the right way round — the same asymmetry
+ * `taskStatus.ts` uses when an unknown status counts as open.
+ */
+const READ_ONLY_TOOLS = new Set([
+  'list_tasks', 'list_projects', 'list_events', 'list_notes', 'list_rfi', 'list_rfis',
+  'list_risks', 'list_submittals', 'list_transmittals', 'list_change_orders',
+  'list_procurement', 'list_coordination', 'list_contacts', 'list_deliverables',
+  'list_emails', 'list_meeting_minutes', 'list_links', 'list_reminders',
+  'list_photos', 'list_finance_rows', 'list_knowledge_bases',
+  'get_project_context', 'get_knowledge_base', 'get_dashboard_insights',
+  'summarize_project', 'check_schedule', 'whats_next',
+  'search_knowledge', 'search_knowledge_base', 'search_notes', 'global_search',
+  'web_search', 'folder_list', 'folder_read_file', 'fetch_inbox',
+]);
+
+/** Exported for `loopToolReachability.test.ts` — a write nobody is told about is a bug. */
+export function isSignificantAction(toolName: string): boolean {
+  return !READ_ONLY_TOOLS.has(toolName);
 }
 
 // Cheap, deterministic narration for routine writes — no model call, so it
@@ -213,6 +238,37 @@ const ROUTINE_ACTION_VERBS: Record<string, string> = {
   create_submittal: 'Logged a submittal',
   update_submittal: 'Updated a submittal',
   create_transmittal: 'Logged a transmittal',
+  update_transmittal: 'Updated a transmittal',
+  // Procurement and coordination — narrated for the first time here; the
+  // significance allowlist above had never included them, so these writes
+  // happened without a word to the user.
+  create_procurement_package: 'Opened a procurement package',
+  update_procurement_package: 'Updated a procurement package',
+  add_bidder: 'Added a bidder',
+  update_bidder: 'Updated a bidder',
+  create_coordination_milestone: 'Added a coordination gate',
+  update_coordination_milestone: 'Updated a coordination gate',
+  create_interface: 'Recorded a discipline interface',
+  update_interface: 'Advanced a discipline interface',
+  // Correspondence, deliverables and impact links — newly reachable by the loop.
+  log_email: 'Filed an email on the project record',
+  update_email: 'Closed out an email',
+  create_deliverable: 'Added a deliverable',
+  update_deliverable: 'Re-dated a deliverable',
+  update_task: 'Updated a task',
+  update_event: 'Updated a calendar event',
+  link_entities: 'Linked two records',
+  update_project_profile: 'Updated the project profile',
+  reschedule_project: 'Re-baselined the schedule',
+  create_contact: 'Added a contact',
+  update_contact: 'Updated a contact',
+  create_meeting_minutes: 'Recorded meeting minutes',
+  schedule_reminder: 'Scheduled a follow-up',
+  // Approval-gated, high-impact, and previously narrated as
+  // "Ran scaffold project comprehensive".
+  scaffold_project_comprehensive: 'Scaffolded the project from its documents',
+  refine_scaffold: 'Refined the project scaffold',
+  link_knowledge_base_to_project: 'Linked a notebook to the project',
 };
 
 /**

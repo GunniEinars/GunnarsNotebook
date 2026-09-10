@@ -65,8 +65,13 @@ describe('buildRoutineNarration — the action clause', () => {
   });
 
   it('falls back to a readable tool name for anything unmapped, rather than dropping it', () => {
-    const text = buildRoutineNarration(entry({ toolName: 'update_bidder', resultSummary: '' }));
-    expect(text).toBe('Ran update bidder in **Menningarhúsið í Skagafirði**.');
+    // Deliberately a name no tool has, not a real one: this case previously used
+    // `update_bidder`, which has since been given a proper phrase — a test that
+    // borrows a real tool to stand for "unmapped" stops testing the fallback the
+    // moment that tool is mapped, and then reads as a regression instead of a
+    // fixed gap.
+    const text = buildRoutineNarration(entry({ toolName: 'frobnicate_widget', resultSummary: '' }));
+    expect(text).toBe('Ran frobnicate widget in **Menningarhúsið í Skagafirði**.');
   });
 
   it('omits the project clause when no project name is known', () => {

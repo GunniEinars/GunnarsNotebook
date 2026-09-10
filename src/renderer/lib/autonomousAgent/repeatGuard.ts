@@ -50,6 +50,9 @@ const WINDOW_HOURS: Record<string, number> = {
   // misses; 10 of 24 real alerts fired inside its own 6h window. Key on the
   // project instead of the prose.
   send_telegram_message: 12,
+  // Files a NEW row in the Email Register, so it carries the same duplicate-record
+  // cost as a `create_*` — a re-logged email is cleanup work for a human.
+  log_email: 72,
 };
 
 const DEFAULT_WINDOW_HOURS = 24;
@@ -95,6 +98,21 @@ export function actionFingerprint(step: AgentStep, projectId: string): string {
     return `${tool}|${projectId}|${String(label).trim().toLowerCase()}`;
   }
 
+  // `link_entities` identity is the EDGE, not a row. Re-asserting the same
+  // dependency is idempotent on the Rust side (`INSERT OR IGNORE`), but two
+  // DIFFERENT edges recorded in one window are two distinct actions.
+  if (tool === 'link_entities') {
+    return `${tool}|${projectId}|${String(args.fromId ?? '')}->${String(args.toId ?? '')}`;
+  }
+
+  // A verb that files a new row without a `create_` prefix (`log_email`) still
+  // needs a row identity. Without this the generic `target` chain below resolves
+  // to '' for every call, collapsing every distinct email into ONE fingerprint
+  // and suppressing all but the first for the whole window — the guard
+  // over-suppressing is as wrong as it under-suppressing is.
+  const filedLabel = (args.subject ?? args.name ?? '') as string;
+  if (filedLabel) return `${tool}|${projectId}|${String(filedLabel).trim().toLowerCase()}`;
+
   return `${tool}|${projectId}|${target}`;
 }
 
@@ -126,6 +144,18 @@ function fingerprintOfLogEntry(entry: {
     return `${tool}|${entry.projectId}|${label.trim().toLowerCase()}`;
   }
 
+  // Same asymmetry as `actionFingerprint`: a verb that files a row without a
+  // `create_` prefix must still be recoverable from the log, or the guard never
+  // matches and the row can be filed again every cycle. `log_email` writes
+  // `Logged email "<subject>" to the Email Register`, so the quoted label is the
+  // subject — exactly what `actionFingerprint` keys on.
+  const filedLabel = /"([^"]+)"/.exec(entry.resultSummary)?.[1];
+  if (filedLabel) return `${tool}|${entry.projectId}|${filedLabel.trim().toLowerCase()}`;
+
+  // `link_entities` logs no ids, so its edge cannot be rebuilt here and it
+  // contributes only a tool+project match — i.e. it under-matches and a repeat
+  // is allowed. That is the safe direction for this one verb specifically,
+  // because the underlying write is idempotent.
   return `${tool}|${entry.projectId}|${entry.relatedTaskId ?? ''}`;
 }
 

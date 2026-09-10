@@ -387,6 +387,22 @@ export const AUTONOMOUS_TOOL_WHITELIST = new Set([
   'send_telegram_message',
   // Contact registry (read-only for agent)
   'list_contacts',
+  // ── Correspondence, deliverables, calendar, impact links ──────────────────
+  // These are not optional extras: the loop's OWN prompt instructs every one of
+  // them, and a single non-whitelisted step rejects the WHOLE plan
+  // (`planningLayer.ts` → "Disallowed tool proposed — rejecting whole plan").
+  // So while these were missing, a cycle that correctly decided to file an
+  // email, close out correspondence, re-date a late drawing, put an agenda on a
+  // meeting or record a dependency threw away every action it had planned and
+  // reported nothing — the inbox/calendar watchers fed Atlas signal it was told
+  // to act on and then blocked the act. Instruction and capability must be
+  // added together; see `loopToolReachability.test.ts`, which now fails if a
+  // prompt names a tool the whitelist does not permit.
+  'log_email',        // inboxWatcher block: "Use log_email to put it on the project record"
+  'update_email',     // correspondence block: "Use update_email ... to mark one handled"
+  'update_deliverable', // deliverables block: "Use update_deliverable ... to move status or re-date"
+  'update_event',     // calendar block: "update_event with the [id:xxx] to add an agenda"
+  'link_entities',    // impact-links + inbox blocks: "record it with link_entities"
 ]);
 
 /** Sorted array of all whitelisted tool names — importable for prompt building */

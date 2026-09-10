@@ -208,3 +208,83 @@ describe('fingerprinting', () => {
     expect(a).toBe(b);
   });
 });
+
+/**
+ * `log_email` and `link_entities` became reachable by the loop once the
+ * whitelist stopped blocking the tools its own prompt instructs (see
+ * `loopToolReachability.test.ts`). Neither carries a `create_`/`update_` prefix,
+ * so both fell to the generic branch — which keys on `id`/`targetName`/`title`,
+ * none of which either tool sends. Every call therefore fingerprinted to
+ * `tool|project|`, i.e. ONE identity per project, and the guard would have
+ * suppressed every email after the first for a whole window. A guard that
+ * over-suppresses silently drops real work, exactly as a guard that
+ * under-suppresses lets duplicates through.
+ */
+describe('verbs that file a row without a create_ prefix', () => {
+  const email = (subject: string) =>
+    actionFingerprint(
+      step({ toolName: 'log_email', relatedTaskId: undefined, args: { subject } }),
+      PROJECT
+    );
+
+  it('treats two different emails as two different actions', () => {
+    expect(email('RE: M-hús, loftræsing')).not.toBe(email('Tilboð frá Ístak'));
+  });
+
+  it('treats the same email as one action, whatever the casing or padding', () => {
+    expect(email('RE: M-hús, loftræsing')).toBe(email('  re: m-hús, loftræsing '));
+  });
+
+  it('does not collapse every email into a single project-wide identity', () => {
+    // The bug: both of these used to be `log_email|<project>|`.
+    expect(email('A')).not.toBe(`log_email|${PROJECT}|`);
+  });
+
+  it('suppresses an email already filed, matching the logged result summary', () => {
+    // `log_email` writes: Logged email "<subject>" to the Email Register (...)
+    log = [
+      entry({
+        toolName: 'log_email',
+        relatedTaskId: undefined,
+        argsSummary: 'subject: RE: M-hús, loftræsing',
+        resultSummary: 'Logged email "RE: M-hús, loftræsing" to the Email Register (urgency urgent).',
+        timestamp: NOW - 2 * HOUR,
+      }),
+    ];
+    const verdict = checkRepeat(
+      step({ toolName: 'log_email', relatedTaskId: undefined, args: { subject: 'RE: M-hús, loftræsing' } }),
+      PROJECT,
+      NOW
+    );
+    expect(verdict.blocked).toBe(true);
+  });
+
+  it('still lets a genuinely new email through with one already filed', () => {
+    log = [
+      entry({
+        toolName: 'log_email',
+        relatedTaskId: undefined,
+        resultSummary: 'Logged email "RE: M-hús, loftræsing" to the Email Register (urgency urgent).',
+        timestamp: NOW - 2 * HOUR,
+      }),
+    ];
+    const verdict = checkRepeat(
+      step({ toolName: 'log_email', relatedTaskId: undefined, args: { subject: 'Tilboð frá Ístak' } }),
+      PROJECT,
+      NOW
+    );
+    expect(verdict.blocked).toBe(false);
+  });
+
+  it('identifies a link by its edge, so two different dependencies both record', () => {
+    const a = actionFingerprint(
+      step({ toolName: 'link_entities', relatedTaskId: undefined, args: { fromId: 'rfi-7', toId: 'task-1' } }),
+      PROJECT
+    );
+    const b = actionFingerprint(
+      step({ toolName: 'link_entities', relatedTaskId: undefined, args: { fromId: 'rfi-7', toId: 'task-2' } }),
+      PROJECT
+    );
+    expect(a).not.toBe(b);
+  });
+});
