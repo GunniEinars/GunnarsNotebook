@@ -1,9 +1,28 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.42.0
-**Last Updated:** 2026-09-04
+**Version:** 3.44.0
+**Last Updated:** 2026-09-10
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 961/961 · release build PASS via `build.ps1`
+**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1018/1018 across 72 files · Rust 65 pass / 3 ignored · release build PASS via `build.ps1`
+
+> **v3.44.0 (2026-09-10) — Atlas end-to-end: told to do things it was forbidden to do.** An audit
+> of Atlas as a working PM assistant (navigate, change every surface, read the notebook, act on
+> Outlook) against four green gates. Seven live defects, all invisible to `tsc` and the suite.
+> The autonomous loop's own prompts instructed five tools `AUTONOMOUS_TOOL_WHITELIST` forbade —
+> `log_email`, `update_email`, `update_deliverable`, `update_event`, `link_entities` — and
+> `planningLayer` discards the **whole plan** on the first disallowed step, so the entire
+> Outlook→project pipeline died at the last gate: watchers matched mail and meetings, ids were
+> rendered, Atlas complied, and the cycle threw away every action it had planned. Separately,
+> `isSignificantAction` was a hand-listed allowlist that had never included procurement or
+> coordination, so **every one of those writes the loop ever made was silent** — no chat
+> narration, no notification. And Atlas had no route into the documents at all:
+> `search_knowledge_base` was implemented and gated but advertised to nobody, while
+> `ragService.detectRAGQuery` matched only English in an Icelandic-language app. Also fixed:
+> `global_search` rendered `undefined` for every result (it read `title`; Rust returns `name` —
+> the dev mock had certified the bug), and `knowledgebase_query` truncated a cosine similarity
+> with `as i64`, zeroing every score and silently disabling **both** relevance sorts. New guards
+> `loopToolReachability.test.ts` and `searchReachability.test.ts`, each verified non-vacuous by
+> reintroducing the bug; the native harness now pins both search IPC contracts.
 
 > **v3.42.0 (2026-09-04) — Atlas now knows each project is different.** The autonomous loop ran
 > the same static priority ladder on every project, with no durable notion that Project A is a

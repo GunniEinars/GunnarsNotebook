@@ -1310,20 +1310,29 @@ including after a SECOND sweep.** The second sweep is the one that shipped.
 
 ### Can the local model run all of this?
 
-Measured on **3.32.0**: **86 cloud tools, 60 local**. The generated local tool catalogue is
-**6,236 chars**, inside a `LOCAL_DIRECTIVE_RESERVE_CHARS` of 14,500 and a
-`DEFAULT_LOCAL_CONTEXT_CHARS` of 16,500 — so ~2,000 chars of slack remain above the reserve,
-and that slack IS the RAG/summary budget. It fits, and every register Atlas is responsible for
-is reachable offline. Re-measure rather than assuming: `aiStackAudit.test.ts` fails if the
-catalogue outgrows the reserve or the slack drops below 2,000.
+Measured on **3.44.0** (regenerate these, do not trust them — the previous set was measured at
+3.32.0 and had drifted by 3 cloud tools, 3 local, 242 chars and 9 cloud-only entries):
+**89 cloud tools, 63 local**. The generated local tool catalogue is **6,478 chars**, inside a
+`LOCAL_DIRECTIVE_RESERVE_CHARS` of 14,500 and a `DEFAULT_LOCAL_CONTEXT_CHARS` of 16,500 — so
+~2,000 chars of slack remain above the reserve, and that slack IS the RAG/summary budget. It fits,
+and every register Atlas is responsible for is reachable offline. Re-measure rather than assuming:
+`aiStackAudit.test.ts` fails if the catalogue outgrows the reserve or the slack drops below 2,000.
 
-What is deliberately **cloud-only** (17): `delete_project`, `link_notebook_to_project`,
+What is deliberately **cloud-only** (26): `delete_project`, `link_notebook_to_project`,
 `list_photos`, `list_emails`, `list_finance_rows`, `web_search`, `get_dashboard_insights`,
 `get_project_context`, `summarize_project`, `generate_stakeholder_report`,
-`export_project_document`, the four `folder_*` writes, and the four `autonomous_*` goal tools.
-Local keeps every **create/update** verb for projects, tasks, and all nine registers.
+`export_project_document`, the four `folder_*` writes, the four `autonomous_*` goal tools, and the
+correspondence/reminder/link long tail (`fetch_inbox`, `log_email`, `update_email`,
+`schedule_reminder`, `list_reminders`, `link_entities`, `list_links`). Local keeps every
+**create/update** verb for projects, tasks, and all nine registers, plus `search_knowledge_base`
+and `list_knowledge_bases`.
 
-**Honest limits.** 62 tools is a lot to choose between for a 4B model, and on local **no native
+**The autonomous loop is not bound by either catalogue.** Its tool list is
+`AUTONOMOUS_TOOL_WHITELIST_ARRAY` joined into `AVAILABLE_TOOLS_STR`, so a cloud-only chat tool
+(`log_email`, `update_email`, `link_entities`) is still callable by a **local** autonomous cycle.
+Two different lists, two different budgets — do not reason about one from the other.
+
+**Honest limits.** 63 tools is a lot to choose between for a 4B model, and on local **no native
 tool schemas are sent** — the markdown catalogue is its whole world and it must emit well-formed
 JSON itself. Single-step work (log a task, update an RFI, record minutes, answer from the
 snapshot) is realistic. Multi-step chains — list → resolve → batch update → verify — are where a
@@ -1723,6 +1732,98 @@ because a missing one of either is invisible to `tsc` and to every test.
 `console.error`, so a failed write left the card on screen with no explanation. It now uses
 `appError` plus a toast — one deliberate click is not a background load, so a toast cannot spam.
 
+### The loop was instructed to call tools the whitelist forbade (v3.44.0)
+
+`planningLayer` discards the **entire plan** on the first step not in
+`AUTONOMOUS_TOOL_WHITELIST` — correct for a tool Atlas invented, a silent total failure for one it
+was *told* to use. Five were: the correspondence block says "Use `update_email` … to mark one
+handled", the deliverables block "Use `update_deliverable` … to move status or re-date", the
+calendar block "`update_event` with the [id:xxx] to add an agenda", the impact-links and inbox
+blocks "record it with `link_entities`", and `inboxWatcher`'s block "Use `log_email` to put it on
+the project record". **None of the five was whitelisted.**
+
+So the entire Outlook→project pipeline died at the last gate. The watchers matched mail and
+meetings, `observationLayer` rendered the rows with their ids, the prompt named the tool, Atlas
+complied — and the plan was thrown away whole, **including any other action in the same cycle**.
+The only trace was an `appWarn` nobody reads, and the symptom was "Atlas isn't doing anything."
+This is the `planningPromptIds` lesson one step further along: rendering the id made the row
+addressable, and the whitelist still refused the address.
+
+- **Instruction and capability are added together, or neither.** Guard:
+  `loopToolReachability.test.ts` scans what the prompt builders actually **emit** — not the source,
+  which trips over doc comments like `inboxWatcher`'s discussion of `fetch_inbox` — and fails on
+  any tool named there that the whitelist does not permit. It also fails on the mirror-image drift:
+  a whitelist entry for a tool that no longer exists.
+- **Enabling a verb means giving `repeatGuard` an identity for it.** `log_email` and
+  `link_entities` carry no `create_`/`update_` prefix, so both fell to the generic branch, which
+  keys on `id`/`targetName`/`title` — none of which either tool sends. Every call fingerprinted to
+  `tool|project|`, i.e. **one identity per project**, and the guard would have filed one email per
+  project per 24h and silently dropped the rest. `log_email` now keys on the subject (and reads it
+  back out of the log's `Logged email "…"` summary, or the guard never matches and duplicates
+  return), and `link_entities` keys on the **edge**, `fromId->toId`. **A guard that
+  over-suppresses drops real work exactly as a guard that under-suppresses lets duplicates
+  through.** `log_email` gets the 72h `create_` window: it files a row a human then has to clean up.
+
+**`isSignificantAction` was the same defect from the reporting side, and had already drifted.** It
+was a hand-listed allowlist of fourteen names gating **both** the away-notification and the at-desk
+chat narration — and `create_procurement_package`, `add_bidder`, `update_bidder`,
+`create_interface`, `update_interface` and the coordination writes were all absent. So **every
+procurement and coordination write the loop had ever made was completely silent**: Atlas advanced a
+cross-discipline handoff or extended a bid validity and told nobody, which is "silent outcomes are
+bugs" holding on the one surface where the user cannot see the work happen. It now names the
+**reads** (`READ_ONLY_TOOLS`) and treats everything else as worth saying, so a new write tool is
+narrated the day it is added rather than the day someone notices. Getting it wrong now costs a
+redundant sentence — the same asymmetry `taskStatus.ts` uses when an unknown status counts as open.
+`ROUTINE_ACTION_VERBS` gained the ~20 missing phrasings; three of them (`scaffold_project_comprehensive`,
+`refine_scaffold`, `link_knowledge_base_to_project`) were caught by the new guard narrating
+themselves as *"Ran scaffold project comprehensive"*.
+
+### Atlas could not search the documents (v3.44.0)
+
+The notebook is what the product is named after, and Atlas had no route into it.
+
+- **No knowledge-base search tool was advertised at all.** `search_knowledge_base` and
+  `list_knowledge_bases` were implemented in `toolExecutor` **and** present in
+  `agentController`'s `isValidToolName` gate — but in no catalogue, so nothing ever told Atlas they
+  existed. `toolInvariant.test.ts` could not see it: its invariant is advertised ⊆ gate ⊆
+  implemented, and a tool that is gated and implemented but advertised to nobody satisfies it
+  perfectly while being unreachable. Both are advertised now, on **local as well as cloud** —
+  reading the project's own documents is not a long-tail nicety, and offline is a fallback rather
+  than a downgrade.
+- **`ragService.detectRAGQuery` was English-only**, in an app whose sources are Icelandic tender
+  documents and fundargerðir. *"Hvað segir útboðsskjalið um steypu?"* retrieved nothing, and with
+  no tool to fall back on Atlas answered a document question with no document in front of it. The
+  patterns match the stems with a loose suffix because `skjal` declines and compounds freely
+  (skjal/skjals/skjali/skjöl/skjölum, útboðsskjal, verkskrá), and use `\p{L}` rather than `\b` for
+  the reason `smartRouter` does — `\b` is ASCII-only and never fires after ð/á/ö. **The possessive
+  trails the noun** in Icelandic ("gögnunum okkar"), and the definite dative is `gögnunum` not
+  `gögnum`, which is what the first attempt got wrong.
+- **`global_search` rendered `undefined` for every result.** It read `r.title` and `r.projectId`;
+  Rust `search_global` has only ever returned `{ id, name, type }`, for all four row kinds. Atlas's
+  only advertised general search answered with a list of `undefined`. **The root cause was the dev
+  mock**: `mockElectron.ts`'s `search:global` returned `title` and `projectId`, so the handler was
+  written against the mock, worked perfectly in the browser, and was wrong in the app. The mock now
+  matches the command exactly (and covers events, which it omitted). **A mock that disagrees with
+  its command is worse than no mock, because it certifies the bug** — and this is why AI features
+  are never validated in the browser.
+- **`knowledgebase_query` truncated a cosine similarity with `as i64`.** Scores are f64 in
+  ~0.30..1.0 (anything below 0.30 is discarded), so every one became **0** — which killed *both*
+  relevance sorts: the `as_i64()` comparator in Rust, and the renderer's own sort when merging
+  several notebooks. Search results were never ordered by relevance, the "top 10" shown to the
+  model was an arbitrary ten, and every passage printed `relevance: 0.00`. The comparator uses
+  `as_f64` + `partial_cmp` because the field holds two different KINDS of number — a similarity
+  (semantic) or a keyword hit count (legacy) — and the branches are mutually exclusive, so one
+  result set never mixes the scales.
+- Guards: `searchReachability.test.ts` (the handler run against the shape Rust really returns —
+  do not "improve" that fixture to add a `title`), three Rust tests in
+  `commands::knowledge::tests` that assert the old `as_i64()` returns `None` so they cannot go
+  vacuous, and `assistantCoverage.test.ts` gained **Notebook** as a surface. Its absence from that
+  table is what let the gap sit: a list of "every surface Gunnar works in" that omits the document
+  library omits the product's namesake.
+- The native harness now pins both IPC contracts (`search_global` field names, `knowledgebase_query`
+  envelope + numeric score + Icelandic preview). Only a real call can catch this class: `invoke`
+  returns `any`, so `tsc` sees two valid sides.
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)
@@ -1749,11 +1850,25 @@ because a missing one of either is invisible to `tsc` and to every test.
 8. **Rust string cut?** Use `text.rs`. A fixed byte offset on user, document or model text
    is a crash on Icelandic content, not a style preference.
 9. **New tool?** Telegram gets it for free through the bridge — but check it appears in
-   `renderToolCatalog('cloud')`, which is what the Rust prompt advertises.
-10. **Ran `cargo test`?** Use `-- --skip export_bindings`, or run `npm run gen:bindings`
+   `renderToolCatalog('cloud')`, which is what the Rust prompt advertises. **Implemented + gated is
+   not reachable** — `toolInvariant`'s advertised ⊆ gate ⊆ implemented is satisfied perfectly by a
+   tool advertised to nobody, which is how `search_knowledge_base` sat unreachable while being
+   fully built. If the loop should use it, add it to `AUTONOMOUS_TOOL_WHITELIST` **and** check
+   `isSignificantAction`/`ROUTINE_ACTION_VERBS` in `reportingLayer.ts`, or it runs silently.
+10. **Told to, but allowed to?** Any tool named in a prompt the autonomous loop emits MUST be in
+   `AUTONOMOUS_TOOL_WHITELIST` — `planningLayer` discards the **whole plan** on the first step that
+   is not, so an instructed-but-blocked tool loses every other action in that cycle too. Adding a
+   prompt instruction and adding the capability are one change, never two.
+   Guard: `loopToolReachability.test.ts`.
+11. **Rendering a value the backend returns?** Check the field name against the **Rust command**,
+   not against `mockElectron.ts` and not against the declared TS type. `invoke` returns `any`, so
+   `tsc` validates nothing here: `global_search` printed `undefined` for every row for as long as
+   it existed because the dev mock said `title` and the command said `name`. If you add a mock
+   entry, it mirrors the command exactly — a mock that disagrees certifies the bug.
+12. **Ran `cargo test`?** Use `-- --skip export_bindings`, or run `npm run gen:bindings`
    afterwards. Bare `cargo test` regenerates `lib/bindings/*` WITHOUT the `bigint→number`
    fix step and breaks `tsc`.
-11. **New AI prompt?** It must come from `buildAtlasAgentPrompt` / `buildAtlasChatPrompt` /
+13. **New AI prompt?** It must come from `buildAtlasAgentPrompt` / `buildAtlasChatPrompt` /
    `buildAtlasLoopPrompt` — never a fresh `You are a …` string. New tool? Add it to
    `toolSchemas.ts` only; the directive's tool list is generated.
 
@@ -1769,10 +1884,12 @@ because a missing one of either is invisible to `tsc` and to every test.
 | `src/renderer/lib/exportUtils.ts` | `printHtmlReport()`, `downloadCSV()` |
 | `src/renderer/lib/agentController.ts` | Atlas chat routing, tool parsing, ROUTE_REGISTRY (4399 lines) |
 | `src/renderer/lib/toolExecutor.ts` | All tool handlers + `resolveRegisterTarget()` for register write resolution (5286 lines) |
-| `src/renderer/lib/toolSchemas.ts` | Live tool catalog. Invariant: advertised ⊆ `isValidToolName` gate ⊆ implemented — **all three links enforced by `toolInvariant.test.ts`**. A tool missing from the gate is silently dropped at dispatch |
+| `src/renderer/lib/toolSchemas.ts` | Live tool catalog. Invariant: advertised ⊆ `isValidToolName` gate ⊆ implemented — **all three links enforced by `toolInvariant.test.ts`**. A tool missing from the gate is silently dropped at dispatch; one that is gated and implemented but **advertised to nobody satisfies the invariant while being unreachable** |
 | `src/renderer/directives/` | Atlas's layered directive files — the only place identity is written |
 | `src/renderer/lib/atlasPrompt.ts` | **Prompt assembly. Every system prompt comes from here** |
 | `src/renderer/lib/toolCatalog.ts` | Renders the model-facing tool list from `toolSchemas.ts` |
+| `src/renderer/lib/ragService.ts` | Automatic document retrieval for chat. `detectRAGQuery` must match **Icelandic** stems, not only English — the sources are Icelandic |
+| `src/renderer/lib/mockElectron.ts` | Dev-browser IPC mock. **Every entry mirrors its Rust command exactly** — a mock that disagrees certifies the bug (see `search:global`) |
 | `src/renderer/lib/promptBudget.ts` | Fits `[system, history, user]` to the char budget; the user's message always survives |
 | `src/renderer/lib/cloudErrors.ts` | Classifies a provider failure into a cause the user can act on. Never guess a diagnosis |
 | `src/renderer/lib/scheduling.ts` | Forward-pass re-baseline from task dependencies; refuses cycles. Pure |
@@ -1794,7 +1911,7 @@ because a missing one of either is invisible to `tsc` and to every test.
 | `src/renderer/lib/rendererToolBridge.ts` | The renderer half: runs the call, returns `metadata` whole, publishes the tool catalogue |
 | `src/renderer/lib/currencyFormat.ts` | **All user-facing money and number rendering (ISK, ICU-free).** Never call `Intl.NumberFormat` directly |
 | `src/renderer/lib/handoverService.ts` | The hand-over PDF — all 14 registers. Adding a register to the app means adding it here |
-| `src/renderer/lib/autonomousAgent/repeatGuard.ts` | **Hard** repeat suppression + stuck-action escalation. The prompt asking nicely never worked |
+| `src/renderer/lib/autonomousAgent/repeatGuard.ts` | **Hard** repeat suppression + stuck-action escalation. The prompt asking nicely never worked. Every newly whitelisted verb needs a row identity here, or it collapses to one fingerprint per project and over-suppresses |
 | `src/renderer/lib/autonomousAgent/intentRunner.ts` | Deferred CONDITIONAL follow-up. Expires quietly if the reason cleared |
 | `src/renderer/lib/updateDiff.ts` | `diffUpdate()` — an update that changes nothing is not an action |
 | `scripts/outlook_inbox.ps1` | The one inbound sense. Classic Outlook COM, read-only, ICU-safe dates |
@@ -1806,10 +1923,10 @@ because a missing one of either is invisible to `tsc` and to every test.
 | `src/renderer/lib/notebookTemplates.ts` | **All notebook templates + the shared grounding frame.** Never inline a prompt in a component |
 | `src/renderer/lib/browserDocGenerator.ts` | Real PDF/DOCX/XLSX bytes from Markdown (`renderDocumentBytes`) |
 | `src/renderer/lib/autonomousAgent/observationLayer.ts` | Observe all registers, urgency scoring, health trend |
-| `src/renderer/lib/autonomousAgent/planningLayer.ts` | Cloud+local prompts, tool list, cloud-escalation resolvers |
+| `src/renderer/lib/autonomousAgent/planningLayer.ts` | Cloud+local prompts, tool list, cloud-escalation resolvers. **Discards the whole plan on the first non-whitelisted step** — never name a tool here that `AUTONOMOUS_TOOL_WHITELIST` lacks |
 | `src/renderer/lib/autonomousAgent/executionLayer.ts` | Rate limiting, approval gate, `isWithinCycle` |
 | `src/renderer/lib/autonomousAgent/AutonomousAgent.ts` | Loop, self-trigger suppression, reactive subscriptions |
-| `src/renderer/lib/autonomousAgent/reportingLayer.ts` | Action log (1000-row cap), daily digest / morning brief |
+| `src/renderer/lib/autonomousAgent/reportingLayer.ts` | Action log (1000-row cap), daily digest / morning brief, and **whether the user is told at all**: `isSignificantAction` names the READS so a new write narrates by default — the old allowlist made every procurement/coordination write silent |
 | `src/renderer/lib/autonomousAgent/alertQuality.ts` | Quality/dedup gate for a model-authored alert message — channel-agnostic, feeds `atlasMessenger.ts` |
 | `src/renderer/lib/autonomousAgent/atlasMessenger.ts` | **The one place Atlas decides how a message reaches the user** — chat / OS toast / Telegram by presence. Every outbound alert-class message goes through `deliverAtlasMessage()` |
 | `src/renderer/lib/presence.ts` | Pure `resolvePresence()` — `'atDesk' \| 'nearby' \| 'away'` from a setting + focus + activity. No IPC |

@@ -1,11 +1,80 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-09-09
-**Version:** 3.43.0
+**Build Date:** 2026-09-10
+**Version:** 3.44.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (warnings 1591, −24 as dead modules were removed) · unit suite 975/975 across 70 files · Rust 62/62 (`cargo test -- --skip export_bindings`) · `lint:ps1` clean · release build via `build.ps1` (vite 43.8s, `Finished release profile [optimized]` in 7m07s, NSIS installer produced)
+**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (1593 warnings, all pre-existing `any`) · unit suite 1018/1018 across 72 files (+43, +2 files) · Rust 65 pass / 3 ignored (`cargo test -- --skip export_bindings`, bindings untouched) · `lint:ps1` clean · release build via `build.ps1` (vite 36.51s, `Finished release profile [optimized]` in 7m38s, NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.44.0 binary** — boot → IPC → SQLite → UI render, five register status vocabularies, multi-project isolation, the document library, and both search IPC contracts
 
 ---
+
+## v3.44.0 (2026-09-10) — Atlas end-to-end: the loop was told to do things it was forbidden to do
+
+An end-to-end audit of Atlas as a working PM assistant — can it navigate, change every surface,
+read the notebook, and act on Outlook? All four gates were green at the start (tsc 0, 975 tests,
+cargo green), so every defect below was invisible to them. Seven were live.
+
+**The loop was instructed to call five tools the whitelist forbade.** `planningLayer` discards the
+**entire plan** on the first step not in `AUTONOMOUS_TOOL_WHITELIST`. Its own prompts instruct
+`update_email` ("mark one handled"), `update_deliverable` ("move status or re-date"),
+`update_event` ("add an agenda"), `link_entities` ("record it so it is derivable next time") and
+`log_email` ("put it on the project record"). None was whitelisted. So the whole Outlook→project
+pipeline died at the last gate: the watchers matched mail and meetings, `observationLayer` rendered
+the rows with ids, the prompt named the tool, Atlas complied — and the cycle threw away every
+action it had planned, including any unrelated one in the same plan. The only trace was an
+`appWarn`. Guard: `loopToolReachability.test.ts`, which scans what the prompt builders **emit**
+(not the source, which trips over doc comments) and fails on any named tool the whitelist lacks;
+6 of its 8 assertions fail against the old whitelist.
+
+**Enabling those verbs needed `repeatGuard` to know what they are.** `log_email` and
+`link_entities` carry no `create_`/`update_` prefix, so both fell to the generic branch keyed on
+`id`/`targetName`/`title` — none of which either sends. Every call fingerprinted to
+`tool|project|`: **one identity per project**, which would have filed one email per project per
+24h and silently dropped the rest. `log_email` now keys on the subject (and recovers it from the
+log's `Logged email "…"` summary, or the guard never matches and duplicates return) on the 72h
+`create_` window; `link_entities` keys on the edge `fromId->toId`. 4 of 6 new cases fail
+against the old fingerprinting.
+
+**Every procurement and coordination write the loop ever made was silent.** `isSignificantAction`
+was a hand-listed allowlist of 14 names gating both the away-notification and the at-desk chat
+narration, and `create_procurement_package`, `add_bidder`, `update_bidder`, `create_interface`,
+`update_interface` and the coordination writes were all missing. Atlas advanced a cross-discipline
+handoff or extended a bid validity and told nobody. Inverted to name the **reads**, so a new write
+narrates by default; `ROUTINE_ACTION_VERBS` gained ~20 phrasings, three of which the new guard
+caught narrating as *"Ran scaffold project comprehensive"*.
+
+**Atlas had no route into the documents.** `search_knowledge_base` and `list_knowledge_bases` were
+implemented **and** in the `isValidToolName` gate but advertised in no catalogue —
+`toolInvariant`'s advertised ⊆ gate ⊆ implemented is satisfied perfectly by a tool advertised to
+nobody. The only remaining path was `ragService.detectRAGQuery`, whose every pattern was English,
+in an app whose sources are Icelandic: *"Hvað segir útboðsskjalið um steypu?"* retrieved nothing and
+had nothing to fall back on. Both tools are now advertised on cloud **and** local; Icelandic
+patterns added (loose stem suffixes for declension/compounding, `p{L}` not ``, and the
+possessive trails the noun — `gögnunum okkar`).
+
+**`global_search` returned a list of `undefined`.** It read `r.title`/`r.projectId`; Rust
+`search_global` has only ever emitted `{ id, name, type }`. Root cause: `mockElectron.ts`
+returned `title`, so the handler was written against the mock and worked in the browser. Handler
+fixed, row id added (a hit Atlas cannot address is one it invents an id for), and **the mock
+corrected to mirror the command** — a mock that disagrees certifies the bug.
+
+**`knowledgebase_query` truncated a cosine similarity with `as i64`.** Scores are f64 in
+~0.30..1.0, so every one became 0, which killed **both** relevance sorts (the `as_i64()`
+comparator in Rust and the renderer's cross-notebook merge). Results were never ordered by
+relevance, the "top 10" was an arbitrary ten, and every passage printed `relevance: 0.00`. Now
+`as_f64` + `partial_cmp`; three Rust tests assert the old `as_i64()` returns `None` so they
+cannot go vacuous.
+
+**Also:** `assistantCoverage.test.ts` gained **Notebook** as a surface (its absence is what let the
+gap sit — a list of "every surface Gunnar works in" that omits the product's namesake), the native
+harness now pins both search IPC contracts (only a real call can catch a field-name drift, since
+`invoke` returns `any`), and CLAUDE.md's tool counts were re-measured: **89 cloud / 63 local**,
+catalogue 6,478 chars, 26 cloud-only — the previous figures were from 3.32.0 and had drifted.
+
+**Audited clean:** navigation (all 24 `NAV_ITEMS` ↔ `App.tsx` routes ↔ `smartRouter`, Icelandic
+aliases intact) · directives hand-write no tool names · no duplicate `case` in `toolExecutor` ·
+watcher cadence wiring · target resolution on every newly-enabled `update_*` · 53/58 write
+handlers emit `DATA_CHANGED` (the 5 without are unreachable handlers or the link table, which has
+no UI) · Outlook commands registered and scripts present · notebook `knowledgeBaseId` threading.
 
 ## v3.43.0 (2026-09-09) — full-project audit: grounding, status drift, and ~5,900 lines of dead code
 
