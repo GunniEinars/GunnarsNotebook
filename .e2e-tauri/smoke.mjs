@@ -407,7 +407,60 @@ async function main() {
     }
     console.log(`[e2e]   knowledgebase_query ✓ (${q.results.length} result(s), name+preview+numeric score, Icelandic intact)`);
 
-    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library and both search IPC contracts verified end-to-end.');
+    // ── Entity preflight: the reference columns it reads must actually exist ──
+    //
+    // `atlasRuntime/entityPreflight.ts` resolves "lokaðu RFI-004" to a row id
+    // BEFORE the model runs, collapsing list → read → pick → update into one
+    // step. It does that by reading a reference column per register:
+    //
+    //     rfi          r.rfiNo
+    //     changeOrder  r.coNumber
+    //     transmittal  r.refNo
+    //     procurement  r.packageNo
+    //
+    // Four field-name assumptions against four real Rust commands, and `invoke`
+    // returns `any`, so tsc validates none of them. If one drifts, preflight
+    // silently resolves nothing: no crash, no message, just a 4B model doing the
+    // four-step chain again and occasionally inventing an id. That is exactly
+    // how `global_search` came to render "undefined" for every row for as long
+    // as it existed — a mock agreed with the handler and the command did not.
+    console.log('[e2e] asserting the entity-preflight reference columns …');
+    const PREFLIGHT = [
+      { register: 'rfi', cmd: 'rfi_create', channel: 'rfi_list', field: 'rfiNo',
+        data: { rfiNo: 'RFI-904', subject: 'E2E — Preflight fyrirspurn', status: 'submitted' } },
+      { register: 'changeOrder', cmd: 'co_create', channel: 'co_list', field: 'coNumber',
+        data: { coNumber: 'CO-904', title: 'E2E — Preflight breyting', status: 'submitted' } },
+      { register: 'transmittal', cmd: 'transmittal_create', channel: 'transmittal_list', field: 'refNo',
+        data: { refNo: 'TR-904', title: 'E2E — Preflight fylgibréf', status: 'sent' } },
+    ];
+
+    for (const reg of PREFLIGHT) {
+      const created = await invoke(driver, reg.cmd, { data: { ...reg.data, projectId: project.id } });
+      if (!created?.id) throw new Error(`${reg.register}: preflight fixture create returned no row`);
+
+      const rows = await invoke(driver, reg.channel, { projectId: project.id });
+      const found = (rows || []).find((r) => r.id === created.id);
+      if (!found) throw new Error(`${reg.register}: created row missing from ${reg.channel}`);
+
+      const value = found[reg.field];
+      if (typeof value !== 'string' || value.length === 0) {
+        throw new Error(
+          `${reg.register}: entityPreflight reads "${reg.field}" but ${reg.channel} returns ` +
+          `${JSON.stringify(value)} — preflight would silently resolve nothing. Row keys: ` +
+          `${Object.keys(found).join(', ')}`
+        );
+      }
+      if (value !== reg.data[reg.field]) {
+        throw new Error(
+          `${reg.register}: "${reg.field}" round-tripped as ${JSON.stringify(value)}, ` +
+          `sent ${JSON.stringify(reg.data[reg.field])}`
+        );
+      }
+      console.log(`[e2e]   ${reg.register.padEnd(12)} ${reg.field.padEnd(10)} = "${value}" ✓`);
+    }
+    console.log('[e2e] entity preflight reference columns ✓');
+
+    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts and the entity-preflight reference columns verified end-to-end.');
   } catch (err) {
     failed = true;
     console.error('\n[e2e] ❌ SMOKE TEST FAILED:', err?.message || err);

@@ -576,8 +576,24 @@ export interface RequestMetrics {
 
 /**
  * Log request metrics for performance tuning.
- * Written to both the native console and the in-app log store so
- * metrics are visible in Settings → Logs even in production builds.
+ *
+ * Written to the in-app log store AND to the AI performance table, so a LOCAL
+ * turn shows up in Settings → "Nýlegar AI-fyrirspurnir" alongside cloud ones.
+ *
+ * It did not before. `ai:performanceCreate` had exactly one caller —
+ * `aiPerformanceTracker`, imported by `cloudProviderFactory` and nothing else —
+ * so that panel could only ever show CLOUD requests, while its title says "AI
+ * requests" without qualification. A user in local or hybrid mode therefore saw
+ * a list containing nothing but the header status dot's 5-minutely health check
+ * and reasonably concluded Atlas was not running, or that everything was going
+ * to the cloud. Both wrong, and the panel gave no way to tell.
+ *
+ * `calculateOllamaTokens` had been written for exactly this and wired to
+ * nothing — the same "built but nothing reaches it" pattern this codebase keeps
+ * finding. This is the hook it was waiting for: three local completion sites
+ * already call `logRequestMetrics`, so they all gain the row at once.
+ *
+ * Recording is fire-and-forget: observability must never break generation.
  */
 export function logRequestMetrics(metrics: RequestMetrics): void {
   // Dynamic import avoids circular dependency (models ← ollamaService ← logStore)
@@ -600,4 +616,31 @@ export function logRequestMetrics(metrics: RequestMetrics): void {
     // Fallback: store not available (test environment, SSR)
     console.log('[OllamaMetrics]', JSON.stringify(metrics));
   }
+
+  // Make the local turn visible in the AI requests panel.
+  void (async () => {
+    try {
+      const { tauriAdapter } = await import('./tauriAdapter');
+      // Dynamic: aiRouting imports MODELS from this file, so a static import
+      // back would be a cycle and MODELS would be undefined at eval time.
+      const { modelBackend } = await import('./aiRouting');
+      await tauriAdapter.invoke('ai:performanceCreate', {
+        model_name: metrics.model,
+        // The backend the model actually ran on — `aiRouting.modelBackend` owns
+        // this mapping, so the panel distinguishes llama.cpp from Ollama rather
+        // than lumping both under "local".
+        provider: modelBackend(metrics.model),
+        response_time_ms: metrics.totalLatencyMs,
+        tokens_used: (metrics.promptTokens ?? 0) + (metrics.completionTokens ?? 0) || undefined,
+        // Local inference has no marginal cost. Recording 0 rather than omitting
+        // it keeps the panel's cost column honest: local really is free, and a
+        // blank would read as "unknown".
+        cost_usd: 0,
+        success: true,
+        request_type: metrics.isJob ? 'background' : 'chat',
+      });
+    } catch {
+      // Observability must never break generation.
+    }
+  })();
 }

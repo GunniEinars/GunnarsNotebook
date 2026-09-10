@@ -27,6 +27,7 @@ import { wasApplied } from './toolOutcome';
 import { explainCloudFailure } from './cloudErrors';
 import { appError } from '../store/useLogStore';
 import { renderWorkingSet, clearWorkingSet, WORKING_SET_CAP } from './workingSet';
+import { appLog } from '../store/useLogStore';
 import type { TurnIntent } from './atlasRuntime';
 import {
   classifyTurn,
@@ -1159,9 +1160,18 @@ export class AgentController {
     const useCloud = routing.target === 'cloud';
     const policy = getModePolicy(aiProvider, useCloud);
 
-    console.log(
-      `[AgentController] Turn routing: ${routing.target} — ${routing.reason}` +
-        ` (catchUp would have said: ${catchupRouting.mode})`
+    appLog(
+      '[Atlas]',
+      `Turn routed to ${routing.target.toUpperCase()} — ${routing.reason}`,
+      {
+        provider: aiProvider,
+        score: routing.score,
+        registers: [...turnIntent.registers],
+        verb: turnIntent.verb,
+        multiStep: turnIntent.needsMultiStep,
+        documents: turnIntent.needsDocuments,
+        references: turnIntent.references,
+      }
     );
 
     console.log(
@@ -1210,9 +1220,11 @@ export class AgentController {
         const resolved = await preflightEntities(cleanMessage, turnIntent);
         if (resolved.length > 0) {
           preflightAppend = `\n\n${renderPreflight(resolved)}`;
-          console.log(
-            `[AgentController] Preflight resolved ${resolved.length}: ` +
-              resolved.map((r) => r.reference).join(', ')
+          appLog(
+            '[Atlas]',
+            `Preflight resolved ${resolved.length} row(s) before inference: ` +
+              resolved.map((r) => r.reference).join(', '),
+            { resolved: resolved.map((r) => ({ ref: r.reference, id: r.id })) }
           );
         }
       } catch (err) {
@@ -4354,7 +4366,7 @@ DO NOT respond in English or any other language under any circumstances.`;
       });
       if (!selection.full) {
         toolSubset = new Set(selection.tools.map((t) => t.function.name));
-        console.log(`[AgentController] Tool catalogue ${selection.reason}`);
+        appLog('[Atlas]', `Tool catalogue ${selection.reason}`);
       }
     }
 
