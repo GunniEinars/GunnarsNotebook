@@ -1824,6 +1824,140 @@ The notebook is what the product is named after, and Atlas had no route into it.
   envelope + numeric score + Icelandic preview). Only a real call can catch this class: `invoke`
   returns `any`, so `tsc` sees two valid sides.
 
+### Kostnaðaráætlun — the money Atlas could not see (v3.45.0)
+
+The cost estimate feature was **complete and unreachable**: 6 Rust commands
+registered, a `cost_estimates` table, an 832-line Icelandic-aware parser, and a
+mounted project tab doing import → parse → AI-map → compare → version → export.
+Atlas had **zero** tools for it, so the single largest number on the project —
+1.198.697.302 kr. on Menningarhúsið — was invisible to the assistant and
+**absent from the hand-over document**. `toolInvariant` could not see the gap:
+advertised ⊆ gate ⊆ implemented is satisfied perfectly by a tool advertised to
+nobody, and `handoverCoverage`'s register list is hand-maintained.
+
+- **The arithmetic is TypeScript, never the model** — [`lib/costEstimate/`](src/renderer/lib/costEstimate/).
+  This is `scheduling.ts`'s rule applied to money: a re-baseline is *computed*
+  and refuses a cycle rather than inventing one. An LLM multiplying a rate across
+  515 rows is exactly where a silent error enters, and the output is contractual.
+  Atlas reads these results and explains them; it never produces them.
+- **`priceIndex.ts` — vísitala.** Every real estimate is quoted at a stated
+  building-cost index ("Vísitala: 129,5 / Ágúst 2026") and the word appeared
+  NOWHERE in this codebase, so a total could be years stale with no way to tell.
+  Stored inside the existing `data_json` blob — **no migration**, the same trick
+  `projectProfile` uses inside `projects.metadata`. `applyPriceIndex` re-derives
+  `lineTotal` from `quantity × unitPrice` rather than scaling a stored product,
+  never touches quantities (an index moves prices, not scope), and **refuses**
+  rather than guessing: no base index, a non-positive target, or a factor outside
+  0.33–3. That last guard is the important one — typing `1295` for `129,5` is a
+  10× factor, and applying it to 1,2 milljarða produces a number that looks like
+  a real tender.
+- **`diff.ts` — what actually moved.** The comparison inlined in
+  `ComparisonPanel` had three silent defects: every sheet flattened into ONE map
+  keyed by `row.code`, so the Rafkerfi workbook's two sheets (which carry the
+  SAME 515 codes) overwrote each other and half the file was discarded; codes and
+  descriptions shared one keyspace; and nothing was normalised. It also produced
+  three lists and **no money**. Identity is now `sheet + normalised code`, with a
+  separate keyspace for uncoded rows, and a **rename is its own outcome** — the
+  live pair renames "Lýsing" to "Lýsingakerfi" on the same Númer, which as
+  add+remove reads as −73,7M and +105,6M on a line that moved +31,8M.
+- **Index attribution is the point.** The two live revisions move −70.399.190 kr.
+  while the index moves +0,62%, so **−78.287.902 kr. is scope or rate** — the only
+  number worth discussing, and one nothing in the app could produce. When either
+  side lacks a vísitala the diff says it cannot attribute rather than implying it
+  can.
+- **`reconcile.ts`** compares estimate ↔ budget ↔ change orders. It only
+  COMPARES: the three legitimately disagree (a budget set before design, a CO
+  raised but not approved), and an assistant that "corrects" one destroys the
+  discrepancy that carries the information. `isPendingChangeOrder` owns "still
+  awaiting a decision", so an unknown CO status counts as pending — the same
+  asymmetry as `isOpenRisk`.
+- **Tools:** `list_cost_estimates`, `summarize_cost_estimate`,
+  `compare_cost_estimates`, `reconcile_estimate`, `update_estimate_index`,
+  `save_cost_estimate_to_notebook`. **Deliberately NOT advertised, and not to be
+  added casually:** `save_cost_estimate` takes a raw `dataJson` document — a
+  model cannot construct a 515-row take-off and offering the tool invites it to
+  fabricate one; and `delete_cost_estimate`, because no reading of a user request
+  needs Atlas to erase a contractual record. **No estimate tool is in
+  `AUTONOMOUS_TOOL_WHITELIST`** — the unattended loop never touches money.
+- **`update_estimate_index` is safe because it never overwrites.** A re-index
+  saves a NEW version and leaves the old price level on the record, so there is
+  nothing to undo and nothing to approve.
+- **`hydrateStoredEstimate` has one owner now.** A `cost_estimates` row carries
+  the document as a `dataJson` STRING; three call sites had three answers.
+  `VersionHistoryPanel` parsed it correctly, the tool layer needed a third, and
+  **`CostEstimatePanel`'s "load estimate" handed the raw row straight to the
+  store** — so a loaded estimate had no `sheets` at all, the parse viewer rendered
+  nothing, and the next save threw on `document.sheets.length`.
+- The panel and the tools share `diffEstimates`, so the screen and the assistant
+  cannot disagree about what changed. `PriceLevelCard` is where a vísitala is
+  set — the parser cannot extract it, because in the real Safnblað it sits in
+  free-text skýringar rather than a column.
+- Guards: `costEstimate.test.ts` (42 cases on the REAL M-Hús figures),
+  `costEstimateTools.test.ts` (the handlers against the shape Rust really
+  returns), `handoverCoverage.test.ts` (+ the register, its total and its
+  vísitala).
+
+### One banner for every register (v3.45.0)
+
+All four registers (Upplýsingabeiðni, Fylgibréfaskrá, Breytingaskrá, Áhættuskrá)
+had grown the same hand-written multi-select banner offering only DELETE, so
+changing the status of a batch meant opening every row in turn. The four copies
+had **already drifted** — on Tailwind class order, which is how these things
+start. One [`BulkActionBar`](src/renderer/components/registers/BulkActionBar.tsx)
+now serves all four, and "set status on the selection" arrived on all four at once.
+
+- **The vocabulary is passed IN**, from `rfiStatus.ts` / `riskStatus.ts` /
+  `registerStatus.ts` — never a literal list in the page, so a register cannot
+  offer a status it is unable to render. Risks use `RISK_STATUSES`, **not** the
+  page's local `STATUSES` filter array: that one omits `occurred`, but a risk
+  that has materialised is exactly one a user needs to be able to SET.
+- **[`bulkRegisterUpdate.ts`](src/renderer/lib/bulkRegisterUpdate.ts) owns the
+  reporting**, and that is why it is a module rather than four `for` loops. Two
+  incidents came from a batch that lied about its own outcome: Catch-Up's "Accept
+  All" cleared its queue whether or not the items were created, and `restore`
+  counted a rejected row as "already present" — 1,444 of them on the real
+  database. A partial failure is the NORMAL case here, so every row is attempted,
+  failures never abort the rest, and **the rows that did not land stay selected**
+  so a retry is one click.
+- `TransmittalRegister` retypes the `TransmittalStatus` union that already
+  exists in `registerStatus.ts`. They agree today, which is a coincidence with a
+  short shelf life — the dropdown reads the lib vocabulary regardless.
+- Guard: `bulkRegisterUpdate.test.ts` — batch semantics, plus a per-register
+  assertion that the old hand-written banner is **gone**, not merely supplemented.
+
+### A spreadsheet contributed one sheet and said nothing (v3.45.0)
+
+`extract_xlsx_text` read `xl/worksheets/sheet1.xml` **and nothing else**, so a
+multi-sheet workbook silently indexed one sheet and dropped the rest. On the real
+Menningarhúsið files that is most of the content: the Verklýsinga- og verðskrá
+has four sheets and only the first was read, and the Rafkerfi kostnaðaráætlun
+keeps its per-building split on a second sheet ("Deilt á hús") that vanished
+entirely. A user searching the notebook for a rate on sheet 2 got nothing back
+and no indication why.
+
+- Reads **every** sheet in workbook order, resolved through `workbook.xml` +
+  its rels, and emits the real sheet NAME as a heading so a retrieved chunk says
+  where it came from.
+- **Rich-text `<si>` runs are joined into one shared string.** Pushing each
+  `<t>` run as its own entry shifts every later index, mislabelling every cell
+  after it — a corruption far worse than a missing one.
+- `<is><t>` inline strings are read (only `<v>` was), XML entities are decoded,
+  and a cell keeps its real column so a row that skips B does not shift C into
+  B's place — that is how a quantity gets read as a unit price.
+- Truncation is capped and **says so in the text**, cut through `text.rs` on a
+  character boundary: every one of á é í ó ú ý þ æ ö ð is two bytes.
+- **The upload path was never the silent one** — it already extracted xlsx and
+  reported failure with a useful message. What was missing is that
+  `ingest_worker` has no xlsx job type, so a spreadsheet is keyword-searchable
+  through `knowledgebase_query`'s legacy branch but never chunked or embedded.
+  That remains true and is the next thing to fix if semantic search over
+  workbooks is wanted.
+- Drill it against real files, because synthetic fixtures prove the mechanism and
+  not the result:
+  ```bash
+  GNN_XLSX_DIR=/path/to/folder cargo test xlsx_drill -- --ignored --nocapture
+  ```
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)
@@ -1910,7 +2044,10 @@ The notebook is what the product is named after, and Atlas had no route into it.
 | `src-tauri/src/renderer_bridge.rs` | Rust hands tool calls to the renderer executor. **One assistant** — never add a second executor |
 | `src/renderer/lib/rendererToolBridge.ts` | The renderer half: runs the call, returns `metadata` whole, publishes the tool catalogue |
 | `src/renderer/lib/currencyFormat.ts` | **All user-facing money and number rendering (ISK, ICU-free).** Never call `Intl.NumberFormat` directly |
-| `src/renderer/lib/handoverService.ts` | The hand-over PDF — all 14 registers. Adding a register to the app means adding it here |
+| `src/renderer/lib/handoverService.ts` | The hand-over PDF — all 15 registers, cost estimates included. Adding a register to the app means adding it here |
+| `src/renderer/lib/costEstimate/` | **Kostnaðaráætlun arithmetic — vísitala uplift, version diff, reconciliation. Pure, tested, and never done by the model** |
+| `src/renderer/lib/bulkRegisterUpdate.ts` | Applying one change to many selected rows and **reporting the partial failure honestly** |
+| `src/renderer/components/registers/BulkActionBar.tsx` | The one multi-select banner every register uses. Status vocabulary is passed in, never retyped |
 | `src/renderer/lib/autonomousAgent/repeatGuard.ts` | **Hard** repeat suppression + stuck-action escalation. The prompt asking nicely never worked. Every newly whitelisted verb needs a row identity here, or it collapses to one fingerprint per project and over-suppresses |
 | `src/renderer/lib/autonomousAgent/intentRunner.ts` | Deferred CONDITIONAL follow-up. Expires quietly if the reason cleared |
 | `src/renderer/lib/updateDiff.ts` | `diffUpdate()` — an update that changes nothing is not an action |

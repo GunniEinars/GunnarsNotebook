@@ -1,9 +1,24 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.44.0
+**Version:** 3.45.0
 **Last Updated:** 2026-09-10
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1018/1018 across 72 files · Rust 65 pass / 3 ignored · release build PASS via `build.ps1`
+**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1116/1116 across 75 files · Rust 72 pass / 3 ignored · release build PASS via `build.ps1`
+
+> **v3.45.0 (2026-09-10) — kostnaðaráætlun: the money Atlas could not see.** The cost
+> estimate feature was complete and unreachable — 6 Rust commands, an SQLite table, an
+> 832-line Icelandic parser and a mounted project tab — with zero Atlas tools, so
+> 1.198.697.302 kr. was invisible to the assistant and absent from the hand-over PDF.
+> New `lib/costEstimate/` does the arithmetic in TypeScript (never the model): vísitala
+> uplift, which did not exist in the codebase at all; a version diff that fixes three
+> silent defects (every sheet flattened into one key map, so a workbook's second sheet
+> overwrote its first) and splits a movement into what the index explains and what it
+> does not — −78.287.902 kr. of scope on the live revisions; and reconciliation against
+> budget and change orders. Six tools advertised, `save_cost_estimate` and
+> `delete_cost_estimate` deliberately withheld, none autonomous. Also: one shared
+> `BulkActionBar` gives all four registers bulk status change (they had DELETE only),
+> and xlsx extraction now reads every sheet rather than only the first — verified
+> against the real workbooks, where it had been dropping "Deilt á hús" entirely.
 
 > **v3.44.0 (2026-09-10) — Atlas end-to-end: told to do things it was forbidden to do.** An audit
 > of Atlas as a working PM assistant (navigate, change every surface, read the notebook, act on

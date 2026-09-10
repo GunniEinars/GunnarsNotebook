@@ -1,11 +1,86 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-10
-**Version:** 3.44.0
+**Version:** 3.45.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (1593 warnings, all pre-existing `any`) · unit suite 1018/1018 across 72 files (+43, +2 files) · Rust 65 pass / 3 ignored (`cargo test -- --skip export_bindings`, bindings untouched) · `lint:ps1` clean · release build via `build.ps1` (vite 36.51s, `Finished release profile [optimized]` in 7m38s, NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.44.0 binary** — boot → IPC → SQLite → UI render, five register status vocabularies, multi-project isolation, the document library, and both search IPC contracts
+**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (1633 warnings, all pre-existing `any`) · unit suite 1116/1116 across 75 files (+32, +3 files) · Rust 72 pass / 3 ignored (`cargo test -- --skip export_bindings`, bindings untouched) · `lint:ps1` clean · release build via `build.ps1` (vite 38.16s, `Finished release profile [optimized]` in 8m03s, NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.45.0 binary**
 
 ---
+
+## v3.45.0 (2026-09-10) — kostnaðaráætlun: the money Atlas could not see
+
+Driven by a real folder of Menningarhúsið cost workbooks. The cost estimate
+feature turned out to be **complete and unreachable**: 6 registered Rust
+commands, a `cost_estimates` table, an 832-line Icelandic-aware parser and a
+mounted project tab doing import → parse → AI-map → compare → version → export —
+with **zero** Atlas tools, so 1.198.697.302 kr. was invisible to the assistant
+and **absent from the hand-over document**. `toolInvariant` cannot see that
+shape: advertised ⊆ gate ⊆ implemented is satisfied by a tool advertised to
+nobody.
+
+**The arithmetic is TypeScript, never the model** — new `lib/costEstimate/`,
+pure and unit-tested, applying `scheduling.ts`'s rule to money. Atlas reads the
+results and explains them; it never produces them.
+
+**Vísitala did not exist in this codebase.** Every real estimate is quoted at a
+building-cost index ("Vísitala: 129,5 / Ágúst 2026") and nothing modelled it, so
+a total could be years stale with no way to tell. Now a first-class field inside
+the existing `data_json` blob — no migration. `applyPriceIndex` re-derives line
+totals from quantity × rate rather than scaling a stored product, never touches
+quantities, and refuses a factor outside 0.33–3 (typing 1295 for 129,5 is a 10×
+factor on a 1,2 milljarða figure).
+
+**The version diff had three silent defects.** Every sheet flattened into one map
+keyed by `row.code`, so the Rafkerfi workbook's two sheets — which carry the
+SAME 515 codes — overwrote each other and half the file was discarded; codes and
+descriptions shared a keyspace; nothing was normalised. It also produced three
+lists and no money. Identity is now sheet + normalised Númer, a rename is its own
+outcome (the live pair renames "Lýsing" → "Lýsingakerfi", which as add+remove
+reads as −73,7M and +105,6M on a line that moved +31,8M), and the delta is split
+into what the index explains and what it does not: on the real revisions the
+totals move −70.399.190 kr. while the index moves +0,62%, leaving
+**−78.287.902 kr. of scope or rate change** — the only number worth discussing,
+and one nothing in the app could previously produce.
+
+**Reconciliation** compares estimate ↔ budget ↔ change orders and only compares:
+the three legitimately disagree, and an assistant that "corrects" one destroys
+the discrepancy that carries the information.
+
+**Six tools advertised; two deliberately withheld.** `save_cost_estimate` takes
+a raw `dataJson` document — a model cannot construct a 515-row take-off and
+offering it invites fabrication — and `delete_cost_estimate` erases a
+contractual record. No estimate tool is in `AUTONOMOUS_TOOL_WHITELIST`: the
+unattended loop never touches money. `update_estimate_index` is safe because it
+saves a NEW version and never overwrites.
+
+**A live bug found while wiring:** `CostEstimatePanel`'s "load estimate" handed
+the raw DB row to the store as an `EstimateDocument`, so a loaded estimate had
+no `sheets` at all — the parse viewer rendered nothing and the next save threw
+on `document.sheets.length`. `hydrateStoredEstimate` now has one owner across
+all three call sites.
+
+**One banner for every register.** All four registers had the same hand-written
+multi-select banner offering only DELETE, and the four copies had already drifted
+on class order. One `BulkActionBar` serves all four and bulk status arrived on
+all four at once, with the vocabulary passed in from the owning module so a
+register cannot offer a status it cannot render. `bulkRegisterUpdate.ts` owns the
+reporting: every row is attempted, failures never abort the rest, and the rows
+that did not land stay selected.
+
+**A spreadsheet contributed one sheet and said nothing.** `extract_xlsx_text`
+read `sheet1.xml` and nothing else. Verified against the real folder: the
+verðskrá now yields 3 sheets where it yielded 1, and the Rafkerfi workbook 2 —
+its "Deilt á hús" per-building split had been dropped entirely. Rich-text `<si>`
+runs are joined (pushing each run separately shifts every later shared-string
+index and mislabels every cell after it), inline strings are read, entities
+decoded, columns kept at their real index, and truncation is capped, character-
+safe and stated in the text. Drill: `GNN_XLSX_DIR=… cargo test xlsx_drill --
+--ignored --nocapture`.
+
+**Correction to the v3.44.0 write-up's premise:** the notebook UPLOAD path was
+never silent about xlsx — it already extracted text and reported failure
+usefully. What is missing is an ingest job type, so a spreadsheet is
+keyword-searchable but never chunked or embedded. That remains open.
 
 ## v3.44.0 (2026-09-10) — Atlas end-to-end: the loop was told to do things it was forbidden to do
 
