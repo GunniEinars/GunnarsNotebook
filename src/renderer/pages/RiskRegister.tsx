@@ -6,7 +6,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { printHtmlReport, downloadCSV } from '../lib/exportUtils';
-import { Plus, Trash2, Shield, Edit3, Edit2, Download, Printer, Square, CheckSquare2, X } from 'lucide-react';
+import { Plus, Trash2, Shield, Edit3, Edit2, Download, Printer } from 'lucide-react';
 import { ChainSuggestionBanner } from '../components/registers/ChainSuggestionBanner';
 import { getRiskChainSuggestions } from '../lib/registerChainService';
 import { RelatedItemsSection } from '../components/registers/RelatedItemsSection';
@@ -29,7 +29,9 @@ import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import type { ProjectRisk as RiskWire } from '../lib/bindings';
 import { formatDate } from '../lib/dateFormat';
-import { isOpenRisk, isCriticalOpenRisk, isHighOpenRisk, type RiskStatus } from '../lib/riskStatus';
+import { isOpenRisk, isCriticalOpenRisk, isHighOpenRisk, RISK_STATUSES, type RiskStatus } from '../lib/riskStatus';
+import { BulkActionBar } from '../components/registers/BulkActionBar';
+import { applyToSelection, describePartialFailure } from '../lib/bulkRegisterUpdate';
 
 // Derived from the ts-rs–generated wire type (Rust ProjectRisk = source of truth).
 // Narrows status to its enum; keeps dueDate optional for form ergonomics.
@@ -419,6 +421,43 @@ export function RiskRegister({ projectId }: Props) {
     }
   };
 
+
+  /**
+   * Set one status on every selected row.
+   *
+   * The batch reports itself honestly: a partial failure says how many landed
+   * and why, and the rows that did NOT land stay selected so a retry is one
+   * click. A batch that clears its selection regardless of outcome is the
+   * Catch-Up "Accept All" bug, which counted refused writes as successes.
+   */
+  const handleBulkStatus = async (status: string) => {
+    if (selectedIds.size === 0) return;
+    setBulkDeleting(true);
+    try {
+      const outcome = await applyToSelection(selectedIds, (id) =>
+        tauriAdapter.invoke('risk:update', { id, data: { status } })
+      );
+      emitDataChanged({ type: 'risk', action: 'update', id: '' });
+
+      const partial = describePartialFailure(outcome);
+      if (partial) {
+        toastError(t('registers:bulkStatusFailed'), partial);
+        setSelectedIds(new Set(outcome.failedIds));
+      } else {
+        toastSuccess(t('registers:bulkStatusUpdated', { status: t(RISK_STATUS_LABEL_KEY[status as RiskStatus]), n: outcome.succeeded }));
+        setSelectedIds(new Set());
+      }
+      load();
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
+  // RISK_STATUSES, not the local STATUSES filter array: that one deliberately
+  // omits `occurred`, but a risk that has materialised is exactly one a user
+  // needs to be able to SET.
+  const bulkStatusOptions = RISK_STATUSES.map((s) => ({ value: s, label: t(RISK_STATUS_LABEL_KEY[s]) }));
+
   const handleBulkDelete = async () => {
     if (selectedIds.size === 0) return;
     setBulkDeleting(true);
@@ -539,28 +578,17 @@ export function RiskRegister({ projectId }: Props) {
             <span className="text-xs text-muted-foreground flex-1">
               {filtered.length === 1 ? t('registers:riskCountFilteredOne', { n: filtered.length }) : t('registers:riskCountFilteredOther', { n: filtered.length })}
             </span>
-            {selectedIds.size > 0 && (
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-primary/5 border border-primary/20">
-                <span className="text-sm font-medium text-primary">{t('registers:selectedCount', { n: selectedIds.size })}</span>
-                <Button size="sm" variant="outline" onClick={toggleSelectAll} className="h-7 gap-1 text-xs">
-                  {allSelected ? <Square className="h-3 w-3" /> : <CheckSquare2 className="h-3 w-3" />}
-                  {allSelected ? t('registers:deselectAll') : t('registers:selectAll')}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  onClick={handleBulkDelete}
-                  disabled={bulkDeleting}
-                  className="h-7 gap-1 text-xs"
-                >
-                  <Trash2 className="h-3 w-3" />
-                  {bulkDeleting ? t('common:deleting') : t('registers:deleteCount', { n: selectedIds.size })}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())} className="h-7 w-7 p-0">
-                  <X className="h-3 w-3" />
-                </Button>
-              </div>
-            )}
+            <BulkActionBar
+              count={selectedIds.size}
+              allSelected={allSelected}
+              onToggleSelectAll={toggleSelectAll}
+              onClear={() => setSelectedIds(new Set())}
+              statusOptions={bulkStatusOptions}
+              onApplyStatus={handleBulkStatus}
+              onDelete={handleBulkDelete}
+              busy={bulkDeleting}
+              deleteLabel={t('registers:deleteCount', { n: selectedIds.size })}
+            />
           </div>
 
           {filtered.map((risk) => {

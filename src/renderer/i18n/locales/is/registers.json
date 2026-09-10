@@ -327,7 +327,6 @@
   "packageBidderColumn": "Pakki / Bjóðandi",
   "bidAmountLeadColumn": "Tilboðsfjárhæð / Ábyrgðarmaður",
   "closeValidityColumn": "Lokun / Gildistími",
-  "sentToPrinterToast": "Sent í prentun",
   "transmittalCountOne": "{{n}} fylgibréf",
   "transmittalCountOther": "{{n}} fylgibréf",
   "transmittalStatusDraft": "Drög",
@@ -628,5 +627,8 @@
   "totalCostImpact": "Heildaráhrif á kostnað",
   "totalsLabel": "Samtals",
   "wordDocDownloaded": "Word skjal sótt",
-  "wordExportFailed": "Word útflutningur mistókst"
+  "wordExportFailed": "Word útflutningur mistókst",
+  "bulkSetStatusPlaceholder": "Breyta stöðu…",
+  "bulkStatusUpdated": "Staða sett á {{status}} fyrir {{n}} færslu(r).",
+  "bulkStatusFailed": "Ekki tókst að breyta stöðunni."
 }

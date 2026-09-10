@@ -88,10 +88,10 @@
   "notificationsAriaLabel": "Notifications",
   "dismissNotificationAriaLabel": "Dismiss notification",
   "newButton": "New",
-  "refresh": "Refresh",
   "none": "None",
   "unknown": "Unknown",
   "today": "Today",
   "yesterday": "Yesterday",
-  "tomorrow": "Tomorrow"
+  "tomorrow": "Tomorrow",
+  "working": "Working…"
 }

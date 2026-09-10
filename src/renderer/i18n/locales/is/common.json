@@ -88,10 +88,10 @@
   "notificationsAriaLabel": "Tilkynningar",
   "dismissNotificationAriaLabel": "Loka tilkynningu",
   "newButton": "Nýtt",
-  "refresh": "Endurhlaða",
   "none": "Ekkert",
   "unknown": "Óþekkt",
   "today": "Í dag",
   "yesterday": "Í gær",
-  "tomorrow": "Á morgun"
+  "tomorrow": "Á morgun",
+  "working": "Vinnur…"
 }

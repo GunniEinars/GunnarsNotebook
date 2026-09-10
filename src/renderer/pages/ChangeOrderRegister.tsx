@@ -1,4 +1,6 @@
-import type { ChangeOrderStatus } from '../lib/registerStatus';
+import { CHANGE_ORDER_STATUSES, type ChangeOrderStatus } from '../lib/registerStatus';
+import { BulkActionBar } from '../components/registers/BulkActionBar';
+import { applyToSelection, describePartialFailure } from '../lib/bulkRegisterUpdate';
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { printHtmlReport, downloadCSV } from '../lib/exportUtils';
@@ -6,7 +8,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Plus, Edit2, Trash2, Filter, X, Download, Printer,
   CheckCircle2, Clock, FileText, AlertTriangle, XCircle, RotateCcw,
-  DollarSign, Link2, CalendarDays, Square, CheckSquare2, Sparkles, FileCheck, FileDown,
+  DollarSign, Link2, CalendarDays, Sparkles, FileCheck, FileDown,
 } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -672,6 +674,40 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
     }
   };
 
+
+  /**
+   * Set one status on every selected row.
+   *
+   * The batch reports itself honestly: a partial failure says how many landed
+   * and why, and the rows that did NOT land stay selected so a retry is one
+   * click. A batch that clears its selection regardless of outcome is the
+   * Catch-Up "Accept All" bug, which counted refused writes as successes.
+   */
+  const handleBulkStatus = async (status: string) => {
+    if (selectedIds.size === 0) return;
+    setBulkDeleting(true);
+    try {
+      const outcome = await applyToSelection(selectedIds, (id) =>
+        tauriAdapter.invoke('co:update', { id, data: { status } })
+      );
+      emitDataChanged({ type: 'change_order', action: 'update', id: '' });
+
+      const partial = describePartialFailure(outcome);
+      if (partial) {
+        toast.error(t('registers:bulkStatusFailed'), partial);
+        setSelectedIds(new Set(outcome.failedIds));
+      } else {
+        toast.success(t('registers:bulkStatusUpdated', { status: t(STATUS_LABEL_KEY[status as CoStatus]), n: outcome.succeeded }));
+        setSelectedIds(new Set());
+      }
+      load();
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
+  const bulkStatusOptions = CHANGE_ORDER_STATUSES.map((s) => ({ value: s, label: t(STATUS_LABEL_KEY[s]) }));
+
   const handleBulkDelete = async () => {
     if (selectedIds.size === 0) return;
     setBulkDeleting(true);
@@ -832,22 +868,17 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
           </div>
         ) : (
           <>
-          {selectedIds.size > 0 && (
-            <div className="mb-3 flex items-center gap-3 px-3 py-2 rounded-lg bg-primary/5 border border-primary/20 mx-4 mt-3">
-              <span className="text-sm font-medium text-primary">{t('registers:selectedCount', { n: selectedIds.size })}</span>
-              <Button size="sm" variant="outline" onClick={toggleSelectAll} className="h-7 gap-1 text-xs">
-                {allSelected ? <Square className="h-3 w-3" /> : <CheckSquare2 className="h-3 w-3" />}
-                {allSelected ? t('registers:deselectAll') : t('registers:selectAll')}
-              </Button>
-              <Button size="sm" variant="destructive" onClick={handleBulkDelete} disabled={bulkDeleting} className="h-7 gap-1 text-xs ml-auto">
-                <Trash2 className="h-3 w-3" />
-                {bulkDeleting ? t('common:deleting') : t('registers:deleteCount', { n: selectedIds.size })}
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())} className="h-7 w-7 p-0">
-                <X className="h-3 w-3" />
-              </Button>
-            </div>
-          )}
+          <BulkActionBar
+            count={selectedIds.size}
+            allSelected={allSelected}
+            onToggleSelectAll={toggleSelectAll}
+            onClear={() => setSelectedIds(new Set())}
+            statusOptions={bulkStatusOptions}
+            onApplyStatus={handleBulkStatus}
+            onDelete={handleBulkDelete}
+            busy={bulkDeleting}
+            deleteLabel={t('registers:deleteCount', { n: selectedIds.size })}
+          />
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-background border-b">
               <tr className="text-xs text-muted-foreground uppercase">

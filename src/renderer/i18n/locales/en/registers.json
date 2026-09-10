@@ -327,7 +327,6 @@
   "packageBidderColumn": "Package / Bidder",
   "bidAmountLeadColumn": "Bid Amount / Lead",
   "closeValidityColumn": "Close / Validity",
-  "sentToPrinterToast": "Sent to printer",
   "transmittalCountOne": "{{n}} transmittal",
   "transmittalCountOther": "{{n}} transmittals",
   "transmittalStatusDraft": "Draft",
@@ -628,5 +627,8 @@
   "totalCostImpact": "Total Cost Impact",
   "totalsLabel": "Totals",
   "wordDocDownloaded": "Word document downloaded",
-  "wordExportFailed": "Word export failed"
+  "wordExportFailed": "Word export failed",
+  "bulkSetStatusPlaceholder": "Set status…",
+  "bulkStatusUpdated": "Status set to {{status}} on {{n}} item(s).",
+  "bulkStatusFailed": "Could not change the status."
 }
