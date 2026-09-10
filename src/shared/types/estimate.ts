@@ -109,11 +109,48 @@ export interface SectionTotal {
     rowCount: number;
 }
 
+/**
+ * The building-cost index a set of unit rates is quoted at.
+ *
+ * Every real kostnaðaráætlun carries this — the M-Hús Safnblað stamps
+ * "Vísitala: 129,5 / Dags: Ágúst 2026" — because a rate without the index it was
+ * priced at cannot be compared to anything or brought forward to today. Nothing
+ * in the app modelled it, so "uppfært 2026" meant producing a whole new
+ * spreadsheet by hand instead of a computed, auditable operation.
+ *
+ * `value` is the index itself (129.5), NOT a percentage and NOT a multiplier.
+ */
+export interface PriceIndexStamp {
+    /** The index number, e.g. 129.5. Always > 0. */
+    value: number;
+    /** Which index — byggingarvísitala, launavísitala, … Free text; nothing branches on it. */
+    label?: string;
+    /** ISO date (YYYY-MM-DD) the index applies to. Used for staleness, never for display maths. */
+    date?: string;
+    /** Where the number came from, e.g. "Hagstofa Íslands". Provenance for a contractual figure. */
+    source?: string;
+}
+
 export interface DocumentMetadata {
     projectName?: string;
     clientName?: string;
     version?: string;
     notes?: string;
+
+    /** The index these rates are quoted at. See `lib/costEstimate/priceIndex.ts`. */
+    priceIndex?: PriceIndexStamp;
+    /**
+     * If this document was produced by re-indexing another, what it came from.
+     * Kept so an uplift is auditable after the fact — a total that moved 0.62%
+     * with no record of why is indistinguishable from a scope change.
+     */
+    priceIndexHistory?: Array<{
+        from: PriceIndexStamp;
+        to: PriceIndexStamp;
+        factor: number;
+        appliedAt: number;
+        appliedBy?: string;
+    }>;
 }
 
 // ===========================================

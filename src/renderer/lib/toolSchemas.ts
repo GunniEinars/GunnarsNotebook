@@ -953,6 +953,126 @@ const CHAT_TOOLS: ToolSchema[] = [
       },
     },
   },
+  // ── Kostnaðaráætlun (cost estimates) ──────────────────────────────────────
+  //
+  // The feature was fully built — 6 Rust commands, an SQLite table, a mounted
+  // project tab with import/parse/compare/version/export — and advertised to
+  // NOBODY, so Atlas could not see the single largest number on the project.
+  //
+  // What is deliberately NOT advertised, and must not be added casually:
+  //   • `save_cost_estimate` — takes a raw `dataJson` document. A model cannot
+  //     construct a valid 515-row take-off, and offering the tool invites it to
+  //     fabricate one. Estimates enter through the panel's parser, from a real
+  //     workbook, or not at all.
+  //   • `delete_cost_estimate` — destructive, and there is no reading of a user
+  //     request that needs Atlas to erase a contractual record.
+  // The ARITHMETIC lives in `lib/costEstimate/` and is never done by the model.
+  {
+    type: 'function',
+    function: {
+      name: 'list_cost_estimates',
+      description:
+        'List the cost estimates (kostnaðaráætlanir) recorded for a project, with their id, version, grand total and the vísitala their rates are quoted at. Call this first — the other estimate tools need an id.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Project ID or name. Omit to list every project.' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'summarize_cost_estimate',
+      description:
+        'Full breakdown of one cost estimate: grand total, section totals by verkþáttur, the vísitala and date its rates are quoted at, and whether that index is now stale. Identify it by id, or by title if the user named it.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Estimate ID from list_cost_estimates.' },
+          targetName: { type: 'string', description: 'Estimate title, if the user named it rather than giving an id.' },
+          projectId: { type: 'string', description: 'Project ID or name, to disambiguate by project.' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'compare_cost_estimates',
+      description:
+        "Compare two versions of a cost estimate line by line and report what moved. Splits the total change into the part the vísitala explains and the part it does not — the second number is the one worth discussing, because it is scope or rate change rather than indexation. Detects renamed lines (same Númer, new wording) instead of reporting them as one line removed and another added. Use this whenever the user asks what changed between revisions, or why a total moved.",
+      parameters: {
+        type: 'object',
+        properties: {
+          fromId: { type: 'string', description: 'The OLDER estimate id (the baseline).' },
+          toId: { type: 'string', description: 'The NEWER estimate id.' },
+          projectId: {
+            type: 'string',
+            description:
+              'Project ID or name. If fromId/toId are omitted, the two most recent estimates for this project are compared.',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'reconcile_estimate',
+      description:
+        "Check a project's cost estimate against its budget and its change-order register: what the project is actually authorised to spend (budget plus approved change orders), the variance, money still awaiting a decision, and whether a scope movement between estimate revisions has change orders to account for it. Use when asked whether the project is on budget, or whether a cost movement is covered.",
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Project ID or name.' },
+          estimateId: { type: 'string', description: 'Which estimate to reconcile. Defaults to the most recent.' },
+        },
+        required: ['projectId'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_estimate_index',
+      description:
+        "Bring a cost estimate forward to a new building-cost index (vísitala), recomputing every unit rate and line total. This SAVES A NEW VERSION and never overwrites the existing one, so the old price level stays on the record. Refuses if the estimate does not record the index it was priced at, or if the change implies an implausible factor. Use when the user says to update an estimate to the current vísitala.",
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Estimate ID from list_cost_estimates.' },
+          targetName: { type: 'string', description: 'Estimate title, if the user named it rather than giving an id.' },
+          projectId: { type: 'string', description: 'Project ID or name.' },
+          index: {
+            type: 'number',
+            description: 'The new vísitala, e.g. 132.1. The index number itself — NOT a percentage and NOT a multiplier.',
+          },
+          indexDate: { type: 'string', description: 'Date the new index applies to, as YYYY-MM-DD.' },
+          indexLabel: { type: 'string', description: 'Which index, e.g. "Byggingarvísitala".' },
+          indexSource: { type: 'string', description: 'Where the figure came from, e.g. "Hagstofa Íslands".' },
+        },
+        required: ['index'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'save_cost_estimate_to_notebook',
+      description:
+        'Publish a cost estimate into the project notebook as a searchable source document, so it can be read alongside the útboðsgögn. Does not change the estimate itself.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Estimate ID from list_cost_estimates.' },
+        },
+        required: ['id'],
+      },
+    },
+  },
+
   // ── Notebook sources (reading what the project's documents actually say) ───
   // `search_knowledge_base` and `list_knowledge_bases` were implemented in
   // `toolExecutor` and present in the `isValidToolName` gate, but advertised to
@@ -2008,6 +2128,12 @@ const LOCAL_TOOL_NAMES = new Set([
   // downgrade. Two signatures in the local catalogue is a cheap price for it.
   'search_knowledge_base',
   'list_knowledge_bases',
+  // Money is the thing a PM is asked about on site, where the local model is
+  // most likely to be what is answering. The read tools are cheap signatures;
+  // `compare_cost_estimates` and `reconcile_estimate` stay cloud-only because
+  // their OUTPUT is long and the reasoning over it is the hard part.
+  'list_cost_estimates',
+  'summarize_cost_estimate',
   'show_result',
   'create_document',
   'generate_document',

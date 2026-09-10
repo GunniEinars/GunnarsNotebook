@@ -9,7 +9,6 @@
   "itemsCountOne": "{{n}} liður",
   "itemsCountOther": "{{n}} liðir",
   "versionLabel": "Útgáfa {{n}}",
-
   "aiFailedToGenerate": "Ekki tókst að útbúa AI-tillögur að kortlagningu",
   "aiNoEstimateTitle": "Ekkert tilboð til að greina",
   "aiNoEstimateHint": "Flyttu inn og þáttaðu tilboð fyrst",
@@ -34,7 +33,6 @@
   "aiNoSuggestionsHint": "Tilboðið virðist vel uppbyggt, eða prófaðu að endurgreina",
   "aiAppliedSuggestionsTitle": "Tillögur sem beitt hefur verið",
   "aiSuggestionApplied": "AI-tillögu beitt: {{field}} → {{value}}",
-
   "comparisonNoEstimatesTitle": "Engin tilboð til samanburðar",
   "comparisonNoEstimatesHint": "Flyttu inn tvö tilboð til að virkja samanburð",
   "comparisonTitle": "Samanburður tilboða",
@@ -55,7 +53,6 @@
   "diffUnitPrice": "einingarverð",
   "diffLineTotal": "línusamtala",
   "diffDescription": "lýsing",
-
   "loadEstimatesFailed": "Ekki tókst að sækja vistuð tilboð",
   "deleteEstimateTitle": "Eyða tilboði?",
   "deleteEstimateDescription": "Þessu tilboði verður eytt endanlega. Ekki er hægt að afturkalla þessa aðgerð.",
@@ -86,7 +83,6 @@
   "exportStepTitle": "Flytja út tilboð",
   "noEstimateLoaded": "Ekkert tilboð hlaðið inn",
   "clickNewEstimateHint": "Smelltu á „Nýtt tilboð“ til að flytja inn Excel-skrá",
-
   "exportSaveToNotebookSuccess": "Tilboð vistað í minnisbók",
   "exportSaveToNotebookFailed": "Ekki tókst að vista tilboð í minnisbók",
   "notebookProjectLabel": "**Verkefni:**",
@@ -120,7 +116,6 @@
   "exportFormatExcelDesc": "Heil vinnubók með sniði, mörgum blöðum og formúlum varðveittum",
   "exportFormatCsvDesc": "Eitt blað, hreinn texti, best fyrir gagnagreiningu",
   "saveToNotebookButton": "Vista í minnisbók",
-
   "filesTooLargeError": "Skrár verða að vera undir 10 MB. Of stórar skrár: {{files}}",
   "filesRejectedError": "Sumum skrám var hafnað: {{reasons}}",
   "compareModeMaxFilesError": "Samanburðarhamur styður að hámarki 2 skrár",
@@ -141,7 +136,6 @@
   "supportedFormatsHeading": "Studd skráarsnið:",
   "supportedFormatExcelDesc": "Excel-vinnubók (.xlsx, .xls) - Full þáttun með formúlum",
   "supportedFormatCsvDesc": "CSV (.csv) - Innflutningur eftir bestu getu, gæti þurft handvirka kortlagningu",
-
   "totalCostTitle": "Heildarkostnaður",
   "totalCostSubtitle": "Samtala allra kafla",
   "tableHeaderCode": "Kóði",
@@ -157,7 +151,6 @@
   "moreIssuesOther": "+{{n}} vandamál til viðbótar",
   "noSheetsToDisplay": "Engin blöð til að birta",
   "importFileFirstHint": "Flyttu inn skrá fyrst",
-
   "loadVersionHistoryFailed": "Ekki tókst að sækja útgáfusögu",
   "restoredVersionMessage": "Útgáfa {{version}} endurheimt",
   "restoreVersionFailed": "Ekki tókst að endurheimta útgáfu",
@@ -182,5 +175,19 @@
   "restoringLabel": "Endurheimti…",
   "restoreButton": "Endurheimta",
   "noEstimateLoadedVersion": "Ekkert tilboð hlaðið inn",
-  "loadEstimateToViewHistory": "Hlaðið inn tilboði til að skoða útgáfusögu"
+  "loadEstimateToViewHistory": "Hlaðið inn tilboði til að skoða útgáfusögu",
+  "comparisonPriceLevel": "Verðlag (vísitala)",
+  "comparisonFromIndexation": "Skýrist af vísitölu",
+  "comparisonFromScope": "Breyting á umfangi / einingaverði",
+  "comparisonNoIndex": "Önnur hvor útgáfan skráir enga vísitölu, svo ekki er hægt að greina á milli verðlagsbreytingar og umfangsbreytingar. Skráðu verðlag á báðar til að sjá skiptinguna.",
+  "comparisonTotalsDisagree": "Uppgefin heildarupphæð stemmir ekki við summu þeirra lína sem pöruðust — það er eðlilegt þegar vinnubók endurtekur línur á öðru blaði, en tölurnar tvær mæla ekki það sama.",
+  "priceLevelTitle": "Verðlag (vísitala)",
+  "priceLevelNotSet": "Engin vísitala skráð — ekki er hægt að uppfæra áætlunina á nýtt verðlag eða bera hana saman við aðra útgáfu.",
+  "priceLevelStale": "Þessi vísitala er {{days}} daga gömul. Uppfærðu verðlagið áður en heildarupphæðin er gefin upp.",
+  "priceLevelIndexPlaceholder": "t.d. 129,5",
+  "priceLevelDateLabel": "Dagsetning vísitölu",
+  "priceLevelLabelPlaceholder": "t.d. Byggingarvísitala",
+  "priceLevelHint": "Vísitalan sjálf, ekki prósenta. Vistast með áætluninni.",
+  "priceLevelSaved": "Verðlag uppfært.",
+  "priceLevelInvalid": "Sláðu inn vísitöluna sem jákvæða tölu, t.d. 129,5."
 }

@@ -18,6 +18,7 @@ import { tauriAdapter } from './tauriAdapter';
 import { formatDate, formatTime } from './dateFormat';
 import { isCompletedTask, isOpenTask } from './taskStatus';
 import { isOpenRisk, isCriticalOpenRisk, isHighOpenRisk, riskLevel, RISK_LEVEL_LABEL, RISK_LEVEL_COLOR } from './riskStatus';
+import { hydrateStoredEstimate, readIndexStamp, isStaleIndex, formatIndexStamp } from './costEstimate';
 import { formatCurrency } from './currencyFormat';
 import { printHtmlReport } from './exportUtils';
 import { calculateInterfaceTrafficLight, calculateGateTrafficLight } from './coordination/trafficLight';
@@ -276,7 +277,7 @@ export async function exportHandoverAsPDF(
     project, tasks, allNotes, events, rfis, changeOrders, risks, submittals,
     disciplines, disciplineActuals, transmittalList,
     packageList, bidderList, milestoneList, interfaceList,
-    contactList, meetingList, deliverableList,
+    contactList, meetingList, deliverableList, estimateList,
   ] = await Promise.all([
     invoke('project:get', { id: projectId }) as Promise<Project>,
     invoke('task:list', { projectId }) as Promise<Task[]>,
@@ -296,6 +297,10 @@ export async function exportHandoverAsPDF(
     invoke('contact:list', {}).catch(() => []) as Promise<any[]>,
     invoke('meetingMinutes:list', { projectId }).catch(() => []) as Promise<any[]>,
     invoke('deliverable_list', { projectId }).catch(() => []) as Promise<any[]>,
+    // The single largest number on the project, and it was absent from the one
+    // document a departing PM hands over. `handoverCoverage.test.ts` could not
+    // see the omission because its register list is hand-maintained too.
+    invoke('costEstimate:list', { projectId }).catch(() => []) as Promise<any[]>,
   ]);
 
   onProgress?.('Building document…');
@@ -316,6 +321,8 @@ export async function exportHandoverAsPDF(
   );
   const meetings = (meetingList || []) as any[];
   const deliverables = (deliverableList || []) as any[];
+  const estimates = (estimateList || []) as any[];
+  const latestEstimate = [...estimates].sort((a: any, b: any) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
 
   // Contacts are global; `projects` is a JSON array of linked project ids.
   const contacts = (contactList || []).filter((c: any) => {
@@ -526,6 +533,7 @@ export async function exportHandoverAsPDF(
   const toc: Array<[string, string]> = [
     ['Tímayfirlit — hours & progress', `${(disciplines || []).length} disciplines`],
     ['Deliverables (Afurðir)', `${deliverables.length} rows`],
+    ['Kostnaðaráætlun — cost estimates', `${estimates.length} revision(s)`],
     ['Open tasks', `${allOpenTasks.length} open`],
     ['RFI register', `${(rfis || []).length} rows`],
     ['Change orders', `${(changeOrders || []).length} rows`],
@@ -726,6 +734,40 @@ export async function exportHandoverAsPDF(
           <td class="col-date${od ? ' overdue' : ''}">${fmtDate(d.plannedDue)}</td>
         </tr>`;
       }).join('');
+
+  // -- Kostnaðaráætlun (cost estimates) ---------------------------------------
+  //
+  // Renders every revision with the vísitala its rates are quoted at. A total
+  // without its price level cannot be compared to anything or quoted to a
+  // client, and an incoming PM has no way to recover it after the fact.
+  const estimateRows = estimates.length === 0
+    ? emptyRow(5, 'No cost estimate recorded for this project.')
+    : [...estimates]
+        .sort((a: any, b: any) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+        .map((e: any) => {
+          const stamp = readIndexStamp(hydrateStoredEstimate(e));
+          const stale = isStaleIndex(stamp, now);
+          return `<tr>
+            <td class="col-no">v${esc(String(e.version ?? 1))}</td>
+            <td><div class="title-cell">${esc(e.title || 'Untitled')}</div>${e.notes ? `<div class="sub-cell">${esc(String(e.notes).slice(0, 140))}</div>` : ''}</td>
+            <td style="text-align:right">${esc(formatCurrency(Number(e.grandTotal) || 0, 'ISK'))}</td>
+            <td class="col-status${stale ? ' overdue' : ''}">${esc(formatIndexStamp(stamp))}</td>
+            <td class="col-date">${fmtDate(e.updatedAt)}</td>
+          </tr>`;
+        }).join('');
+
+  const estimatesHtml = `
+    <div class="section">
+      <div class="section-header">
+        <div class="section-title">Kostnaðaráætlun — cost estimates</div>
+        <span class="section-count">${estimates.length} revision(s)${latestEstimate ? ` · latest ${esc(formatCurrency(Number(latestEstimate.grandTotal) || 0, 'ISK'))}` : ''}</span>
+      </div>
+      <table>
+        <thead><tr><th style="width:44px">Ver</th><th>Title</th><th style="width:150px;text-align:right">Grand total</th><th class="col-status">Price level (vísitala)</th><th class="col-date">Updated</th></tr></thead>
+        <tbody>${estimateRows}</tbody>
+      </table>
+    </div>
+  `;
 
   const deliverablesHtml = `
     <div class="section">
@@ -1209,6 +1251,7 @@ export async function exportHandoverAsPDF(
   ${contactsHtml}
   ${disciplineHtml}
   ${deliverablesHtml}
+  ${estimatesHtml}
   ${tasksHtml}
   ${rfiHtml}
   ${coHtml}
@@ -1243,5 +1286,5 @@ export async function exportHandoverAsPDF(
 export const HANDOVER_SECTIONS = [
   'tasks', 'rfi', 'changeOrders', 'transmittals', 'submittals', 'risks',
   'procurement', 'coordination', 'contacts', 'meetingMinutes', 'deliverables',
-  'disciplines', 'events', 'notes',
+  'disciplines', 'events', 'notes', 'costEstimates',
 ] as const;

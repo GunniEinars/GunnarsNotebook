@@ -14,6 +14,8 @@ import { ExportPanel } from './ExportPanel';
 import { ComparisonPanel } from './ComparisonPanel';
 import { VersionHistoryPanel } from './VersionHistoryPanel';
 import { AIMappingPanel } from './AIMappingPanel';
+import { PriceLevelCard } from './PriceLevelCard';
+import { hydrateStoredEstimate } from '../../lib/costEstimate';
 import { useEstimateStore } from '@/renderer/store/useEstimateStore';
 import type { EstimateStep, EstimateDocument } from '@/shared/types/estimate';
 import { Button } from '../ui/button';
@@ -99,8 +101,12 @@ export function CostEstimatePanel({ projectId, projectName }: CostEstimatePanelP
     const handleLoadEstimate = async (estimate: EstimateDocument) => {
         try {
             const fullEstimate = await tauriAdapter.invoke<any>('costEstimate:get', estimate.id);
-            if (fullEstimate) {
-                setDocument(fullEstimate as EstimateDocument);
+            // A stored row carries the document as a `dataJson` STRING — handing the
+            // row itself to the store gave it no `sheets` at all, so the parse viewer
+            // rendered nothing and the next save threw on `document.sheets.length`.
+            const hydrated = hydrateStoredEstimate(fullEstimate);
+            if (hydrated) {
+                setDocument(hydrated);
                 setActiveStep('parse');
                 toast.success(t('costEstimate:estimateLoaded', { title: estimate.title }));
             }
@@ -326,6 +332,14 @@ export function CostEstimatePanel({ projectId, projectName }: CostEstimatePanelP
                 {activeStep === 'parse' && document && (
                     <div className="space-y-4">
                         <h3 className="text-lg font-semibold">{t('costEstimate:parseStepTitle')}</h3>
+                        {/*
+                          * Set the vísitala right after parsing, while the workbook the
+                          * figure came from is still on screen. The parser cannot pick it
+                          * up — in the real M-Hús Safnblað it lives in free-text skýringar,
+                          * not a column — and without it the estimate can never be brought
+                          * forward or compared on price level.
+                          */}
+                        <PriceLevelCard />
                         <ParseViewer />
                     </div>
                 )}

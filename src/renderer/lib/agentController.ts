@@ -4088,6 +4088,16 @@ User's original request: "${message}"`;
       'list_contacts',
       'list_photos',
       'list_finance_rows',
+      // Kostnaðaráætlun. `save_cost_estimate` and `delete_cost_estimate` are
+      // deliberately absent from BOTH this gate and the advertised catalogue —
+      // see the note in toolSchemas.ts. A tool missing from this gate is dropped
+      // silently at dispatch, which is the right outcome for those two.
+      'list_cost_estimates',
+      'summarize_cost_estimate',
+      'compare_cost_estimates',
+      'reconcile_estimate',
+      'update_estimate_index',
+      'save_cost_estimate_to_notebook',
       'update_coordination_milestone',
       'update_procurement_package',
       'list_emails',

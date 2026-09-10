@@ -32,7 +32,8 @@ export type WorkingSetKind =
   | 'coordination interface'
   | 'procurement bidder'
   | 'deliverable'
-  | 'contact';
+  | 'contact'
+  | 'cost estimate';
 
 export interface WorkingSetEntry {
   id: string;
@@ -52,6 +53,7 @@ const HEADING: Record<WorkingSetKind, string> = {
   'procurement bidder': 'Bidders',
   deliverable: 'Deliverables',
   contact: 'Contacts',
+  'cost estimate': 'Cost estimates',
 };
 
 /**
@@ -147,5 +149,6 @@ function kindSlug(kind: WorkingSetKind): string {
     case 'procurement bidder': return 'procurement';
     case 'deliverable': return 'deliverables';
     case 'contact': return 'contacts';
+    case 'cost estimate': return 'cost_estimates';
   }
 }

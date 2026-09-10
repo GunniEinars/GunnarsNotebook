@@ -9,7 +9,6 @@
   "itemsCountOne": "{{n}} item",
   "itemsCountOther": "{{n}} items",
   "versionLabel": "Version {{n}}",
-
   "aiFailedToGenerate": "Failed to generate AI mapping suggestions",
   "aiNoEstimateTitle": "No estimate to analyze",
   "aiNoEstimateHint": "Import and parse an estimate first",
@@ -34,7 +33,6 @@
   "aiNoSuggestionsHint": "Your estimate appears to be well-structured, or try re-analyzing",
   "aiAppliedSuggestionsTitle": "Applied Suggestions",
   "aiSuggestionApplied": "Applied AI suggestion: {{field}} → {{value}}",
-
   "comparisonNoEstimatesTitle": "No estimates to compare",
   "comparisonNoEstimatesHint": "Import two cost estimates to enable comparison",
   "comparisonTitle": "Estimate Comparison",
@@ -55,7 +53,6 @@
   "diffUnitPrice": "unit price",
   "diffLineTotal": "line total",
   "diffDescription": "description",
-
   "loadEstimatesFailed": "Failed to load saved cost estimates",
   "deleteEstimateTitle": "Delete cost estimate?",
   "deleteEstimateDescription": "This cost estimate will be permanently deleted. This action cannot be undone.",
@@ -86,7 +83,6 @@
   "exportStepTitle": "Export Estimate",
   "noEstimateLoaded": "No cost estimate loaded",
   "clickNewEstimateHint": "Click “New Estimate” to import an Excel file",
-
   "exportSaveToNotebookSuccess": "Cost estimate saved to notebook successfully",
   "exportSaveToNotebookFailed": "Failed to save cost estimate to notebook",
   "notebookProjectLabel": "**Project:**",
@@ -120,7 +116,6 @@
   "exportFormatExcelDesc": "Full workbook with formatting, multiple sheets, formulas preserved",
   "exportFormatCsvDesc": "Single sheet, plain text, best for data analysis",
   "saveToNotebookButton": "Save to Notebook",
-
   "filesTooLargeError": "Files must be smaller than 10MB. Large files: {{files}}",
   "filesRejectedError": "Some files were rejected: {{reasons}}",
   "compareModeMaxFilesError": "Comparison mode supports maximum 2 files",
@@ -141,7 +136,6 @@
   "supportedFormatsHeading": "Supported formats:",
   "supportedFormatExcelDesc": "Excel Workbook (.xlsx, .xls) - Full parsing with formulas",
   "supportedFormatCsvDesc": "CSV (.csv) - Best-effort import, may need manual mapping",
-
   "totalCostTitle": "Total Cost",
   "totalCostSubtitle": "Total for all sections",
   "tableHeaderCode": "Code",
@@ -157,7 +151,6 @@
   "moreIssuesOther": "+{{n}} more issues",
   "noSheetsToDisplay": "No sheets to display",
   "importFileFirstHint": "Import a file first",
-
   "loadVersionHistoryFailed": "Failed to load version history",
   "restoredVersionMessage": "Restored version {{version}}",
   "restoreVersionFailed": "Failed to restore version",
@@ -182,5 +175,19 @@
   "restoringLabel": "Restoring…",
   "restoreButton": "Restore",
   "noEstimateLoadedVersion": "No estimate loaded",
-  "loadEstimateToViewHistory": "Load an estimate to view version history"
+  "loadEstimateToViewHistory": "Load an estimate to view version history",
+  "comparisonPriceLevel": "Price level (vísitala)",
+  "comparisonFromIndexation": "Explained by indexation",
+  "comparisonFromScope": "Scope / rate change",
+  "comparisonNoIndex": "One of these revisions records no vísitala, so indexation and scope change cannot be told apart. Set the price level on both to see the split.",
+  "comparisonTotalsDisagree": "The stated grand total does not match the sum of the matched lines — expected when a workbook repeats its rows on a second sheet, but the two figures measure different things.",
+  "priceLevelTitle": "Price level (vísitala)",
+  "priceLevelNotSet": "No vísitala recorded — this estimate cannot be brought forward or compared on price level.",
+  "priceLevelStale": "This index is {{days}} days old. Re-index before quoting the total.",
+  "priceLevelIndexPlaceholder": "e.g. 129,5",
+  "priceLevelDateLabel": "Index date",
+  "priceLevelLabelPlaceholder": "e.g. Byggingarvísitala",
+  "priceLevelHint": "The index number itself, not a percentage. Saved with the estimate.",
+  "priceLevelSaved": "Price level updated.",
+  "priceLevelInvalid": "Enter the vísitala as a positive number, e.g. 129,5."
 }

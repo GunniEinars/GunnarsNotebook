@@ -53,6 +53,16 @@ import {
 import { formatDate, formatTime } from './dateFormat';
 import { isOpenTask, isCompletedTask } from './taskStatus';
 import { formatCurrency } from './currencyFormat';
+import {
+  applyPriceIndex,
+  diffEstimates,
+  formatIndexStamp,
+  isStaleIndex,
+  hydrateStoredEstimate,
+  readIndexStamp,
+  reconcileEstimate,
+} from './costEstimate';
+import type { PriceIndexStamp } from '@/shared/types/estimate';
 import { diffUpdate } from './updateDiff';
 
 // Re-export for backward compatibility with existing imports
@@ -155,6 +165,28 @@ async function resolveRegisterTarget(opts: {
  * Returns undefined rather than a guess when nothing matches; callers decide
  * whether the project is required.
  */
+// ── Cost estimate helpers ────────────────────────────────────────────────────
+//
+// A `cost_estimates` row stores the whole EstimateDocument as `data_json`, so
+// the vísitala rides inside it and needed no migration — the same trick
+// `projectProfile` uses inside `projects.metadata`.
+
+/** The vísitala stamp on a DB row, reading through its `dataJson`. */
+function readEstimateIndexStamp(rowLike: any): PriceIndexStamp | null {
+  return readIndexStamp(hydrateStoredEstimate(rowLike));
+}
+
+/** Resolve an estimate by id or title, or refuse with the candidate list. */
+async function resolveEstimateTarget(args: Record<string, any>) {
+  return resolveRegisterTarget({
+    channel: 'costEstimate:list',
+    entityLabel: 'cost estimate',
+    args,
+    lookupKeys: ['estimateName'],
+    labelOf: (e: any) => `${e.title ?? 'Untitled'}${e.version ? ` (v${e.version})` : ''}`,
+  });
+}
+
 async function resolveProjectRef(
   projectId?: unknown,
   projectName?: unknown
@@ -1919,20 +1951,44 @@ export class ToolExecutor {
         }
 
         case 'list_cost_estimates': {
-          const ceProjectId = toolCall.args.projectId;
+          // The old version listed a title and a total and NO ID, so a follow-up
+          // "summarise that one" had nothing to address — the `list_tasks`
+          // grounding defect, on the register that holds the largest number in
+          // the project. It also withheld the vísitala, which is the one field
+          // that says whether the total means anything today.
+          const ceProject = await resolveProjectRef(
+            toolCall.args.projectId,
+            (toolCall.args as any)._projectName
+          );
           const estimates =
             (await tauriAdapter.invoke<any>(
               'costEstimate:list',
-              ceProjectId ? { projectId: ceProjectId } : {}
+              ceProject ? { projectId: ceProject } : {}
             )) || [];
-          if (estimates.length === 0) return { content: 'No cost estimates found.' };
+          if (estimates.length === 0) {
+            return {
+              content: ceProject
+                ? 'No cost estimates are recorded for that project yet. They are imported from a workbook on the project\'s Kostnaðaráætlun tab.'
+                : 'No cost estimates found.',
+            };
+          }
+          recordListing('cost estimate', estimates.map((e: any) => ({ id: e.id, label: e.title })));
           const ceLines = estimates
-            .map(
-              (e: any) =>
-                `- [v${e.version}] ${e.title} — ${formatCurrency(e.grandTotal, 'ISK')} (${e.sheetCount} sheets, ${e.itemCount} items)`
-            )
+            .map((e: any) => {
+              const stamp = readEstimateIndexStamp(e);
+              const idx = stamp
+                ? `${formatIndexStamp(stamp)}${isStaleIndex(stamp) ? ' — STALE' : ''}`
+                : 'no vísitala recorded';
+              return (
+                `- [v${e.version}] ${e.title} (ID: ${e.id}) — ${formatCurrency(e.grandTotal, 'ISK')} ` +
+                `· ${e.itemCount} items · ${idx}`
+              );
+            })
             .join('\n');
-          return { content: `Found ${estimates.length} cost estimate(s):\n${ceLines}` };
+          return {
+            content:
+              `Found ${estimates.length} cost estimate(s) (today is ${new Date().toISOString().split('T')[0]}):\n${ceLines}`,
+          };
         }
 
         case 'delete_cost_estimate': {
@@ -1944,28 +2000,257 @@ export class ToolExecutor {
         }
 
         case 'summarize_cost_estimate': {
-          const seId = toolCall.args.id as string;
-          if (!seId) return { content: 'Error: Cost estimate ID is required.' };
-          const est = (await tauriAdapter.invoke<any>('costEstimate:get', seId)) as any;
-          if (!est) return { content: `Cost estimate ${seId} not found.` };
-          let summary = `Cost Estimate: "${est.title}" (v${est.version})\n`;
+          // Resolves by id OR title — a PM says "the verkfræðifaga one", never a
+          // UUID — and refuses rather than guessing, like every register write.
+          const seTarget = await resolveEstimateTarget(toolCall.args as Record<string, any>);
+          if (!seTarget.ok) return { content: seTarget.message, metadata: { notApplied: true } };
+          const est = (await tauriAdapter.invoke<any>('costEstimate:get', seTarget.id)) as any;
+          if (!est) return { content: `Cost estimate ${seTarget.id} not found.` };
+
+          const stamp = readEstimateIndexStamp(est);
+          let summary = `Cost Estimate: "${est.title}" (v${est.version}, ID: ${est.id})\n`;
           summary += `Status: ${est.status}\n`;
           summary += `Grand Total: ${formatCurrency(est.grandTotal, 'ISK')}\n`;
+          // The index is not decoration: a total without the price level it was
+          // struck at cannot be compared to anything or quoted to a client.
+          summary += `Price level: ${formatIndexStamp(stamp)}\n`;
+          if (isStaleIndex(stamp)) {
+            summary +=
+              'WARNING: that vísitala is more than six months old — re-index before quoting this total.\n';
+          } else if (!stamp) {
+            summary +=
+              'NOTE: no vísitala is recorded, so this estimate cannot be brought forward or compared on price level.\n';
+          }
           summary += `Sheets: ${est.sheetCount} | Rows: ${est.rowCount} | Items: ${est.itemCount}\n`;
           if (est.notes) summary += `Notes: ${est.notes}\n`;
-          // Parse dataJson for section breakdown if available
-          try {
-            const data = JSON.parse(est.dataJson);
-            if (data.summaryTotals && data.summaryTotals.length > 0) {
-              summary += '\nSection Breakdown:\n';
-              for (const section of data.summaryTotals) {
-                summary += `  ${section.code} ${section.label}: ${formatCurrency(section.total, 'ISK')}\n`;
-              }
+
+          const seDoc = hydrateStoredEstimate(est);
+          if (seDoc && seDoc.summaryTotals.length > 0) {
+            summary += '\nSection breakdown (verkþáttur):\n';
+            for (const section of seDoc.summaryTotals) {
+              summary += `  ${section.code ? `${section.code} ` : ''}${section.label}: ${formatCurrency(section.total, 'ISK')}\n`;
             }
-          } catch {
-            /* dataJson may not be parseable */
           }
           return { content: summary };
+        }
+
+        case 'compare_cost_estimates': {
+          const ccProject = await resolveProjectRef(
+            toolCall.args.projectId,
+            (toolCall.args as any)._projectName
+          );
+          const all =
+            (await tauriAdapter.invoke<any[]>(
+              'costEstimate:list',
+              ccProject ? { projectId: ccProject } : {}
+            )) || [];
+          if (all.length < 2) {
+            return {
+              content:
+                `Only ${all.length} cost estimate(s) recorded${ccProject ? ' for that project' : ''} — ` +
+                'comparing revisions needs two. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+
+          // Explicit ids win; otherwise take the two most recent, oldest as the
+          // baseline. Never silently compare a row to itself.
+          const byId = (id: unknown) =>
+            typeof id === 'string' ? all.find((e) => e.id === id.trim()) : undefined;
+          const sorted = [...all].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+          const toRow = byId(toolCall.args.toId) ?? sorted[0];
+          const fromRow = byId(toolCall.args.fromId) ?? sorted[1];
+          if (!fromRow || !toRow || fromRow.id === toRow.id) {
+            return {
+              content:
+                'Could not identify two distinct estimates to compare. Call list_cost_estimates and pass fromId and toId. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+
+          const fromFull = (await tauriAdapter.invoke<any>('costEstimate:get', fromRow.id)) as any;
+          const toFull = (await tauriAdapter.invoke<any>('costEstimate:get', toRow.id)) as any;
+          const fromDoc = hydrateStoredEstimate(fromFull);
+          const toDoc = hydrateStoredEstimate(toFull);
+          if (!fromDoc || !toDoc) {
+            return {
+              content:
+                'One of those estimates has no parsed workbook stored, so there are no lines to compare. ' +
+                'Re-import it on the Kostnaðaráætlun tab. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+
+          // ALL arithmetic below is done by lib/costEstimate — never by the model.
+          const diff = diffEstimates(fromDoc, toDoc);
+          const isk = (n: number) => formatCurrency(n, 'ISK');
+
+          let out = `Comparing "${fromRow.title}" (v${fromRow.version}) → "${toRow.title}" (v${toRow.version}):\n\n`;
+          out += `Matched line totals: ${isk(diff.leftTotal)} → ${isk(diff.rightTotal)} = ${isk(diff.delta)}\n`;
+          if (typeof diff.leftGrandTotal === 'number' && typeof diff.rightGrandTotal === 'number') {
+            out += `Stated grand totals: ${isk(diff.leftGrandTotal)} → ${isk(diff.rightGrandTotal)}\n`;
+          }
+          if (diff.totalsDisagree) {
+            out +=
+              'NOTE: the stated grand total does not match the sum of the matched lines. That is expected when a ' +
+              'workbook repeats its rows on a second sheet (e.g. "Deilt á hús"), but it means the line-level delta ' +
+              'and the headline delta measure different things — say so rather than presenting one as the other.\n';
+          }
+
+          if (diff.attribution.available) {
+            const a = diff.attribution;
+            out += `\nPrice level: vísitala ${a.leftIndex!.value} → ${a.rightIndex!.value} (factor ${a.factor!.toFixed(4)})\n`;
+            out += `  Explained by indexation: ${isk(a.indexDelta!)}\n`;
+            out += `  NOT explained by indexation (scope or rate): ${isk(a.scopeDelta!)}  <-- this is the number to discuss\n`;
+          } else {
+            out +=
+              '\nPrice level: cannot attribute the change — ' +
+              (diff.attribution.leftIndex ? '' : 'the older estimate ') +
+              (diff.attribution.rightIndex ? '' : 'the newer estimate ') +
+              'records no vísitala, so indexation and scope change cannot be told apart.\n';
+          }
+
+          out += `\nLines: ${diff.added.length} added, ${diff.removed.length} removed, ${diff.changed.length} changed, ${diff.renamed.length} renamed, ${diff.unchanged.length} unchanged\n`;
+          if (diff.renamed.length > 0) {
+            out += 'Renamed (same Númer, new wording — NOT a new line):\n';
+            for (const r of diff.renamed.slice(0, 10)) {
+              out += `  • ${r.code ?? '—'} "${r.previousDescription}" → "${r.description}": ${isk(r.delta)}\n`;
+            }
+          }
+          out += '\nLargest movements:\n';
+          for (const r of diff.topMovements) {
+            const tag = r.kind === 'added' ? ' [NEW]' : r.kind === 'removed' ? ' [REMOVED]' : '';
+            out += `  • ${r.code ? `${r.code} ` : ''}${r.description}${tag}: ${isk(r.leftTotal)} → ${isk(r.rightTotal)} = ${isk(r.delta)}\n`;
+          }
+          return { content: out };
+        }
+
+        case 'reconcile_estimate': {
+          const rcProject = await resolveProjectRef(
+            toolCall.args.projectId,
+            (toolCall.args as any)._projectName
+          );
+          if (!rcProject) {
+            return {
+              content:
+                'Which project? Reconciling needs a project so the budget and change orders can be read. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          const projects = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
+          const proj = projects.find((p: any) => p.id === rcProject);
+
+          const rcEstimates =
+            (await tauriAdapter.invoke<any[]>('costEstimate:list', { projectId: rcProject })) || [];
+          const chosen =
+            (typeof toolCall.args.estimateId === 'string'
+              ? rcEstimates.find((e) => e.id === toolCall.args.estimateId)
+              : undefined) ??
+            [...rcEstimates].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
+
+          const cos = (await tauriAdapter.invoke<any[]>('co:list', { projectId: rcProject })) || [];
+          const stamp = chosen ? readEstimateIndexStamp(chosen) : null;
+
+          // Scope movement comes from the diff of the two most recent revisions,
+          // when there are two — computed, never estimated by the model.
+          let scopeDelta: number | undefined;
+          const sortedEst = [...rcEstimates].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+          if (sortedEst.length >= 2) {
+            const [newer, older] = sortedEst;
+            const a = hydrateStoredEstimate(await tauriAdapter.invoke<any>('costEstimate:get', older.id));
+            const b = hydrateStoredEstimate(await tauriAdapter.invoke<any>('costEstimate:get', newer.id));
+            if (a && b) {
+              const d = diffEstimates(a, b);
+              if (d.attribution.available) scopeDelta = d.attribution.scopeDelta;
+            }
+          }
+
+          const rc = reconcileEstimate({
+            projectName: proj?.name,
+            budget: proj?.budget ?? null,
+            estimateTotal: chosen?.grandTotal ?? null,
+            scopeDelta,
+            changeOrders: cos,
+            indexIsStale: isStaleIndex(stamp),
+            indexLabel: formatIndexStamp(stamp),
+          });
+
+          const isk = (n: number) => formatCurrency(n, 'ISK');
+          let out = `Reconciliation for "${proj?.name ?? rcProject}":\n`;
+          out += `  Budget:               ${rc.budget === null ? 'not set' : isk(rc.budget)}\n`;
+          out += `  Approved change orders: ${isk(rc.approvedCoTotal)}\n`;
+          out += `  Authorised total:     ${rc.authorisedTotal === null ? 'n/a' : isk(rc.authorisedTotal)}\n`;
+          out += `  Current estimate:     ${rc.estimateTotal === null ? 'none recorded' : isk(rc.estimateTotal)}`;
+          if (chosen) out += ` ("${chosen.title}" v${chosen.version}, ID: ${chosen.id})`;
+          out += '\n';
+          if (rc.variance !== null) {
+            out += `  Variance:             ${isk(rc.variance)}${rc.variancePercent !== null ? ` (${rc.variancePercent.toFixed(1)}%)` : ''}\n`;
+          }
+          out += `  Awaiting decision:    ${isk(rc.pendingCoTotal)}\n`;
+          out += rc.findings.length
+            ? `\nFindings:\n${rc.findings.map((f) => `  [${f.severity.toUpperCase()}] ${f.message}`).join('\n')}`
+            : '\nNo discrepancies found.';
+          return { content: out };
+        }
+
+        case 'update_estimate_index': {
+          // The one estimate WRITE Atlas can make. It is safe because it never
+          // overwrites: a re-index saves a NEW version and leaves the old price
+          // level on the record, so there is nothing to undo and nothing to
+          // approve. The arithmetic is `applyPriceIndex`, which refuses an
+          // implausible factor rather than rescaling a contract figure.
+          const uiTarget = await resolveEstimateTarget(toolCall.args as Record<string, any>);
+          if (!uiTarget.ok) return { content: uiTarget.message, metadata: { notApplied: true } };
+
+          const uiRow = (await tauriAdapter.invoke<any>('costEstimate:get', uiTarget.id)) as any;
+          const uiDoc = hydrateStoredEstimate(uiRow);
+          if (!uiDoc) {
+            return {
+              content:
+                `"${uiRow?.title ?? uiTarget.id}" has no parsed workbook stored, so there are no rates to re-index. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+
+          const stamp: PriceIndexStamp = {
+            value: Number(toolCall.args.index),
+            date: typeof toolCall.args.indexDate === 'string' ? toolCall.args.indexDate : undefined,
+            label: typeof toolCall.args.indexLabel === 'string' ? toolCall.args.indexLabel : undefined,
+            source: typeof toolCall.args.indexSource === 'string' ? toolCall.args.indexSource : undefined,
+          };
+
+          const applied = applyPriceIndex(uiDoc, stamp);
+          if (!applied.ok) {
+            return { content: applied.message, metadata: { notApplied: true } };
+          }
+
+          const saved = await tauriAdapter.invoke<any>('costEstimate:create', {
+            projectId: uiRow.projectId,
+            title: uiRow.title,
+            version: (uiRow.version ?? 1) + 1,
+            status: uiRow.status,
+            grandTotal: applied.newGrandTotal,
+            sheetCount: uiRow.sheetCount,
+            rowCount: uiRow.rowCount,
+            itemCount: uiRow.itemCount,
+            dataJson: JSON.stringify(applied.document),
+            notes:
+              `Re-indexed from vísitala ${applied.from.value} to ${applied.to.value} ` +
+              `(factor ${applied.factor.toFixed(4)}).` + (uiRow.notes ? ` ${uiRow.notes}` : ''),
+          });
+          if (!saved?.id) {
+            return { content: 'Failed to save the re-indexed estimate. Nothing was changed.', metadata: { notApplied: true } };
+          }
+          emitDataChanged({ type: 'all', action: 'create', id: saved.id });
+
+          const isk = (n: number) => formatCurrency(n, 'ISK');
+          return {
+            content:
+              `Re-indexed "${uiRow.title}" from vísitala ${applied.from.value} to ${applied.to.value} ` +
+              `(factor ${applied.factor.toFixed(4)}) across ${applied.changedRows} lines.\n` +
+              `Total: ${isk(applied.previousGrandTotal)} → ${isk(applied.newGrandTotal)}\n` +
+              `Saved as v${saved.version} (ID: ${saved.id}). The previous version is unchanged and still on the record.`,
+          };
         }
 
         case 'save_cost_estimate_to_notebook': {

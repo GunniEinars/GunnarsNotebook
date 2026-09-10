@@ -74,9 +74,9 @@ describe('register coverage', () => {
     // list: the point is that adding a register forces a decision about the
     // handover, rather than the handover silently staying behind.
     expect([...HANDOVER_SECTIONS].sort()).toEqual([
-      'changeOrders', 'contacts', 'coordination', 'deliverables', 'disciplines',
-      'events', 'meetingMinutes', 'notes', 'procurement', 'rfi', 'risks',
-      'submittals', 'tasks', 'transmittals',
+      'changeOrders', 'contacts', 'coordination', 'costEstimates', 'deliverables',
+      'disciplines', 'events', 'meetingMinutes', 'notes', 'procurement', 'rfi',
+      'risks', 'submittals', 'tasks', 'transmittals',
     ]);
   });
 
@@ -89,6 +89,8 @@ describe('register coverage', () => {
       'coordinationMilestone:list', 'coordinationInterface:list',
       'contact:list', 'meetingMinutes:list', 'deliverable_list',
       'discipline:list', 'task:list', 'note:list', 'event:list',
+      // The largest number on the project, absent from the handover until v3.45.0.
+      'costEstimate:list',
     ]) {
       expect(asked, `handover never asked for ${cmd}`).toContain(cmd);
     }
@@ -100,6 +102,7 @@ describe('register coverage', () => {
       'RFI register', 'Change orders', 'Transmittal register', 'Submittal register',
       'Risk register', 'Procurement', 'Design coordination', 'Meeting minutes',
       'Key contacts', 'Deliverables', 'Open tasks', 'Key notes',
+      'Kostnaðaráætlun',
     ]) {
       expect(html, `no section headed "${heading}"`).toContain(heading);
     }
@@ -111,6 +114,40 @@ describe('register coverage', () => {
     expect(html).toContain('No contacts linked to this project.');
     expect(html).toContain('No meeting minutes recorded for this project.');
     expect(html).toContain('No deliverables recorded for this project.');
+    expect(html).toContain('No cost estimate recorded for this project.');
+  });
+
+  it('carries the cost estimate, its total AND the vísitala it is quoted at', async () => {
+    // A total without its price level cannot be compared to anything or quoted
+    // to a client, and an incoming PM cannot recover it after the fact. Real
+    // M-Hús figures: 1.198.697.302 kr. at vísitala 129,5.
+    rows['costEstimate:list'] = [
+      {
+        id: 'e1',
+        projectId: PROJECT,
+        title: 'M-Hús kostnaðaráætlun verkfræðifaga',
+        version: 2,
+        status: 'parsed',
+        grandTotal: 1_198_697_302,
+        updatedAt: Date.now(),
+        notes: '',
+        dataJson: JSON.stringify({
+          sheets: [],
+          summaryTotals: [],
+          metadata: { priceIndex: { value: 129.5, date: '2026-08-01' } },
+        }),
+      },
+    ];
+
+    const html = await generate();
+    expect(html).toContain('Kostnaðaráætlun');
+    expect(html).toContain('M-Hús kostnaðaráætlun verkfræðifaga');
+    // Money through formatCurrency — never a raw integer, and never USD.
+    expect(html).toContain('1.198.697.302');
+    expect(html).toContain('kr.');
+    expect(html).not.toContain('$1,198,697,302');
+    // The price level, with an Icelandic decimal comma.
+    expect(html).toContain('vísitala 129,5');
   });
 
   it('carries the newer registers all the way into the document', async () => {
