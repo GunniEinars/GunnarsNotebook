@@ -2444,7 +2444,15 @@ export class ToolExecutor {
               `Found ${result.length} results for "${toolCall.args.query}":\n` +
               result
                 .slice(0, 10)
-                .map((r: any) => `- [${r.type}] ${r.title}${r.projectId ? ' (in project)' : ''}`)
+                // Rust `search_global` emits `{ id, name, type }` for all four row
+                // kinds — projects, tasks, notes, events. This read `r.title` and
+                // `r.projectId`, neither of which that command has ever returned, so
+                // EVERY result rendered as "- [task] undefined" and Atlas's only
+                // advertised general search answered with a list of `undefined`.
+                // `||` not `??`: a blank name must fall through to the id, not
+                // render as an empty label. The id is included because a search hit
+                // Atlas cannot then address is a hit it has to invent an id for.
+                .map((r: any) => `- [${r.type}] ${r.name || r.title || '(untitled)'} (ID: ${r.id})`)
                 .join('\n') +
               (result.length > 10 ? `\n... and ${result.length - 10} more results` : ''),
           };

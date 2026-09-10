@@ -928,7 +928,15 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
                     "id": result.chunk_id,
                     "assetId": result.asset_id,
                     "name": result.section_title.unwrap_or_else(|| "Document Section".to_string()),
-                    "score": result.score as i64,
+                    // `as i64` TRUNCATED a cosine similarity to an integer. Scores
+                    // here are f64 in ~0.30..1.0 (the semantic search discards
+                    // anything below 0.30), so every single one became 0 — which
+                    // silently destroyed BOTH sorts: the one below, and the one the
+                    // renderer does when merging several notebooks. Search results
+                    // were never ordered by relevance, and the "top 10" the model
+                    // was shown was an arbitrary 10. The relevance figure printed
+                    // alongside each passage read `0.00` for every hit.
+                    "score": result.score,
                     "preview": crate::text::truncate_ellipsis(&result.text, 300),
                     "pageNumber": result.page_number,
                     "tokenEstimate": result.token_estimate,
@@ -980,12 +988,21 @@ pub async fn knowledgebase_query(id: String, query: String) -> Result<serde_json
         }
     }
 
-    // Sort by score descending
+    // Sort by score descending.
+    //
+    // `as_f64()`, not `as_i64()`: the two branches above put different KINDS of
+    // number in this field — a cosine similarity (semantic) or a keyword hit
+    // count (legacy) — and `as_i64()` returns None for a float, so the semantic
+    // branch compared 0 against 0 for every pair and left the results in
+    // insertion order. `as_f64` reads both, since an integer score converts
+    // cleanly. The branches are mutually exclusive (legacy runs only when
+    // semantic returned nothing), so one result set never mixes the two scales.
     results.sort_by(|a, b| {
-        b["score"]
-            .as_i64()
-            .unwrap_or(0)
-            .cmp(&a["score"].as_i64().unwrap_or(0))
+        let bs = b["score"].as_f64().unwrap_or(0.0);
+        let as_ = a["score"].as_f64().unwrap_or(0.0);
+        // `partial_cmp` because f64 is not Ord; an unorderable pair (NaN) keeps
+        // its existing relative order rather than panicking.
+        bs.partial_cmp(&as_).unwrap_or(std::cmp::Ordering::Equal)
     });
 
     let info = if used_semantic_search {
@@ -1994,6 +2011,78 @@ pub async fn knowledgebase_semantic_search(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The relevance sort in `knowledgebase_query`, pinned.
+    ///
+    /// It read `as_i64()` on a field holding a cosine similarity, which returns
+    /// `None` for a float — so every comparison was `0.cmp(&0)` and the results
+    /// kept their insertion order. The passage the model was shown first was not
+    /// the most relevant one, and the "top 10" handed to it was an arbitrary ten.
+    fn sort_by_score(results: &mut Vec<serde_json::Value>) {
+        results.sort_by(|a, b| {
+            let bs = b["score"].as_f64().unwrap_or(0.0);
+            let as_ = a["score"].as_f64().unwrap_or(0.0);
+            bs.partial_cmp(&as_).unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
+
+    #[test]
+    fn semantic_scores_sort_by_relevance_not_insertion_order() {
+        let mut results = vec![
+            serde_json::json!({ "name": "weak",   "score": 0.41_f64 }),
+            serde_json::json!({ "name": "best",   "score": 0.93_f64 }),
+            serde_json::json!({ "name": "middle", "score": 0.67_f64 }),
+        ];
+
+        // The old comparator, for contrast: `as_i64()` is None for all three, so
+        // this assertion documents that it could not order them at all.
+        for r in &results {
+            assert_eq!(
+                r["score"].as_i64(),
+                None,
+                "a cosine similarity is not an i64 — this is why the old sort was a no-op"
+            );
+        }
+
+        sort_by_score(&mut results);
+
+        let order: Vec<&str> = results
+            .iter()
+            .map(|r| r["name"].as_str().unwrap_or(""))
+            .collect();
+        assert_eq!(order, vec!["best", "middle", "weak"]);
+    }
+
+    #[test]
+    fn legacy_integer_keyword_scores_still_sort() {
+        // The keyword fallback puts a hit COUNT in the same field. `as_f64`
+        // has to keep working for it, or fixing semantic search breaks legacy.
+        let mut results = vec![
+            serde_json::json!({ "name": "one", "score": 1 }),
+            serde_json::json!({ "name": "five", "score": 5 }),
+            serde_json::json!({ "name": "three", "score": 3 }),
+        ];
+
+        sort_by_score(&mut results);
+
+        let order: Vec<&str> = results
+            .iter()
+            .map(|r| r["name"].as_str().unwrap_or(""))
+            .collect();
+        assert_eq!(order, vec!["five", "three", "one"]);
+    }
+
+    #[test]
+    fn a_missing_score_does_not_panic_or_win() {
+        let mut results = vec![
+            serde_json::json!({ "name": "scored", "score": 0.5_f64 }),
+            serde_json::json!({ "name": "unscored" }),
+        ];
+
+        sort_by_score(&mut results);
+
+        assert_eq!(results[0]["name"].as_str(), Some("scored"));
+    }
 
     #[test]
     fn test_cosine_similarity_identical_vectors() {

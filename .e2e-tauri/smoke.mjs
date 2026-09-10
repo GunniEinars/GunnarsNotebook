@@ -323,7 +323,91 @@ async function main() {
     }
     console.log(`[e2e] document library ✓ (${written.fileName}, ${written.bytes} bytes, listed back)`);
 
-    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation and the generated-document library verified end-to-end.');
+    // ── Search contracts: the field names and number types the tools depend on ──
+    //
+    // `global_search` rendered `r.title` and `r.projectId` for every result.
+    // `search_global` has never returned either — it emits `{ id, name, type }`
+    // for all four row kinds — so Atlas's only advertised general search answered
+    // with a list of `undefined`. Nothing caught it: `invoke` returns `any`, so
+    // tsc sees two valid sides, and the dev mock in `mockElectron.ts` returned
+    // `title`, which certified the bug in the browser. Only a real call to the
+    // real command can pin this, so pin it here.
+    console.log('[e2e] asserting the search IPC contracts …');
+    const hits = await invoke(driver, 'search_global', { query: 'E2E Smoke Project' });
+    if (!Array.isArray(hits) || hits.length === 0) {
+      throw new Error(`search_global returned nothing for a project that exists: ${JSON.stringify(hits)}`);
+    }
+    for (const hit of hits) {
+      if (typeof hit.name !== 'string' || hit.name.length === 0) {
+        throw new Error(
+          `search_global row has no usable "name" — the global_search tool renders it, ` +
+          `and would print "undefined": ${JSON.stringify(hit)}`,
+        );
+      }
+      if (typeof hit.id !== 'string' || hit.id.length === 0) {
+        throw new Error(`search_global row has no "id", so a hit cannot be acted on: ${JSON.stringify(hit)}`);
+      }
+      if (typeof hit.type !== 'string') {
+        throw new Error(`search_global row has no "type": ${JSON.stringify(hit)}`);
+      }
+    }
+    if (!hits.some((h) => h.name.includes('E2E Smoke Project'))) {
+      throw new Error(`search_global did not find the project by name: ${JSON.stringify(hits.map((h) => h.name))}`);
+    }
+    console.log(`[e2e]   search_global ✓ (${hits.length} hits, all with name+id+type)`);
+
+    // `knowledgebase_query` is what `search_knowledge_base` calls — the tool that
+    // was implemented, gated, and advertised to nobody, so Atlas was never told it
+    // could read a document. Its `score` was emitted as `result.score as i64`,
+    // truncating a cosine similarity to 0 and killing the relevance sort on both
+    // sides of the IPC boundary.
+    //
+    // NOTE: this exercises the LEGACY keyword branch, because the semantic branch
+    // needs chunk embeddings (an Ollama round-trip) that this harness deliberately
+    // does not depend on. The f64 semantic path is pinned by the Rust unit tests
+    // in `commands::knowledge::tests`. What this proves is the envelope and that
+    // `score` arrives as a number the renderer can sort and format.
+    await invoke(driver, 'knowledgebase_add_document', {
+      data: {
+        knowledgeBaseId: kb.id,
+        name: 'E2E Útboðsskjal.md',
+        content: 'Steypa skal vera í styrkleikaflokki C30/37 samkvæmt ÍST EN 206.',
+        type: 'text',
+      },
+    });
+    const q = await invoke(driver, 'knowledgebase_query', { id: kb.id, query: 'styrkleikaflokki' });
+    if (!q || !Array.isArray(q.results)) {
+      throw new Error(`knowledgebase_query returned no results envelope: ${JSON.stringify(q)}`);
+    }
+    if (q.results.length === 0) {
+      throw new Error('knowledgebase_query found nothing for a keyword that is in the document');
+    }
+    for (const r of q.results) {
+      if (typeof r.name !== 'string') {
+        throw new Error(`query result has no "name" — the tool renders it: ${JSON.stringify(r)}`);
+      }
+      if (typeof r.preview !== 'string' || r.preview.length === 0) {
+        throw new Error(
+          `query result has no "preview" — without the passage text the tool ` +
+          `answers a document question with only a filename: ${JSON.stringify(r)}`,
+        );
+      }
+      if (typeof r.score !== 'number') {
+        throw new Error(
+          `query result "score" is ${typeof r.score}, not a number — both relevance ` +
+          `sorts read it: ${JSON.stringify(r)}`,
+        );
+      }
+    }
+    // Icelandic content must survive ingest → SQLite → query → preview intact.
+    if (!q.results.some((r) => r.preview.includes('styrkleikaflokki'))) {
+      throw new Error(
+        `the matched passage did not survive to the preview: ${JSON.stringify(q.results.map((r) => r.preview))}`,
+      );
+    }
+    console.log(`[e2e]   knowledgebase_query ✓ (${q.results.length} result(s), name+preview+numeric score, Icelandic intact)`);
+
+    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library and both search IPC contracts verified end-to-end.');
   } catch (err) {
     failed = true;
     console.error('\n[e2e] ❌ SMOKE TEST FAILED:', err?.message || err);

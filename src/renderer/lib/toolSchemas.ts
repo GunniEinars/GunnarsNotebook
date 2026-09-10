@@ -953,6 +953,53 @@ const CHAT_TOOLS: ToolSchema[] = [
       },
     },
   },
+  // ── Notebook sources (reading what the project's documents actually say) ───
+  // `search_knowledge_base` and `list_knowledge_bases` were implemented in
+  // `toolExecutor` and present in the `isValidToolName` gate, but advertised to
+  // NOBODY — so Atlas was never told it could read a notebook on purpose. The
+  // only document route left was `ragService.detectRAGQuery`, an English-only
+  // regex, in an app whose sources are Icelandic. Asked what an útboðsskjal says,
+  // Atlas had no tool that reads it and no retrieved context either — the exact
+  // shape of "a tool must return the field the question is about", one level up:
+  // a question whose answer is in the documents needs a route INTO the documents.
+  {
+    type: 'function',
+    function: {
+      name: 'search_knowledge_base',
+      description:
+        "Search the text of the project's uploaded documents (notebook sources: drawings registers, specifications, tender documents, minutes, contracts) and return the matching passages with their document name and page. Use this whenever the answer is in a document rather than in a register row — what a specification requires, what was agreed in a document, what a drawing list contains. Quote what it returns; never answer a document question without calling this first.",
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description:
+              'What to look for, in the language of the documents. Icelandic sources need Icelandic search terms.',
+          },
+          projectId: {
+            type: 'string',
+            description:
+              "Project ID or name — searches every notebook linked to that project. Use this when the user names a project.",
+          },
+          knowledgeBaseId: {
+            type: 'string',
+            description:
+              'A specific notebook to search. Defaults to the notebook currently open, if any.',
+          },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_knowledge_bases',
+      description:
+        'List the notebooks (document collections) that exist, with their ids. Call this when you need a knowledgeBaseId for search_knowledge_base and the user has not named one.',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
   {
     type: 'function',
     function: {
@@ -1956,6 +2003,11 @@ const LOCAL_TOOL_NAMES = new Set([
   'search_notes',
   // Search / utility
   'global_search',
+  // Reading the project's own documents is not a long-tail nicety — it is the
+  // notebook's whole purpose, and offline is meant to be a fallback, not a
+  // downgrade. Two signatures in the local catalogue is a cheap price for it.
+  'search_knowledge_base',
+  'list_knowledge_bases',
   'show_result',
   'create_document',
   'generate_document',

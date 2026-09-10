@@ -563,12 +563,20 @@ const handlers: Record<string, (input: any) => any> = {
     console.log(`[Mock] Unlinked KB ${knowledgeBaseId} from project ${projectId}`);
     return true;
   },
+  // Rust `search_global` (commands/settings.rs) keys every row `name` — for
+  // projects, tasks, notes AND events alike — and returns no `projectId`. This
+  // mock used to key them `title` and add a `projectId`, and the `global_search`
+  // tool handler was written against THIS shape: it read `r.title`, worked
+  // perfectly in the browser, and rendered "- [task] undefined" for every result
+  // in the real app. A mock that disagrees with its command is worse than no
+  // mock, because it certifies the bug. Keep this identical to the Rust shape.
   'search:global': (query: string) => {
     const results: any[] = [];
     const q = query.toLowerCase();
-    storage.projects.forEach((p: Project) => { if (p.name.toLowerCase().includes(q)) results.push({ type: 'project', title: p.name, id: p.id }); });
-    storage.tasks.forEach((t: Task) => { if (t.title.toLowerCase().includes(q)) results.push({ type: 'task', title: t.title, id: t.id, projectId: t.projectId }); });
-    storage.notes.forEach((n: Note) => { if (n.title.toLowerCase().includes(q)) results.push({ type: 'note', title: n.title, id: n.id, projectId: n.projectId }); });
+    storage.projects.forEach((p: Project) => { if (p.name.toLowerCase().includes(q)) results.push({ type: 'project', name: p.name, id: p.id }); });
+    storage.tasks.forEach((t: Task) => { if (t.title.toLowerCase().includes(q)) results.push({ type: 'task', name: t.title, id: t.id }); });
+    storage.notes.forEach((n: Note) => { if (n.title.toLowerCase().includes(q)) results.push({ type: 'note', name: n.title, id: n.id }); });
+    storage.events.forEach((e: CalendarEvent) => { if (e.title.toLowerCase().includes(q)) results.push({ type: 'event', name: e.title, id: e.id }); });
     return results;
   },
   'web:search': (query: string) => {

@@ -99,10 +99,43 @@ export class RAGService {
   }
 
   /**
-   * Detect if a query is a RAG query
+   * Detect if a query is a RAG query.
+   *
+   * Every pattern here was English-only, in an app whose sources are Icelandic
+   * tender documents, specifications and minutes. So "hvað segir útboðsskjalið um
+   * steypu?" retrieved nothing, and because no knowledge-search TOOL was
+   * advertised either (see `toolSchemas.ts`), Atlas had neither retrieved context
+   * nor a way to go and get it — it answered a document question with no document
+   * in front of it, which is the one failure mode this codebase treats as
+   * unacceptable. The tool is the real fix; these patterns are the cheap path that
+   * still has to work in both languages.
+   *
+   * Icelandic notes: `skjal` declines (skjal/skjals/skjali/skjöl/skjölum) and
+   * compounds freely (útboðsskjal, verkskjal, fundargerð), so the stems are
+   * matched with a loose suffix rather than a fixed word. `\p{L}` is required
+   * instead of `\b` for the same reason it is in `smartRouter` — `\b` is
+   * ASCII-only and never fires after ð/á/ö.
    */
   detectRAGQuery(query: string): boolean {
     const ragPatterns = [
+      // ── Icelandic ────────────────────────────────────────────────────────
+      // "hvað segir/stendur í skjalinu/útboðsskjalinu/teikningunum ..."
+      /hvað\s+(?:segir|stendur|kemur\s+fram)/i,
+      // "leitaðu í skjölunum", "finndu í gögnunum", "flettu upp"
+      /(?:leita(?:ðu|ð)?|finndu|finna|flettu\s+upp)\s+(?:í|að|upp\s+í)?\s*(?:\p{L}*(?:skjal|skjöl|gögn|gagna|teikning|fundargerð|útboð|verkskrá))/iu,
+      // Any inflection/compound of the document stems, mentioned at all
+      /\p{L}*(?:skjal(?:i|s|inu|sins|anna)?|skjöl(?:in|um|unum)?)\p{L}*/iu,
+      /\p{L}*(?:útboðsskjal|útboðsgögn|verkskrá|fundargerð|fundargerðir|teikning(?:ar|um|unum|una)?)\p{L}*/iu,
+      // "samkvæmt skjalinu/gögnunum" — "according to the document"
+      /samkvæmt\s+(?:\p{L}+\s+)?(?:skjal|gögn|teikning|fundargerð)/iu,
+      // "greindu/dragðu saman/samantekt á skjalinu"
+      /(?:greindu|greina|dragðu\s+saman|samantekt|yfirlit)\s+(?:á|um|úr|yfir)?\s*(?:\p{L}*(?:skjal|skjöl|gögn|teikning|fundargerð|pdf))/iu,
+      // "í gögnunum", "úr gögnunum okkar". The possessive TRAILS the noun in
+      // Icelandic ("gögnunum okkar", never "okkar gögnunum"), so it is not a
+      // prefix to match — and the definite dative is `gögnunum`, not `gögnum`,
+      // which is why matching the bare indefinite form missed the real phrasing.
+      /(?:í|úr|af)\s+gögnu(?:m|num)/iu,
+      // ── English ──────────────────────────────────────────────────────────
       /search\s+(?:my\s+)?(?:documents?|knowledge|notes|papers)/i,
       /find\s+(?:information|details?|content)\s+about/i,
       /what\s+(?:does|is|are)\s+(?:my|the|this)\s+\w+\s+(?:say|contain|show)/i,

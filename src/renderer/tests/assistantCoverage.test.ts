@@ -48,6 +48,21 @@ const COVERAGE: Array<{ surface: string; read: string; write: string[] }> = [
   { surface: 'Finance / hours', read: 'list_finance_rows', write: [] },
   { surface: 'Site photos', read: 'list_photos', write: [] },
   { surface: 'Schedule', read: 'check_schedule', write: ['reschedule_project'] },
+  /**
+   * The Notebook was absent from this table entirely, and that absence hid a real
+   * gap: `search_knowledge_base` and `list_knowledge_bases` were implemented in
+   * `toolExecutor` AND present in the `isValidToolName` gate, but advertised in no
+   * catalogue — so nothing ever told Atlas it could read a document on purpose.
+   * The only remaining route to a source was `ragService.detectRAGQuery`, whose
+   * every pattern was English, in an app whose documents are Icelandic. A table of
+   * "every surface Gunnar works in" that omits the document library omits the one
+   * surface the product is named after.
+   */
+  {
+    surface: 'Notebook',
+    read: 'search_knowledge_base',
+    write: ['create_document', 'generate_document'],
+  },
 ];
 
 describe('Atlas can work every surface', () => {
