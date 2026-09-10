@@ -88,6 +88,13 @@ export interface AtlasPromptOptions {
   includeAppGuide?: boolean;
   /** Absolute-priority language override from settings, if any. */
   languageRule?: string;
+  /**
+   * Names of the tools to advertise when the caller has narrowed them for this
+   * turn. LOCAL only — see `atlasRuntime/toolSelection.ts`. Omit to advertise
+   * everything, which is what cloud always does and what local falls back to
+   * whenever the turn could not be classified confidently.
+   */
+  toolSubset?: ReadonlySet<string>;
   context: AtlasLiveContext;
 }
 
@@ -138,7 +145,16 @@ export function atlasPromptSections(
   sections.push({ name: 'surface', text: mode === 'local' ? SURFACE_LOCAL : SURFACE_CLOUD });
   if (documentMode) sections.push({ name: 'documentMode', text: SURFACE_NOTEBOOK });
   if (includeAppGuide) sections.push({ name: 'appGuide', text: ATLAS_APP_GUIDE });
-  sections.push({ name: 'tools', text: `# Tools\n\n${renderToolCatalog(mode)}` });
+  // On local the catalogue is the model's ENTIRE tool knowledge and a fixed
+  // prefill cost on every turn — ~6,478 characters describing sixty tools to
+  // answer a question about one. The caller may narrow it to the turn's intent
+  // (`atlasRuntime/toolSelection.ts`). Cloud never narrows: schemas are free
+  // there, so dropping one can only cost capability.
+  const toolSubset = mode === 'local' ? options.toolSubset : undefined;
+  sections.push({
+    name: 'tools',
+    text: `# Tools\n\n${renderToolCatalog(mode, toolSubset)}`,
+  });
 
   // Volatile — always last.
   sections.push({ name: 'live', text: buildLiveSection(context) });

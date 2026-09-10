@@ -130,8 +130,18 @@ function renderTool(tool: ToolSchema, withDescription: boolean): string {
  * 4B model pays for every token of prefill. `cloud` gets the full set with a
  * one-line description each.
  */
-export function renderToolCatalog(surface: CatalogSurface): string {
-  const tools = surface === 'local' ? getLocalChatTools() : getChatTools();
+/**
+ * @param only  Optional subset — render just these tools. Used on LOCAL, where
+ *              this markdown IS the model's entire tool knowledge and costs
+ *              ~6,478 characters of CPU prefill on every turn regardless of
+ *              what was asked. `atlasRuntime/toolSelection.ts` narrows it to the
+ *              turn; passing nothing keeps the full catalogue, which is what
+ *              cloud always wants and what local falls back to whenever the
+ *              intent could not be classified confidently.
+ */
+export function renderToolCatalog(surface: CatalogSurface, only?: ReadonlySet<string>): string {
+  const all = surface === 'local' ? getLocalChatTools() : getChatTools();
+  const tools = only ? all.filter((t) => only.has(t.function.name)) : all;
   const withDescription = surface === 'cloud';
 
   const grouped = new Map<string, ToolSchema[]>();

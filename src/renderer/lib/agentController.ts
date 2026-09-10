@@ -27,6 +27,14 @@ import { wasApplied } from './toolOutcome';
 import { explainCloudFailure } from './cloudErrors';
 import { appError } from '../store/useLogStore';
 import { renderWorkingSet, clearWorkingSet, WORKING_SET_CAP } from './workingSet';
+import type { TurnIntent } from './atlasRuntime';
+import {
+  classifyTurn,
+  routeTurn,
+  selectTools,
+  preflightEntities,
+  renderPreflight,
+} from './atlasRuntime';
 import { useAiConversationStore } from '../store/useAiConversationStore';
 import {
   getCloudServiceWithFallback,
@@ -61,6 +69,7 @@ import { ragService } from './ragService';
 import { eventBus } from './eventBus';
 import {
   getChatTools,
+  getLocalChatTools,
   isNativeToolCallsSentinel,
   decodeNativeToolCalls,
   type ToolSchema,
@@ -1125,9 +1134,35 @@ export class AgentController {
       willUseRAG
     );
 
-    // Override useCloud decision based on CatchUp routing
-    const useCloud = catchupRouting.mode === 'cloud';
+    // ── Which model runs THIS turn ───────────────────────────────────────────
+    //
+    // Atlas is one identity and three runtimes. Hybrid is not a third
+    // personality — there is deliberately no surface_hybrid.md — it is a ROUTER,
+    // and it is exactly as good as the function that decides.
+    //
+    // It used to decide from `catchupRouting`, whose hybrid rule is essentially
+    // "is a document attached". So a three-word question with a PDF went to
+    // cloud while a twelve-row re-baseline — resolution plus a batch write, the
+    // shape a 4B provably cannot finish — went to the local model, where it
+    // failed safely and uselessly. `routeTurn` scores the SHAPE of the work
+    // instead: multi-step, documents, analysis, length, cross-register.
+    //
+    // `turnIntent` is computed once here and reused for tool selection and
+    // entity preflight, so the classification cost is paid a single time.
+    const turnIntent = classifyTurn(cleanMessage);
+    const routing = routeTurn({
+      aiProvider,
+      cloudConfigured: getCloudServiceWithFallback().isConfigured(),
+      intent: turnIntent,
+      hasInlineDocContext,
+    });
+    const useCloud = routing.target === 'cloud';
     const policy = getModePolicy(aiProvider, useCloud);
+
+    console.log(
+      `[AgentController] Turn routing: ${routing.target} — ${routing.reason}` +
+        ` (catchUp would have said: ${catchupRouting.mode})`
+    );
 
     console.log(
       `[AgentController] CatchUp routing: ${catchupRouting.mode} (reason: ${catchupRouting.reason})`
@@ -1150,9 +1185,42 @@ export class AgentController {
     const intelligentSystemPrompt = await this.buildAssistantPrompt(routingContext, policy, {
       documentMode: hasInlineDocContext,
       userMessage: cleanMessage,
+      intent: turnIntent,
     });
 
     // Optionally add RAG context for document queries
+    // ── Resolve what the user already named, before the model runs ───────────
+    //
+    // "lokaðu RFI-004" would otherwise cost the 4B a four-step chain:
+    // list_rfis → read 30 rows → pick the id → update_rfi. The middle two steps
+    // are exactly what it is worst at, and guessing an id there is the Ölgerðin
+    // incident. But "RFI-004" is not ambiguous to the APP — a regex and an exact
+    // comparison find the row in milliseconds with no possibility of invention.
+    //
+    // So the app does that work and hands the model the answer, collapsing the
+    // chain to one step. It stays a HINT: writes still resolve through
+    // targetResolution, so a stale hint degrades to "look it up yourself",
+    // never to the wrong row being written.
+    let preflightAppend = '';
+    if (turnIntent.references.length > 0) {
+      try {
+        // No project filter: the reference itself is the key, and a
+        // reference matching rows in two projects is dropped as ambiguous
+        // rather than guessed at (see preflightEntities).
+        const resolved = await preflightEntities(cleanMessage, turnIntent);
+        if (resolved.length > 0) {
+          preflightAppend = `\n\n${renderPreflight(resolved)}`;
+          console.log(
+            `[AgentController] Preflight resolved ${resolved.length}: ` +
+              resolved.map((r) => r.reference).join(', ')
+          );
+        }
+      } catch (err) {
+        // Never block a turn on an optimisation.
+        console.warn('[AgentController] Entity preflight failed (non-fatal):', err);
+      }
+    }
+
     let ragAppend = '';
     if (!hasInlineDocContext && ragService.detectRAGQuery(cleanMessage)) {
       try {
@@ -1235,9 +1303,13 @@ export class AgentController {
       }
     }
 
-    const finalSystemPrompt = ragAppend
-      ? `${intelligentSystemPrompt}\n${ragAppend}`
-      : intelligentSystemPrompt;
+    // Preflight goes AFTER the directive and before RAG evidence: it is volatile
+    // per-turn data, so it belongs in the tail with the rest of the live context
+    // rather than anywhere that would break llama.cpp's KV-cache reuse of the
+    // static prefix.
+    const finalSystemPrompt = [intelligentSystemPrompt, preflightAppend, ragAppend]
+      .filter((part) => part && part.trim())
+      .join('\n');
 
     // openRouterToolInstructions: legacy action block fallback — no longer used since native
     // tool calling handles all function dispatch. Kept as comment for reference only.
@@ -1321,7 +1393,22 @@ export class AgentController {
     // Cloud providers (OpenRouter/Gemini): full 20-tool set — GPU handles it instantly.
     // Local Ollama: no tools — even 10 schemas add ~900 tokens = ~90s CPU prefill (unusable).
     // Ollama dispatches tools via text action blocks instead.
-    const chatTools: ToolSchema[] = !isHeavyTier && aiProvider !== 'ollama' ? getChatTools() : [];
+    // Native tool schemas are chosen from where this turn EXECUTES, never from
+    // what the user configured.
+    //
+    // This read `aiProvider !== 'ollama'`, so a hybrid turn routed to LOCAL sent
+    // the CPU 4B all 89 native schemas — on top of the 6,478-char markdown
+    // catalogue the local prompt already carries, because mode === 'local'. The
+    // tool list twice, in two incompatible formats, to the model least able to
+    // afford it. The comment two lines below has always said why that is fatal.
+    //
+    // Cloud: full native set, schemas are free there.
+    // Local: none. The markdown catalogue IS the local model's tool knowledge,
+    //        and it is now narrowed to the turn (see selectTools).
+    const chatTools: ToolSchema[] =
+      !isHeavyTier && useCloud
+        ? selectTools({ target: 'cloud', intent: turnIntent, available: getChatTools() }).tools
+        : [];
 
     // ── First-Token Timeout (TTF) ─────────────────────────────────────────────
     // chatMessages[0] is the system message, so systemContent is already included in
@@ -4191,7 +4278,7 @@ DO NOT respond in English or any other language under any circumstances.`;
   private async buildAssistantPrompt(
     routingContext: RoutingContext,
     policy?: ModePolicy,
-    opts?: { documentMode?: boolean; userMessage?: string }
+    opts?: { documentMode?: boolean; userMessage?: string; intent?: TurnIntent }
   ): Promise<string> {
     const { date, time, tomorrow, dayOfWeek, nextDays } = getCurrentDateTime();
     const languageRule = this.buildLanguageRule();
@@ -4247,11 +4334,36 @@ DO NOT respond in English or any other language under any circumstances.`;
       ? !!(opts?.userMessage && getHelpByKeyword(opts.userMessage))
       : true;
 
+    // Narrow the LOCAL catalogue to the turn.
+    //
+    // On local this markdown is the model's entire tool knowledge AND a fixed
+    // ~6,478-char prefill on every message, whether the user said "búðu til
+    // verkþátt" or "hvað segir útboðsskjalið". Describing sixty tools to answer
+    // a question about one is the single largest avoidable cost the 4B pays.
+    //
+    // `selectTools` is deliberately asymmetric: an unclassifiable turn, a subset
+    // that would be too small, or one that saves too little all fall back to the
+    // full catalogue. Starving the model of the one tool it needed is a silent,
+    // total failure; a few extra signatures is only slow.
+    let toolSubset: ReadonlySet<string> | undefined;
+    if (mode === 'local' && opts?.intent) {
+      const selection = selectTools({
+        target: 'local',
+        intent: opts.intent,
+        available: getLocalChatTools(),
+      });
+      if (!selection.full) {
+        toolSubset = new Set(selection.tools.map((t) => t.function.name));
+        console.log(`[AgentController] Tool catalogue ${selection.reason}`);
+      }
+    }
+
     return buildAtlasChatPrompt({
       mode,
       documentMode: opts?.documentMode,
       includeAppGuide,
       languageRule,
+      toolSubset,
       context: {
         today: date,
         dayOfWeek,

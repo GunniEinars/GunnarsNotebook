@@ -1,0 +1,296 @@
+/**
+ * What is this turn about? — decided in TypeScript, before any inference.
+ *
+ * The premise of this module is that a 4B model on CPU has a fixed, expensive
+ * budget and should spend it on the part of the problem that genuinely needs a
+ * language model. Everything a regular expression can settle — which register
+ * the user means, whether they are asking or telling, whether a row was named
+ * by reference — should be settled here, for free, before the model is woken.
+ *
+ * Three consumers depend on this:
+ *   • `toolSelection.ts`  — send the 6 tools this turn needs, not all 63.
+ *   • `routing.ts`        — decide local vs cloud on the SHAPE of the work.
+ *   • `entityPreflight.ts`— resolve "RFI-004" to an id before the model runs,
+ *                           collapsing list → resolve → update into one step.
+ *
+ * **Bilingual by construction.** Every classifier written here before this one
+ * was English-only — `detectTaskType`, `ragService.detectRAGQuery` — in an app
+ * whose users write Icelandic. A classifier that does not fire is worse than no
+ * classifier, because the caller believes it has an answer.
+ *
+ * `\p{L}` boundaries throughout, never `\b`: `\b` is ASCII-only and never fires
+ * after ð/á/ö, which is why "farðu í útboð" silently failed to match in
+ * `smartRouter` until it was fixed the same way.
+ *
+ * Pure: no IPC, no store, no model. Every branch is unit-testable.
+ */
+
+/** Canonical register ids. These are OURS — tool group keys map onto them. */
+export type RegisterId =
+  | 'project'
+  | 'task'
+  | 'calendar'
+  | 'note'
+  | 'rfi'
+  | 'risk'
+  | 'changeOrder'
+  | 'submittal'
+  | 'transmittal'
+  | 'procurement'
+  | 'coordination'
+  | 'contact'
+  | 'deliverable'
+  | 'meeting'
+  | 'email'
+  | 'finance'
+  | 'costEstimate'
+  | 'notebook'
+  | 'photo'
+  | 'schedule'
+  | 'reminder'
+  | 'link'
+  | 'folder'
+  | 'autonomous';
+
+export type TurnVerb = 'read' | 'write' | 'analyze' | 'converse';
+
+export interface TurnIntent {
+  /** Registers the message plausibly concerns. Empty = could not tell. */
+  registers: Set<RegisterId>;
+  /** What the user is asking Atlas to do. */
+  verb: TurnVerb;
+  /** The message wants something out of the project's documents. */
+  needsDocuments: boolean;
+  /**
+   * The work cannot be done in one tool call — a batch, a comparison, a
+   * re-baseline, a reconciliation. This is the single strongest predictor that
+   * a 4B will fail, and therefore the strongest routing signal.
+   */
+  needsMultiStep: boolean;
+  /** Row references found verbatim, e.g. RFI-004, CO-007, TR-012. */
+  references: string[];
+  /** Detected language of the message. */
+  language: 'is' | 'en' | 'unknown';
+  /** Rough size — a long message is usually a briefing, not a command. */
+  wordCount: number;
+  /**
+   * False when nothing matched with any confidence. Callers MUST widen rather
+   * than narrow on low confidence: starving the model of the one tool it needed
+   * is a silent, total failure, and sending a few extra signatures is not.
+   */
+  confident: boolean;
+}
+
+// ── Register vocabulary ──────────────────────────────────────────────────────
+//
+// Icelandic first, because that is what the documents and the users are. Stems
+// are matched with a loose suffix because Icelandic declines and compounds
+// freely: fyrirspurn / fyrirspurnina / fyrirspurnaskrá are one register.
+
+interface RegisterSpec {
+  id: RegisterId;
+  /** Tool group keys (`toolCatalog.toolGroupKey`) that belong to this register. */
+  groupKeys: string[];
+  patterns: RegExp[];
+}
+
+const R = (id: RegisterId, groupKeys: string[], patterns: RegExp[]): RegisterSpec => ({
+  id,
+  groupKeys,
+  patterns,
+});
+
+/**
+ * Group keys were MEASURED from `toolGroupKey`, not assumed. Tool names whose
+ * verb is not in that function's VERBS list produce a compound key —
+ * `summarize_cost_estimate` groups as `summarize_cost_estimate`, not
+ * `cost_estimate` — so every one is listed explicitly. The coverage test fails
+ * if a new tool's key is claimed by nothing, which is how a register would
+ * otherwise go silently unreachable under subsetting.
+ */
+export const REGISTERS: RegisterSpec[] = [
+  R('project', ['project'], [/verkefn/iu, /\bprojects?\b/i]),
+  R('task', ['task'], [/(?<!\p{L})verkþát/iu, /(?<!\p{L})verkþæt/iu, /\btasks?\b/i, /\bto-?dos?\b/i]),
+  R('calendar', ['event'], [/dagatal/iu, /fund(?:ur|inn|i|ar)\b/iu, /\bmeetings?\b/i, /\bcalendar\b/i, /\bevents?\b/i]),
+  R('note', ['note'], [/minnispunkt/iu, /glós/iu, /\bnotes?\b/i]),
+  R('rfi', ['rfi'], [/fyrirspurn/iu, /upplýsingabeiðn/iu, /\brfi'?s?\b/i, /\brfi-\d+/i]),
+  R('risk', ['risk'], [/(?<!\p{L})áhætt/iu, /\brisks?\b/i]),
+  R('changeOrder', ['change_order'], [/breytingaskrá/iu, /aukaverk/iu, /tilkynning um breyt/iu, /\bchange\s*orders?\b/i, /\bco-\d+/i, /\bvariations?\b/i]),
+  R('submittal', ['submittal'], [/efnissamþykkt/iu, /\bsubmittals?\b/i]),
+  R('transmittal', ['transmittal'], [/fylgibréf/iu, /útsending/iu, /\btransmittals?\b/i]),
+  R('procurement', ['procurement_package', 'bidder', 'procurement'], [/(?<!\p{L})útboð/iu, /tilboðsgjaf/iu, /bjóðend/iu, /\bprocurement\b/i, /\btenders?\b/i, /\bbidders?\b/i]),
+  R('coordination', ['coordination_milestone', 'interface', 'coordination'], [/samræming/iu, /snertiflet/iu, /\bcoordination\b/i, /\binterfaces?\b/i, /\bhandoffs?\b/i]),
+  R('contact', ['contact'], [/tengilið/iu, /\bcontacts?\b/i]),
+  R('deliverable', ['deliverable'], [/afurð/iu, /teikningaskrá/iu, /\bdeliverables?\b/i]),
+  R('meeting', ['meeting_minute'], [/fundargerð/iu, /\bmeeting\s*minutes?\b/i, /\bminutes\b/i]),
+  R('email', ['email', 'log_email', 'fetch_inbox'], [/tölvupóst/iu, /(?<!\p{L})póst\p{L}*/iu, /\bemails?\b/i, /\binbox\b/i, /\bmail\b/i]),
+  R('finance', ['finance_row'], [/fjárhag/iu, /tímayfirlit/iu, /\bfinance\b/i, /\bhours\b/i, /\bbudget\b/i]),
+  R(
+    'costEstimate',
+    [
+      'cost_estimate',
+      'summarize_cost_estimate',
+      'compare_cost_estimate',
+      'reconcile_estimate',
+      'estimate_index',
+      'save_cost_estimate_to_notebook',
+    ],
+    [/kostnaðaráætl/iu, /magntak/iu, /einingaverð/iu, /vísitöl/iu, /vísital/iu, /verðskrá/iu, /\bcost\s*estimates?\b/i, /\bvísitala\b/iu]
+  ),
+  R(
+    'notebook',
+    ['knowledge_base', 'document', 'generate_document', 'project_from_document', 'link_notebook_to_project'],
+    [
+      /skjal/iu, /skjöl/iu, /gögn/iu, /gagna/iu, /útboðsgögn/iu, /teikning/iu,
+      /\bdocuments?\b/i, /\bnotebooks?\b/i, /\bsources?\b/i,
+      // "spec" / "specification" / "drawing" name the documents without using
+      // the word "document" — the commonest way an English user asks.
+      /\bspecs?\b/i, /\bspecifications?\b/i, /\bdrawings?\b/i,
+    ]
+  ),
+  R('photo', ['photo'], [/ljósmynd/iu, /myndir\b/iu, /\bphotos?\b/i]),
+  R('schedule', ['check_schedule', 'reschedule_project'], [/verkáætlun/iu, /tímaáætlun/iu, /\bschedule\b/i, /\bre-?baseline\b/i]),
+  R('reminder', ['reminder', 'schedule_reminder'], [/áminning/iu, /\bremind(?:er|ers)?\b/i, /\bfollow[- ]?up\b/i]),
+  R('link', ['link', 'link_entity'], [/tengsl/iu, /tengdu/iu, /\blinks?\b/i, /\bdependenc(?:y|ies)\b/i]),
+  R(
+    'folder',
+    ['folder_list', 'folder_read_file', 'folder_write_file', 'folder_create_directory', 'folder_delete', 'folder_file_exist'],
+    [/möpp/iu, /\bfolders?\b/i]
+  ),
+  R(
+    'autonomous',
+    ['autonomous_add_goal', 'autonomous_list_goal', 'autonomous_complete_goal', 'autonomous_enable'],
+    [/sjálfvirk/iu, /\bautonomous\b/i, /\bgoals?\b/i]
+  ),
+];
+
+/** Every group key any register claims — used by the coverage guard. */
+export const CLAIMED_GROUP_KEYS: ReadonlySet<string> = new Set(
+  REGISTERS.flatMap((r) => r.groupKeys)
+);
+
+export function groupKeysFor(registers: Iterable<RegisterId>): Set<string> {
+  const wanted = new Set(registers);
+  const keys = new Set<string>();
+  for (const spec of REGISTERS) {
+    if (wanted.has(spec.id)) for (const k of spec.groupKeys) keys.add(k);
+  }
+  return keys;
+}
+
+// ── Verb, document and multi-step detection ──────────────────────────────────
+
+const WRITE_PATTERNS: RegExp[] = [
+  // Icelandic imperatives and their infinitives.
+  /\b(?:búðu|búa)\s+til/iu,
+  // Again no `\\b` — every one of these begins or ends on a non-ASCII letter.
+  /(?<!\p{L})(?:stofn|skrá|bætt|bæta|breytt|breyta|uppfær|loka|eyð|sett|setja|fær|merk|úthlut|tengd|tengja)\p{L}*/iu,
+  /(?<!\p{L})nýtt?(?!\p{L})\s+\p{L}+/iu,
+  // English.
+  /\b(?:create|add|make|new|update|change|set|edit|close|delete|remove|assign|move|mark|log|record|schedule|re-?baseline|reschedule)\b/i,
+];
+
+const READ_PATTERNS: RegExp[] = [
+  /(?<!\p{L})(?:hvað|hver|hverjir|hvenær|hvaða|hversu|sýnd|sýna|lista|finnd|finna|leita)\p{L}*/iu,
+  /\b(?:what|which|who|when|how\s+many|show|list|find|search|get|tell\s+me)\b/i,
+  /\?\s*$/,
+];
+
+const ANALYZE_PATTERNS: RegExp[] = [
+  /(?<!\p{L})(?:greind|greina|berðu\s+saman|bera\s+saman|samanburð|dragðu\s+saman|samantekt|yfirlit|útskýr|hvers\s+vegna|af\s+hverju|stemm|afstemming)\p{L}*/iu,
+  /\b(?:analy[sz]e|compare|comparison|summari[sz]e|summary|explain|why|assess|review|reconcile|breakdown)\b/i,
+];
+
+const DOCUMENT_PATTERNS: RegExp[] = [
+  /\p{L}*(?:skjal|skjöl|gögn|gagna|teikning|fundargerð|útboð|verðskrá|verkskrá)\p{L}*/iu,
+  /(?<!\p{L})(?:samkvæmt|stendur\s+í|segir\s+í|kemur\s+fram)/iu,
+  /\b(?:document|documents|spec|specification|drawing|drawings|pdf|according\s+to|says|states)\b/i,
+];
+
+/**
+ * Work that cannot be one tool call.
+ *
+ * This is the routing signal that matters most. A 4B on CPU degrades on
+ * list → resolve → batch → verify (CLAUDE.md is explicit about it), and the
+ * failure is safe but useless: `resolveWriteTarget` refuses, nothing happens.
+ * Catching the shape here means the turn goes to a model that can finish it.
+ */
+const MULTI_STEP_PATTERNS: RegExp[] = [
+  // Plural/collective operations.
+  //
+  // NOT `\\b`: JS word boundaries are defined on [A-Za-z0-9_], so `\\böll` never
+  // matches — there is no boundary between a space and 'ö'. This is the exact
+  // trap `smartRouter` hit with "farðu í útboð", and it silently made every
+  // Icelandic batch instruction look like single-step work, which is the one
+  // classification that decides whether a turn goes to a model that can finish
+  // it. Icelandic declines, so the stems are matched with a loose suffix.
+  /(?<!\p{L})(?:öll|allar|alla|allir|hverj|sérhver)\p{L}*/iu,
+  /\b(?:all|every|each|bulk|batch|multiple|several)\b/i,
+  // Cross-record reasoning.
+  /(?<!\p{L})(?:berðu\s+saman|bera\s+saman|samanburð|samræm|stemma|afstemming)\p{L}*/iu,
+  /\b(?:compare|reconcile|cross[- ]?reference|against\s+the)\b/i,
+  // Whole-register operations.
+  /(?<!\p{L})(?:endurskipulegg|endurraða|endurmet)\p{L}*/iu,
+  /\b(?:re-?baseline|re-?sequence|roll\s*up)\b/i,
+];
+
+const ICELANDIC_HINT = /[áéíóúýþæöðÁÉÍÓÚÝÞÆÖÐ]/u;
+const ICELANDIC_WORDS =
+  /\b(?:og|að|er|eru|ekki|með|fyrir|þetta|þessi|hvað|verkefni|sem|við|til|frá)\b/iu;
+
+function anyMatch(patterns: RegExp[], text: string): boolean {
+  return patterns.some((p) => p.test(text));
+}
+
+/** Row references a user actually types: RFI-004, CO-7, TR-012, ÚB-01. */
+export function extractReferences(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of text.matchAll(/\b([A-ZÁÉÍÓÚÝÞÆÖÐ]{2,5})[-\s]?(\d{1,4})\b/giu)) {
+    out.add(`${m[1].toUpperCase()}-${m[2].padStart(3, '0')}`);
+  }
+  return [...out];
+}
+
+export function detectLanguage(text: string): 'is' | 'en' | 'unknown' {
+  if (ICELANDIC_HINT.test(text) || ICELANDIC_WORDS.test(text)) return 'is';
+  if (/[a-z]/i.test(text)) return 'en';
+  return 'unknown';
+}
+
+export function classifyTurn(message: string): TurnIntent {
+  const text = String(message ?? '').trim();
+  const registers = new Set<RegisterId>();
+
+  for (const spec of REGISTERS) {
+    if (anyMatch(spec.patterns, text)) registers.add(spec.id);
+  }
+
+  const isWrite = anyMatch(WRITE_PATTERNS, text);
+  const isAnalyze = anyMatch(ANALYZE_PATTERNS, text);
+  const isRead = anyMatch(READ_PATTERNS, text);
+
+  // Order matters: "compare these two estimates" is analysis even though it
+  // reads like a read, and "close all answered RFIs" is a write even though it
+  // names a register. A write is the most consequential reading, so it wins.
+  const verb: TurnVerb = isWrite ? 'write' : isAnalyze ? 'analyze' : isRead ? 'read' : 'converse';
+
+  const wordCount = text ? text.split(/\s+/).filter(Boolean).length : 0;
+  const needsDocuments = anyMatch(DOCUMENT_PATTERNS, text) || registers.has('notebook');
+  const needsMultiStep =
+    anyMatch(MULTI_STEP_PATTERNS, text) ||
+    isAnalyze ||
+    // Two or more registers in one sentence is cross-register work by definition.
+    registers.size >= 2;
+
+  return {
+    registers,
+    verb,
+    needsDocuments,
+    needsMultiStep,
+    references: extractReferences(text),
+    language: detectLanguage(text),
+    wordCount,
+    // "I recognised a register or a clear verb." Anything less and callers widen.
+    confident: registers.size > 0 || isWrite || isAnalyze,
+  };
+}

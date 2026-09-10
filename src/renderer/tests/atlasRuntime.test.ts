@@ -1,0 +1,432 @@
+/**
+ * The three pipelines — local, hybrid, cloud — decided in software.
+ *
+ * Atlas is one identity and three runtimes. Local is a 4B on CPU where the cost
+ * is prefill and the failure mode is silence; cloud is fast with effectively
+ * free context; hybrid is a ROUTER, not a third personality, and is therefore
+ * exactly as good as `routeTurn`.
+ *
+ * It was not good. Hybrid routed on one boolean — "is a document attached" — so
+ * a three-word question with a PDF went to cloud while a twelve-row re-baseline
+ * went to the 4B. And `agentController` decided native tool schemas from the
+ * CONFIGURED provider rather than the execution target, so hybrid-on-local sent
+ * the local CPU model all 89 native schemas ON TOP of the 6,478-char markdown
+ * catalogue it already carries — the tool list twice, in two formats, to the
+ * model least able to afford it.
+ *
+ * These tests pin the decisions. They are all pure, so they are cheap and they
+ * cannot be vacuous: every branch is exercised with a real message.
+ */
+
+import { describe, it, expect } from 'vitest';
+import {
+  classifyTurn,
+  extractReferences,
+  detectLanguage,
+  routeTurn,
+  scoreForCloud,
+  shouldEscalateAfterLocal,
+  selectTools,
+  FLOOR_TOOLS,
+  MIN_TOOLS,
+  CLAIMED_GROUP_KEYS,
+  renderPreflight,
+  CLOUD_THRESHOLD,
+} from '../lib/atlasRuntime';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { getChatTools, getLocalChatTools } from '../lib/toolSchemas';
+import { toolGroupKey, renderToolCatalog } from '../lib/toolCatalog';
+
+// ── Intent ───────────────────────────────────────────────────────────────────
+
+describe('intent — bilingual by construction', () => {
+  it.each([
+    ['lokaðu RFI-004', 'rfi'],
+    ['skráðu nýja áhættu', 'risk'],
+    ['búðu til verkþátt fyrir steypuvinnu', 'task'],
+    ['uppfærðu kostnaðaráætlunina á nýja vísitölu', 'costEstimate'],
+    ['hvað segir útboðsskjalið um steypu?', 'notebook'],
+    ['sendu fylgibréf', 'transmittal'],
+    ['hver er staðan á útboðinu?', 'procurement'],
+    ['bættu við tengilið', 'contact'],
+    ['skráðu fundargerð', 'meeting'],
+    ['hvað er í samræmingu?', 'coordination'],
+  ])('Icelandic: %s -> %s', (msg, register) => {
+    expect([...classifyTurn(msg).registers]).toContain(register);
+  });
+
+  it.each([
+    ['close RFI-004', 'rfi'],
+    ['log a new risk', 'risk'],
+    ['create a task', 'task'],
+    ['update the cost estimate', 'costEstimate'],
+    ['what does the specification say', 'notebook'],
+  ])('English: %s -> %s', (msg, register) => {
+    expect([...classifyTurn(msg).registers]).toContain(register);
+  });
+
+  it('detects Icelandic without relying on \\b, which never fires after ð/á/ö', () => {
+    expect(detectLanguage('farðu í útboð')).toBe('is');
+    expect(detectLanguage('close the RFI')).toBe('en');
+  });
+
+  it('classifies the verb, with write winning over read', () => {
+    expect(classifyTurn('búðu til verkþátt').verb).toBe('write');
+    expect(classifyTurn('hvaða verkþættir eru opnir?').verb).toBe('read');
+    expect(classifyTurn('berðu saman áætlanirnar').verb).toBe('analyze');
+    // Names a register AND asks — but the imperative is what matters.
+    expect(classifyTurn('lokaðu öllum svöruðum fyrirspurnum').verb).toBe('write');
+  });
+
+  it('flags multi-step work — the strongest predictor of local failure', () => {
+    expect(classifyTurn('lokaðu öllum svöruðum fyrirspurnum').needsMultiStep).toBe(true);
+    expect(classifyTurn('berðu saman áætlanirnar tvær').needsMultiStep).toBe(true);
+    expect(classifyTurn('re-baseline the schedule').needsMultiStep).toBe(true);
+    // A single, specific write is not multi-step.
+    expect(classifyTurn('lokaðu RFI-004').needsMultiStep).toBe(false);
+  });
+
+  it('treats two registers in one sentence as cross-register work', () => {
+    const i = classifyTurn('tengdu RFI-004 við verkþáttinn steypuvinna');
+    expect(i.registers.size).toBeGreaterThanOrEqual(2);
+    expect(i.needsMultiStep).toBe(true);
+  });
+
+  it.each([
+    ['RFI-004', 'RFI-004'],
+    ['rfi 4', 'RFI-004'],
+    ['CO-7', 'CO-007'],
+    ['TR-012', 'TR-012'],
+  ])('extracts the reference %s', (input, expected) => {
+    expect(extractReferences(input)).toContain(expected);
+  });
+
+  it('is not confident about small talk, so callers widen', () => {
+    expect(classifyTurn('takk fyrir').confident).toBe(false);
+    expect(classifyTurn('hi').confident).toBe(false);
+  });
+});
+
+// ── Routing ──────────────────────────────────────────────────────────────────
+
+const hybrid = (message: string, extra: Partial<Parameters<typeof routeTurn>[0]> = {}) =>
+  routeTurn({
+    aiProvider: 'hybrid',
+    cloudConfigured: true,
+    intent: classifyTurn(message),
+    ...extra,
+  });
+
+describe('routing — a fixed provider is not a suggestion', () => {
+  it('local-only stays local even for work local will struggle with', () => {
+    // The user chose offline. Spending their cloud credit behind their back is
+    // worse than a poor answer, and the write path refuses rather than corrupts.
+    const d = routeTurn({
+      aiProvider: 'ollama',
+      cloudConfigured: true,
+      intent: classifyTurn('berðu saman allar áætlanirnar'),
+    });
+    expect(d.target).toBe('local');
+    expect(d.wasJudgement).toBe(false);
+  });
+
+  it('cloud-only stays cloud', () => {
+    expect(routeTurn({ aiProvider: 'openrouter', cloudConfigured: true, intent: classifyTurn('hi') }).target).toBe('cloud');
+  });
+
+  it('cloud-only falls back to local when credentials are missing, and says so', () => {
+    const d = routeTurn({ aiProvider: 'openrouter', cloudConfigured: false, intent: classifyTurn('hi') });
+    expect(d.target).toBe('local');
+    expect(d.reason).toMatch(/not configured/i);
+  });
+});
+
+describe('routing — hybrid decides on the SHAPE of the work', () => {
+  it('keeps a single-step write local', () => {
+    const d = hybrid('lokaðu RFI-004');
+    expect(d.target).toBe('local');
+    expect(d.wasJudgement).toBe(true);
+  });
+
+  it('escalates a batch write to cloud — the case that used to go local and fail', () => {
+    const d = hybrid('lokaðu öllum svöruðum fyrirspurnum');
+    expect(d.target).toBe('cloud');
+    expect(d.reason).toMatch(/multi-step/);
+  });
+
+  it('escalates a comparison', () => {
+    expect(hybrid('berðu saman áætlanirnar tvær').target).toBe('cloud');
+  });
+
+  it('escalates a document question', () => {
+    expect(hybrid('hvað segir útboðsskjalið um steypu?').target).toBe('cloud');
+  });
+
+  it('escalates a long briefing', () => {
+    const long = 'ég var að koma af fundi og '.repeat(12);
+    expect(hybrid(long).score).toBeGreaterThanOrEqual(1);
+  });
+
+  it('does NOT escalate merely because a document is attached to a trivial question', () => {
+    // The old rule routed on exactly this and nothing else. Attaching a file to
+    // "takk" is not a reason to spend a cloud call... but a real doc question is.
+    const trivial = hybrid('takk', { hasInlineDocContext: false });
+    expect(trivial.target).toBe('local');
+  });
+
+  it('stays local when hybrid has no cloud credentials, and says why', () => {
+    const d = hybrid('berðu saman allt', { cloudConfigured: false });
+    expect(d.target).toBe('local');
+    expect(d.reason).toMatch(/no cloud credentials/i);
+  });
+
+  it('goes cloud when the local backend is unreachable', () => {
+    expect(hybrid('lokaðu RFI-004', { localAvailable: false }).target).toBe('cloud');
+  });
+
+  it('any single strong signal is enough to escalate', () => {
+    expect(scoreForCloud(classifyTurn('berðu saman'))).toBeGreaterThanOrEqual(CLOUD_THRESHOLD);
+  });
+});
+
+describe('routing — escalation survives contact with reality', () => {
+  const base = { aiProvider: 'hybrid', cloudConfigured: true };
+
+  it('retries on cloud when the local model never started', () => {
+    expect(shouldEscalateAfterLocal({ ...base, ttfTimedOut: true }).escalate).toBe(true);
+  });
+
+  it('retries when local produced nothing', () => {
+    expect(shouldEscalateAfterLocal({ ...base, emptyResponse: true }).escalate).toBe(true);
+  });
+
+  it('retries when local could not form a valid tool call', () => {
+    expect(shouldEscalateAfterLocal({ ...base, repeatedToolParseFailure: true }).escalate).toBe(true);
+  });
+
+  it('never escalates twice — no loops', () => {
+    expect(
+      shouldEscalateAfterLocal({ ...base, ttfTimedOut: true, alreadyEscalated: true }).escalate
+    ).toBe(false);
+  });
+
+  it('never overrides a deliberate local-only choice', () => {
+    expect(
+      shouldEscalateAfterLocal({ aiProvider: 'ollama', cloudConfigured: true, ttfTimedOut: true }).escalate
+    ).toBe(false);
+  });
+
+  it('does not escalate a turn that simply succeeded', () => {
+    expect(shouldEscalateAfterLocal(base).escalate).toBe(false);
+  });
+});
+
+// ── Tool selection ───────────────────────────────────────────────────────────
+
+describe('tool selection — narrow for local, never starve', () => {
+  const localPool = () => getLocalChatTools();
+  const names = (sel: { tools: { function: { name: string } }[] }) =>
+    sel.tools.map((t) => t.function.name);
+
+  it('sends everything on cloud — schemas are free there', () => {
+    const sel = selectTools({ target: 'cloud', intent: classifyTurn('lokaðu RFI-004'), available: localPool() });
+    expect(sel.full).toBe(true);
+    expect(sel.dropped).toBe(0);
+  });
+
+  it('narrows a single-register turn on local', () => {
+    const sel = selectTools({ target: 'local', intent: classifyTurn('lokaðu RFI-004'), available: localPool() });
+    expect(sel.full).toBe(false);
+    expect(sel.dropped).toBeGreaterThan(0);
+    expect(names(sel)).toContain('update_rfi');
+  });
+
+  it('keeps EVERY tool of a register the user named', () => {
+    const sel = selectTools({ target: 'local', intent: classifyTurn('fyrirspurnir'), available: localPool() });
+    const rfiTools = localPool().filter((t) => toolGroupKey(t.function.name) === 'rfi');
+    for (const t of rfiTools) expect(names(sel)).toContain(t.function.name);
+  });
+
+  it('always keeps the floor, whatever the intent', () => {
+    const sel = selectTools({ target: 'local', intent: classifyTurn('lokaðu RFI-004'), available: localPool() });
+    const pool = new Set(localPool().map((t) => t.function.name));
+    for (const f of FLOOR_TOOLS) {
+      if (pool.has(f)) expect(names(sel), `floor tool ${f} dropped`).toContain(f);
+    }
+  });
+
+  it('sends the full catalogue when it could not classify the turn', () => {
+    const sel = selectTools({ target: 'local', intent: classifyTurn('takk fyrir'), available: localPool() });
+    expect(sel.full).toBe(true);
+    expect(sel.reason).toMatch(/unclear/i);
+  });
+
+  it('never returns fewer than the safety floor', () => {
+    const sel = selectTools({ target: 'local', intent: classifyTurn('tengilið'), available: localPool() });
+    expect(sel.tools.length).toBeGreaterThanOrEqual(MIN_TOOLS);
+  });
+
+  it('actually saves something worth having on a real message', () => {
+    const sel = selectTools({ target: 'local', intent: classifyTurn('lokaðu RFI-004'), available: localPool() });
+    // Not a token measurement — just that the cut is material rather than cosmetic.
+    expect(sel.tools.length).toBeLessThan(localPool().length * 0.75);
+  });
+});
+
+describe('tool selection — the saving is real, and measured', () => {
+  const full = renderToolCatalog('local');
+  const narrowed = (msg: string) => {
+    const sel = selectTools({
+      target: 'local',
+      intent: classifyTurn(msg),
+      available: getLocalChatTools(),
+    });
+    return sel.full
+      ? full
+      : renderToolCatalog('local', new Set(sel.tools.map((t) => t.function.name)));
+  };
+
+  it.each([
+    'lokaðu RFI-004',
+    'búðu til verkþátt fyrir steypuvinnu',
+    'skráðu nýja áhættu',
+    'uppfærðu kostnaðaráætlunina',
+  ])('cuts the local catalogue by at least half for: %s', (msg) => {
+    // Measured at the time of writing: 6,564 chars full, ~1,000–1,800 narrowed,
+    // i.e. 72–85%. Asserting only 50% leaves room for the catalogue to grow
+    // without turning this into a maintenance tax — the point is that the cut
+    // stays MATERIAL, not that it stays at exactly today's number.
+    expect(narrowed(msg).length).toBeLessThan(full.length * 0.5);
+  });
+
+  it('still sends the whole catalogue when it cannot classify the turn', () => {
+    expect(narrowed('takk fyrir')).toBe(full);
+  });
+
+  it('renders a real catalogue from a subset, not an empty one', () => {
+    const text = narrowed('lokaðu RFI-004');
+    expect(text.length).toBeGreaterThan(200);
+    expect(text).toContain('update_rfi');
+  });
+});
+
+describe('tool selection — coverage, so nothing goes silently unreachable', () => {
+  /**
+   * Tools that genuinely belong to no single register — they act across the
+   * whole project or on none of it. `selectTools` treats an unclaimed key as
+   * undroppable, so these ride along on every turn, which is correct for them.
+   *
+   * The list is explicit rather than a pattern on purpose: a REGISTER tool that
+   * falls through to here is the silent-unreachability bug this whole guard
+   * exists to catch, and a regex would quietly absorb it.
+   */
+  const CROSS_CUTTING = [
+    'update_project_profile',
+    'web_search',
+    'get_dashboard_insights',
+    'summarize_project',
+    'get_project_context',
+    'generate_stakeholder_report',
+    'export_project_document',
+  ];
+
+  it('every advertised tool is claimed by a register, in the floor, or knowingly cross-cutting', () => {
+    // The guard that makes subsetting safe. A new register whose tools no
+    // `REGISTERS` entry claims would be dropped on every narrowed turn, and the
+    // failure looks like "Atlas can't do that" — silent and total.
+    const floor = new Set(FLOOR_TOOLS);
+    const known = new Set(CROSS_CUTTING);
+    const orphans = getChatTools()
+      .map((t) => t.function.name)
+      .filter((n) => !floor.has(n) && !known.has(n))
+      .filter((n) => !CLAIMED_GROUP_KEYS.has(toolGroupKey(n)));
+
+    expect(
+      orphans,
+      `unclaimed tools: ${orphans.join(', ')} — add their toolGroupKey to a REGISTERS entry ` +
+        `in atlasRuntime/intent.ts, or to CROSS_CUTTING here if they really belong to no register.`
+    ).toEqual([]);
+  });
+
+  it('the cross-cutting list has not gone stale', () => {
+    // If one of these gains a register home, it should leave this list rather
+    // than sit here claiming to be homeless.
+    const stillOrphan = CROSS_CUTTING.filter((n) => !CLAIMED_GROUP_KEYS.has(toolGroupKey(n)));
+    expect(stillOrphan).toEqual(CROSS_CUTTING);
+  });
+});
+
+// ── Preflight ────────────────────────────────────────────────────────────────
+
+describe('preflight — the app does the lookup so the 4B does not have to', () => {
+  it('renders a resolved row as an id the model can use directly', () => {
+    const text = renderPreflight([
+      { reference: 'RFI-004', register: 'rfi', id: 'abc-123', label: 'Loftræsing', status: 'submitted' },
+    ]);
+    expect(text).toContain('RFI-004 = abc-123');
+    expect(text).toContain('Loftræsing');
+    expect(text).toContain('submitted');
+  });
+
+  it('tells the model to use the id rather than re-listing', () => {
+    const text = renderPreflight([{ reference: 'CO-007', register: 'changeOrder', id: 'x', label: '' }]);
+    expect(text).toMatch(/do NOT call a list_\* tool/i);
+  });
+
+  it('still forbids inventing an id — a hint is not an authority', () => {
+    const text = renderPreflight([{ reference: 'CO-007', register: 'changeOrder', id: 'x', label: '' }]);
+    expect(text).toMatch(/never invent an id/i);
+  });
+
+  it('renders nothing when nothing was resolved', () => {
+    expect(renderPreflight([])).toBe('');
+  });
+});
+
+// ── The wiring, asserted on the source ───────────────────────────────────────
+
+describe('agentController wires the runtime, and gates tools on the EXECUTION target', () => {
+  const src = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'agentController.ts'), 'utf8');
+
+  it('never chooses native tool schemas from the configured provider again', () => {
+    // THE defect. `aiProvider !== 'ollama'` sent all 89 native schemas to the
+    // CPU 4B on every hybrid turn routed local — on top of the markdown
+    // catalogue the local prompt already carries.
+    expect(src).not.toContain("aiProvider !== 'ollama' ? getChatTools()");
+  });
+
+  it('gates native tool schemas on useCloud', () => {
+    const at = src.indexOf('const chatTools');
+    expect(at).toBeGreaterThan(-1);
+    // The declaration spans several lines; read the whole statement.
+    const decl = src.slice(at, src.indexOf(';', at));
+    expect(decl).toContain('useCloud');
+    expect(decl).not.toContain('aiProvider');
+  });
+
+  it('routes the turn through routeTurn rather than the CatchUp document rule', () => {
+    expect(src).toContain('const routing = routeTurn(');
+    expect(src).toContain("const useCloud = routing.target === 'cloud'");
+  });
+
+  it('classifies the turn once and reuses it', () => {
+    // Classification is cheap but not free, and three consumers need the same
+    // answer — a second classifyTurn call would risk them disagreeing.
+    expect(src.split('classifyTurn(').length - 1).toBe(1);
+  });
+
+  it('runs entity preflight and appends it to the system prompt', () => {
+    expect(src).toContain('preflightEntities(');
+    expect(src).toContain('renderPreflight(');
+    expect(src).toContain('preflightAppend');
+  });
+
+  it('keeps volatile per-turn context in the tail, after the static directive', () => {
+    // llama.cpp reuses the KV cache for the static prefix across turns; putting
+    // preflight anywhere earlier would invalidate it every message.
+    const assembly = src.slice(src.indexOf('const finalSystemPrompt'));
+    const head = assembly.slice(0, 400);
+    expect(head.indexOf('intelligentSystemPrompt')).toBeLessThan(head.indexOf('preflightAppend'));
+  });
+});

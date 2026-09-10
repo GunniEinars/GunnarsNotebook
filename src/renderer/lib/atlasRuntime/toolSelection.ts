@@ -1,0 +1,136 @@
+/**
+ * Send the tools this turn needs, not every tool that exists.
+ *
+ * On local, the generated markdown catalogue IS the model's entire tool
+ * knowledge — no native schemas are sent — and it costs 6,478 characters of
+ * prefill on every single turn, whether the user said "búðu til verkþátt" or
+ * "hvað segir útboðsskjalið um steypu". At the measured ~34 tok/s that is real
+ * seconds before the first token, spent describing sixty tools to answer a
+ * question about one.
+ *
+ * Subsetting is the largest capability gain available to the 4B, and it is
+ * worth more than any prompt tuning: it is a direct, measurable cut in the
+ * fixed cost of every turn, and it also narrows the choice the model has to
+ * make — which is the other thing a 4B is bad at.
+ *
+ * **The danger is starvation**, and it is worse than the cost it saves. A tool
+ * withheld is a register Atlas cannot reach, and the user sees "Atlas can't do
+ * that" rather than "Atlas was slow". So the rules are asymmetric:
+ *
+ *   • Low confidence → send everything. Never guess narrow.
+ *   • Always include the floor set, whatever the intent.
+ *   • Always include every tool for a register the user actually named.
+ *   • A tool belonging to no register is in the floor, never droppable.
+ *
+ * The register→tool mapping is DERIVED, via `toolCatalog.toolGroupKey` — the
+ * same derivation the catalogue itself groups by. Add `update_rfi` to
+ * `toolSchemas.ts` and it is in the RFI subset with no second edit, which is
+ * the property that keeps this from becoming another hand-kept list.
+ *
+ * Pure: no IPC, no store.
+ */
+
+import { toolGroupKey } from '../toolCatalog';
+import type { ToolSchema } from '../toolSchemas';
+import { CLAIMED_GROUP_KEYS as CLAIMED, groupKeysFor, type TurnIntent } from './intent';
+
+/**
+ * Tools that go on every turn regardless of intent.
+ *
+ * These are how Atlas answers at all, recovers from a wrong guess, or does the
+ * thing the user asked for when the classifier missed. `global_search` and
+ * `whats_next` in particular are the escape hatches: if the subset was wrong,
+ * the model can still find the row.
+ */
+export const FLOOR_TOOLS: readonly string[] = [
+  'global_search',
+  'show_result',
+  'whats_next',
+  'list_projects',
+  'list_tasks',
+  'create_task',
+  'update_task',
+  'search_knowledge_base',
+];
+
+/**
+ * Never subset below this many tools. If the intent matched only one small
+ * register the model still needs room to do something else the user asks next
+ * in the same turn.
+ */
+export const MIN_TOOLS = 8;
+
+export interface ToolSelection {
+  tools: ToolSchema[];
+  /** True when everything was sent — low confidence, or the subset saved nothing. */
+  full: boolean;
+  reason: string;
+  /** For diagnostics: how many were dropped. */
+  dropped: number;
+}
+
+export interface SelectionOptions {
+  /**
+   * Subsetting only pays where prefill is expensive. On cloud the schemas are
+   * free and narrowing them can only lose capability, so cloud always gets the
+   * full set.
+   */
+  target: 'local' | 'cloud';
+  intent: TurnIntent;
+  /** Tools already advertised for this surface — the pool to select from. */
+  available: ToolSchema[];
+}
+
+export function selectTools(opts: SelectionOptions): ToolSelection {
+  const { target, intent, available } = opts;
+
+  if (target === 'cloud') {
+    return { tools: available, full: true, reason: 'cloud — schemas are free', dropped: 0 };
+  }
+
+  // A turn we could not classify gets everything. Guessing narrow here is how a
+  // register becomes silently unreachable.
+  if (!intent.confident) {
+    return {
+      tools: available,
+      full: true,
+      reason: 'intent unclear — sending the full catalogue rather than guessing',
+      dropped: 0,
+    };
+  }
+
+  const wantedGroups = groupKeysFor(intent.registers);
+  const floor = new Set(FLOOR_TOOLS);
+
+  const keep = available.filter((t) => {
+    const name = t.function.name;
+    if (floor.has(name)) return true;
+    const key = toolGroupKey(name);
+    // A tool that belongs to no register we know is undroppable — see the
+    // coverage guard in the tests. Losing one silently is the failure this
+    // module must never cause.
+    if (!CLAIMED.has(key)) return true;
+    return wantedGroups.has(key);
+  });
+
+  // Too small to be useful, or too close to the full set to be worth it.
+  if (keep.length < MIN_TOOLS || keep.length >= available.length - 2) {
+    return {
+      tools: available,
+      full: true,
+      reason:
+        keep.length < MIN_TOOLS
+          ? 'subset too small to be safe — sending the full catalogue'
+          : 'subset saved nothing worth the risk',
+      dropped: 0,
+    };
+  }
+
+  const named = [...intent.registers].join(', ');
+  return {
+    tools: keep,
+    full: false,
+    reason: `narrowed to ${keep.length}/${available.length} for: ${named}`,
+    dropped: available.length - keep.length,
+  };
+}
