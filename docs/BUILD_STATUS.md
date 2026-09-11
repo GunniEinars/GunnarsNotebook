@@ -1,11 +1,40 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-11
-**Version:** 3.49.0
+**Version:** 3.50.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (1637 warnings, all pre-existing `any`) · unit suite 1234/1234 across 77 files · Rust 72 pass / 4 ignored (`cargo test -- --skip export_bindings --test-threads=1`) · `lint:ps1` clean · release build via `build.ps1` (NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.49.0 binary**
+**Status:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1246/1246 across 77 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · `lint:ps1` clean · release build via `build.ps1` (NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.50.0 binary**
 
 ---
+
+## v3.50.0 (2026-09-11) — "Lokaðu RFI" reached create_rfi
+
+Reported live. Asked to CLOSE a named RFI, the model called `create_rfi` — it
+tried to bring a new RFI into existence instead — and failed only with "Error:
+could not find project. Provide projectId directly."
+
+That error is the only thing that prevented a duplicate row on a live ÍST 35
+register, reported as a success. `update_rfi` needs no project at all: it
+resolves by rfiNo/subject through `resolveRegisterTarget`, so the right tool
+would simply have worked.
+
+"Lokaðu" is not ambiguous to the app. You cannot close a row that does not
+exist, and you cannot "búa til" one that already does — a certainty a regular
+expression can establish, and leaving it to a 4B's tool choice is the same
+mistake as leaving it an id to guess.
+
+`TurnIntent.writeKind` classifies WHICH write from the imperative, and
+`applyWriteKindConstraint` removes the verb the turn provably cannot need. It is
+a CORRECTNESS constraint rather than a budget one, so it applies to cloud as
+well and runs even when the full catalogue is sent — applied last, so the
+full-catalogue fallbacks cannot quietly re-offer the impossible verb. Both
+directions are filtered, because a create that should have been an update
+duplicates a row and an update that should have been a create edits one nobody
+meant to touch.
+
+The safety valve is ambiguity: when both verbs are named ("lokaðu RFI-004 og
+búðu til verkþátt") nothing is narrowed. The floor is not exempt — `create_task`
+on a "lokaðu" turn is the exact shape that produced this bug.
 
 ## v3.49.0 (2026-09-11) — "can the 4B finish it?" was the wrong question
 

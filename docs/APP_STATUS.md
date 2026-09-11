@@ -1,9 +1,18 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.49.0
+**Version:** 3.50.0
 **Last Updated:** 2026-09-11
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1234/1234 across 77 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · release build PASS via `build.ps1`
+**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1246/1246 across 77 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · release build PASS via `build.ps1`
+
+> **v3.50.0 (2026-09-11) — "Lokaðu RFI" reached create_rfi.** Asked to CLOSE a named RFI,
+> the model tried to CREATE one, and failed only on "could not find project" — the sole
+> thing standing between the request and a duplicate row on a live ÍST 35 register.
+> `update_rfi` needs no project; the right tool would simply have worked. `writeKind`
+> now classifies which write from the imperative, and `applyWriteKindConstraint` removes
+> the verb the turn provably cannot need — a correctness constraint, so it applies on
+> cloud too and survives the full-catalogue fallbacks. Ambiguity is the safety valve: a
+> compound request naming both verbs is never narrowed.
 
 > **v3.49.0 (2026-09-11) — "can the 4B finish it?" was the wrong question.** One day of
 > real use measured local turns at 90–271s against 0.7–1.7s for cloud at $0.0001, and the

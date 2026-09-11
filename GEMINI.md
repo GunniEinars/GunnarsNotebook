@@ -2261,6 +2261,54 @@ it. The gate is IMPORTED, never reimplemented — its repetition thresholds were
 tuned against real Icelandic alerts (see the enumeration note above) and a
 second copy would drift away from them. Guard: `loopInvariants.test.ts`.
 
+### "Lokaðu RFI" reached `create_rfi` (v3.50.0)
+
+Reported live, and it is the most dangerous tool-choice failure the app has
+produced. The user asked:
+
+> Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR
+
+and the model called **`create_rfi`**. It tried to bring a NEW RFI into
+existence instead of closing the one that was named. It failed only because it
+could not resolve a project:
+
+> Error: could not find project. Provide projectId directly.
+
+**That error is the only thing that prevented a duplicate row on a live ÍST 35
+register**, reported as a success. `update_rfi` needs no project at all — it
+resolves by `rfiNo`/`subject` through `resolveRegisterTarget` — so had the model
+picked the right tool, the turn would simply have worked.
+
+**"Lokaðu" is not ambiguous to the APP.** You cannot close a row that does not
+exist, and you cannot "búa til" one that already does. That is a certainty a
+regular expression can establish, and leaving it to a 4B's tool choice is the
+same mistake as leaving it an id to guess.
+
+- **`TurnIntent.writeKind`** (`'create' | 'update' | 'delete' | 'unknown'`)
+  classifies WHICH write, from the imperative.
+- **`applyWriteKindConstraint`** removes the verb the turn provably cannot need:
+  an update turn is never offered `create_*`, a create turn never `update_*`.
+- **It is a correctness constraint, not a budget optimisation**, which is why it
+  applies to CLOUD as well and runs even when the full catalogue is sent. A
+  subset that saves prefill is a nicety; a subset that cannot duplicate a
+  contractual record is a safety property. It is applied LAST, so the
+  full-catalogue fallbacks in `selectTools` cannot quietly re-offer the verb.
+- **Both directions are filtered.** A create that should have been an update
+  duplicates a row; an update that should have been a create edits a row nobody
+  meant to touch.
+- **The safety valve is ambiguity.** When BOTH verbs are named — "lokaðu RFI-004
+  og búðu til verkþátt" — `writeKind` is `'unknown'` and nothing is narrowed,
+  because a compound request genuinely needs both. Same asymmetry as everywhere
+  else here: never guess narrow.
+- **The floor is not exempt.** `create_task` sitting in `FLOOR_TOOLS` on a
+  "lokaðu" turn is the exact shape that produced this bug. Losing it costs a
+  rephrase; keeping it risks a duplicate, and the v3.48.0 claim guard now catches
+  a model that pretends it created something.
+
+Guard: `atlasRuntime.test.ts` replays the live request and asserts it can no
+longer reach `create_rfi`, plus both narrowing directions, the compound-request
+valve, and that a read turn is never narrowed.
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)
