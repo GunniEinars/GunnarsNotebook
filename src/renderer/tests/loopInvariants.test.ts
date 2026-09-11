@@ -209,3 +209,40 @@ describe("fresh Outlook signals have a ranked place in the loop's priorities", (
     expect(planning).toMatch(/New mail or an upcoming meeting/);
   });
 });
+
+/**
+ * Every piece of model-authored prose the user sees passes the same gate.
+ *
+ * `alertQuality` was built for outbound alerts and applied only there. The
+ * loop's "ask" flow — the approval-card question, which is also model-authored
+ * and shown directly to the user — had no gate at all. On the live Ölgerðin
+ * loop that produced a card reading "setja yfirferðarhæfi (revise) á alla 5
+ * stöðluðar verkefnisstökvör um 8 daga óuppfættið": "verkefnisstökvör" and
+ * "óuppfættið" are not Icelandic words, and a question the user cannot parse is
+ * a question they cannot answer.
+ */
+describe('the confirmation question is gated like every other model-authored line', () => {
+  const src = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'renderer', 'lib', 'autonomousAgent', 'AutonomousAgent.ts'),
+    'utf8'
+  );
+
+  it('validates the question before saving it', () => {
+    const askBlock = src.slice(src.indexOf("plan.action === 'ask'"));
+    expect(askBlock.slice(0, 1600)).toContain('validateAlertMessage');
+  });
+
+  it('suppresses rather than showing word-salad', () => {
+    // The finding is not lost: the loop re-observes the same state next cycle
+    // and gets another attempt at phrasing it.
+    const askBlock = src.slice(src.indexOf("plan.action === 'ask'"));
+    expect(askBlock.slice(0, 1600)).toMatch(/if \(!questionCheck\.ok\)/);
+  });
+
+  it('imports the gate rather than reimplementing it', () => {
+    // Its repetition thresholds were tuned against real Icelandic alerts; a
+    // second copy drifts away from them.
+    expect(src).toContain("from './alertQuality'");
+    expect(src).not.toMatch(/hasExcessiveRepetition\s*\(/);
+  });
+});

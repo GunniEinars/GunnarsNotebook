@@ -36,6 +36,8 @@ export {
   shouldEscalateAfterLocal,
   CLOUD_SIGNAL_WEIGHTS,
   CLOUD_THRESHOLD,
+  INTERACTIVE_TTF_BUDGET_MS,
+  MIN_LATENCY_SAMPLES,
 } from './routing';
 export type { RoutingDecision, RoutingInput, ExecutionTarget } from './routing';
 

@@ -78,7 +78,7 @@ import {
   decodeNativeToolCalls,
   type ToolSchema,
 } from './toolSchemas';
-import { recordTtfMeasurement } from './ttfEma';
+import { recordTtfMeasurement, getTtfEmaStats } from './ttfEma';
 import { compressContext } from './tokenJuice';
 import { fitMessagesToBudget } from './promptBudget';
 import { loadRelevantMemories, formatMemoriesForPrompt } from './atlasMemory';
@@ -1159,6 +1159,9 @@ export class AgentController {
       cloudConfigured: getCloudServiceWithFallback().isConfigured(),
       intent: turnIntent,
       hasInlineDocContext,
+      // Real first-token times from THIS machine. Null until enough samples
+      // exist, in which case routing falls back to shape-only scoring.
+      localTtf: getTtfEmaStats(),
     });
     const useCloud = routing.target === 'cloud';
     const policy = getModePolicy(aiProvider, useCloud);

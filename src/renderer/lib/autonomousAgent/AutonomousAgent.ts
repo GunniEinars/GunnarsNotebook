@@ -36,7 +36,8 @@ import { ollamaService } from '../ollamaService';
 import { DATA_CHANGED_EVENT } from '../toolExecutor';
 import type { AgentGoal, AgentLoopState, AgentPlan } from './types';
 import { STORAGE_KEYS } from './types';
-import { appLog, appError } from '../../store/useLogStore';
+import { appLog, appError, appWarn } from '../../store/useLogStore';
+import { validateAlertMessage } from './alertQuality';
 import { useProjectHealthStore } from '../../store/useProjectHealthStore';
 import { tauriAdapter } from '../tauriAdapter';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
@@ -591,6 +592,28 @@ class AutonomousAgent {
 
         // Atlas Asks user for confirmation before acting
         if (plan.action === 'ask' && plan.question) {
+          // The question is MODEL-AUTHORED prose shown directly to the user, so it
+          // needs the same quality gate every outbound alert already passes. It had
+          // none. On the live Ölgerðin loop that produced an approval card reading
+          // "setja yfirferðarhæfi (revise) á alla 5 stöðluðar verkefnisstökvör um 8
+          // daga óuppfættið" — "verkefnisstökvör" and "óuppfættið" are not Icelandic
+          // words, and a user cannot act on a question they cannot parse.
+          //
+          // Suppressing beats showing word-salad: the finding is not lost, because
+          // the loop re-observes the same state next cycle and gets another attempt
+          // at phrasing it. `alertQuality` is imported rather than reimplemented —
+          // its repetition thresholds were tuned against real Icelandic alerts and a
+          // second copy would drift away from them.
+          const questionCheck = validateAlertMessage(plan.question);
+          if (!questionCheck.ok) {
+            appWarn(
+              '[AutonomousAgent]',
+              'Suppressed an unreadable confirmation question: ' + questionCheck.reason,
+              { project: observation.projectName, question: plan.question }
+            );
+            continue;
+          }
+
           const step = plan.steps[0];
           const questionId = `q_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
           try {

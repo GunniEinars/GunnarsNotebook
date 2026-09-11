@@ -190,6 +190,60 @@ describe('routing — hybrid decides on the SHAPE of the work', () => {
   });
 });
 
+describe('routing — local must answer fast enough to be worth choosing', () => {
+  // Measured from the app's own AI-requests log on 2026-09-11: local turns took
+  // 90.9s, 170.1s, 183.4s, 269.4s and 271.0s, against 0.7–1.7s for cloud at
+  // $0.0001. The shape rules asked "can the 4B finish this?" — it can. The
+  // question that matters interactively is "before the user gives up?".
+  const SLOW = { ema: 90_000, sampleCount: 12 };
+  const FAST = { ema: 900, sampleCount: 12 };
+
+  it('sends a single-step write to cloud when local is measurably too slow', () => {
+    // Without the latency signal this exact turn scores 0 and goes local, where
+    // it blows the TTF deadline and falls back to cloud anyway — the worst of
+    // both: a long wait AND a cloud call.
+    const d = hybrid('lokaðu RFI-004', { localTtf: SLOW });
+    expect(d.target).toBe('cloud');
+    expect(d.reason).toMatch(/interactive budget/);
+  });
+
+  it('keeps the same turn local on hardware that is actually fast', () => {
+    // Nothing is hard-coded to a verdict — a GPU box keeps its work local.
+    expect(hybrid('lokaðu RFI-004', { localTtf: FAST }).target).toBe('local');
+  });
+
+  it('ignores a measurement taken from too few samples', () => {
+    const d = hybrid('lokaðu RFI-004', { localTtf: { ema: 90_000, sampleCount: 1 } });
+    expect(d.target).toBe('local');
+  });
+
+  it('falls back to shape-only scoring when there is no measurement yet', () => {
+    expect(hybrid('lokaðu RFI-004', { localTtf: null }).target).toBe('local');
+    expect(hybrid('lokaðu RFI-004').target).toBe('local');
+  });
+
+  it('never overrides an explicit local-only choice, however slow', () => {
+    // The user chose offline. Slowness is not consent to spend their credit.
+    const d = routeTurn({
+      aiProvider: 'ollama',
+      cloudConfigured: true,
+      intent: classifyTurn('lokaðu RFI-004'),
+      localTtf: SLOW,
+    });
+    expect(d.target).toBe('local');
+  });
+
+  it('stays local when slow AND cloud is unavailable — slow beats nothing', () => {
+    const d = hybrid('lokaðu RFI-004', { localTtf: SLOW, cloudConfigured: false });
+    expect(d.target).toBe('local');
+    expect(d.reason).toMatch(/no cloud credentials/i);
+  });
+
+  it('names the measured latency in the reason, so the decision is inspectable', () => {
+    expect(hybrid('lokaðu RFI-004', { localTtf: SLOW }).reason).toMatch(/90s/);
+  });
+});
+
 describe('routing — escalation survives contact with reality', () => {
   const base = { aiProvider: 'hybrid', cloudConfigured: true };
 

@@ -24,6 +24,18 @@ import type { TurnIntent } from './intent';
 
 export type ExecutionTarget = 'local' | 'cloud';
 
+/**
+ * How long a person will wait for the FIRST token of a chat reply.
+ *
+ * This is a judgement about human patience, not a measurement — stated plainly
+ * so it is argued with rather than trusted. Everything else in this file is
+ * derived from the message; this one number is the product decision.
+ */
+export const INTERACTIVE_TTF_BUDGET_MS = 15_000;
+
+/** Below this many real samples the measurement is not trusted. */
+export const MIN_LATENCY_SAMPLES = 3;
+
 export interface RoutingInput {
   /** The configured provider: `'ollama' | 'openrouter' | 'hybrid'`. */
   aiProvider: string;
@@ -36,6 +48,14 @@ export interface RoutingInput {
   hasInlineDocContext?: boolean;
   /** Caller forces cloud (a retry after a local stall, a heavy analysis). */
   forceCloud?: boolean;
+  /**
+   * Measured local first-token latency on THIS machine, from `ttfEma.ts`.
+   *
+   * Passed in rather than read here so this function stays pure and testable.
+   * Omit it and routing falls back to shape-only scoring, which is what happens
+   * until enough real samples exist.
+   */
+  localTtf?: { ema: number; sampleCount: number } | null;
 }
 
 export interface RoutingDecision {
@@ -124,6 +144,35 @@ export function routeTurn(input: RoutingInput): RoutingDecision {
 
   if (!localAvailable) {
     return { target: 'cloud', reason: 'local backend unreachable', wasJudgement: false, score };
+  }
+
+  // ── Can local answer fast enough to be worth choosing? ────────────────────
+  //
+  // The shape rules below assume the only question is whether the 4B CAN finish
+  // the work. On this machine it demonstrably can — and takes 90–271 seconds to
+  // do it, measured from the app's own AI-requests log on 2026-09-11, against
+  // 0.7–1.7s for the cloud model at $0.0001 a call. Two orders of magnitude.
+  //
+  // Worse, the turn does not merely run slowly: it blows the TTF deadline, the
+  // user stares at nothing for 45s+, and the existing stall handler falls back
+  // to cloud anyway. So routing an interactive turn to local bought a long wait
+  // and then went to cloud regardless — the worst of both.
+  //
+  // "Can it finish?" was the wrong question. "Can it answer before the user
+  // gives up?" is the right one, and it is answerable from measurement rather
+  // than opinion: `ttfEma` already records real first-token times per machine.
+  // On a GPU box the same check keeps work local automatically; nothing here is
+  // hard-coded to a verdict.
+  const ttf = input.localTtf;
+  if (ttf && ttf.sampleCount >= MIN_LATENCY_SAMPLES && ttf.ema > INTERACTIVE_TTF_BUDGET_MS) {
+    return {
+      target: 'cloud',
+      reason:
+        `local first-token averages ${Math.round(ttf.ema / 1000)}s on this machine ` +
+        `(over the ${INTERACTIVE_TTF_BUDGET_MS / 1000}s interactive budget) — cloud answers instead`,
+      wasJudgement: true,
+      score,
+    };
   }
 
   if (score >= CLOUD_THRESHOLD) {
