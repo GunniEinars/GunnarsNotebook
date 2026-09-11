@@ -28,7 +28,7 @@ export {
   REGISTERS,
   CLAIMED_GROUP_KEYS,
 } from './intent';
-export type { TurnIntent, TurnVerb, RegisterId } from './intent';
+export type { TurnIntent, TurnVerb, WriteKind, RegisterId } from './intent';
 
 export {
   routeTurn,
@@ -41,7 +41,7 @@ export {
 } from './routing';
 export type { RoutingDecision, RoutingInput, ExecutionTarget } from './routing';
 
-export { selectTools, FLOOR_TOOLS, MIN_TOOLS } from './toolSelection';
+export { selectTools, applyWriteKindConstraint, FLOOR_TOOLS, MIN_TOOLS } from './toolSelection';
 export type { ToolSelection, SelectionOptions } from './toolSelection';
 
 export { preflightEntities, renderPreflight } from './entityPreflight';

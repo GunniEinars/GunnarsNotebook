@@ -54,11 +54,35 @@ export type RegisterId =
 
 export type TurnVerb = 'read' | 'write' | 'analyze' | 'converse';
 
+/**
+ * WHICH write. Only set when the language is unambiguous.
+ *
+ * Asked "Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR", the local
+ * 4B called `create_rfi` — it tried to CREATE a new RFI instead of closing the
+ * existing one, and only failed because it could not resolve a project. Had it
+ * resolved one, the register would have gained a duplicate row on a live ÍST 35
+ * project, reported as a success.
+ *
+ * But "lokaðu" is not ambiguous to the APP. You cannot close a thing that does
+ * not exist yet, and you cannot "búa til" a thing that already does. That is a
+ * certainty available to a regular expression, and leaving it to a 4B's tool
+ * choice is the same mistake as leaving an id to its imagination.
+ *
+ * `'unknown'` when neither or BOTH match — a compound request ("lokaðu RFI-004
+ * og búðu til verkþátt") genuinely needs both verbs, so it must not be narrowed.
+ */
+export type WriteKind = 'create' | 'update' | 'delete' | 'unknown';
+
 export interface TurnIntent {
   /** Registers the message plausibly concerns. Empty = could not tell. */
   registers: Set<RegisterId>;
   /** What the user is asking Atlas to do. */
   verb: TurnVerb;
+  /**
+   * Which KIND of write, when the language settles it. `'unknown'` whenever the
+   * turn is not a write, or names both a create and an update.
+   */
+  writeKind: WriteKind;
   /** The message wants something out of the project's documents. */
   needsDocuments: boolean;
   /**
@@ -190,6 +214,35 @@ const WRITE_PATTERNS: RegExp[] = [
   /\b(?:create|add|make|new|update|change|set|edit|close|delete|remove|assign|move|mark|log|record|schedule|re-?baseline|reschedule)\b/i,
 ];
 
+/**
+ * Unambiguously bringing something INTO existence.
+ *
+ * No `\b` anywhere — it is ASCII-only and never fires before ó/ú/á, which is
+ * the trap this file already documents and I already fell into once.
+ */
+const CREATE_PATTERNS: RegExp[] = [
+  /(?<!\p{L})(?:búðu\s+til|búa\s+til|stofn|skrá|nýtt|nýja|nýjan|nýr|nýja)\p{L}*/iu,
+  /(?<!\p{L})bæta?\s+við(?!\p{L})/iu,
+  /\b(?:create|add|new|make|register)\b/i,
+];
+
+/**
+ * Unambiguously changing something that ALREADY exists.
+ *
+ * "loka" is the one that matters: you cannot close a row that does not exist,
+ * so an update verb can never legitimately reach a `create_*` tool.
+ */
+const UPDATE_PATTERNS: RegExp[] = [
+  /(?<!\p{L})(?:loka|uppfær|breyt|merk|opna|enduropna|klára|ljúk|samþykk|hafna)\p{L}*/iu,
+  /(?<!\p{L})set(?:ja|tu)(?!\p{L})/iu,
+  /\b(?:update|close|change|set|mark|move|reopen|resolve|approve|reject|complete)\b/i,
+];
+
+const DELETE_PATTERNS: RegExp[] = [
+  /(?<!\p{L})(?:eyð|fjarlæg|henda)\p{L}*/iu,
+  /\b(?:delete|remove)\b/i,
+];
+
 const READ_PATTERNS: RegExp[] = [
   /(?<!\p{L})(?:hvað|hver|hverjir|hvenær|hvaða|hversu|sýnd|sýna|lista|finnd|finna|leita)\p{L}*/iu,
   /\b(?:what|which|who|when|how\s+many|show|list|find|search|get|tell\s+me)\b/i,
@@ -274,6 +327,20 @@ export function classifyTurn(message: string): TurnIntent {
   // names a register. A write is the most consequential reading, so it wins.
   const verb: TurnVerb = isWrite ? 'write' : isAnalyze ? 'analyze' : isRead ? 'read' : 'converse';
 
+  // Which write, when the language settles it. Both matching means a compound
+  // request ("lokaðu RFI-004 og búðu til verkþátt"), which needs both verbs and
+  // must NOT be narrowed — that is the safety valve on this whole idea.
+  const wantsCreate = anyMatch(CREATE_PATTERNS, text);
+  const wantsUpdate = anyMatch(UPDATE_PATTERNS, text);
+  const wantsDelete = anyMatch(DELETE_PATTERNS, text);
+  let writeKind: WriteKind = 'unknown';
+  if (verb === 'write') {
+    const named = [wantsCreate, wantsUpdate, wantsDelete].filter(Boolean).length;
+    if (named === 1) {
+      writeKind = wantsCreate ? 'create' : wantsUpdate ? 'update' : 'delete';
+    }
+  }
+
   const wordCount = text ? text.split(/\s+/).filter(Boolean).length : 0;
   const needsDocuments = anyMatch(DOCUMENT_PATTERNS, text) || registers.has('notebook');
   const needsMultiStep =
@@ -285,6 +352,7 @@ export function classifyTurn(message: string): TurnIntent {
   return {
     registers,
     verb,
+    writeKind,
     needsDocuments,
     needsMultiStep,
     references: extractReferences(text),

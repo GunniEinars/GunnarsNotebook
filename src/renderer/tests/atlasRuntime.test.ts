@@ -283,8 +283,23 @@ describe('tool selection — narrow for local, never starve', () => {
   const names = (sel: { tools: { function: { name: string } }[] }) =>
     sel.tools.map((t) => t.function.name);
 
-  it('sends everything on cloud — schemas are free there', () => {
+  it('sends everything on cloud EXCEPT the verb the turn cannot need', () => {
+    // Cloud does not need the prefill saving, but the write-kind constraint is a
+    // correctness property rather than a budget one: "lokaðu" can never need
+    // `create_rfi`, on any model. So cloud keeps the full register spread and
+    // still loses the impossible verb.
     const sel = selectTools({ target: 'cloud', intent: classifyTurn('lokaðu RFI-004'), available: localPool() });
+    expect(names(sel)).toContain('update_rfi');
+    expect(names(sel)).not.toContain('create_rfi');
+  });
+
+  it('sends genuinely everything on cloud when the write kind is ambiguous', () => {
+    // A compound request needs both verbs and must not be narrowed.
+    const sel = selectTools({
+      target: 'cloud',
+      intent: classifyTurn('lokaðu RFI-004 og búðu til verkþátt'),
+      available: localPool(),
+    });
     expect(sel.full).toBe(true);
     expect(sel.dropped).toBe(0);
   });
@@ -302,8 +317,26 @@ describe('tool selection — narrow for local, never starve', () => {
     for (const t of rfiTools) expect(names(sel)).toContain(t.function.name);
   });
 
-  it('always keeps the floor, whatever the intent', () => {
+  it('keeps the floor, except a verb the turn provably cannot need', () => {
+    // The floor is the escape hatch for a misclassified register. It is NOT an
+    // escape hatch for the write kind: `create_task` on a "lokaðu" turn is the
+    // exact shape that produced `create_rfi` on a close request. Losing it costs
+    // a rephrase; keeping it risks a duplicate row on a contractual register,
+    // and the claim guard now catches a model that pretends it created one.
     const sel = selectTools({ target: 'local', intent: classifyTurn('lokaðu RFI-004'), available: localPool() });
+    const pool = new Set(localPool().map((t) => t.function.name));
+    for (const f of FLOOR_TOOLS) {
+      if (!pool.has(f)) continue;
+      if (/^create_/.test(f)) {
+        expect(names(sel), `${f} must be dropped on an update turn`).not.toContain(f);
+      } else {
+        expect(names(sel), `floor tool ${f} dropped`).toContain(f);
+      }
+    }
+  });
+
+  it('keeps the whole floor when the write kind is ambiguous', () => {
+    const sel = selectTools({ target: 'local', intent: classifyTurn('hvað er að gerast?'), available: localPool() });
     const pool = new Set(localPool().map((t) => t.function.name));
     for (const f of FLOOR_TOOLS) {
       if (pool.has(f)) expect(names(sel), `floor tool ${f} dropped`).toContain(f);
@@ -362,6 +395,48 @@ describe('tool selection — the saving is real, and measured', () => {
     const text = narrowed('lokaðu RFI-004');
     expect(text.length).toBeGreaterThan(200);
     expect(text).toContain('update_rfi');
+  });
+});
+
+describe('the create_rfi incident — an update turn must never be offered a create', () => {
+  const pool = () => getLocalChatTools();
+  const namesOf = (msg: string, target: 'local' | 'cloud' = 'local') =>
+    selectTools({ target, intent: classifyTurn(msg), available: pool() }).tools.map(
+      (t) => t.function.name
+    );
+
+  it('the live request can no longer reach create_rfi', () => {
+    // "Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR" produced a
+    // `create_rfi` call that failed only because no project resolved. Had one
+    // resolved, the register would have gained a duplicate row.
+    const n = namesOf('Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR');
+    expect(n).not.toContain('create_rfi');
+    expect(n).toContain('update_rfi');
+  });
+
+  it.each(['lokaðu RFI-004', 'uppfærðu áhættuna', 'merktu verkþáttinn sem búinn', 'close RFI-004'])(
+    'drops create_* for: %s',
+    (msg) => {
+      expect(namesOf(msg).some((n) => n.startsWith('create_'))).toBe(false);
+    }
+  );
+
+  it.each(['búðu til verkþátt', 'stofnaðu nýja áhættu', 'create a task'])(
+    'drops update_* for: %s',
+    (msg) => {
+      expect(namesOf(msg).some((n) => n.startsWith('update_'))).toBe(false);
+    }
+  );
+
+  it('keeps BOTH when the turn names both — the safety valve', () => {
+    const n = namesOf('lokaðu RFI-004 og búðu til verkþátt');
+    expect(n.some((x) => x.startsWith('create_'))).toBe(true);
+    expect(n.some((x) => x.startsWith('update_'))).toBe(true);
+  });
+
+  it('never narrows a read turn', () => {
+    const n = namesOf('hvaða fyrirspurnir eru opnar?');
+    expect(n.some((x) => x.startsWith('create_') || x.startsWith('update_'))).toBe(true);
   });
 });
 

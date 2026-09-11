@@ -32,7 +32,7 @@
 
 import { toolGroupKey } from '../toolCatalog';
 import type { ToolSchema } from '../toolSchemas';
-import { CLAIMED_GROUP_KEYS as CLAIMED, groupKeysFor, type TurnIntent } from './intent';
+import { CLAIMED_GROUP_KEYS as CLAIMED, groupKeysFor, type TurnIntent, type WriteKind } from './intent';
 
 /**
  * Tools that go on every turn regardless of intent.
@@ -81,7 +81,68 @@ export interface SelectionOptions {
   available: ToolSchema[];
 }
 
+/**
+ * Remove the write verbs this turn provably cannot need.
+ *
+ * Asked "Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR", the local
+ * 4B called `create_rfi`. It tried to CREATE a new RFI instead of closing the
+ * existing one, and only failed because it could not resolve a project — had it
+ * resolved one, a live ÍST 35 register would have gained a duplicate row,
+ * reported as a success.
+ *
+ * You cannot close a row that does not exist, and you cannot "búa til" one that
+ * already does. That is a certainty available to a regular expression, so the
+ * wrong tool is simply not offered rather than being offered and hoped against.
+ *
+ * **This is a correctness constraint, not a budget optimisation**, which is why
+ * it applies to CLOUD as well and runs even when the full catalogue is sent. A
+ * subset that saves prefill is a nicety; a subset that cannot duplicate a
+ * contractual record is a safety property.
+ *
+ * Both directions are dangerous and both are filtered: a create that should
+ * have been an update overwrites nothing but duplicates a row; an update that
+ * should have been a create edits a row nobody meant to touch.
+ */
+export function applyWriteKindConstraint(
+  tools: ToolSchema[],
+  writeKind: WriteKind
+): { tools: ToolSchema[]; removed: string[] } {
+  // 'unknown' covers both 'not a write' and 'named both verbs' — a compound
+  // request ("lokaðu RFI-004 og búðu til verkþátt") genuinely needs both, and
+  // narrowing it would break the turn. Never guess here.
+  if (writeKind === 'unknown') return { tools, removed: [] };
+
+  const forbidden =
+    writeKind === 'update'
+      ? /^create_/
+      : writeKind === 'create'
+        ? /^update_/
+        : /^(create|update)_/; // delete needs neither
+
+  const removed: string[] = [];
+  const kept = tools.filter((t) => {
+    if (!forbidden.test(t.function.name)) return true;
+    removed.push(t.function.name);
+    return false;
+  });
+  return { tools: kept, removed };
+}
+
 export function selectTools(opts: SelectionOptions): ToolSelection {
+  const chosen = selectByRegister(opts);
+  // Applied LAST and unconditionally, so the full-catalogue fallbacks above
+  // cannot quietly re-offer the verb this turn must not use.
+  const { tools, removed } = applyWriteKindConstraint(chosen.tools, opts.intent.writeKind);
+  if (removed.length === 0) return chosen;
+  return {
+    ...chosen,
+    tools,
+    reason: `${chosen.reason}; dropped ${removed.length} ${opts.intent.writeKind === 'update' ? 'create_*' : 'update_*'} tool(s) the turn cannot need`,
+    dropped: chosen.dropped + removed.length,
+  };
+}
+
+function selectByRegister(opts: SelectionOptions): ToolSelection {
   const { target, intent, available } = opts;
 
   if (target === 'cloud') {
