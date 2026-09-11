@@ -30,6 +30,9 @@ import { renderWorkingSet, clearWorkingSet, WORKING_SET_CAP } from './workingSet
 import { appLog } from '../store/useLogStore';
 import type { TurnIntent } from './atlasRuntime';
 import {
+  checkTurnClaim,
+  fabricationNotice,
+  shouldEscalateAfterLocal,
   classifyTurn,
   routeTurn,
   selectTools,
@@ -1394,6 +1397,10 @@ export class AgentController {
     let fullContent = '';
     this.contentWarningLogged = false;
     const executedToolCalls: Array<{ name: string; args: any }> = [];
+    // Tools whose result passed `wasApplied()` — i.e. something really changed.
+    // `executedToolCalls` includes refusals, so it cannot answer that question,
+    // and the fabrication guard below needs the difference.
+    const appliedTools: string[] = [];
     let streamingToolBlock = false; // local flag — safe for concurrent calls
     const _reqStartMs = Date.now();
     let _ttfMs: number | null = null;
@@ -2234,6 +2241,9 @@ export class AgentController {
             sessionId: convId,
           });
           executedToolCalls.push({ name: toolCall.name, args: toolCall.args });
+          if (wasApplied(toolResult.content || '', toolResult.metadata)) {
+            appliedTools.push(toolCall.name);
+          }
           // Log the operation for undo tracking (Phase 1)
           this.logToolOperation(
             convId,
@@ -2432,6 +2442,54 @@ User's original request: "${message}"`;
         );
         yield '\n✓ Analysis complete — results shown in results panel.';
         fullContent = '✓ Analysis complete — results shown in results panel.';
+      }
+    }
+
+    // ── Did Atlas CLAIM a change it never made? ──────────────────────────────
+    //
+    // Reported live: asked to close a real RFI, Atlas answered "Done — updated
+    // RFI #1024 (subject: …, status changed to closed, response recorded as …)".
+    // No RFI #1024 exists, no row carries that subject, no response was written,
+    // and the real row stayed `under_review`. **No tool was called at all.**
+    //
+    // That is why every existing guard missed it: `wasApplied()` needs a tool
+    // result to inspect and `buildNaturalConfirmation` only shapes words around
+    // one. The lone fallback below covers RETRIEVAL intents and nothing else, so
+    // a WRITE intent answered with fluent prose streamed through untouched.
+    //
+    // On a contractual register that is the most damaging thing the app can do:
+    // the PM believes the RFI is closed and the register disagrees.
+    const claim = checkTurnClaim({ intent: turnIntent, responseText: fullContent, appliedTools });
+    if (claim.fabricated) {
+      appError('[Atlas]', 'Answer claimed a change that no tool made', {
+        reason: claim.reason,
+        target: routing.target,
+        executed: executedToolCalls.map((t) => t.name),
+        applied: appliedTools,
+      });
+
+      // On hybrid, the right response is not just to apologise — it is to give
+      // the work to a model that can finish it. This is the escalation
+      // `shouldEscalateAfterLocal` was written for and, until now, never wired to.
+      const escalation = shouldEscalateAfterLocal({
+        aiProvider,
+        cloudConfigured: getCloudServiceWithFallback().isConfigured(),
+        repeatedToolParseFailure: true,
+        alreadyEscalated: useCloud,
+      });
+
+      const notice = fabricationNotice(turnIntent.language);
+      if (escalation.escalate) {
+        const retry =
+          turnIntent.language === 'is'
+            ? '\n\n(Reyni aftur á skýjamódelinu.)'
+            : '\n\n(Retrying on the cloud model.)';
+        yield notice + retry;
+        fullContent += notice + retry;
+        appLog('[Atlas]', `Escalating after fabricated claim — ${escalation.reason}`);
+      } else {
+        yield notice;
+        fullContent += notice;
       }
     }
 

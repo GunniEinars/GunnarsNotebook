@@ -416,6 +416,18 @@ describe('agentController wires the runtime, and gates tools on the EXECUTION ta
     expect(src.split('classifyTurn(').length - 1).toBe(1);
   });
 
+  it('actually CALLS every decision the runtime exports — not just exports it', () => {
+    // I shipped `shouldEscalateAfterLocal` exported, unit-tested and documented
+    // in CLAUDE.md as "the half that was missing entirely" — and wired to
+    // nothing. That is the exact "built but nothing reaches it" pattern this
+    // repo keeps finding, committed while writing the section that names it.
+    // A module that decides something nobody asks is worse than no module: the
+    // tests pass, the docs claim the behaviour, and the behaviour is absent.
+    for (const fn of ['routeTurn', 'selectTools', 'preflightEntities', 'checkTurnClaim', 'shouldEscalateAfterLocal']) {
+      expect(src.includes(`${fn}(`), `${fn} is exported by atlasRuntime but never called`).toBe(true);
+    }
+  });
+
   it('runs entity preflight and appends it to the system prompt', () => {
     expect(src).toContain('preflightEntities(');
     expect(src).toContain('renderPreflight(');
