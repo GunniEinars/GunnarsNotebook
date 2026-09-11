@@ -30,16 +30,24 @@
  *
  * ── The rule ────────────────────────────────────────────────────────────────
  *
- * Fire only when ALL THREE hold:
- *   1. the user asked for a change (`intent.verb === 'write'`),
- *   2. the answer ASSERTS a completed change — past tense or participle, not
- *      "you should close it" or "I can close it",
- *   3. no write tool actually applied.
+ * Nothing is judged unless the user asked for a change (`intent.verb ===
+ * 'write'`) and no write tool applied. Within that, three verdicts, worst first:
  *
- * All three are needed. Dropping (1) would flag a read turn that happens to
- * narrate history; dropping (2) would flag legitimate advice on a write-shaped
- * question ("á ég að loka þessari?"); dropping (3) would flag every successful
- * write there is.
+ *   `fabricated`    the answer ASSERTS a completed change — past tense or
+ *                   participle, not "you should close it" or "I can close it".
+ *   `announcedOnly` the answer announces an IMMINENT one — "I will now close
+ *                   the RFI …" — and the turn then ended.
+ *   `unattempted`   the answer claims nothing at all. It shows a listing, or
+ *                   talks, and never reaches for the verb that was asked for.
+ *
+ * The gate on write-intent is what keeps a read turn narrating history out of
+ * it; the gate on "no write applied" is what keeps every successful write out.
+ * And within them the three are ordered by how badly the user is misled, so the
+ * bluntest wording wins when more than one could match.
+ *
+ * `unattempted` is the catch-all and is deliberately last. It fires on the
+ * shapes the first two structurally cannot see — which, on the evidence of four
+ * live rounds on one RFI, is most of them.
  *
  * ── The asymmetry ───────────────────────────────────────────────────────────
  *
@@ -133,6 +141,15 @@ export interface ClaimCheckInput {
   responseText: string;
   /** Names of tools that ran AND whose result passed `wasApplied()`. */
   appliedTools: string[];
+  /**
+   * Every tool the turn actually ran, applied or refused.
+   *
+   * This is what separates "tried and was refused" from "never tried". A write
+   * that ran and refused has already told the user why, in a message ending
+   * "Nothing was changed." — adding a second notice on top of it would be
+   * noise. A turn that only ever read has said nothing at all.
+   */
+  executedTools?: string[];
 }
 
 export interface ClaimVerdict {
@@ -144,13 +161,46 @@ export interface ClaimVerdict {
    * progress when the turn is over and nothing happened.
    */
   announcedOnly: boolean;
+  /**
+   * The user asked for a change, the turn never even attempted one, and the
+   * answer does not mention that — it just shows something else.
+   *
+   * Reported live, the fourth round on the same RFI. Asked "Lokaðu RFI —
+   * Ítrekun: Breytingar á samningi - JAR og BUR", Atlas ran `list_rfis` and the
+   * entire reply was the 33-row listing. Nothing was closed and nothing said so.
+   *
+   * Neither of the verdicts above can see it: the listing asserts no completed
+   * change (so not `fabricated`) and announces no imminent one (so not
+   * `announcedOnly`). It is the third shape of the same failure — Atlas did not
+   * do the thing, and the user has to open the register to find that out.
+   *
+   * Every silent exit in `agentController`'s follow-up loop lands here: an empty
+   * follow-up, a follow-up with no parseable tool call, a short summary, or an
+   * exception that only reached `console.warn`. Guarding the OUTCOME covers all
+   * of them at once, and covers the next one nobody has hit yet.
+   */
+  unattempted: boolean;
   reason: string;
 }
+
+/**
+ * The `wasApplied()` contract sentence.
+ *
+ * A refusal from `targetResolution.ts` already ends with it, so the user has
+ * been told. Appending a second "nothing changed" notice would just be saying
+ * it twice.
+ */
+const ALREADY_SAYS_UNCHANGED = /nothing was changed\./i;
 
 export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
   const text = String(input.responseText ?? '');
 
-  const ok = (reason: string): ClaimVerdict => ({ fabricated: false, announcedOnly: false, reason });
+  const ok = (reason: string): ClaimVerdict => ({
+    fabricated: false,
+    announcedOnly: false,
+    unattempted: false,
+    reason,
+  });
 
   if (input.intent.verb !== 'write') return ok('not a write turn');
   if (input.appliedTools.some(isWriteTool)) return ok('a write was applied');
@@ -158,12 +208,14 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
   if (!text.trim()) return ok('no answer text');
 
   const waiting = CONDITIONAL.some((p) => p.test(text));
+  const offering = NOT_A_CLAIM.some((p) => p.test(text));
 
   // A completed-change claim is the worse failure, so it is tested first.
-  if (!NOT_A_CLAIM.some((p) => p.test(text)) && COMPLETION_CLAIM.some((p) => p.test(text))) {
+  if (!offering && COMPLETION_CLAIM.some((p) => p.test(text))) {
     return {
       fabricated: true,
       announcedOnly: false,
+      unattempted: false,
       reason: 'the answer reports a completed change, but no write tool was applied',
     };
   }
@@ -173,13 +225,32 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
     return {
       fabricated: false,
       announcedOnly: true,
+      unattempted: false,
       reason: 'the answer announces an imminent change, but no write tool was applied',
     };
   }
 
-  if (NOT_A_CLAIM.some((p) => p.test(text))) {
-    return ok('the answer offers or asks rather than reports');
+  // Asking which row, or offering to do it, is the right answer to an ambiguous
+  // write request. It must never be treated as a failure to act.
+  if (offering) return ok('the answer offers or asks rather than reports');
+
+  // ── The turn never tried at all ──────────────────────────────────────────
+  //
+  // Last, because the three cases above are all more specific. A write tool
+  // that RAN and refused is excluded: its own message already ends with the
+  // contract sentence, so the user has been told once and does not need it
+  // twice. What is left is a turn that read, or talked, and never reached for
+  // the verb the user asked for.
+  const attempted = (input.executedTools ?? []).some(isWriteTool);
+  if (!attempted && !ALREADY_SAYS_UNCHANGED.test(text)) {
+    return {
+      fabricated: false,
+      announcedOnly: false,
+      unattempted: true,
+      reason: 'the user asked for a change and no write tool was attempted',
+    };
   }
+
   return ok('the answer claims no completed change');
 }
 
@@ -214,6 +285,32 @@ export function unfulfilledIntentNotice(language: TurnIntent['language']): strin
   return (
     '\n\n⚠️ **Note:** I said I would do that and then did not — no tool ran and the ' +
     'register is unchanged. Ask me again and I will actually do it. ' +
+    'Nothing was changed.'
+  );
+}
+
+/**
+ * For a request that was never acted on.
+ *
+ * Distinct again from the other two, because what the user has to do next is
+ * different. A fabrication means "do not trust what I just said"; an unfulfilled
+ * intent means "ask me again". This one means "I showed you something instead of
+ * doing it" — so it names the row-identifying detail that gets it done in one
+ * step, which is exactly what the seven register update tools now accept.
+ */
+export function unattemptedWriteNotice(language: TurnIntent['language']): string {
+  if (language === 'is') {
+    return (
+      '\n\n⚠️ **Athugið:** Þú baðst um breytingu en ég framkvæmdi hana ekki — ég sótti bara ' +
+      'upplýsingar. Skráin stendur óbreytt. Segðu mér númerið eða nákvæmt heiti færslunnar ' +
+      '(eða auðkennið úr listanum hér að ofan) og ég geri það. ' +
+      'Nothing was changed.'
+    );
+  }
+  return (
+    '\n\n⚠️ **Note:** You asked for a change and I did not make it — I only looked things up. ' +
+    'The register is unchanged. Give me the reference number or the exact title of the row ' +
+    '(or its id from the list above) and I will do it. ' +
     'Nothing was changed.'
   );
 }

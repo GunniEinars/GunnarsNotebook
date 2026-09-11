@@ -46,6 +46,8 @@ export interface ResolvedEntity {
   id: string;
   label: string;
   status?: string;
+  /** Whether the app matched the row's number or the title the user typed out. */
+  via?: 'reference' | 'title';
 }
 
 /** Which registers carry a human-facing reference number worth pre-resolving. */
@@ -60,11 +62,15 @@ interface ReferenceSource {
 }
 
 /**
- * Only registers whose rows carry a stable, user-typed reference are listed.
+ * The registers this module can look in.
  *
- * Tasks and notes are deliberately absent: they are identified by free-text
- * title, where an exact match is not safe to assume and `resolveWriteTarget`'s
- * tiered matching (with its ambiguity refusal) is the right mechanism.
+ * Tasks and notes are deliberately absent: their titles are short, numerous and
+ * frequently near-duplicates across projects, so `resolveWriteTarget`'s tiered
+ * matching with its ambiguity refusal is the right mechanism for them.
+ *
+ * `risk` and `submittal` carry no reference PREFIX a user types — nobody writes
+ * "RISK-004" — but they do carry a title, and since this module learned to
+ * resolve a title (below) they belong here for that half alone.
  */
 const SOURCES: ReferenceSource[] = [
   {
@@ -95,7 +101,51 @@ const SOURCES: ReferenceSource[] = [
     refOf: (r) => String(r.packageNo ?? ''),
     labelOf: (r) => String(r.name ?? ''),
   },
+  // Title-only registers: no prefix anyone types, but a title a user quotes.
+  {
+    register: 'risk',
+    channel: 'risk:list',
+    prefixes: [],
+    refOf: () => '',
+    labelOf: (r) => String(r.title ?? ''),
+  },
+  {
+    register: 'submittal',
+    channel: 'submittal:list',
+    prefixes: ['SUB'],
+    refOf: (r) => String(r.submittalNumber ?? ''),
+    labelOf: (r) => String(r.title ?? ''),
+  },
 ];
+
+/**
+ * A title is only certain if it is matched EXACTLY, so normalise only the
+ * things that carry no meaning: case, runs of whitespace, and the dash the user
+ * typed versus the dash the row was stored with. A real subject routinely
+ * contains both ("Ítrekun: Breytingar á samningi - JAR og BUR" typed after an
+ * em-dash), and treating those as different characters is how a match that
+ * should be certain silently fails.
+ */
+const DASHES = /[‐‑‒–—―−-]+/gu;
+
+function normalizeText(value: string): string {
+  return String(value)
+    .toLowerCase()
+    .replace(DASHES, '-')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
+/**
+ * How long a title has to be before its appearance in the message means
+ * anything.
+ *
+ * A risk called "Veður" would be "found" in half the messages a PM writes. The
+ * whole claim of this module is CERTAINTY — if the app is not certain it must
+ * hand the turn back to the model rather than assert a row — so short labels
+ * are simply not eligible.
+ */
+const MIN_LABEL_CHARS = 8;
 
 /** `RFI-4`, `rfi 004`, `RFI-004` all normalise to the same key. */
 function normalizeRef(raw: string): string {
@@ -118,7 +168,6 @@ export async function preflightEntities(
   opts: { projectId?: string; maxLookups?: number } = {}
 ): Promise<ResolvedEntity[]> {
   const refs = intent.references.length ? intent.references : extractReferences(message);
-  if (refs.length === 0) return [];
 
   const maxLookups = opts.maxLookups ?? 3;
   const wanted = new Map<RegisterId, Set<string>>(); // register -> normalised refs
@@ -136,7 +185,30 @@ export async function preflightEntities(
     }
   }
 
-  const registers = [...wanted.keys()].slice(0, maxLookups);
+  // ── Registers to scan for a row the user named by TITLE ──────────────────
+  //
+  // "Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR" carries no
+  // reference number at all, so until now preflight returned immediately and
+  // the 4B was left with the four-step chain. But the subject was typed out in
+  // full: matching it is an exact string comparison, not a judgement, and the
+  // app is exactly as certain of it as it is of "RFI-004".
+  //
+  // Bounded two ways. Only registers the message actually NAMED are listed, so
+  // a turn costs at most `maxLookups` listings rather than one per register.
+  // And only on a WRITE turn: that is where a missing id costs a whole re-plan
+  // cycle (or an invented one), whereas a read turn can call `list_*` freely.
+  const haystack = normalizeText(message);
+  const titleRegisters =
+    intent.verb === 'write'
+      ? [...intent.registers].filter((r) => SOURCES.some((s) => s.register === r))
+      : [];
+
+  const registers = [...new Set<RegisterId>([...wanted.keys(), ...titleRegisters])].slice(
+    0,
+    maxLookups
+  );
+  if (registers.length === 0) return [];
+
   const resolved: ResolvedEntity[] = [];
 
   for (const register of registers) {
@@ -154,17 +226,30 @@ export async function preflightEntities(
       continue;
     }
 
-    const targets = wanted.get(register)!;
+    const targets = wanted.get(register);
+    const scanTitles = titleRegisters.includes(register);
+
     for (const row of rows) {
-      const rowRef = normalizeRef(src.refOf(row));
-      if (!rowRef || !targets.has(rowRef)) continue;
       if (typeof row.id !== 'string' || !row.id) continue;
+      const label = src.labelOf(row);
+      const rowRef = normalizeRef(src.refOf(row));
+
+      const byRef = !!rowRef && !!targets?.has(rowRef);
+      // The row's own title, typed out in the user's message. Containment, not
+      // equality, because the message wraps it ("Lokaðu RFI — <subject>").
+      const byTitle =
+        scanTitles &&
+        label.trim().length >= MIN_LABEL_CHARS &&
+        haystack.includes(normalizeText(label));
+
+      if (!byRef && !byTitle) continue;
       resolved.push({
-        reference: rowRef,
+        reference: byRef ? rowRef : label.trim(),
         register,
         id: row.id,
-        label: src.labelOf(row),
+        label,
         status: typeof row.status === 'string' ? row.status : undefined,
+        via: byRef ? 'reference' : 'title',
       });
     }
   }
@@ -176,10 +261,23 @@ export async function preflightEntities(
   // would be exactly the confident-wrong-id failure this module exists to stop.
   const byReference = new Map<string, ResolvedEntity[]>();
   for (const e of resolved) {
-    if (!byReference.has(e.reference)) byReference.set(e.reference, []);
-    byReference.get(e.reference)!.push(e);
+    const key = `${e.register}|${normalizeText(e.reference)}`;
+    if (!byReference.has(key)) byReference.set(key, []);
+    byReference.get(key)!.push(e);
   }
-  return [...byReference.values()].filter((rows) => rows.length === 1).map((rows) => rows[0]);
+  const unique = [...byReference.values()]
+    .filter((rows) => rows.length === 1)
+    .map((rows) => rows[0]);
+
+  // A row can match by BOTH its number and its title in one message ("lokaðu
+  // RFI-004 — Frágangur á þakkanti"). That is one row, so it is one line: keep
+  // the reference, which is the shorter and more stable way to name it.
+  const byId = new Map<string, ResolvedEntity>();
+  for (const e of unique) {
+    const seen = byId.get(e.id);
+    if (!seen || (seen.via === 'title' && e.via === 'reference')) byId.set(e.id, e);
+  }
+  return [...byId.values()];
 }
 
 /**
@@ -194,7 +292,9 @@ export function renderPreflight(entities: ResolvedEntity[]): string {
   if (entities.length === 0) return '';
   const lines = entities.map((e) => {
     const status = e.status ? `, status: ${e.status}` : '';
-    const label = e.label ? ` — "${e.label}"` : '';
+    // When the row was found BY its title, the reference already IS the title —
+    // printing it twice wastes the one budget this module exists to protect.
+    const label = e.label && e.label.trim() !== e.reference.trim() ? ` — "${e.label}"` : '';
     return `- ${e.reference} = ${e.id}${label}${status}`;
   });
   return [

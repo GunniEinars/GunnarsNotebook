@@ -256,18 +256,35 @@ export interface ModePolicy {
  * that slack is the RAG/summary budget, and quietly eating it to fit more tool
  * signatures trades the user's documents for the catalogue.
  */
-export const LOCAL_DIRECTIVE_RESERVE_CHARS = 14500;
+/*
+ * Raised 14500 -> 16500 when the local tool set gained correspondence,
+ * reminders, entity links and project analysis (see LOCAL_TOOL_NAMES). The
+ * full catalogue is now 7,510 chars and the assembled directive 14,974, so the
+ * old reserve was genuinely exceeded — the guard said so, by name, which is why
+ * it exists.
+ *
+ * The cost is NOT paid on every turn any more. `atlasRuntime/toolSelection.ts`
+ * narrows the catalogue to the turn's own registers, and measured over twenty
+ * realistic PM requests 17 of 20 send 620-1,900 chars rather than the full set.
+ * The reserve now bounds the FALLBACK — a broad "hver er staðan?" with no
+ * register named — not the common case.
+ */
+export const LOCAL_DIRECTIVE_RESERVE_CHARS = 16500;
 
 /**
  * Default local conversation budget. Must leave room for the directive above
  * plus the user's message — an 8000-char budget could not hold the directive at
  * all, which is what silently truncated every local turn before.
+ *
+ * Moves in lockstep with the reserve: the slack between them (2,000) IS the
+ * RAG/summary budget, and letting the catalogue eat it would trade the user's
+ * documents for tool signatures.
  */
-export const DEFAULT_LOCAL_CONTEXT_CHARS = 16500;
+export const DEFAULT_LOCAL_CONTEXT_CHARS = 18500;
 
 /** Slider bounds in Settings -> AI. Below MIN the directive cannot fit. */
-export const LOCAL_CONTEXT_CHARS_MIN = 12000;
-export const LOCAL_CONTEXT_CHARS_MAX = 21000;
+export const LOCAL_CONTEXT_CHARS_MIN = 14000;
+export const LOCAL_CONTEXT_CHARS_MAX = 23000;
 
 /**
  * LOCAL MODE POLICY — qwen3.5:4b on CPU

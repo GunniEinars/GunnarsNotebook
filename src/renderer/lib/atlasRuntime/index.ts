@@ -46,6 +46,12 @@ export type { ToolSelection, SelectionOptions } from './toolSelection';
 
 export { preflightEntities, renderPreflight } from './entityPreflight';
 
-export { checkTurnClaim, fabricationNotice, unfulfilledIntentNotice, isWriteTool } from './claimCheck';
+export {
+  checkTurnClaim,
+  fabricationNotice,
+  unfulfilledIntentNotice,
+  unattemptedWriteNotice,
+  isWriteTool,
+} from './claimCheck';
 export type { ClaimVerdict, ClaimCheckInput } from './claimCheck';
 export type { ResolvedEntity } from './entityPreflight';

@@ -174,7 +174,23 @@ export const REGISTERS: RegisterSpec[] = [
   ),
   R('photo', ['photo'], [/ljósmynd/iu, /myndir\b/iu, /\bphotos?\b/i]),
   R('schedule', ['check_schedule', 'reschedule_project'], [/verkáætlun/iu, /tímaáætlun/iu, /\bschedule\b/i, /\bre-?baseline\b/i]),
-  R('reminder', ['reminder', 'schedule_reminder'], [/áminning/iu, /\bremind(?:er|ers)?\b/i, /\bfollow[- ]?up\b/i]),
+  // "Minntu mig á að ítreka þetta á föstudaginn" is how this is asked in
+  // Icelandic, and only the NOUN (`áminning`) was listed — so the commonest
+  // phrasing of the request classified as `converse` with no register at all,
+  // and the subset it produced could not contain `schedule_reminder`. The
+  // English half worked the whole time, which is how it stayed hidden.
+  R(
+    'reminder',
+    ['reminder', 'schedule_reminder'],
+    [
+      /áminn/iu,
+      /(?<!\p{L})minntu(?!\p{L})/iu,
+      /(?<!\p{L})minna\s+(?:mig|okkur|hann|hana|þau)(?!\p{L})/iu,
+      /eftirfylgn/iu,
+      /\bremind(?:er|ers)?\b/i,
+      /\bfollow[- ]?up\b/i,
+    ]
+  ),
   R('link', ['link', 'link_entity'], [/tengsl/iu, /tengdu/iu, /\blinks?\b/i, /\bdependenc(?:y|ies)\b/i]),
   R(
     'folder',
@@ -209,6 +225,11 @@ const WRITE_PATTERNS: RegExp[] = [
   /\b(?:búðu|búa)\s+til/iu,
   // Again no `\\b` — every one of these begins or ends on a non-ASCII letter.
   /(?<!\p{L})(?:stofn|skrá|bætt|bæta|breytt|breyta|uppfær|loka|eyð|sett|setja|fær|merk|úthlut|tengd|tengja)\p{L}*/iu,
+  // "Minntu mig á …" asks Atlas to CREATE a reminder. Matched as whole words
+  // rather than a `minn` stem, because `minn`/`mín`/`mitt` is also the
+  // possessive — a stem here would make "verkefnið mitt" a write request.
+  /(?<!\p{L})minntu(?!\p{L})/iu,
+  /(?<!\p{L})minna\s+(?:mig|okkur)(?!\p{L})/iu,
   /(?<!\p{L})nýtt?(?!\p{L})\s+\p{L}+/iu,
   // English.
   /\b(?:create|add|make|new|update|change|set|edit|close|delete|remove|assign|move|mark|log|record|schedule|re-?baseline|reschedule)\b/i,

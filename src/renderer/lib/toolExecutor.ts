@@ -827,19 +827,36 @@ export class ToolExecutor {
         }
 
         case 'update_note': {
-          const { _noteTitle, ...rawUpdateArgs } = toolCall.args;
+          const { _noteTitle, targetName: noteTargetName, ...rawUpdateArgs } = toolCall.args;
           // eslint-disable-next-line prefer-const -- `id` is reassigned below by the title lookup
           let { id, ...updateData } = rawUpdateArgs;
-          // Title-based lookup: model may not know the real UUID after just creating a note.
-          // Fetch note list and find by title if id is missing or looks like a title (no hyphens).
-          if ((!id || !id.includes('-')) && _noteTitle) {
-            const allNotes = (await tauriAdapter.invoke<any>('note:list', {})) as any[];
-            const match =
-              allNotes?.find((n: any) => n.title?.toLowerCase() === _noteTitle.toLowerCase()) ||
-              allNotes?.find((n: any) => n.title?.toLowerCase().includes(_noteTitle.toLowerCase()));
-            if (match) id = match.id;
+          // This was the last write in the app still resolving by guess. It
+          // took the first substring hit —
+          //   allNotes.find(n => n.title.includes(_noteTitle))
+          // — with no ambiguity check at all, so "Fundargerð" silently wrote to
+          // whichever of eleven meeting notes came back first. That is the exact
+          // shape `targetResolution.ts` was built to end after the Ölgerðin
+          // incident; it was ended everywhere except here, because this handler
+          // predates the module and nothing pointed at it.
+          {
+            const { reference, usedTitleAsLookup } = pickUpdateReference({
+              id,
+              targetName: noteTargetName ?? _noteTitle,
+              title: updateData.title,
+            });
+            // A title used to FIND the note must not also rename it.
+            if (usedTitleAsLookup) delete updateData.title;
+
+            const allNotes = (await tauriAdapter.invoke<any[]>('note:list', {})) || [];
+            const target = resolveWriteTarget(allNotes, reference, (n: any) => n.title, 'note');
+            if (target.kind !== 'resolved') {
+              return { content: target.message, metadata: { notApplied: true } };
+            }
+            id = target.entity.id;
+            console.log(
+              `[ToolExecutor] update_note → "${(target.entity as any).title}" (${id}) via ${target.matchedOn}`
+            );
           }
-          if (!id) return { content: 'Error: Note ID is required to update a note.' };
           // Capture previous state for undo support
           const prevNoteState = await this.fetchPreviousState('note', id);
           result = await tauriAdapter.invoke<any>('note:update', { id, data: updateData });
@@ -1410,7 +1427,16 @@ export class ToolExecutor {
 
         case 'update_project': {
           // eslint-disable-next-line prefer-const
-          let { id: projectId, _needsProjectLookup, ...projectData } = toolCall.args;
+          // `targetName` is destructured OUT, never left in the spread: these
+          // three handlers build their payload by spreading the remaining args,
+          // unlike the seven register updates which whitelist each field — so a
+          // lookup alias left in would be written onto the row as data.
+          let {
+            id: projectId,
+            _needsProjectLookup,
+            targetName: projectTargetName,
+            ...projectData
+          } = toolCall.args;
 
           // Same rule as update_task: resolve the row positively or refuse.
           // "Most recently updated project" as a fallback meant an unresolved
@@ -1418,7 +1444,7 @@ export class ToolExecutor {
           {
             const { reference, usedTitleAsLookup } = pickUpdateReference({
               id: projectId,
-              targetName: (toolCall.args as any)._projectName,
+              targetName: projectTargetName ?? (toolCall.args as any)._projectName,
               name: projectData.name,
             });
             if (usedTitleAsLookup) delete projectData.name;
@@ -2623,7 +2649,13 @@ export class ToolExecutor {
 
         case 'update_event': {
           // eslint-disable-next-line prefer-const
-          let { id: eventId, _needsEventLookup, _eventTitle, ...eventData } = toolCall.args;
+          let {
+            id: eventId,
+            _needsEventLookup,
+            _eventTitle,
+            targetName: eventTargetName,
+            ...eventData
+          } = toolCall.args;
 
           // Same rule as update_task: resolve the row positively or refuse. The
           // fallback here was "most recently updated event", with the same
@@ -2631,7 +2663,7 @@ export class ToolExecutor {
           {
             const { reference, usedTitleAsLookup } = pickUpdateReference({
               id: eventId,
-              targetName: _eventTitle,
+              targetName: eventTargetName ?? _eventTitle,
               title: eventData.title,
             });
             if (usedTitleAsLookup) delete eventData.title;

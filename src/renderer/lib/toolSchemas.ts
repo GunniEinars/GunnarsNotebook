@@ -128,7 +128,16 @@ const CHAT_TOOLS: ToolSchema[] = [
       parameters: {
         type: 'object',
         properties: {
-          id: { type: 'string', description: 'Project ID' },
+          id: {
+            type: 'string',
+            description:
+              'Project id from list_projects. The project name resolves just as well, so do NOT list first when the user already named it.',
+          },
+          targetName: {
+            type: 'string',
+            description:
+              'Exact CURRENT project name, when you have no id. Use this rather than `name`, which renames.',
+          },
           name: { type: 'string', description: 'New project name' },
           description: { type: 'string', description: 'New description' },
           status: {
@@ -136,7 +145,6 @@ const CHAT_TOOLS: ToolSchema[] = [
             enum: [...PROJECT_STATUSES],
           },
         },
-        required: ['id'],
       },
     },
   },
@@ -528,7 +536,16 @@ const CHAT_TOOLS: ToolSchema[] = [
       parameters: {
         type: 'object',
         properties: {
-          id: { type: 'string', description: 'Event ID' },
+          id: {
+            type: 'string',
+            description:
+              'Event id from list_events. The event\'s exact title resolves just as well, so do NOT list first when the user already named it.',
+          },
+          targetName: {
+            type: 'string',
+            description:
+              'Exact CURRENT title of the event, when you have no id. Use this rather than `title`, which renames.',
+          },
           title: { type: 'string', description: 'New title' },
           description: { type: 'string', description: 'New description' },
           startDate: { type: 'string', description: 'New start date in YYYY-MM-DD format' },
@@ -536,7 +553,6 @@ const CHAT_TOOLS: ToolSchema[] = [
           endDate: { type: 'string', description: 'New end date in YYYY-MM-DD format' },
           endTime: { type: 'string', description: 'New end time in HH:MM format' },
         },
-        required: ['id'],
       },
     },
   },
@@ -599,11 +615,19 @@ const CHAT_TOOLS: ToolSchema[] = [
       parameters: {
         type: 'object',
         properties: {
-          id: { type: 'string', description: 'Note ID' },
+          id: {
+            type: 'string',
+            description:
+              'Note id from list_notes. The note\'s exact title resolves just as well, so do NOT list first when the user already named it.',
+          },
+          targetName: {
+            type: 'string',
+            description:
+              'Exact CURRENT title of the note, when you have no id. Use this rather than `title`, which renames.',
+          },
           title: { type: 'string', description: 'New title' },
           content: { type: 'string', description: 'New content' },
         },
-        required: ['id'],
       },
     },
   },
@@ -1179,13 +1203,21 @@ const CHAT_TOOLS: ToolSchema[] = [
       parameters: {
         type: 'object',
         properties: {
-          id: { type: 'string', description: 'Transmittal note ID' },
+          id: {
+            type: 'string',
+            description:
+              'Transmittal id from list_transmittals. Its reference number ("TR-012") or its exact title resolve just as well, so do NOT list first when the user already named the row.',
+          },
+          targetName: {
+            type: 'string',
+            description:
+              'The transmittal as the user named it — reference number or exact title — when you have no id.',
+          },
           status: { type: 'string', enum: [...TRANSMITTAL_STATUSES] },
           sentDate: { type: 'string', description: 'Date sent (YYYY-MM-DD)' },
           sentTo: { type: 'string', description: 'Updated recipient' },
           revision: { type: 'string', description: 'Updated revision' },
         },
-        required: ['id'],
       },
     },
   },
@@ -1236,7 +1268,16 @@ const CHAT_TOOLS: ToolSchema[] = [
       parameters: {
         type: 'object',
         properties: {
-          id: { type: 'string', description: 'RFI ID' },
+          id: {
+            type: 'string',
+            description:
+              'RFI id from list_rfis. The RFI number ("RFI-004") or its exact subject resolve just as well, so do NOT list first when the user already named the row.',
+          },
+          targetName: {
+            type: 'string',
+            description:
+              'The RFI as the user named it — its number or its exact subject — when you have no id.',
+          },
           // The register's real vocabulary. This used to offer `open` and
           // `cancelled`, which RfiLog cannot render (an RFI Atlas set to
           // either fell out of every status filter tab), while hiding
@@ -1246,7 +1287,6 @@ const CHAT_TOOLS: ToolSchema[] = [
           costImpact: { type: 'boolean' },
           costNote: { type: 'string', description: 'Cost impact notes' },
         },
-        required: ['id'],
       },
     },
   },
@@ -1295,13 +1335,20 @@ const CHAT_TOOLS: ToolSchema[] = [
       parameters: {
         type: 'object',
         properties: {
-          id: { type: 'string', description: 'Risk ID' },
+          id: {
+            type: 'string',
+            description:
+              'Risk id from list_risks. The risk\'s exact title resolves just as well, so do NOT list first when the user already named the row.',
+          },
+          targetName: {
+            type: 'string',
+            description: 'The risk exactly as the user named it, when you have no id.',
+          },
           status: { type: 'string', enum: [...RISK_STATUSES] },
           mitigation: { type: 'string' },
           likelihood: { type: 'number' },
           impact: { type: 'number' },
         },
-        required: ['id'],
       },
     },
   },
@@ -1351,12 +1398,20 @@ const CHAT_TOOLS: ToolSchema[] = [
       parameters: {
         type: 'object',
         properties: {
-          id: { type: 'string', description: 'Submittal ID' },
+          id: {
+            type: 'string',
+            description:
+              'Submittal id from list_submittals. Its submittal number or its exact title resolve just as well, so do NOT list first when the user already named the row.',
+          },
+          targetName: {
+            type: 'string',
+            description:
+              'The submittal as the user named it — its number or its exact title — when you have no id.',
+          },
           status: { type: 'string', enum: [...SUBMITTAL_STATUSES] },
           reviewComments: { type: 'string', description: 'Review comments from the reviewer' },
           revision: { type: 'string' },
         },
-        required: ['id'],
       },
     },
   },
@@ -1431,14 +1486,21 @@ const CHAT_TOOLS: ToolSchema[] = [
       parameters: {
         type: 'object',
         properties: {
-          id: { type: 'string', description: 'Bidder ID' },
+          id: {
+            type: 'string',
+            description:
+              'Bidder id from list_procurement. The company name resolves just as well, so do NOT list first when the user already named the bidder.',
+          },
+          targetName: {
+            type: 'string',
+            description: 'The bidder company name exactly as the user gave it, when you have no id.',
+          },
           status: { type: 'string', enum: [...BIDDER_STATUSES] },
           bidAmount: { type: 'number' },
           bidSubmittedDate: { type: 'string', description: 'YYYY-MM-DD' },
           originalBidValidity: { type: 'string', description: 'YYYY-MM-DD' },
           notes: { type: 'string' },
         },
-        required: ['id'],
       },
     },
   },
@@ -1476,7 +1538,16 @@ const CHAT_TOOLS: ToolSchema[] = [
       parameters: {
         type: 'object',
         properties: {
-          id: { type: 'string', description: 'Interface ID' },
+          id: {
+            type: 'string',
+            description:
+              'Interface id from list_coordination. Its exact title resolves just as well, so do NOT list first when the user already named the row.',
+          },
+          targetName: {
+            type: 'string',
+            description:
+              'The interface exactly as the user named it, when you have no id. Use this rather than `title`, which renames.',
+          },
           status: { type: 'string', enum: [...INTERFACE_STATUSES], description: 'Handoff status' },
           neededBy: { type: 'string', description: 'Date the handoff is needed by (YYYY-MM-DD)' },
           owner: { type: 'string', description: 'Responsible person' },
@@ -1485,7 +1556,6 @@ const CHAT_TOOLS: ToolSchema[] = [
           milestoneId: { type: 'string', description: 'Gate this handoff belongs to' },
           title: { type: 'string' },
         },
-        required: ['id'],
       },
     },
   },
@@ -1980,13 +2050,21 @@ const CHAT_TOOLS: ToolSchema[] = [
       parameters: {
         type: 'object',
         properties: {
-          id: { type: 'string', description: 'Change order ID' },
+          id: {
+            type: 'string',
+            description:
+              'Change order id from list_change_orders. The CO number ("CO-007") or its exact title resolve just as well, so do NOT list first when the user already named the row.',
+          },
+          targetName: {
+            type: 'string',
+            description:
+              'The change order as the user named it — its number or its exact title — when you have no id.',
+          },
           status: { type: 'string', enum: [...CHANGE_ORDER_STATUSES] },
           costImpact: { type: 'number' },
           scheduleImpactDays: { type: 'number' },
           notes: { type: 'string' },
         },
-        required: ['id'],
       },
     },
   },
@@ -2083,15 +2161,32 @@ export function getChatTools(): ToolSchema[] {
 }
 
 /**
- * Slim tool set for local Ollama inference.
+ * The tool set a LOCAL turn can reach.
  *
- * CPU-based 4B models pay a heavy prefill cost for each tool schema
- * (~80 tokens each, O(n²) attention). Limiting to the 10 most-used
- * tools keeps the tool-schema overhead ≈900 tokens instead of ~1600,
- * cutting prefill time from ~80s → ~35s on a typical 8-core CPU.
+ * This list was drawn up when the full catalogue went to the model on every
+ * single message — a fixed prefill cost measured in tens of seconds on CPU — so
+ * anything that was not daily bread was excluded, and the exclusions were then
+ * never revisited.
  *
- * Less-frequent tools (list_*, web_search, summarize, etc.) are handled
- * via DirectCRUD fast-paths or action-block fallback when not in this set.
+ * **`atlasRuntime/toolSelection.ts` changed that premise.** A classified turn
+ * now carries only its own registers' tools: measured across twenty realistic
+ * Icelandic and English PM requests, 17 of 20 narrow to 620–1,840 characters
+ * instead of the full catalogue, and the three that fall back are broad
+ * "hver er staðan?" questions that genuinely could need anything. So a tool
+ * added here costs a handful of signatures on the turns that actually want it,
+ * and nothing at all on the turns that do not.
+ *
+ * What it buys is the thing the exclusions were costing: Atlas is the project
+ * manager, and on local he could not read Outlook, file a message onto a
+ * project, set a follow-up for Friday, or link an RFI to the task it blocks —
+ * while `intent.ts` classified every one of those requests correctly and
+ * `selectTools` then had nothing to hand back. The classifier knowing what the
+ * user wants and the pool being unable to serve it is the worst shape a
+ * capability gap can take, because it looks like refusal rather than absence.
+ *
+ * **Offline is a fallback, not a downgrade.** What stays cloud-only is what is
+ * genuinely unusable on a 4B rather than merely long: web search, the folder
+ * WRITE verbs, stakeholder-report generation, and `delete_project`.
  */
 const LOCAL_TOOL_NAMES = new Set([
   // Projects
@@ -2129,11 +2224,15 @@ const LOCAL_TOOL_NAMES = new Set([
   'search_knowledge_base',
   'list_knowledge_bases',
   // Money is the thing a PM is asked about on site, where the local model is
-  // most likely to be what is answering. The read tools are cheap signatures;
-  // `compare_cost_estimates` and `reconcile_estimate` stay cloud-only because
-  // their OUTPUT is long and the reasoning over it is the hard part.
+  // most likely to be what is answering. The arithmetic is TypeScript either
+  // way (`lib/costEstimate/` — never the model), so what the 4B is being asked
+  // to do here is read a computed result aloud, which it can do. Withholding
+  // the comparison meant "berðu saman kostnaðaráætlanirnar" classified
+  // perfectly and then had no tool to call.
   'list_cost_estimates',
   'summarize_cost_estimate',
+  'compare_cost_estimates',
+  'reconcile_estimate',
   'show_result',
   'create_document',
   'generate_document',
@@ -2175,6 +2274,37 @@ const LOCAL_TOOL_NAMES = new Set([
   'create_meeting_minutes',
   'update_contact',
   'create_contact',
+  // ── Correspondence: Atlas's one inbound sense ────────────────────────────
+  //
+  // `fetch_inbox` is the ONLY way information enters this app without a human
+  // typing it, and on local it was unreachable — "skoðaðu pósthólfið"
+  // classifies as the email register and found an empty subset. The autonomous
+  // loop could already call these on a local cycle (it runs off
+  // `AUTONOMOUS_TOOL_WHITELIST`, a different list), so the chat surface was the
+  // only place the capability was missing.
+  'fetch_inbox',
+  'log_email',
+  'update_email',
+  'list_emails',
+  // ── Acting later, and reasoning about consequence ─────────────────────────
+  //
+  // "minntu mig á að ítreka þetta á föstudaginn" is a core PM request and the
+  // one mechanism that serves it. `link_entities` is how an RFI answer becomes
+  // visibly connected to the pour it blocks — the edge table exists precisely
+  // so that is derived rather than inferred from prose.
+  'schedule_reminder',
+  'list_reminders',
+  'link_entities',
+  'list_links',
+  // ── Analysis ─────────────────────────────────────────────────────────────
+  //
+  // The user asks Atlas to analyse far more often than to write. Both of these
+  // return a COMPUTED summary the model only has to read out, which is exactly
+  // the shape a 4B handles well.
+  'get_project_context',
+  'summarize_project',
+  'list_photos',
+  'list_finance_rows',
 ]);
 
 export function getLocalChatTools(): ToolSchema[] {

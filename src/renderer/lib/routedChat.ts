@@ -18,12 +18,18 @@
  * the tool bridge did not cover.
  */
 import { cloudAvailable } from './aiRouting';
-import { checkTurnClaim, classifyTurn, fabricationNotice } from './atlasRuntime';
+import {
+  checkTurnClaim,
+  classifyTurn,
+  fabricationNotice,
+  unfulfilledIntentNotice,
+  unattemptedWriteNotice,
+} from './atlasRuntime';
 import { getCloudServiceWithFallback } from './cloudProviderFactory';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { explainCloudFailure } from './cloudErrors';
-import { appError, appLog } from '../store/useLogStore';
+import { appError, appLog, appWarn } from '../store/useLogStore';
 
 export interface RoutedChatOptions {
   /** Defaults to the foreground model when running locally. */
@@ -111,13 +117,33 @@ export async function routedChat(
     const trimmed = (text || '').trim();
     if (!trimmed || carriesToolCall(trimmed)) return trimmed;
     const intent = classifyTurn(prompt);
-    const claim = checkTurnClaim({ intent, responseText: trimmed, appliedTools: [] });
-    if (!claim.fabricated) return trimmed;
-    appError('[RoutedChat]', 'Reply claimed a change with no action block — correcting', {
-      source,
-      reason: claim.reason,
+    // No action block means Rust will dispatch nothing, so no tool ran and none
+    // was even attempted — whatever this reply says, the register is untouched.
+    const claim = checkTurnClaim({
+      intent,
+      responseText: trimmed,
+      appliedTools: [],
+      executedTools: [],
     });
-    return trimmed + fabricationNotice(intent.language);
+    if (claim.fabricated) {
+      appError('[RoutedChat]', 'Reply claimed a change with no action block — correcting', {
+        source,
+        reason: claim.reason,
+      });
+      return trimmed + fabricationNotice(intent.language);
+    }
+    // The other two shapes of the same failure were never handled here, on the
+    // surface a PM uses from site — which is where this codebase has repeatedly
+    // found that a safety fix had not landed.
+    if (claim.announcedOnly) {
+      appWarn('[RoutedChat]', 'Reply announced an action with no action block', { source });
+      return trimmed + unfulfilledIntentNotice(intent.language);
+    }
+    if (claim.unattempted) {
+      appWarn('[RoutedChat]', 'Write request answered with no action block', { source });
+      return trimmed + unattemptedWriteNotice(intent.language);
+    }
+    return trimmed;
   };
 
   if (!cloudAvailable()) {

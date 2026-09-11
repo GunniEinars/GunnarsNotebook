@@ -220,3 +220,115 @@ describe('a register update that changes nothing is refused', () => {
     expect(res.content).toContain('RFI-007');
   });
 });
+
+/**
+ * The executor accepting a name is only half the fix — the model has to be TOLD.
+ *
+ * Reported live, the fourth round on the same RFI. The user asked
+ *
+ *     "Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR"
+ *
+ * and Atlas answered with a 33-row `list_rfis` dump and closed nothing. The
+ * turn after it worked, because the listing had put the ids into `workingSet`
+ * and the model finally had one.
+ *
+ * It listed because it had no advertised way not to. All seven register updates
+ * resolve a reference number or a title through `resolveRegisterTarget` — and
+ * all seven described `id` as "RFI ID" / "Risk ID" / "Change order ID", offered
+ * no `targetName`, and marked `id` REQUIRED. So a user who names a row by its
+ * subject leaves the model with exactly one legal move: list first, then guess
+ * which id. That is the four-step chain `entityPreflight` exists to collapse and
+ * the one a 4B degrades on.
+ *
+ * It is worse on local, where `renderToolCatalog('local')` strips descriptions:
+ * the parameter NAME is the model's entire knowledge of the argument, and `id`
+ * says "UUID" and nothing else. Which is why the fix is a named argument, not
+ * better prose — `targetName` is the house pattern `update_task`,
+ * `update_contact`, `update_deliverable`, `update_email`,
+ * `update_procurement_package` and `update_coordination_milestone` already use,
+ * and `resolveRegisterTarget` has read it since the day it was written.
+ */
+describe('the register update schemas advertise the resolution they already have', () => {
+  const RESOLVE_BY_NAME = [
+    'update_rfi',
+    'update_risk',
+    'update_change_order',
+    'update_transmittal',
+    'update_submittal',
+    'update_bidder',
+    'update_interface',
+  ];
+
+  const schemaFor = async (name: string) => {
+    const { getChatTools } = await import('../lib/toolSchemas');
+    const tool = getChatTools().find((t) => t.function.name === name);
+    expect(tool, `${name} is not advertised at all`).toBeTruthy();
+    return tool!.function.parameters as { properties: Record<string, any>; required?: string[] };
+  };
+
+  it.each(RESOLVE_BY_NAME)('%s offers targetName', async (name) => {
+    const params = await schemaFor(name);
+    expect(Object.keys(params.properties), `${name} must advertise targetName`).toContain(
+      'targetName'
+    );
+  });
+
+  it.each(RESOLVE_BY_NAME)('%s does not require an id', async (name) => {
+    const params = await schemaFor(name);
+    // Requiring `id` while offering `targetName` contradicts itself, and a model
+    // that must fill a required id when it has only a title invents a UUID —
+    // which is the Ölgerðin failure. Every other update tool that resolves by
+    // name requires nothing.
+    expect(params.required ?? [], `${name} must not require id`).not.toContain('id');
+  });
+
+  it.each(RESOLVE_BY_NAME)('%s tells the model a name resolves, not only an id', async (name) => {
+    const params = await schemaFor(name);
+    const described = `${params.properties.id?.description ?? ''} ${params.properties.targetName?.description ?? ''}`;
+    expect(described, `${name} still describes id as a bare identifier`).toMatch(
+      /name|title|subject|number|resolve/i
+    );
+  });
+
+  it('the local catalogue carries targetName in the signature, where descriptions are stripped', async () => {
+    const { renderToolCatalog } = await import('../lib/toolCatalog');
+    const local = renderToolCatalog('local');
+    // Only assert the ones local actually gets — the long tail is cloud-only.
+    const line = local.split('\n').find((l) => l.startsWith('- update_rfi('));
+    expect(line, 'update_rfi is not in the local catalogue').toBeTruthy();
+    expect(line!).toContain('targetName');
+    // The old signature: `update_rfi(id*, …)` — a required UUID and nothing else.
+    expect(line!).not.toContain('id*');
+  });
+});
+
+describe('the live request resolves in one step', () => {
+  const SUBJECT = 'Ítrekun: Breytingar á samningi - JAR og BUR';
+
+  beforeEach(() => {
+    rfis.push({ id: uuid(9), rfiNo: '', subject: SUBJECT, status: 'under_review', response: '' });
+  });
+
+  it('closes the RFI the user named, with no list_rfis in between', async () => {
+    const res = await run('update_rfi', { targetName: SUBJECT, status: 'closed' });
+
+    expect(res.metadata?.notApplied).toBeUndefined();
+    expect(rfis.find((r) => r.subject === SUBJECT).status).toBe('closed');
+    expect(res.content).toContain(SUBJECT);
+  });
+
+  it('leaves every other RFI alone', async () => {
+    await run('update_rfi', { targetName: SUBJECT, status: 'closed' });
+
+    expect(rfis[0].status).toBe('open');
+    expect(rfis[1].status).toBe('open');
+  });
+
+  it('still refuses a name that matches nothing, rather than picking a row', async () => {
+    const res = await run('update_rfi', { targetName: 'Engin svona beiðni til', status: 'closed' });
+
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.content).toMatch(/Nothing was changed\.$/);
+    expect(rfis.every((r) => r.status !== 'closed')).toBe(true);
+  });
+});

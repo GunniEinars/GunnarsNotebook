@@ -1312,7 +1312,7 @@ including after a SECOND sweep.** The second sweep is the one that shipped.
 
 Measured on **3.44.0** (regenerate these, do not trust them — the previous set was measured at
 3.32.0 and had drifted by 3 cloud tools, 3 local, 242 chars and 9 cloud-only entries):
-**89 cloud tools, 63 local**. The generated local tool catalogue is **6,478 chars**, inside a
+**95 cloud tools, 79 local** (v3.53.0 — local gained correspondence, reminders, links, project analysis and estimate comparison; see the v3.53.0 section). The generated local tool catalogue is **6,478 chars**, inside a
 `LOCAL_DIRECTIVE_RESERVE_CHARS` of 14,500 and a `DEFAULT_LOCAL_CONTEXT_CHARS` of 16,500 — so
 ~2,000 chars of slack remain above the reserve, and that slack IS the RAG/summary budget. It fits,
 and every register Atlas is responsible for is reachable offline. Re-measure rather than assuming:
@@ -2412,6 +2412,186 @@ Guard: `emptyAnswerVisibility.test.ts` — 15 cases, 11 of which fail against
 3.51.0. It drives real SSE frames through `openRouterService.streamChat` (the
 body is a hand-rolled `getReader()` shim; jsdom has no `ReadableStream`) and
 pins the three source-level rules `tsc` cannot see.
+
+### The executor accepted a name; the schema never said so (v3.53.0)
+
+Sixth report on the same RFI, and the first with a clean two-turn transcript.
+Asked "Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR", Atlas ran
+`list_rfis`, printed **33 rows, and stopped**. The reply was the listing and
+nothing else. Asked again three minutes later it closed the row correctly —
+because the first turn's listing had put the ids into `workingSet`, so the
+second turn finally had one.
+
+**It listed because it had no advertised way not to.** All seven register
+updates resolve a reference number or a title through `resolveRegisterTarget`
+— that is the whole point of the v3.22.0 work, and `registerTargeting.test.ts`
+has proved it for a year. But every one of them described `id` as *"RFI ID"* /
+*"Risk ID"* / *"Change order ID"*, offered **no `targetName`**, and marked
+`id` **required**. A user who names a row by its subject therefore left the
+model exactly one legal move: list first, then pick an id out of 33 rows. That
+is the four-step chain `entityPreflight` exists to collapse and the one a 4B
+degrades on, and it is where every failure in this series has happened.
+
+It is worse on local, where `renderToolCatalog('local')` strips descriptions:
+the parameter NAME is the model's entire knowledge of the argument, and `id`
+says "UUID" and nothing else. So the fix is a named argument, not better prose.
+`targetName` is the house pattern `update_task`, `update_contact`,
+`update_deliverable`, `update_email`, `update_procurement_package` and
+`update_coordination_milestone` have always used — and `resolveRegisterTarget`
+has read `args.targetName` since the day it was written, so **no executor
+change was needed at all**. The capability shipped; only the advertisement was
+missing. `entityPreflight` covers the same ground for a reference NUMBER
+("RFI-004") and deliberately not for a free-text title; this is the half a
+title needs.
+
+- **`required: ['id']` had to go with it.** Requiring an id while offering a
+  name contradicts itself, and a model forced to fill a required id when it
+  holds only a title **invents a UUID** — the Ölgerðin failure. Every other
+  update tool that resolves by name requires nothing. An `update_rfi` with no
+  target now refuses through `resolveWriteTarget` with the contract sentence,
+  which is safe and, as of this version, visible.
+- Local catalogue cost: **6,478 → 6,641 chars** against a 14,500 reserve.
+
+**The turn also has to SAY it did nothing.** `claimCheck` had two verdicts:
+`fabricated` ("Done — updated RFI #1024", v3.48.0) and `announcedOnly` ("I
+will now close the RFI …", v3.51.0). A 33-row listing is neither — verified by
+running every `COMPLETION_CLAIM`, `NOT_A_CLAIM` and `IMMINENT_INTENT`
+pattern against the real text: **none matched**. So the turn fell through to
+"the answer claims no completed change" and streamed out clean.
+
+`unattempted` is the third verdict and the catch-all: the user asked for a
+change, **no write tool was even attempted**, and the answer does not mention
+it. It is deliberately the OUTCOME that is guarded, not any one cause — because
+every exit from `agentController`'s follow-up loop is silent (an empty
+follow-up, an unparseable one, a summary under six characters, an exception
+that reached only `console.warn`), and guarding the outcome covers the ones
+nobody has hit yet.
+
+- **A write that RAN and refused is excluded**, via the new `executedTools`
+  input. Its own message already ends with `wasApplied()`'s contract sentence;
+  a second notice on top of it is noise, and noise is how a guard gets ignored.
+  A reply already carrying that sentence is excluded for the same reason.
+- Ordered last, behind the two worse verdicts, so the bluntest wording still
+  wins when more than one could match.
+- **`routedChat` handled only `fabricated`.** Telegram and ZeroClaw got the
+  correction for a lie and nothing for the other two shapes — the surface a PM
+  uses from site, which is where this codebase keeps finding a safety fix had
+  not landed. All three are wired there now.
+- The follow-up loop's own silent exits now reach `appWarn`, not
+  `console.warn`. That is the CAUSE in the app log to go with the OUTCOME in
+  the chat, and it is what six rounds of transcripts could not supply.
+
+**Found while auditing and NOT fixed:** `update_note` does not use
+`resolveWriteTarget` at all. It matches `_noteTitle` with its own
+`find(...includes(...))` and takes the **first substring hit with no
+ambiguity refusal** — the guess-instead-of-refuse shape `targetResolution.ts`
+exists to end, still live on that one path. `update_project` and
+`update_event` also still require `id`, though a name does resolve there
+through their `name`/`title` lookup, so they are pressured rather than
+blocked.
+
+Guards: `registerTargeting.test.ts` (+25 cases — every one of the seven
+advertises `targetName`, requires no id, and describes a name as resolvable;
+the local signature carries `targetName` and no longer carries `id*`; and
+the live request replayed end-to-end through the real executor). **22 of them
+fail against 3.52.0's schemas.** `claimCheck.test.ts` (+12, the listing
+replayed verbatim, both directions of every exclusion, and the wiring on both
+surfaces) — verified non-vacuous by neutering the branch and watching the two
+positive cases fail.
+
+### Atlas could not do on local what he could do on cloud (v3.53.0)
+
+`toolInvariant` proves advertised ⊆ gate ⊆ implemented. That is satisfied
+perfectly by a tool advertised only on CLOUD while the user is running local,
+and there was no guard anywhere that asked the question a user asks: **can Atlas
+do this?** The answer, on local, was no — for most of what the app is for.
+
+`intent.ts`'s REGISTERS table already claimed `fetch_inbox`, `log_email`,
+`schedule_reminder`, `link_entity`, `compare_cost_estimate` and
+`reconcile_estimate`. Every one mapped, ready, pointing at tools that were
+**not in `LOCAL_TOOL_NAMES`**. So "skoðaðu pósthólfið" classified perfectly as
+the email register, `selectTools` narrowed correctly, and the subset it handed
+back could not contain a single tool that reads mail. **The classifier knowing
+exactly what the user wants while the pool cannot serve it is the worst shape a
+capability gap takes — it reads as refusal rather than absence.**
+
+- **The exclusion list was drawn up under a premise that no longer holds.** It
+  dates from when the FULL catalogue went to the model on every message, a fixed
+  prefill cost measured in tens of seconds, so anything not daily bread was cut.
+  **v3.46.0's `toolSelection.ts` ended that** and the list was never revisited.
+  Measured over twenty realistic Icelandic and English PM requests: **17 of 20
+  narrow to 620–1,900 chars**; the three that fall back are broad "hver er
+  staðan?" questions that genuinely could need anything. A tool added to the
+  pool costs a few signatures on the turns that want it and nothing on the rest.
+- Added to local: `fetch_inbox`, `log_email`, `update_email`, `list_emails`,
+  `schedule_reminder`, `list_reminders`, `link_entities`, `list_links`,
+  `get_project_context`, `summarize_project`, `compare_cost_estimates`,
+  `reconcile_estimate`, `list_photos`, `list_finance_rows`. 65 → 79 tools.
+- **The budget guard did its job and said so by name.** The assembled local
+  directive hit 14,974 against a 14,500 reserve and `atlasPrompt.test.ts`
+  failed with the exact instruction to raise it. `LOCAL_DIRECTIVE_RESERVE_CHARS`
+  14500 → 16500 and `DEFAULT_LOCAL_CONTEXT_CHARS` 16500 → 18500 — **in
+  lockstep**, so the 2,000-char slack that IS the RAG budget is untouched. The
+  reserve now bounds the fallback, not the common case.
+- What stays cloud-only is what is genuinely unusable on a 4B rather than merely
+  long: web search, the folder WRITE verbs, stakeholder-report generation,
+  `delete_project`.
+
+**Preflight resolves a row the user NAMED, not only one they numbered.**
+`entityPreflight` collapsed the four-step chain for "RFI-004" and returned
+immediately — `if (turnIntent.references.length > 0)` — for "Ítrekun:
+Breytingar á samningi - JAR og BUR". That is a row named just as exactly, in the
+phrasing a PM actually uses, and the phrasing behind **every round** of the live
+incident. A regex found the number; nothing looked at the title the user had
+typed out in full.
+
+- Containment, not equality: the message wraps the title ("Lokaðu RFI — …").
+- **Normalise only what carries no meaning** — case, whitespace runs, and *which
+  dash was typed*. The row stores `samningi - JAR` and the user types an
+  em-dash; treating those as different characters is how a match that should be
+  certain silently fails.
+- `MIN_LABEL_CHARS` (8): a risk called "Veður" would be "found" in half the
+  messages a PM writes. The claim of this module is CERTAINTY — below that
+  length it hands the turn back to the model rather than assert a row.
+- Bounded: only registers the message NAMED, only on a **write** turn. A read
+  turn can call `list_*` freely; the chain only needs collapsing where a
+  missing id costs a re-plan cycle or invites an invented one.
+- `risk` and `submittal` joined `SOURCES`. Nobody types "RISK-004", but they
+  do type the title, and since the module learned titles they belong there.
+- Still a HINT. Writes resolve through `targetResolution.ts` exactly as before.
+
+**`update_note` was the last write in the app that resolved by guess.** It took
+the FIRST substring hit with no ambiguity check —
+`allNotes.find(n => n.title.includes(_noteTitle))` — so "Fundargerð" wrote to
+whichever of eleven meeting notes came back first. Exactly the shape
+`targetResolution.ts` was built to end after the Ölgerðin incident, still live
+because this handler predates the module and nothing pointed at it. It now
+refuses with the candidate list. `update_project` / `update_event` /
+`update_note` also dropped `required: ['id']` and gained `targetName`,
+finishing the family the seven registers started.
+
+- **`targetName` is destructured OUT in those three**, and only those three:
+  they build their payload by SPREADING the remaining args, so a lookup alias
+  left in would be written onto the row as data. The seven register updates
+  whitelist every field they write, which is why they needed no executor change
+  at all.
+
+**The new guard found a live bug while being written.** "Minntu mig á að ítreka
+þetta á föstudaginn" — the ordinary Icelandic way to ask for a reminder —
+classified as `converse` **with no register at all**, because the `reminder`
+register listed only the NOUN `áminning` and the imperative *minntu* appeared
+in neither it nor `WRITE_PATTERNS`. The English half ("remind me to…") worked
+the whole time, which is how it stayed hidden — the same English-only blind spot
+`detectTaskType` and `ragService.detectRAGQuery` each had. Matched as whole
+words, not a `minn` stem: `minn`/`mín`/`mitt` is also the possessive, and a
+stem would make "verkefnið mitt" a write request.
+
+Guard: **`atlasCapability.test.ts`** — 29 cases, **15 of which fail against
+3.52.0**. It asserts intent → selection → pool end to end for fifteen realistic
+requests in both languages, that local stays a strict subset of cloud with every
+register create/update verb intact, that preflight resolves the live request by
+title before inference, and that `update_note` refuses an ambiguous title
+instead of writing to the first hit.
 
 ---
 

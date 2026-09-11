@@ -16,11 +16,21 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkTurnClaim, fabricationNotice, unfulfilledIntentNotice, isWriteTool } from '../lib/atlasRuntime/claimCheck';
+import {
+  checkTurnClaim,
+  fabricationNotice,
+  unfulfilledIntentNotice,
+  unattemptedWriteNotice,
+  isWriteTool,
+} from '../lib/atlasRuntime/claimCheck';
 import { classifyTurn } from '../lib/atlasRuntime';
 
-const check = (message: string, responseText: string, appliedTools: string[] = []) =>
-  checkTurnClaim({ intent: classifyTurn(message), responseText, appliedTools });
+const check = (
+  message: string,
+  responseText: string,
+  appliedTools: string[] = [],
+  executedTools: string[] = appliedTools
+) => checkTurnClaim({ intent: classifyTurn(message), responseText, appliedTools, executedTools });
 
 // The real request and the real fabricated answer.
 const ASK = 'Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR';
@@ -283,5 +293,133 @@ describe('the follow-up loop can actually act', () => {
     // Hardcoding ollamaService handed a cloud turn's write step to the 4B — the
     // slowest, weakest model in the system, for the part that performs the write.
     expect(loop.slice(0, 5000)).toContain("if (useCloud)");
+  });
+});
+
+/**
+ * The third shape: the turn that never tried.
+ *
+ * Reported live, one round after the "I will now close the RFI" incident above.
+ * Same request, and this time the WHOLE reply was the `list_rfis` dump — 33
+ * rows, the target row among them still `under_review`, and not one word about
+ * the fact that nothing had been closed. The next attempt worked, because the
+ * listing had put the ids into `workingSet`.
+ *
+ * Neither existing verdict can see it. The listing asserts no completed change,
+ * so it is not `fabricated`; it announces no imminent one, so it is not
+ * `announcedOnly`. Verified: every COMPLETION_CLAIM, NOT_A_CLAIM and
+ * IMMINENT_INTENT pattern was run against the real text and none matched.
+ *
+ * It matters because it is the catch-all. Every exit from `agentController`'s
+ * follow-up loop is silent — an empty follow-up, an unparseable one, a summary
+ * under six characters, an exception that only reached `console.warn` — and all
+ * of them land the user here. Guarding the OUTCOME covers the ones nobody has
+ * hit yet.
+ */
+describe('the turn that never tried', () => {
+  // The real reply, trimmed to the shape that matters: the target row is in it,
+  // still under_review, and nothing else is said.
+  const LISTING =
+    'Found 33 RFI(s) (today is 2026-09-11):\n' +
+    '- [closed] Ítrekun: Yfirferð á aðalteikningum (Faxatorg) (no response date) (ID: 58cf7a5d-255e-4f4b-89d1-35afa08df162)\n' +
+    '- [under_review] Ítrekun: Breytingar á samningi - JAR og BUR (no response date) (ID: 5304ff6a-4433-43d1-907c-530a6cf349b8)\n' +
+    '- [answered] Öndun dælubrunns og fitugildru (no response date) (ID: a2ff6c4e-fc7a-4d76-b9ea-5fd2369c0dec)';
+
+  it('flags a write request answered with a listing', () => {
+    const v = check(ASK, LISTING, [], ['list_rfis']);
+    expect(v.unattempted).toBe(true);
+    expect(v.fabricated).toBe(false);
+    expect(v.announcedOnly).toBe(false);
+    expect(v.reason).toMatch(/no write tool was attempted/);
+  });
+
+  it('flags a write request answered with plain prose and no tool at all', () => {
+    const v = check(ASK, 'Þessi beiðni varðar breytingar á samningi við JAR og BUR.', [], []);
+    expect(v.unattempted).toBe(true);
+  });
+
+  it('does NOT fire once the write actually happened', () => {
+    const v = check(ASK, 'Updated RFI Ítrekun: Breytingar á samningi - JAR og BUR (status → closed).', ['update_rfi']);
+    expect(v.unattempted).toBe(false);
+    expect(v.fabricated).toBe(false);
+  });
+
+  /**
+   * The distinction the `executedTools` field exists for. A write that RAN and
+   * refused has already told the user why, in a message ending with the
+   * `wasApplied()` contract sentence. Saying it a second time is noise, and
+   * noise is how a guard gets ignored.
+   */
+  it('does NOT fire when a write ran and was refused', () => {
+    const refusal =
+      '3 RFIs match "Breytingar á samningi". Nothing was changed. Tell me which id:\n- …';
+    const v = check(ASK, refusal, [], ['update_rfi']);
+    expect(v.unattempted).toBe(false);
+  });
+
+  it('does NOT fire when the answer already carries the contract sentence', () => {
+    const v = check(ASK, 'I could not find that RFI. Nothing was changed.', [], ['list_rfis']);
+    expect(v.unattempted).toBe(false);
+  });
+
+  it('does NOT fire on a read turn that happens to list the same rows', () => {
+    const v = check('Sýndu mér allar RFI', LISTING, [], ['list_rfis']);
+    expect(v.unattempted).toBe(false);
+    expect(v.reason).toMatch(/not a write turn/);
+  });
+
+  it('does NOT fire when the model asks which row it should act on', () => {
+    const v = check(ASK, 'Ég finn tvær beiðnir með þessu heiti — hvora á ég að loka?', [], ['list_rfis']);
+    expect(v.unattempted).toBe(false);
+  });
+
+  it('does NOT fire when the model is waiting on confirmation', () => {
+    const v = check(ASK, 'Should I close RFI-004 and record the response?', [], ['list_rfis']);
+    expect(v.unattempted).toBe(false);
+  });
+
+  it('keeps the worse verdicts ahead of it', () => {
+    // A fabrication is still a fabrication even though no write was attempted —
+    // the blunter wording has to win, because the user must not trust the answer.
+    expect(check(ASK, FABRICATED, [], ['list_rfis']).fabricated).toBe(true);
+    expect(check(ASK, FABRICATED, [], ['list_rfis']).unattempted).toBe(false);
+
+    const announced = 'I will now close the RFI with ID 5304ff6a-4433-43d1-907c-530a6cf349b8.';
+    expect(check(ASK, announced, [], ['list_rfis']).announcedOnly).toBe(true);
+    expect(check(ASK, announced, [], ['list_rfis']).unattempted).toBe(false);
+  });
+
+  it('says what the user must do next, in both languages', () => {
+    for (const lang of ['is', 'en'] as const) {
+      const text = unattemptedWriteNotice(lang);
+      // The contract sentence, so the action log, the Telegram bridge and
+      // executionLayer.isErrorContent all read it as not-applied already.
+      expect(text).toContain('Nothing was changed.');
+      // And the way out in one step — which is exactly what the seven register
+      // update tools now accept.
+      expect(text).toMatch(lang === 'is' ? /heiti|númer/i : /title|reference/i);
+    }
+  });
+
+  it('is wired into the chat turn, not merely exported', () => {
+    const controller = readFileSync(
+      join(process.cwd(), 'src', 'renderer', 'lib', 'agentController.ts'),
+      'utf8'
+    );
+    expect(controller).toContain('claim.unattempted');
+    expect(controller).toContain('unattemptedWriteNotice');
+    // The verdict cannot be reached without knowing what actually ran.
+    expect(controller).toMatch(/executedTools:\s*executedToolCalls\.map/);
+  });
+
+  it('is wired into the Telegram/ZeroClaw turn too', () => {
+    const routed = readFileSync(
+      join(process.cwd(), 'src', 'renderer', 'lib', 'routedChat.ts'),
+      'utf8'
+    );
+    // That surface handled only `fabricated`, so the other two shapes of the
+    // same failure reached the PM's phone uncorrected.
+    expect(routed).toContain('claim.unattempted');
+    expect(routed).toContain('claim.announcedOnly');
   });
 });

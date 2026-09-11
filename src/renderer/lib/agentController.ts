@@ -33,6 +33,7 @@ import {
   checkTurnClaim,
   fabricationNotice,
   unfulfilledIntentNotice,
+  unattemptedWriteNotice,
   shouldEscalateAfterLocal,
   classifyTurn,
   routeTurn,
@@ -1218,7 +1219,15 @@ export class AgentController {
     // targetResolution, so a stale hint degrades to "look it up yourself",
     // never to the wrong row being written.
     let preflightAppend = '';
-    if (turnIntent.references.length > 0) {
+    // A reference number, OR a write turn that names a register — because the
+    // user who types the subject out in full ("Lokaðu RFI — Ítrekun: Breytingar
+    // á samningi - JAR og BUR") has named the row exactly as certainly as one
+    // who types "RFI-004", and gating on `references` alone is what sent that
+    // turn down the four-step chain instead.
+    if (
+      turnIntent.references.length > 0 ||
+      (turnIntent.verb === 'write' && turnIntent.registers.size > 0)
+    ) {
       try {
         // No project filter: the reference itself is the key, and a
         // reference matching rows in two projects is dropped as ambiguous
@@ -2382,7 +2391,19 @@ User's original request: "${message}"`;
           }
           const followUpContent = followUpRaw.trim();
 
-          if (!followUpContent || followUpContent.length < 10) break;
+          if (!followUpContent || followUpContent.length < 10) {
+            // Every exit from this loop used to be console-only, so a turn that
+            // read and then gave up looked identical to one that finished. The
+            // claim check below reports the OUTCOME to the user; this reports
+            // the CAUSE to the app log, which is what four rounds of transcripts
+            // could not supply.
+            appWarn('[Atlas]', 'Tool follow-up returned nothing usable', {
+              iteration,
+              target: useCloud ? 'cloud' : 'local',
+              chars: followUpContent.length,
+            });
+            break;
+          }
 
           // Parse any tool calls from the follow-up response
           const followUpToolCalls = this.parseToolCalls(followUpContent) as Array<{
@@ -2465,7 +2486,14 @@ User's original request: "${message}"`;
             toolResultsForLoop.push(...followUpConfirmParts);
           }
         } catch (loopError) {
-          console.warn('[AgentController] Tool iteration failed:', loopError);
+          // `console.warn` alone is a silent outcome — the user never opens it.
+          // This is the step that performs the write, so a failure here is the
+          // difference between "done" and "nothing happened".
+          appWarn('[Atlas]', 'Tool follow-up failed', {
+            iteration,
+            target: useCloud ? 'cloud' : 'local',
+            error: loopError instanceof Error ? loopError.message : String(loopError),
+          });
           break; // Don't block on loop errors
         }
       }
@@ -2523,7 +2551,12 @@ User's original request: "${message}"`;
     //
     // On a contractual register that is the most damaging thing the app can do:
     // the PM believes the RFI is closed and the register disagrees.
-    const claim = checkTurnClaim({ intent: turnIntent, responseText: fullContent, appliedTools });
+    const claim = checkTurnClaim({
+      intent: turnIntent,
+      responseText: fullContent,
+      appliedTools,
+      executedTools: executedToolCalls.map((t) => t.name),
+    });
 
     // "I will now close the RFI with ID …" — an intention the turn never carried
     // out. Not a lie, so it is not treated as one, but the user must not be left
@@ -2534,6 +2567,23 @@ User's original request: "${message}"`;
         executed: executedToolCalls.map((t) => t.name),
       });
       const note = unfulfilledIntentNotice(turnIntent.language);
+      yield note;
+      fullContent += note;
+    }
+
+    // The turn was asked to change something, showed a listing instead, and
+    // never said so. Reported live: "Lokaðu RFI — Ítrekun: …" answered with 33
+    // rows and nothing else, because every exit from the follow-up loop above
+    // is silent — an empty follow-up, an unparseable one, a short summary, or
+    // an exception that only reached `console.warn`. Guarding the OUTCOME here
+    // catches all of them, and the next one nobody has hit yet.
+    if (claim.unattempted) {
+      appWarn('[Atlas]', 'Write request ended with no write attempted', {
+        target: routing.target,
+        writeKind: turnIntent.writeKind,
+        executed: executedToolCalls.map((t) => t.name),
+      });
+      const note = unattemptedWriteNotice(turnIntent.language);
       yield note;
       fullContent += note;
     }
