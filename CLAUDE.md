@@ -2200,6 +2200,67 @@ The gate instruction was the thing that was wrong. **Item 12 now says
 `--test-threads=1`** — a gate that fails at random gets ignored, and an ignored
 gate is worse than no gate.
 
+### "Can the 4B finish it?" was the wrong question (v3.49.0)
+
+v3.46.0 routed hybrid on the SHAPE of the work and said the weights were
+"reasoned, not measured — the `[Atlas] Turn routing` logs are the evidence to
+tune against". v3.47.0 made local turns visible in the AI-requests panel. One
+day of real use produced the measurement, and it overturns the premise:
+
+| | first token / total |
+|---|---|
+| `qwen3.5:4b` (llamacpp, this machine) | **90.9s · 170.1s · 183.4s · 269.4s · 271.0s** |
+| `gemini-3.1-flash-lite` (openrouter) | **0.7s – 1.7s**, $0.0001 a call |
+
+Two orders of magnitude. And the turn did not merely run slowly — it blew the
+TTF deadline, the user watched nothing for 45s+, and the existing stall handler
+fell back to cloud **anyway**. Routing an interactive turn to local therefore
+bought a long wait AND a cloud call: strictly worse than going to cloud.
+
+The shape rules asked *can the 4B finish this?* It can. The question that
+decides an interactive turn is *can it answer before the user gives up?*
+
+- **`routeTurn` is now latency-aware**, and the number comes from measurement
+  rather than opinion: `ttfEma.ts` already records real first-token times per
+  machine. When the measured EMA exceeds `INTERACTIVE_TTF_BUDGET_MS` (15s) and
+  cloud is configured, hybrid sends the turn to cloud whatever its shape.
+- **Nothing is hard-coded to a verdict.** On a GPU box the same check keeps work
+  local automatically, and the routing reason names the measured latency so the
+  decision is inspectable: *"local first-token averages 90s on this machine"*.
+- **`MIN_LATENCY_SAMPLES` (3)** — below that the measurement is not trusted and
+  routing falls back to shape-only scoring.
+- **An explicit local-only choice still wins.** Slowness is not consent to spend
+  the user's cloud credit; `aiProvider === 'ollama'` stays local however slow.
+  And slow beats nothing: with no cloud credentials, hybrid stays local too.
+- **15s is a judgement about human patience, not a measurement**, and it is
+  labelled as such in the source so it gets argued with rather than trusted.
+
+**Where the 4B genuinely belongs is the autonomous loop**, which is where those
+90–271s turns were coming from — background work where latency costs nothing and
+per-cycle cost matters. `autonomousAgentEngine` already decides that separately
+and is untouched.
+
+### Every model-authored line the user sees passes the same gate (v3.49.0)
+
+`alertQuality` was built for outbound alerts and applied only there. The loop's
+**"ask" flow** — the approval-card question, equally model-authored and shown
+directly to the user — had **no gate at all**. On the live Ölgerðin loop that
+produced a card reading:
+
+> setja yfirferðarhæfi (revise) á alla 5 stöðluðar verkefnisstökvör um 8 daga
+> óuppfættið
+
+"verkefnisstökvör" and "óuppfættið" are not Icelandic words. A question the user
+cannot parse is a question they cannot answer, and it teaches them to dismiss
+the card.
+
+`plan.question` now passes `validateAlertMessage` before it is saved.
+**Suppressing beats showing word-salad**: the finding is not lost, because the
+loop re-observes the same state next cycle and gets another attempt at phrasing
+it. The gate is IMPORTED, never reimplemented — its repetition thresholds were
+tuned against real Icelandic alerts (see the enumeration note above) and a
+second copy would drift away from them. Guard: `loopInvariants.test.ts`.
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)

@@ -1,9 +1,18 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.48.0
+**Version:** 3.49.0
 **Last Updated:** 2026-09-11
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1224/1224 across 77 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · release build PASS via `build.ps1`
+**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1234/1234 across 77 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · release build PASS via `build.ps1`
+
+> **v3.49.0 (2026-09-11) — "can the 4B finish it?" was the wrong question.** One day of
+> real use measured local turns at 90–271s against 0.7–1.7s for cloud at $0.0001, and the
+> local turn blew the TTF deadline and fell back to cloud anyway — a long wait AND a cloud
+> call. `routeTurn` is now latency-aware from `ttfEma`'s real per-machine measurements:
+> over a 15s interactive budget, hybrid goes to cloud whatever the shape. A GPU box keeps
+> work local automatically; an explicit local-only choice still wins. Also: the loop's
+> approval-card questions had no quality gate and were reaching users as garbled
+> Icelandic — they now pass the same `alertQuality` check every alert does.
 
 > **v3.48.0 (2026-09-11) — Atlas claimed to close an RFI it never touched.** Reported live:
 > asked to close a real RFI, Atlas answered "Done — updated RFI #1024 …" with an invented

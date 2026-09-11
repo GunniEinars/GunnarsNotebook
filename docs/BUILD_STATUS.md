@@ -1,11 +1,45 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-11
-**Version:** 3.48.0
+**Version:** 3.49.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (1637 warnings, all pre-existing `any`) · unit suite 1224/1224 across 77 files (+41, +1 file) · Rust 72 pass / 4 ignored (`cargo test -- --skip export_bindings --test-threads=1`, bindings untouched) · `lint:ps1` clean · release build via `build.ps1` (release profile 6m49s, NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.48.0 binary**
+**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (1637 warnings, all pre-existing `any`) · unit suite 1234/1234 across 77 files · Rust 72 pass / 4 ignored (`cargo test -- --skip export_bindings --test-threads=1`) · `lint:ps1` clean · release build via `build.ps1` (NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.49.0 binary**
 
 ---
+
+## v3.49.0 (2026-09-11) — "can the 4B finish it?" was the wrong question
+
+v3.46.0 routed hybrid on the SHAPE of the work and said the weights were
+"reasoned, not measured". v3.47.0 made local turns visible in the AI-requests
+panel. One day of real use produced the measurement and overturned the premise:
+local turns took **90.9s, 170.1s, 183.4s, 269.4s, 271.0s**; cloud took
+**0.7–1.7s at $0.0001**. Two orders of magnitude.
+
+Worse, the local turn blew the TTF deadline, the user watched nothing for 45s+,
+and the existing stall handler fell back to cloud anyway — so routing an
+interactive turn to local bought a long wait AND a cloud call.
+
+`routeTurn` is now latency-aware, using `ttfEma`'s real per-machine first-token
+measurements rather than opinion: when the measured EMA exceeds a 15s
+interactive budget and cloud is configured, hybrid goes to cloud whatever the
+shape. Nothing is hard-coded to a verdict — a GPU box keeps its work local
+automatically, and the reason names the measured latency. An explicit
+local-only choice still wins, and with no cloud credentials hybrid stays local:
+slow beats nothing.
+
+The 15s budget is a judgement about human patience, labelled as such in the
+source so it is argued with rather than trusted. The 4B's real home is the
+autonomous loop — which is where those 90–271s turns came from — where latency
+costs nothing; `autonomousAgentEngine` decides that separately and is untouched.
+
+**The loop's confirmation questions had no quality gate.** `alertQuality` was
+applied to outbound alerts only, while the "ask" flow's approval-card question
+is equally model-authored and shown directly to the user. The live Ölgerðin loop
+produced "setja yfirferðarhæfi (revise) á alla 5 stöðluðar verkefnisstökvör um 8
+daga óuppfættið" — "verkefnisstökvör" and "óuppfættið" are not words.
+`plan.question` now passes `validateAlertMessage`; suppressing beats word-salad,
+because the loop re-observes and re-phrases next cycle. The gate is imported,
+not reimplemented.
 
 ## v3.48.0 (2026-09-11) — Atlas claimed to close an RFI it never touched
 
