@@ -1,11 +1,41 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-11
-**Version:** 3.50.0
+**Version:** 3.51.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1246/1246 across 77 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · `lint:ps1` clean · release build via `build.ps1` (NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.50.0 binary**
+**Status:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1258/1258 across 77 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · `lint:ps1` clean · release build via `build.ps1` (NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.51.0 binary**
 
 ---
+
+## v3.51.0 (2026-09-11) — the follow-up loop was asked to act and given no tools
+
+Third report on the same RFI, on 3.50.0, with a transcript clean enough to be
+conclusive. Atlas ran `list_rfis` and answered "I will now close the RFI with ID
+5304ff6a-… titled …" — and closed nothing.
+
+Unlike the v3.48.0 fabrication this was not a lie: it is future tense, so
+`claimCheck` correctly let it pass. It was an intention the turn had no means of
+carrying out.
+
+`PHASE 3: ITERATIVE TOOL LOOP` built its system prompt with
+`buildAtlasAgentPrompt` — `ATLAS_IDENTITY` plus a one-line role, carrying no
+catalogue and no schemas. Its instruction said "take the next action if one is
+needed, using the available tools" while advertising zero tools, so it could
+only ever produce prose; `parseToolCalls` found nothing and the prose became the
+answer. The loop that exists to turn "list → then act" into an action was
+structurally incapable of acting.
+
+It now reuses the turn's own `finalSystemPrompt` (already built, so free),
+carrying the catalogue as narrowed for this turn including the v3.50.0
+write-kind constraint — so the follow-up sees `update_rfi` and cannot see
+`create_rfi`. And it runs on the model the turn was routed to:
+`ollamaService.executeChatRequest` was hardcoded, so a cloud turn handed the
+step that performs the write to the 4B.
+
+`claimCheck` gained `announcedOnly`, distinct from `fabricated`. It requires
+immediacy ("now", "núna") rather than any future tense, and a conditional
+("þegar þú staðfestir") vetoes it — a model correctly waiting for confirmation
+must never be punished for it.
 
 ## v3.50.0 (2026-09-11) — "Lokaðu RFI" reached create_rfi
 

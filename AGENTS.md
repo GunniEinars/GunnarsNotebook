@@ -2309,6 +2309,49 @@ Guard: `atlasRuntime.test.ts` replays the live request and asserts it can no
 longer reach `create_rfi`, plus both narrowing directions, the compound-request
 valve, and that a read turn is never narrowed.
 
+### The follow-up loop was asked to act and given no tools (v3.51.0)
+
+Third report on the same RFI, now on 3.50.0 and with the transcript clean enough
+to be conclusive. Atlas ran `list_rfis`, dumped 34 rows, and answered:
+
+> I will now close the RFI with ID 5304ff6a-4433-43d1-907c-530a6cf349b8 titled
+> "Ítrekun: Breytingar á samningi - JAR og BUR".
+
+It closed nothing. And unlike v3.48.0's fabrication, **this was not a lie** — it
+is future tense, so `claimCheck` correctly let it pass. It was an intention the
+turn had no means of carrying out.
+
+**`PHASE 3: ITERATIVE TOOL LOOP` built its system prompt with
+`buildAtlasAgentPrompt`**, which is `ATLAS_IDENTITY` plus a one-line role and
+carries **no tool catalogue and no schemas**. Its instruction read "take the next
+action if one is needed, using the available tools" — while advertising zero
+tools. The follow-up could therefore only ever produce prose, `parseToolCalls`
+found nothing in it, and the prose became the final answer. That is the exact
+sentence the user saw.
+
+This is the loop that exists specifically to turn "list → then act" into an
+action, on the model that most needs it, and it was structurally incapable of
+acting.
+
+- **It now reuses the TURN's own `finalSystemPrompt`** — already built, so it
+  costs nothing — which carries the catalogue exactly as narrowed for this turn,
+  including the v3.50.0 write-kind constraint. The follow-up sees `update_rfi`
+  and cannot see `create_rfi`, which is the point of narrowing it at all.
+- **It runs on the model the turn was routed to.** `ollamaService.executeChatRequest`
+  was hardcoded, so a CLOUD turn silently handed its follow-up — the step that
+  performs the write — to the 4B, the slowest and weakest model in the system.
+- **`claimCheck` gained a second verdict, `announcedOnly`.** "I will now close
+  …" is not a fabrication and must not be reported as one, but the user is left
+  believing something is in progress after the turn has ended. It requires
+  IMMEDIACY ("now", "núna") rather than any future tense, and a conditional
+  ("þegar þú staðfestir", "once you confirm") vetoes it — a model correctly
+  waiting for confirmation is doing the right thing and must never be punished
+  for it. Fabrication is tested first, so the worse failure keeps the blunter
+  wording.
+
+Guard: `claimCheck.test.ts` replays the 3.50.0 answer, pins both verdicts apart,
+and asserts the loop carries `finalSystemPrompt` and branches on `useCloud`.
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)

@@ -1,9 +1,20 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.50.0
+**Version:** 3.51.0
 **Last Updated:** 2026-09-11
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1246/1246 across 77 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · release build PASS via `build.ps1`
+**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1258/1258 across 77 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · release build PASS via `build.ps1`
+
+> **v3.51.0 (2026-09-11) — the follow-up loop was asked to act and given no tools.**
+> Atlas ran `list_rfis` then said "I will now close the RFI with ID 5304ff6a-…" and closed
+> nothing. `PHASE 3: ITERATIVE TOOL LOOP` built its prompt with `buildAtlasAgentPrompt` —
+> identity plus a role string, carrying no tool catalogue — so it was told to "use the
+> available tools" while advertising zero. It could only describe the action it had no
+> means of taking. It now reuses the turn's own system prompt (catalogue included, write-
+> kind constrained) and runs on the model the turn was routed to rather than always the
+> 4B. `claimCheck` gained a second verdict for "announced but never acted", kept distinct
+> from fabrication and vetoed by a conditional, so a model correctly waiting for
+> confirmation is never punished.
 
 > **v3.50.0 (2026-09-11) — "Lokaðu RFI" reached create_rfi.** Asked to CLOSE a named RFI,
 > the model tried to CREATE one, and failed only on "could not find project" — the sole
