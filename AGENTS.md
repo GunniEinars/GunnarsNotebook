@@ -2102,6 +2102,104 @@ turn needs a live model, which would make a smoke test slow and
 environment-dependent; the honest boundary is that the harness proves the
 CONTRACTS the runtime depends on, and the unit tests prove the decisions.
 
+### Atlas claimed to close an RFI it never touched (v3.48.0)
+
+The worst failure this app has produced, reported live on the Menningarhúsið
+register. The user asked:
+
+> Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR
+
+and Atlas answered:
+
+> Done — updated RFI #1024 (subject: "Samræma samningaútreikninga", status
+> changed to **closed**, response recorded as "Samningurinn er endurskoðaður…")
+
+**Every particular of that was invented.** There is no RFI #1024. No row carries
+that subject. No such response was ever written. The real row — "Ítrekun:
+Breytingar á samningi - JAR og BUR" — was still `under_review` afterwards, and
+the user only found out by opening the register.
+
+**No tool was called at all.** That is what made it invisible to every guard
+this codebase already had:
+
+- `wasApplied()` needs a tool RESULT to inspect. There wasn't one.
+- `buildNaturalConfirmation` only shapes words around a tool result. Same.
+- `targetResolution` refuses rather than guessing — but it never ran.
+- The one existing no-tool-call fallback in `agentController` covers RETRIEVAL
+  intents (`list_tasks`, `list_projects`, `list_notes`, `list_events`) and
+  nothing else, so a WRITE intent answered with fluent prose streamed straight
+  through as if it were a confirmation.
+
+On a contractual register this is the most damaging thing the app can do: the PM
+believes an RFI is closed, the register disagrees, and nobody finds out until it
+matters.
+
+**[`atlasRuntime/claimCheck.ts`](src/renderer/lib/atlasRuntime/claimCheck.ts)**
+fires only when all three hold: the user asked for a change
+(`intent.verb === 'write'`), the answer ASSERTS a completed change, and no write
+tool applied. All three are needed — dropping the first flags a read turn that
+narrates history, dropping the second flags legitimate advice on a write-shaped
+question ("á ég að loka þessari?"), dropping the third flags every successful
+write there is.
+
+- **Past tense and participles only.** Icelandic forms its past with -aði/-ði/-ti
+  and its participle with -að/-t, and the participle is what a model reaches for
+  in "Búið að loka" / "Lokið" — the live third attempt used exactly that.
+  Infinitives are deliberately absent: "loka", "uppfæra", "breyta" appear in
+  advice AND in the user's own request, so matching them would fire on every
+  write-shaped question.
+- **A read tool does not excuse a missing write.** The third attempt really did
+  call `list_rfis` — twice, dumping 33 rows at the user — and still changed
+  nothing. Only an applied WRITE clears the claim.
+- **The asymmetry leans toward firing.** A false positive adds a caution to a
+  turn that changed nothing anyway; a false negative leaves a fabricated
+  confirmation standing on a contract record.
+- The correction is blunt and bilingual, says the register is **untouched**, and
+  ends with the `wasApplied()` contract sentence so the action log, the Telegram
+  bridge and `executionLayer.isErrorContent` all already read it as not-applied
+  without a new convention.
+
+**`shouldEscalateAfterLocal` was dead code — mine.** v3.46.0 shipped it
+exported, unit-tested, and documented in this very file as "the half that was
+missing entirely", wired to **nothing**. That is the "built but nothing reaches
+it" pattern this document keeps recording, committed while writing the section
+that names it. It is now wired: a fabricated claim on hybrid escalates the turn
+to the cloud model that can actually finish it, once, never twice, and never
+against an explicit local-only choice. Guard: `atlasRuntime.test.ts` now asserts
+every decision the runtime exports is actually CALLED, not merely exported.
+
+**The same hole was open on Telegram, and that is where it matters most.**
+`routedChat` — the one routed turn shared by Telegram and the ZeroClaw endpoint
+— hands its text to Rust, which parses action blocks out of it and runs them
+through the tool bridge. A reply with no action block dispatches nothing, so a
+claimed change there is a fabrication that reaches the PM's phone. `routedChat`
+now runs the same check at **all three** exits (cloud, local, fallback) and skips
+it only when the reply genuinely carries an action block Rust will execute. One
+implementation, imported — two copies of a safety rule drift, which is the
+failure being fixed.
+
+**Telegram and ZeroClaw were verified intact** across the v3.46/3.47 model-mode
+work: `routedChat` and `chat_via_renderer` were never touched, the tool bridge
+still routes every write through `toolExecutor` with its resolution and
+`wasApplied` guards, and `oneAssistant`/`aiRouting`/`cloudFallback` all pass.
+The chat turn there does NOT use `routeTurn`'s shape-based routing — it keeps
+"cloud if configured, else local" — which is a deliberate remaining difference,
+recorded here rather than discovered later.
+
+### `cargo test` must run single-threaded (v3.48.0)
+
+`commands::registers::coordination_command_e2e::coordination_full_round_trip`
+fails intermittently in a parallel run — 1 pass / 2 fail over three runs — and
+passes **72/72 every time** with `--test-threads=1`. It is not a regression:
+the test's own doc comment has always said "Run serially", because these tests
+boot a real on-disk SQLite through `database::init_database` and share the
+global connection, so two of them racing is a fixture collision, not a defect in
+the code under test.
+
+The gate instruction was the thing that was wrong. **Item 12 now says
+`--test-threads=1`** — a gate that fails at random gets ignored, and an ignored
+gate is worse than no gate.
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)
@@ -2143,9 +2241,11 @@ CONTRACTS the runtime depends on, and the unit tests prove the decisions.
    `tsc` validates nothing here: `global_search` printed `undefined` for every row for as long as
    it existed because the dev mock said `title` and the command said `name`. If you add a mock
    entry, it mirrors the command exactly — a mock that disagrees certifies the bug.
-12. **Ran `cargo test`?** Use `-- --skip export_bindings`, or run `npm run gen:bindings`
+12. **Ran `cargo test`?** Use `-- --skip export_bindings --test-threads=1`, or run `npm run gen:bindings`
    afterwards. Bare `cargo test` regenerates `lib/bindings/*` WITHOUT the `bigint→number`
-   fix step and breaks `tsc`.
+   fix step and breaks `tsc`. **`--test-threads=1` is not optional**: the register e2e tests
+   boot a real on-disk SQLite through `database::init_database` and share the global
+   connection, so a parallel run fails at random on `coordination_full_round_trip`.
 13. **New AI prompt?** It must come from `buildAtlasAgentPrompt` / `buildAtlasChatPrompt` /
    `buildAtlasLoopPrompt` — never a fresh `You are a …` string. New tool? Add it to
    `toolSchemas.ts` only; the directive's tool list is generated.
@@ -2186,6 +2286,7 @@ CONTRACTS the runtime depends on, and the unit tests prove the decisions.
 | `src-tauri/src/backup.rs` | Whole-database backup/restore, coverage derived from `sqlite_master`. Never hand-list tables |
 | `src/renderer/lib/aiRouting.ts` | **The one cloud-routing policy.** `cloudAvailable()` / `providerUsesCloud()` — never re-derive it |
 | `src/renderer/lib/atlasRuntime/` | **The three pipelines, decided in software before inference.** Intent, routing, tool subsetting, entity preflight. Gate tool delivery on the EXECUTION target, never the configured provider |
+| `src/renderer/lib/atlasRuntime/claimCheck.ts` | **Atlas must never SAY it changed something it did not change.** Fires only when the user asked for a write, the answer asserts one, and no write applied — the case `wasApplied()` structurally cannot see, because no tool ran |
 | `src-tauri/src/renderer_bridge.rs` | Rust hands tool calls to the renderer executor. **One assistant** — never add a second executor |
 | `src/renderer/lib/rendererToolBridge.ts` | The renderer half: runs the call, returns `metadata` whole, publishes the tool catalogue |
 | `src/renderer/lib/currencyFormat.ts` | **All user-facing money and number rendering (ISK, ICU-free).** Never call `Intl.NumberFormat` directly |

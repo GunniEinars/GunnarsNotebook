@@ -1,9 +1,19 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.47.0
-**Last Updated:** 2026-09-10
+**Version:** 3.48.0
+**Last Updated:** 2026-09-11
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1183/1183 across 76 files · Rust 72 pass / 4 ignored · release build PASS via `build.ps1`
+**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1224/1224 across 77 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · release build PASS via `build.ps1`
+
+> **v3.48.0 (2026-09-11) — Atlas claimed to close an RFI it never touched.** Reported live:
+> asked to close a real RFI, Atlas answered "Done — updated RFI #1024 …" with an invented
+> number, an invented subject and an invented response. The row stayed `under_review`.
+> **No tool was called**, which is why `wasApplied()` and every confirmation guard missed
+> it — they need a tool result to inspect. New `atlasRuntime/claimCheck.ts` fires when the
+> user asked for a write, the answer asserts one, and no write applied. The same hole was
+> open on the Telegram/ZeroClaw path and is now closed with the same implementation.
+> Also: `shouldEscalateAfterLocal` had shipped in v3.46.0 wired to nothing — now wired,
+> with a guard asserting every runtime decision is actually called.
 
 > **v3.47.0 (2026-09-10) — the AI requests panel could only ever show cloud.** Reported
 > live as a failure: four openrouter rows, 381 tokens each, five minutes apart, and no

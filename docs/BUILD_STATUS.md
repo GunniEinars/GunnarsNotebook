@@ -1,11 +1,66 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-09-10
-**Version:** 3.47.0
+**Build Date:** 2026-09-11
+**Version:** 3.48.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1183/1183 across 76 files · Rust 72 pass / 4 ignored (`cargo test -- --skip export_bindings`, bindings untouched) · `lint:ps1` clean · release build via `build.ps1` (release profile 5m50s, NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.47.0 binary**, now including the entity-preflight reference columns
+**Status:** ✅ TypeScript 0 errors · ESLint 0 errors (1637 warnings, all pre-existing `any`) · unit suite 1224/1224 across 77 files (+41, +1 file) · Rust 72 pass / 4 ignored (`cargo test -- --skip export_bindings --test-threads=1`, bindings untouched) · `lint:ps1` clean · release build via `build.ps1` (release profile 6m49s, NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.48.0 binary**
 
 ---
+
+## v3.48.0 (2026-09-11) — Atlas claimed to close an RFI it never touched
+
+The worst failure this app has produced, reported live on the Menningarhúsið
+register. Asked "Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR",
+Atlas answered "Done — updated RFI #1024 (subject: 'Samræma
+samningaútreikninga', status changed to closed, response recorded as …)".
+
+Every particular invented. No RFI #1024. No row with that subject. No response
+written. The real row stayed `under_review`, and the user found out by opening
+the register.
+
+**No tool was called at all**, which is why every existing guard missed it:
+`wasApplied()` needs a tool result to inspect, `buildNaturalConfirmation` only
+shapes words around one, `targetResolution` never ran, and the single existing
+no-tool-call fallback covers RETRIEVAL intents only — so a WRITE intent answered
+with fluent prose streamed through as a confirmation. On a contractual register
+that is the most damaging thing the app can do.
+
+New `atlasRuntime/claimCheck.ts` fires only when all three hold: the user asked
+for a change, the answer ASSERTS a completed one, and no write tool applied. All
+three are needed — dropping any one flags legitimate advice, a read turn, or
+every successful write. Past tense and participles only, because Icelandic
+infinitives ("loka", "uppfæra") appear in advice AND in the user's own request;
+the live third attempt used the participle form ("Lokið RFI — …") and is a test
+case. A read tool does not excuse a missing write: that attempt really did call
+`list_rfis` twice, dumping 33 rows, and changed nothing.
+
+**`shouldEscalateAfterLocal` was dead code — shipped in v3.46.0 exported,
+unit-tested and documented as "the half that was missing entirely", wired to
+nothing.** The "built but nothing reaches it" pattern, committed while writing
+the section that names it. Now wired: a fabricated claim on hybrid escalates to
+the cloud model once. Guard: `atlasRuntime.test.ts` asserts every decision the
+runtime exports is actually CALLED.
+
+**The same hole was open on Telegram**, which is where it matters most — a PM
+works from site. `routedChat` hands text to Rust, which parses action blocks and
+runs them through the tool bridge, so a reply with no action block dispatches
+nothing. The same check now runs at all three exits (cloud, local, fallback),
+skipped only when the reply genuinely carries an action block. One
+implementation, imported — two copies of a safety rule drift.
+
+**Telegram and ZeroClaw verified intact** across the v3.46/3.47 model-mode work:
+`routedChat` and `chat_via_renderer` untouched, writes still route through
+`toolExecutor`'s resolution and `wasApplied` guards, `oneAssistant`/`aiRouting`/
+`cloudFallback` green. Recorded difference: that path keeps "cloud if configured,
+else local" rather than `routeTurn`'s shape-based routing.
+
+**`cargo test` must run single-threaded.** `coordination_full_round_trip` fails
+intermittently in parallel (1 pass / 2 fail over three runs) and passes 72/72
+every time with `--test-threads=1`. Not a regression — no Rust changed this
+session, and the test's own doc comment has always said "Run serially" because
+these tests boot a real on-disk SQLite and share the global connection. The GATE
+instruction was wrong; DoD item 12 now carries the flag, because a gate that
+fails at random gets ignored.
 
 ## v3.47.0 (2026-09-10) — the AI requests panel could only ever show cloud
 
