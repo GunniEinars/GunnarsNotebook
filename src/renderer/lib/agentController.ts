@@ -27,11 +27,12 @@ import { wasApplied } from './toolOutcome';
 import { explainCloudFailure } from './cloudErrors';
 import { appError } from '../store/useLogStore';
 import { renderWorkingSet, clearWorkingSet, WORKING_SET_CAP } from './workingSet';
-import { appLog } from '../store/useLogStore';
+import { appLog, appWarn } from '../store/useLogStore';
 import type { TurnIntent } from './atlasRuntime';
 import {
   checkTurnClaim,
   fabricationNotice,
+  unfulfilledIntentNotice,
   shouldEscalateAfterLocal,
   classifyTurn,
   routeTurn,
@@ -64,7 +65,6 @@ import {
 } from './smartRouter';
 import {
   ATLAS_IDENTITY,
-  buildAtlasAgentPrompt,
   buildAtlasChatPrompt,
   type AtlasMode,
 } from './atlasPrompt';
@@ -2311,15 +2311,50 @@ ${toolResultsForLoop.join('\n')}
 User's original request: "${message}"`;
 
         try {
-          const followUpSystemPrompt = buildAtlasAgentPrompt(
-            `You just executed some tools and got results. Based on those results and the original request, take the next action if one is needed, using the available tools. If nothing further is needed, confirm what was accomplished in one sentence.`
-          );
+          // ── The follow-up must know which tools exist ──────────────────
+          //
+          // This used `buildAtlasAgentPrompt`, which is ATLAS_IDENTITY plus a
+          // one-line role and carries NO tool catalogue and no schemas. So the
+          // follow-up was told "take the next action ... using the available
+          // tools" while being told about zero tools. It could only ever answer
+          // in prose, `parseToolCalls` would find nothing, and the prose became
+          // the final answer.
+          //
+          // Reported live: asked "Lokaðu RFI — Ítrekun: Breytingar á samningi -
+          // JAR og BUR", Atlas ran `list_rfis`, then replied "I will now close
+          // the RFI with ID 5304ff6a-… titled …" — and closed nothing. The
+          // sentence was not a lie (it is future tense, so the claim guard
+          // correctly let it pass); it was an intention the turn had no means
+          // of carrying out.
+          //
+          // Reusing the TURN's own system prompt costs nothing to build — it
+          // already exists — and carries the catalogue exactly as narrowed for
+          // this turn, including the write-kind constraint. So the follow-up
+          // sees `update_rfi` and cannot see `create_rfi`, which is the whole
+          // point of narrowing it in the first place.
+          const followUpSystemPrompt = finalSystemPrompt;
 
-          const followUpResult = await ollamaService.executeChatRequest(
-            followUpPrompt,
-            followUpSystemPrompt
-          );
-          const followUpContent = followUpResult.content.trim();
+          // ...and it runs on the SAME model the turn was routed to. This was
+          // hardcoded to `ollamaService`, so a cloud turn silently handed its
+          // follow-up to the 4B — the slowest, weakest model in the system, for
+          // the step that actually performs the write.
+          let followUpRaw: string;
+          if (useCloud) {
+            const followUpCloud = await cloudService.chat(followUpPrompt, followUpSystemPrompt, {
+              temperature: 0.2,
+              maxTokens: 1200,
+            });
+            followUpRaw = followUpCloud.response || '';
+          } else {
+            const followUpLocal = await ollamaService.executeChatRequest(
+              followUpPrompt,
+              followUpSystemPrompt,
+              undefined,
+              chatModel
+            );
+            followUpRaw = followUpLocal.content || '';
+          }
+          const followUpContent = followUpRaw.trim();
 
           if (!followUpContent || followUpContent.length < 10) break;
 
@@ -2463,6 +2498,20 @@ User's original request: "${message}"`;
     // On a contractual register that is the most damaging thing the app can do:
     // the PM believes the RFI is closed and the register disagrees.
     const claim = checkTurnClaim({ intent: turnIntent, responseText: fullContent, appliedTools });
+
+    // "I will now close the RFI with ID …" — an intention the turn never carried
+    // out. Not a lie, so it is not treated as one, but the user must not be left
+    // believing something is still in progress after the turn has ended.
+    if (claim.announcedOnly) {
+      appWarn('[Atlas]', 'Answer announced an action it did not take', {
+        target: routing.target,
+        executed: executedToolCalls.map((t) => t.name),
+      });
+      const note = unfulfilledIntentNotice(turnIntent.language);
+      yield note;
+      fullContent += note;
+    }
+
     if (claim.fabricated) {
       appError('[Atlas]', 'Answer claimed a change that no tool made', {
         reason: claim.reason,

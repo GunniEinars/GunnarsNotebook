@@ -100,6 +100,33 @@ const NOT_A_CLAIM: RegExp[] = [
   /(?<!\p{L})(?:mun|ætla\s+að|myndi)(?!\p{L})/iu,
 ];
 
+/**
+ * An announcement of an IMMINENT action: "I will now close the RFI with ID …".
+ *
+ * Reported live. Asked to close an RFI, Atlas ran `list_rfis`, then answered
+ * exactly that and closed nothing — the follow-up loop had no tool catalogue,
+ * so it could only ever describe the action it could not take.
+ *
+ * Deliberately requires IMMEDIACY ("now", "núna") rather than matching any
+ * future tense. "Ég mun loka henni þegar þú staðfestir" is a model correctly
+ * waiting for confirmation, and flagging that would punish the right
+ * behaviour. A conditional marker vetoes the match for the same reason.
+ */
+const IMMINENT_INTENT: RegExp[] = [
+  /\bI(?:'ll| will| am going to)\s+now\b/i,
+  /\bnow\s+(?:closing|updating|creating|changing|setting|marking)\b/i,
+  /\blet me\s+(?:close|update|create|change|set|mark)\b/i,
+  /(?<!\p{L})(?:ég\s+(?:mun|ætla\s+að|skal))\s+(?:núna\s+)?\p{L}+/iu,
+  /(?<!\p{L})núna\s+(?:ætla|mun)(?!\p{L})/iu,
+];
+
+/** A condition means the model is waiting on purpose, not failing to act. */
+const CONDITIONAL: RegExp[] = [
+  /\b(?:when|once|after|if)\s+you\b/i,
+  /(?<!\p{L})(?:þegar|ef)\s+þú(?!\p{L})/iu,
+  /(?<!\p{L})að\s+þinni\s+ósk(?!\p{L})/iu,
+];
+
 export interface ClaimCheckInput {
   intent: TurnIntent;
   /** What Atlas is about to show, or has shown, the user. */
@@ -109,35 +136,51 @@ export interface ClaimCheckInput {
 }
 
 export interface ClaimVerdict {
-  /** The answer claims a change that no tool made. */
+  /** The answer claims a COMPLETED change that no tool made. */
   fabricated: boolean;
+  /**
+   * The answer announces an IMMINENT change — "I will now close the RFI" — and
+   * no tool acted. Not a lie, but the user is left believing something is in
+   * progress when the turn is over and nothing happened.
+   */
+  announcedOnly: boolean;
   reason: string;
 }
 
 export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
   const text = String(input.responseText ?? '');
 
-  if (input.intent.verb !== 'write') {
-    return { fabricated: false, reason: 'not a write turn' };
-  }
-  if (input.appliedTools.some(isWriteTool)) {
-    return { fabricated: false, reason: 'a write was applied' };
-  }
-  if (!text.trim()) {
-    // Silence is not a lie. An empty turn is handled by the escalation path.
-    return { fabricated: false, reason: 'no answer text' };
-  }
-  if (NOT_A_CLAIM.some((p) => p.test(text))) {
-    return { fabricated: false, reason: 'the answer offers or asks rather than reports' };
-  }
-  if (!COMPLETION_CLAIM.some((p) => p.test(text))) {
-    return { fabricated: false, reason: 'the answer claims no completed change' };
+  const ok = (reason: string): ClaimVerdict => ({ fabricated: false, announcedOnly: false, reason });
+
+  if (input.intent.verb !== 'write') return ok('not a write turn');
+  if (input.appliedTools.some(isWriteTool)) return ok('a write was applied');
+  // Silence is not a lie. An empty turn is handled by the escalation path.
+  if (!text.trim()) return ok('no answer text');
+
+  const waiting = CONDITIONAL.some((p) => p.test(text));
+
+  // A completed-change claim is the worse failure, so it is tested first.
+  if (!NOT_A_CLAIM.some((p) => p.test(text)) && COMPLETION_CLAIM.some((p) => p.test(text))) {
+    return {
+      fabricated: true,
+      announcedOnly: false,
+      reason: 'the answer reports a completed change, but no write tool was applied',
+    };
   }
 
-  return {
-    fabricated: true,
-    reason: 'the answer reports a completed change, but no write tool was applied',
-  };
+  // "I will now close the RFI …" — an intention the turn never carried out.
+  if (!waiting && IMMINENT_INTENT.some((p) => p.test(text))) {
+    return {
+      fabricated: false,
+      announcedOnly: true,
+      reason: 'the answer announces an imminent change, but no write tool was applied',
+    };
+  }
+
+  if (NOT_A_CLAIM.some((p) => p.test(text))) {
+    return ok('the answer offers or asks rather than reports');
+  }
+  return ok('the answer claims no completed change');
 }
 
 /**
@@ -152,6 +195,29 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
  * the action log, the Telegram bridge, `executionLayer.isErrorContent` — already
  * treats it as not-applied without a new convention.
  */
+/**
+ * For an intention that was never carried out.
+ *
+ * Distinct wording from `fabricationNotice`, because the failures are
+ * different and telling them apart is what lets the user judge whether Atlas
+ * is confused or merely unable: one says "I told you it was done and it was
+ * not", the other says "I said I would and then didn't".
+ */
+export function unfulfilledIntentNotice(language: TurnIntent['language']): string {
+  if (language === 'is') {
+    return (
+      '\n\n⚠️ **Athugið:** Ég sagðist ætla að gera þetta en framkvæmdi það ekki — ' +
+      'ekkert tól var keyrt og skráin stendur óbreytt. Biddu mig aftur og ég geri það. ' +
+      'Nothing was changed.'
+    );
+  }
+  return (
+    '\n\n⚠️ **Note:** I said I would do that and then did not — no tool ran and the ' +
+    'register is unchanged. Ask me again and I will actually do it. ' +
+    'Nothing was changed.'
+  );
+}
+
 export function fabricationNotice(language: TurnIntent['language']): string {
   if (language === 'is') {
     return (

@@ -16,7 +16,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkTurnClaim, fabricationNotice, isWriteTool } from '../lib/atlasRuntime/claimCheck';
+import { checkTurnClaim, fabricationNotice, unfulfilledIntentNotice, isWriteTool } from '../lib/atlasRuntime/claimCheck';
 import { classifyTurn } from '../lib/atlasRuntime';
 
 const check = (message: string, responseText: string, appliedTools: string[] = []) =>
@@ -189,5 +189,99 @@ describe('the correction the user sees', () => {
   it('tells the user how to actually get it done', () => {
     expect(fabricationNotice('is')).toMatch(/auðkenn/i);
     expect(fabricationNotice('en')).toMatch(/id/i);
+  });
+});
+
+/**
+ * The 3.50.0 transcript: Atlas ran `list_rfis`, then said
+ *
+ *     "I will now close the RFI with ID 5304ff6a-… titled 'Ítrekun: Breytingar
+ *      á samningi - JAR og BUR'."
+ *
+ * and closed nothing. The follow-up loop was handed `buildAtlasAgentPrompt` —
+ * identity plus a one-line role, carrying NO tool catalogue — so it was told to
+ * "use the appropriate tool" while being told about zero tools. It could only
+ * ever describe the action it had no means of taking.
+ *
+ * That sentence is not a lie: it is future tense, so the fabrication rule
+ * correctly lets it pass. But the user is left believing something is in
+ * progress after the turn has ended, which is its own failure.
+ */
+describe('announced but never acted', () => {
+  const ANNOUNCE =
+    'I will now close the RFI with ID 5304ff6a-4433-43d1-907c-530a6cf349b8 titled ' +
+    '"Ítrekun: Breytingar á samningi - JAR og BUR".';
+
+  it('flags the live 3.50.0 answer as announced, not fabricated', () => {
+    const v = check(ASK, ANNOUNCE);
+    expect(v.fabricated).toBe(false);
+    expect(v.announcedOnly).toBe(true);
+    expect(v.reason).toMatch(/announces an imminent change/);
+  });
+
+  it('says nothing once the write actually landed', () => {
+    const v = check(ASK, ANNOUNCE, ['update_rfi']);
+    expect(v.announcedOnly).toBe(false);
+  });
+
+  it.each([
+    'Ég ætla að loka henni núna.',
+    'Ég mun núna loka fyrirspurninni.',
+    "I'll now update the status.",
+    'Let me close that for you.',
+  ])('flags: %s', (answer) => {
+    expect(check('Lokaðu RFI-004', answer).announcedOnly).toBe(true);
+  });
+
+  it('does NOT flag a model correctly waiting for confirmation', () => {
+    // Punishing the right behaviour is how a guard gets switched off.
+    for (const answer of [
+      'Ég mun loka henni þegar þú staðfestir.',
+      'I will close it once you confirm.',
+    ]) {
+      expect(check('Lokaðu RFI-004', answer).announcedOnly).toBe(false);
+    }
+  });
+
+  it('does NOT flag a question', () => {
+    expect(check('Lokaðu RFI-004', 'Á ég að loka þessari fyrirspurn?').announcedOnly).toBe(false);
+  });
+
+  it('prefers the fabrication verdict when the answer claims completion', () => {
+    // "Done — updated …" is the worse failure and must not be softened into the
+    // gentler "you said you would" wording.
+    const v = check(ASK, FABRICATED);
+    expect(v.fabricated).toBe(true);
+    expect(v.announcedOnly).toBe(false);
+  });
+
+  it('tells the user plainly that nothing was changed', () => {
+    for (const lang of ['is', 'en'] as const) {
+      const text = unfulfilledIntentNotice(lang);
+      expect(text).toContain('Nothing was changed.');
+      expect(text).toMatch(lang === 'is' ? /óbreytt/i : /unchanged/i);
+    }
+  });
+});
+
+describe('the follow-up loop can actually act', () => {
+  const src = readFileSync(
+    join(process.cwd(), 'src', 'renderer', 'lib', 'agentController.ts'),
+    'utf8'
+  );
+  const loop = src.slice(src.indexOf('PHASE 3: ITERATIVE TOOL LOOP'));
+
+  it('gives the follow-up the turn\'s real tool catalogue', () => {
+    // buildAtlasAgentPrompt is identity + a role string and carries no tools at
+    // all — asking for an action while advertising nothing to act with.
+    expect(loop.slice(0, 5000)).toContain("finalSystemPrompt");
+    // The CALL, not the word — the comment above the fix names it deliberately.
+    expect(loop.slice(0, 5000)).not.toContain("buildAtlasAgentPrompt(");
+  });
+
+  it('runs the follow-up on the model the turn was routed to', () => {
+    // Hardcoding ollamaService handed a cloud turn's write step to the 4B — the
+    // slowest, weakest model in the system, for the part that performs the write.
+    expect(loop.slice(0, 5000)).toContain("if (useCloud)");
   });
 });
