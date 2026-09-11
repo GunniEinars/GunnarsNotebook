@@ -1584,8 +1584,25 @@ export class AgentController {
               if (out !== null) yield out;
             }
           }
-          if (isHeavyTier && !fullContent.trim() && !signal?.aborted) {
-            const errMsg = _cloudErrorMsg(new Error('empty response'));
+          // An empty answer must SAY it is empty — on every tier.
+          //
+          // This read `isHeavyTier && …`, so only document analysis ever
+          // reported an empty cloud response. An ordinary chat turn that came
+          // back with nothing yielded nothing and said nothing: the user saw
+          // an empty bubble, the AI requests panel said `Tókst`, and there was
+          // no way to tell a silent failure from a model that had chosen not
+          // to speak. Asked four times to close an RFI, that is exactly what
+          // happened — four empty bubbles and four success rows.
+          //
+          // `nativeToolCallsFromStream` is the legitimate empty case: a turn
+          // that answered purely with a function call puts nothing in
+          // `fullContent` by design, and PHASE 2 renders the confirmation.
+          if (
+            !fullContent.trim() &&
+            !nativeToolCallsFromStream &&
+            !signal?.aborted
+          ) {
+            const errMsg = _cloudErrorMsg(new Error('the model returned an empty response'));
             fullContent = errMsg; // Store in fullContent so downstream code sees it
             yield errMsg;
           }
@@ -1671,10 +1688,19 @@ export class AgentController {
           }
         }
 
-        // Check for empty response in heavy-tier local mode (same pattern as cloud path)
-        if (isHeavyTier && !fullContent.trim() && !signal?.aborted && !ttfTimedOut) {
+        // Same rule as the cloud path above: an empty answer is reported on
+        // every tier, and a native tool call is the one legitimate silence.
+        // A TTF timeout has its own branch below and must not be double-reported.
+        if (
+          !fullContent.trim() &&
+          !nativeToolCallsFromStream &&
+          !signal?.aborted &&
+          !ttfTimedOut
+        ) {
           const emptyMsg =
-            'The model produced an empty response. This may indicate a context window issue or the model failed to generate. Please try again with a shorter query.';
+            'The local model produced an empty response. This usually means the context was too ' +
+            'large or the model failed to generate. Try a shorter message, or check that ' +
+            'llama-server is running.';
           fullContent = emptyMsg;
           yield emptyMsg;
         }
@@ -3381,13 +3407,34 @@ User's original request: "${message}"`;
       historyContent = historyContent.slice(0, MAX_RESPONSE_CHARS * 2) + '…';
     }
 
-    context.history.push({
-      role: 'assistant',
-      content: historyContent,
-      agentName: response.agentName,
-      sources: response.sources,
-      metadata: response.metadata,
-    });
+    // An empty assistant turn is not a turn — do not record one.
+    //
+    // `getContext` already drops empty messages when it reloads a conversation,
+    // so this was never a correctness bug: an empty answer could not be replayed
+    // to the provider on the next turn. What it was is SILENT. A turn that
+    // produced nothing was persisted as `content: ''`, filtered back out on the
+    // next read, and left no trace anywhere that it had happened — while it also
+    // consumed one of `maxHistoryTurns`' slots on the way through.
+    //
+    // The `appWarn` is the point. Four empty answers in a row (the RFI-close
+    // incident) left the in-app log with nothing to show for them; the provider
+    // failure that caused them is reported at the stream now, and this records
+    // that the turn ended with nothing to say.
+    //
+    // The user message stays regardless: the request was real.
+    if (historyContent.trim()) {
+      context.history.push({
+        role: 'assistant',
+        content: historyContent,
+        agentName: response.agentName,
+        sources: response.sources,
+        metadata: response.metadata,
+      });
+    } else {
+      appWarn('[Atlas]', 'Empty answer not written to history', {
+        agent: response.agentName,
+      });
+    }
 
     // Conversation length management — use policy-driven maxHistoryTurns.
     // Each turn = 1 user message + 1 assistant message = 2 history entries.

@@ -1,11 +1,58 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-11
-**Version:** 3.51.0
+**Version:** 3.52.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1258/1258 across 77 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · `lint:ps1` clean · release build via `build.ps1` (NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.51.0 binary**
+**Status:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1273/1273 across 78 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · `lint:ps1` clean · release build via `build.ps1` (NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.52.0 binary**
 
 ---
+
+## v3.52.0 (2026-09-11) — a failed request recorded as a success
+
+Fifth report on the same RFI, and the first where Atlas said nothing at all.
+Asked four times in three minutes to close "Ítrekun: Breytingar á samningi - JAR
+og BUR", the chat produced four completely empty bubbles while the AI requests
+panel showed `google/gemini-3.1-flash-lite · openrouter · 0ms · - · - · Tókst`.
+
+Every previous round was a wrong action. This was an invisible failure — nothing
+to correct and nothing to read.
+
+The token column is the evidence: it is computed from the raw provider output
+before `agentController`'s action-block suppression, so a blank count means
+OpenRouter returned a 200 stream carrying zero content deltas.
+
+Four defects made that silent:
+
+`openRouterService.streamChat` wrapped its whole SSE body in one `try` whose
+catch re-threw only messages starting with `OpenRouter API error:`. The
+`finish_reason: "error"` check throws `OpenRouter model error (…)`, so the one
+check written to catch an in-stream model failure was swallowed into
+`console.warn('Failed to parse SSE line')`. The parse guard now guards only the
+parse, as `geminiService` always did.
+
+OpenRouter had no "stream produced nothing" guard at all, while `geminiService`
+has always ended with one — the same provider failure was loud on Gemini and
+silent on OpenRouter, the default. Propagated.
+
+Both the cloud and local stream paths reported an empty response only when
+`isHeavyTier`, so document analysis explained itself and ordinary chat did not.
+Now every tier does, exempting only a turn answered purely by a native tool call.
+
+And a streamed request recorded `0ms` and `success` by construction: both cloud
+adapters called `trackAiPerformance` from a `finally` wrapping an operation that
+resolves instantly, so the duration timed the building of a literal and a stream
+that had just thrown still logged success before the outer catch logged a
+contradicting failure. `recordStreamPerformance()` records the real elapsed time
+and the real outcome, once. The panel that exists to diagnose this was reporting
+the failure as a success.
+
+Not wrong, though I first thought it was: the empty answer did not latch.
+`getContext` already filters empty messages on reload, so `content: ''` was never
+replayed. The four attempts were the same request failing the same way four
+times. The push is guarded anyway and now logs `appWarn`.
+
+This does not itself close the RFI. It makes the next attempt say why it failed,
+in the chat and in the app log, in the provider's own words.
 
 ## v3.51.0 (2026-09-11) — the follow-up loop was asked to act and given no tools
 

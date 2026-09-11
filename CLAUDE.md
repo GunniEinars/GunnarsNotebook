@@ -2352,6 +2352,67 @@ acting.
 Guard: `claimCheck.test.ts` replays the 3.50.0 answer, pins both verdicts apart,
 and asserts the loop carries `finalSystemPrompt` and branches on `useCloud`.
 
+### A failed request recorded as a success (v3.52.0)
+
+Fifth report on the same RFI, and the first where Atlas said **nothing at all**.
+Asked four times in three minutes to close "Ítrekun: Breytingar á samningi - JAR
+og BUR", the chat produced four **completely empty bubbles** — no text, no error,
+no tool confirmation — while **Nýlegar AI-fyrirspurnir** showed:
+
+> `google/gemini-3.1-flash-lite · openrouter · 0ms · - · - · Tókst`
+
+Every previous round in this series was a wrong action. This one was an
+**invisible failure**, which is worse: there was nothing to correct and nothing
+to read.
+
+**The token column is the evidence.** It is computed from the RAW provider output
+*before* `agentController`'s action-block suppression, so a blank count cannot
+mean "the text was hidden" — it means OpenRouter returned a 200 stream carrying
+**zero content deltas**. Four separate defects turned that into silence:
+
+- **The `finish_reason: "error"` guard could never fire.**
+  `openRouterService.streamChat` wrapped the whole SSE body in one `try` whose
+  catch re-threw only messages starting with `OpenRouter API error:`. The
+  finish_reason check throws `OpenRouter model error (…)` — a different prefix —
+  so the one check written to catch an in-stream model failure was **swallowed
+  into `console.warn('Failed to parse SSE line')`**. The parse guard now guards
+  only the parse, exactly as `geminiService` has always done: a malformed frame
+  is skipped, everything else propagates.
+- **OpenRouter had no "the stream produced nothing" guard at all.**
+  `geminiService.streamChat` ends with one (`!textYielded && no functionCalls →
+  throw`) and OpenRouter never did — so the identical provider failure was loud
+  on Gemini and silent on OpenRouter, which is the default provider. Propagated.
+- **An empty answer was reported only on the heavy tier.** Both the cloud and
+  local stream paths read `if (isHeavyTier && !fullContent.trim())`, so document
+  analysis explained itself and an ordinary chat turn did not. Now every tier
+  does, with `nativeToolCallsFromStream` as the one legitimate exemption — a turn
+  answered purely by function calling leaves `fullContent` empty by design.
+- **A streamed request recorded `0ms` and `success` by construction.** Both cloud
+  adapters called `trackAiPerformance` from a `finally` wrapping
+  `async () => ({ response, model })` — an operation that resolves instantly — so
+  the duration measured the building of a literal, and a stream that had just
+  **thrown** still logged success from the `finally` before the outer catch logged
+  a contradicting failure. `recordStreamPerformance()` takes the real elapsed time
+  and the real outcome, once. **The panel that exists to diagnose this was
+  reporting the failure as a success.**
+
+**What was NOT wrong, stated because I first thought it was:** the empty answer
+did not latch. `updateContext` persisted `content: ''`, but `getContext` already
+filters empty messages when it reloads a conversation, so it was never replayed
+to the provider. The four attempts were the same request failing the same way
+four times, not one failure poisoning the rest. The push is guarded anyway — an
+empty turn burns a `maxHistoryTurns` slot and left no trace that it happened;
+it now logs `appWarn` instead.
+
+**This does not itself close the RFI.** It makes the next attempt say why it
+failed, in the chat and in the app log, with the provider's own words — which is
+the thing four rounds of transcripts could not supply.
+
+Guard: `emptyAnswerVisibility.test.ts` — 15 cases, 11 of which fail against
+3.51.0. It drives real SSE frames through `openRouterService.streamChat` (the
+body is a hand-rolled `getReader()` shim; jsdom has no `ReadableStream`) and
+pins the three source-level rules `tsc` cannot see.
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)

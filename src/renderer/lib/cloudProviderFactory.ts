@@ -31,6 +31,7 @@ import {
   calculateOpenRouterCost,
   calculateGeminiTokens,
   calculateGeminiCost,
+  recordStreamPerformance,
 } from './aiPerformanceTracker';
 
 // ── Cloud Test Result Cache ───────────────────────────────────────────────────
@@ -498,54 +499,37 @@ class OpenRouterAdapter implements CloudService {
     messages: Array<{ role: string; content: string }>,
     options?: CloudChatOptions
   ): AsyncGenerator<string, void, unknown> {
-    // For streaming, we track performance differently since we don't get a complete response object
     const model = options?.model || openRouterService.getModel();
+    // Real wall-clock. The previous shape timed a synthetic resolve, so every
+    // streamed turn logged 0ms — and logged success from a `finally` even when
+    // the stream had just thrown, then logged a contradicting failure from the
+    // outer catch. One request, one row, the duration it actually took.
+    const startedAt = Date.now();
+    let responseText = '';
+    let failure: unknown;
 
     try {
-      const generator = openRouterService.streamChat(messages, options as OpenRouterChatOptions);
-      let responseText = '';
-
-      // Collect the full response for performance tracking
-      const wrappedGenerator = async function* () {
-        try {
-          for await (const chunk of generator) {
-            responseText += chunk;
-            yield chunk;
-          }
-        } finally {
-          // Record performance after streaming completes
-          await trackAiPerformance(
-            'openrouter',
-            model,
-            'stream_chat',
-            async () => ({ response: responseText, model }),
-            () =>
-              calculateOpenRouterTokens({
-                usage: { total_tokens: Math.ceil(responseText.length / 4) },
-              }) || 0,
-            () =>
-              calculateOpenRouterCost(
-                { usage: { total_tokens: Math.ceil(responseText.length / 4) } },
-                model
-              ) || 0
-          ).catch(console.warn); // Don't throw in finally block
-        }
-      };
-
-      yield* wrappedGenerator();
+      for await (const chunk of openRouterService.streamChat(
+        messages,
+        options as OpenRouterChatOptions
+      )) {
+        responseText += chunk;
+        yield chunk;
+      }
     } catch (error) {
-      // Record failed streaming attempt
-      trackAiPerformance(
-        'openrouter',
-        model,
-        'stream_chat',
-        async () => {
-          throw error;
-        },
-        undefined,
-        undefined
-      ).catch(console.warn);
+      failure = error;
       throw error;
+    } finally {
+      const usage = { usage: { total_tokens: Math.ceil(responseText.length / 4) } };
+      void recordStreamPerformance({
+        provider: 'openrouter',
+        model,
+        responseTimeMs: Date.now() - startedAt,
+        responseText,
+        tokens: calculateOpenRouterTokens(usage) || 0,
+        costUsd: calculateOpenRouterCost(usage, model) || 0,
+        error: failure,
+      }).catch(console.warn); // never throw from a finally
     }
   }
 
@@ -605,53 +589,34 @@ class GeminiAdapter implements CloudService {
     messages: Array<{ role: string; content: string }>,
     options?: CloudChatOptions
   ): AsyncGenerator<string, void, unknown> {
-    // For streaming, track performance after completion
     const model = options?.model || geminiService.getModel();
+    // Same correction as the OpenRouter adapter above — see the comment there.
+    const startedAt = Date.now();
+    let responseText = '';
+    let failure: unknown;
 
     try {
-      const generator = geminiService.streamChat(messages, options as GeminiChatOptions);
-      let responseText = '';
-
-      const wrappedGenerator = async function* () {
-        try {
-          for await (const chunk of generator) {
-            responseText += chunk;
-            yield chunk;
-          }
-        } finally {
-          // Record performance after streaming completes
-          await trackAiPerformance(
-            'gemini',
-            model,
-            'stream_chat',
-            async () => ({ response: responseText, model }),
-            () =>
-              calculateGeminiTokens({
-                usage: { totalTokenCount: Math.ceil(responseText.length / 4) },
-              }) || 0,
-            () =>
-              calculateGeminiCost(
-                { usage: { totalTokenCount: Math.ceil(responseText.length / 4) } },
-                model
-              ) || 0
-          ).catch(console.warn);
-        }
-      };
-
-      yield* wrappedGenerator();
+      for await (const chunk of geminiService.streamChat(
+        messages,
+        options as GeminiChatOptions
+      )) {
+        responseText += chunk;
+        yield chunk;
+      }
     } catch (error) {
-      // Record failed streaming attempt
-      trackAiPerformance(
-        'gemini',
-        model,
-        'stream_chat',
-        async () => {
-          throw error;
-        },
-        undefined,
-        undefined
-      ).catch(console.warn);
+      failure = error;
       throw error;
+    } finally {
+      const usage = { usage: { totalTokenCount: Math.ceil(responseText.length / 4) } };
+      void recordStreamPerformance({
+        provider: 'gemini',
+        model,
+        responseTimeMs: Date.now() - startedAt,
+        responseText,
+        tokens: calculateGeminiTokens(usage) || 0,
+        costUsd: calculateGeminiCost(usage, model) || 0,
+        error: failure,
+      }).catch(console.warn); // never throw from a finally
     }
   }
 

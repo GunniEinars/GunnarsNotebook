@@ -1,9 +1,20 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.51.0
+**Version:** 3.52.0
 **Last Updated:** 2026-09-11
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1258/1258 across 77 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · release build PASS via `build.ps1`
+**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1273/1273 across 78 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · release build PASS via `build.ps1`
+
+> **v3.52.0 (2026-09-11) — a failed request recorded as a success.** Asked four times to
+> close an RFI, Atlas produced four completely empty chat bubbles while the AI requests
+> panel showed `openrouter · 0ms · - · - · Tókst`. The blank token count is the evidence:
+> it is read from the raw provider output before any suppression, so OpenRouter returned
+> a 200 stream with zero content deltas. `openRouterService` swallowed its own
+> `finish_reason: "error"` guard into a parse warning (wrong message prefix), had no
+> empty-stream guard where `geminiService` always had one, `agentController` reported an
+> empty answer only on the heavy tier, and both cloud adapters timed a synthetic resolve
+> — logging `0ms` and `success` for a stream that had just thrown. All four fixed; the
+> next failure names itself in the chat and the app log.
 
 > **v3.51.0 (2026-09-11) — the follow-up loop was asked to act and given no tools.**
 > Atlas ran `list_rfis` then said "I will now close the RFI with ID 5304ff6a-…" and closed

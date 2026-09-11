@@ -75,6 +75,45 @@ export async function trackAiPerformance<T>(
 }
 
 /**
+ * Record ONE streamed request, with its real duration and real outcome.
+ *
+ * `trackAiPerformance` times the operation it is given, which is the right
+ * shape for a blocking call and the wrong one for a stream: both cloud
+ * adapters called it from a `finally` block wrapping
+ * `async () => ({ response, model })` — an operation that resolves instantly —
+ * so **every streamed turn recorded `0ms`, and recorded `success` even when
+ * the stream had just thrown**, adding a second contradictory failure row
+ * from the outer catch.
+ *
+ * That made the AI requests panel actively misleading on exactly the failure
+ * it exists to diagnose: four empty Atlas answers showed as four `0ms`
+ * successes, and the only usable signal left was that the token count was
+ * blank.
+ */
+export async function recordStreamPerformance(input: {
+    provider: string;
+    model: string;
+    responseTimeMs: number;
+    responseText: string;
+    tokens: number;
+    costUsd: number;
+    error?: unknown;
+}): Promise<void> {
+    await recordPerformance({
+        model_name: input.model,
+        provider: input.provider,
+        response_time_ms: input.responseTimeMs,
+        tokens_used: input.error ? undefined : input.tokens,
+        cost_usd: input.error ? undefined : input.costUsd,
+        success: !input.error,
+        error_message: input.error
+            ? (input.error instanceof Error ? input.error.message : String(input.error))
+            : undefined,
+        request_type: 'stream_chat',
+    });
+}
+
+/**
  * Record performance data to the backend
  */
 async function recordPerformance(data: AiPerformanceData): Promise<void> {

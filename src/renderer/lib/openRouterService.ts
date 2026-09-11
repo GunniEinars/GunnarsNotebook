@@ -393,6 +393,10 @@ class OpenRouterService {
     const toolCallAccumulator: Record<number, { id: string; name: string; argsBuffer: string }> =
       {};
     let hasToolCalls = false;
+    // Did the provider ever send a single content delta? A stream that ends
+    // having sent none is a FAILURE, not an empty answer — see the guard after
+    // the loop.
+    let textYielded = false;
 
     try {
       while (true) {
@@ -408,49 +412,65 @@ class OpenRouterService {
           if (!trimmed || trimmed === 'data: [DONE]') continue;
           if (!trimmed.startsWith('data: ')) continue;
 
+          // The parse gets its OWN guard, and it guards nothing else.
+          //
+          // This was one `try` around the whole body whose catch re-threw only
+          // messages starting with `OpenRouter API error:`. The finish_reason
+          // check below throws `OpenRouter model error (…)`, which does not
+          // match that prefix — so the single check written to catch an
+          // in-stream model failure was swallowed into a `console.warn`, the
+          // stream ended with zero content and no exception, and the AI
+          // requests panel recorded the turn as `Tókst` with no tokens.
+          //
+          // That is what an empty Atlas answer looked like from the outside:
+          // asked four times to close an RFI, the chat showed nothing at all
+          // and every log said the request had succeeded. `geminiService`
+          // never had this bug because its parse guard was already scoped to
+          // the parse — a malformed SSE frame is a transport hiccup and is
+          // skipped; everything else must propagate.
+          let json: any;
           try {
-            const json = JSON.parse(trimmed.slice(6));
-            if (json.error) {
-              throw new Error(`OpenRouter API error: ${JSON.stringify(json.error)}`);
-            }
-            const delta = json.choices?.[0]?.delta;
-            const finishReason = json.choices?.[0]?.finish_reason;
-            // Debug: log non-trivial deltas
-            if (delta && (delta.tool_calls || finishReason)) {
-              console.log(
-                '[OpenRouterService] SSE delta:',
-                JSON.stringify({ delta, finishReason })
-              );
-            }
-            // OpenRouter signals in-stream model errors via finish_reason: "error"
-            if (finishReason === 'error') {
-              const errDetail =
-                json.choices?.[0]?.message?.content || json.choices?.[0]?.error || 'unknown';
-              throw new Error(
-                `OpenRouter model error (finish_reason=error): ${JSON.stringify(errDetail)}`
-              );
-            }
-            // Yield any text content
-            if (delta?.content) yield delta.content;
-            // Accumulate tool_calls (native function calling)
-            if (delta?.tool_calls) {
-              hasToolCalls = true;
-              for (const tc of delta.tool_calls) {
-                const idx = tc.index ?? 0;
-                if (!toolCallAccumulator[idx]) {
-                  toolCallAccumulator[idx] = { id: tc.id || '', name: '', argsBuffer: '' };
-                }
-                if (tc.id) toolCallAccumulator[idx].id = tc.id;
-                if (tc.function?.name) toolCallAccumulator[idx].name = tc.function.name;
-                if (tc.function?.arguments)
-                  toolCallAccumulator[idx].argsBuffer += tc.function.arguments;
-              }
-            }
-          } catch (e) {
-            if (e instanceof Error && e.message.startsWith('OpenRouter API error:')) {
-              throw e;
-            }
+            json = JSON.parse(trimmed.slice(6));
+          } catch {
             console.warn('[OpenRouterService] Failed to parse SSE line:', trimmed.slice(0, 100));
+            continue;
+          }
+
+          if (json.error) {
+            throw new Error(`OpenRouter API error: ${JSON.stringify(json.error)}`);
+          }
+          const delta = json.choices?.[0]?.delta;
+          const finishReason = json.choices?.[0]?.finish_reason;
+          // Debug: log non-trivial deltas
+          if (delta && (delta.tool_calls || finishReason)) {
+            console.log('[OpenRouterService] SSE delta:', JSON.stringify({ delta, finishReason }));
+          }
+          // OpenRouter signals in-stream model errors via finish_reason: "error"
+          if (finishReason === 'error') {
+            const errDetail =
+              json.choices?.[0]?.message?.content || json.choices?.[0]?.error || 'unknown';
+            throw new Error(
+              `OpenRouter model error (finish_reason=error): ${JSON.stringify(errDetail)}`
+            );
+          }
+          // Yield any text content
+          if (delta?.content) {
+            textYielded = true;
+            yield delta.content;
+          }
+          // Accumulate tool_calls (native function calling)
+          if (delta?.tool_calls) {
+            hasToolCalls = true;
+            for (const tc of delta.tool_calls) {
+              const idx = tc.index ?? 0;
+              if (!toolCallAccumulator[idx]) {
+                toolCallAccumulator[idx] = { id: tc.id || '', name: '', argsBuffer: '' };
+              }
+              if (tc.id) toolCallAccumulator[idx].id = tc.id;
+              if (tc.function?.name) toolCallAccumulator[idx].name = tc.function.name;
+              if (tc.function?.arguments)
+                toolCallAccumulator[idx].argsBuffer += tc.function.arguments;
+            }
           }
         }
       }
@@ -483,6 +503,20 @@ class OpenRouterService {
         const { encodeNativeToolCalls } = await import('./toolSchemas');
         yield encodeNativeToolCalls(nativeToolCalls);
       }
+    }
+
+    // A stream that ends having produced NO content and NO tool call did not
+    // answer. `geminiService.streamChat` has always ended with exactly this
+    // check; OpenRouter never did, so the same provider failure was loud on
+    // one cloud provider and completely silent on the other — and OpenRouter
+    // is the default. Throwing routes it into `explainCloudFailure`, which is
+    // where a cause the user can act on comes from.
+    if (!textYielded && !hasToolCalls) {
+      throw new Error(
+        `OpenRouter returned no content for model "${model}". The model may have refused the ` +
+          `request, hit its context limit, or be temporarily unavailable. ` +
+          `Try again, or pick a different model in Settings → AI.`
+      );
     }
   }
 
