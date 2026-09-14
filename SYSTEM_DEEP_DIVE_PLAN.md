@@ -3,14 +3,16 @@
 **Repository:** Gunnars Notebook — v3.53.0 (`32465d2`, 2026-09-11)
 **Pass 1:** reconnaissance, 2026-09-14
 **Pass 2:** adversarial re-verification, 2026-09-14
-**Stage 1 remediation:** implemented and verified, 2026-09-14 — *this revision*, §12
-**Status:** both P1s (N1, N2) and 7 other findings fixed on
-`audit/stage1-critical-invariants` (9 commits). Full baseline re-run fresh:
-tsc clean, 1446/1446 vitest, 75/75 cargo, native smoke test PASS against a
-freshly rebuilt binary, both restore drills PASS against real production
-data (copies only — the original was never touched). **Not READY** — see
-§12.5 for what Stage 1 deliberately did not attempt and §12.7 for the
-GO/NO-GO reasoning on Stage 2.
+**Stage 1 remediation:** implemented and verified, 2026-09-14, §12
+**Stage 2A (F5):** implemented and verified, 2026-09-14 — *this revision*, §13
+**Status:** both P1s (N1, N2) and 8 other findings fixed
+(Stage 1: 9 commits; Stage 2A: F5). Full baseline: tsc clean, 1446/1446
+vitest, 83/83 cargo (75 Stage-1 + 8 new API-security tests, non-vacuous —
+5 of 8 fail against the pre-fix router), native smoke test PASS, both
+restore drills PASS against real production data (copies only — the
+original was never touched). **Not READY** — F5's own fix surfaced that the
+API-key feature is unreachable by any real user (§13.1, §13.4); see §12.5
+for what remains from Stage 1 and Stage 2B onward for everything else.
 
 Pass 2 re-opened every pass-1 finding, traced it at runtime rather than by
 inference, and searched specifically for the defect *classes* the first pass had
@@ -868,3 +870,183 @@ backup-portability product question (F6), dead-code removal (F3/F8),
 orphan-on-delete cleanup (N10), multi-instance safety (N8), or completing
 the audit-trail relabeling (N4). Those are Stage 2's starting list, with F5
 elevated ahead of the rest for the reason above.
+
+---
+
+## 13. Stage 2A — F5, unauthenticated write endpoints (2026-09-14)
+
+**Instruction:** trace the full request path, establish the real security
+model, and prefer a central fix over patching the four named routes.
+
+### 13.1 The full trace, answered
+
+1. **Bind interface:** `"127.0.0.1:9001"` — a string literal in
+   `api_server.rs`, `constants.rs`, and referenced by `telegram_bot.rs`. No
+   env var, no settings field, no `0.0.0.0` anywhere in the codebase.
+2. **Loopback-only in every configuration:** yes — it cannot be anything
+   else without a code change.
+3. **Reachable by local browsers/processes:** yes. Loopback binding
+   restricts *where* a caller can be (this machine), not *what kind* of
+   caller it is — any browser tab open on the machine can reach it exactly
+   as any other local process can.
+4. **Intended purpose of the API key:** optional hardening, applied to three
+   endpoints. The direct-integration routes were deliberately left off it
+   with the reasoning "localhost-only by design, don't need auth overhead" —
+   a reasoning that conflates "not reachable from the internet" with "only
+   reachable by trusted tools," which loopback binding does not provide.
+5. **Routes that enforce it:** `/v1/chat/completions`,
+   `/v1/notebook/chat/completions`, `/v1/notebook/analyze` — *when* a key is
+   configured.
+6. **Routes that bypassed it entirely (pre-fix):** `/v1/tasks`, `/v1/notes`,
+   `/v1/transmittals`, `/v1/email-register` — no middleware layer at all,
+   confirming F5 exactly as described.
+7. **Other routes with the same pattern:** none — `grep` for
+   `\.route\(|Router::new\(\)|axum::serve|TcpListener::bind` across all of
+   `src-tauri/src` returns exactly one file, `api_server.rs`. It is the
+   entire HTTP surface. `/v1/dashboard` is also unauthenticated but is
+   GET-only with no side effect; kept as-is (§13.2).
+8. **Does `text/plain` genuinely bypass preflight:** yes, both by spec and
+   by E4's empirical proof against the live binary. `text/plain` is a CORS
+   "simple" content-type value, so a cross-origin `fetch()` sending it never
+   triggers a preflight. The two handlers using axum's `Json<T>` extractor
+   (`/v1/chat/completions`, `/v1/notebook/analyze`) were **never** exploitable
+   this way — `Json<T>` already rejects a non-JSON content type internally.
+   The defect is exactly the five handlers that take raw `axum::body::Bytes`
+   instead, for a real, documented, unrelated reason: PowerShell 5.1 on
+   Icelandic Windows can send a Windows-1252 body while still claiming
+   `application/json`, and `String::from_utf8_lossy` recovers from that.
+   `Json<T>` cannot be swapped in without losing that recovery.
+9. **Does Tauri/WebView2 change the threat model:** no. The in-app AOG page's
+   own browser `fetch()` calls are *why* CORS exists on this server at all
+   (confirmed by the existing code comment) — `tauri.localhost` is correctly
+   allowlisted for that legitimate caller. The threat is an unrelated browser
+   tab on the same Windows machine; Tauri provides no isolation from that.
+10. **GET endpoints — intentional or accidental:** `/health`/`/v1/models` are
+    conventional and inert. `/v1/dashboard` returns real project/task data
+    and is intentionally public per its own comment — but unlike a write, a
+    cross-origin GET's response is blocked from being *read* by the existing
+    CORS origin check, so there is no exfiltration path even though the
+    query runs. Left unchanged; recorded in the matrix for Stage 2B.
+
+**The finding that reordered the fix, found while answering Q4/Q5:**
+`get_api_key_from_settings()` reads `GUNNARS_API_KEY` (env var, "for quick
+testing") or `user_preferences.api_key` — and nothing in the entire
+repository ever *writes* that preference. No Settings UI, no IPC command, no
+code path. **No real user can configure this key today.** So
+`api_auth_middleware` always takes its "no key configured — allow all"
+branch for every shipped installation, meaning even the three routes that
+already carried the middleware are unauthenticated in practice. The
+content-type/CORS-preflight gap — not the auth-middleware placement — is
+what actually exposes real installations, which is why it is fixed as the
+primary defense below rather than as a secondary hardening step.
+
+### 13.2 The invariant and the central fix
+
+> When API authentication is enabled, every protected API operation must
+> enforce it at a central boundary regardless of route implementation or
+> content type. And independent of whether authentication is configured at
+> all, no cross-origin browser request may execute a state-changing
+> operation on this server.
+
+Two layers, both applied to one router group rather than four call sites:
+
+1. **`require_json_content_type`** (new middleware, `api_server.rs`) —
+   rejects any write whose `Content-Type` is not `application/json` with
+   `415`. This is the fix that protects real installations *today*,
+   independent of the API-key gap above: `application/json` is not a CORS
+   "simple" value, so requiring it forces a genuine cross-origin write
+   through a preflight, and the server's existing `is_local_origin` CORS
+   predicate then refuses that preflight for any non-local origin — the
+   browser never sends the real request. A genuine local caller (ZeroClaw,
+   Telegram's own `reqwest` client, curl) is unaffected: none of them are
+   browsers, so none of them are subject to CORS at all, and every real JSON
+   client already sets this header.
+2. **Router restructuring (`build_router()`, extracted from `start()` so
+   tests can drive it without a socket)** — the route split is now genuinely
+   read vs. write instead of "three original endpoints vs. everything else."
+   `public_routes` is exactly the three GET, no-side-effect endpoints.
+   Every route that mutates state — the three original plus the four direct
+   endpoints — is in one `write_routes` group carrying both
+   `require_json_content_type` and `api_auth_middleware`. A future write
+   route joins `write_routes` and is protected by construction; it cannot be
+   miscategorized into the public group the way the four direct endpoints
+   were, because there is no longer a public group with a write in it to
+   accidentally imitate.
+
+Not done, deliberately: no rewrite of the handlers' raw-`Bytes` body
+reading (the lossy-UTF8 recovery is a real, separate fix and stays); no
+change to `/v1/dashboard`'s public GET status (§13.1 Q10); no attempt to
+build a Settings UI for the API key (a feature addition, out of scope for a
+security fix — flagged in §13.4 for a product decision instead).
+
+### 13.3 Regression and runtime proof
+
+Eight tests drive the **real** router through
+`tower::ServiceExt::oneshot(build_router(), request)` — the actual CORS,
+content-type and auth middleware stack, not `api_auth_middleware` unit-tested
+in isolation — and assert on the row count in a real on-disk SQLite DB, not
+only the HTTP status:
+
+- valid authenticated JSON request succeeds, row is written
+- missing credential → 401, nothing written
+- invalid credential → 401, nothing written
+- `text/plain` cannot bypass auth (auth configured) → 415, nothing written
+- `text/plain` cannot bypass when auth is **disabled** → 415, nothing
+  written — the case that matters for every real install per §13.1
+- `text/plain` rejected on a second, different write route
+  (`/v1/email-register`) — proving the fix is centralized, not aimed at one
+  route
+- no-key-configured mode still allows a genuine JSON write — the fix does
+  not turn "no key configured" into "nothing works"
+- the genuinely public GET routes are unaffected
+
+**Non-vacuousness, checked directly rather than assumed:** since the fix and
+its tests live in the same file, `git stash` would remove both. Instead the
+production fix was reverted in place (router restructured back to its
+pre-fix shape, `require_json_content_type` left unwired) with a backup of
+the fixed file held aside, the same 8 tests re-run, and the fix restored
+from the backup afterward:
+
+```
+test result: FAILED. 3 passed; 5 failed
+  FAILED  invalid_credential_is_rejected_and_writes_nothing
+  FAILED  missing_credential_is_rejected_and_writes_nothing
+  FAILED  text_plain_content_type_cannot_bypass_auth
+  FAILED  text_plain_content_type_cannot_bypass_on_a_different_route
+  FAILED  text_plain_content_type_cannot_bypass_when_auth_is_disabled
+```
+
+Exactly the five tests that assert the specific defect fail pre-fix; the
+three that pass either way (a valid JSON+auth request, the no-key-genuine
+case, and the untouched public routes) correctly stay green regardless,
+since `/v1/tasks` was simply public before the fix and those three never
+depended on the routing change to begin with.
+
+**Full baseline, re-run fresh after restoring the fix:**
+
+- `cargo test -- --skip export_bindings --test-threads=1` — **83 passed** (75
+  Stage-1 baseline + 8 new), 0 failed, 4 ignored (unchanged data-gated
+  drills).
+- `npx tsc --noEmit` — 0 errors.
+- `npx vitest run` — **1446/1446** — unchanged, as expected for a Rust-only
+  change.
+
+### 13.4 What this does and does not close
+
+**F5 is closed** for the specific pattern it named (write routes bypassing
+auth) and, more importantly, for the actual live exposure (CORS-simple-
+request writes, which worked regardless of auth configuration). Both are now
+provably blocked at the real middleware layer.
+
+**Left open, explicitly, for a product decision rather than assumed:** the
+API key feature has no way for a real user to turn it on. Two honest paths
+forward, not decided here: (a) build the missing Settings UI/IPC command so
+the optional auth this code already implements becomes reachable, or (b)
+if the API key was never meant to be user-facing and loopback + the new
+content-type/CORS gate is judged sufficient on its own, remove the dead
+`api_key`-checking branch and the `GUNNARS_API_KEY` env var to stop the code
+implying a protection that does not exist for any real installation. Not
+decided here because it is a scope/product call, not a bug fix.
+
+`/v1/dashboard` remains intentionally public and unauthenticated (§13.1 Q10)
+— carried into the Stage 2B API-surface matrix rather than re-litigated here.

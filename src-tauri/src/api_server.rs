@@ -1850,6 +1850,58 @@ async fn api_auth_middleware(
     }
 }
 
+/// Reject any write whose Content-Type is not `application/json`.
+///
+/// This is the actual fix for the live CSRF gap (audit finding F5), not the
+/// auth middleware below it. `axum::Json<T>` already rejects a non-JSON
+/// Content-Type internally, so `/v1/chat/completions` and
+/// `/v1/notebook/analyze` — which use it — were never exploitable this way.
+/// The other five write handlers take raw `axum::body::Bytes` instead, on
+/// purpose: PowerShell 5.1 on Icelandic Windows can send a Windows-1252 body
+/// while still claiming `application/json`, and `String::from_utf8_lossy`
+/// recovers from that (see `handle_notebook_chat_completions`'s doc comment).
+/// That fix means those five handlers must do their own Content-Type check,
+/// since they cannot use `Json<T>` without losing the lossy-decode recovery.
+///
+/// Why checking Content-Type is the fix, not merely a formality: `text/plain`
+/// is a CORS "simple" value, so a cross-origin `fetch()` sending it skips the
+/// preflight the browser would otherwise send — E4 proved exactly this
+/// against the live binary (`POST /v1/tasks`, `Content-Type: text/plain`,
+/// foreign Origin, request executed). Requiring `application/json` — not a
+/// simple value — forces the browser to preflight, and the existing CORS
+/// layer's `is_local_origin` check then does its job: a non-local origin's
+/// preflight is refused, so the browser never sends the real request at all.
+/// This closes the gap independent of whether an API key is configured —
+/// load-bearing, since `get_api_key_from_settings()` has no UI/IPC path to
+/// set it today, so every real installation runs with auth effectively off.
+///
+/// A genuine local caller (ZeroClaw, Telegram's own `reqwest` client, curl)
+/// is unaffected: CORS and this check both key off the declared header, and
+/// every real JSON client sets `Content-Type: application/json` already.
+async fn require_json_content_type(request: Request<Body>, next: Next) -> Response {
+    let is_json = request
+        .headers()
+        .get("content-type")
+        .and_then(|h| h.to_str().ok())
+        .map(|ct| {
+            let ct = ct.split(';').next().unwrap_or(ct).trim();
+            ct.eq_ignore_ascii_case("application/json")
+        })
+        .unwrap_or(false);
+
+    if !is_json {
+        return Response::builder()
+            .status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"error": "Content-Type must be application/json"}"#,
+            ))
+            .unwrap();
+    }
+
+    next.run(request).await
+}
+
 /// Extract client IP from request headers or connection info
 fn get_client_ip(request: &Request<Body>) -> String {
     // Try X-Forwarded-For header first (for proxied requests)
@@ -2209,42 +2261,54 @@ fn is_local_origin(origin: &str) -> bool {
         || host.ends_with(".localhost")
 }
 
-pub async fn start(app: tauri::AppHandle) {
-    set_app_handle(app.clone());
-    let _app = Arc::new(app);
-    
-    // Create router with split public/protected routes
-    // Health, models, dashboard, and ZeroClaw direct-integration endpoints are public.
-    // The direct endpoints (/v1/tasks, /v1/notes, /v1/transmittals, /v1/email-register)
-    // are localhost-only by design and don't need auth overhead for local integrations.
+/// Build the router. Extracted from `start()` so tests can drive the real
+/// middleware stack (`tower::ServiceExt::oneshot`) without binding a socket.
+///
+/// Route split, corrected from the pre-F5-fix version: this used to be
+/// "public = health/models/dashboard/the four direct-integration writes,
+/// protected = the three chat/analyze writes" — which is a read/write split
+/// in name only, since four of the seven writes carried no middleware at
+/// all. It is now genuinely read vs. write: `public_routes` is exactly the
+/// three GET, no-side-effect endpoints; every route that mutates state is in
+/// `write_routes` and passes through BOTH layers below, regardless of which
+/// handler implements it. A new write route joins `write_routes` and is
+/// protected by construction — it cannot be added to the public group by
+/// accident the way the four direct endpoints were.
+fn build_router() -> Router {
     let public_routes = Router::new()
         .route("/health", get(health))
         .route("/v1/models", get(list_models))
-        .route("/v1/dashboard", get(handle_dashboard))
-        .route("/v1/tasks", post(handle_direct_task_create))
-        .route("/v1/notes", post(handle_direct_note_create))
-        .route("/v1/transmittals", post(handle_transmittal_create))
-        .route("/v1/email-register", post(handle_email_register));
+        .route("/v1/dashboard", get(handle_dashboard));
 
-    // Protected endpoints require optional auth middleware
-    let protected_routes = Router::new()
+    // Every state-mutating route, one group, two layers applied to all of
+    // them uniformly: `require_json_content_type` (outer — cheap, no DB,
+    // closes the CORS-simple-request bypass regardless of auth state) then
+    // `api_auth_middleware` (inner — the optional Bearer-token check).
+    let write_routes = Router::new()
         .route("/v1/chat/completions", post(handle_aog_chat_completions))
         .route(
             "/v1/notebook/chat/completions",
             post(handle_notebook_chat_completions),
         )
         .route("/v1/notebook/analyze", post(handle_catchup_analysis))
-        .layer(axum::middleware::from_fn(api_auth_middleware));
+        .route("/v1/tasks", post(handle_direct_task_create))
+        .route("/v1/notes", post(handle_direct_note_create))
+        .route("/v1/transmittals", post(handle_transmittal_create))
+        .route("/v1/email-register", post(handle_email_register))
+        .layer(axum::middleware::from_fn(api_auth_middleware))
+        .layer(axum::middleware::from_fn(require_json_content_type));
 
-    let app = public_routes.merge(protected_routes);
+    let app = public_routes.merge(write_routes);
 
     // CORS: allow ONLY local origins — the Tauri WebView (http://tauri.localhost),
     // the dev server (http://localhost:*), and anything served from localhost/127.0.0.1.
     // This unblocks the AOG page's browser fetch()/preflight while NOT exposing the
-    // (mostly unauthenticated) local API to arbitrary internet origins: a malicious
-    // site the user visits while the app is open must not be able to read /v1/dashboard
-    // or POST /v1/tasks against 127.0.0.1:9001. The badge's primary path is IPC
-    // (api_health_check) which needs no CORS at all; this only gates browser callers.
+    // local API to arbitrary internet origins: a malicious site the user visits while
+    // the app is open must not be able to write through this API. The badge's primary
+    // path is IPC (api_health_check) which needs no CORS at all; this only gates
+    // browser callers. Non-browser local callers (ZeroClaw, Telegram's own `reqwest`
+    // client, curl) are never subject to CORS — it is a browser-only mechanism — so
+    // this layer, and `require_json_content_type` above, change nothing for them.
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::predicate(|origin: &axum::http::HeaderValue, _parts| {
             origin.to_str().map(is_local_origin).unwrap_or(false)
@@ -2256,8 +2320,14 @@ pub async fn start(app: tauri::AppHandle) {
         ])
         .allow_headers(tower_http::cors::Any);
 
-    let app = app.layer(cors);
+    app.layer(cors)
+}
 
+pub async fn start(app: tauri::AppHandle) {
+    set_app_handle(app.clone());
+    let _app = Arc::new(app);
+
+    let app = build_router();
     let addr = "127.0.0.1:9001";
 
     // Retry binding up to 30 times with 2-second delays (60 seconds total)
@@ -2294,5 +2364,206 @@ pub async fn start(app: tauri::AppHandle) {
         if let Err(e) = axum::serve(listener, app).await {
             eprintln!("[ApiServer] Server error: {}", e);
         }
+    }
+}
+
+#[cfg(test)]
+mod security_tests {
+    //! Stage 2A (F5) — drives the REAL router built by `build_router()`
+    //! through `tower::ServiceExt::oneshot`, exercising the actual CORS,
+    //! content-type and auth middleware stack rather than unit-testing
+    //! `api_auth_middleware` in isolation. Each test's DB assertion checks
+    //! the row that was or was not written, not just the HTTP status.
+    //!
+    //! `GUNNARS_API_KEY` is a process-global env var, so — same reason
+    //! `coordination_full_round_trip` in `commands/registers.rs` must run
+    //! serially — this module requires `--test-threads=1`
+    //! (`CLAUDE.md`'s mandated cargo-test invocation already sets this).
+    //! Every test clears the var on exit so it cannot leak into another test.
+    use super::*;
+    use crate::database;
+    use axum::http::{header, Request};
+    use tower::ServiceExt;
+
+    const PROJECT_ID: &str = "aaaaaaaa-1111-4111-8111-111111111111";
+
+    fn init_test_db(name: &str) {
+        let path_buf = std::env::temp_dir().join(format!("gn_api_sec_{}_{}.db", name, std::process::id()));
+        let path = path_buf.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        database::init_database(path).expect("init db");
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES (?1,'Test','active',0,0)",
+            rusqlite::params![PROJECT_ID],
+        ).unwrap();
+    }
+
+    fn task_count() -> i64 {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0)).unwrap_or(-1)
+    }
+
+    fn task_json_body() -> String {
+        serde_json::json!({"project_id": PROJECT_ID, "title": "from the security drill"}).to_string()
+    }
+
+    /// Case 1 — valid authenticated request succeeds, and the row is real.
+    #[tokio::test]
+    async fn valid_authenticated_json_request_succeeds() {
+        init_test_db("valid_auth");
+        std::env::set_var("GUNNARS_API_KEY", "test-secret-key");
+        let before = task_count();
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/tasks")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test-secret-key")
+            .body(Body::from(task_json_body()))
+            .unwrap();
+        let resp = build_router().oneshot(req).await.unwrap();
+
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        assert_eq!(task_count(), before + 1, "the row was actually written, not just a 201");
+        std::env::remove_var("GUNNARS_API_KEY");
+    }
+
+    /// Case 2 — missing credential fails, and nothing is written.
+    #[tokio::test]
+    async fn missing_credential_is_rejected_and_writes_nothing() {
+        init_test_db("missing_cred");
+        std::env::set_var("GUNNARS_API_KEY", "test-secret-key");
+        let before = task_count();
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/tasks")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(task_json_body()))
+            .unwrap();
+        let resp = build_router().oneshot(req).await.unwrap();
+
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(task_count(), before, "no row written on a rejected request");
+        std::env::remove_var("GUNNARS_API_KEY");
+    }
+
+    /// Case 3 — invalid credential fails, and nothing is written.
+    #[tokio::test]
+    async fn invalid_credential_is_rejected_and_writes_nothing() {
+        init_test_db("invalid_cred");
+        std::env::set_var("GUNNARS_API_KEY", "test-secret-key");
+        let before = task_count();
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/tasks")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer wrong-key")
+            .body(Body::from(task_json_body()))
+            .unwrap();
+        let resp = build_router().oneshot(req).await.unwrap();
+
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(task_count(), before);
+        std::env::remove_var("GUNNARS_API_KEY");
+    }
+
+    /// Case 4/5 — the actual F5/E4 regression: a cross-origin-style
+    /// `text/plain` write must not execute, WITH auth configured...
+    #[tokio::test]
+    async fn text_plain_content_type_cannot_bypass_auth() {
+        init_test_db("text_plain_auth");
+        std::env::set_var("GUNNARS_API_KEY", "test-secret-key");
+        let before = task_count();
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/tasks")
+            .header(header::CONTENT_TYPE, "text/plain")
+            .body(Body::from(task_json_body()))
+            .unwrap();
+        let resp = build_router().oneshot(req).await.unwrap();
+
+        assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(task_count(), before, "the E4 exploit path must not create a row");
+        std::env::remove_var("GUNNARS_API_KEY");
+    }
+
+    /// ...and WITHOUT auth configured — this is the case that actually
+    /// matters, since `get_api_key_from_settings()` has no UI/IPC path for a
+    /// real user to set it, so every shipped install runs with auth off.
+    #[tokio::test]
+    async fn text_plain_content_type_cannot_bypass_when_auth_is_disabled() {
+        init_test_db("text_plain_noauth");
+        std::env::remove_var("GUNNARS_API_KEY");
+        let before = task_count();
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/tasks")
+            .header(header::CONTENT_TYPE, "text/plain")
+            .body(Body::from(task_json_body()))
+            .unwrap();
+        let resp = build_router().oneshot(req).await.unwrap();
+
+        assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(task_count(), before, "no API key configured must not mean no content-type gate");
+    }
+
+    /// Case 6 — another representative write route, proving the fix is
+    /// centralized (both layers apply to `write_routes` as a whole) rather
+    /// than a patch aimed only at `/v1/tasks`.
+    #[tokio::test]
+    async fn text_plain_content_type_cannot_bypass_on_a_different_route() {
+        init_test_db("text_plain_other_route");
+        std::env::remove_var("GUNNARS_API_KEY");
+
+        let body = serde_json::json!({
+            "project_id": PROJECT_ID, "subject": "test", "sender_name": "x", "body": "y"
+        }).to_string();
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/email-register")
+            .header(header::CONTENT_TYPE, "text/plain")
+            .body(Body::from(body))
+            .unwrap();
+        let resp = build_router().oneshot(req).await.unwrap();
+
+        assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+
+    /// Case 7 — API-key-disabled mode still behaves per its documented
+    /// intent: a genuine local JSON caller with no key configured succeeds.
+    /// The fix must not turn "no key configured" into "nothing works".
+    #[tokio::test]
+    async fn no_api_key_configured_still_allows_a_genuine_json_write() {
+        init_test_db("no_key_genuine");
+        std::env::remove_var("GUNNARS_API_KEY");
+        let before = task_count();
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/tasks")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(task_json_body()))
+            .unwrap();
+        let resp = build_router().oneshot(req).await.unwrap();
+
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        assert_eq!(task_count(), before + 1);
+    }
+
+    /// Sanity: the genuinely public, read-only routes are untouched by
+    /// either new layer (they were never in `write_routes`).
+    #[tokio::test]
+    async fn public_read_routes_still_need_no_auth_or_content_type() {
+        std::env::remove_var("GUNNARS_API_KEY");
+        let req = Request::builder().method("GET").uri("/health").body(Body::empty()).unwrap();
+        let resp = build_router().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 }
