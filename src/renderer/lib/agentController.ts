@@ -1407,7 +1407,7 @@ export class AgentController {
 
     let fullContent = '';
     this.contentWarningLogged = false;
-    const executedToolCalls: Array<{ name: string; args: any }> = [];
+    const executedToolCalls: Array<{ name: string; args: any; resultMetadata?: any }> = [];
     // Tools whose result passed `wasApplied()` — i.e. something really changed.
     // `executedToolCalls` includes refusals, so it cannot answer that question,
     // and the fabrication guard below needs the difference.
@@ -2009,7 +2009,7 @@ export class AgentController {
             sessionId: convId,
             projectId: context.projectId,
           });
-          executedToolCalls.push({ name: toolName, args: toolArgs });
+          executedToolCalls.push({ name: toolName, args: toolArgs, resultMetadata: toolResult.metadata });
 
           // Format the fallback result
           const fallbackContent = toolResult.content || 'No results found.';
@@ -2085,7 +2085,7 @@ export class AgentController {
             sessionId: convId,
             projectId: context.projectId,
           });
-            executedToolCalls.push({ name: 'create_note', args });
+            executedToolCalls.push({ name: 'create_note', args, resultMetadata: toolResult.metadata });
             const confirmText = this.buildNaturalConfirmation(
               'CREATE_NOTE',
               args,
@@ -2196,7 +2196,7 @@ export class AgentController {
               sessionId: convId,
               projectId: context.projectId,
             });
-            executedToolCalls.push({ name: toolName, args });
+            executedToolCalls.push({ name: toolName, args, resultMetadata: toolResult.metadata });
             const confirmText = this.buildNaturalConfirmation(confirmAction, args, toolResult.content || '', toolResult.metadata);
             yield `\n\n${confirmText}`;
             fullContent = confirmText;
@@ -2276,7 +2276,11 @@ export class AgentController {
             sessionId: convId,
             projectId: context.projectId,
           });
-          executedToolCalls.push({ name: toolCall.name, args: toolCall.args });
+          executedToolCalls.push({
+            name: toolCall.name,
+            args: toolCall.args,
+            resultMetadata: toolResult.metadata,
+          });
           if (wasApplied(toolResult.content || '', toolResult.metadata)) {
             appliedTools.push(toolCall.name);
           }
@@ -2468,7 +2472,11 @@ User's original request: "${message}"`;
                 sessionId: convId,
                 projectId: context.projectId,
               });
-              executedToolCalls.push({ name: toolCall.name, args: toolCall.args });
+              executedToolCalls.push({
+                name: toolCall.name,
+                args: toolCall.args,
+                resultMetadata: toolResult.metadata,
+              });
               this.logToolOperation(
                 convId,
                 toolCall.name,
@@ -2641,6 +2649,7 @@ User's original request: "${message}"`;
         id: `tc-${Date.now()}`,
         name: tc.name,
         args: tc.args,
+        resultMetadata: tc.resultMetadata,
       })),
       metadata: { model: chatModel, tier: isHeavyTier ? 'heavy' : 'foreground' },
     };

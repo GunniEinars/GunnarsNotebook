@@ -33,7 +33,6 @@ const MEETING_PREP_PROMPT =
   'what was decided, what action items are outstanding and who is responsible, ' +
   'and what agenda items should be carried forward to the next meeting.';
 import { agentController } from '../../lib/agentController';
-import { toolExecutor } from '../../lib/toolExecutor';
 import { executeWithReasoningLoop } from '../../lib/reasoningLoop';
 import { getHelpByKeyword } from '../../lib/appHelp';
 import { digestService } from '../../lib/digestService';
@@ -417,43 +416,33 @@ export function EnhancedChatPanel({
       // Non-critical
     }
 
-    // Execute any tool calls embedded in the final response
+    // React to tool calls the turn ALREADY made — never re-execute them.
+    //
+    // This used to call toolExecutor.execute(toolCall, ...) again for every
+    // entry in finalResponse.toolCalls — but agentController.processMessageStream
+    // already ran every one of these through toolExecutor itself; toolCalls here
+    // is a REPORT of what happened, not a request. Proven live: one "create a
+    // project called X" chat message produced two projects. The message content
+    // is also already correct (set above from finalResponse.content, the real
+    // confirmation) — the old loop's `content: toolResult.content` overwrote it
+    // with a SECOND, duplicate tool's raw result.
+    //
+    // The one thing this block legitimately still needs to do is react to what
+    // ran — specifically, open the scaffold review modal when a scaffolding
+    // tool created a session. That reads `resultMetadata`, carried on each
+    // ToolCall from the REAL execution (see agentController's
+    // executedToolCalls), instead of a second, fresh result.
     if (finalResponse.toolCalls && finalResponse.toolCalls.length > 0) {
-      (async () => {
-        for (const toolCall of finalResponse.toolCalls) {
-          const toolExecutingMessage: Message = {
-            role: 'system',
-            content: t('notebook:chatExecutingTool', { tool: toolCall.name }),
-            timestamp: new Date(),
-            status: 'executing',
-          };
-          appendMessage(conversationId, toolExecutingMessage);
-          try {
-            const toolResult = await toolExecutor.execute(toolCall, { knowledgeBaseId });
-            updateLastMessage(conversationId, (msg) => ({
-              ...msg,
-              content: toolResult.content,
-              status: 'success' as const,
-            }));
-            // Detect scaffold session creation — notify parent to open review modal
-            if (toolResult.metadata?.sessionId && onScaffoldSessionCreated) {
-              const scaffoldProjectId = toolResult.metadata.projectId || toolResult.metadata.isCreateProjectFromDocs
-                ? toolResult.metadata.projectId
-                : projectId;
-              if (scaffoldProjectId) {
-                onScaffoldSessionCreated(toolResult.metadata.sessionId, scaffoldProjectId);
-              }
-            }
-          } catch (error) {
-            updateLastMessage(conversationId, (msg) => ({
-              ...msg,
-              content: t('notebook:chatToolExecutionError', { tool: toolCall.name, error: error instanceof Error ? error.message : String(error) }),
-              status: 'error' as const,
-            }));
+      for (const toolCall of finalResponse.toolCalls) {
+        const meta = toolCall.resultMetadata as Record<string, any> | undefined;
+        if (meta?.sessionId && onScaffoldSessionCreated) {
+          const scaffoldProjectId = meta.projectId || meta.isCreateProjectFromDocs ? meta.projectId : projectId;
+          if (scaffoldProjectId) {
+            onScaffoldSessionCreated(meta.sessionId, scaffoldProjectId);
           }
         }
-        setThinkingStep(null);
-      })();
+      }
+      setThinkingStep(null);
     }
   }, [pendingResponse]); // eslint-disable-line react-hooks/exhaustive-deps
 

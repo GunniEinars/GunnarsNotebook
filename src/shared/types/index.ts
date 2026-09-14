@@ -126,6 +126,17 @@ export interface ToolCall {
   id?: string;
   name: ToolName;
   args: Record<string, any>;
+  /**
+   * Metadata from the tool's ACTUAL result, when this ToolCall is reporting
+   * something that already ran (e.g. AgentResponse.toolCalls) rather than
+   * requesting an execution. Lets a UI consumer react to what happened —
+   * e.g. open the scaffold review modal — without re-invoking the tool to
+   * find out. See EnhancedChatPanel: re-running toolExecutor.execute() on
+   * every entry in finalResponse.toolCalls duplicated every mutation the
+   * turn had already made (proven live: one "create a project" chat
+   * message produced two projects).
+   */
+  resultMetadata?: Record<string, any>;
 }
 
 export interface SearchResult {
