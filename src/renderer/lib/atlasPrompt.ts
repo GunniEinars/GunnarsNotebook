@@ -89,10 +89,14 @@ export interface AtlasPromptOptions {
   /** Absolute-priority language override from settings, if any. */
   languageRule?: string;
   /**
-   * Names of the tools to advertise when the caller has narrowed them for this
-   * turn. LOCAL only — see `atlasRuntime/toolSelection.ts`. Omit to advertise
-   * everything, which is what cloud always does and what local falls back to
-   * whenever the turn could not be classified confidently.
+   * Names of the tools to advertise for this turn — see
+   * `atlasRuntime/toolSelection.ts`. Honoured on BOTH modes: it carries the
+   * write-kind safety constraint (never offer `create_*` on an update turn,
+   * or vice versa) as well as local's budget-driven register narrowing.
+   * Callers on cloud should pass `selectTools({target:'cloud',...}).tools`,
+   * which stays the full catalogue unless the write-kind constraint actually
+   * removed something. Omit to advertise everything, which is what local
+   * falls back to whenever the turn could not be classified confidently.
    */
   toolSubset?: ReadonlySet<string>;
   context: AtlasLiveContext;
@@ -148,12 +152,25 @@ export function atlasPromptSections(
   // On local the catalogue is the model's ENTIRE tool knowledge and a fixed
   // prefill cost on every turn — ~6,478 characters describing sixty tools to
   // answer a question about one. The caller may narrow it to the turn's intent
-  // (`atlasRuntime/toolSelection.ts`). Cloud never narrows: schemas are free
-  // there, so dropping one can only cost capability.
-  const toolSubset = mode === 'local' ? options.toolSubset : undefined;
+  // (`atlasRuntime/toolSelection.ts`) for a budget win. Cloud never narrows
+  // for BUDGET — schemas are free there, so dropping one there could only
+  // cost capability.
+  //
+  // But `toolSubset` was ALSO the only channel carrying the write-kind
+  // SAFETY constraint (atlasRuntime/toolSelection.ts's
+  // applyWriteKindConstraint — "an update turn is never offered create_*"),
+  // and gating this whole parameter to `mode === 'local'` silently dropped
+  // that constraint for cloud too. Proven live: on "Lokaðu RFI — …" the
+  // rendered cloud catalogue still advertised 17 create_* tools including
+  // create_rfi — the exact tool the incident this constraint was built for
+  // called. `selectTools({target:'cloud',...})` already does the right
+  // thing (`full:true` — register-unnarrowed — unless the write-kind
+  // constraint actually removed something), so cloud must read this
+  // parameter exactly like local does; only the BUDGET reasoning differs,
+  // never whether a caller-supplied subset is honoured.
   sections.push({
     name: 'tools',
-    text: `# Tools\n\n${renderToolCatalog(mode, toolSubset)}`,
+    text: `# Tools\n\n${renderToolCatalog(mode, options.toolSubset)}`,
   });
 
   // Volatile — always last.

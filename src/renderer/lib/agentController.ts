@@ -77,7 +77,6 @@ import {
   getLocalChatTools,
   isNativeToolCallsSentinel,
   decodeNativeToolCalls,
-  type ToolSchema,
 } from './toolSchemas';
 import { recordTtfMeasurement, getTtfEmaStats } from './ttfEma';
 import { compressContext } from './tokenJuice';
@@ -1417,29 +1416,28 @@ export class AgentController {
     const _reqStartMs = Date.now();
     let _ttfMs: number | null = null;
     let _usedFallback = false;
-    // Native tool calling: sentinel token captured from any provider stream
+    // Native tool calling: sentinel token captured from any provider stream.
+    // Kept generic on the RECEIVE side (harmless if nothing ever sends native
+    // schemas) even though nothing currently does — see below.
     let nativeToolCallsFromStream: string | null = null;
     const isHeavyTier = hasInlineDocContext && useCloud;
-    // Tool schemas for native function calling.
-    // Cloud providers (OpenRouter/Gemini): full 20-tool set — GPU handles it instantly.
-    // Local Ollama: no tools — even 10 schemas add ~900 tokens = ~90s CPU prefill (unusable).
-    // Ollama dispatches tools via text action blocks instead.
-    // Native tool schemas are chosen from where this turn EXECUTES, never from
-    // what the user configured.
+    // Native function-calling schemas are deliberately NEVER sent, on either
+    // runtime — both `surface_local.md` and `surface_cloud.md` instruct the
+    // model to dispatch every create/update/delete as a text ```action block
+    // instead, and every `cloudService.streamChat(...)` call below hardcodes
+    // `tools: []` for exactly that reason (native calling is unreliable on
+    // Gemini/OpenRouter with a large schema count).
     //
-    // This read `aiProvider !== 'ollama'`, so a hybrid turn routed to LOCAL sent
-    // the CPU 4B all 89 native schemas — on top of the 6,478-char markdown
-    // catalogue the local prompt already carries, because mode === 'local'. The
-    // tool list twice, in two incompatible formats, to the model least able to
-    // afford it. The comment two lines below has always said why that is fatal.
-    //
-    // Cloud: full native set, schemas are free there.
-    // Local: none. The markdown catalogue IS the local model's tool knowledge,
-    //        and it is now narrowed to the turn (see selectTools).
-    const chatTools: ToolSchema[] =
-      !isHeavyTier && useCloud
-        ? selectTools({ target: 'cloud', intent: turnIntent, available: getChatTools() }).tools
-        : [];
+    // A `chatTools` variable used to live here, computed from
+    // `selectTools({target:'cloud',...})` — but it had NO live effect in
+    // either branch: the cloud streams below never read it (hardcoded
+    // `tools: []`), and its own ternary made it structurally `[]` whenever
+    // `useCloud` was false, so the local Ollama call never received a
+    // populated list either. Its comment claimed "Cloud: full native set" —
+    // which was never true — while the REAL cloud/local tool-exposure
+    // constraint lives in the rendered system-prompt catalogue
+    // (`buildAssistantPrompt`'s `toolSubset`, now applied to both modes).
+    // Removed rather than left as a second, contradictory channel.
 
     // ── First-Token Timeout (TTF) ─────────────────────────────────────────────
     // chatMessages[0] is the system message, so systemContent is already included in
@@ -1660,7 +1658,7 @@ export class AgentController {
           signal,
           streamNumPredict,
           ttfMs,
-          isHeavyTier ? undefined : chatTools, // pass tools for native function calling (non-heavy only)
+          undefined, // no native tool schemas — local dispatches via text ```action blocks (surface_local.md)
           undefined, // loadTimeoutOverrideMs — default is correct for the local path
           true // interactive chat: honour the localThinking setting
         )) {
@@ -2381,9 +2379,24 @@ User's original request: "${message}"`;
           // the step that actually performs the write.
           let followUpRaw: string;
           if (useCloud) {
+            // tools: [] — every other cloud call in this file passes this
+            // explicitly, and this one was the exception. Without it,
+            // openRouterService.chat() defaults an omitted `tools` to a
+            // stale, hand-written 6-tool legacy list (createOpenRouterTools:
+            // create_task/create_note/create_event/update_task/delete_task/
+            // show_result — predating toolSchemas.ts, carrying no write-kind
+            // constraint and no relation to what THIS follow-up needs). This
+            // caller never reads `.toolCalls` either, so a model that picked
+            // a native call instead of text — e.g. offered delete_task while
+            // trying to close an RFI — produced an EMPTY response and the
+            // follow-up silently gave up, exactly the `unattempted` shape
+            // claimCheck exists to catch downstream. Forcing text keeps it on
+            // the ONE dispatch channel this loop actually understands: the
+            // ```action block convention in followUpSystemPrompt.
             const followUpCloud = await cloudService.chat(followUpPrompt, followUpSystemPrompt, {
               temperature: 0.2,
               maxTokens: 1200,
+              tools: [],
             });
             followUpRaw = followUpCloud.response || '';
           } else {
@@ -4559,7 +4572,7 @@ DO NOT respond in English or any other language under any circumstances.`;
       ? !!(opts?.userMessage && getHelpByKeyword(opts.userMessage))
       : true;
 
-    // Narrow the LOCAL catalogue to the turn.
+    // Narrow the catalogue to the turn.
     //
     // On local this markdown is the model's entire tool knowledge AND a fixed
     // ~6,478-char prefill on every message, whether the user said "búðu til
@@ -4570,12 +4583,21 @@ DO NOT respond in English or any other language under any circumstances.`;
     // that would be too small, or one that saves too little all fall back to the
     // full catalogue. Starving the model of the one tool it needed is a silent,
     // total failure; a few extra signatures is only slow.
+    //
+    // CLOUD must run through this too — not for the budget (schemas are free
+    // there, so `selectTools` returns the full, register-unnarrowed set unless
+    // the write-kind constraint below actually removed something), but because
+    // `applyWriteKindConstraint` inside `selectTools` is a SAFETY rule, not a
+    // budget optimisation: it is what stops an update turn ("Lokaðu RFI — …")
+    // from being offered `create_rfi`. Gating the whole call to `mode ===
+    // 'local'` silently dropped that constraint for cloud, which is the
+    // runtime the app actually defaults to.
     let toolSubset: ReadonlySet<string> | undefined;
-    if (mode === 'local' && opts?.intent) {
+    if (opts?.intent) {
       const selection = selectTools({
-        target: 'local',
+        target: mode,
         intent: opts.intent,
-        available: getLocalChatTools(),
+        available: mode === 'local' ? getLocalChatTools() : getChatTools(),
       });
       if (!selection.full) {
         toolSubset = new Set(selection.tools.map((t) => t.function.name));

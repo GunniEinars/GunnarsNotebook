@@ -137,6 +137,17 @@ export function selectTools(opts: SelectionOptions): ToolSelection {
   return {
     ...chosen,
     tools,
+    // `chosen.full` must NOT survive this spread. `selectByRegister` returns
+    // `full: true` for cloud (and for local's "too small"/"saved nothing"
+    // fallbacks) — every one of those paths means "chosen.tools IS the
+    // catalogue callers should treat as complete." Write-kind removal just
+    // made that false: `tools` is now genuinely narrower than `chosen.tools`.
+    // Proven live: on a CREATE turn, cloud's `full` stayed `true` after 19
+    // update_* tools were dropped, so `buildAssistantPrompt`'s
+    // `selection.full ? undefined : new Set(...)` treated a real, correct
+    // narrowing as "nothing to apply" and rendered the unfiltered catalogue
+    // — silently discarding exactly the removal this function just computed.
+    full: false,
     reason: `${chosen.reason}; dropped ${removed.length} ${opts.intent.writeKind === 'update' ? 'create_*' : 'update_*'} tool(s) the turn cannot need`,
     dropped: chosen.dropped + removed.length,
   };

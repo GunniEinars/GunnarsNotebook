@@ -37,6 +37,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getChatTools, getLocalChatTools } from '../lib/toolSchemas';
 import { toolGroupKey, renderToolCatalog } from '../lib/toolCatalog';
+import { atlasPromptSections } from '../lib/atlasPrompt';
 
 // ── Intent ───────────────────────────────────────────────────────────────────
 
@@ -396,6 +397,42 @@ describe('tool selection — the saving is real, and measured', () => {
     expect(text.length).toBeGreaterThan(200);
     expect(text).toContain('update_rfi');
   });
+
+  // `selectByRegister` returns `full: true` on THREE paths — cloud always,
+  // local's "subset too small", and local's "subset saved nothing" — each
+  // meaning "chosen.tools is the complete set the caller should use". Found
+  // while testing the cloud prompt fix: selectTools's own wrapper span the
+  // write-kind constraint AFTER that decision and, on every one of those
+  // three paths, kept returning `full: true` even after tools were actually
+  // removed — so a caller that (correctly) branches on `.full` to decide
+  // whether to apply `.tools` treated a real narrowing as "nothing to do"
+  // and silently kept advertising the forbidden verb. `.full` must be false
+  // whenever `.tools` is provably narrower than what was chosen before it.
+  it('.full is false whenever the write-kind constraint actually removed something — cloud', () => {
+    const sel = selectTools({
+      target: 'cloud',
+      intent: classifyTurn('Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR'),
+      available: getChatTools(),
+    });
+    expect(sel.reason).toMatch(/dropped \d+ create_\* tool/);
+    expect(sel.dropped).toBeGreaterThan(0);
+    expect(sel.full).toBe(false);
+    expect(sel.tools.some((t) => t.function.name === 'create_rfi')).toBe(false);
+  });
+
+  it('.full is false whenever the write-kind constraint fires on a local "saved nothing" fallback', () => {
+    // A message with no register match forces selectByRegister's "subset
+    // saved nothing" full:true path even on local; a clear write verb on top
+    // of it is what previously slipped through the bug.
+    const sel = selectTools({
+      target: 'local',
+      intent: classifyTurn('búðu til nýtt'), // create, no specific register
+      available: getLocalChatTools(),
+    });
+    if (sel.dropped > 0) {
+      expect(sel.full).toBe(false);
+    }
+  });
 });
 
 describe('the create_rfi incident — an update turn must never be offered a create', () => {
@@ -437,6 +474,46 @@ describe('the create_rfi incident — an update turn must never be offered a cre
   it('never narrows a read turn', () => {
     const n = namesOf('hvaða fyrirspurnir eru opnar?');
     expect(n.some((x) => x.startsWith('create_') || x.startsWith('update_'))).toBe(true);
+  });
+
+  // ── The CLOUD half — reproduced live, and NOT the same claim as above ────
+  //
+  // `namesOf(msg)` above defaults to `target: 'local'`. selectTools() itself
+  // was ALWAYS correct for `target: 'cloud'` too — applyWriteKindConstraint
+  // runs unconditionally at the end of selectTools, regardless of target.
+  // The bug was one layer up: `atlasPromptSections` (atlasPrompt.ts) and
+  // `buildAssistantPrompt` (agentController.ts) both gated the WHOLE
+  // `toolSubset` parameter on `mode === 'local'`, so this correct selection
+  // was computed for local, computed for cloud too by a second call
+  // (`chatTools`), and then discarded — cloud's rendered prompt advertised
+  // every tool regardless. Proven live: rendering the actual cloud prompt
+  // for this request showed 17 create_* tools including create_rfi, on an
+  // UPDATE turn. These tests exercise the REAL rendered prompt text — the
+  // artefact the model actually reads — not the selector in isolation.
+  const ctx = { today: '14.09.2026', dayOfWeek: 'Monday', tomorrow: '15.09.2026', time: '09:00', nextDays: '' };
+  const cloudCatalogueFor = (msg: string) => {
+    const intent = classifyTurn(msg);
+    const selection = selectTools({ target: 'cloud', intent, available: getChatTools() });
+    const toolSubset = selection.full ? undefined : new Set(selection.tools.map((t) => t.function.name));
+    return atlasPromptSections({ mode: 'cloud', toolSubset, context: ctx }).find((s) => s.name === 'tools')!.text;
+  };
+
+  it('the live request — the CLOUD-RENDERED PROMPT does not advertise create_rfi', () => {
+    const cat = cloudCatalogueFor('Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR');
+    expect(cat).toMatch(/\bupdate_rfi\b/);
+    expect(cat).not.toMatch(/\bcreate_rfi\b/);
+  });
+
+  it('a create turn — the cloud-rendered prompt does not advertise update_rfi', () => {
+    const cat = cloudCatalogueFor('Búðu til nýja fyrirspurn um loftræsingu');
+    expect(cat).toMatch(/\bcreate_rfi\b/);
+    expect(cat).not.toMatch(/\bupdate_rfi\b/);
+  });
+
+  it('a compound request — the cloud prompt keeps both (the safety valve reaches the prompt too)', () => {
+    const cat = cloudCatalogueFor('lokaðu RFI-004 og búðu til verkþátt');
+    expect(cat).toMatch(/\bcreate_task\b/);
+    expect(cat).toMatch(/\bupdate_rfi\b/);
   });
 });
 
@@ -525,13 +602,19 @@ describe('agentController wires the runtime, and gates tools on the EXECUTION ta
     expect(src).not.toContain("aiProvider !== 'ollama' ? getChatTools()");
   });
 
-  it('gates native tool schemas on useCloud', () => {
-    const at = src.indexOf('const chatTools');
-    expect(at).toBeGreaterThan(-1);
-    // The declaration spans several lines; read the whole statement.
-    const decl = src.slice(at, src.indexOf(';', at));
-    expect(decl).toContain('useCloud');
-    expect(decl).not.toContain('aiProvider');
+  it('never sends native tool schemas to the cloud provider — every streamChat/chat call opts out', () => {
+    // Both surfaces dispatch via text ```action blocks (surface_local.md,
+    // surface_cloud.md); native function calling is deliberately off for
+    // BOTH, not routed by useCloud. A `chatTools` variable used to live here
+    // and LOOKED load-bearing (its comment claimed "Cloud: full native set")
+    // but had no live effect in either branch — removed rather than kept as
+    // a second, contradictory, dead channel next to the real fix below.
+    expect(src).not.toContain('const chatTools');
+    const toolsUsages = [...src.matchAll(/cloudService\.(?:streamChat|chat)\([^)]*\{([^}]*)\}/gs)];
+    expect(toolsUsages.length).toBeGreaterThan(0);
+    for (const m of toolsUsages) {
+      expect(m[1], `a cloudService call is missing tools: []:\n${m[0]}`).toMatch(/tools:\s*\[\]/);
+    }
   });
 
   it('routes the turn through routeTurn rather than the CatchUp document rule', () => {
