@@ -1,0 +1,686 @@
+# SYSTEM_DEEP_DIVE_PLAN
+
+**Repository:** Gunnars Notebook — v3.53.0 (`32465d2`, 2026-09-11)
+**Pass 1:** reconnaissance, 2026-09-14
+**Pass 2:** adversarial re-verification, 2026-09-14 — *this revision*
+**Status:** no production code changed. Probes were written, run, and deleted; the
+working tree contains only this document.
+
+Pass 2 re-opened every pass-1 finding, traced it at runtime rather than by
+inference, and searched specifically for the defect *classes* the first pass had
+only sampled. It confirmed both P1s with executable proof, **overturned four
+pass-1 conclusions**, and found **eleven further defects**, one of which is more
+serious than either original P1.
+
+---
+
+## 0. Evidence log — what was actually executed
+
+| # | Probe | Result |
+|---|---|---|
+| E1 | `create_task` / `create_rfi` through the real `toolExecutor`, two projects | project focus **lost**; `create_rfi` **hard-fails** |
+| E2 | Assembled cloud vs local prompt for the live "Lokaðu RFI" request | cloud advertises **17 `create_*`** on an update turn; local narrows to 12 tools |
+| E3 | 20 realistic Icelandic/English write phrasings through `classifyTurn` | **9 of 20 misclassified** → every Atlas safety gate off |
+| E4 | `POST /v1/tasks`, `Content-Type: text/plain`, `Origin: https://evil.example.com`, against the **running binary** | request **executed** (400 only at serde validation). No row created. |
+| E5 | `cargo test restore_drill --ignored` against a **copy** of the real 41 MB DB | **PASS** — 66 tables, 5,421 rows, 0 rejected |
+| E6 | Same drill against a real 14.8 MB exported backup JSON | **PASS** — restores completely, idempotent |
+| E7 | Real register identifiers extracted from that backup | all 34 `rfiNo` **blank**; `coNumber` = `"1"`,`"01"`; `refNo` = `"25150001"` |
+| E8 | `update_rfi` by subject + ambiguous subject, real-shaped rows | correct row written; ambiguity **refused**, `notApplied`, candidate list |
+| E9 | Every `if schema_version < N` block analysed | only **v15, v29, v30** stamp on failure — *not* v2–v10 |
+| E10 | eventBus publisher/subscriber map | 26 events emitted with no subscriber; 45 declared and unused |
+| E11 | 231 IPC channel literals vs 308 registered commands | **0 unresolved** |
+| E12 | `tsc`, `vitest` (1339), `cargo test` (72), native `smoke.mjs` | all green |
+
+**Nothing was written to the user's production data.** `%APPDATA%\com.gunnar.notebook\database\gunnars.db`
+is untouched (mtime still Sep 11 11:42). Two side effects to disclose, both in §16.
+
+---
+
+## 1. Re-verification of every pass-1 finding
+
+### F1 — Atlas is never told which project is in focus → **CONFIRMED, HIGHER IMPACT**
+
+Runtime proof (E1), two projects, `OPEN` last updated at t=10, `OTHER` at t=99:
+
+```
+create_task, no projectId, no ToolContext.projectId
+  → "Task created — filed under "Olgerdin" (I picked the most recently updated project…)"
+  → LANDED IN: OTHER                                              ← wrong project
+
+create_task WITH ToolContext.projectId = OPEN
+  → LANDED IN: OTHER                                              ← ignored entirely
+
+create_rfi WITH ToolContext.projectId = OPEN
+  → "Error: could not find project. Provide projectId directly."  ← hard failure
+```
+
+Three escalations over what pass 1 reported:
+
+1. **Passing `ToolContext.projectId` would not fix it.** `create_task`
+   (`toolExecutor.ts:644`) never reads `context.projectId`; only
+   `context.lastCreatedProjectId`. `context.projectId` is consumed by **six
+   call sites, all `folder_*`**. The fix must change the handlers, not just the
+   caller.
+2. **Register creates hard-fail rather than mis-file.** `create_rfi:3856`
+   requires `projectId` or `_projectName` in the *args*. On a project page,
+   "skráðu fyrirspurn um loftræsingu" fails outright unless the model copies an
+   id out of the live-data snapshot — and the snapshot never says which project
+   is open. This is the exact error the v3.50.0 incident note records as the
+   only thing that prevented a duplicate RFI.
+3. **There is no global current-project state to fall back on.**
+   `useProjectStore.currentProject` is declared, never set and never read.
+   `projectStateManager.activeProjectId` is set from one unreachable helper.
+   `getRoutingContext` builds `projectInfo {name,status,description}` — 4 grep
+   hits, all in its own construction.
+
+**Mitigation that does exist:** `create_task` discloses the guess in its
+confirmation. That is real and it means this is not silent for tasks. It is
+silent for everything the model guesses from the snapshot instead.
+
+**Severity: P1.** Cloud and local are equally affected (cloud's
+`getContextSnapshot()` takes no `projectId` at all; local's
+`_getMinimalContext(projectId)` uses it only to order groups).
+
+---
+
+### F2 — the cloud write-kind constraint is inoperative → **CONFIRMED**
+
+Runtime proof (E2), assembling the prompt exactly as `buildAssistantPrompt` does:
+
+```
+request: "Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR"
+intent:  verb=write  writeKind=update  registers=rfi
+
+UNIT   cloud offers create_rfi?  false      ← what the test suite asserts
+UNIT   local offers create_rfi?  false
+PROMPT cloud advertises create_rfi?  TRUE   ← what the model actually reads
+PROMPT local advertises create_rfi?  false
+cloud create_* still advertised on an UPDATE turn: 17
+mirror direction: cloud advertises update_rfi on a CREATE turn: TRUE
+```
+
+The constraint disappears at three independent points, any one of which is
+sufficient:
+
+1. `atlasPrompt.ts:atlasPromptSections` — `const toolSubset = mode === 'local' ? options.toolSubset : undefined;`
+2. `agentController.buildAssistantPrompt` — only computes a subset when `mode === 'local'`.
+3. `agentController.ts:1439` — `chatTools` is computed from `selectTools({target:'cloud'})`
+   and **never sent**: all three `cloudService.streamChat` calls hardcode
+   `tools: []` (lines 1586, 1756, 1887), and the only consumer (line 1663) is
+   the *local* stream, reached only when `!useCloud`, where `chatTools` is `[]`
+   by construction. **`chatTools` is always `[]`.**
+
+**Severity: P1**, on the default runtime. Local is correctly protected.
+
+---
+
+### F3 — `processRequest` is dead, three test files guard it → **CONFIRMED**
+
+No caller in `src/`, tests included. With it die `checkNavigationIntent`,
+`checkProactivePatterns`, `checkDirectTool`. Chat navigation does not work.
+`navigationIntent.test.ts` exists solely to assert every `NAV_ITEMS` entry is
+voice-reachable. **P2.**
+
+---
+
+### F4 — migrations stamp `user_version` on failure → **CONFIRMED BUT NARROWER, AND ONE MORE**
+
+Pass 1 said "v29 and v30". E9 analysed all 30 blocks and I then read each
+flagged one. **Pass 1 was wrong about v2–v10**: those stamp only inside the
+success `else` branch. Their real (milder) flaw is that on failure they log and
+*continue the run* instead of halting it.
+
+The defect is exactly the three migrations that use the copy-pasted `add_col`
+closure and discard its `Result`:
+
+| Migration | Column | If the ALTER fails |
+|---|---|---|
+| **v15** | `projects.project_nr` | `INSERT INTO projects (…14 cols…)` fails → **project creation permanently dead** |
+| **v29** | `project_contacts.is_internal` | `CONTACT_COLUMNS` names it → **contacts permanently dead** |
+| **v30** | `events.outlook_entry_id` | `event_create` INSERTs it, `event_list` reads `row.get(17)` → **calendar permanently dead** |
+
+None of the three columns exists in its base `CREATE TABLE`; there is no
+`PRAGMA table_info` check anywhere and no "no such column" recovery path. The
+version is stamped, so it never retries.
+
+**Severity: P2** — consequence is P1-grade and unrecoverable, likelihood is low
+(a fresh install always succeeds; it needs a transient ALTER failure on upgrade).
+Worth fixing precisely because the fix is three lines and the failure is
+permanent.
+
+---
+
+### F5 — unauthenticated, CSRF-reachable write endpoints → **CONFIRMED (runtime)**
+
+E4, against the live binary, deliberately with a body that creates nothing:
+
+```
+POST /v1/tasks   Content-Type: text/plain   Origin: https://evil.example.com
+→ HTTP/1.1 400 Bad Request
+  {"message":"Bad request: missing field `project_id` at line 1 column 2"}
+```
+
+The request reached serde. Content type was never checked; `Origin` did not stop
+execution. All four public handlers take `axum::body::Bytes` and parse JSON
+themselves, so a cross-origin `fetch` with `text/plain` is a **CORS simple
+request** — no preflight, the write executes, only the response is withheld. The
+source comment claims the opposite.
+
+`/v1/tasks`, `/v1/notes`, `/v1/transmittals`, `/v1/email-register` are on
+`public_routes` and so bypass `api_auth_middleware` **even when the user has
+configured an API key**, and are therefore also outside the rate limiter.
+
+**Honest severity: P2.** Loopback-bound; no read exfiltration (CORS does block
+the response); the damage is unsolicited rows in the local register. Not P1
+because nothing existing is destroyed and no data leaves the machine. Not P3
+because it is trivially reachable by any page the user visits and it contradicts
+a stated security guarantee.
+
+---
+
+### F6 — restore cannot decrypt its own API keys → **CONFIRMED BUT LOWER IMPACT**
+
+Pass 1 called backup/restore UNVERIFIED. **That is now wrong.** E5 and E6 ran the
+two `#[ignore]` drills against real data for the first time:
+
+```
+[drill] restored 5421 rows (0 already present, 0 REJECTED) — 66 tables
+[drill] project_risks.status preserved: [accepted 2, closed 12, mitigating 1]
+[drill] rfis.status preserved: [answered 7, closed 9, draft 16, under_review 2]
+[drill] PASS — round trip clean
+[drill] migrate-then-restore PASS — 5421 rows
+[drill] PASS — the exported file restores completely and is idempotent
+```
+
+**Backup and restore are VERIFIED on the same machine.** What remains is narrow
+and real: the AES-256-GCM key derives from `COMPUTERNAME : USERNAME :
+USERPROFILE` plus a salt at `%APPDATA%\gunnars-notebook\.encryption_salt` — a
+**sibling** of `com.gunnar.notebook\`, so backing up the app folder (which is
+where the app's own `backups\` live) does not capture the salt. `settings` is the
+single `REPLACE_ON_RESTORE` table, `decrypt_field` returns the literal
+`__DECRYPTION_FAILED__:…`, and `settings_update` re-encrypts whatever is in the
+field — so one Settings save after a cross-machine restore destroys the original
+ciphertext.
+
+**The product question this turns on, which I cannot answer from the code:** is a
+backup meant to be *portable* or *machine-bound*? If machine-bound, this is P3
+documentation. If portable — and the file is JSON with a companion files folder,
+which reads as portable — it is P2. **Flagging for your decision rather than
+assuming.**
+
+---
+
+### F7 — hallucination recovery manufactures the claim → **CONFIRMED, and it compounds N1**
+
+`agentController.ts` ~2065–2200. Eight regexes, unconditioned on intent and on
+polarity: `/(?:created|added|logged)\s+task/i` matches *"I haven't created task X
+yet"* and *"Earlier I created task X"*. On match it force-executes `create_*`
+with a title regex-extracted from the user's message.
+
+`create_task`'s duplicate guard absorbs the common case (proved in E-probe:
+second identical call returns `Blocked:`). `create_rfi`, `create_risk`,
+`create_transmittal`, `create_note`, `create_event` have **no duplicate guard**.
+**P2.**
+
+---
+
+### F8 — `autopilotService` is dead → **CONFIRMED**
+
+Started at `App.tsx:172`, runs every 5 min for the life of the app, does IPC
+reads, fills an in-memory array. E10 confirms `autopilot:overdue_tasks` has no
+subscriber; `subscribe`/`getAlerts`/`dismissAlert`/`isInitialized` have no
+callers. The `agentPool` pattern, live and undocumented. **P2.**
+
+---
+
+### F9 — `extractReferences` → **CONFIRMED BUT REFRAMED — the real problem is different and larger**
+
+The ASCII-`\b` bugs are real (`ÚB-01`, its own documented example, never matches;
+`ÍST 35` → `ST-035`; "for 2026" → `FOR-2026`). But E7 shows they barely matter,
+because **the reference formats `entityPreflight` expects do not exist in this
+deployment**:
+
+```
+rfis.rfi_no          : blank on all 34 rows
+change_orders.co_number : "", "", … , "1", "01", "1", "1"
+transmittals.ref_no  : "", "", "25150001", ""
+projects.project_nr  : "25150001", "98007013"
+```
+
+`normalizeRef("1")` needs a letter prefix, so even "CO 1" (→ `CO-001`) cannot
+match a row whose `coNumber` is `"1"`. **Preflight's entire reference path is
+inert on real data.** Only the title path added in v3.53.0 functions — which
+matches every round of the live incident history.
+
+Corollary the first pass missed: `.e2e-tauri/smoke.mjs` asserts the preflight
+columns using fixtures `RFI-904` / `CO-904` / `TR-904` — a format this deployment
+never produces. The repo's own rule ("a fixture that uses an invented value
+proves nothing") applies to its own harness. **P3 capability gap, not a safety
+bug.**
+
+---
+
+## 2. New findings from pass 2
+
+### N1 — `classifyTurn` misses 45% of real write phrasings, disabling every Atlas safety gate → **P1, the most serious finding in either pass**
+
+`checkTurnClaim` returns early on `intent.verb !== 'write'`. So do
+`applyWriteKindConstraint` (via `writeKind`) and `entityPreflight`'s title path.
+**Four safety mechanisms hang off one boolean.** E3, 20 realistic requests:
+
+```
+MISS  verb=converse  ::  Hakaðu við að þessu sé lokið
+MISS  verb=converse  ::  Bókaðu fund með arkitekt á miðvikudaginn
+MISS  verb=converse  ::  Taktu þetta af dagskrá
+MISS  verb=converse  ::  Gefðu þessu hærri forgang
+MISS  verb=converse  ::  Hækkaðu forgang á þessari áhættu
+MISS  verb=converse  ::  bump the priority on that risk
+MISS  verb=converse  ::  push the deadline out a week
+MISS  verb=converse  ::  tick that one off
+MISS  verb=converse  ::  take it off the board
+
+WRITE TURNS WITH NO claimCheck PROTECTION: 9/20
+```
+
+And on each of those nine, fed the literal text *"Done — updated the record,
+status changed to closed."* with no tool run:
+
+```
+UNGUARDED FABRICATION: false   ← the guard does not fire
+```
+
+Zero false positives on the read corpus, so the classifier is *precise* and
+under-*recall*ing. `WRITE_PATTERNS` covers `loka|uppfær|breyt|merk|skrá|bæta|
+setja|færa|tengja|eyð|úthlut` and misses `haka við`, `bóka`, `taka af`, `gefa
+forgang`, `hækka`, and the English particle verbs.
+
+**The architectural point, not the word list:** every other unknown in this
+codebase resolves toward safety — an unknown task status counts as open, an
+unknown risk status counts as open, an unrecognised register status is refused.
+Here alone, an unclassifiable turn gets **less** protection. The fix is to invert
+that asymmetry (fire unless the turn is clearly a read), not to keep adding
+verbs. `claimCheck.test.ts`'s 39 tests all use phrasings that classify
+correctly.
+
+### N2 — the notebook chat panel executes every tool call a second time → **P1**
+
+Chain, each link read directly:
+
+1. `processMessageStream` **yields** the `AgentResponse` object on the
+   `checkDirectCRUD` branch (`yield crudResponse`) and on the confirmed-proposal
+   branch.
+2. `executeAction` sets `toolCalls: [toolCall]` — the tool it *just ran*.
+3. `useNotebookChatStore` line ~205 stores any yielded object as `pendingResponse`.
+4. `EnhancedChatPanel.tsx:421–432` loops `finalResponse.toolCalls` and calls
+   `toolExecutor.execute(toolCall)` **again**, then sets `status: 'success'`
+   unconditionally.
+
+Probe result, two identical calls through the real executor:
+
+```
+DIRECT_CRUD "create a project called Nordurturn" => CREATE_PROJECT
+PROJECT ROWS AFTER TWO IDENTICAL CALLS = 2
+NOTE ROWS AFTER TWO IDENTICAL CALLS    = 2
+TASK: second call → "Blocked: task already exists"   (guard absorbs it)
+```
+
+`ChatInterface` (the global chat) only logs `toolCalls` and is unaffected.
+
+### N3 — the trust-level policy is enforced at 2 of 43 executor entry points → **P2**
+
+`aiTrustLevel` appears in exactly two production files: `agentController.ts`
+(2229/2250, the **primary** tool loop only) and `executionLayer.ts` (113, the
+autonomous loop). There are **43 `toolExecutor.execute` call sites**. Sandbox
+mode does nothing in:
+
+- the PHASE 3 follow-up loop (`agentController.ts:2453`) — has a delete gate, no sandbox gate
+- hallucination recovery (2085, 2196)
+- **`rendererToolBridge.ts:62` — Telegram / ZeroClaw / Catch-Up**
+- `PlaybookEngine.ts:381`
+- `EnhancedChatPanel.tsx:432`
+- `executeAction` (directCRUD + confirmed proposals)
+
+Several of the 43 are user-initiated UI actions where sandbox arguably should
+not apply; the AI-driven ones above are the defect.
+
+### N4 — the AI audit trail mislabels registers, and Undo reports success while deleting nothing → **P2**
+
+`AiAuditEntityType` is `task | event | note | project | transmittal | contact` —
+six members, no `rfi`, no `change_order`. So `toolExecutor` writes
+`recordAiCreation('note', rfi.id, …)` (line 3868) and `('note', co.id, …)`
+(3984). `AiAuditPanel.undoEntry` maps `note` → `note:delete` and passes the RFI's
+id. Rust `note_delete` is `DELETE … WHERE id = ?1` returning `Ok(())`
+**regardless of rows affected**, so the panel marks the entry undone and the RFI
+stays on the register. The `catch` reaches only `console.error`.
+
+Also: `recordAiCreation` is called in **9** places, not the "ten … every row
+Atlas creates" `CLAUDE.md` claims — risks, submittals, change orders,
+deliverables, coordination, procurement, contacts and meeting minutes never
+reach the audit panel at all.
+
+### N5 — `PlaybookEngine` still uses the prefix-only failure test that `executionLayer` was fixed for → **P2**
+
+```ts
+const isError = result.content.startsWith('Error:') || result.metadata?.skipped === true;
+```
+
+This is verbatim the bug `CLAUDE.md` documents as fixed in
+`executionLayer.isErrorContent`: every `targetResolution` refusal begins with an
+ordinary word ("No task matching …"), so a **refused write is recorded as
+`completed`**. `executionLayer` was migrated to `wasApplied`; `PlaybookEngine`
+was not.
+
+### N6 — Catch-Up's per-item Approve ignores `wasApplied` → **P2**
+
+`CatchUp.tsx:154 handleApprove` executes then calls `onApprove()`
+unconditionally, removing the item from the queue whether or not the write
+landed; the `catch` only reaches `console.error`. The *Accept All* path
+(line 1835) **does** check `wasApplied`. The documented fix was applied to one of
+the two paths.
+
+`wasApplied` has only **5 production consumers** in total.
+
+### N7 — the working set is never cleared when the user changes project → **P2, cross-project contamination**
+
+`ChatInterface` uses a constant `conversationId = MAIN_CHAT_CONVERSATION_ID`
+(`'default-main-chat'`) for the global chat on every route. `getContext` clears
+the working set only `if (this.workingSetConversationId !== conversationId)`.
+`workingSet.ts`'s `listings` is a module-level `Map` keyed **by kind only**, with
+no project scoping.
+
+So: list tasks on project A → navigate to project B → project A's task ids are
+still rendered into the `# Live context` tail as "ids from this conversation's
+list_\* calls". Combined with F1 (no statement of which project is active), Atlas
+can update a project-A row while the user is looking at project B, and
+`targetResolution` will not object because the id genuinely exists.
+`CLAUDE.md` states the intent plainly: *"one conversation's task ids must never
+be offered in another."*
+
+### N8 — no single-instance guard → **P2**
+
+Observed directly: a second `gunnars-notebook.exe` started happily alongside the
+first. It ran a full second ingest worker, would start a second Telegram poller
+and a second autonomous loop, and its API server retried `bind(127.0.0.1:9001)`
+30 times over 60 s before silently disabling itself — visible only in the log. On
+one database that is two autonomous loops and two Telegram `getUpdates` pollers
+against one SQLite file.
+
+### N9 — the scheduled backup escapes `GUNNARS_DB_PATH` isolation → **P2**
+
+The probe instance ran with `GUNNARS_DB_PATH` pointed at an empty temp database
+and still wrote `gunnars-auto-20260914-101627.json` (33 KB) into the **production**
+`%APPDATA%\com.gunnar.notebook\backups\` folder, beside three real ~15 MB
+backups. `scheduled_backup` reads `backup_location` from settings, not from the
+active DB path. Retention keeps five and prunes its own files, so repeated
+dev/test runs would eventually prune real backups in favour of empty ones.
+
+### N10 — `project_risks` and `project_submittals` orphan on project delete → **P2**
+
+13 of 40 project-scoped tables have no foreign key to `projects(id)`; two are
+contractual registers. `project_delete` is a bare
+`DELETE FROM projects WHERE id = ?1` with no cleanup, and `risk_list(None)` /
+`submittal_list(None)` return **all** rows. So deleting a project leaves its
+risks and submittals on the global `/risks` and `/submittals` pages, and in
+Atlas's `list_risks`, attached to an id that no longer resolves. The hours ledger
+(`discipline_monthly_plan` / `_actuals`) orphans too, invisibly.
+
+`project_delete` also returns `Ok(())` when no row matched.
+
+### N11 — a delete of a non-existent row reports success everywhere → **P3 in isolation, P2 via N4**
+
+Most of the ~35 `*_delete` commands are `Result<(), String>` with no
+rows-affected check. Atlas's own delete handlers are safe — `delete_project`,
+`delete_task`, `delete_note` all verify existence first — so this only bites
+callers that skip that verification, which today means N4.
+
+Noted while reading: `delete_task` has a cross-type fallback that deletes a
+matching **event** when no task matches the title, across all projects, with no
+ambiguity check. The user confirmed deleting a *task*.
+
+---
+
+## 3. Pass-1 conclusions this pass **overturned**
+
+Stated explicitly, because an audit that only accumulates findings is not
+auditing itself.
+
+| Pass-1 claim | Verdict | Evidence |
+|---|---|---|
+| "Backup/restore is UNVERIFIED" | **WRONG** — it is verified | E5, E6: both drills pass on real data, 5,421 rows, 0 rejected |
+| "v2–v10 stamp `user_version` on failure" | **WRONG** — they stamp only on success | E9 + reading each block; the real set is v15/v29/v30 |
+| "`needsThinkSuppressed` is unused, so `think:false` may not be applied" | **NOT A DEFECT** | the live rule is `aiThinkUtils.needsThinkFalse`, correct for `qwen3.5:4b`; `models.ts`'s copy is a stale duplicate |
+| "`normalizeRiskStatus` unused → risk status written raw" | **NOT A DEFECT** | `update_risk` uses `resolveStatus` with a full alias map |
+| "`ai:cloud_consent_required` has no subscriber" | **NOT A DEFECT** | the flow runs on the `__CLOUD_CONSENT_REQUIRED__` sentinel, handled in both chat surfaces |
+| (suspected) RFI field-name drift — DB has `rfi_number`, code wants `rfiNo` | **NOT A DEFECT** | `map_rfi_row` maps by **name** with `#[serde(rename)]`; `due_date`→`responseDue` likewise |
+| (suspected) `registerLabel` mishandles a blank reference | **NOT A DEFECT** | uses `||`, degrades correctly to the title |
+
+---
+
+## 4. What is positively verified to work
+
+Not everything is broken, and the write-resolution machinery in particular is
+genuinely good. Against rows shaped like the **real** database (every `rfiNo`
+blank), E8:
+
+```
+preflight  → resolved 1 row  via=title
+update_rfi by subject → "Updated RFI M - hús - Breytingar á samningi - JAR og BUR
+                         (status → closed)."   ROWS WRITTEN: 1  (the right one)
+update_rfi with an ambiguous fragment
+           → '"Breytingar á samningi" matches 2 RFIs. Nothing was changed.
+              Tell me which id: …'   notApplied=true   ROWS WRITTEN=0
+```
+
+Also verified: 231/231 IPC channels resolve to registered commands (E11); the
+native harness proves boot → IPC → SQLite → DOM for five registers at
+once-unrenderable statuses, multi-project register isolation, the document
+library, and both search IPC contracts; `renderer_bridge` has real timeouts
+(45 s tool / 180 s chat), cleans its pending map, and is tested.
+
+---
+
+## 5. Chat entry-path parity table (§5 of the challenge)
+
+`processMessageStream` is the only live entry point. Within it, seven paths reach
+the executor, and they do **not** behave alike.
+
+| Path | line | ToolContext | sandbox gate | delete gate | `wasApplied` | claimCheck |
+|---|---|---|---|---|---|---|
+| directCRUD → `executeAction` | 1030 | `sessionId`, `projectId` | ✗ | ✗ | via confirmation | ✗ (returns early) |
+| confirmed proposal → `executeAction` | 1057 | `sessionId`, `projectId` | ✗ | n/a | via confirmation | ✗ (returns early) |
+| local retrieval fallback | 2009 | `rawUserMessage`, `sessionId`, `projectId` | n/a (reads) | n/a | ✗ | ✗ (returns early) |
+| note-hallucination recovery | 2085 | `rawUserMessage`, `sessionId`, `projectId` | ✗ | n/a | via confirmation | ✗ |
+| creation-hallucination recovery | 2196 | `rawUserMessage`, `sessionId`, `projectId` | ✗ | n/a | via confirmation | ✗ |
+| **primary tool loop** | 2277 | `rawUserMessage`, `sessionId` — **no projectId** | ✓ | ✓ | ✓ | ✓ |
+| PHASE 3 follow-up loop | 2453 | `rawUserMessage`, `sessionId`, `projectId` | **✗** | ✓ | ✗ | ✓ (covers the turn) |
+
+The primary path is the only one with a sandbox gate — and the only one that
+**omits** `projectId`. Every other path passes `projectId` and has no gate. That
+inversion is the shape of both F1 and N3.
+
+Other surfaces: `rendererToolBridge` (Telegram/ZeroClaw) — no gates, metadata
+preserved; `EnhancedChatPanel:432` — no gates, re-executes (N2);
+`PlaybookEngine` — no gates, prefix-only failure test (N5).
+
+---
+
+## 6. Atlas success semantics — does the invariant hold?
+
+> Atlas must not claim a mutation succeeded unless deterministic application
+> state confirms success.
+
+**Not yet.** Five holes, in descending order:
+
+1. **N1** — on 45% of write phrasings the claim guard does not run at all.
+2. **N4** — the Undo surface reports success for a delete that deleted nothing.
+3. **N2** — the notebook panel sets `status: 'success'` on a re-executed call
+   without consulting `wasApplied`.
+4. **N5 / N6** — a refused write is recorded as `completed` (playbooks) and
+   removed from the queue (Catch-Up per-item).
+5. **`buildNaturalConfirmation`'s `default` branch** returns
+   `toolResultText || 'Done.'`, and `wasApplied('')` returns `true` — so a
+   handler that returns empty content yields an unverified "Done."
+
+Where it *does* hold: `buildNaturalConfirmation` defers to the tool text when
+`!wasApplied`; `executionLayer` delegates to `wasApplied`; `routedChat` runs the
+claim check at all three exits; `targetResolution` refuses rather than guessing
+and ends every refusal with the contract sentence.
+
+---
+
+## 7. Test quality — why do 1,339 tests pass?
+
+The honest answer, and it is specific rather than general.
+
+**The guard written to prevent exactly this failure asserts the presence of a
+call, not the propagation of its result.** `atlasRuntime.test.ts:527`:
+
+```ts
+const at = src.indexOf('const chatTools');
+const decl = src.slice(at, src.indexOf(';', at));
+expect(decl).toContain('useCloud');
+expect(decl).not.toContain('aiProvider');
+```
+
+It asserts the *declaration text* of a variable whose value is then discarded.
+And line 547 — *"actually CALLS every decision the runtime exports"* — is
+satisfied by `src.includes('selectTools(')`, which the **dead** cloud call
+satisfies.
+
+Four mechanisms, ranked by how much false confidence each buys:
+
+1. **Source assertions test what the code says, not what it does.** 15 files,
+   including the two largest Atlas guards (`atlasRuntime` 57 tests,
+   `claimCheck` 39).
+2. **Everything is tested as a function; nothing is tested as a composition.**
+   `selectTools` is asserted; the assembled prompt is not. A 40-line probe on the
+   prompt found F2 immediately.
+3. **No test constructs a `ToolContext` the way production does.** Every executor
+   test hands in a context by hand, so the fact that the primary loop omits
+   `projectId` is invisible.
+4. **The corpus is drawn from fixed incidents.** `claimCheck.test.ts` replays the
+   four live RFI rounds; all four classify correctly, so N1's 45% miss rate is
+   outside the corpus entirely.
+
+**The rule this yields for the new tests:** assert on the *artefact the model or
+the database receives* — the assembled prompt string, the row in SQLite, the
+`ToolContext` object — never on the source text that builds it.
+
+---
+
+## 8. Native Atlas E2E design (§13)
+
+The harness runs zero chat turns. Smallest set that closes the gap, with the
+model/stub boundary stated explicitly.
+
+**Deterministic (no model) — must be built first.** These exercise
+UI → IPC → orchestration → executor → SQLite → UI and need no inference:
+
+| ID | Scenario | Proves |
+|---|---|---|
+| C1 | Two projects, open B, drive a `create_task` through the real chat path with a synthesised action block | active project reaches the executor (F1) |
+| C2 | Same, `create_rfi` | register creates do not hard-fail on a project page (F1) |
+| C3 | `update_rfi` by real-shaped subject (blank `rfiNo`), then an ambiguous fragment | right row written; ambiguity refused, nothing written (E8 at native level) |
+| C4 | Notebook chat, "create a project called X" | **exactly one** project row (N2) |
+| C5 | Create project + risk + submittal + hours, delete the project | no orphan rows (N10) |
+| C6 | Boot a DB stamped at v28 with the v29/v30 columns absent | both columns present after migration (F4) |
+| C7 | `POST /v1/tasks` with `text/plain` from a foreign Origin | documented behaviour matches actual (F5) |
+| C8 | Atlas-created RFI → AiAuditPanel Undo | the RFI is gone, or the UI says it is not (N4) |
+
+**Model stub, not a real model.** A deterministic adapter that returns a fixed
+action block lets C1–C4 run in CI. What it proves is *application integration*:
+the prompt was built, the tool dispatched, the row written, the UI refreshed.
+
+**Requires a real model, and should stay out of CI:** whether the 4B *chooses*
+`update_rfi` over `create_rfi`, whether it emits well-formed JSON, TTF latency.
+Run these as a manual pre-release checklist against llama-server and one cloud
+provider, and record the result — do not pretend a stub proves them.
+
+**Prompt-level assertions belong in vitest, not the harness** (F2, N1): they are
+pure string comparisons and need no binary.
+
+---
+
+## 9. Revised execution plan
+
+Reordered from pass 1. The ordering rule: **a fix that makes another defect
+harder to see goes second.**
+
+**Stage 1 — the gate in front of everything (N1).** Do this first: F1, F2, F7 and
+preflight all behave differently once `verb` is right, so fixing them first would
+be measuring against a moving classifier. Invert the asymmetry — protect unless
+the turn is *clearly* a read — and add the 20-phrase corpus as the regression
+test. Risk: false-positive notices on conversational turns; bounded, because the
+notice only appends when a completion claim is also present.
+
+**Stage 2 — project focus (F1).** Three coordinated changes: state the active
+project in the live-context tail; pass `projectId` in the primary loop; make the
+`create_*` handlers prefer `context.projectId` over the most-recent heuristic,
+keeping the disclosure for the genuinely ambiguous case. Needs C1 + C2 before the
+fix, and they must fail first.
+
+**Stage 3 — cloud tool policy (F2).** Narrow the cloud catalogue where the model
+reads it, and resolve `chatTools` one way or the other — delete it or wire it,
+not both. Replace the source assertion with a prompt assertion.
+
+**Stage 4 — the honesty holes (N2, N4, N5, N6, F7).** Each is small and
+independent; each needs a test that fails first. N2 and N4 get native coverage
+(C4, C8); the rest are vitest.
+
+**Stage 5 — durability (F4, N9, N10, N8).** Rust-side. `advance_or_retry` for the
+three `add_col` migrations; cascade or explicit cleanup for the two orphaning
+registers; make `backup_location` respect `GUNNARS_DB_PATH`; a single-instance
+guard.
+
+**Stage 6 — the API surface (F5).** Decide the contract first: are the four
+direct endpoints a supported integration (then require the key and enforce a JSON
+content type) or legacy (then remove them)? Not mine to decide.
+
+**Stage 7 — dead code (F3, F8, and the orphan modules).** Last, deliberately:
+deleting code changes no behaviour and would otherwise inflate the diff that the
+real fixes need to be readable in. Decide `checkNavigationIntent` explicitly —
+wire it into `processMessageStream` or delete it with its tests.
+
+**Stage 8 — report.** `SYSTEM_READINESS_REPORT.md`, plus regenerating the numbers
+in `CLAUDE.md` that have drifted again (local catalogue 6,478 → **7,543**; schema
+stated as v28/v29 while the code is at **v30**; "ten `recordAiCreation` call
+sites" → **nine**; "95 cloud / 79 local tools" — confirmed correct).
+
+### Still out of scope
+
+No rewrite of `toolExecutor.ts`, `agentController.ts` or `planningLayer.ts`. No
+change to routing thresholds (measured; I have no new measurements). No change to
+directive content.
+
+---
+
+## 10. What remains unproven after two passes
+
+- **No chat turn has been executed end-to-end.** Every Atlas finding is from
+  reading code and from probes that drive the real executor with a mocked
+  adapter. That is Level B. Level C does not exist for Atlas until C1–C4 do.
+- **Model behaviour is untested and largely untestable.** Whether a 4B picks the
+  right tool is not something I can assert. What I *can* assert — and did (E8) —
+  is that a wrong choice fails safe.
+- **`toolExecutor.ts`: ~60% read.** The nine register `create_*` handlers have
+  been read for project resolution only, not for status coercion.
+- **`observationLayer` / `planningLayer` project scoping: not traced.** Given N7,
+  this is now a priority rather than a nice-to-have.
+- **The ingest pipeline** (PDF/image → `sync_document_content` → chunks →
+  embeddings) is unexercised by any test at any level.
+- **The Outlook watchers** are unit-tested against real captured subject lines but
+  have never been run against a live mailbox in this audit.
+
+---
+
+## 11. Two side effects to disclose
+
+1. **A stray app process is still running** — PID 13532, started 09:27:55, left
+   over from the native harness run (its temp database has since been deleted).
+   It holds port 9001. It is not writing to your production database. Say the
+   word and I will close it.
+2. **A 33 KB automatic backup was written to your real backups folder** —
+   `gunnars-auto-20260914-101627.json`, produced by the probe instance running
+   against an empty temp database (this is finding N9). It is junk and sits
+   beside three real ~15 MB backups. I have not deleted it, because removing
+   files from a backups folder without asking is worse than leaving one there.

@@ -61,6 +61,36 @@ fn state_set(key: &str, value: &str) {
     let _ = crate::commands::app_state_set(key.to_string(), value.to_string());
 }
 
+/// The data directory this database instance actually belongs to.
+///
+/// `GUNNARS_DB_PATH` isolates the SQLite file for testing — CLAUDE.md is
+/// explicit that it must be honored "at boot and reconnect" and "never test
+/// against the real DB". The backup subsystem broke that promise: it always
+/// asked Tauri for the identifier-based `app_data_dir()`, which resolves to
+/// the real `%APPDATA%\com.gunnar.notebook\` regardless of where the database
+/// being backed up actually lives.
+///
+/// Found live: a manual test run against an isolated, empty `GUNNARS_DB_PATH`
+/// database still wrote a backup JSON into the REAL backups folder 60s after
+/// boot (`start()`'s first check), and `export_files` — given that same real
+/// `app_data` — copied real `library/` and `photos/` content into it, because
+/// those directories are not scoped by `GUNNARS_DB_PATH` either. A harness or
+/// developer setting `GUNNARS_DB_PATH` should get a fully isolated app data
+/// tree, not just an isolated database.
+///
+/// When the override is set, the isolated data dir is the override path's
+/// PARENT — the same directory the harness already writes its temp db into,
+/// so backups/library/photos land next to it rather than in `%APPDATA%`.
+pub fn resolve_data_dir(tauri_app_data: &Path) -> PathBuf {
+    match std::env::var("GUNNARS_DB_PATH") {
+        Ok(p) if !p.trim().is_empty() => Path::new(p.trim())
+            .parent()
+            .map(|d| d.to_path_buf())
+            .unwrap_or_else(|| tauri_app_data.to_path_buf()),
+        _ => tauri_app_data.to_path_buf(),
+    }
+}
+
 /// Where automatic backups go: the configured folder, or `backups/` under the
 /// app data directory. Never the Desktop by default — this writes without
 /// asking, so it should not litter somewhere the user looks.
@@ -178,7 +208,7 @@ pub fn run_if_due() -> bool {
 
     let app_data = match crate::api_server::get_app_handle() {
         Some(app) => match tauri::Manager::path(app).app_data_dir() {
-            Ok(d) => d,
+            Ok(d) => resolve_data_dir(&d),
             Err(e) => {
                 eprintln!("[AutoBackup] no app data dir: {}", e);
                 return false;
@@ -234,6 +264,47 @@ mod tests {
         for odd in ["", "hourly", "fortnightly", "nonsense", "WEEKLY "] {
             assert_eq!(interval_ms(odd), 7 * DAY, "{} disabled the schedule", odd);
         }
+    }
+
+    /// Reproduces the live incident: an isolated `GUNNARS_DB_PATH` test run
+    /// still wrote a real backup (with real library/photos content) into the
+    /// production `%APPDATA%` folder, because the backup subsystem asked Tauri
+    /// for the identifier-based app_data_dir instead of deriving one from the
+    /// isolated database's own location.
+    ///
+    /// Run serially with the rest of this module (`--test-threads=1`, already
+    /// mandatory repo-wide per CLAUDE.md) since it touches a process-global
+    /// env var no other test reads.
+    #[test]
+    fn gunnars_db_path_isolates_the_backup_directory_too() {
+        let real_appdata = Path::new("/tmp/real-appdata/com.gunnar.notebook");
+
+        // No override: falls through to the real Tauri-resolved dir, exactly
+        // as before — production behavior is unchanged.
+        std::env::remove_var("GUNNARS_DB_PATH");
+        assert_eq!(resolve_data_dir(real_appdata), real_appdata.to_path_buf());
+
+        // Isolated test DB: the resolved dir must be the override's parent,
+        // NOT the real app data dir — this is the line that was missing.
+        let temp_db = "/tmp/gn_e2e_smoke_12345.db";
+        std::env::set_var("GUNNARS_DB_PATH", temp_db);
+        let resolved = resolve_data_dir(real_appdata);
+        assert_eq!(
+            resolved,
+            PathBuf::from("/tmp"),
+            "an isolated test database must not resolve to the real app data dir"
+        );
+        assert_ne!(
+            resolved, real_appdata,
+            "GUNNARS_DB_PATH must isolate the backup directory, not just the database file"
+        );
+
+        // Blank override behaves exactly like no override (matches the same
+        // "trim then check empty" rule main.rs uses to pick the db path).
+        std::env::set_var("GUNNARS_DB_PATH", "   ");
+        assert_eq!(resolve_data_dir(real_appdata), real_appdata.to_path_buf());
+
+        std::env::remove_var("GUNNARS_DB_PATH");
     }
 
     #[test]

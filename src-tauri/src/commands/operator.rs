@@ -513,6 +513,11 @@ pub fn backup_run_now(app: tauri::AppHandle) -> Result<serde_json::Value, String
     let dir = tauri::Manager::path(&app)
         .app_data_dir()
         .map_err(|e| format!("could not locate the app data directory: {}", e))?;
+    // Honor GUNNARS_DB_PATH isolation the same way the scheduler does — see
+    // scheduled_backup::resolve_data_dir. Without this, "Back up now" under an
+    // isolated test database still writes into the real %APPDATA% backups
+    // folder and copies real library/photos content into it.
+    let dir = crate::scheduled_backup::resolve_data_dir(&dir);
     let path = crate::scheduled_backup::run_now(&dir, settings.backup_location.as_deref())?;
     Ok(serde_json::json!({ "success": true, "path": path }))
 }
