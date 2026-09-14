@@ -18,6 +18,7 @@ import {
   resolveWriteTarget,
 } from './targetResolution';
 import { recordAiCreation } from '../store/useAiAuditStore';
+import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { deliverAtlasMessage } from './autonomousAgent/atlasMessenger';
 
 // Custom event to signal data changes for UI refresh
@@ -83,6 +84,42 @@ export function emitDataChanged(detail: DataChangedDetail) {
     window.dispatchEvent(new CustomEvent(DATA_CHANGED_EVENT, { detail }));
     console.log('[ToolExecutor] Emitted data change event:', detail);
   }
+}
+
+/**
+ * Is this a write-shaped tool — one sandbox mode must block?
+ *
+ * Audited: `aiTrustLevel === 'sandbox'` was checked at exactly 2 of the ~43
+ * call sites that reach `execute()` — agentController's PRIMARY chat loop,
+ * and the autonomous loop's `executionLayer`. Every other path (the PHASE 3
+ * follow-up loop, hallucination recovery, `rendererToolBridge` — i.e.
+ * Telegram and ZeroClaw — `PlaybookEngine`, `EnhancedChatPanel`, CatchUp,
+ * ResultPanel, DashboardInsights, `scaffoldService`) could reach a write with
+ * sandbox mode on, because nothing there asked. And the two that DID check
+ * had already drifted apart: agentController's list covered
+ * rename_/link_/unlink_/folder_write_file/folder_create_directory/
+ * folder_delete; executionLayer's covered only create_/update_/delete_/send_
+ * — so `folder_delete` from the autonomous loop was never actually blocked
+ * by sandbox mode.
+ *
+ * The model deciding an action is allowed is not authorization — that is
+ * what makes this a boundary, not a courtesy check. It belongs on the ONE
+ * function every path already funnels through, not duplicated a 43rd time.
+ */
+export function isWriteOperationName(name: string): boolean {
+  const n = name.toLowerCase();
+  return (
+    n.startsWith('create_') ||
+    n.startsWith('update_') ||
+    n.startsWith('delete_') ||
+    n.startsWith('rename_') ||
+    n.startsWith('link_') ||
+    n.startsWith('unlink_') ||
+    n.startsWith('send_') || // e.g. send_telegram_message
+    n === 'folder_write_file' ||
+    n === 'folder_create_directory' ||
+    n === 'folder_delete'
+  );
 }
 
 /** Normalize any LLM-generated status string to a valid TaskStatus enum value. */
@@ -603,6 +640,23 @@ export class ToolExecutor {
    * Execute a single tool call with optional chaining context
    */
   async execute(toolCall: ToolCall, context?: ExecutionContext): Promise<ToolResult> {
+    // Sandbox mode — the central boundary. Every path into this function
+    // gets this check now, not just the two that used to ask. A tool the
+    // model decided to call is not authorization; this is.
+    if (
+      useAiSettingsStore.getState().aiTrustLevel === 'sandbox' &&
+      isWriteOperationName(toolCall.name)
+    ) {
+      console.log(`[ToolExecutor] SANDBOX: blocked "${toolCall.name}"`);
+      return {
+        content:
+          `🔒 Sandbox mode: "${toolCall.name}" is a write operation and is blocked. ` +
+          `Switch to Supervised or Autonomous mode in Settings to allow AI modifications. ` +
+          `Nothing was changed.`,
+        metadata: { notApplied: true },
+      };
+    }
+
     try {
       // Resolve USE_CREATED_PROJECT placeholder
       if (toolCall.args?.projectId === 'USE_CREATED_PROJECT') {

@@ -7,7 +7,7 @@
  *   - Sequential execution only (no parallel)
  */
 
-import { toolExecutor } from '../toolExecutor';
+import { toolExecutor, isWriteOperationName } from '../toolExecutor';
 import { eventBus } from '../eventBus';
 import type { AgentPlan, AgentApprovalRequest, StepResultData } from './types';
 import { APPROVAL_REQUIRED_TOOLS, STORAGE_KEYS } from './types';
@@ -110,16 +110,26 @@ export async function executePlan(
   // ── Global trust level gate ────────────────────────────────────────────────────
   // sandbox = NO writes at all, even in autonomous loop
   // autonomous = skip per-project approval gate entirely (same effect as autopilot=true)
+  //
+  // toolExecutor.execute() now enforces this same check centrally, so this is
+  // an early-exit nicety, not the only guard — but it used to be its OWN,
+  // narrower copy (create_/update_/delete_/send_ only, missing
+  // rename_/link_/unlink_/folder_*), so `folder_delete` from the autonomous
+  // loop was never actually blocked by sandbox mode. Shared predicate now.
+  //
+  // Also fixed here: this branch's `success: false` result had no
+  // `metadata.notApplied` and no "Nothing was changed." — `wasApplied()`'s
+  // FAILURE_PREFIXES don't match "Sandbox mode: …" either, so a
+  // sandbox-blocked autonomous action was being read by every wasApplied()
+  // consumer as a SUCCESSFUL write.
   const { aiTrustLevel } = useAiSettingsStore.getState();
-  if (aiTrustLevel === 'sandbox') {
-    const isWrite = step.toolName.startsWith('create_') ||
-      step.toolName.startsWith('update_') ||
-      step.toolName.startsWith('delete_') ||
-      step.toolName.startsWith('send_');
-    if (isWrite) {
-      appLog('[ExecutionLayer]', `SANDBOX: blocked "${step.toolName}" — switch to Supervised or Autonomous in Settings`);
-      return { success: false, content: `Sandbox mode: "${step.toolName}" is a write operation and is blocked globally.` };
-    }
+  if (aiTrustLevel === 'sandbox' && isWriteOperationName(step.toolName)) {
+    appLog('[ExecutionLayer]', `SANDBOX: blocked "${step.toolName}" — switch to Supervised or Autonomous in Settings`);
+    return {
+      success: false,
+      content: `Sandbox mode: "${step.toolName}" is a write operation and is blocked globally. Nothing was changed.`,
+      metadata: { notApplied: true },
+    };
   }
   // autonomous trust level bypasses approval gate (like per-project autopilot)
   const effectiveAutopilot = autopilot || aiTrustLevel === 'autonomous';

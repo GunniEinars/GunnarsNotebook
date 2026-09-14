@@ -47,7 +47,7 @@ import {
   setCachedCloudProvider,
   initCloudServicesFromDB,
 } from './cloudProviderFactory';
-import { toolExecutor } from './toolExecutor';
+import { toolExecutor, isWriteOperationName } from './toolExecutor';
 import { MODELS, calcTtfFromPolicy, getModePolicy, type ModePolicy } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -2244,26 +2244,20 @@ export class AgentController {
           continue;
         }
 
-        // SANDBOX mode: block ALL write operations (create/update/delete/send)
-        if (aiTrustLevel === 'sandbox') {
-          const isWriteOp =
-            toolNameLower.startsWith('create_') ||
-            toolNameLower.startsWith('update_') ||
-            toolNameLower.startsWith('delete_') ||
-            toolNameLower.startsWith('rename_') ||
-            toolNameLower.startsWith('link_') ||
-            toolNameLower.startsWith('unlink_') ||
-            toolNameLower.startsWith('send_') ||   // e.g. send_telegram_message
-            toolNameLower === 'folder_write_file' ||
-            toolNameLower === 'folder_create_directory' ||
-            toolNameLower === 'folder_delete';
-          if (isWriteOp) {
-            confirmParts.push(
-              `🔒 Sandbox mode: "${toolCall.name}" is a write operation and is blocked. Switch to Supervised or Autonomous mode in Settings to allow AI modifications.`
-            );
-            console.log(`[AgentController] SANDBOX: Blocked write operation "${toolCall.name}"`);
-            continue;
-          }
+        // SANDBOX mode: block ALL write operations (create/update/delete/send).
+        // toolExecutor.execute() now enforces this centrally too — every path
+        // reaches it, not just this one — but checking here first skips the
+        // call entirely and keeps the nicer per-tool chat message. Shared
+        // predicate (isWriteOperationName) so the two can no longer drift the
+        // way this list and executionLayer.ts's had: that copy covered only
+        // create_/update_/delete_/send_, so folder_delete from the autonomous
+        // loop was never actually blocked by sandbox mode.
+        if (aiTrustLevel === 'sandbox' && isWriteOperationName(toolCall.name)) {
+          confirmParts.push(
+            `🔒 Sandbox mode: "${toolCall.name}" is a write operation and is blocked. Switch to Supervised or Autonomous mode in Settings to allow AI modifications.`
+          );
+          console.log(`[AgentController] SANDBOX: Blocked write operation "${toolCall.name}"`);
+          continue;
         }
 
         const toolCallObj = {
