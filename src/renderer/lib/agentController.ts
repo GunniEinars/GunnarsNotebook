@@ -3379,14 +3379,38 @@ User's original request: "${message}"`;
 
   /** Which conversation the working-set ids belong to. */
   private workingSetConversationId: string | null = null;
+  /** Which project the working-set ids were recorded under. */
+  private workingSetProjectId: string | undefined = undefined;
 
   async getContext(conversationId: string, projectId?: string): Promise<AgentContext> {
     // Ids are recalled per conversation. Carrying one conversation's task ids
     // into another would offer Atlas a row from the wrong project as though it
     // had just looked it up.
-    if (this.workingSetConversationId !== conversationId) {
+    //
+    // The SAME risk exists within ONE conversation across a project switch,
+    // and conversationId alone does not catch it: the global chat panel
+    // (ChatInterface) uses a single constant conversationId
+    // (MAIN_CHAT_CONVERSATION_ID) for every project page, so this branch
+    // never fired on navigation. workingSet's ids carry no project of their
+    // own (`renderWorkingSet` offers them as "already looked up — use this
+    // id directly, do NOT call list_* again"), and an explicit id is
+    // targetResolution's HIGHEST-priority signal — it skips ambiguity
+    // checking entirely. So: list Project A's tasks, navigate to Project B,
+    // ask to update a same-named task there, and a stale Project-A id
+    // offered as "already looked up" could be written to directly, in the
+    // wrong project, with no resolution step to catch it.
+    //
+    // Clearing on project change too is the conservative fix: it costs a
+    // cheap list_* re-call the model would make anyway; the alternative is
+    // tagging every recordListing row with its source project and filtering
+    // renderWorkingSet by the active one; picked the smaller, sufficient fix
+    if (
+      this.workingSetConversationId !== conversationId ||
+      this.workingSetProjectId !== projectId
+    ) {
       clearWorkingSet();
       this.workingSetConversationId = conversationId;
+      this.workingSetProjectId = projectId;
     }
 
     const context: AgentContext = {
