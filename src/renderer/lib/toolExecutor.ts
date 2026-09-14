@@ -126,11 +126,21 @@ async function resolveRegisterTarget(opts: {
   lookupKeys?: string[];
   /** How to render a row for matching and for the candidate list. */
   labelOf: (row: any) => string;
+  /**
+   * The execution context, if any. Its `projectId` — the project Atlas is
+   * actually running from — is used ONLY as a tie-breaker on an otherwise
+   * AMBIGUOUS match (two projects both hold "RFI-004"). It never pre-filters
+   * the search: doing that would risk a false "no match" for a row the user
+   * legitimately meant in a different project than the one on screen. It can
+   * only ever narrow a genuine tie, never manufacture a match that an
+   * unscoped search would not have found.
+   */
+  context?: ExecutionContext;
 }): Promise<
   | { ok: true; id: string; row: any; usedTitleAsLookup: boolean }
   | { ok: false; message: string }
 > {
-  const { channel, entityLabel, args, lookupKeys = [], labelOf } = opts;
+  const { channel, entityLabel, args, lookupKeys = [], labelOf, context } = opts;
 
   // `title` is the subtle one: with an id it is a rename, without one it is how
   // the caller named the row. pickUpdateReference flags that so the caller drops
@@ -148,7 +158,23 @@ async function resolveRegisterTarget(opts: {
   const rows =
     (await tauriAdapter.invoke<any[]>(channel, projectRef ? { projectId: projectRef } : {})) || [];
 
-  const target = resolveWriteTarget(rows, reference, labelOf, entityLabel);
+  let target = resolveWriteTarget(rows, reference, labelOf, entityLabel);
+
+  // Ambiguous across projects, and the caller has an active project on
+  // screen: narrow to it. This can only ever REDUCE an existing ambiguity —
+  // it is applied after the unscoped search already found more than one
+  // match, so it can never hide a row a plain search would have found.
+  if (target.kind === 'ambiguous' && !projectRef && context?.projectId) {
+    const inActiveProject = target.candidates.filter(
+      (c: any) => c.projectId === context.projectId
+    );
+    if (inActiveProject.length === 1) {
+      // 'exact' is the closest real label: once narrowed to the active
+      // project it is a genuine unique match, not a fuzzy one.
+      target = { kind: 'resolved', entity: inActiveProject[0], matchedOn: 'exact' };
+    }
+  }
+
   if (target.kind !== 'resolved') return { ok: false, message: target.message };
 
   console.log(
@@ -205,6 +231,119 @@ async function resolveProjectRef(
       return n.includes(needle) || needle.includes(n);
     })?.id
   );
+}
+
+/**
+ * Which project does this call target?
+ *
+ * Every `create_*` register handler used to answer this question a different
+ * way — RFI/CO/risk/submittal/transmittal/procurement/coordination hard-failed
+ * with "could not find project" the moment `_projectName` didn't resolve;
+ * `create_task`/`create_note`/`create_event` instead fell back to "the most
+ * recently updated project", silently filing the row somewhere the user never
+ * named; `create_finance_row` took `args.projectId` on faith with no
+ * validation at all. None of them ever consulted the one thing that actually
+ * answers the question when Atlas is running from a project's own page: the
+ * execution context's `projectId`.
+ *
+ * Proven live: two projects, `create_task` with no `projectId` in the args and
+ * no context either landed the task in whichever project was touched last —
+ * not the one the user had open. Passing `context.projectId` into the call
+ * alone does not fix it either, because most handlers never read it.
+ *
+ * This is `resolveWriteTarget`'s philosophy applied to project selection
+ * instead of row selection — resolve exactly, or refuse and say so, never
+ * guess. Priority:
+ *
+ *   1. An explicit, valid project named IN THE CALL — an id, or a name that
+ *      matches exactly one project. The user/model said which project; that
+ *      wins outright, even over an open project on screen.
+ *   2. The ACTIVE project — `context.projectId`, the project Atlas is actually
+ *      running from. This is the tier that was missing everywhere.
+ *   3. Exactly one project exists in the whole workspace — not a guess, a
+ *      certainty; there is nowhere else the row could belong.
+ *
+ * Deliberately absent: "the most recently updated project". That is a guess
+ * dressed as a default, and it is what put fifteen years of "reported success
+ * under the requested name" bugs into this file's write-target-resolution
+ * history. If none of the three tiers resolve, the caller refuses.
+ */
+type ProjectResolution =
+  | { kind: 'resolved'; id: string; source: 'explicit' | 'context' | 'only-project' }
+  | { kind: 'name-not-found'; name: string }
+  | { kind: 'unresolved' };
+
+async function resolveTargetProject(
+  args: Record<string, unknown>,
+  context?: ExecutionContext
+): Promise<ProjectResolution> {
+  const rawId = typeof args.projectId === 'string' ? args.projectId.trim() : '';
+
+  // A name can arrive as `_projectName`, the legacy `projectName`, or — since
+  // models routinely put a human name where an id belongs — a non-UUID value
+  // in `projectId` itself.
+  const nameArg =
+    (typeof args._projectName === 'string' && args._projectName.trim()) ||
+    (typeof args.projectName === 'string' && args.projectName.trim()) ||
+    (rawId && !looksLikeUuid(rawId) ? rawId : '') ||
+    '';
+
+  // Fetch once, reuse for id-existence validation AND the only-project tier —
+  // this used to be a second, separate IPC round trip in create_task alone.
+  const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+
+  if (rawId && looksLikeUuid(rawId)) {
+    // A UUID-shaped id must still EXIST — the model can hallucinate one when
+    // its live context was empty. An id that doesn't resolve is model noise,
+    // not a deliberate reference, so it falls through to the tiers below
+    // rather than being reported as "not found" (that wording belongs to a
+    // NAME the user typed on purpose).
+    if (projects.some((p) => p.id === rawId)) {
+      return { kind: 'resolved', id: rawId, source: 'explicit' };
+    }
+  } else if (nameArg) {
+    const resolved = await resolveProjectRef(undefined, nameArg);
+    if (resolved) return { kind: 'resolved', id: resolved, source: 'explicit' };
+    // Named explicitly and not found — refuse rather than silently falling
+    // through to the active project. A typo'd or invented project name must
+    // be reported, not quietly redirected somewhere the user didn't ask for.
+    return { kind: 'name-not-found', name: nameArg };
+  }
+
+  // A project created earlier in THIS SAME turn — e.g. "create a project
+  // called X, then add a task to it" — outranks the ambient open page: it is
+  // the immediate product of this very request, not just where the user
+  // happened to be browsing before they typed it.
+  if (context?.lastCreatedProjectId) {
+    return { kind: 'resolved', id: context.lastCreatedProjectId, source: 'context' };
+  }
+
+  if (context?.projectId) {
+    return { kind: 'resolved', id: context.projectId, source: 'context' };
+  }
+
+  if (projects.length === 1) {
+    return { kind: 'resolved', id: projects[0].id, source: 'only-project' };
+  }
+
+  return { kind: 'unresolved' };
+}
+
+/** The refusal message for a `resolveTargetProject` call that did not resolve. */
+function projectResolutionError(
+  res: Extract<ProjectResolution, { kind: 'name-not-found' | 'unresolved' }>
+): ToolResult {
+  if (res.kind === 'name-not-found') {
+    return {
+      content: `Error: could not find a project matching "${res.name}". Nothing was changed.`,
+      metadata: { notApplied: true },
+    };
+  }
+  return {
+    content:
+      'Error: could not determine which project — name the project, or open it first. Nothing was changed.',
+    metadata: { notApplied: true },
+  };
 }
 
 /** Compose "REF — Title" for register matching; either half can be searched. */
@@ -644,11 +783,6 @@ export class ToolExecutor {
         case 'create_task': {
           const { _projectName, task_name, deadline, ...taskData } = toolCall.args;
 
-          // Set when the project was picked by heuristic rather than from the user's words.
-          // With one project that is harmless; with two or more, silently filing work under the
-          // wrong project is a real PM error, so the reply has to say so (see confirmation below).
-          let projectGuessedName: string | null = null;
-
           // Map model output field names to expected field names
           if (task_name) taskData.title = task_name;
           if (deadline) taskData.dueDate = deadline;
@@ -656,68 +790,20 @@ export class ToolExecutor {
           if (taskData.title)
             taskData.title = recoverTitle(taskData.title, context?.rawUserMessage);
 
-          {
-            const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
-            if (!projects || projects.length === 0)
-              return { content: 'Error: No projects found. Please create a project first.' };
-
-            // Validate existing projectId — model may hallucinate an ID if live context was empty
-            const projectIdValid =
-              taskData.projectId && projects.some((p: any) => p.id === taskData.projectId);
-
-            if (!projectIdValid) {
-              // Clear invalid/hallucinated projectId so name-lookup runs
-              if (taskData.projectId) {
-                console.warn(
-                  `[ToolExecutor] projectId "${taskData.projectId}" not in project list — falling back to name lookup`
-                );
-                taskData.projectId = undefined;
-              }
-
-              // Also check for projectName field (some model outputs use this)
-              const resolvedName = _projectName || (toolCall.args as any).projectName;
-
-              if (resolvedName) {
-                const normalizedSearch = resolvedName.toLowerCase().trim();
-                const matchedProject = projects.find(
-                  (p: any) =>
-                    p.name.toLowerCase().includes(normalizedSearch) ||
-                    normalizedSearch.includes(p.name.toLowerCase())
-                );
-
-                if (matchedProject) {
-                  taskData.projectId = matchedProject.id;
-                  console.log(
-                    `[ToolExecutor] Found project by name: ${matchedProject.name} (${matchedProject.id})`
-                  );
-                } else {
-                  const sortedProjects = [...projects].sort(
-                    (a: any, b: any) =>
-                      new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-                  );
-                  taskData.projectId = sortedProjects[0].id;
-                  projectGuessedName = sortedProjects[0].name;
-                  console.log(
-                    `[ToolExecutor] Project "${resolvedName}" not found, using most recent: ${sortedProjects[0].name}`
-                  );
-                }
-              } else if (context?.lastCreatedProjectId) {
-                taskData.projectId = context.lastCreatedProjectId;
-              } else if (projects.length === 1) {
-                taskData.projectId = projects[0].id;
-              } else {
-                const sortedProjects = [...projects].sort(
-                  (a: any, b: any) =>
-                    new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-                );
-                taskData.projectId = sortedProjects[0].id;
-                if (projects.length > 1) projectGuessedName = sortedProjects[0].name;
-                console.log(
-                  `[ToolExecutor] Auto-selected most recent project: ${sortedProjects[0].name}`
-                );
-              }
-            }
-          }
+          // This used to fall back to "the most recently updated project" the
+          // moment name-lookup failed — silently filing work wherever a human
+          // or Atlas had last touched something, then reporting success under
+          // the project the user actually asked for. Proven live: with two
+          // projects open, a create with no projectId at all landed in the
+          // LAST-TOUCHED one even when ToolContext.projectId named the one the
+          // user had open. resolveTargetProject fixes both: it consults the
+          // active project, and it never guesses.
+          const taskProjRes = await resolveTargetProject(
+            { projectId: taskData.projectId, _projectName },
+            context
+          );
+          if (taskProjRes.kind !== 'resolved') return projectResolutionError(taskProjRes);
+          taskData.projectId = taskProjRes.id;
 
           // Normalize dates (using AI if needed)
           if (taskData.dueDate) taskData.dueDate = await parseNaturalLanguageDate(taskData.dueDate);
@@ -794,7 +880,7 @@ export class ToolExecutor {
             ? ` due ${formatDate(taskData.dueDate)}`
             : '';
           return {
-            content: `Task "${result.title}" created${dueDateStr}${taskData.priority && taskData.priority !== 'medium' ? ` [${taskData.priority}]` : ''}${projectGuessedName ? ` — filed under "${projectGuessedName}" (I picked the most recently updated project; name the project if that is wrong)` : ''}.`,
+            content: `Task "${result.title}" created${dueDateStr}${taskData.priority && taskData.priority !== 'medium' ? ` [${taskData.priority}]` : ''}.`,
           };
         }
 
@@ -878,35 +964,15 @@ export class ToolExecutor {
           if (noteData.title)
             noteData.title = recoverTitle(noteData.title, context?.rawUserMessage);
 
-          // Ensure we have a project ID — check _projectName, then projectName alias
-          const resolvedNoteName = _projectName || (toolCall.args as any).projectName;
-          if (!noteData.projectId && resolvedNoteName) {
-            const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
-            const project = projects?.find((p: any) =>
-              p.name.toLowerCase().includes(resolvedNoteName.toLowerCase())
-            );
-            if (project) {
-              noteData.projectId = project.id;
-            }
-          }
-
-          // Use the project Atlas is currently working on before falling back to recency sort
-          if (!noteData.projectId && context?.lastCreatedProjectId) {
-            noteData.projectId = context.lastCreatedProjectId;
-          }
-
-          if (!noteData.projectId) {
-            const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
-            if (projects && projects.length > 0) {
-              const sortedProjects = [...projects].sort(
-                (a: any, b: any) =>
-                  new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-              );
-              noteData.projectId = sortedProjects[0].id;
-            } else {
-              return { content: 'Error: No project found to create the note in.' };
-            }
-          }
+          // Same fix as create_task: this used to fall back to "the most
+          // recently updated project" rather than the ACTIVE one — see
+          // resolveTargetProject's own comment for the live incident.
+          const noteProjRes = await resolveTargetProject(
+            { projectId: noteData.projectId, _projectName },
+            context
+          );
+          if (noteProjRes.kind !== 'resolved') return projectResolutionError(noteProjRes);
+          noteData.projectId = noteProjRes.id;
 
           // Infer content from raw user message when model omits it
           if (!noteData.content && context?.rawUserMessage) {
@@ -1086,34 +1152,15 @@ export class ToolExecutor {
             }
           }
 
-          // Ensure we have a project ID
-          if (!eventData.projectId && _projectName) {
-            const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
-            const project = projects?.find((p: any) =>
-              p.name.toLowerCase().includes(_projectName.toLowerCase())
-            );
-            if (project) {
-              eventData.projectId = project.id;
-            }
-          }
-
-          // Use the project Atlas is currently working on before falling back to recency sort
-          if (!eventData.projectId && context?.lastCreatedProjectId) {
-            eventData.projectId = context.lastCreatedProjectId;
-          }
-
-          if (!eventData.projectId) {
-            const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
-            if (projects && projects.length > 0) {
-              const sortedProjects = [...projects].sort(
-                (a: any, b: any) =>
-                  new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-              );
-              eventData.projectId = sortedProjects[0].id;
-            } else {
-              return { content: 'Error: No project found to create the event in.' };
-            }
-          }
+          // Same fix as create_task: this used to fall back to "the most
+          // recently updated project" rather than the ACTIVE one — see
+          // resolveTargetProject's own comment for the live incident.
+          const eventProjRes = await resolveTargetProject(
+            { projectId: eventData.projectId, _projectName },
+            context
+          );
+          if (eventProjRes.kind !== 'resolved') return projectResolutionError(eventProjRes);
+          eventData.projectId = eventProjRes.id;
 
           // If model provided a full ISO8601 datetime in startTime (old format), extract startDate+startTime
           if (eventData.startTime && !eventData.startDate) {
@@ -1353,12 +1400,24 @@ export class ToolExecutor {
               }
             }
 
-            const target = resolveWriteTarget(
+            let target = resolveWriteTarget(
               candidates,
               reference,
               (t: any) => t.title,
               'task'
             );
+            // No explicit project named, but the same title is ambiguous
+            // across projects, and there IS an active one on screen: narrow to
+            // it. Only ever reduces an existing ambiguity — never hides a
+            // match a plain search would have found.
+            if (target.kind === 'ambiguous' && !projectRef && context?.projectId) {
+              const inActive = target.candidates.filter(
+                (t: any) => t.projectId === context.projectId
+              );
+              if (inActive.length === 1) {
+                target = { kind: 'resolved', entity: inActive[0], matchedOn: 'exact' };
+              }
+            }
             if (target.kind !== 'resolved') {
               return { content: target.message, metadata: { notApplied: true } };
             }
@@ -1774,7 +1833,19 @@ export class ToolExecutor {
             });
             if (usedTitleAsLookup) delete rowData.title;
 
-            const target = resolveWriteTarget(scoped, reference, (t: any) => t.title, 'task');
+            let target = resolveWriteTarget(scoped, reference, (t: any) => t.title, 'task');
+            // Same active-project tie-breaker as the single-task path: only
+            // narrows an existing cross-project ambiguity for THIS row, never
+            // a batch-wide pre-filter that could exclude a row correctly
+            // named by id in a different project.
+            if (target.kind === 'ambiguous' && !batchProjectRef && context?.projectId) {
+              const inActive = target.candidates.filter(
+                (t: any) => t.projectId === context.projectId
+              );
+              if (inActive.length === 1) {
+                target = { kind: 'resolved', entity: inActive[0], matchedOn: 'exact' };
+              }
+            }
             if (target.kind !== 'resolved') {
               refused.push(`  ✗ ${reference ?? '(no reference given)'} — ${target.kind === 'ambiguous' ? 'ambiguous' : 'no match'}`);
               continue;
@@ -2669,7 +2740,17 @@ export class ToolExecutor {
             if (usedTitleAsLookup) delete eventData.title;
 
             const events = (await tauriAdapter.invoke<any[]>('event:list', {})) || [];
-            const target = resolveWriteTarget(events, reference, (e: any) => e.title, 'event');
+            let target = resolveWriteTarget(events, reference, (e: any) => e.title, 'event');
+            // Same active-project tie-breaker as update_task: only narrows an
+            // existing ambiguity, never a pre-filter.
+            if (target.kind === 'ambiguous' && context?.projectId) {
+              const inActive = target.candidates.filter(
+                (e: any) => e.projectId === context.projectId
+              );
+              if (inActive.length === 1) {
+                target = { kind: 'resolved', entity: inActive[0], matchedOn: 'exact' };
+              }
+            }
             if (target.kind !== 'resolved') {
               return { content: target.message, metadata: { notApplied: true } };
             }
@@ -2810,15 +2891,22 @@ export class ToolExecutor {
               : 'No finance data',
           };
 
-        case 'create_finance_row':
+        case 'create_finance_row': {
+          // Used to pass args.projectId straight through with no validation at
+          // all — an undefined project silently reached finance_row_create.
+          // The hours ledger is money; it gets the same resolution as every
+          // other register.
+          const frProjRes = await resolveTargetProject(toolCall.args, context);
+          if (frProjRes.kind !== 'resolved') return projectResolutionError(frProjRes);
           result = await tauriAdapter.invoke<any>('finance_row_create', {
-            projectId: toolCall.args.projectId,
+            projectId: frProjRes.id,
             name: toolCall.args.name,
             budgetHours: toolCall.args.budgetHours || 0,
             actualHours: toolCall.args.actualHours || 0,
             progressPercent: toolCall.args.progressPercent || 0,
           });
           return { content: `Finance row "${result?.name || 'new row'}" added${toolCall.args.budgetHours ? ` (budget: ${toolCall.args.budgetHours}h)` : ''}.` };
+        }
 
         case 'update_finance_row':
           result = await tauriAdapter.invoke<any>('finance_row_update', {
@@ -3413,7 +3501,18 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         case 'create_contact': {
           const ca = toolCall.args as Record<string, any>;
           if (!ca.name) return { content: 'Error: name is required.', metadata: { notApplied: true } };
-          const contactProjectId = await resolveProjectRef(ca.projectId, ca._projectName);
+          // A contact legitimately has no project at all (an external contact
+          // shared across several, filed via its own `projects` array), so
+          // this is the one create_* tool where "unresolved" is not an error —
+          // it just means an unlinked contact, exactly as before. But it should
+          // still prefer the active project over leaving it unlinked, and an
+          // explicitly-named-but-wrong project must still be reported.
+          const contactProjRes = await resolveTargetProject(
+            { projectId: ca.projectId, _projectName: ca._projectName },
+            context
+          );
+          if (contactProjRes.kind === 'name-not-found') return projectResolutionError(contactProjRes);
+          const contactProjectId = contactProjRes.kind === 'resolved' ? contactProjRes.id : undefined;
           const created = await tauriAdapter.invoke<any>('contact:create', {
             name: ca.name,
             company: ca.company || '',
@@ -3439,6 +3538,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             args: toolCall.args,
             lookupKeys: ['email'],
             labelOf: (c) => registerLabel(c.name, c.company),
+            context,
           });
           if (!target.ok) return { content: target.message, metadata: { notApplied: true } };
           const ua = toolCall.args as Record<string, any>;
@@ -3458,7 +3558,14 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         case 'create_meeting_minutes': {
           const ma = toolCall.args as Record<string, any>;
           if (!ma.title) return { content: 'Error: title is required.', metadata: { notApplied: true } };
-          const meetProjectId = await resolveProjectRef(ma.projectId, ma._projectName);
+          // Meeting minutes may legitimately record no project (a general
+          // internal meeting), same reasoning as create_contact above.
+          const meetProjRes = await resolveTargetProject(
+            { projectId: ma.projectId, _projectName: ma._projectName },
+            context
+          );
+          if (meetProjRes.kind === 'name-not-found') return projectResolutionError(meetProjRes);
+          const meetProjectId = meetProjRes.kind === 'resolved' ? meetProjRes.id : undefined;
           // FS-013-05 fields live in the `data` JSON blob (schema v21).
           const minutesData = {
             meetingDate: ma.meetingDate ? normalizeDate(ma.meetingDate, false) : Date.now(),
@@ -3509,9 +3616,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         case 'create_deliverable': {
           const da = toolCall.args as Record<string, any>;
           if (!da.title) return { content: 'Error: title is required.', metadata: { notApplied: true } };
-          const delProjectId = await resolveProjectRef(da.projectId, da._projectName);
-          if (!delProjectId)
-            return { content: 'Error: could not find the project. Name it or pass projectId.', metadata: { notApplied: true } };
+          const delProjRes = await resolveTargetProject(
+            { projectId: da.projectId, _projectName: da._projectName },
+            context
+          );
+          if (delProjRes.kind !== 'resolved') return projectResolutionError(delProjRes);
+          const delProjectId = delProjRes.id;
           const created = await tauriAdapter.invoke<any>('deliverable_create', {
             projectId: delProjectId,
             title: da.title,
@@ -3538,6 +3648,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             args: toolCall.args,
             lookupKeys: ['code'],
             labelOf: (d) => registerLabel(d.code, d.title),
+            context,
           });
           if (!target.ok) return { content: target.message, metadata: { notApplied: true } };
           const ua = toolCall.args as Record<string, any>;
@@ -3668,6 +3779,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             args: toolCall.args,
             lookupKeys: ['packageNo'],
             labelOf: (p) => registerLabel(p.packageNo, p.name),
+            context,
           });
           if (!target.ok) return { content: target.message, metadata: { notApplied: true } };
           const ua = toolCall.args as Record<string, any>;
@@ -3693,6 +3805,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             entityLabel: 'coordination gate',
             args: toolCall.args,
             labelOf: (g) => g.name || '(unnamed gate)',
+            context,
           });
           if (!target.ok) return { content: target.message, metadata: { notApplied: true } };
           const ua = toolCall.args as Record<string, any>;
@@ -3843,17 +3956,11 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             rfiNo, subject, question, specRef,
             raisedBy, sentTo: rfiSentTo, responseDue,
             priority: rfiPriority, costImpact,
-            projectId: rfiProjId, _projectName: rfiProjName,
           } = toolCall.args;
           if (!subject) return { content: 'Error: subject is required.' };
-          let resolvedRfiProjectId = rfiProjId;
-          if (!resolvedRfiProjectId && rfiProjName) {
-            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-            const needle = rfiProjName.trim().toLowerCase();
-            resolvedRfiProjectId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
-              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
-          }
-          if (!resolvedRfiProjectId) return { content: 'Error: could not find project. Provide projectId directly.' };
+          const rfiProjRes = await resolveTargetProject(toolCall.args, context);
+          if (rfiProjRes.kind !== 'resolved') return projectResolutionError(rfiProjRes);
+          const resolvedRfiProjectId = rfiProjRes.id;
           const rfi = await tauriAdapter.invoke<any>('rfi:create', {
             rfiNo: rfiNo || '', subject, question: question || '',
             specRef: specRef || '', raisedBy: raisedBy || '', sentTo: rfiSentTo || '',
@@ -3878,6 +3985,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             args: toolCall.args,
             lookupKeys: ['rfiNo', 'rfiNumber', 'subject'],
             labelOf: (r) => registerLabel(r.rfiNo ?? r.rfiNumber, r.subject),
+            context,
           });
           if (!rfiTarget.ok) return { content: rfiTarget.message, metadata: { notApplied: true } };
           const rfiId = rfiTarget.id;
@@ -3956,17 +4064,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             raisedBy: coRaisedBy, submittedTo, dateRaised, dateRequired,
             costImpact: coCostImpact, scheduleImpactDays, contractRef,
             linkedRfiId: coLinkedRfi, linkedTransmittalId: coLinkedTx,
-            notes: coNotes, projectId: coProjId2, _projectName: coProjName,
+            notes: coNotes,
           } = toolCall.args;
           if (!title) return { content: 'Error: title is required.' };
-          let resolvedCoProjId = coProjId2;
-          if (!resolvedCoProjId && coProjName) {
-            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-            const needle = coProjName.trim().toLowerCase();
-            resolvedCoProjId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
-              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
-          }
-          if (!resolvedCoProjId) return { content: 'Error: could not find project. Provide projectId directly.' };
+          const coProjRes = await resolveTargetProject(toolCall.args, context);
+          if (coProjRes.kind !== 'resolved') return projectResolutionError(coProjRes);
+          const resolvedCoProjId = coProjRes.id;
           const co = await tauriAdapter.invoke<any>('co:create', {
             projectId: resolvedCoProjId, coNumber: coNumber || '', title,
             description: description || '', coType: coType || 'addition',
@@ -3994,6 +4097,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             args: { ...toolCall.args, id: coIdRaw ?? coIdSnake ?? coIdCamel },
             lookupKeys: ['coNumber', 'coNo'],
             labelOf: (c) => registerLabel(c.coNumber, c.title),
+            context,
           });
           if (!coTarget.ok) return { content: coTarget.message, metadata: { notApplied: true } };
           const coId = coTarget.id;
@@ -4028,17 +4132,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
         // ── RISK TOOLS ─────────────────────────────────────────────────────────
         case 'create_risk': {
-          const { projectId: riskProjId, _projectName: riskProjName, title: riskTitle, description: riskDesc,
+          const { title: riskTitle, description: riskDesc,
             category: riskCat, likelihood, impact, status: riskStatus, mitigation, owner: riskOwner } = toolCall.args;
           if (!riskTitle) return { content: 'Error: title is required.' };
-          let resolvedRiskProjId = riskProjId;
-          if (!resolvedRiskProjId && riskProjName) {
-            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-            const needle = String(riskProjName).trim().toLowerCase();
-            resolvedRiskProjId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
-              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
-          }
-          if (!resolvedRiskProjId) return { content: 'Error: could not find project. Provide projectId directly.' };
+          const riskProjRes = await resolveTargetProject(toolCall.args, context);
+          if (riskProjRes.kind !== 'resolved') return projectResolutionError(riskProjRes);
+          const resolvedRiskProjId = riskProjRes.id;
           const lh = Math.min(5, Math.max(1, Number(likelihood) || 2));
           const im = Math.min(5, Math.max(1, Number(impact) || 2));
           const risk = await tauriAdapter.invoke<any>('risk:create', {
@@ -4065,6 +4164,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             entityLabel: 'risk',
             args: { ...a, id: a.id ?? a.risk_id ?? a.riskId },
             labelOf: (r) => (typeof r.title === 'string' && r.title.trim() ? r.title : '(untitled)'),
+            context,
           });
           if (!riskTarget.ok) return { content: riskTarget.message, metadata: { notApplied: true } };
           const rId = riskTarget.id;
@@ -4121,18 +4221,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
         // ── SUBMITTAL TOOLS ────────────────────────────────────────────────────
         case 'create_submittal': {
-          const { projectId: subProjId, _projectName: subProjName, title: subTitle, description: subDesc,
+          const { title: subTitle, description: subDesc,
             submittalNumber, revision, submittalType, status: subStatus,
             submittedBy, submittedTo: subTo, dueDate: subDue, reviewComments } = toolCall.args;
           if (!subTitle) return { content: 'Error: title is required.' };
-          let resolvedSubProjId = subProjId;
-          if (!resolvedSubProjId && subProjName) {
-            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-            const needle = String(subProjName).trim().toLowerCase();
-            resolvedSubProjId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
-              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
-          }
-          if (!resolvedSubProjId) return { content: 'Error: could not find project. Provide projectId directly.' };
+          const subProjRes = await resolveTargetProject(toolCall.args, context);
+          if (subProjRes.kind !== 'resolved') return projectResolutionError(subProjRes);
+          const resolvedSubProjId = subProjRes.id;
           const sub = await tauriAdapter.invoke<any>('submittal:create', {
             data: {
               projectId: resolvedSubProjId,
@@ -4326,6 +4421,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             args: toolCall.args,
             lookupKeys: ['subject'],
             labelOf: (e) => registerLabel(e.senderName, e.subject),
+            context,
           });
           if (!emTarget.ok) return { content: emTarget.message, metadata: { notApplied: true } };
           const upEmData: Record<string, any> = {};
@@ -4373,6 +4469,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             args: toolCall.args,
             lookupKeys: ['submittalNumber', 'submittalNo'],
             labelOf: (s) => registerLabel(s.submittalNumber, s.title),
+            context,
           });
           if (!subTarget.ok) return { content: subTarget.message, metadata: { notApplied: true } };
           const upSubId = subTarget.id;
@@ -4411,18 +4508,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
         // ── PROCUREMENT (TENDERING) TOOLS ───────────────────────────────────────
         case 'create_procurement_package': {
-          const { projectId: pkgProjId, _projectName: pkgProjName, name: pkgName, packageNo,
+          const { name: pkgName, packageNo,
             category: pkgCat, respLead, status: pkgStatus, estimatedValue, currency: pkgCcy,
             description: pkgDesc, bidInvitationDate, bidCloseDate } = toolCall.args;
           if (!pkgName) return { content: 'Error: name is required.' };
-          let resolvedPkgProjId = pkgProjId;
-          if (!resolvedPkgProjId && pkgProjName) {
-            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-            const needle = String(pkgProjName).trim().toLowerCase();
-            resolvedPkgProjId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
-              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
-          }
-          if (!resolvedPkgProjId) return { content: 'Error: could not find project. Provide projectId directly.' };
+          const pkgProjRes = await resolveTargetProject(toolCall.args, context);
+          if (pkgProjRes.kind !== 'resolved') return projectResolutionError(pkgProjRes);
+          const resolvedPkgProjId = pkgProjRes.id;
           const pkg = await tauriAdapter.invoke<any>('procurementPackage:create', {
             data: {
               projectId: resolvedPkgProjId,
@@ -4478,6 +4570,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             args: toolCall.args,
             lookupKeys: ['companyName', 'bidder', 'company'],
             labelOf: (b) => (typeof b.companyName === 'string' && b.companyName.trim() ? b.companyName : '(unnamed bidder)'),
+            context,
           });
           if (!bidTarget.ok) return { content: bidTarget.message, metadata: { notApplied: true } };
           const upBidId = bidTarget.id;
@@ -4517,17 +4610,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
         // ── DESIGN COORDINATION (SAMRÆMING) TOOLS ───────────────────────────────
         case 'create_coordination_milestone': {
-          const { projectId: cmProjId, _projectName: cmProjName, name: cmName,
+          const { name: cmName,
             sequence: cmSeq, targetDate: cmDate, status: cmStatus } = toolCall.args;
           if (!cmName) return { content: 'Error: name is required.' };
-          let resolvedCmProjId = cmProjId;
-          if (!resolvedCmProjId && cmProjName) {
-            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-            const needle = String(cmProjName).trim().toLowerCase();
-            resolvedCmProjId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
-              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
-          }
-          if (!resolvedCmProjId) return { content: 'Error: could not find project. Provide projectId directly.' };
+          const cmProjRes = await resolveTargetProject(toolCall.args, context);
+          if (cmProjRes.kind !== 'resolved') return projectResolutionError(cmProjRes);
+          const resolvedCmProjId = cmProjRes.id;
           const gate = await ipc.coordination.milestone.create({
             projectId: resolvedCmProjId,
             name: cmName,
@@ -4540,19 +4628,14 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         case 'create_interface': {
-          const { projectId: ciProjId, _projectName: ciProjName, providerLabel, consumerLabel,
+          const { providerLabel, consumerLabel,
             title: ciTitle, milestoneId: ciMsId, status: ciStatus, criticality: ciCrit,
             neededBy: ciNeeded, owner: ciOwner, notes: ciNotes } = toolCall.args;
           if (!providerLabel || !consumerLabel) return { content: 'Error: providerLabel and consumerLabel are required.' };
           if (!ciTitle) return { content: 'Error: title is required.' };
-          let resolvedCiProjId = ciProjId;
-          if (!resolvedCiProjId && ciProjName) {
-            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-            const needle = String(ciProjName).trim().toLowerCase();
-            resolvedCiProjId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
-              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
-          }
-          if (!resolvedCiProjId) return { content: 'Error: could not find project. Provide projectId directly.' };
+          const ciProjRes = await resolveTargetProject(toolCall.args, context);
+          if (ciProjRes.kind !== 'resolved') return projectResolutionError(ciProjRes);
+          const resolvedCiProjId = ciProjRes.id;
           const iface = await ipc.coordination.interface.create({
             projectId: resolvedCiProjId,
             providerLabel, consumerLabel, title: ciTitle,
@@ -4575,6 +4658,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             args: toolCall.args,
             labelOf: (i) =>
               `${i.providerLabel ?? '?'}→${i.consumerLabel ?? '?'} ${i.title ?? ''}`.trim(),
+            context,
           });
           if (!ifTarget.ok) return { content: ifTarget.message, metadata: { notApplied: true } };
           const uiId = ifTarget.id;
@@ -4628,11 +4712,15 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         case 'create_time_entry': {
-          const { projectId, taskId, description: teDesc, hours, date, billable } = toolCall.args;
-          if (!projectId) return { content: 'Error: Project ID is required.' };
+          const { taskId, description: teDesc, hours, date, billable } = toolCall.args;
           if (!hours) return { content: 'Error: Hours are required.' };
           if (!date) return { content: 'Error: Date is required.' };
-          const entryData: any = { projectId, hours: Number(hours) };
+          // Used to require a literal projectId with no name or active-project
+          // fallback at all — every call without one hard-failed even when the
+          // user was on the project's own page.
+          const teProjRes = await resolveTargetProject(toolCall.args, context);
+          if (teProjRes.kind !== 'resolved') return projectResolutionError(teProjRes);
+          const entryData: any = { projectId: teProjRes.id, hours: Number(hours) };
           if (teDesc) entryData.description = teDesc;
           if (taskId) entryData.taskId = taskId;
           if (billable !== undefined) entryData.billable = billable;
@@ -4756,15 +4844,15 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
         // ── TRANSMITTAL REGISTER (schema v18 — proper table) ───────────────────
         case 'create_transmittal': {
-          const { title, refNo, revision, type: txType, sentTo, sentDate, status, description, projectId: txProjId, _projectName: txProjName, drawings: txDrawings, linkedRfiId: txLinkedRfi } = toolCall.args;
+          const { title, refNo, revision, type: txType, sentTo, sentDate, status, description, drawings: txDrawings, linkedRfiId: txLinkedRfi } = toolCall.args;
           if (!title) return { content: 'Error: title is required.' };
-          let resolvedProjectId = txProjId;
-          if (!resolvedProjectId && txProjName) {
-            const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-            const needle = txProjName.trim().toLowerCase();
-            resolvedProjectId = allProjects.find((p: Project) => p.name.trim().toLowerCase() === needle)?.id
-              ?? allProjects.find((p: Project) => p.name.trim().toLowerCase().includes(needle) || needle.includes(p.name.trim().toLowerCase()))?.id;
-          }
+          // This handler used to proceed with `projectId: undefined` when
+          // resolution failed — no error, no refusal, a transmittal silently
+          // created with no project at all. Every other register hard-fails
+          // here; this one must too.
+          const txProjRes = await resolveTargetProject(toolCall.args, context);
+          if (txProjRes.kind !== 'resolved') return projectResolutionError(txProjRes);
+          const resolvedProjectId = txProjRes.id;
           const drawingsArr = Array.isArray(txDrawings) ? txDrawings : [];
           const tx = await tauriAdapter.invoke<any>('transmittal:create', {
             data: {
@@ -4798,6 +4886,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             args: toolCall.args,
             lookupKeys: ['refNo', 'transmittalNo'],
             labelOf: (t) => registerLabel(t.refNo, t.title),
+            context,
           });
           if (!txTarget.ok) return { content: txTarget.message, metadata: { notApplied: true } };
           const txId = txTarget.id;

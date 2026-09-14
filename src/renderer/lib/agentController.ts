@@ -2274,9 +2274,15 @@ export class AgentController {
           args: toolCall.args,
         };
         try {
+          // This was the one call site of five that omitted projectId. Proven
+          // live: with two projects open, a create with no projectId in the
+          // model's own args landed in whichever project was touched last,
+          // not the one the user had open — because THIS is the path a normal
+          // "create a task" chat turn actually runs through.
           const toolResult = await toolExecutor.execute(toolCallObj, {
             rawUserMessage: message,
             sessionId: convId,
+            projectId: context.projectId,
           });
           executedToolCalls.push({ name: toolCall.name, args: toolCall.args });
           if (wasApplied(toolResult.content || '', toolResult.metadata)) {
