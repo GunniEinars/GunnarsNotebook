@@ -431,12 +431,13 @@ pub fn contact_update(id: String, data: serde_json::Value) -> Result<ProjectCont
 }
 
 #[command]
-pub fn contact_delete(id: String) -> Result<(), String> {
+pub fn contact_delete(id: String) -> Result<usize, String> {
+    // Rows affected — see entities.rs::task_delete's comment; same
+    // Undo-correctness fix.
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
     conn.execute("DELETE FROM project_contacts WHERE id=?1", rusqlite::params![id])
-        .map_err(|e| e.to_string())?;
-    Ok(())
+        .map_err(|e| e.to_string())
 }
 
 /// Auto-extract unique contacts from all RFI sent_to / raised_by, CO submitted_to,
@@ -1067,12 +1068,13 @@ pub fn transmittal_update(id: String, data: serde_json::Value) -> Result<Transmi
 }
 
 #[command]
-pub fn transmittal_delete(id: String) -> Result<(), String> {
+pub fn transmittal_delete(id: String) -> Result<usize, String> {
+    // Rows affected — see entities.rs::task_delete's comment; same
+    // Undo-correctness fix.
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
     conn.execute("DELETE FROM transmittals WHERE id=?1", rusqlite::params![id])
-        .map_err(|e| e.to_string())?;
-    Ok(())
+        .map_err(|e| e.to_string())
 }
 
 #[command]

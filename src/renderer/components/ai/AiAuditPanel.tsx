@@ -24,6 +24,7 @@ import { Badge } from '../ui/badge';
 import { useAiAuditStore, type AiAuditEntry, type AiAuditEntityType } from '../../store/useAiAuditStore';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { emitDataChanged } from '../../lib/toolExecutor';
+import { appError } from '../../store/useLogStore';
 import { cn } from '@/shared/utils/cn';
 
 // ── Icon per entity type ────────────────────────────────────────────────────
@@ -52,25 +53,58 @@ const DELETE_COMMANDS: Record<AiAuditEntityType, string> = {
   contact:     'contact:delete',
 };
 
-async function undoEntry(entry: AiAuditEntry): Promise<void> {
+/**
+ * Undo only succeeds when a row actually disappeared.
+ *
+ * The five delete commands used to return `()`, discarding the rows-affected
+ * count `database::execute` already produces — so a DELETE that matched no
+ * row (the audit entry's id already gone, a stale entry, or the row created
+ * under a MISLABELLED entity type — see the type note below) was
+ * indistinguishable from a real deletion: no error thrown either way. This
+ * panel then marked the entry undone and told the user their AI-created row
+ * was removed, when nothing had happened.
+ *
+ * Returns the real row count now that the five commands report it (matching
+ * event_delete's pre-existing, correct shape).
+ */
+export async function undoEntry(entry: AiAuditEntry): Promise<number> {
   const cmd = DELETE_COMMANDS[entry.entityType];
-  await tauriAdapter.invoke(cmd, entry.entityId);
-  emitDataChanged({ type: (entry.entityType as any), action: 'delete', id: entry.entityId });
+  const rowsDeleted = await tauriAdapter.invoke<number>(cmd, entry.entityId);
+  if ((rowsDeleted ?? 0) > 0) {
+    emitDataChanged({ type: (entry.entityType as any), action: 'delete', id: entry.entityId });
+  }
+  return rowsDeleted ?? 0;
 }
 
 // ── Row ─────────────────────────────────────────────────────────────────────
 
 function AuditRow({ entry, onUndo }: { entry: AiAuditEntry; onUndo: (id: string) => void }) {
   const [loading, setLoading] = useState(false);
+  const [undoError, setUndoError] = useState<string | null>(null);
   const { t } = useTranslation(['ai', 'common']);
 
   const handleUndo = async () => {
     setLoading(true);
+    setUndoError(null);
     try {
-      await undoEntry(entry);
-      onUndo(entry.auditId);
+      const rowsDeleted = await undoEntry(entry);
+      if (rowsDeleted > 0) {
+        onUndo(entry.auditId);
+      } else {
+        // A DELETE that matched no row threw no exception — the entry stays
+        // active (onUndo is not called) rather than being marked undone for
+        // a row that was never actually removed.
+        const msg = `No ${entry.entityType} row matched id ${entry.entityId} — nothing was deleted.`;
+        appError('[AiAuditPanel]', 'Undo matched no row', { entityType: entry.entityType, entityId: entry.entityId });
+        setUndoError(msg);
+      }
     } catch (e) {
-      console.error('[AiAuditPanel] Undo failed:', e);
+      // Reaching only console.error is a silent outcome the user never
+      // sees — this is the panel that exists specifically to show them what
+      // the AI did, so a failure here of all places must not be invisible.
+      const msg = e instanceof Error ? e.message : String(e);
+      appError('[AiAuditPanel]', 'Undo failed', { entityType: entry.entityType, entityId: entry.entityId, error: msg });
+      setUndoError(msg);
     } finally {
       setLoading(false);
     }
@@ -101,6 +135,11 @@ function AuditRow({ entry, onUndo }: { entry: AiAuditEntry; onUndo: (id: string)
             </span>
           )}
         </p>
+        {undoError && (
+          <p className="text-[10px] text-destructive mt-0.5 truncate" title={undoError}>
+            {undoError}
+          </p>
+        )}
       </div>
       {!entry.undone && (
         <button

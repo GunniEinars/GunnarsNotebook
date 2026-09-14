@@ -248,9 +248,11 @@ pub fn project_update(id: String, data: serde_json::Value) -> Result<Project, St
 }
 
 #[command]
-pub fn project_delete(id: String) -> Result<(), String> {
-    database::execute("DELETE FROM projects WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
-    Ok(())
+pub fn project_delete(id: String) -> Result<usize, String> {
+    // Rows affected — see task_delete's comment; same Undo-correctness fix.
+    // Also the thing that made "delete a non-existent project reports
+    // success" possible.
+    database::execute("DELETE FROM projects WHERE id = ?1", &[&id]).map_err(|e| e.to_string())
 }
 
 #[command]
@@ -686,9 +688,12 @@ pub fn task_update(id: String, data: serde_json::Value) -> Result<Task, String> 
 }
 
 #[command]
-pub fn task_delete(id: String) -> Result<(), String> {
-    database::execute("DELETE FROM tasks WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
-    Ok(())
+pub fn task_delete(id: String) -> Result<usize, String> {
+    // Rows affected, not (). AiAuditPanel's Undo used to mark itself
+    // successful the moment this call did not throw, but a DELETE for an id
+    // that matches no row is not an error — it is a silent no-op, and Undo
+    // reported it as a real deletion regardless. Same fix as event_delete.
+    database::execute("DELETE FROM tasks WHERE id = ?1", &[&id]).map_err(|e| e.to_string())
 }
 
 
@@ -1119,9 +1124,9 @@ pub fn note_update(id: String, data: serde_json::Value) -> Result<Note, String> 
 }
 
 #[command]
-pub fn note_delete(id: String) -> Result<(), String> {
-    database::execute("DELETE FROM notes WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
-    Ok(())
+pub fn note_delete(id: String) -> Result<usize, String> {
+    // Rows affected — see task_delete's comment; same Undo-correctness fix.
+    database::execute("DELETE FROM notes WHERE id = ?1", &[&id]).map_err(|e| e.to_string())
 }
 
 #[command]
