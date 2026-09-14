@@ -1649,7 +1649,20 @@ pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
                 }
             }
         };
-        let _ = add_col("ALTER TABLE projects ADD COLUMN project_nr TEXT NOT NULL DEFAULT ''");
+        // The Result used to be discarded (`let _ =`), so a genuine ALTER
+        // failure here — not "duplicate column", which add_col already
+        // tolerates above — still stamped user_version = 15 on the next line
+        // regardless. project_nr never existing but the version claiming it
+        // does means every later project_create INSERT (14 columns,
+        // project_nr among them) fails permanently on that install, with no
+        // retry, because the version already says this migration ran.
+        if let Err(e) = add_col("ALTER TABLE projects ADD COLUMN project_nr TEXT NOT NULL DEFAULT ''") {
+            eprintln!(
+                "[Database] Schema v15 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                e
+            );
+            return Ok(());
+        }
         let _ = conn.execute_batch("PRAGMA user_version = 15;");
         println!("[Database] Schema v15 migration complete (project_nr added)");
     }
@@ -1937,7 +1950,20 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
                 }
             }
         };
-        let _ = add_col("ALTER TABLE project_contacts ADD COLUMN is_internal INTEGER NOT NULL DEFAULT 0");
+        // Same class as v15: a genuine ALTER failure here used to still stamp
+        // user_version = 29 two lines down, permanently breaking every read
+        // that selects is_internal by name (CONTACT_COLUMNS) on that install
+        // with no retry. The backfill below stays deliberately non-fatal on
+        // its OWN failure — it is a data-quality nicety, not a schema
+        // requirement — but the column must exist before it or anything
+        // else that names it runs at all.
+        if let Err(e) = add_col("ALTER TABLE project_contacts ADD COLUMN is_internal INTEGER NOT NULL DEFAULT 0") {
+            eprintln!(
+                "[Database] Schema v29 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                e
+            );
+            return Ok(());
+        }
         match crate::commands::extract_and_link_contacts_impl(conn) {
             Ok(n) => println!("[Database] Schema v29 backfill: {} new contact(s), existing ones re-linked to their project", n),
             Err(e) => eprintln!("[Database] Schema v29 contact backfill warning (non-fatal): {}", e),
@@ -1960,7 +1986,18 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
                 }
             }
         };
-        let _ = add_col("ALTER TABLE events ADD COLUMN outlook_entry_id TEXT");
+        // Same class as v15/v29: a genuine ALTER failure here used to still
+        // stamp user_version = 30 regardless, permanently breaking
+        // event_create's 18-column INSERT and event_list's row.get(17) on
+        // that install with no retry — the calendar dead until someone
+        // hand-edits the schema.
+        if let Err(e) = add_col("ALTER TABLE events ADD COLUMN outlook_entry_id TEXT") {
+            eprintln!(
+                "[Database] Schema v30 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                e
+            );
+            return Ok(());
+        }
         let _ = conn.execute_batch(
             "CREATE INDEX IF NOT EXISTS idx_events_outlook_entry ON events(outlook_entry_id) WHERE outlook_entry_id IS NOT NULL;",
         );
@@ -2304,6 +2341,94 @@ mod migration_versioning_tests {
             )
             .unwrap();
         assert_eq!(exists, 1, "the retry must recreate the missing table");
+    }
+
+    /// v15/v29/v30 each used a copy-pasted `add_col` closure whose Result was
+    /// discarded (`let _ = add_col(...)`), so PRAGMA user_version still
+    /// advanced on the next line regardless of whether the ALTER actually
+    /// succeeded. v15 in particular: project_nr missing but the version
+    /// claiming it exists means every later project_create INSERT (14
+    /// columns, project_nr among them) fails permanently on that install,
+    /// with no retry, because the version already says this migration ran.
+    ///
+    /// v29's target table, project_contacts, is created inside the v17 gate
+    /// — NOT in the unconditional base-schema vec every run_migrations call
+    /// executes first — so starting from user_version = 28 on an empty
+    /// database means v17 is skipped (already "applied" per the version),
+    /// project_contacts never exists, and v29's ALTER genuinely fails with
+    /// "no such table", not "duplicate column". This is a real, isolated
+    /// repro through the actual run_migrations() path.
+    #[test]
+    fn v29_a_real_alter_failure_does_not_advance_the_version() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA user_version = 28;").unwrap();
+
+        run_migrations(&conn).expect("run_migrations itself must not error");
+
+        let v: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, 28, "v29 must not be marked applied when the ALTER genuinely failed");
+    }
+
+    /// v15 (projects.project_nr) and v30 (events.outlook_entry_id) cannot be
+    /// isolated the same way v29 was: `projects` and `events` are both
+    /// created by the UNCONDITIONAL base-schema vec at the very top of
+    /// run_migrations (`CREATE TABLE IF NOT EXISTS`, executed before
+    /// `PRAGMA user_version` is even read), so no starting version can make
+    /// either table not-exist by the time their ALTER runs — the one
+    /// mechanism that made v29's repro possible. Forcing a genuine ALTER
+    /// failure on an otherwise-intact base table needs either a held
+    /// database lock (which blocks every earlier migration too, and the run
+    /// stops before v15 is even reached) or SQLite internals out of
+    /// proportion to this fix.
+    ///
+    /// So this asserts the thing that actually matters and IS knowable
+    /// without a contrived repro: v15 and v30 use the byte-identical
+    /// success/failure shape v29's test just proved correct end-to-end —
+    /// `if let Err(e) = add_col(...) { eprintln!(...); return Ok(()); }`
+    /// before the PRAGMA user_version write, not after it unconditionally.
+    /// A hand check, not a vague one: it fails if that shape regresses back
+    /// to the old `let _ = add_col(...)` for either migration.
+    #[test]
+    fn v15_and_v30_use_the_same_proven_failure_shape_as_v29() {
+        let src = include_str!("database.rs");
+        for (version, table, column) in [
+            (15, "projects", "project_nr"),
+            (30, "events", "outlook_entry_id"),
+        ] {
+            let gate = format!("schema_version < {}", version);
+            let gate_at = src.find(&gate).unwrap_or_else(|| panic!("v{} gate not found", version));
+            // The block ends at the PRAGMA user_version write for this
+            // version — everything between the gate and that line is this
+            // migration's body.
+            let stamp = format!("PRAGMA user_version = {};", version);
+            let stamp_at = src[gate_at..]
+                .find(&stamp)
+                .unwrap_or_else(|| panic!("v{} stamp not found", version));
+            let block = &src[gate_at..gate_at + stamp_at];
+
+            assert!(
+                block.contains(&format!("ALTER TABLE {} ADD COLUMN {}", table, column)),
+                "v{} block does not add the expected column — check gate/stamp slicing",
+                version
+            );
+            assert!(
+                !block.contains("let _ = add_col("),
+                "v{} discards the add_col Result again — the exact regression this guards",
+                version
+            );
+            assert!(
+                block.contains("if let Err(e) = add_col("),
+                "v{} must check add_col's Result before stamping the version",
+                version
+            );
+            assert!(
+                block.contains("return Ok(());"),
+                "v{} must stop the run on failure, not merely log and continue",
+                version
+            );
+        }
     }
 }
 
