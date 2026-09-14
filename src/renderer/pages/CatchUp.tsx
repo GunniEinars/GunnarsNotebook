@@ -53,7 +53,7 @@ import {
   type CatchUpItem,
   type AttachedImage,
 } from '../lib/catchup';
-import { toolExecutor } from '../lib/toolExecutor';
+import { toolExecutor, type ToolResult } from '../lib/toolExecutor';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { Note, Project, KnowledgeBase } from '@/shared/types';
 import { DATA_CHANGED_EVENT, emitDataChanged } from '../lib/toolExecutor';
@@ -144,6 +144,7 @@ const ITEM_TYPE_LABEL_KEY: Record<string, string> = {
 function ReviewQueueItem({ item, projectId, onApprove, onDismiss }: ReviewQueueItemProps) {
   const { t } = useTranslation(['misc']);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const typeIcon = item.type === 'task'
     ? <CheckCircle2 className="h-3.5 w-3.5 text-blue-400" />
@@ -153,18 +154,30 @@ function ReviewQueueItem({ item, projectId, onApprove, onDismiss }: ReviewQueueI
 
   const handleApprove = async () => {
     setLoading(true);
+    setError(null);
     try {
       const ctx = { aiSource: 'CatchUp' };
+      let result: ToolResult | undefined;
       if (item.type === 'task') {
-        await toolExecutor.execute({ name: 'create_task', args: { title: item.title, priority: item.priority || 'medium', status: item.status || 'todo', assignee: item.assignee, dueDate: item.date, projectId } }, ctx);
+        result = await toolExecutor.execute({ name: 'create_task', args: { title: item.title, priority: item.priority || 'medium', status: item.status || 'todo', assignee: item.assignee, dueDate: item.date, projectId } }, ctx);
       } else if (item.type === 'event') {
-        await toolExecutor.execute({ name: 'create_event', args: { title: item.title, startDate: item.date || new Date().toISOString().split('T')[0], projectId } }, ctx);
+        result = await toolExecutor.execute({ name: 'create_event', args: { title: item.title, startDate: item.date || new Date().toISOString().split('T')[0], projectId } }, ctx);
       } else if (item.type === 'note') {
-        await toolExecutor.execute({ name: 'create_note', args: { title: item.title, content: item.content || '', projectId } }, ctx);
+        result = await toolExecutor.execute({ name: 'create_note', args: { title: item.title, content: item.content || '', projectId } }, ctx);
+      }
+      // "Accept All" (below) already checks wasApplied and keeps a failed item
+      // in the queue for retry. This single-item path used to call onApprove()
+      // — clearing the item from the queue — unconditionally, so a refused
+      // write (e.g. a duplicate-task block) silently vanished from the review
+      // queue looking exactly like a success.
+      if (result && !wasApplied(result.content, result.metadata)) {
+        setError(result.content);
+        return;
       }
       onApprove();
     } catch (e) {
       console.error('[ReviewQueueItem] Approve failed:', e);
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
@@ -182,6 +195,13 @@ function ReviewQueueItem({ item, projectId, onApprove, onDismiss }: ReviewQueueI
             <span className="ml-1 text-amber-500">{t('misc:catchupPercentConfident', { pct: Math.round(item.confidence * 100) })}</span>
           )}
         </p>
+        {error && (
+          // A refused write must never disappear from the queue looking like
+          // a success — the item stays (onApprove was not called) and this
+          // says why, so the user can fix it (e.g. rename a duplicate) and
+          // retry instead of wondering where it went.
+          <p className="text-[10px] text-destructive truncate" title={error}>{error}</p>
+        )}
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
         <button

@@ -18,6 +18,7 @@
 
 import { eventBus, type AppEvent, type AppEventType } from '../eventBus';
 import { ToolExecutor, type ToolResult } from '../toolExecutor';
+import { wasApplied } from '../toolOutcome';
 import { ollamaService, type OllamaChatMessage } from '../ollamaService';
 import { getCloudService, type CloudResponse } from '../cloudProviderFactory';
 import { playbookModelRouter } from './modelRouter';
@@ -380,8 +381,12 @@ export class PlaybookEngine {
     };
     const result: ToolResult = await this.toolExecutor.execute(toolCall, execContext);
 
-    // A tool result starting with "Error:" or flagged as skipped is a step failure.
-    const isError = result.content.startsWith('Error:') || result.metadata?.skipped === true;
+    // Delegates to the shared predicate rather than a prefix-only check — the
+    // same bug executionLayer.ts had (see its isErrorContent): a
+    // resolveWriteTarget refusal ("No task matching …") starts with an
+    // ordinary word, not "Error:", so a refused write was being recorded as
+    // a COMPLETED playbook step.
+    const isError = !wasApplied(result.content, result.metadata);
     return {
       stepId: step.id,
       status: isError ? 'failed' : 'completed',
