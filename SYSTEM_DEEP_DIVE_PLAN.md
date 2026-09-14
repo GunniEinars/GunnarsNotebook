@@ -2,9 +2,15 @@
 
 **Repository:** Gunnars Notebook — v3.53.0 (`32465d2`, 2026-09-11)
 **Pass 1:** reconnaissance, 2026-09-14
-**Pass 2:** adversarial re-verification, 2026-09-14 — *this revision*
-**Status:** no production code changed. Probes were written, run, and deleted; the
-working tree contains only this document.
+**Pass 2:** adversarial re-verification, 2026-09-14
+**Stage 1 remediation:** implemented and verified, 2026-09-14 — *this revision*, §12
+**Status:** both P1s (N1, N2) and 7 other findings fixed on
+`audit/stage1-critical-invariants` (9 commits). Full baseline re-run fresh:
+tsc clean, 1446/1446 vitest, 75/75 cargo, native smoke test PASS against a
+freshly rebuilt binary, both restore drills PASS against real production
+data (copies only — the original was never touched). **Not READY** — see
+§12.5 for what Stage 1 deliberately did not attempt and §12.7 for the
+GO/NO-GO reasoning on Stage 2.
 
 Pass 2 re-opened every pass-1 finding, traced it at runtime rather than by
 inference, and searched specifically for the defect *classes* the first pass had
@@ -684,3 +690,181 @@ directive content.
    against an empty temp database (this is finding N9). It is junk and sits
    beside three real ~15 MB backups. I have not deleted it, because removing
    files from a backups folder without asking is worse than leaving one there.
+
+---
+
+## 12. Stage 1 remediation — results (2026-09-14)
+
+**Branch:** `audit/stage1-critical-invariants` off `main`, 9 commits
+(`82f1ea8`…`bc7868a`) plus the pre-flight commit (`8fcd538`). Each commit is a
+self-contained stage: root cause, the narrowest correct fix, a regression test
+that fails against the pre-fix code (verified via `git stash`, not asserted),
+and a full-suite pass count. This section is written *after* re-running the
+whole baseline fresh, not carried forward from stage-by-stage notes.
+
+### 12.0 Pre-flight — verified clean, now, not just at the time it was done
+
+- **Stray process (PID 13532, port 9001):** gone. `netstat` shows nothing bound
+  to 9001.
+- **Junk backup (`gunnars-auto-20260914-101627.json`):** gone. The backups
+  folder holds exactly the three real ones (`…-20260828-094302`,
+  `…-20260904-094954`, `…-20260911-100853`, 14–19 MB each) — no dev-run junk.
+- **Harness/config fix, tested:** `scheduled_backup::resolve_data_dir()` now
+  derives the backup directory from `GUNNARS_DB_PATH`'s parent when that
+  env var is set, instead of always resolving to the real app-data dir.
+  Regression test `gunnars_db_path_isolates_the_backup_directory_too` passed
+  in this run's `cargo test`.
+- **Production database untouched:** `gunnars.db` mtime is still **Sep 11
+  11:42** — unchanged since before this session started, matching pass-2's own
+  claim. Every drill and probe in this session ran against a scratch **copy**,
+  deleted after use (§12.3).
+
+### 12.1 Fixed — mapped to the findings that motivated each stage
+
+| Stage | Finding(s) closed | What changed | Commit |
+|---|---|---|---|
+| 1A | F1 (project focus lost on writes) | One shared `resolveTargetProject()` resolver (explicit id → explicit name → `lastCreatedProjectId` → `context.projectId` → single-project fallback → refuse) replacing ad-hoc/missing resolution across 14 `create_*` handlers; ambiguity tie-breaking added to `update_task`/`update_event`/`update_tasks`/all 7 register updates | `82f1ea8` |
+| 1B | F2 (cloud write-kind constraint discarded) | Two independent root causes fixed: the `mode==='local'` gate on tool-subset computation removed from `atlasPrompt.ts`; the `.full:true` flag bug in `selectTools()`'s constraint-on-top-of-full branch fixed. A second live defect found and fixed in the same pass: the follow-up loop's `cloudService.chat()` call was missing `tools: []`, silently defaulting to the full legacy tool list | `61e617c` |
+| 1C | N1 (45% write-phrasing miss, every safety gate off) | Two-layer fix: `WRITE_PATTERNS`/`CREATE_PATTERNS`/`UPDATE_PATTERNS` widened (Icelandic stems, English particle verbs, a fixed `push` regex); `claimCheck.ts`'s gate inverted from "only fire when verb===write" to "fire unless the turn is clearly read/analyze" — the asymmetry N1 named explicitly | `20ec36d` |
+| 1D | N5, N6 (refused writes recorded as completed) | `PlaybookEngine.executeToolCall` and `CatchUp.tsx`'s per-item `handleApprove` both now gate on `wasApplied()` instead of a prefix/unconditional check | `f8a18cf` |
+| 1E | N2 (notebook chat double-executes every tool call) | Removed the re-execution loop in `EnhancedChatPanel.tsx` entirely; `ToolCall` widened with `resultMetadata` so the panel reads what already ran instead of running it again | `5654439` |
+| 1F | N3 (trust-level enforced at 2 of 43 call sites) | Centralized at the one true boundary: `isWriteOperationName()` + a sandbox-mode gate as the *first* check inside `toolExecutor.execute()` itself, replacing the two scattered, drifted checks | `e47d77a` |
+| 1G | N7 (working set survives a project switch) | `AgentController.getContext` now clears the working set on a **project** change as well as a conversation change (it tracked only the latter) | `bc7868a` |
+| 1H | F4 (v15/v29/v30 migrations stamp `user_version` on failure) | All three `let _ = add_col(...)` sites changed to the `advance_or_retry` shape already proven for the other 21 migrations: log and `return Ok(())` without advancing the version on a real failure | `022a1c6` |
+| 1I | N4 (partial), N11 (partial) | `task_delete`/`note_delete`/`project_delete`/`transmittal_delete`/`contact_delete` changed from `Result<(), String>` to `Result<usize, String>` (real rows-affected); `AiAuditPanel.undoEntry` and its caller now check the count and refuse to report "undone" when nothing was deleted | `e60f23f` |
+
+### 12.2 Regression proof
+
+- **vitest: 1339 → 1446** (E12's pass-2 baseline vs. this run) — 107 new tests
+  across 6 new files (`projectScoping`, `sandboxEnforcement`,
+  `doubleToolExecution`, `successClaimInvariant`, `undoCorrectness`,
+  `workingSetProjectIsolation`) plus extensions to `atlasRuntime.test.ts` and
+  `claimCheck.test.ts`.
+- **cargo: 72 → 75** — the 3 new migration/backup tests listed above.
+- **Non-vacuousness was checked for every stage, not assumed.** Each stage's
+  new test(s) were run against the pre-fix code via `git stash` and confirmed
+  to fail there before the fix was restored — recorded per-stage in each
+  commit message (e.g. Stage 1G: 2 of 4 new tests failed pre-fix, exactly the
+  two project-change scenarios).
+
+### 12.3 Runtime proof — re-executed fresh in this session, not reused from stage notes
+
+- `npx tsc --noEmit` — 0 errors.
+- `npx vitest run` — **85 files / 1446 tests passed**.
+- `cargo test -- --skip export_bindings --test-threads=1` — **75 passed, 0
+  failed, 4 ignored** (the two data-gated restore drills plus two others,
+  exercised below).
+- **The release binary was 3 days stale** (built Sep 11, before every Stage 1
+  change) — rebuilt via `build.ps1` before any native testing, so the smoke
+  test below actually exercises this session's fixes rather than re-proving
+  Sep 11's.
+- `npm run test:e2e:tauri` against the freshly rebuilt binary — **PASSED**:
+  native boot → IPC write → SQLite → DOM render; all 5 register status
+  vocabularies (`under_review`, `withdrawn`, `superseded`, `mitigating`,
+  `revise_resubmit`) rendered correctly; two-project isolation with no
+  cross-talk; the generated-document library; both `search_global` and
+  `knowledgebase_query` IPC contracts; the entity-preflight reference columns.
+- **`GNN_DRILL_DB` restore drill against a COPY of the real 41 MB production
+  database** (never the original — copied with its `-wal`/`-shm`, deleted
+  after use) — **PASS**: 66 tables / 5,477 rows round-tripped, 0 rejected,
+  Menningarhúsið's real `project_risks`/`rfis` status distributions preserved
+  byte-for-byte across the restore.
+- **`GNN_DRILL_JSON` restore drill against a real exported backup** — produced
+  by calling the actual production `backup::collect()` function against that
+  same DB copy (the identical code path `export_backup`'s save-dialog handler
+  uses, minus the OS dialog, which the harness cannot drive), then deleted
+  after the drill: **PASS** — 5,477 rows restored, header counts agree with
+  the body, and a second restore of the same file inserted 0 non-config rows
+  (idempotent).
+- Production `gunnars.db` confirmed untouched throughout (§12.0).
+
+### 12.4 Remaining P1s
+
+**None.** N1 and N2 were the only two findings either audit pass rated P1
+(F5 was explicitly rated P2 by pass 2's own severity reasoning, not P1). Both
+are closed above (1C, 1E) with regression and runtime proof.
+
+### 12.5 Still open — out of Stage 1A–1I's explicit scope
+
+These were named in the two-pass audit but were **not** part of what this
+session was instructed to fix, and remain exactly as pass 2 found them:
+
+- **F5 — unauthenticated, CSRF-reachable write endpoints** (P2, `api_server.rs`
+  `/v1/tasks|notes|transmittals|email-register`). Live and trivially
+  reachable by any page the user visits; recommend this be pulled forward
+  ahead of general Stage 2 work rather than queued behind it.
+- **F6 — restore cannot decrypt its own API keys cross-machine.** Needs a
+  product decision (is a backup meant to be portable or machine-bound?) before
+  it can even be scoped as a bug or a doc fix.
+- **F3 / F8 — dead code** (`processRequest`/`sendMessage`/`processMessage`,
+  `autopilotService`). Behavior-neutral; deliberately left for a dedicated
+  cleanup pass per the "don't optimize for a green suite, don't do speculative
+  cleanup" directive for this session.
+- **F9 — `entityPreflight`'s reference-number path is inert on real data**
+  (blank `rfiNo`, non-prefixed `coNumber`/`refNo` on the live register). Only
+  the title-matching path added in v3.53.0 functions on this deployment. P3
+  capability gap, not a safety bug — resolution still refuses rather than
+  guesses either way.
+- **N8 — no single-instance guard.** Observed directly in pass 2: a second app
+  instance runs a second ingest worker, Telegram poller and autonomous loop
+  against the same SQLite file.
+- **N10 — `project_risks`/`project_submittals` (and the hours ledger) orphan on
+  project delete**, with no cleanup and no cascade.
+- **N4, the mislabeling half.** `AiAuditEntityType` still has 6 members
+  (`task|event|note|project|transmittal|contact`) with no `rfi`/`change_order`,
+  so a register creation is still recorded as `'note'` in the audit trail.
+  **What 1I's fix DOES prevent:** Undo can no longer *falsely report success*
+  when it deletes the wrong row via that mislabeling, because `note_delete`
+  now returns the real row count and the panel checks it — so a mislabeled
+  Undo now visibly fails instead of silently corrupting an unrelated register
+  row. The mislabeling itself is unfixed; this was found during 1I and
+  explicitly deferred rather than hidden (see 1I's commit message).
+- **`event_delete`** — the 6th of the 6 `AiAuditEntityType`-relevant delete
+  commands. 1I converted 5 of 6 (`task`/`note`/`project`/`transmittal`/
+  `contact`) to report real row counts; `event_delete` was not touched and
+  still returns `Result<(), String>` uncounted.
+
+### 12.6 Newly discovered during Stage 1 (disclosed, not hidden, not all fixed)
+
+- The `AiAuditEntityType` mislabeling above (found during 1I, deferred).
+- **~7 other `getCloudService()` call sites** found while tracing 1B's
+  root cause, carrying the same "omitted `tools` silently defaults to the
+  full legacy list" shape as the follow-up-loop bug that *was* fixed. Each
+  was spot-checked and judged lower-risk (not on a write-decision path the
+  way the follow-up loop is), and deferred rather than fixed blind.
+- **`workingSet.ts` per-row project tagging was considered and deliberately
+  not built** for 1G. The chosen fix (clear the whole working set on a
+  project change) is coarser than tagging every `recordListing()` row with
+  its source project and filtering on read — the finer fix would avoid
+  discarding still-valid same-project ids when the working set is cleared for
+  an unrelated change. Chosen given the proven risk (N7 was P2, not P1) and
+  the time budget; documented here as the scope decision to revisit if the
+  coarser clear ever proves insufficient in practice.
+
+### 12.7 GO / NO-GO for Stage 2
+
+**GO, with a condition.** Both P1-rated findings from the two-pass audit are
+closed with regression proof (non-vacuous, stash-verified) and runtime proof
+(native smoke test against a freshly rebuilt binary, two restore drills
+against real production data, full vitest/cargo suites). The invariants
+Stage 1 targeted — duplicate writes, fabricated success claims, cross-project
+data leakage, unenforced trust boundaries, silently-failed migrations,
+false-positive Undo — are now proven true at the runtime level the original
+audit specifically distrusted static/mocked tests for.
+
+**Condition: pull F5 (the unauthenticated write endpoints) forward before or
+alongside the start of Stage 2**, rather than queuing it behind general
+cleanup work. It is the one remaining defect in this document that is live,
+requires no special access to trigger, and directly contradicts a security
+guarantee the codebase claims for itself (`CLAUDE.md`'s CORS/CSP framing).
+Nothing else in §12.5 is comparably urgent — F6 needs a product decision
+before it can be worked at all, F3/F8/N8/N10/N4-mislabeling are real but
+none are externally triggerable or safety-critical in the way F5 is.
+
+**Do not call the application READY.** Stage 1 is the critical-invariant
+remediation phase, and it closed exactly what it targeted. It did not
+attempt, and this report does not claim: external API hardening (F5), the
+backup-portability product question (F6), dead-code removal (F3/F8),
+orphan-on-delete cleanup (N10), multi-instance safety (N8), or completing
+the audit-trail relabeling (N4). Those are Stage 2's starting list, with F5
+elevated ahead of the rest for the reason above.
