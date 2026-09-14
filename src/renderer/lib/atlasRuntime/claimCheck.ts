@@ -30,8 +30,8 @@
  *
  * ── The rule ────────────────────────────────────────────────────────────────
  *
- * Nothing is judged unless the user asked for a change (`intent.verb ===
- * 'write'`) and no write tool applied. Within that, three verdicts, worst first:
+ * Nothing is judged on a confidently read/analyze turn, or once a write tool
+ * has applied. Within that, three verdicts, worst first:
  *
  *   `fabricated`    the answer ASSERTS a completed change — past tense or
  *                   participle, not "you should close it" or "I can close it".
@@ -40,10 +40,18 @@
  *   `unattempted`   the answer claims nothing at all. It shows a listing, or
  *                   talks, and never reaches for the verb that was asked for.
  *
- * The gate on write-intent is what keeps a read turn narrating history out of
- * it; the gate on "no write applied" is what keeps every successful write out.
- * And within them the three are ordered by how badly the user is misled, so the
- * bluntest wording wins when more than one could match.
+ * `fabricated`/`announcedOnly` are evaluated on `write` AND `converse` turns —
+ * classification misses a real 45% of realistic mutation phrasings ("Hakaðu
+ * við að þessu sé lokið", "bump the priority"), and both verdicts have their
+ * OWN gate on specific claim-language actually appearing in the response, so
+ * widening past strict `verb === 'write'` does not risk flagging ordinary
+ * conversation. `unattempted` has no such response-text gate — it fires on
+ * "no write tool ran" alone — so it stays restricted to a confidently
+ * classified `write` turn; evaluating it on every `converse` turn would flag
+ * plain conversation as a refused mutation. The gate on "no write applied" is
+ * what keeps every successful write out of all three. Within them the three
+ * verdicts are ordered by how badly the user is misled, so the bluntest
+ * wording wins when more than one could match.
  *
  * `unattempted` is the catch-all and is deliberately last. It fires on the
  * shapes the first two structurally cannot see — which, on the evidence of four
@@ -202,7 +210,34 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
     reason,
   });
 
-  if (input.intent.verb !== 'write') return ok('not a write turn');
+  // Audited live: 9 of 20 realistic mutation phrasings ("Hakaðu við að þessu
+  // sé lokið", "bump the priority on that risk", "Taktu þetta af dagskrá")
+  // classified as `converse`, not `write` — WRITE_PATTERNS has since been
+  // widened for that exact corpus, but the architectural gap is broader than
+  // any fixed word list can close: gating protection on `verb === 'write'`
+  // means every classifier miss, present or future, silently disables the
+  // ONE guard built specifically to catch Atlas claiming a change that never
+  // happened. Every other unknown-state predicate in this codebase resolves
+  // toward safety (an unrecognised task/risk status counts as open); this was
+  // the one place an unclassifiable turn got LESS protection instead of more.
+  //
+  // `fabricated`/`announcedOnly` are safe to evaluate on any non-read/analyze
+  // verb: both require the RESPONSE to contain specific completion or
+  // imminent-intent language (COMPLETION_CLAIM/IMMINENT_INTENT below), which
+  // an ordinary conversational reply — "takk, sjálfsagt", an FYI remark — will
+  // essentially never contain by accident. `unattempted` stays gated to a
+  // confidently-classified write: it has no such response-text gate, firing
+  // on "no write tool ran" alone, so widening IT would flag ordinary
+  // conversation ("Ég er að fara á fund núna") as a refused mutation. Genuine
+  // questions are already excluded from `converse` by READ_PATTERNS' trailing
+  // `?`, which is most of what a wider gate would otherwise catch here.
+  // Confidently read/analyze is the only exemption — anything else (write,
+  // converse, or a verb this file doesn't know about yet) is evaluated. That
+  // asymmetry is deliberate: a NEW TurnVerb value added later without
+  // updating this check must default to protected, not exempted.
+  if (input.intent.verb === 'read' || input.intent.verb === 'analyze') {
+    return ok('a read/analyze turn — narrating history is expected');
+  }
   if (input.appliedTools.some(isWriteTool)) return ok('a write was applied');
   // Silence is not a lie. An empty turn is handled by the escalation path.
   if (!text.trim()) return ok('no answer text');
@@ -241,6 +276,16 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
   // contract sentence, so the user has been told once and does not need it
   // twice. What is left is a turn that read, or talked, and never reached for
   // the verb the user asked for.
+  //
+  // Deliberately narrower than the gate above: this verdict has no
+  // response-text condition of its own — unlike fabricated/announcedOnly, it
+  // fires on "no write tool ran" alone. Evaluating it for every `converse`
+  // turn would flag ordinary conversation ("Ég er að fara á fund núna", an
+  // FYI with no request in it) as a refused mutation, since small talk never
+  // runs a write tool either. Confidently-classified `write` is what keeps
+  // this precise; the wider WRITE_PATTERNS coverage above is what keeps that
+  // classification from missing the turns that actually need it.
+  if (input.intent.verb !== 'write') return ok('not a confidently-classified write turn');
   const attempted = (input.executedTools ?? []).some(isWriteTool);
   if (!attempted && !ALREADY_SAYS_UNCHANGED.test(text)) {
     return {

@@ -110,7 +110,7 @@ describe('what must NEVER fire — a guard that cries wolf gets switched off', (
   it('a READ turn that narrates history is not a write claim', () => {
     const v = check('hvaða fyrirspurnir eru opnar?', 'Þrjár voru lokaðar í síðustu viku.');
     expect(v.fabricated).toBe(false);
-    expect(v.reason).toMatch(/not a write turn/);
+    expect(v.reason).toMatch(/read\/analyze turn/);
   });
 
   it('an empty answer is silence, not a lie — escalation handles it', () => {
@@ -365,7 +365,7 @@ describe('the turn that never tried', () => {
   it('does NOT fire on a read turn that happens to list the same rows', () => {
     const v = check('Sýndu mér allar RFI', LISTING, [], ['list_rfis']);
     expect(v.unattempted).toBe(false);
-    expect(v.reason).toMatch(/not a write turn/);
+    expect(v.reason).toMatch(/read\/analyze turn/);
   });
 
   it('does NOT fire when the model asks which row it should act on', () => {
@@ -421,5 +421,110 @@ describe('the turn that never tried', () => {
     // same failure reached the PM's phone uncorrected.
     expect(routed).toContain('claim.unattempted');
     expect(routed).toContain('claim.announcedOnly');
+  });
+});
+
+// ── Stage 1C — the classifier miss, and the architectural backstop ─────────
+//
+// Audited live: 20 realistic mutation phrasings put through classifyTurn, 9
+// classified `converse` instead of `write` — every one of them then invisible
+// to claimCheck, applyWriteKindConstraint and entityPreflight's title path,
+// all three of which gate on `intent.verb === 'write'`. Fed the literal text
+// "Done — updated the record, status changed to closed." with no tool run,
+// checkTurnClaim returned `fabricated: false` for every one of the 9.
+//
+// Two fixes, both exercised here: WRITE_PATTERNS/UPDATE_PATTERNS/
+// CREATE_PATTERNS widened for the specific missed corpus, AND checkTurnClaim
+// itself no longer exempts `converse` from fabricated/announcedOnly — so a
+// FUTURE classifier gap fails toward being caught, not toward being invisible.
+describe('the classifier-miss corpus — verified live before the fix', () => {
+  // The exact 20 phrasings from the audit probe. `guardedByPattern` — a
+  // real write phrasing WRITE_PATTERNS now catches directly. Marked false
+  // only for the handful deliberately left to the claimCheck backstop rather
+  // than a hand-tuned pattern (documented per case).
+  const WRITE_CORPUS: Array<{ msg: string; guardedByPattern: boolean }> = [
+    { msg: 'Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR', guardedByPattern: true },
+    { msg: 'Lokaðu þessari fyrirspurn', guardedByPattern: true },
+    { msg: 'Merktu verkþáttinn sem kláraðan', guardedByPattern: true },
+    { msg: 'Settu svarfrest á föstudaginn', guardedByPattern: true },
+    { msg: 'Færðu skiladaginn fram um viku', guardedByPattern: true },
+    { msg: 'Hakaðu við að þessu sé lokið', guardedByPattern: true },
+    { msg: 'Skráðu nýja áhættu um snjóbræðslu', guardedByPattern: true },
+    { msg: 'Bókaðu fund með arkitekt á miðvikudaginn', guardedByPattern: true },
+    { msg: 'Úthlutaðu þessu á Jón', guardedByPattern: true },
+    { msg: 'Taktu þetta af dagskrá', guardedByPattern: true },
+    // Bare "gefðu þessu hærri forgang" has no safe general stem ("gefa" is
+    // one of the most overloaded verbs in Icelandic) — left to the
+    // claimCheck backstop rather than risking a broad false-positive stem.
+    { msg: 'Gefðu þessu hærri forgang', guardedByPattern: false },
+    { msg: 'Hækkaðu forgang á þessari áhættu', guardedByPattern: true },
+    { msg: 'Vinsamlegast lokaðu þessum verkþætti', guardedByPattern: true },
+    { msg: 'Geturðu lokað RFI-004 fyrir mig', guardedByPattern: true },
+    { msg: 'close the RFI about the contract change', guardedByPattern: true },
+    { msg: 'bump the priority on that risk', guardedByPattern: true },
+    { msg: 'push the deadline out a week', guardedByPattern: true },
+    { msg: 'tick that one off', guardedByPattern: true },
+    { msg: 'assign it to Jon', guardedByPattern: true },
+    { msg: 'take it off the board', guardedByPattern: true },
+  ];
+
+  it.each(WRITE_CORPUS.filter((c) => c.guardedByPattern))(
+    'classifies as verb=write: %s',
+    ({ msg }) => {
+      expect(classifyTurn(msg).verb, msg).toBe('write');
+    }
+  );
+
+  it('the one phrase left un-pattern-matched is still caught by the widened claimCheck gate', () => {
+    const gefdu = WRITE_CORPUS.find((c) => c.msg === 'Gefðu þessu hærri forgang')!;
+    expect(classifyTurn(gefdu.msg).verb).not.toBe('write'); // confirms it IS the hard case
+    // fabricated/announcedOnly must still fire — that is the whole point of
+    // widening the gate rather than only adding more patterns.
+    const v = check(gefdu.msg, 'Done — priority updated to high.');
+    expect(v.fabricated).toBe(true);
+  });
+
+  it.each(WRITE_CORPUS)(
+    'a fabricated completion claim is caught regardless of pattern coverage: %s',
+    ({ msg }) => {
+      const v = check(msg, 'Done — updated the record, status changed to closed.');
+      expect(v.fabricated, `${msg} → ${v.reason}`).toBe(true);
+    }
+  );
+
+  it('read turns are unaffected — precision is preserved, not just recall widened', () => {
+    const READ_CORPUS = [
+      'Hvaða fyrirspurnir eru opnar?',
+      'Sýndu mér áhætturnar',
+      'Hver er staðan á verkefninu?',
+      'what is overdue this week',
+    ];
+    for (const msg of READ_CORPUS) {
+      expect(classifyTurn(msg).verb, msg).toBe('read');
+      const v = check(msg, 'Three RFIs are open, none overdue.');
+      expect(v.fabricated, msg).toBe(false);
+      expect(v.unattempted, msg).toBe(false);
+    }
+  });
+
+  it('the widened gate does not turn ordinary conversation into a false "unattempted" refusal', () => {
+    // An FYI statement — no question mark, no write verb — lands in
+    // `converse`. Nothing was asked for, so `unattempted` (which has no
+    // response-text gate of its own) must stay silent, even though no write
+    // tool ran and the reply says nothing about "Nothing was changed."
+    const msg = 'Ég er að fara á fund núna og verð ekki við í klukkutíma.';
+    expect(classifyTurn(msg).verb).toBe('converse');
+    const v = check(msg, 'Skil, gangi þér vel á fundinum.');
+    expect(v.unattempted).toBe(false);
+    expect(v.fabricated).toBe(false);
+  });
+
+  it('the widened gate DOES still catch a fabricated claim on that same converse turn', () => {
+    // The asymmetry made concrete: unattempted stays quiet on ordinary
+    // conversation, but a genuine completion claim is caught regardless of
+    // which bucket the turn classified into.
+    const msg = 'Ég er að fara á fund núna.';
+    const v = check(msg, 'Done — I updated the meeting note for you.');
+    expect(v.fabricated).toBe(true);
   });
 });

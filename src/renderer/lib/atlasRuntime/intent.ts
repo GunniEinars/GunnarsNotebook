@@ -224,15 +224,24 @@ const WRITE_PATTERNS: RegExp[] = [
   // Icelandic imperatives and their infinitives.
   /\b(?:búðu|búa)\s+til/iu,
   // Again no `\\b` — every one of these begins or ends on a non-ASCII letter.
-  /(?<!\p{L})(?:stofn|skrá|bætt|bæta|breytt|breyta|uppfær|loka|eyð|sett|setja|fær|merk|úthlut|tengd|tengja)\p{L}*/iu,
+  /(?<!\p{L})(?:stofn|skrá|bætt|bæta|breytt|breyta|uppfær|loka|eyð|sett|setja|fær|merk|úthlut|tengd|tengja|hækk|lækk|hak|bóka)\p{L}*/iu,
   // "Minntu mig á …" asks Atlas to CREATE a reminder. Matched as whole words
   // rather than a `minn` stem, because `minn`/`mín`/`mitt` is also the
   // possessive — a stem here would make "verkefnið mitt" a write request.
   /(?<!\p{L})minntu(?!\p{L})/iu,
   /(?<!\p{L})minna\s+(?:mig|okkur)(?!\p{L})/iu,
   /(?<!\p{L})nýtt?(?!\p{L})\s+\p{L}+/iu,
-  // English.
-  /\b(?:create|add|make|new|update|change|set|edit|close|delete|remove|assign|move|mark|log|record|schedule|re-?baseline|reschedule)\b/i,
+  // "taktu <x> af <y>" — remove from a list/agenda/board. "taka" alone is far
+  // too common a verb to stem ("taka mynd", "taka þátt"); this compositional
+  // shape (imperative "taktu" ... "af") is what a PM actually types for it.
+  /(?<!\p{L})taktu\s+\p{L}+.{0,20}\s+af(?!\p{L})/iu,
+  // English. `bump`/`tick … off` verbs a 4B PM assistant sees constantly for
+  // "raise priority" / "mark done" and neither stems onto anything above.
+  /\b(?:create|add|make|new|update|change|set|edit|close|delete|remove|assign|move|mark|log|record|schedule|re-?baseline|reschedule|bump|tick)\b/i,
+  // "push the deadline (out/back)", "take it/that off (the board/list/agenda)" —
+  // idiomatic English for update/remove that "push"/"take" alone would over-match.
+  /\bpush\s+(?:the\s+|it\s+|that\s+)?\p{L}+(?:\s+\p{L}+){0,2}\s+(?:out|back)\b/iu,
+  /\btake\s+(?:it|this|that)\s+off\b/i,
 ];
 
 /**
@@ -244,6 +253,9 @@ const WRITE_PATTERNS: RegExp[] = [
 const CREATE_PATTERNS: RegExp[] = [
   /(?<!\p{L})(?:búðu\s+til|búa\s+til|stofn|skrá|nýtt|nýja|nýjan|nýr|nýja)\p{L}*/iu,
   /(?<!\p{L})bæta?\s+við(?!\p{L})/iu,
+  // "bókaðu fund" — booking a meeting brings a new calendar entry into
+  // existence; it is a create, not an update to an existing one.
+  /(?<!\p{L})bóka\p{L}*/iu,
   /\b(?:create|add|new|make|register)\b/i,
 ];
 
@@ -254,9 +266,12 @@ const CREATE_PATTERNS: RegExp[] = [
  * so an update verb can never legitimately reach a `create_*` tool.
  */
 const UPDATE_PATTERNS: RegExp[] = [
-  /(?<!\p{L})(?:loka|uppfær|breyt|merk|opna|enduropna|klára|ljúk|samþykk|hafna)\p{L}*/iu,
+  /(?<!\p{L})(?:loka|uppfær|breyt|merk|opna|enduropna|klára|ljúk|samþykk|hafna|hækk|lækk|hak)\p{L}*/iu,
   /(?<!\p{L})set(?:ja|tu)(?!\p{L})/iu,
-  /\b(?:update|close|change|set|mark|move|reopen|resolve|approve|reject|complete)\b/i,
+  /(?<!\p{L})taktu\s+\p{L}+.{0,20}\s+af(?!\p{L})/iu,
+  /\b(?:update|close|change|set|mark|move|reopen|resolve|approve|reject|complete|bump|tick)\b/i,
+  /\bpush\s+(?:the\s+|it\s+|that\s+)?\p{L}+(?:\s+\p{L}+){0,2}\s+(?:out|back)\b/iu,
+  /\btake\s+(?:it|this|that)\s+off\b/i,
 ];
 
 const DELETE_PATTERNS: RegExp[] = [
