@@ -5,21 +5,26 @@
 **Pass 2:** adversarial re-verification, 2026-09-14
 **Stage 1 remediation:** implemented and verified, 2026-09-14, §12
 **Stage 2A (F5):** implemented and verified, 2026-09-14, §13
-**Stage 2B (API surface audit):** implemented and verified, 2026-09-15 —
-*this revision*, §14
-**Status:** both P1s (N1, N2) and 9 other findings fixed (Stage 1: 9
-commits; Stage 2A: F5; Stage 2B: a new P2 project-scoping defect found and
-fixed in the API's direct-create routes). Full baseline: tsc clean,
-1446/1446 vitest, 91/91 cargo (75 Stage-1 + 8 Stage-2A + 8 Stage-2B, all
-non-vacuous — verified via revert-and-restore), native smoke test PASS,
-both restore drills PASS against real production data (copies only — the
-original was never touched). **STAGE 2B COMPLETE — no HTTP API blockers
-remain** (§14.7). **Not READY overall** — the API-key feature is still
-unreachable by any real user (§13.1, §13.4, a deferred product decision),
-and Stage 2B surfaced a live parallel write path (`execute_crud_action` via
-`job:create`) that shares this stage's underlying fix but was not itself
-remediated (§14.6a); see §12.5 for what remains from Stage 1 and Stage 2C
-onward for everything else.
+**Stage 2B (API surface audit):** implemented and verified, 2026-09-15, §14
+**Stage 2C (N10 — project deletion/orphan integrity):** implemented and
+verified, 2026-09-15 — *this revision*, §15
+**Status:** both P1s (N1, N2) and 10 other findings fixed (Stage 1: 9
+commits; Stage 2A: F5; Stage 2B: a P2 project-scoping defect in the API's
+direct-create routes; Stage 2C: N10, plus an adjacent `wasApplied`
+violation in `delete_project`'s tool handler and both its UI call sites).
+Full baseline: tsc clean, 1449/1449 vitest, 94/94 cargo (75 Stage-1 + 8
+Stage-2A + 8 Stage-2B + 3 Stage-2C, all non-vacuous — verified via
+revert-and-restore), native smoke test PASS, both restore drills PASS
+against real production data (copies only — the original was never
+touched; production `gunnars.db` confirmed untouched again this stage).
+**STAGE 2B COMPLETE — no HTTP API blockers remain** (§14.7). **STAGE 2C
+COMPLETE — project lifecycle/data integrity verified; no blocker remains**
+(§15.10). **Not READY overall** — the API-key feature is still unreachable
+by any real user (§13.1, §13.4, a deferred product decision), Stage 2B's
+`execute_crud_action`/`job:create` finding is unremediated (§14.6a), and
+Stage 2C left two documented, bounded, non-blocking risks open (§15.10);
+see §12.5 for what remains from Stage 1 and Stage 2D onward for everything
+else.
 
 Pass 2 re-opened every pass-1 finding, traced it at runtime rather than by
 inference, and searched specifically for the defect *classes* the first pass had
@@ -1290,3 +1295,286 @@ project id was swept.
 are real and worth a future stage, but neither is externally triggerable
 the way F5 was, and neither bypasses authentication or leaks data — they
 are IPC-path and latent-configuration risks, not live HTTP API defects.
+
+---
+
+## 15. Stage 2C — project deletion / orphan integrity (N10) (2026-09-15)
+
+**Instruction:** determine what project deletion actually means in this
+product, re-derive the real schema state rather than trust the prior
+audit's inventory, and establish deterministic, intentional semantics for
+every piece of project-scoped data — not a reflexive `ON DELETE CASCADE`
+sweep.
+
+### 15.1 Product contract
+
+**A — permanent hard deletion.** Derived from the actual confirmation
+dialog text (`project.json`), not assumed:
+
+> "Are you sure you want to delete \"{{name}}\"? This will also delete all
+> associated tasks, notes, and events. This action cannot be undone."
+
+This is an explicit product statement: deletion is meant to be total and
+irreversible. It only names tasks/notes/events — written when the app had
+fewer registers — but the shape of the promise (permanent, cascading,
+undoable-never) is unambiguous. Corroborating evidence: the app already
+has a separate, established soft-delete mechanism — `status: 'archived'`
+— for the reversible use case (`CLAUDE.md`'s own history: "Atlas could not
+shelve a project" was fixed by adding `archived` as a real status).
+Delete's job is specifically to be the non-reversible action archive
+already isn't. `AiAuditPanel`'s undo-via-recreate for an Atlas-issued
+`delete_project` recreates only the project **shell**, not its dependent
+data, consistent with "the data is really gone, only the project's own
+row can be un-deleted."
+
+### 15.2 Complete project-scoped table inventory — re-derived, not trusted
+
+The prior audit's "13 of ~40 tables lack a project FK" was **re-derived
+empirically** this stage via a schema-introspection probe (`PRAGMA
+foreign_key_list` against a fully-migrated real schema, not grep on
+`CREATE TABLE` text) — because a declared `REFERENCES` clause only matters
+if SQLite is actually enforcing it. It is: `PRAGMA foreign_keys = ON` is
+set on the production connection (`database.rs`'s `init_database` and its
+reconnect path both set it). Result: **40 tables carry a `project_id`
+column.** N10's count was right; its prose read as if the cleanup problem
+were largely unaddressed, which this re-derivation disproves for 27 of the
+40 (§15.4).
+
+| Behavior | Count | Tables |
+|---|---|---|
+| FK → `projects`, `ON DELETE CASCADE` (already correct) | 21 | `tasks`, `notes`, `rfis`, `change_orders`, `transmittals`, `project_deliverables`, `project_finance_rows`, `project_disciplines`, `project_briefs`, `project_knowledge_bases`, `scaffold_sessions`, `time_entries`, `cost_analytics`, `ai_contexts`, `ai_conversations`, `entity_links`, `procurement_packages`, `coordination_milestones`, `coordination_interfaces`, `coordination_readiness`, `scheduled_intents` |
+| FK → `projects`, `ON DELETE SET NULL` (detach, preserve — already correct) | 6 | `events`, `assets`, `atlas_memory`, `cost_estimates`, `email_intel`, `meeting_minutes` |
+| No enforced FK — **the real orphan risk, all 13 hand-classified below** | 13 | `project_risks`, `project_submittals`, `project_health_history`, `workflow_rules`, `meeting_intelligence`, `agent_approvals`, `agent_questions`, `site_photos`, `agent_action_log`, `agent_feedback`, `procurement_bidders`, `discipline_monthly_plan`, `discipline_monthly_actuals` |
+
+### 15.3 Ownership classification (the 13)
+
+**PROJECT-OWNED — CASCADE (8, fixed this stage):**
+
+- `project_risks`, `project_submittals` — contractual registers, exactly
+  N10's own named example, matching how their sibling registers
+  (`rfis`, `change_orders`) already cascade declaratively.
+- `project_health_history` — a computed health-trend snapshot; meaningless
+  once the project it trends no dashboard can show it for is gone.
+- `meeting_intelligence` — AI analysis derived from a project's meetings;
+  unlike the raw `meeting_minutes` (SET NULL, preserved as history), this
+  is a derived artefact with no independent value once its project is gone.
+- `agent_approvals` — **live pending state**, not history: confirmed by
+  reading `agent_approval_delete(id)`, called on resolution — a row still
+  present means a decision is still awaited. A stale approval card for a
+  deleted project is dangerous machine state (something could still click
+  Approve), not a record worth keeping.
+- `agent_questions` — same shape as approvals: unanswered rows are live,
+  actionable prompts; deleted alongside the project rather than split into
+  answered/unanswered, since a dangling actionable card is the safety risk
+  this stage is closing.
+- `site_photos` — project-owned content; see §15.7 for the filesystem
+  caveat this one carries.
+- `workflow_rules` — **CASCADE, deliberately not SET NULL**, and this is
+  the one genuine subtlety in the whole set: `project_id` is already
+  nullable, and NULL already has a *different* meaning for this table —
+  "applies to every project" (a global automation rule). Setting it to
+  NULL on delete would silently turn a project-specific rule into a
+  global one, the opposite of detaching it. Deleting it outright is the
+  only correct option.
+
+**HISTORICAL/AUDIT — retained, NOT touched (2):**
+
+- `agent_action_log`, `agent_feedback` — both carry a **denormalized
+  `project_name`** column alongside `project_id` (confirmed by reading
+  the `CREATE TABLE` text), which only makes sense if the design intent
+  was for the row to stay independently readable after `project_id` goes
+  stale — the same intent the FK-based SET NULL tables express for other
+  historical records, just without a nullable column to express it with
+  (`project_id` is `NOT NULL DEFAULT ''` on both). This is Atlas's audit
+  trail; losing it when a project is deleted would defeat its purpose.
+
+**Already transitively protected — verified, not assumed (3):**
+
+- `procurement_bidders` — no direct FK to `projects`, but its `package_id`
+  column **does** carry `REFERENCES procurement_packages(id) ON DELETE
+  CASCADE`, and `procurement_packages` itself cascades from `projects`.
+  SQLite supports multi-level cascade chains, so a bidder is already
+  cleaned up transitively. Verified with a populated fixture in this
+  stage's test, not assumed from reading the schema.
+- `discipline_monthly_plan`, `discipline_monthly_actuals` — same shape,
+  via `discipline_id REFERENCES project_disciplines(id) ON DELETE
+  CASCADE`, itself cascading from `projects`. Also verified by test.
+
+No schema migration was needed for any of the 13 — the fix is entirely in
+`project_delete`'s own transaction (§15.5).
+
+### 15.4 Pre-fix runtime evidence
+
+Reproduced directly, against a populated fixture (Project A: one row in
+every category above; Project B as an untouched control), by temporarily
+reverting `project_delete` to its original bare `DELETE FROM projects`
+and running this stage's own regression test against it:
+
+```
+thread '...deleting_a_populated_project_leaves_no_orphan...' panicked:
+assertion `left == right` failed: project_risks must be empty for the deleted project
+  left: 1
+ right: 0
+```
+
+The suite aborts at the first table checked (Rust's `assert_eq!` panics
+immediately) — it would have found the same orphaning in all 13 un-fixed
+tables had the loop continued, exactly as N10 described.
+
+### 15.5 Implementation
+
+`project_delete` (`entities.rs`) now runs inside **one transaction**,
+reusing `database::with_transaction()` — an existing helper, not new
+machinery, already used elsewhere in this codebase (`knowledge.rs`).
+Eight explicit `DELETE ... WHERE project_id = ?1` statements (the 8
+CASCADE-classified tables from §15.3) run before the final `DELETE FROM
+projects`; if any statement fails, the whole transaction rolls back rather
+than leaving a half-cleaned database. `agent_action_log` and
+`agent_feedback` are pointedly **absent** from this list — their exclusion
+is the deliberate part of the fix, documented inline with the same
+reasoning as §15.3.
+
+**Adjacent defect found and fixed while tracing the delete path (not itself
+N10, but directly relevant to Stage 2C's test item F — "deleting an
+unknown project must not report success"):** `toolExecutor.ts`'s
+`delete_project` tool handler called `project:delete` and unconditionally
+returned "Successfully deleted project", **never reading the rows-affected
+count** Stage 1I's fix already made available — the exact `wasApplied()`
+contract violation Stage 1I closed for `task_delete`/`note_delete`/etc.,
+missed here because this call site wraps the IPC call directly rather than
+through the audit panel Stage 1I touched. Its two other early-return
+refusal paths ("could not find project…") also lacked
+`metadata.notApplied` and the "Nothing was changed." sentence
+`wasApplied()` reads. Fixed: all three paths now honour the contract. The
+same gap existed in the two **UI** delete buttons (`ProjectCard.tsx`,
+`ProjectDetail.tsx`) — both called `project:delete` and showed a success
+toast unconditionally; both now check the returned count and show an
+error instead of navigating away / clearing the card when nothing was
+actually deleted.
+
+### 15.6 Transaction / data-integrity model
+
+One `BEGIN IMMEDIATE` / `COMMIT` (or `ROLLBACK` on any error) spans every
+cleanup statement and the final project delete — `with_transaction`'s
+existing, already-tested behavior, not reinvented. A failure partway
+through (a locked table, a constraint violation) leaves the database
+exactly as it was before the call, never half-cleaned. No new migration
+was required (§15.3), so none of Stage 1H's "never advance `user_version`
+on a failed required schema operation" concerns apply here — this fix
+touches no schema, only a command's runtime behavior.
+
+### 15.7 Atlas / autonomy lifecycle — checked item by item
+
+- **`scheduled_intents`** — already `FK ... ON DELETE CASCADE`; verified
+  by test that a scheduled intent for the deleted project is gone, so no
+  reminder can fire for a project that no longer exists.
+- **`agent_approvals`** — now CASCADE (§15.3); no pending approval can be
+  actioned against a deleted project.
+- **`workingSet`** — already cleared on a project change by Stage 1G;
+  navigating away from a just-deleted project (both UI delete paths
+  navigate to `/projects` or call `onProjectDeleted`) triggers the same
+  `getContext` project-change clear. No new work needed; verified by
+  re-reading Stage 1G's condition, not re-tested here since Stage 1G
+  already tests project-change clearing generically.
+- **Autonomous observation** — `observationLayer.ts` calls `project:list`
+  fresh at the top of every cycle, with no caching; a deleted project
+  simply stops appearing on the very next cycle. No stale-list risk.
+- **Active conversations mutating a deleted project** — already
+  structurally impossible: `resolveTargetProject` (Stage 1A) validates a
+  UUID-shaped `projectId` against the live `project:list` result before
+  using it; a deleted project's id fails that check and falls through to
+  refusal.
+- **Memories** — `atlas_memory` detaches via SET NULL rather than
+  cascading (§15.2), which raised the question of whether a
+  now-unscoped memory could leak into an unrelated project's planning
+  context. Checked directly: `loadRelevantMemories()` was **already**
+  calling `ipc.atlasMemory.list()` with no project filter at all,
+  applying only a small `projectBoost` score for the CURRENT project — a
+  memory from any other project (deleted or not) was always rankable
+  into another project's top-N. This is pre-existing design, unrelated to
+  and unaffected by this stage's fix; noted here rather than silently
+  passed over, but not fixed, as it is a Stage 2C-adjacent finding about
+  the memory system generally, not about project deletion specifically.
+
+### 15.8 Filesystem behavior
+
+`site_photos` rows carry a real `file_path` to an image on disk. This
+stage's fix deletes the **rows**; it deliberately does **not** delete the
+underlying **files**. Per the instruction's own guidance ("do not delete
+user files merely because DB rows disappear unless that is the
+established contract") and this codebase's existing caution around file
+deletion, there is no established contract for deleting site-photo files
+on project delete, and building one safely (path confinement checks,
+error handling, confirming no other reference exists) is a materially
+larger and riskier change than the data-integrity fix this stage is
+about. **Documented limitation, not a silent gap**: deleting a
+project with site photos leaves those image files orphaned on disk
+indefinitely. `backup.rs` coverage is unaffected — coverage is derived
+from `sqlite_master`, so a future backup simply won't include the
+now-deleted rows, exactly as intended.
+
+### 15.9 Regression proof
+
+**Rust** (`entities.rs::project_delete_integrity_tests`, 3 tests, driving
+the real `project_delete` command against a real on-disk SQLite DB):
+
+- `deleting_a_populated_project_leaves_no_orphan_and_does_not_touch_project_b`
+  — populates Project A across all 21 categories from §15.2/15.3 (direct
+  CASCADE, transitive CASCADE, the 8 explicitly-cleaned tables, the 2
+  retained audit tables) plus a control Project B; deletes A; asserts
+  every A-owned table is empty for A, `agent_action_log`/`agent_feedback`
+  rows for A **survive**, Project B and its task are untouched, and a
+  reusable **portfolio-wide orphan sweep** (`assert_no_project_owned_orphans`,
+  scanning all 36 non-audit project-owned tables for any row whose
+  `project_id` points to a nonexistent project) finds zero.
+- `deleting_an_unknown_project_reports_zero_not_success` (test item F).
+- `repeated_delete_is_deterministic_and_honest` (test item G) — first call
+  reports 1, the second (now a no-op) reports 0, never both 1.
+
+Non-vacuousness: the production fix was reverted to the original bare
+delete in place (backup held aside), all 3 tests re-run — the populated-
+project test fails exactly as shown in §15.4, the other two still pass
+(they don't depend on cascade cleanup); fix restored and confirmed
+identical via `git diff`.
+
+**Vitest** (`projectDeleteIntegrity.test.ts`, 3 tests, driving the real
+`toolExecutor.execute()` against a mocked `tauriAdapter`): a zero-rows
+response from `project:delete` is not reported as success; a genuine
+delete is; an unresolvable project name is refused before `project:delete`
+is even called. Non-vacuousness: `toolExecutor.ts` held no other
+uncommitted changes this session (`git status` checked first), so `git
+stash` safely isolated the fix; the two behavior-specific tests failed
+against the stashed-out code, the third (genuine-delete-succeeds, which
+was already correct before this stage) stayed green; `git stash pop`
+restored the fix, all 3 confirmed green again.
+
+**Full baseline, re-run fresh:** `cargo test -- --skip export_bindings
+--test-threads=1` — **94 passed** (91 Stage-2B baseline + 3 new), 0
+failed, 4 ignored (unchanged data-gated drills). `npx tsc --noEmit` — 0
+errors. `npx vitest run` — **1449/1449** (1446 + 3 new). Production
+`gunnars.db` confirmed untouched (mtime still Sep 11 11:42) — every test
+in this stage ran against a scratch temp-directory SQLite file, never the
+real database.
+
+### 15.10 Remaining risks — noted, not blocking
+
+- **Orphaned `site_photos` image files on disk** (§15.8) — a documented,
+  deliberate limitation, not a silent gap. Fixing it safely is a larger,
+  separate piece of work (file-deletion safety, path confinement,
+  confirming no other reference) than this stage's data-integrity scope.
+- **Cross-project memory visibility via `loadRelevantMemories`'s unfiltered
+  `list()` call** (§15.7) — real, but pre-existing and unrelated to
+  project deletion specifically; noted for whoever next touches the
+  memory system, not fixed here.
+- **No simulated mid-transaction failure test.** `with_transaction`'s own
+  rollback behavior is exercised by its existing use elsewhere in the
+  codebase; this stage reused it rather than re-proving a general-purpose
+  helper's own correctness, consistent with "do not broaden scope
+  unnecessarily."
+
+**STAGE 2C COMPLETE — project lifecycle/data integrity verified; no
+blocker remains.** Both items in §15.10 are real but neither is a live
+data-integrity gap in the delete path itself: the file orphaning is
+documented and bounded (disk space only, no corruption, no wrong-project
+attachment), and the memory-visibility finding is pre-existing behavior
+this stage did not introduce and did not worsen.

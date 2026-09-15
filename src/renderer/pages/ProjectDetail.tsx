@@ -261,7 +261,14 @@ export function ProjectDetail() {
     if (!project) return;
     setDeleting(true);
     try {
-      await tauriAdapter.invoke<any>('project:delete', project.id);
+      // project:delete returns the real rows-affected count (Stage 1I) —
+      // a stale/already-gone project must not be reported as deleted, and
+      // must not navigate away as if this page's own delete had worked.
+      const rowsDeleted = (await tauriAdapter.invoke<number>('project:delete', project.id)) ?? 0;
+      if (rowsDeleted === 0) {
+        toast.error(t('project:deleteFailedTitle'), t('project:deleteProjectFailedDetail'));
+        return;
+      }
       toast.success(t('project:projectDeleted'), t('project:pdProjectDeletedDetail'));
       navigate('/projects');
     } catch (error) {

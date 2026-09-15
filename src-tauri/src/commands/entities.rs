@@ -265,7 +265,325 @@ pub fn project_delete(id: String) -> Result<usize, String> {
     // Rows affected — see task_delete's comment; same Undo-correctness fix.
     // Also the thing that made "delete a non-existent project reports
     // success" possible.
-    database::execute("DELETE FROM projects WHERE id = ?1", &[&id]).map_err(|e| e.to_string())
+    //
+    // Stage 2C (N10): most project-scoped tables already clean themselves
+    // up via a declared `REFERENCES projects(id) ON DELETE CASCADE/SET
+    // NULL` — SQLite enforces it, `PRAGMA foreign_keys = ON` is set on this
+    // connection (see `init_database`). The 8 tables deleted explicitly
+    // below are exactly the ones the Stage 2C schema probe found with NO
+    // enforced FK to `projects` at all, each hand-classified as
+    // project-owned data with no meaning once the project is gone —
+    // matching the same register-cascade behaviour their siblings
+    // (`rfis`, `change_orders`, `project_deliverables`) already get
+    // declaratively. `procurement_bidders`, `discipline_monthly_plan` and
+    // `discipline_monthly_actuals` also lack a *direct* FK to `projects`
+    // but are already transitively cascaded via `package_id`/
+    // `discipline_id`, verified by test, so they need no explicit line
+    // here. `workflow_rules.project_id` is nullable and NULL already means
+    // "applies to every project" — SET NULL would silently turn a
+    // project-specific rule into a global one, so it is deleted outright,
+    // not detached. `agent_action_log` and `agent_feedback` are
+    // deliberately NOT touched: they are the audit trail and are meant to
+    // outlive the project that produced them, the same intent the
+    // FK-based SET NULL tables (`atlas_memory`, `email_intel`,
+    // `meeting_minutes`) already express for other historical records.
+    //
+    // One transaction: a permanent delete must not leave the database
+    // half-cleaned if any one statement fails.
+    database::with_transaction(|conn| {
+        conn.execute("DELETE FROM project_risks WHERE project_id = ?1", params![&id])
+            .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM project_submittals WHERE project_id = ?1", params![&id])
+            .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM project_health_history WHERE project_id = ?1", params![&id])
+            .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM workflow_rules WHERE project_id = ?1", params![&id])
+            .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM meeting_intelligence WHERE project_id = ?1", params![&id])
+            .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM agent_approvals WHERE project_id = ?1", params![&id])
+            .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM agent_questions WHERE project_id = ?1", params![&id])
+            .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM site_photos WHERE project_id = ?1", params![&id])
+            .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM projects WHERE id = ?1", params![&id])
+            .map_err(|e| e.to_string())
+    })
+}
+
+#[cfg(test)]
+mod project_delete_integrity_tests {
+    //! Stage 2C (N10) — proves database STATE, not just that `project_delete`
+    //! returns `Ok`. Drives the real command against a real on-disk SQLite
+    //! DB, exactly as `coordination_full_round_trip` does. Run serially
+    //! (`--test-threads=1`, already the repo's mandated invocation) — shared
+    //! global DB connection.
+    use super::*;
+    use crate::database;
+    use rusqlite::Connection;
+
+    const PROJECT_A: &str = "aaaaaaaa-1111-4111-8111-111111111111";
+    const PROJECT_B: &str = "bbbbbbbb-2222-4222-8222-222222222222";
+
+    /// Every table the Stage 2C schema probe found carrying a `project_id`
+    /// column, EXCLUDING `agent_action_log` and `agent_feedback` — the two
+    /// deliberately excluded from cleanup because they are the audit trail
+    /// and are meant to survive. A row in any of the rest whose `project_id`
+    /// is non-empty and does not match a real project is an orphan,
+    /// regardless of whether it got there via FK CASCADE/SET NULL or this
+    /// function's explicit cleanup — the reusable integrity assertion
+    /// Stage 2C's brief asked for.
+    const PROJECT_OWNED_TABLES: &[&str] = &[
+        "tasks", "notes", "events", "rfis", "change_orders", "transmittals",
+        "project_risks", "project_submittals", "project_deliverables",
+        "project_finance_rows", "project_disciplines", "discipline_monthly_plan",
+        "discipline_monthly_actuals", "project_health_history", "workflow_rules",
+        "meeting_intelligence", "meeting_minutes", "agent_approvals",
+        "agent_questions", "site_photos", "procurement_packages",
+        "procurement_bidders", "coordination_milestones", "coordination_interfaces",
+        "coordination_readiness", "scheduled_intents", "entity_links",
+        "project_briefs", "project_knowledge_bases", "scaffold_sessions",
+        "time_entries", "cost_analytics", "cost_estimates", "ai_contexts",
+        "ai_conversations", "assets", "atlas_memory", "email_intel",
+    ];
+
+    fn assert_no_project_owned_orphans(conn: &Connection, label: &str) {
+        let mut offenders = Vec::new();
+        for table in PROJECT_OWNED_TABLES {
+            let sql = format!(
+                "SELECT COUNT(*) FROM {} WHERE project_id IS NOT NULL AND project_id != '' \
+                 AND project_id NOT IN (SELECT id FROM projects)",
+                table
+            );
+            let count: i64 = match conn.query_row(&sql, [], |r| r.get(0)) {
+                Ok(c) => c,
+                Err(e) => {
+                    // A table that doesn't exist in this schema version, or
+                    // has no project_id column, is not this check's concern.
+                    if e.to_string().contains("no such") {
+                        continue;
+                    }
+                    panic!("{}: integrity query failed on {}: {}", label, table, e);
+                }
+            };
+            if count > 0 {
+                offenders.push(format!("{} ({} orphaned row(s))", table, count));
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "{}: orphaned project-owned rows found: {}",
+            label,
+            offenders.join(", ")
+        );
+    }
+
+    fn count_where(conn: &Connection, table: &str, project_id: &str) -> i64 {
+        conn.query_row(
+            &format!("SELECT COUNT(*) FROM {} WHERE project_id = ?1", table),
+            params![project_id],
+            |r| r.get(0),
+        ).unwrap_or(-1)
+    }
+
+    /// Populates Project A across every category from Stage 2C's brief —
+    /// direct FK-cascaded tables, transitively-cascaded tables (via a
+    /// secondary FK), the 8 explicitly-cleaned tables, and the 2
+    /// deliberately-retained audit tables — plus a control Project B.
+    fn populate(conn: &Connection) {
+        let now = 1_700_000_000_000i64;
+        conn.execute(
+            "INSERT INTO projects (id, name, status, created_at, updated_at) VALUES (?1,'Project A','active',?2,?2)",
+            params![PROJECT_A, now],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO projects (id, name, status, created_at, updated_at) VALUES (?1,'Project B','active',?2,?2)",
+            params![PROJECT_B, now],
+        ).unwrap();
+
+        // Directly FK-CASCADEd tables (SQLite enforces these already).
+        conn.execute(
+            "INSERT INTO tasks (id, project_id, title, created_at, updated_at) VALUES ('t-a',?1,'Task A',0,0)",
+            params![PROJECT_A],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO notes (id, project_id, title, content, plain_text, created_at, updated_at) VALUES ('n-a',?1,'Note A','','',0,0)",
+            params![PROJECT_A],
+        ).unwrap();
+
+        // The 8 tables this stage's fix cleans up explicitly (no FK at all).
+        conn.execute(
+            "INSERT INTO project_risks (id, project_id, title, created_at, updated_at) VALUES ('risk-a',?1,'Risk A',0,0)",
+            params![PROJECT_A],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO project_submittals (id, project_id, title, created_at, updated_at) VALUES ('sub-a',?1,'Submittal A',0,0)",
+            params![PROJECT_A],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO project_health_history (id, project_id, recorded_date, created_at) VALUES ('phh-a',?1,'2026-09-15',0)",
+            params![PROJECT_A],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO workflow_rules (id, name, project_id, condition_type, action_type, created_at) VALUES ('wr-a','Rule A',?1,'risk_score','notify',0)",
+            params![PROJECT_A],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO meeting_intelligence (id, project_id, notebook_id, analysis, updated_at) VALUES ('mi-a',?1,'kb-1','{}','2026-09-15')",
+            params![PROJECT_A],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO agent_approvals (id, project_id, tool_name, requested_at) VALUES ('appr-a',?1,'create_task',0)",
+            params![PROJECT_A],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO agent_questions (id, project_id, question, asked_at) VALUES ('q-a',?1,'Which vendor?',0)",
+            params![PROJECT_A],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO site_photos (id, project_id, file_name, file_path, created_at, updated_at) VALUES ('photo-a',?1,'p.jpg','/tmp/p.jpg',0,0)",
+            params![PROJECT_A],
+        ).unwrap();
+
+        // Transitively-cascaded tables — no DIRECT FK to projects, but a
+        // secondary FK (discipline_id / package_id) that itself cascades
+        // from projects. Populated to prove the transitive chain actually
+        // fires, not merely assumed from reading the schema.
+        conn.execute(
+            "INSERT INTO project_disciplines (id, project_id, name, created_at, updated_at) VALUES ('disc-a',?1,'Burður',0,0)",
+            params![PROJECT_A],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO discipline_monthly_plan (id, project_id, discipline_id, month, created_at, updated_at) VALUES ('dmp-a',?1,'disc-a','2026-09',0,0)",
+            params![PROJECT_A],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO discipline_monthly_actuals (id, project_id, discipline_id, month, created_at, updated_at) VALUES ('dma-a',?1,'disc-a','2026-09',0,0)",
+            params![PROJECT_A],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO procurement_packages (id, project_id, package_no, name, created_at, updated_at) VALUES ('pkg-a',?1,'PKG-1','Steypa',0,0)",
+            params![PROJECT_A],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO procurement_bidders (id, package_id, project_id, company_name, created_at, updated_at) VALUES ('bid-a','pkg-a',?1,'Verktaki ehf.',0,0)",
+            params![PROJECT_A],
+        ).unwrap();
+
+        // scheduled_intents — declared FK CASCADE; populated to prove Atlas
+        // autonomous state cannot keep firing for a deleted project.
+        conn.execute(
+            "INSERT INTO scheduled_intents (id, project_id, fire_at, created_at, updated_at) VALUES ('si-a',?1,999999999999,0,0)",
+            params![PROJECT_A],
+        ).unwrap();
+
+        // Deliberately-retained audit tables.
+        conn.execute(
+            "INSERT INTO agent_action_log (id, timestamp, project_id, project_name, tool_name, result) VALUES ('log-a',0,?1,'Project A','create_task','success')",
+            params![PROJECT_A],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO agent_feedback (id, tool_name, decision, project_id, created_at) VALUES ('fb-a','create_task','approved',?1,0)",
+            params![PROJECT_A],
+        ).unwrap();
+
+        // Control: Project B has its own task, untouched by anything done to A.
+        conn.execute(
+            "INSERT INTO tasks (id, project_id, title, created_at, updated_at) VALUES ('t-b',?1,'Task B',0,0)",
+            params![PROJECT_B],
+        ).unwrap();
+    }
+
+    /// A. Populated project deletion + B. control project survives +
+    /// C. orphan prevention (via the reusable integrity sweep) + D.
+    /// scheduled/background state, all in one drive against a real DB —
+    /// this is the pre-fix reproduction AND the post-fix proof: the same
+    /// fixture is asserted against both (git-stash-verified below).
+    #[test]
+    fn deleting_a_populated_project_leaves_no_orphan_and_does_not_touch_project_b() {
+        let path_buf = std::env::temp_dir().join(format!("gn_proj_delete_{}.db", std::process::id()));
+        let path = path_buf.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        database::init_database(path).expect("init db");
+
+        {
+            let guard = database::get_connection();
+            let conn = guard.as_ref().unwrap();
+            populate(conn);
+        }
+
+        let deleted = project_delete(PROJECT_A.to_string()).expect("delete succeeds");
+        assert_eq!(deleted, 1, "exactly the one project row is what this return value counts");
+
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+
+        // Every project-A-owned table is empty for A now — direct FK
+        // CASCADE, transitive FK CASCADE, and this fix's explicit cleanup
+        // all verified in the SAME assertion sweep.
+        for table in [
+            "tasks", "notes", "project_risks", "project_submittals",
+            "project_health_history", "workflow_rules", "meeting_intelligence",
+            "agent_approvals", "agent_questions", "site_photos",
+            "project_disciplines", "discipline_monthly_plan", "discipline_monthly_actuals",
+            "procurement_packages", "scheduled_intents",
+        ] {
+            assert_eq!(count_where(conn, table, PROJECT_A), 0, "{} must be empty for the deleted project", table);
+        }
+        // procurement_bidders has no direct project_id-based query used
+        // elsewhere — checked via package_id since that's its real FK.
+        let bidders: i64 = conn
+            .query_row("SELECT COUNT(*) FROM procurement_bidders WHERE package_id = 'pkg-a'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(bidders, 0, "procurement_bidders must cascade transitively via package_id");
+
+        // The audit trail survives, by design.
+        assert_eq!(count_where(conn, "agent_action_log", PROJECT_A), 1, "the audit log must outlive the project");
+        assert_eq!(count_where(conn, "agent_feedback", PROJECT_A), 1, "feedback history must outlive the project");
+
+        // Project B and its data are completely untouched.
+        let b_exists: i64 = conn.query_row("SELECT COUNT(*) FROM projects WHERE id = ?1", params![PROJECT_B], |r| r.get(0)).unwrap();
+        assert_eq!(b_exists, 1, "Project B must still exist");
+        assert_eq!(count_where(conn, "tasks", PROJECT_B), 1, "Project B's task must be untouched");
+
+        assert_no_project_owned_orphans(conn, "after deleting a populated project");
+    }
+
+    /// F. Unknown/nonexistent project — must not report success.
+    #[test]
+    fn deleting_an_unknown_project_reports_zero_not_success() {
+        let path_buf = std::env::temp_dir().join(format!("gn_proj_delete_unknown_{}.db", std::process::id()));
+        let path = path_buf.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        database::init_database(path).expect("init db");
+
+        let deleted = project_delete("ffffffff-9999-4999-8999-999999999999".to_string()).expect("call succeeds");
+        assert_eq!(deleted, 0, "nothing existed to delete — the count must say so honestly");
+    }
+
+    /// G. Repeated delete — deterministic and honest: the first call
+    /// reports 1, the second (now a no-op) reports 0, never both 1.
+    #[test]
+    fn repeated_delete_is_deterministic_and_honest() {
+        let path_buf = std::env::temp_dir().join(format!("gn_proj_delete_repeat_{}.db", std::process::id()));
+        let path = path_buf.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        database::init_database(path).expect("init db");
+        {
+            let guard = database::get_connection();
+            let conn = guard.as_ref().unwrap();
+            conn.execute(
+                "INSERT INTO projects (id, name, status, created_at, updated_at) VALUES (?1,'Only','active',0,0)",
+                params![PROJECT_A],
+            ).unwrap();
+        }
+
+        let first = project_delete(PROJECT_A.to_string()).expect("first delete succeeds");
+        assert_eq!(first, 1);
+        let second = project_delete(PROJECT_A.to_string()).expect("second call does not error");
+        assert_eq!(second, 0, "the project is already gone — repeating the delete must not claim it happened again");
+    }
 }
 
 #[command]

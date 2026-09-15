@@ -100,7 +100,13 @@ export function ProjectCard({
   const handleDelete = async () => {
     setDeleting(true);
     try {
-      await tauriAdapter.invoke<any>('project:delete', project.id);
+      // project:delete returns the real rows-affected count (Stage 1I) —
+      // a stale/already-gone project must not be reported as deleted.
+      const rowsDeleted = (await tauriAdapter.invoke<number>('project:delete', project.id)) ?? 0;
+      if (rowsDeleted === 0) {
+        toast.error(t('common:deleteFailed'), t('project:deleteProjectFailedDetail'));
+        return;
+      }
       toast.success(t('project:projectDeleted'), t('project:projectDeletedDetail'));
       onProjectDeleted?.();
     } catch (error) {

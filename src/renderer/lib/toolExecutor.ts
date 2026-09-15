@@ -1691,13 +1691,33 @@ export class ToolExecutor {
             const match = all?.find(
               (p: any) => p.name?.toLowerCase().trim() === projName.toLowerCase().trim()
             );
-            if (!match) return { content: `Could not find project "${projName}" to delete.` };
+            if (!match) {
+              return {
+                content: `Could not find project "${projName}" to delete. Nothing was changed.`,
+                metadata: { notApplied: true },
+              };
+            }
             projId = match.id;
           }
-          if (!projId) return { content: 'Could not identify which project to delete.' };
+          if (!projId) {
+            return {
+              content: 'Could not identify which project to delete. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
           // Capture previous state for undo (recreate) support
           const prevProjState = await this.fetchPreviousState('project', projId);
-          await tauriAdapter.invoke<any>('project:delete', projId);
+          // Stage 2C: project:delete returns the real rows-affected count
+          // (Stage 1I's Undo-correctness fix) — read it rather than
+          // assuming the call succeeded, matching every other delete
+          // handler's wasApplied() contract.
+          const rowsDeleted = (await tauriAdapter.invoke<number>('project:delete', projId)) ?? 0;
+          if (rowsDeleted === 0) {
+            return {
+              content: `No project matching "${projName || projId}" was deleted. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
           emitDataChanged({ type: 'project', action: 'delete', id: projId });
           return {
             content: `Successfully deleted project: ${projName || projId}`,
