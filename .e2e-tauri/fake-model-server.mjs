@@ -1,0 +1,161 @@
+/**
+ * Deterministic model stand-in for the Atlas E2E suite (Stage 2F).
+ *
+ * Speaks the ONE wire shape both real model backends already speak against
+ * this app — OpenAI-compatible `/v1/chat/completions` (streaming + non-streaming),
+ * plus llama.cpp's `/health` and `/slots` — so it can sit behind EITHER seam
+ * with no protocol translation:
+ *
+ *   local:  src-tauri/src/llama_client.rs `base_url()` (GNN_LLAMA_BASE_URL)
+ *   cloud:  cloudProviderFactory.ts OpenAICompatibleAdapter (settings.customEndpointUrl)
+ *
+ * Every real application layer above this server still runs for real — prompt
+ * construction, tool selection, target resolution, toolExecutor, IPC, SQLite,
+ * wasApplied/claim verification, frontend rendering. Only the model's own
+ * "intelligence" is replaced: this server returns exactly the text a test
+ * script queued for it, and records exactly what it was asked (including the
+ * full system prompt, so a test can assert what tool catalogue / write-kind
+ * constraint the model was actually shown).
+ *
+ * Not a general-purpose mock — single-consumer, single-process, queue-driven,
+ * built for this suite only.
+ */
+
+import { createServer } from 'node:http';
+
+const PORT = Number(process.argv[2] || process.env.FAKE_MODEL_PORT || 18080);
+
+/** @type {string[]} */
+let responseQueue = [];
+/** @type {Array<{ path: string, body: any, at: number }>} */
+let capturedRequests = [];
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      if (!raw) return resolve({});
+      try { resolve(JSON.parse(raw)); } catch (e) { reject(e); }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
+  res.end(body);
+}
+
+// Split into a handful of pieces so streaming consumers exercise their real
+// chunk-accumulation path rather than getting the whole answer in one frame.
+function chunksOf(text) {
+  if (text.length <= 40) return [text];
+  const n = 5;
+  const size = Math.ceil(text.length / n);
+  const out = [];
+  for (let i = 0; i < text.length; i += size) out.push(text.slice(i, i + size));
+  return out;
+}
+
+function streamCompletion(res, text) {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+  });
+  for (const piece of chunksOf(text)) {
+    const frame = { choices: [{ delta: { content: piece }, index: 0, finish_reason: null }] };
+    res.write(`data: ${JSON.stringify(frame)}\n\n`);
+  }
+  res.write(`data: [DONE]\n\n`);
+  res.end();
+}
+
+function nonStreamCompletion(res, text) {
+  sendJson(res, 200, {
+    id: 'fake-cmpl-1',
+    object: 'chat.completion',
+    created: Math.floor(Date.now() / 1000),
+    model: 'fake-deterministic-model',
+    choices: [
+      {
+        index: 0,
+        message: { role: 'assistant', content: text },
+        finish_reason: 'stop',
+      },
+    ],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  });
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
+
+    if (req.method === 'GET' && url.pathname === '/health') {
+      return sendJson(res, 200, { status: 'ok' });
+    }
+    if (req.method === 'GET' && url.pathname === '/slots') {
+      // llama_client::check_slots deserializes this as a raw array of slots.
+      return sendJson(res, 200, [{ id: 0, state: '0', n_ctx: 4096 }]);
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/embeddings') {
+      const body = await readBody(req);
+      const n = Array.isArray(body.input) ? body.input.length : 1;
+      return sendJson(res, 200, {
+        object: 'list',
+        data: Array.from({ length: n }, (_, i) => ({ object: 'embedding', embedding: [0.01, 0.02, 0.03], index: i })),
+        model: 'fake-embed',
+        usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1 },
+      });
+    }
+
+    if (req.method === 'POST' && (url.pathname === '/v1/chat/completions' || url.pathname === '/chat/completions')) {
+      const body = await readBody(req);
+      capturedRequests.push({ path: url.pathname, body, at: Date.now() });
+      console.log(`[fake-model-server] chat/completions hit: stream=${body.stream} nMsgs=${body.messages?.length} model=${body.model}`);
+
+      const next = responseQueue.shift();
+      const text = next !== undefined ? next : '__NO_SCRIPTED_RESPONSE_QUEUED__';
+      if (next === undefined) {
+        console.error(`[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. ` +
+          `Returning a marker string instead of hanging.`);
+      }
+
+      if (body.stream) return streamCompletion(res, text);
+      return nonStreamCompletion(res, text);
+    }
+
+    // ── Test control plane ──────────────────────────────────────────
+    if (req.method === 'POST' && url.pathname === '/__test__/queue') {
+      const body = await readBody(req);
+      const items = Array.isArray(body.responses) ? body.responses : [body.response];
+      responseQueue.push(...items.filter((s) => typeof s === 'string'));
+      return sendJson(res, 200, { queued: responseQueue.length });
+    }
+    if (req.method === 'POST' && url.pathname === '/__test__/reset') {
+      responseQueue = [];
+      capturedRequests = [];
+      return sendJson(res, 200, { ok: true });
+    }
+    if (req.method === 'GET' && url.pathname === '/__test__/requests') {
+      return sendJson(res, 200, { requests: capturedRequests });
+    }
+    if (req.method === 'GET' && url.pathname === '/__test__/pending') {
+      return sendJson(res, 200, { pending: responseQueue.length });
+    }
+
+    sendJson(res, 404, { error: `no route for ${req.method} ${url.pathname}` });
+  } catch (err) {
+    sendJson(res, 500, { error: String(err?.message || err) });
+  }
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`[fake-model-server] listening on http://127.0.0.1:${PORT}`);
+});
+
+process.on('SIGTERM', () => server.close(() => process.exit(0)));
+process.on('SIGINT', () => server.close(() => process.exit(0)));

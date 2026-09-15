@@ -20,6 +20,21 @@ use std::time::Duration;
 
 pub const LLAMA_BASE_URL: &str = "http://127.0.0.1:8080";
 
+/// Stage 2F — the narrow test seam a deterministic Atlas E2E suite needs.
+/// `GNN_LLAMA_BASE_URL`, checked once per call so no caching/restart is
+/// required, mirrors the existing `GUNNARS_DB_PATH` override convention:
+/// unset in every real install, so production behaviour is byte-for-byte
+/// unchanged. When set, every request this client makes — health, slots,
+/// chat completions, embeddings — goes to the override URL instead of the
+/// real llama-server, letting an E2E test point the REAL application at a
+/// scripted, deterministic HTTP stand-in without touching any application
+/// code above this client (prompt construction, tool selection, target
+/// resolution, toolExecutor, IPC, SQLite all still run for real). Only the
+/// model's own "intelligence" is substituted.
+pub(crate) fn base_url() -> String {
+    std::env::var("GNN_LLAMA_BASE_URL").unwrap_or_else(|_| LLAMA_BASE_URL.to_string())
+}
+
 // ============================================================================
 // TYPES
 // ============================================================================
@@ -132,7 +147,7 @@ pub async fn check_health() -> Result<LlamaHealthStatus, String> {
 
     // First check health endpoint
     match client
-        .get(format!("{}/health", LLAMA_BASE_URL))
+        .get(format!("{}/health", base_url()))
         .send()
         .await
     {
@@ -191,7 +206,7 @@ pub async fn check_slots() -> Result<LlamaSlotsStatus, String> {
         .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
 
     let response = client
-        .get(format!("{}/slots", LLAMA_BASE_URL))
+        .get(format!("{}/slots", base_url()))
         .send()
         .await
         .map_err(|e| format!("Slots request failed: {}", e))?;
@@ -235,7 +250,7 @@ pub async fn chat_completion(
     };
 
     let response = client
-        .post(format!("{}/v1/chat/completions", LLAMA_BASE_URL))
+        .post(format!("{}/v1/chat/completions", base_url()))
         .json(&request)
         .send()
         .await
@@ -269,7 +284,7 @@ pub async fn embeddings(input: Vec<String>, model: Option<&str>) -> Result<Vec<V
     };
 
     let response = client
-        .post(format!("{}/v1/embeddings", LLAMA_BASE_URL))
+        .post(format!("{}/v1/embeddings", base_url()))
         .json(&request)
         .send()
         .await
@@ -320,7 +335,7 @@ where
     };
 
     let response = client
-        .post(format!("{}/v1/chat/completions", LLAMA_BASE_URL))
+        .post(format!("{}/v1/chat/completions", base_url()))
         .json(&request)
         .send()
         .await

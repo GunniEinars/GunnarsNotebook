@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { useParams } from 'react-router-dom';
+import { useLocation, matchPath } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent } from '../ui/card';
 import { Button } from '../ui/button';
@@ -91,7 +91,22 @@ function InlineApproval({ approvalId }: { approvalId: string }) {
 }
 
 export function ChatInterface() {
-  const params = useParams();
+  // ChatInterface is mounted once, globally, in Layout.tsx — OUTSIDE the
+  // <Routes> tree (Layout wraps <Routes> as a child; ChatInterface is a
+  // sibling of the routed page, not a descendant of the matched <Route>).
+  // useParams() reads route params from the nearest ANCESTOR route match in
+  // THIS component's own render path, which has none, so it always returned
+  // {} here — every chat turn sent while looking at a project page carried
+  // no active-project context at all. resolveTargetProject's tier-2 "active
+  // project" resolution and update_task's ambiguity-narrowing fallback both
+  // depend on it, so both silently degraded to "refuse" (a same-titled row
+  // in two projects, or no explicit project named) instead of the documented
+  // "use the project the user has open" behaviour — never a wrong-project
+  // write, but a real, live capability gap on the one surface real users
+  // actually chat through. useLocation() has no such restriction: it just
+  // reads the current location and works anywhere under <Router>.
+  const location = useLocation();
+  const params: { id?: string } = matchPath('/projects/:id', location.pathname)?.params ?? {};
   const { t } = useTranslation(['ai', 'common']);
   const [messages, setMessages] = useState<Message[]>([
     {

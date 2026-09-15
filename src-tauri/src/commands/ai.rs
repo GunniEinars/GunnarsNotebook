@@ -1008,10 +1008,21 @@ async fn ai_stream_chat_via_backend(
         }
     }
 
-    // Determine the streaming URL based on backend
+    // Determine the streaming URL based on backend.
+    //
+    // llamacpp: goes through llama_client::base_url(), the same seam
+    // ai_text_chat_blocking's non-streaming path already uses (via
+    // BackendRouter -> LlamaCppBackend -> llama_client::chat_completion).
+    // This used to hand-build `http://127.0.0.1:{get_server_port()}` directly
+    // — a THIRD independent construction of the llama-server URL, alongside
+    // llama_client.rs's own constant and this same function's non-streaming
+    // sibling — which meant GNN_LLAMA_BASE_URL (Stage 2F's E2E test seam)
+    // silently did not apply to the one path real interactive chat actually
+    // streams through. get_server_port() is a hardcoded 8080, identical to
+    // LLAMA_BASE_URL, so this is byte-for-byte the same URL whenever the
+    // override is unset — i.e. in every real install.
     let (base_url, endpoint) = if backend_name == "llamacpp" {
-        let port = crate::llama_server_manager::get_server_port();
-        (format!("http://127.0.0.1:{}", port), "/v1/chat/completions")
+        (crate::llama_client::base_url(), "/v1/chat/completions")
     } else {
         (
             crate::ollama_client::OLLAMA_BASE_URL.to_string(),

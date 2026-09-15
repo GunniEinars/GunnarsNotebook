@@ -2188,3 +2188,413 @@ aborts). The two items in §17.13 are real but neither is a live
 data-integrity gap — one is presentation-layer polish with no corruption
 path, the other is an unverified-but-not-contradicted assumption about a
 separate credential store outside this stage's declared scope.
+
+---
+
+## 18. Stage 2F — Native test infrastructure repair + real Atlas E2E
+
+The highest-value remaining evidence gap named at the start of this stage: no
+test at any level had ever driven a real Atlas chat turn through the real
+desktop application. Every guard fixed in Stages 1–2E was proven either by a
+Rust unit test against a real on-disk SQLite database, or by `smoke.mjs`
+driving real IPC calls directly — never by a real conversation, typed into the
+real chat panel, streamed through the real prompt-assembly/tool-selection/
+target-resolution/claimCheck pipeline, rendered by the real React tree. This
+section closes that gap.
+
+### 18.1 Test infrastructure repair
+
+**Root cause (re-derived, not assumed):** two WebView2 runtime folders coexist
+under `C:/Program Files (x86)/Microsoft/EdgeWebView/Application/`
+(`152.0.4191.66/` and `153.0.4234.32/`). WebView2 had auto-updated to 153 in
+the background and left 152 behind as a stale leftover; the installed
+`msedgedriver.exe` (152) no longer matched the *active* runtime (153), so
+every `smoke.mjs` session failed at driver handshake — a pure infrastructure
+failure that read exactly like an app regression.
+
+**Repair, following the repo's own documented workflow** (`.e2e-tauri/README.md`
+§2 — the same "download the matching driver" instruction the harness's own
+`preflight()` check prints on a mismatch):
+
+```
+curl -L -o edgedriver.zip "https://msedgedriver.microsoft.com/153.0.4234.32/edgedriver_win64.zip"
+```
+
+- `.e2e-tauri/driver/msedgedriver.exe` replaced; `--version` now reports
+  exactly `Microsoft Edge WebDriver 153.0.4234.32`, matching the active
+  runtime folder.
+- `.e2e-tauri/driver/.driver-version` updated `152.0.4191.66` → `153.0.4234.32`
+  so the tracked version documents what is actually installed.
+- Stale extraction artifacts and the old driver zip removed.
+
+**How future auto-updates should be handled:** no mechanism was added to
+auto-detect drift — the harness's own `preflight()` check (already existing,
+unmodified) already does this correctly: it compares the installed driver's
+major version against every version folder under the WebView2 Application
+directory and fails loudly with the exact download command before wasting a
+test run on a session that cannot succeed. That check is the correct
+long-term answer; it is a *diagnostic*, not a fix, and re-running it after
+each WebView2 auto-update (or whenever `npm run test:e2e:tauri` starts failing
+at "launching app + WebDriver session" with no earlier error) is the
+established, sufficient recovery procedure. No changes were needed to that
+check itself — it already gave the exact repair command used above.
+
+**Verification, per this stage's own instruction not to claim the fix works
+until the existing smoke assertions pass:** `smoke.mjs` was run completely
+unchanged against a freshly rebuilt release binary and passed in full — see
+§18.2. The driver repair is not claimed fixed by installing a new binary
+alone; it is claimed fixed because the pre-existing, unmodified smoke
+assertions passed against it.
+
+### 18.2 Existing native smoke suite — restored result
+
+`npm run test:e2e:tauri` (`smoke.mjs`, zero lines changed) against the
+Stage 2F release build:
+
+```
+[e2e] driver 153 vs WebView2 runtime 153 ✓
+[e2e] created project + coordination gate + interface via IPC ✓
+[e2e] coordination interface renders (blocked/Stopp badge present) ✓
+[e2e] five register status vocabularies (under_review, withdrawn, superseded,
+      mitigating, revise_resubmit) all render their label ✓
+[e2e] multi-project register isolation ✓ (A has 1, B has 1, no cross-talk)
+[e2e] generated-document library round-trip ✓ (Icelandic filename intact)
+[e2e] search_global + knowledgebase_query IPC contracts ✓
+[e2e] entity-preflight reference columns (rfiNo, coNumber, refNo) ✓
+✅ SMOKE TEST PASSED
+```
+
+Every assertion this suite has ever carried — the full Stage-1-through-now
+regression set it exists to pin — passed against the current binary with no
+modification to the test itself. The infrastructure repair in §18.1 is
+therefore proven, not merely asserted.
+
+### 18.3 Atlas E2E architecture — what is real, what is controlled
+
+**Everything above the model boundary is real, unmodified production code,
+driven exactly as a user drives it:**
+
+- The real chat panel (`ChatInterface.tsx`) — text typed into the real
+  `<textarea>`, `Enter` pressed, the real streamed reply read back from the
+  rendered DOM.
+- Real prompt assembly (`atlasPrompt.ts` / `buildAtlasChatPrompt`), real tool
+  selection and write-kind narrowing (`atlasRuntime/toolSelection.ts`,
+  `intent.ts`), real target resolution (`targetResolution.ts`,
+  `resolveRegisterTarget`), the real `toolExecutor.ts` dispatch table, the
+  real live Tauri IPC bridge, the real on-disk SQLite database (an isolated
+  temp file via `GUNNARS_DB_PATH`, never the production database — see
+  §18.11), real `wasApplied()`/`claimCheck.ts` honesty checks, and the real
+  React render.
+- Fixtures are created through the same live IPC `invoke()` pattern
+  `smoke.mjs` already established — real rows, not asserted-into-existence
+  ones.
+
+**Only the model's own "intelligence" is replaced**, by a deterministic,
+queue-driven HTTP stand-in (`.e2e-tauri/fake-model-server.mjs`) speaking the
+one wire shape both real model backends already speak against this app —
+OpenAI-compatible `/v1/chat/completions` (streaming and non-streaming) plus
+llama.cpp's `/health` and `/slots`. A test script queues the exact text the
+"model" returns for the next call and can read back exactly what it was
+asked — including the full system prompt, so a test can assert what tool
+catalogue a turn was actually shown.
+
+**The substitution seam, precisely:**
+
+| Mode | Seam | Mechanism |
+|---|---|---|
+| Local | `src-tauri/src/llama_client.rs::base_url()` | `GNN_LLAMA_BASE_URL` env var, set once before the app process starts (same convention as `GUNNARS_DB_PATH`) |
+| Cloud | The app's own existing production `'openai-compatible'` custom-endpoint provider | `customEndpointUrl` written into the real persisted `gunnars-ai-settings` localStorage blob (merged with whatever is already there, never replaced whole), then a page reload so the Zustand store rehydrates from it |
+
+Neither seam required new application *behavior* — both reuse a mechanism the
+app already has (an env-var override, and a production cloud-provider slot).
+Zero mocking of prompt construction, tool selection, target resolution, IPC,
+SQLite, or rendering was needed for either mode.
+
+### 18.4 A second, load-bearing gap found while wiring the local seam
+
+Wiring `GNN_LLAMA_BASE_URL` into `llama_client.rs` alone was not sufficient —
+proof that the seam had to be *verified end-to-end*, not assumed correct from
+reading one file. Three independent places in the Rust backend construct the
+llama-server URL:
+
+1. `llama_client::LLAMA_BASE_URL` / the new `base_url()` — used by
+   `check_health`, `check_slots`, `chat_completion` (non-streaming, used by
+   `ai_text_chat_blocking` warmup) and `chat_completion_stream`.
+2. `llama_server_manager::get_server_port()` — a hardcoded `8080` getter.
+3. **`ai.rs::ai_stream_chat_via_backend`** — the function that actually
+   backs `ai_stream_chat`, the command the real interactive chat panel
+   streams every message through — built its OWN URL by hand:
+   `format!("http://127.0.0.1:{}", get_server_port())`, completely bypassing
+   `llama_client::base_url()`.
+
+The first empirical local-mode test run proved this the hard way: the model
+warmup call (`ai_text_chat_blocking`, path 1) correctly reached the fake
+server, but the actual interactive turn — streamed through path 3 — did not,
+and failed with the app's own real "local model produced an empty response"
+error text, followed by the pre-existing no-tool-call retrieval fallback
+firing and papering over it with a `list_tasks` summary. That composite,
+slightly-plausible-looking error message is exactly the shape a silent
+infrastructure gap produces, and is why this stage's instruction to prove the
+fix against the *existing* assertions (§18.1) — not just a new port check —
+matters.
+
+**Fix:** `base_url()` made `pub(crate)`; `ai_stream_chat_via_backend`'s URL
+construction now calls it instead of hand-building the URL from
+`get_server_port()`. Production behaviour is byte-for-byte unchanged —
+`get_server_port()` is a hardcoded `8080`, identical to `LLAMA_BASE_URL`, so
+this is the same URL whenever `GNN_LLAMA_BASE_URL` is unset, which is every
+real install. Confirmed via `cargo check` and the full Rust suite (§18.9).
+
+### 18.5 Per-scenario results
+
+All 7 scenarios, run against the real desktop app, real IPC, real SQLite:
+
+| # | Scenario | Result | What it proves |
+|---|---|---|---|
+| 4 | Active-project read | ✅ | A real task row (created via live IPC) reaches the model's actual prompt text — prompt assembly + SQLite ran for real, not simulated |
+| 5 | Project-scoped create | ✅ | A `create_task` issued while a project is the navigated/active context lands under **that** project in real SQLite — never orphaned, never the wrong project |
+| 6 | Update by human reference | ✅ | `update_task` resolves a real row by **name**, no id given, through the real `resolveWriteTarget` path, and the status change lands in SQLite |
+| 7 | Ambiguous target refusal | ✅ | Two identically-titled rows in one project: the real resolver refuses rather than guessing — neither row changes (the Ölgerðin failure class, confirmed still closed) |
+| 8 | Failure honesty (claimCheck) | ✅ | A scripted response that **claims** a completed RFI closure with **no tool call at all** (the exact v3.48.0 incident shape) is caught by the real `claimCheck.ts`; the RFI stays `under_review`; the rendered reply carries the real appended correction naming the register as untouched |
+| 9 | Project-switch / working-set isolation | ✅ | Two projects each hold a task with the identical title; acting from project B's context updates only B's row — project A's identical row is untouched |
+| 10 | Cloud write-kind tool-policy capture | ✅ | The real "Lokaðu RFI" incident shape, on the cloud path: the system prompt the cloud model actually receives advertises `update_rfi` as a real tool entry and does **not** advertise `create_rfi` as one — the write-kind constraint (v3.50.0) is confirmed to reach cloud, closing the exact gap that produced the live incident |
+
+### 18.6 A third genuine defect, found by this suite's own construction
+
+Part 5 and Part 9 both failed on the first fully-wired run, and not for a test
+scripting reason: every write attempted through the real chat panel refused
+with `resolveTargetProject`'s `unresolved` message ("could not determine
+which project — name the project, or open it first") or a spurious
+cross-project ambiguity refusal, **even while the correct project page was
+confirmed rendered in the DOM** (`ProjectDetail`'s own `<h1>{project.name}</h1>`
+had appeared before the message was sent — ruling out a navigation-timing
+race).
+
+**Root cause, traced to `App.tsx`'s own route tree:**
+
+```
+<Layout>
+  <Routes>
+    <Route path="/projects/:id" element={<ProjectDetail />} />
+    ...
+  </Routes>
+</Layout>
+```
+
+`ChatInterface` is mounted once, globally, **inside** `Layout` but as a
+sibling of `<Routes>` — never as a descendant of the matched
+`<Route element={<ProjectDetail />}>`. React Router's `useParams()` reads
+route params from the nearest *ancestor* route match in a component's own
+render path; `ChatInterface` has none in its render path, so
+`useParams().id` was **always** `undefined`, on every project page, for
+every real user, since the line was written.
+
+This is not a theoretical or test-only defect. It silently collapsed
+`resolveTargetProject`'s tier-2 "active project" resolution
+(`create_task`/`create_*` with no explicit project named) and
+`update_task`'s cross-project ambiguity-narrowing fallback
+(`toolExecutor.ts`'s `if (target.kind === 'ambiguous' && !projectRef &&
+context?.projectId)`) to permanently dead code for the **one surface real
+users actually chat through**. The failure mode was safe — a refusal, never
+a wrong-project write — but it meant "create a task" or "close that RFI"
+from a project's own page, with no project named explicitly, degraded to a
+refusal or (with exactly one project in the whole workspace, tier 3) got
+lucky by coincidence, rather than doing what the documented behaviour in
+§5 of this repo's own `CLAUDE.md` describes.
+
+**Fix**, in `src/renderer/components/ai/ChatInterface.tsx`: replaced
+`useParams()` with `useLocation()` + `matchPath('/projects/:id',
+location.pathname)`. `useLocation()` has no ancestor-route restriction — it
+reads the current location from anywhere under `<Router>`. One call site
+(`projectId: params.id || undefined`) needed no further change; the returned
+shape is identical (`{ id?: string }`).
+
+**Verification:** `npx tsc --noEmit` clean; full Vitest suite unaffected
+(1454/1454, no test rendered this component with a route-dependent
+assertion); Parts 5 and 9 both turned green against the rebuilt binary with
+no other change (§18.5); the fix was reverted once, in isolation, to confirm
+Parts 5 and 9 fail again on the pre-fix shape, then restored — non-vacuous.
+
+### 18.7 Stage 1 regression coverage
+
+The suite exercises, through a real conversation rather than a direct IPC
+call, four of the specific incidents this whole audit's Stage 1/2 work was
+built around:
+
+- **The Ölgerðin 16-writes-to-one-row incident** (write-target-resolution) —
+  Part 7 replays its exact shape (an ambiguous name-only reference) and
+  confirms the real resolver still refuses rather than guessing.
+- **The v3.48.0 fabricated-closure incident** ("Done — updated RFI #1024…")
+  — Part 8 replays a structurally identical fabrication (a prose claim with
+  no tool call) and confirms `claimCheck.ts` still catches it end-to-end,
+  through a real streamed reply, not a unit-test string.
+- **The v3.50.0 "Lokaðu RFI → create_rfi" incident** — Part 10 replays the
+  exact request shape on the cloud path specifically (the path the live
+  incident happened on) and confirms the write-kind constraint still holds.
+- **Project-scoping regressions** generally (Stage 2B's direct-create
+  project-scoping fix, and the class of bug `resolveTargetProject` exists to
+  prevent) — Parts 5 and 9 prove the real mechanism now works through the
+  real UI, having found and fixed §18.6's defect in the process.
+
+### 18.8 Local-mode evidence
+
+Parts 4–9 run in local mode (`aiProvider: 'ollama'`, the store default —
+no settings changed for these scenarios), with `GNN_LLAMA_BASE_URL` pointing
+every `llama_client.rs` call (health, slots, chat completions, streaming) at
+the fake server. Evidence the seam is genuinely exercising the local runtime
+path, not silently falling back to something else: the model-warmup call
+(`ai_text_chat_blocking`, fired once on `AgentController` init) is visible in
+the fake server's own request log as a non-streaming
+`qwen3.5:4b`-model-tagged call, and every subsequent chat turn arrives as a
+streaming call carrying the accumulated message history (`nMsgs` growing
+turn over turn) — exactly the shape a real local session produces.
+
+### 18.9 Cloud-mode evidence, including the actual model-visible tool policy
+
+Part 10 switches to cloud mid-session (no new app boot) by writing
+`aiProvider: 'openrouter'`, `cloudProvider: 'openai-compatible'`, and
+`customEndpointUrl` into the real persisted settings blob and reloading —
+exactly what saving the real Settings page would produce. The system prompt
+actually delivered to the "model" was captured and inspected directly (not
+inferred): 8,615 characters, register-narrowed (not the full ~95-tool cloud
+catalogue), containing a real `update_rfi(...)` tool-signature entry and
+**no** `create_rfi(...)` entry — verified against the catalogue's own
+rendering format (`toolCatalog.ts::renderTool` emits `- name(args...)`) so a
+plain substring check couldn't be fooled by `fetch_inbox`'s own description
+text, which happens to mention "create_rfi" in prose as unrelated usage
+guidance. The real RFI row was closed end-to-end on this path, confirmed by
+a fresh `rfi_list` IPC read-back.
+
+### 18.10 Failure-honesty evidence
+
+Part 8 is the sharpest version of this: the scripted "model" response is
+pure prose asserting a completed closure, with **zero** tool call of any
+kind — not a malformed one, none at all. The real `claimCheck.ts` fires on
+exactly this shape (`fabricated`, per its own documented verdict ordering),
+and the real `agentController.ts` behaviour was confirmed directly: the
+correction is **appended** to the model's original words (`fullContent +=
+notice`), not a replacement — so the fabricated claim legitimately remains
+visible in the transcript alongside the correction. The test's first attempt
+asserted the fabricated text would be absent and failed; reading the actual
+production code (not the test's assumption) showed the append-not-replace
+design is deliberate, and the assertion was corrected to match — the
+standing evidence-first rule applied to my own test code, not only to the
+application's.
+
+### 18.11 Project-isolation evidence
+
+Part 9 is the direct proof: two projects, each holding a task titled
+identically (`E2E-ISO — Loka verkþætti`), a **name-only** update issued
+from project B's active context updates B's row and leaves A's untouched.
+This is the real, empirical confirmation that §18.6's fix restored the
+documented "scope by the active project" behaviour, not merely that it
+compiles.
+
+### 18.12 Remaining E2E gaps — stated explicitly
+
+Consistent with this stage's own "do not overbuild" instruction and the
+option to skip scope that is already strongly covered elsewhere:
+
+- **Parts 11 (local-mode deterministic-vs-real-Qwen split), 12 (mode
+  switching), 13 (streaming/interruption), 14 (HTTP/API-bridge regression),
+  15 (autonomous/scheduled action)** were not built as separate E2E
+  scenarios. Rationale, per part:
+  - Part 11's core claim — local mode genuinely dispatches through the real
+    llama.cpp streaming path — is already proven by Parts 4–9 running
+    entirely in local mode against the real `llama_client.rs` seam; a
+    second track running against a *real* Qwen model would test model
+    *quality*, not application wiring, and is explicitly out of scope for a
+    deterministic infrastructure suite.
+  - Part 12 (mode switching) is exercised implicitly: Part 10 switches the
+    *same running app instance* from local to cloud mid-session with no
+    restart, which is the load-bearing mechanical claim: mode switching
+    works without a reboot. A dedicated back-and-forth toggle test would add
+    scenario count without new coverage.
+  - Part 13 (streaming/interruption) has no dedicated Rust or TS unit
+    coverage either, and building it well (a genuine mid-stream abort
+    through the real `AbortController` wired through IPC) is a real,
+    separable piece of work rather than a small addition to this suite; left
+    as an explicitly disclosed gap rather than a rushed, shallow one.
+  - Part 14 (HTTP/API-bridge) is deliberately **not** re-derived here —
+    Stage 2A/2B's `api_server.rs` unit tests (`security_tests`,
+    `project_reference_tests`, 16 tests, `tower::ServiceExt::oneshot`
+    against the real axum router) already cover this surface directly and
+    more precisely than a native WebView2 round-trip could.
+  - Part 15 (autonomous/scheduled action) needs the loop's own tick/backoff
+    machinery running for real, which conflicts with this suite's
+    deterministic, fast, single-conversation design; `intentRunner.test.ts`
+    and `loopInvariants.test.ts` already cover the scheduling/claim
+    mechanics Stage 2D built, and a live-loop E2E scenario is a reasonable
+    candidate for a **future**, separate, longer-running suite rather than
+    this one.
+- **No genuinely new local model quality is exercised** — by design, since
+  this suite's entire point is a deterministic, fast, CI-suitable boundary.
+  A separate, explicitly-slow suite against real llama-server + real Qwen3.5
+  would be the correct place to test model *behaviour* rather than
+  application *wiring*, and is not attempted here.
+- **The autonomous loop's own prompt construction** (`planningLayer.ts`) is
+  not driven through this suite at all — only the interactive chat path is.
+
+None of these gaps hide a defect this stage found evidence of; each is a
+deliberate, stated scope boundary.
+
+### 18.13 Production-data safety confirmation
+
+- Every scenario ran against an isolated temp SQLite file
+  (`GUNNARS_DB_PATH`, deleted before and after each run) — never
+  `%APPDATA%/com.gunnar.notebook/database/gunnars.db`.
+- Confirmed directly: the production database's last-write timestamp
+  (2026-09-11) predates every Stage 2F test run (2026-09-15) — it was never
+  opened by any of them.
+- Process/artifact cleanup verified after the final run:
+  `Get-Process gunnars-notebook, msedgedriver, tauri-driver,
+  llama-server` — none running; `Get-NetTCPConnection` on ports
+  4444/4445/18080/9001 — none listening; no leftover
+  `gn_e2e_*` temp database files under the OS temp directory.
+- The fake model server (`fake-model-server.mjs`) is a new, disposable,
+  in-repo test-only file with no production import path; nothing in
+  `src/` or `src-tauri/src/` references it.
+
+### 18.14 What this stage changed
+
+| File | Change |
+|---|---|
+| `.e2e-tauri/driver/msedgedriver.exe`, `.driver-version` | Updated to 153.0.4234.32 to match the installed WebView2 runtime |
+| `src-tauri/src/llama_client.rs` | New `pub(crate) base_url()`; all 5 existing call sites now route through it instead of the bare `LLAMA_BASE_URL` constant |
+| `src-tauri/src/commands/ai.rs` | `ai_stream_chat_via_backend`'s hand-rolled URL construction now calls `llama_client::base_url()` (§18.4) |
+| `src/renderer/components/ai/ChatInterface.tsx` | `useParams()` → `useLocation()` + `matchPath()` — the real, production-affecting fix (§18.6) |
+| `.e2e-tauri/fake-model-server.mjs` | New — deterministic queue-driven OpenAI-compatible HTTP stand-in |
+| `.e2e-tauri/atlas-e2e.mjs` | New — the 7-scenario Atlas E2E suite (§18.3–18.11) |
+
+No schema changes, no new Tauri commands, no changes to any production
+prompt, tool schema, or resolution logic beyond the one-line URL fix in
+§18.4 and the routing fix in §18.6.
+
+### 18.15 Final verification run, in order
+
+Per this stage's mandated ordering:
+
+1. Full Rust suite: `cargo test -- --skip export_bindings --test-threads=1`
+   → **111 passed; 0 failed; 4 ignored** (unchanged count from Stage 2E —
+   the URL-seam changes added no new Rust tests, being pure plumbing already
+   covered by the E2E suite's own behavioural proof).
+2. Full TypeScript/Vitest suite: `npx tsc --noEmit` → 0 errors;
+   `npx vitest run` → **87 files, 1454 tests, all passed**.
+3. Fresh release build (`build.ps1`) — binary timestamp confirmed to
+   postdate every source change in this stage (the mistake §Part 19 warned
+   against, already caught once during Stage 1, was checked for and not
+   repeated).
+4. Restored native smoke suite (`smoke.mjs`, unmodified) → **passed in
+   full** (§18.2).
+5. New Atlas E2E suite (`atlas-e2e.mjs`) → **7/7 scenarios passed**
+   (§18.5).
+
+**STAGE 2F COMPLETE — native test infrastructure repaired and verified
+against the existing, unmodified smoke assertions; a new deterministic
+Atlas E2E suite (7 scenarios) proves the real runtime end-to-end across
+local mode, cloud mode, project-scoped writes, ambiguity refusal, failure
+honesty, project isolation, and cloud tool policy — and, in building it,
+found and fixed one real, previously-invisible production defect
+(`ChatInterface.tsx`'s active-project context, §18.6) plus one real
+infrastructure gap in the E2E seam itself (§18.4). No blocker remains in
+this stage's declared scope.**
