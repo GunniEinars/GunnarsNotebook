@@ -105,17 +105,30 @@ pub fn project_list() -> Result<Vec<Project>, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Get project by name (case-insensitive partial match)
+/// Get project by name — exact match, case-insensitive and trimmed.
+///
+/// Was a substring `LIKE '%name%'` with `LIMIT 1` and no ambiguity check —
+/// found during the Stage 2B API-surface audit tracing `api_server.rs`'s
+/// direct-integration endpoints. A caller naming "M-hús" could silently
+/// resolve to ANY project whose name merely contained that text, with no
+/// signal that a different project than the one named was the one written
+/// to. This function has no caller that wants a search/suggest behaviour —
+/// every call site (`api_server.rs`'s four direct routes,
+/// `settings.rs::execute_crud_action`'s three) wants "resolve this exact
+/// reference, or fail," the same resolve-exactly-or-refuse contract
+/// `targetResolution.ts` established for every other write-target lookup in
+/// this codebase. Not registered as a Tauri command — nothing depends on
+/// the old fuzzy behaviour for a search UI.
 pub fn project_get_by_name(name: &str) -> Result<Option<Project>, String> {
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
 
     let mut stmt = conn
-        .prepare("SELECT * FROM projects WHERE LOWER(name) LIKE LOWER(?1) LIMIT 1")
+        .prepare("SELECT * FROM projects WHERE LOWER(name) = LOWER(?1) LIMIT 1")
         .map_err(|e| e.to_string())?;
 
-    let pattern = format!("%{}%", name);
-    let result = stmt.query_row([&pattern], |row| {
+    let needle = name.trim();
+    let result = stmt.query_row([&needle], |row| {
         Ok(Project {
             id: row.get(0)?,
             name: row.get(1)?,

@@ -1265,15 +1265,8 @@ async fn handle_direct_task_create(
     println!("[ApiServer] POST /v1/tasks - title: {}", req.title);
 
     let result = tokio::task::spawn_blocking(move || {
-        // Resolve project name → UUID if needed
-        let project_id = if req.project_id.contains('-') && req.project_id.len() == 36 {
-            req.project_id.clone()
-        } else {
-            match crate::commands::project_get_by_name(&req.project_id) {
-                Ok(Some(p)) => p.id,
-                _ => req.project_id.clone(),
-            }
-        };
+        let project_id = resolve_project_reference(&req.project_id)?
+            .ok_or_else(|| "project_id is required to create a task.".to_string())?;
 
         let priority = if req.priority.is_empty() { "medium".to_string() } else { req.priority.clone() };
         let status   = if req.status.is_empty()   { "todo".to_string()   } else { req.status.clone() };
@@ -1304,7 +1297,7 @@ async fn handle_direct_task_create(
                 message: format!("Task '{}' created", task.title),
             })))
         }
-        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(DirectCreateResponse {
+        Err(e) => Err((status_for_create_error(&e), Json(DirectCreateResponse {
             success: false, id: String::new(), message: format!("Failed to create task: {}", e),
         }))),
     }
@@ -1323,16 +1316,10 @@ async fn handle_direct_note_create(
     println!("[ApiServer] POST /v1/notes - title: {}", req.title);
 
     let result = tokio::task::spawn_blocking(move || {
-        let project_id = if req.project_id.is_empty() {
-            None
-        } else if req.project_id.contains('-') && req.project_id.len() == 36 {
-            Some(req.project_id.clone())
-        } else {
-            match crate::commands::project_get_by_name(&req.project_id) {
-                Ok(Some(p)) => Some(p.id),
-                _ => Some(req.project_id.clone()),
-            }
-        };
+        // Unlike the other three direct-create routes, an unscoped note is a
+        // legitimate, existing product feature — empty project_id resolves
+        // to None here rather than being required.
+        let project_id = resolve_project_reference(&req.project_id)?;
 
         let data = serde_json::json!({
             "projectId": project_id.unwrap_or_default(),
@@ -1354,7 +1341,7 @@ async fn handle_direct_note_create(
                 message: format!("Note '{}' created", note.title),
             })))
         }
-        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(DirectCreateResponse {
+        Err(e) => Err((status_for_create_error(&e), Json(DirectCreateResponse {
             success: false, id: String::new(), message: format!("Failed to create note: {}", e),
         }))),
     }
@@ -1374,15 +1361,8 @@ async fn handle_transmittal_create(
     println!("[ApiServer] POST /v1/transmittals - title: {}", req.title);
 
     let result = tokio::task::spawn_blocking(move || {
-        // Resolve project name → UUID
-        let project_id = if req.project_id.contains('-') && req.project_id.len() == 36 {
-            req.project_id.clone()
-        } else {
-            match crate::commands::project_get_by_name(&req.project_id) {
-                Ok(Some(p)) => p.id,
-                _ => req.project_id.clone(),
-            }
-        };
+        let project_id = resolve_project_reference(&req.project_id)?
+            .ok_or_else(|| "project_id is required to create a transmittal.".to_string())?;
 
         // Auto-generate ref_no if not provided by counting existing transmittals
         let ref_no = if req.ref_no.is_empty() {
@@ -1447,7 +1427,7 @@ async fn handle_transmittal_create(
                 message: format!("Transmittal {} created: {}", ref_no, tx.title),
             })))
         }
-        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(TransmittalCreateResponse {
+        Err(e) => Err((status_for_create_error(&e), Json(TransmittalCreateResponse {
             success: false, id: String::new(), ref_no: String::new(),
             message: format!("Failed to create transmittal: {}", e),
         }))),
@@ -1468,14 +1448,8 @@ async fn handle_email_register(
     println!("[ApiServer] POST /v1/email-register - subject: {}", req.subject);
 
     let result = tokio::task::spawn_blocking(move || {
-        let project_id = if req.project_id.contains('-') && req.project_id.len() == 36 {
-            req.project_id.clone()
-        } else {
-            match crate::commands::project_get_by_name(&req.project_id) {
-                Ok(Some(p)) => p.id,
-                _ => req.project_id.clone(),
-            }
-        };
+        let project_id = resolve_project_reference(&req.project_id)?
+            .ok_or_else(|| "project_id is required to register an email.".to_string())?;
 
         let urgency = if req.urgency.is_empty() { "routine".to_string() } else { req.urgency.clone() };
 
@@ -1513,13 +1487,62 @@ async fn handle_email_register(
                 message: format!("Email registered: {}", note.title),
             })))
         }
-        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(DirectCreateResponse {
+        Err(e) => Err((status_for_create_error(&e), Json(DirectCreateResponse {
             success: false, id: String::new(), message: format!("Failed to register email: {}", e),
         }))),
     }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+/// Resolve a caller-supplied `project_id` field (a real UUID or a project
+/// name) to a real project id, or refuse — never fall back to using
+/// unresolved caller input as if it were a valid id.
+///
+/// Found live during the Stage 2B API-surface audit: all four
+/// direct-integration handlers below used to fall through to
+/// `req.project_id.clone()` whenever the name lookup failed OR whenever a
+/// UUID-shaped id simply didn't exist — silently writing a row whose
+/// `project_id` matches no real project, immediately invisible to every
+/// project-scoped view in the app. This is the same resolve-exactly-or-
+/// refuse contract `targetResolution.ts` established for every other
+/// write-target lookup in this codebase, applied here for the one thing
+/// missing it: a UUID-shaped id was never checked for existence either.
+///
+/// Empty input resolves to `Ok(None)` — the caller decides whether that is
+/// acceptable. Only `/v1/notes` allows an unscoped note; the others require
+/// `Some`.
+fn resolve_project_reference(raw: &str) -> Result<Option<String>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.contains('-') && trimmed.len() == 36 {
+        return match crate::commands::project_get(trimmed.to_string()) {
+            Ok(Some(p)) => Ok(Some(p.id)),
+            Ok(None) => Err(format!("No project with id \"{}\". Nothing was created.", trimmed)),
+            Err(e) => Err(e),
+        };
+    }
+    match crate::commands::project_get_by_name(trimmed) {
+        Ok(Some(p)) => Ok(Some(p.id)),
+        Ok(None) => Err(format!("No project named \"{}\". Nothing was created.", trimmed)),
+        Err(e) => Err(e),
+    }
+}
+
+/// A `resolve_project_reference` refusal is the CALLER's fault (a bad or
+/// missing project reference), not a server failure — the direct-create
+/// handlers below map it to 400 instead of the generic 500 every other
+/// backend error gets, so a real API caller can tell "you named a project
+/// that doesn't exist" apart from "something broke."
+fn status_for_create_error(message: &str) -> StatusCode {
+    if message.starts_with("No project") || message.contains("project_id is required") {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::INTERNAL_SERVER_ERROR
+    }
+}
 
 /// Get or create a default project for CRUD operations that need a project_id.
 fn get_or_create_default_project() -> Option<String> {
@@ -1879,6 +1902,16 @@ async fn api_auth_middleware(
 /// is unaffected: CORS and this check both key off the declared header, and
 /// every real JSON client sets `Content-Type: application/json` already.
 async fn require_json_content_type(request: Request<Body>, next: Next) -> Response {
+    // Every route behind this layer is POST-only (`write_routes`), but the
+    // check is scoped to POST explicitly rather than "every method that
+    // reaches here" — a GET/HEAD carries no body to validate, and should
+    // fall through to axum's own routing, which reports a clean 405 for a
+    // method mismatch instead of a misleading 415 about a body that was
+    // never sent.
+    if request.method() != Method::POST {
+        return next.run(request).await;
+    }
+
     let is_json = request
         .headers()
         .get("content-type")
@@ -2565,5 +2598,186 @@ mod security_tests {
         let req = Request::builder().method("GET").uri("/health").body(Body::empty()).unwrap();
         let resp = build_router().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    /// Stage 2B checklist item — "mutations reachable through GET or
+    /// unexpected methods": a write route only ever dispatches its
+    /// registered method. axum's router itself refuses an unregistered
+    /// method/path combination; this proves it rather than assuming it.
+    #[tokio::test]
+    async fn wrong_http_method_on_a_write_route_is_not_dispatched() {
+        let req = Request::builder().method("GET").uri("/v1/tasks").body(Body::empty()).unwrap();
+        let resp = build_router().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    /// Stage 2B checklist item — "incomplete OPTIONS/preflight behavior":
+    /// proves the CORS layer's origin check actually governs the preflight
+    /// response, not merely that the source code says it should. A foreign
+    /// origin's preflight gets no Access-Control-Allow-Origin header, which
+    /// is what makes a browser refuse to send the real cross-origin request
+    /// at all — the mechanism the Stage 2A content-type fix depends on.
+    #[tokio::test]
+    async fn cors_preflight_denies_a_foreign_origin_and_allows_a_local_one() {
+        let foreign = Request::builder()
+            .method("OPTIONS")
+            .uri("/v1/tasks")
+            .header(header::ORIGIN, "https://evil.example.com")
+            .header("access-control-request-method", "POST")
+            .header("access-control-request-headers", "content-type")
+            .body(Body::empty())
+            .unwrap();
+        let resp = build_router().oneshot(foreign).await.unwrap();
+        assert!(
+            resp.headers().get("access-control-allow-origin").is_none(),
+            "a foreign origin's preflight must not be approved"
+        );
+
+        let local = Request::builder()
+            .method("OPTIONS")
+            .uri("/v1/tasks")
+            .header(header::ORIGIN, "http://tauri.localhost")
+            .header("access-control-request-method", "POST")
+            .header("access-control-request-headers", "content-type")
+            .body(Body::empty())
+            .unwrap();
+        let resp = build_router().oneshot(local).await.unwrap();
+        assert_eq!(
+            resp.headers().get("access-control-allow-origin").map(|v| v.to_str().unwrap()),
+            Some("http://tauri.localhost"),
+            "the legitimate in-app origin's preflight must be approved"
+        );
+    }
+}
+
+#[cfg(test)]
+mod project_reference_tests {
+    //! Stage 2B — found while inventorying the API surface: all four
+    //! direct-integration handlers resolved `project_id` through
+    //! `project_get_by_name`, which did a substring `LIKE '%name%'` match
+    //! with `LIMIT 1` and no ambiguity check, and then — if resolution
+    //! failed entirely — fell back to using the caller's raw, unresolved
+    //! string AS the project id, silently orphaning the new row. Same
+    //! `--test-threads=1` requirement as `security_tests` above (shared
+    //! global DB connection, not an env var this time, but the repo
+    //! convention already covers it).
+    use super::*;
+    use crate::database;
+    use axum::http::{header, Request};
+    use tower::ServiceExt;
+
+    const PROJECT_A: &str = "aaaaaaaa-1111-4111-8111-111111111111";
+    const PROJECT_B: &str = "bbbbbbbb-2222-4222-8222-222222222222";
+    const GHOST_UUID: &str = "ffffffff-9999-4999-8999-999999999999";
+
+    /// Two projects, one of whose full name contains the other's — the
+    /// specific shape that made the old `LIKE '%name%'` query dangerous
+    /// even for a well-formed, real reference.
+    fn init_two_project_db(name: &str) {
+        let path_buf = std::env::temp_dir().join(format!("gn_proj_ref_{}_{}.db", name, std::process::id()));
+        let path = path_buf.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        database::init_database(path).expect("init db");
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.execute(
+            "INSERT INTO projects (id, name, status, created_at, updated_at) VALUES (?1,'Menningarhúsið í Skagafirði','active',0,0)",
+            rusqlite::params![PROJECT_A],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO projects (id, name, status, created_at, updated_at) VALUES (?1,'Ölgerðin','active',0,0)",
+            rusqlite::params![PROJECT_B],
+        ).unwrap();
+    }
+
+    fn tasks_in(project_id: &str) -> i64 {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row(
+            "SELECT COUNT(*) FROM tasks WHERE project_id = ?1",
+            rusqlite::params![project_id],
+            |r| r.get(0),
+        ).unwrap_or(-1)
+    }
+
+    fn total_tasks() -> i64 {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0)).unwrap_or(-1)
+    }
+
+    async fn post_task(body: serde_json::Value) -> axum::http::Response<Body> {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/tasks")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        build_router().oneshot(req).await.unwrap()
+    }
+
+    /// Case: an exact UUID reference to one of two real projects lands in
+    /// exactly that project, not the other.
+    #[tokio::test]
+    async fn exact_uuid_reference_lands_in_the_named_project_only() {
+        init_two_project_db("exact_uuid");
+        let resp = post_task(serde_json::json!({"project_id": PROJECT_A, "title": "x"})).await;
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        assert_eq!(tasks_in(PROJECT_A), 1);
+        assert_eq!(tasks_in(PROJECT_B), 0, "must not also/instead land in the other real project");
+    }
+
+    /// Case: an exact NAME reference to one of two real projects lands in
+    /// exactly that project.
+    #[tokio::test]
+    async fn exact_name_reference_lands_in_the_named_project_only() {
+        init_two_project_db("exact_name");
+        let resp = post_task(serde_json::json!({"project_id": "Ölgerðin", "title": "x"})).await;
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        assert_eq!(tasks_in(PROJECT_B), 1);
+        assert_eq!(tasks_in(PROJECT_A), 0);
+    }
+
+    /// Case: a name that matches NO project exactly is refused — never
+    /// falls back to writing the raw string in as a fabricated project id.
+    #[tokio::test]
+    async fn nonexistent_project_name_is_refused_not_orphaned() {
+        init_two_project_db("nonexistent_name");
+        let resp = post_task(serde_json::json!({"project_id": "Ghost Project", "title": "x"})).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(total_tasks(), 0, "no orphaned row with a fabricated project_id");
+    }
+
+    /// Case: a syntactically UUID-shaped id that does not exist is refused
+    /// — the pre-fix code never even checked existence for the UUID path.
+    #[tokio::test]
+    async fn nonexistent_uuid_shaped_id_is_refused_not_orphaned() {
+        init_two_project_db("nonexistent_uuid");
+        let resp = post_task(serde_json::json!({"project_id": GHOST_UUID, "title": "x"})).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(total_tasks(), 0);
+    }
+
+    /// The actual regression: a reference that is a real SUBSTRING of an
+    /// existing project's name, but not an exact match to any project,
+    /// used to silently resolve via `LIKE '%name%'` instead of being
+    /// refused. "Menningarhúsið" is not the full stored name
+    /// ("Menningarhúsið í Skagafirði") of either project.
+    #[tokio::test]
+    async fn partial_project_name_no_longer_silently_resolves() {
+        init_two_project_db("partial_name");
+        let resp = post_task(serde_json::json!({"project_id": "Menningarhúsið", "title": "x"})).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "a partial name must be refused, not guessed");
+        assert_eq!(total_tasks(), 0);
+    }
+
+    /// project_id absent entirely is refused the same way as unresolvable —
+    /// task/transmittal/email-register all require a project (unlike notes).
+    #[tokio::test]
+    async fn empty_project_id_is_refused_for_task_create() {
+        init_two_project_db("empty_id");
+        let resp = post_task(serde_json::json!({"project_id": "", "title": "x"})).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(total_tasks(), 0);
     }
 }

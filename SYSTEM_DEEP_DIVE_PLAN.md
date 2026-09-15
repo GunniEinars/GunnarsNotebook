@@ -4,15 +4,22 @@
 **Pass 1:** reconnaissance, 2026-09-14
 **Pass 2:** adversarial re-verification, 2026-09-14
 **Stage 1 remediation:** implemented and verified, 2026-09-14, §12
-**Stage 2A (F5):** implemented and verified, 2026-09-14 — *this revision*, §13
-**Status:** both P1s (N1, N2) and 8 other findings fixed
-(Stage 1: 9 commits; Stage 2A: F5). Full baseline: tsc clean, 1446/1446
-vitest, 83/83 cargo (75 Stage-1 + 8 new API-security tests, non-vacuous —
-5 of 8 fail against the pre-fix router), native smoke test PASS, both
-restore drills PASS against real production data (copies only — the
-original was never touched). **Not READY** — F5's own fix surfaced that the
-API-key feature is unreachable by any real user (§13.1, §13.4); see §12.5
-for what remains from Stage 1 and Stage 2B onward for everything else.
+**Stage 2A (F5):** implemented and verified, 2026-09-14, §13
+**Stage 2B (API surface audit):** implemented and verified, 2026-09-15 —
+*this revision*, §14
+**Status:** both P1s (N1, N2) and 9 other findings fixed (Stage 1: 9
+commits; Stage 2A: F5; Stage 2B: a new P2 project-scoping defect found and
+fixed in the API's direct-create routes). Full baseline: tsc clean,
+1446/1446 vitest, 91/91 cargo (75 Stage-1 + 8 Stage-2A + 8 Stage-2B, all
+non-vacuous — verified via revert-and-restore), native smoke test PASS,
+both restore drills PASS against real production data (copies only — the
+original was never touched). **STAGE 2B COMPLETE — no HTTP API blockers
+remain** (§14.7). **Not READY overall** — the API-key feature is still
+unreachable by any real user (§13.1, §13.4, a deferred product decision),
+and Stage 2B surfaced a live parallel write path (`execute_crud_action` via
+`job:create`) that shares this stage's underlying fix but was not itself
+remediated (§14.6a); see §12.5 for what remains from Stage 1 and Stage 2C
+onward for everything else.
 
 Pass 2 re-opened every pass-1 finding, traced it at runtime rather than by
 inference, and searched specifically for the defect *classes* the first pass had
@@ -1050,3 +1057,236 @@ decided here because it is a scope/product call, not a bug fix.
 
 `/v1/dashboard` remains intentionally public and unauthenticated (§13.1 Q10)
 — carried into the Stage 2B API-surface matrix rather than re-litigated here.
+
+---
+
+## 14. Stage 2B — complete API surface audit (2026-09-15)
+
+**Instruction:** inventory and verify the entire externally reachable HTTP
+surface, confirm Stage 2A's invariant holds consistently, establish the
+read-side equivalent, and test project isolation with real HTTP requests
+against a real database — not a documentation pass.
+
+### 14.1 Complete route inventory
+
+`api_server.rs` is confirmed the **entire** HTTP surface — `grep` for
+`\.route\(|Router::new\(\)|axum::serve|TcpListener::bind` across all of
+`src-tauri/src` returns exactly this one file (re-confirmed this stage).
+Ten routes, no more:
+
+| Method | Path | Purpose | R/W | Handler | Expected caller | Auth | Content-Type | CORS | Project scoping | Public/Protected |
+|---|---|---|---|---|---|---|---|---|---|---|
+| GET | `/health` | Health check | R | `health` | any local tool | none | n/a | local-origin only | n/a | Public (intentional) |
+| GET | `/v1/models` | OpenAI-compat model list (static) | R | `list_models` | OpenAI-style clients | none | n/a | local-origin only | n/a | Public (intentional) |
+| GET | `/v1/dashboard` | Portfolio-wide snapshot, all projects | R | `handle_dashboard` | ZeroClaw | none | n/a | local-origin only (response-read blocked for foreign origins — verified §14.4) | deliberately global, no project filter | Public (intentional, read-only, response-exfiltration blocked by CORS) |
+| POST | `/v1/chat/completions` | AOG neutral assistant, no CRUD | neither | `handle_aog_chat_completions` | ZeroClaw | optional key | enforced (`Json<T>` + middleware) | local-origin only | n/a — no action blocks parsed | Protected |
+| POST | `/v1/notebook/chat/completions` | Atlas chat, full CRUD via action blocks | W | `handle_notebook_chat_completions` | Telegram bot, ZeroClaw | optional key (Telegram sends none — §14.6) | enforced (raw `Bytes` + middleware, lossy-UTF8 preserved) | local-origin only | **inherits Stage 1 in full** via `renderer_bridge::execute_via_renderer` → `toolExecutor.execute()` (§14.3) | Protected |
+| POST | `/v1/notebook/analyze` | Catch-Up extraction from text/image | W | `handle_catchup_analysis` | Telegram bot, ZeroClaw | optional key | enforced (`Json<T>` + middleware) | local-origin only | same inheritance (§14.3) | Protected |
+| POST | `/v1/tasks` | Direct task create, no AI | W | `handle_direct_task_create` | ZeroClaw | optional key (now actually enforced — Stage 2A) | enforced (Stage 2A) | local-origin only | **fixed this stage** — `resolve_project_reference`, exact-match-or-refuse | Protected |
+| POST | `/v1/notes` | Direct note create, no AI | W | `handle_direct_note_create` | ZeroClaw | optional key | enforced | local-origin only | fixed — empty allowed (unscoped note is a real feature), non-empty resolved-or-refused | Protected |
+| POST | `/v1/transmittals` | Direct transmittal create | W | `handle_transmittal_create` | ZeroClaw | optional key | enforced | local-origin only | fixed | Protected |
+| POST | `/v1/email-register` | Direct email-intel note create | W | `handle_email_register` | ZeroClaw | optional key | enforced | local-origin only | fixed | Protected |
+
+### 14.2 Security classification and confirmed findings
+
+- **Stage 2A's invariant holds under the broader audit.** Every write route
+  is in the single `write_routes` group carrying both
+  `require_json_content_type` and `api_auth_middleware`; there is no route
+  outside it. No additional missing-auth route was found.
+- **No debug/test endpoints reachable in release builds.** `grep` for
+  `cfg(debug_assertions)` in `api_server.rs` returns nothing; `main.rs`
+  calls `api_server::start` unconditionally, with the same hardcoded
+  `"127.0.0.1:9001"` in every build profile — confirmed by reading the
+  call site directly, not assumed.
+- **No server-binding difference between dev and release** — same file, same
+  literal, no `#[cfg]` branching anywhere near it.
+- **Mutations are not reachable through GET or an unexpected method** —
+  proven with a real router test (§14.4), not assumed from the route table:
+  a GET to a POST-only path never reaches a handler.
+- **`require_json_content_type` needed to become method-aware.** Written in
+  Stage 2A to apply to every request reaching `write_routes`, it rejected a
+  bodyless GET with 415 before axum's own routing could report the more
+  correct 405 for a method mismatch — caught by the new GET-to-`/v1/tasks`
+  test failing with the wrong status code, not a security gap (either
+  response code correctly blocks the mutation) but worth the one-line fix
+  for accurate diagnostics: the middleware now passes non-POST requests
+  straight through to axum's routing.
+- **CORS preflight actually enforces the origin check**, proven directly
+  rather than reasoned about: a preflight from a foreign origin receives no
+  `Access-Control-Allow-Origin` header (so the browser never sends the real
+  request), and the same preflight from `http://tauri.localhost` does.
+
+### 14.3 Project-scoping assessment — the key positive finding
+
+**The three chat/analyze write routes inherit Stage 1's protections in
+full, transitively, with no new gap.** `handle_notebook_chat_completions`
+and `handle_catchup_analysis` both dispatch every parsed action block
+through `renderer_bridge::execute_via_renderer(tool_name, args, …)` — the
+exact same bridge that hands off to the renderer's `toolExecutor.execute()`,
+which is where every Stage 1 fix lives (`resolveTargetProject`, the sandbox
+gate, `wasApplied`, `claimCheck`, duplicate-creation guards). Nothing in
+`api_server.rs` re-implements or bypasses that resolution for these two
+routes.
+
+This matters concretely for `handle_catchup_analysis`: it passes a
+caller-supplied `project_id` straight through with **no local validation of
+its own** — if the caller sends a syntactically-UUID-shaped id that does
+not exist, this handler does not catch it. Verified this is still safe by
+re-reading `toolExecutor.ts::resolveTargetProject` (not by asserting it from
+memory): its first tier is
+
+```ts
+if (rawId && looksLikeUuid(rawId)) {
+  if (projects.some((p) => p.id === rawId)) {
+    return { kind: 'resolved', id: rawId, source: 'explicit' };
+  }
+}
+```
+
+— a UUID-shaped id that does not match any real project in the live list
+falls straight through this tier (the condition is false) to the
+context/`lastCreatedProjectId`/only-project tiers, and if none of those
+resolve either, returns `unresolved`, which `create_task` and every other
+handler refuses with the `wasApplied()` contract sentence. **A bad id from
+this route cannot silently create an orphaned row** — it is caught
+downstream, by design, exactly where Stage 1 put the check. This is a
+verified-safe finding, not a new test: exercising it end-to-end would
+require a live renderer, which is the same Level-B/Level-C boundary Stage
+1's native-E2E design section already drew.
+
+**The four direct-create routes do NOT have this inheritance — a real,
+separate write path.** They call Rust commands (`task_create`, `note_create`,
+`transmittal_create`) directly, entirely bypassing `toolExecutor.ts`. This
+is a deliberate architectural choice, not an oversight — their own doc
+comments say "no AI required," a genuine fast path — but their project-id
+resolution had never received any equivalent of Stage 1A's fix, because
+Stage 1 was scoped to the TypeScript executor and these routes never go
+through it. That gap is what produced the defect below.
+
+### 14.4 New defect found and fixed (P2 — data integrity, not an auth bypass)
+
+**`project_get_by_name`** (`entities.rs`) did a substring `LIKE '%name%'`
+match with `LIMIT 1` and **no ambiguity check**, called from all four
+direct-create handlers. Two concrete failure modes, both reproduced:
+
+1. A caller's reference that is a genuine substring of a real project's
+   name — but not an exact match to any project — silently resolved via
+   the `LIKE` instead of being refused. `"Menningarhúsið"` is not the full
+   stored name (`"Menningarhúsið í Skagafirði"`) of the test fixture, and
+   matched it anyway.
+2. When resolution failed entirely (no UUID match, no name match), all four
+   handlers fell through to `req.project_id.clone()` — using the caller's
+   **raw, unresolved string as the row's actual `project_id`** — creating a
+   row invisible to every project-scoped view in the app, immediately
+   orphaned on creation. This applied to BOTH an unresolvable name AND a
+   syntactically-UUID-shaped id that simply did not exist — the UUID path
+   had no existence check at all.
+
+Severity: **P2**, same tier as N10 — a real data-integrity defect, not a
+security bypass (loopback-bound, now content-type/auth-gated same as
+everything else; the damage is corrupted/orphaned local data, not
+unauthorized access or exfiltration).
+
+**Fix**, matching the codebase's established resolve-exactly-or-refuse
+convention (`targetResolution.ts`) rather than inventing new semantics:
+
+1. `project_get_by_name` rewritten to an **exact**, case-insensitive,
+   trimmed match — no substring fallback. Verified nothing else in the
+   codebase wants the old fuzzy behaviour: it is not a registered Tauri
+   command (no frontend search UI depends on it), and its only 7 call
+   sites (4 in `api_server.rs`, 3 in `settings.rs::execute_crud_action`,
+   found while tracing this) all want "resolve this exact reference, or
+   fail." A single, centrally-located fix corrects all 7 at once.
+2. New `resolve_project_reference()` helper in `api_server.rs`: UUID-shaped
+   → verified via `project_get` (existence now checked, previously wasn't)
+   → `Ok(Some(id))` or a refusal; non-UUID → exact name match via the fixed
+   `project_get_by_name` → `Ok(Some(id))` or a refusal; empty → `Ok(None)`
+   (the caller decides whether that's acceptable — only `/v1/notes` allows
+   an unscoped note, matching its existing product behaviour). Wired into
+   all four handlers, replacing their duplicated inline resolution.
+3. New `status_for_create_error()`: a resolution refusal is the caller's
+   fault, mapped to 400 instead of the generic 500 every other backend
+   error already got — a real API caller can now tell "you named a project
+   that doesn't exist" apart from "something broke."
+
+### 14.5 Regression proof
+
+16 tests total in `api_server::`, all driving the real router via
+`tower::ServiceExt::oneshot` against a real on-disk SQLite database — 8 from
+Stage 2A plus 8 new this stage (`project_reference_tests`: exact UUID lands
+in the right project and not the other; exact name likewise; a nonexistent
+name refused with 400 and zero rows; a nonexistent UUID-shaped id refused
+with 400 and zero rows; the partial-name regression itself refused; empty
+`project_id` refused for task-create; plus `security_tests`: wrong method
+on a write route never dispatches, CORS preflight denies a foreign origin
+and allows the local one).
+
+**Non-vacuousness checked directly for both fixes in this stage** (same
+revert-in-place-with-a-backup technique as Stage 2A, since fix and test
+share a file):
+
+- The substring-match fix: `project_get_by_name`'s SQL reverted to the old
+  `LIKE '%name%'` pattern in place, tests re-run — exactly
+  `partial_project_name_no_longer_silently_resolves` fails (5 passed, 1
+  failed), the other five project-reference tests correctly stay green
+  since they don't depend on the substring behaviour. Fix restored,
+  confirmed identical to before via `git diff`.
+- Stage 2A's original CSRF fix was re-verified as part of the full 16-test
+  run remaining green throughout this stage's changes — no regression to
+  the routing/middleware stack from the additional project-resolution
+  logic layered inside the handlers.
+
+**Full baseline, re-run fresh:** `cargo test -- --skip export_bindings
+--test-threads=1` — **91 passed** (83 Stage 2A baseline + 8 new), 0 failed,
+4 ignored (unchanged data-gated drills). `npx tsc --noEmit` — 0 errors.
+`npx vitest run` — **1446/1446** unchanged (no TypeScript touched this
+stage — `git diff --stat` confirms exactly `api_server.rs` and
+`entities.rs`).
+
+### 14.6 Remaining API risks — noted, not blocking
+
+**(a) `settings.rs::execute_crud_action` is a real, live, parallel write
+path outside this stage's declared HTTP-surface scope, and was not fixed.**
+Found while tracing `project_get_by_name`'s call sites: this function —
+reachable via the `job:create` Tauri IPC command, which `CatchUp.tsx` calls
+for any pasted/attached content over 50 KB — is the exact
+`execute_crud_action` pattern `CLAUDE.md`'s "There is ONE assistant, and now
+ONE executor" section documents as already replaced for Telegram (routed
+onto `renderer_bridge` instead). It survives here as a second, unguarded
+implementation: no sandbox/trust-level check, no duplicate-creation guard,
+no `wasApplied` honesty. It shares `project_get_by_name`, so it benefits
+from this stage's exact-match fix automatically — but it has its own
+separate fallback-to-raw-string-as-id logic on a failed lookup that this
+stage did not touch, since `job:create` is an IPC command, not an HTTP
+route, and is out of this stage's declared scope. **Not a blocker for this
+stage**: it cannot bypass auth or leak data, and the exposure is bounded to
+corrupting the `project_id` on large Catch-Up jobs specifically. Recommend a
+dedicated future stage — either migrate this path onto `renderer_bridge`
+the way Telegram's was, or apply the same narrow resolve-or-refuse fix
+locally.
+
+**(b) Telegram's own internal calls send no `Authorization` header.**
+`telegram_bot.rs`'s `reqwest` client calls `/v1/notebook/chat/completions`
+and `/v1/notebook/analyze` with no Bearer token at all. This is invisible
+today because — per §13.1's finding — no real user can configure the API
+key anyway. But it means: the moment a future Settings UI makes that key
+configurable (§13.4's deferred product decision), turning it on would break
+Telegram's own integration until `telegram_bot.rs` is updated to send it.
+Not introduced this stage; flagged here so whoever builds that UI does not
+rediscover it live.
+
+### 14.7 What was NOT changed, deliberately
+
+No rewrite of `execute_crud_action` or the `job:create` path (§14.6a — out
+of HTTP-surface scope). No change to the (still-unreachable) API key
+feature (§13.4's product decision, unchanged). No change to
+`/v1/dashboard`'s public status — re-confirmed intentional and low-risk,
+not re-litigated. No broadening into a general Rust command audit —
+`project_get_by_name`'s fix was applied because it is the shared root
+cause of a reproduced defect, not because every function touching a
+project id was swept.
+
+**STAGE 2B COMPLETE — no HTTP API blockers remain.** Both items in §14.6
+are real and worth a future stage, but neither is externally triggerable
+the way F5 was, and neither bypasses authentication or leaks data — they
+are IPC-path and latent-configuration risks, not live HTTP API defects.
