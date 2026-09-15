@@ -173,6 +173,27 @@ fn get_key() -> Result<[u8; KEY_LENGTH], String> {
     guard.ok_or_else(|| "Encryption key not initialized".to_string())
 }
 
+/// Stage 2E (F6) test-only — deterministically simulate a different
+/// derivation CONTEXT (a different machine/user/profile, and/or a
+/// different salt, standing in for "the .encryption_salt file was absent
+/// because the backup never carried it") without touching real env vars or
+/// the real on-disk salt file. Overwrites the process-global key, exactly
+/// what happens for real when `initialize()` runs on a different machine.
+#[cfg(test)]
+pub(crate) fn set_key_for_test(machine_id: &str, username: &str, user_profile: &str, salt: &[u8]) {
+    let combined = format!("{}:{}:{}:{}", machine_id, username, user_profile, SALT);
+    let mut key = [0u8; KEY_LENGTH];
+    ring::pbkdf2::derive(
+        ring::pbkdf2::PBKDF2_HMAC_SHA256,
+        std::num::NonZeroU32::new(PBKDF2_ITERATIONS).unwrap(),
+        salt,
+        combined.as_bytes(),
+        &mut key,
+    );
+    let mut key_guard = ENCRYPTION_KEY.lock().unwrap();
+    *key_guard = Some(key);
+}
+
 // ── Encryption/Decryption ───────────────────────────────────────────────────
 
 /// Encrypt plaintext using AES-256-GCM.
@@ -263,6 +284,23 @@ pub fn decrypt(ciphertext_b64: &str) -> Result<String, String> {
         }
         Err(e) => Err(format!("Decryption failed: {} - data may be corrupted", e)),
     }
+}
+
+/// Is this value one of `decrypt_field`/`encrypt_field`'s own failure
+/// sentinels, rather than real user data?
+///
+/// Stage 2E (F6): `settings_update` used to treat whatever came back from
+/// `settings_get()` (already decrypted — or, on a cross-machine/cross-user
+/// restore where the derivation context no longer matches, replaced with
+/// `"__DECRYPTION_FAILED__:…"`) as the value to fall back to when the
+/// caller didn't explicitly change that field. Re-encrypting that sentinel
+/// string permanently destroyed the original, otherwise-recoverable
+/// ciphertext the very first time the user saved ANY unrelated setting —
+/// confirmed live by tracing `settings_update`'s exact code path, not
+/// assumed. A sentinel must never be treated as "the current secret,"
+/// encrypted or not.
+pub fn is_encryption_sentinel(s: &str) -> bool {
+    s.starts_with("__DECRYPTION_FAILED__:") || s.starts_with("__ENCRYPTION_FAILED__:")
 }
 
 // ── Random Bytes ───────────────────────────────────────────────────────────────
@@ -418,5 +456,83 @@ mod tests {
         let secret = "super-secret-key";
         let result = encrypt_field(secret);
         assert!(!result.contains(secret));
+    }
+
+    /// Stage 2E (F6) — the actual root cause, reproduced deterministically
+    /// with no second physical machine required: ciphertext encrypted
+    /// under one derivation context fails to decrypt under a different
+    /// one, and `decrypt_field` — the function every settings read goes
+    /// through — reports it as `__DECRYPTION_FAILED__:…`, never as
+    /// plaintext or as a silent empty value.
+    #[test]
+    fn ciphertext_from_one_context_fails_to_decrypt_under_a_different_one() {
+        let salt = b"stage2e-fixed-test-salt-value!!";
+
+        set_key_for_test("PC-A", "alice", r"C:\Users\alice", salt);
+        let ciphertext = encrypt_field("sk-real-secret-abc123");
+
+        // Same context — decrypts fine (the control case).
+        assert_eq!(decrypt_field(&ciphertext), "sk-real-secret-abc123");
+
+        // A different machine — everything else the same. This alone is
+        // sufficient to break decryption; combined with §-level evidence
+        // that the salt file is never captured by any backup, a restore
+        // onto ANY environment without that exact pre-existing salt file
+        // fails the same way regardless of computer/user identity.
+        set_key_for_test("PC-B", "alice", r"C:\Users\alice", salt);
+        let result = decrypt_field(&ciphertext);
+        assert!(
+            is_encryption_sentinel(&result),
+            "a context mismatch must be reported as a sentinel, not silently return something else: {}",
+            result
+        );
+        assert!(result.starts_with("__DECRYPTION_FAILED__:"));
+
+        // A different SALT alone — same machine/user/profile — also
+        // breaks it. This is the more common real-world case: the salt
+        // file (stored OUTSIDE the app's own data directory, confirmed by
+        // reading get_salt_file_path()) is never included in any backup
+        // (confirmed by reading backup.rs's BACKUP_FILE_DIRS), so a fresh
+        // install regenerates a random one even when USERNAME/COMPUTERNAME
+        // are unchanged.
+        set_key_for_test("PC-A", "alice", r"C:\Users\alice", b"a-completely-different-salt!!!!");
+        let result2 = decrypt_field(&ciphertext);
+        assert!(is_encryption_sentinel(&result2));
+    }
+
+    /// Same computer, same salt, DIFFERENT Windows username/profile alone
+    /// — isolated as its own variable, distinct from the combined test
+    /// above. A user account rename, or restoring under a different
+    /// Windows account on the SAME machine, breaks decryption just as
+    /// completely as a different computer does.
+    #[test]
+    fn different_username_alone_breaks_decryption() {
+        let salt = b"stage2e-username-test-salt-here";
+        set_key_for_test("SAME-PC", "alice", r"C:\Users\alice", salt);
+        let ciphertext = encrypt_field("sk-secret-xyz");
+
+        set_key_for_test("SAME-PC", "bob", r"C:\Users\bob", salt);
+        assert!(is_encryption_sentinel(&decrypt_field(&ciphertext)));
+    }
+
+    /// The control case stated explicitly as its own test: identical
+    /// context (machine, user, profile, salt) always decrypts — this
+    /// stage must not have made the SAME-machine case worse.
+    #[test]
+    fn identical_context_always_decrypts() {
+        let salt = b"stage2e-identical-context-salt!";
+        set_key_for_test("PC-SAME", "carol", r"C:\Users\carol", salt);
+        let ciphertext = encrypt_field("sk-stable-secret");
+        set_key_for_test("PC-SAME", "carol", r"C:\Users\carol", salt);
+        assert_eq!(decrypt_field(&ciphertext), "sk-stable-secret");
+    }
+
+    #[test]
+    fn is_encryption_sentinel_matches_failure_markers_only() {
+        assert!(is_encryption_sentinel("__DECRYPTION_FAILED__:Decryption failed: x"));
+        assert!(is_encryption_sentinel("__ENCRYPTION_FAILED__:Encryption failed: x"));
+        assert!(!is_encryption_sentinel("sk-a-real-looking-api-key-1234567890"));
+        assert!(!is_encryption_sentinel(""));
+        assert!(!is_encryption_sentinel("enc:v2:c29tZS1jaXBoZXJ0ZXh0"));
     }
 }

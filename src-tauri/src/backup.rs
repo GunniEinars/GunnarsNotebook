@@ -356,6 +356,13 @@ pub struct RestoreSummary {
     pub missing_tables: Vec<String>,
     /// One example error per table that had failures, for the log.
     pub failures: Vec<String>,
+    /// Stage 2E (F6) — camelCase field names (`geminiApiKey`, …) of
+    /// machine-bound credentials that landed but do not decrypt under
+    /// THIS machine's derivation context — a portable restore succeeding
+    /// does not mean every secret came with it. Checked here, not
+    /// inferred from the backup file, because decryptability can only be
+    /// known after the row has actually landed in this database.
+    pub credentials_need_reentry: Vec<String>,
 }
 
 /// Insert every row in the envelope, skipping rows whose id already exists.
@@ -465,6 +472,35 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
                 .unwrap_or(0);
             sum.failures.push(format!("{} ({} row(s)): {}", table, n, err));
             seen.push(table);
+        }
+    }
+
+    // Stage 2E (F6) — truthful restore status: a portable restore can
+    // succeed completely (every row landed, `sum.failed == 0`) while a
+    // machine-bound credential is now unreadable, because the encryption
+    // salt lives outside the app's own data directory and is never part
+    // of any backup (see `encryption::get_salt_file_path`). Checked only
+    // if `settings` actually exists in this database — degrades to "no
+    // credentials need re-entry" correctly if the backup predates the
+    // settings table or didn't include it, since the row already present
+    // was created on this machine.
+    if existing.iter().any(|t| t == "settings") {
+        const SECRET_COLUMNS: &[(&str, &str)] = &[
+            ("gemini_api_key", "geminiApiKey"),
+            ("open_router_api_key", "openRouterApiKey"),
+            ("anthropic_api_key", "anthropicApiKey"),
+            ("openai_api_key", "openaiApiKey"),
+        ];
+        for (column, label) in SECRET_COLUMNS {
+            let value: Option<String> = conn
+                .query_row(&format!("SELECT {} FROM settings WHERE id = 1", column), [], |r| r.get(0))
+                .ok()
+                .flatten();
+            if let Some(v) = value {
+                if !v.is_empty() && crate::encryption::is_encryption_sentinel(&crate::encryption::decrypt_field(&v)) {
+                    sum.credentials_need_reentry.push(label.to_string());
+                }
+            }
         }
     }
 
@@ -948,6 +984,43 @@ mod tests {
             rusqlite::types::Value::Blob(b) => assert_eq!(b, vec![0xDE, 0xAD, 0xBE, 0xEF]),
             other => panic!("expected a blob, got {:?}", other),
         }
+    }
+
+    /// Stage 2E (F6) — a portable restore can succeed completely (every
+    /// row lands, `failed == 0`) while a machine-bound credential is now
+    /// unreadable. `restore()` must say so.
+    #[test]
+    fn restore_reports_which_credentials_need_reentry() {
+        use crate::encryption::{encrypt_field, set_key_for_test};
+        let salt = b"backup-test-fixed-salt-32-bytes";
+
+        set_key_for_test("SRC-PC", "src-user", r"C:\Users\src-user", salt);
+        let src = migrated_db();
+        src.execute(
+            "UPDATE settings SET gemini_api_key = ?1 WHERE id = 1",
+            [encrypt_field("sk-real-gemini-secret")],
+        ).unwrap();
+        let envelope = collect(&src).unwrap();
+
+        // Cross-context restore: the target has never seen this context.
+        set_key_for_test("DIFFERENT-PC", "other-user", r"C:\Users\other-user", salt);
+        let dst = migrated_db();
+        let summary = restore(&dst, &envelope).unwrap();
+        assert_eq!(
+            summary.credentials_need_reentry,
+            vec!["geminiApiKey".to_string()],
+            "the credential landed but cannot decrypt under this context — must be reported"
+        );
+
+        // Same-context restore: nothing needs re-entry.
+        set_key_for_test("SRC-PC", "src-user", r"C:\Users\src-user", salt);
+        let dst2 = migrated_db();
+        let summary2 = restore(&dst2, &envelope).unwrap();
+        assert!(
+            summary2.credentials_need_reentry.is_empty(),
+            "same context must decrypt cleanly: {:?}",
+            summary2.credentials_need_reentry
+        );
     }
 }
 

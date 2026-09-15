@@ -9,28 +9,37 @@
 **Stage 2C (N10 — project deletion/orphan integrity):** implemented and
 verified, 2026-09-15, §15
 **Stage 2D (N8 — single-instance/concurrency):** implemented and verified,
-2026-09-15 — *this revision*, §16
-**Status:** both P1s (N1, N2) and 12 other findings fixed (Stage 1: 9
+2026-09-15, §16
+**Stage 2E (F6 — backup portability/secret recovery):** implemented and
+verified, 2026-09-15 — *this revision*, §17
+**Status:** both P1s (N1, N2) and 13 other findings fixed (Stage 1: 9
 commits; Stage 2A: F5; Stage 2B: a P2 project-scoping defect in the API's
 direct-create routes; Stage 2C: N10 plus an adjacent `wasApplied`
-violation; Stage 2D: N8 — no single-instance guard existed at all — plus
-an adjacent scheduled-intent exactly-once gap and a missing SQLite
-`busy_timeout`). Full baseline: tsc clean, 1454/1454 vitest, 101/101
-cargo (75 Stage-1 + 8 Stage-2A + 8 Stage-2B + 3 Stage-2C + 7 Stage-2D, all
-non-vacuous — verified via revert-and-restore), a REAL two-process native
-launch proving the singleton guard (§16.7), both restore drills PASS
-against real production data (copies only — the original was never
-touched; production `gunnars.db` confirmed untouched again this stage).
-**STAGE 2B COMPLETE — no HTTP API blockers remain** (§14.7). **STAGE 2C
-COMPLETE — project lifecycle/data integrity verified; no blocker remains**
-(§15.10). **STAGE 2D COMPLETE — instance/concurrency model verified; no
-blocker remains** (§16.12). **Not READY overall** — the API-key feature is
-still unreachable by any real user (§13.1, §13.4, a deferred product
-decision), Stage 2B's `execute_crud_action`/`job:create` finding is
-unremediated (§14.6a), Stage 2C left two documented, bounded, non-blocking
-risks open (§15.10), and Stage 2D found llama-server has no graceful
-shutdown hook (self-healing, not corrupting, §16.12); see §12.5 for what
-remains from Stage 1 and Stage 2E onward for everything else.
+violation; Stage 2D: N8 plus an adjacent scheduled-intent exactly-once gap
+and a missing SQLite `busy_timeout`; Stage 2E: F6 confirmed and closed —
+a cross-machine restore's decryption-failure sentinel could be
+re-encrypted and permanently destroy the original, recoverable secret on
+ANY unrelated Settings save). Full baseline: tsc clean, 1454/1454 vitest,
+111/111 cargo (75 Stage-1 + 8 Stage-2A + 8 Stage-2B + 3 Stage-2C + 7
+Stage-2D + 10 Stage-2E, all non-vacuous — verified via revert-and-restore),
+a REAL two-process native launch proving the Stage 2D singleton guard
+(§16.7), both restore drills PASS against real production data (copies
+only — the original was never touched; production `gunnars.db` confirmed
+untouched again this stage). **STAGE 2B COMPLETE** (§14.7). **STAGE 2C
+COMPLETE** (§15.10). **STAGE 2D COMPLETE** (§16.12). **STAGE 2E
+COMPLETE — backup portability/secret recovery contract verified; no
+blocker remains** (§17.13). **TEST INFRASTRUCTURE, carried forward:**
+`msedgedriver`/WebView2 version drift still blocks `npm run
+test:e2e:tauri` — needs repair before the final independent readiness
+audit, not a product regression. **Not READY overall** — the API-key
+feature is still unreachable by any real user (§13.1, §13.4, a deferred
+product decision), Stage 2B's `execute_crud_action`/`job:create` finding
+is unremediated (§14.6a), Stage 2C left two documented, bounded,
+non-blocking risks open (§15.10), Stage 2D found llama-server has no
+graceful shutdown hook (self-healing, not corrupting, §16.12), and Stage
+2E's frontend does not yet surface `credentialsNeedReentry` (§17.13); see
+§12.5 for what remains from Stage 1 and Stage 2F onward for everything
+else.
 
 Pass 2 re-opened every pass-1 finding, traced it at runtime rather than by
 inference, and searched specifically for the defect *classes* the first pass had
@@ -1910,3 +1919,272 @@ actually about. The core claim — a second process cannot reach any
 singleton resource, and a due intent cannot be executed twice merely
 because two evaluators raced on it — is proven by real native evidence and
 non-vacuous regression tests, not merely reasoned about.
+
+**TEST INFRASTRUCTURE — carried forward, not repaired:** `npm run
+test:e2e:tauri` remains blocked by `msedgedriver` (152) vs. the WebView2
+runtime (153) drifting apart after an OS auto-update. This is environment
+maintenance, not a product regression — recorded here explicitly so it is
+repaired before the final independent readiness audit, not mistaken for a
+passing or failing test result in the meantime.
+
+---
+
+## 17. Stage 2E — backup portability / encrypted-secret recovery contract (F6) (2026-09-15)
+
+**Instruction:** re-derive the actual backup/restore behavior for
+machine-bound secrets — Stage 1 already proved portable data restores
+correctly; this stage asks specifically what happens to encrypted settings
+across a cross-machine restore, and whether the originally-suspected
+sentinel-overwrite defect is still real.
+
+### 17.1 Product backup contract
+
+**B — project/database content is portable; secrets are machine-bound.**
+Derived from the architecture itself, not invented: `REPLACE_ON_RESTORE`
+already singles out `settings` as the one table replaced wholesale rather
+than merged additively (an existing, Stage-1-verified design decision),
+and the encryption module's own doc comment states plainly "Uses a
+machine-derived key to encrypt API keys." Nothing in the codebase implies
+secrets travel — the only question was whether the FAILURE mode when they
+don't is safe. It was not (§17.4).
+
+### 17.2 Encryption inventory
+
+Exactly 4 fields, confirmed by grepping every `decrypt_field`/
+`encrypt_field` call site in the codebase — `settings.rs` is the only
+caller of either:
+
+| Table | Column | Purpose |
+|---|---|---|
+| `settings` | `gemini_api_key` | Gemini Direct provider key |
+| `settings` | `open_router_api_key` | OpenRouter provider key |
+| `settings` | `anthropic_api_key` | Anthropic direct key |
+| `settings` | `openai_api_key` | OpenAI-compatible endpoint key |
+
+No other table, no Telegram token, no SMTP credential — Telegram's own
+token storage was not found to use this encryption module at all (out of
+scope to re-verify this stage; noted for completeness, not asserted as
+fact beyond the grep that found no other `decrypt_field`/`encrypt_field`
+caller).
+
+### 17.3 Key derivation — why secrets don't move, precisely
+
+AES-256-GCM, key derived via PBKDF2-HMAC-SHA256 (600,000 iterations) from
+`COMPUTERNAME : USERNAME : USERPROFILE : <fixed app salt string>`, further
+salted by a **second**, random, per-installation salt read from
+`get_salt_file_path()`.
+
+**The decisive fact, confirmed by reading the code rather than assumed:**
+that per-installation salt file lives at
+`%APPDATA%\gunnars-notebook\.encryption_salt` — a **sibling** of the app's
+own data directory (`%APPDATA%\com.gunnar.notebook\`), spelled without the
+`com.gunnar.` prefix, evidently a naming oversight rather than a
+deliberate separate location. `backup.rs`'s `BACKUP_FILE_DIRS` (the only
+mechanism that ever copies files, as opposed to database rows, into a
+backup) is `&["photos", "library"]` — both **inside** the app's own data
+directory. **The salt file is never included in any backup, under any
+circumstances, by construction of where it lives on disk** — not a
+decision `backup.rs` makes and could get wrong, a path that simply never
+enters its scope.
+
+**Consequence, proven empirically (§17.5), not merely reasoned about:**
+because the salt is random and regenerated by `get_or_create_pbkdf2_salt()`
+whenever the file is absent, decryption fails on **any** environment that
+has never run this app before — a genuinely different machine, **or the
+same machine and the same Windows account after a fresh install** (wiped
+`%APPDATA%`, a reinstalled OS, a new user profile). Username/computer
+identity matter, but the salt is the dominant, unconditional variable:
+even a perfectly-preserved username and computer name cannot save a
+restore whose salt file didn't travel with it — and it never can, by
+where it's stored.
+
+### 17.4 Pre-fix evidence — confirmed, not assumed
+
+Traced the exact code path, then reproduced it as a passing (pre-fix) /
+failing (post-fix) test, not just read and inferred:
+
+1. `settings_update`'s `current` was `settings_get()` — the **decrypting**
+   read. On a context mismatch, `current.gemini_api_key` etc. hold
+   `"__DECRYPTION_FAILED__:…"`, not the ciphertext and not `None`.
+2. Every one of `settings_update`'s 4 secret-field computations falls back
+   to `current.<field>.clone().map(|k| encrypt_field(&k))` whenever the
+   caller's JSON payload omits that field.
+3. **Confirmed live, not hypothetical:** `Settings.tsx`'s `handleSave`
+   (read directly, not assumed) always includes `geminiApiKey` — and the
+   other three — from its own component state, which was populated
+   straight from `settings_get()`'s response with **zero** sentinel
+   awareness anywhere in the frontend (grepped for the sentinel string
+   across the whole frontend: zero matches). So the field is not merely
+   omitted on an unrelated save — it is **explicitly resent as the
+   sentinel string**, taking the same destructive path either way.
+4. `encrypt_field` on the sentinel text produces a **valid, new**
+   ciphertext — of the literal words "decryption failed" — and it
+   overwrites the row. The original, still-cryptographically-sound
+   ciphertext (recoverable the moment the correct context returns) is
+   gone.
+
+Reproduced as a real, non-vacuous test failure (§17.9): reverting the fix
+and re-running the core test shows the stored ciphertext literally change
+value after an unrelated save, and the secret becomes permanently
+unrecoverable even after switching back to the original (correct)
+derivation context.
+
+### 17.5 Disproved assumptions
+
+**None.** F6 was accurate, and the live tracing in §17.4 shows it was, if
+anything, **more severe** than "restore, then edit that field" — the
+destructive path fires on **any** unrelated Settings save (theme, date
+format, anything), because the frontend always resends the full draft.
+
+### 17.6 Implementation
+
+1. **`settings_get_raw()`** (new, `settings.rs`) — the same `SELECT` as
+   `settings_get()`, with the `decrypt_field` calls removed. The one
+   thing `settings_update` must fall back to: raw ciphertext (or `None`),
+   never a decrypted value, never a sentinel.
+2. **`settings_update`'s `current`** switched from `settings_get()` to
+   `settings_get_raw()`. Its 4 secret-field fallback branches simplified
+   to `.or_else(|| current.<field>.clone())` — no re-encryption needed,
+   since the raw value is already valid ciphertext.
+3. **`encryption::is_encryption_sentinel(s)`** (new) — recognizes both
+   `__DECRYPTION_FAILED__:` and `__ENCRYPTION_FAILED__:` prefixes.
+4. **`encrypt_new_secret` closure** (new, local to `settings_update`) —
+   filters a caller-supplied value through `is_encryption_sentinel`
+   before encrypting it; a sentinel-shaped explicit value is treated
+   exactly like an omitted field, falling through to the raw-ciphertext
+   preserve. This is the fix for §17.4 point 3 specifically — closing the
+   "field omitted" path alone would not have been sufficient, since the
+   real frontend never omits it.
+5. **`RestoreSummary.credentials_need_reentry: Vec<String>`** (new,
+   `backup.rs`) — after a restore, the 4 secret columns of the (now
+   possibly-just-replaced) `settings` row are checked for decryptability
+   under the CURRENT machine's context; any that fail are named
+   (camelCase, matching the frontend field names). Wired into
+   `import_backup`'s returned JSON and its persisted `backup.lastRestore`
+   event (`system.rs`) as `credentialsNeedReentry`. Degrades correctly
+   when `settings` isn't part of a given restore (nothing to check, empty
+   list) and never blocks the rest of the restore — it is purely
+   additional, truthful status alongside the existing `inserted`/
+   `skipped`/`failed` counts.
+
+### 17.7 Secret-state model
+
+**Kept the existing sentinel-string convention** (`__DECRYPTION_FAILED__:`/
+`__ENCRYPTION_FAILED__:`) rather than introducing a full typed
+`available`/`not_configured`/`unavailable_on_this_machine` enum touching
+`AppSettings`, TS bindings, and the frontend. The instruction's own
+guidance — "if a sentinel remains internally useful, it must never enter
+normal value/save paths as user data" — is exactly what §17.6 point 4
+closes: the sentinel can still be *returned* to the frontend for display
+(unchanged), but can no longer be *written back* as if it were a secret.
+A full state-model redesign would be materially larger scope for no
+additional safety, since the actual violated invariant (never destroy the
+recoverable ciphertext) is now fully enforced at the one place that
+matters.
+
+**Deliberately not done this stage:** a `Settings.tsx` change to avoid
+*displaying* the raw sentinel string in the password-type input (it would
+currently show the literal failure text rather than a blank field or a
+"needs re-entry" indicator). This is a real, disclosed UX rough edge
+(§17.12) — not a safety issue, since §17.6's fix means the corruption
+cannot happen regardless of what the frontend displays or resends.
+
+### 17.8 Settings-save safety — evidence
+
+`commands::settings::secret_recovery_tests` (5 tests, driving the real
+`settings_update`/`settings_get` commands against a real on-disk SQLite
+DB, with a `#[cfg(test)]`-only `encryption::set_key_for_test()` helper
+that deterministically overwrites the process-global key to simulate a
+different machine/user/salt with no second physical machine required):
+
+- **The core reproduction + regression proof, one test:** encrypt a
+  secret under context A; simulate a restore onto context B; confirm
+  `settings_get()` now returns the sentinel; save an unrelated field
+  (`theme`) while **explicitly resending the sentinel as `geminiApiKey`**
+  — the exact real payload shape (§17.4 point 3); assert the raw stored
+  ciphertext is **byte-for-byte unchanged**; switch back to context A and
+  confirm the original secret **still decrypts correctly**.
+- One failing field does not touch the other 3 encrypted fields.
+- No secret configured restores/saves normally (empty, never a sentinel).
+- Explicit re-entry under the new context **genuinely replaces** the old,
+  unusable secret — the sentinel filter must not block a real, deliberate
+  change, and doesn't.
+
+### 17.9 Non-vacuousness
+
+Reverted `settings_update`'s `current` source back to `settings_get()` and
+re-added the `.map(\|k\| encrypt_field(&k))` re-encrypt on the 4 fallback
+branches — precisely reconstructing the pre-fix shape, not a different
+bug — and re-ran the 5 tests: exactly 2 failed (the core reproduction test
+and the multi-field test, both of which specifically exercise the
+destructive mechanism), with the failure printing the two **different**
+ciphertext values directly — visible, concrete proof the secret was
+destroyed, not an inferred failure. The other 3 tests, which don't depend
+on the reverted mechanism, correctly stayed green. Fix restored from
+backup; all 5 confirmed green again; `git diff` confirmed no leftover
+revert markers.
+
+### 17.10 Same-machine restore — regression evidence
+
+`same_context_round_trip_is_unaffected` (settings.rs) and
+`identical_context_always_decrypts` (encryption.rs) both pin the
+unchanged, already-correct behavior: a secret set and read back within
+the same derivation context works exactly as it did before this stage,
+through an unrelated save and all. Stage 1's own restore-drill evidence
+remains valid unmodified — `backup.rs`'s `collect()`/`restore()` mechanics
+were not touched; only `RestoreSummary` gained one additional field.
+
+### 17.11 Cross-context restore — full matrix, all proven
+
+| Scenario | Test | Result |
+|---|---|---|
+| Different computer alone | `ciphertext_from_one_context_fails_to_decrypt_under_a_different_one` (part 1) | fails → sentinel |
+| Different username/profile alone | `different_username_alone_breaks_decryption` | fails → sentinel |
+| Different salt alone (same machine/user) | `ciphertext_from_one_context_fails_to_decrypt_under_a_different_one` (part 2) | fails → sentinel |
+| Identical context | `identical_context_always_decrypts` | decrypts correctly |
+| Secret failure + unrelated Settings save | §17.8 core test | original ciphertext survives, unchanged |
+| Explicit re-entry under new context | §17.8 | genuinely replaces the old secret |
+| No secrets configured | §17.8 | restores/saves normally |
+| Multiple encrypted fields, one fails | §17.8 | others unaffected |
+| Full restore path reports which credentials need re-entry | `backup::tests::restore_reports_which_credentials_need_reentry` | correctly empty (same context) / correctly names the field (cross-context) |
+
+### 17.12 Backup format / compatibility
+
+**No format change.** `credentials_need_reentry` is computed **after** a
+restore, from the row that just landed, and only appears in the
+**returned status** (`import_backup`'s JSON, the `backup.lastRestore`
+event) — the stored backup envelope's own JSON shape is untouched.
+Existing backup files remain fully readable; nothing about `collect()`'s
+output changed. No migration, no version bump needed.
+
+### 17.13 Remaining risks — disclosed, not blocking
+
+- **Frontend does not yet surface `credentials_need_reentry`** or avoid
+  displaying the raw sentinel string in a password field. The backend
+  status now truthfully represents reality (§17.6 point 5); wiring it
+  into the UI is presentation work with no further safety implication,
+  deliberately left out of this stage's narrow scope.
+- **Telegram bot token storage was not re-verified** this stage — the
+  grep in §17.2 found no `decrypt_field`/`encrypt_field` caller outside
+  `settings.rs`, which is evidence it isn't using this same mechanism,
+  but a full audit of Telegram's own credential storage was not performed
+  and is out of this stage's declared scope (backup/secret *recovery*
+  contract, not a general credential-storage audit).
+- **`TEST INFRASTRUCTURE`** — carried forward verbatim from the top of
+  this section: `msedgedriver`/WebView2 version drift blocks
+  `smoke.mjs`. Not this stage's code; must be repaired before the final
+  independent readiness audit.
+
+**STAGE 2E COMPLETE — backup portability/secret recovery contract
+verified; no blocker remains.** The core safety invariants from §5 of the
+instructions are each proven, not merely implemented: a decryption
+failure is never treated as a legitimate secret (§17.4/17.8); an
+unrelated Settings save can no longer destroy a machine-bound credential
+(§17.8/17.9, non-vacuously); the application can now truthfully
+distinguish "unavailable on this machine" from "not configured" at the
+data layer (§17.6 point 5); and a portable restore is never blocked by
+one undecryptable credential (§17.6 point 5 degrades additively, never
+aborts). The two items in §17.13 are real but neither is a live
+data-integrity gap — one is presentation-layer polish with no corruption
+path, the other is an unverified-but-not-contradicted assumption about a
+separate credential store outside this stage's declared scope.

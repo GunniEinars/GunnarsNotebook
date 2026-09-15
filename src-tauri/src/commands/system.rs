@@ -937,6 +937,7 @@ pub async fn import_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
             "fileCount": files.files,
             "fileErrors": files.errors,
             "unknownTables": summary.missing_tables,
+            "credentialsNeedReentry": summary.credentials_need_reentry,
         }),
     );
 
@@ -951,6 +952,10 @@ pub async fn import_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
         "fileErrors": files.errors,
         "tables": per_table,
         "unknownTables": summary.missing_tables,
+        // Stage 2E (F6) — restoring the rest of the backup is never blocked
+        // by this; a truthful "portable data is fine, these N credentials
+        // need re-entry on this device" instead of an unqualified success.
+        "credentialsNeedReentry": summary.credentials_need_reentry,
     }))
 }
 

@@ -14,10 +14,18 @@ use std::collections::VecDeque;
 // SETTINGS COMMANDS
 // ============================================================================
 
-#[command]
-pub fn settings_get() -> Result<AppSettings, String> {
-    use crate::encryption::decrypt_field;
-
+/// Read the settings row exactly as stored — encrypted fields stay
+/// ciphertext, never passed through `decrypt_field`.
+///
+/// Stage 2E (F6): the ONE thing `settings_update` must fall back to when a
+/// caller doesn't explicitly change an API key field. Using the decrypting
+/// `settings_get()` for that fallback was the root cause of the
+/// cross-machine ciphertext-destruction defect (see
+/// `encryption::is_encryption_sentinel`'s doc comment) — a decrypted value
+/// (or a `__DECRYPTION_FAILED__:` sentinel on a context mismatch) would get
+/// re-encrypted and permanently overwrite the original ciphertext. The raw
+/// row never carries a sentinel, because it never decrypts anything.
+fn settings_get_raw() -> Result<AppSettings, String> {
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
 
@@ -31,7 +39,7 @@ pub fn settings_get() -> Result<AppSettings, String> {
         )
         .map_err(|e| e.to_string())?;
 
-    let result = stmt.query_row([], |row| {
+    stmt.query_row([], |row| {
         Ok(AppSettings {
             theme: row.get(0)?,
             ai_provider: row.get(1)?,
@@ -57,59 +65,12 @@ pub fn settings_get() -> Result<AppSettings, String> {
             backup_frequency: row.get(21)?,
             backup_location: row.get(22)?,
         })
-    });
-
-    match result {
-        Ok(mut settings) => {
-            // Decrypt sensitive API keys before returning to frontend
-            settings.open_router_api_key = settings.open_router_api_key.map(|k| decrypt_field(&k));
-            settings.anthropic_api_key = settings.anthropic_api_key.map(|k| decrypt_field(&k));
-            settings.gemini_api_key = settings.gemini_api_key.map(|k| decrypt_field(&k));
-            settings.openai_api_key = settings.openai_api_key.map(|k| decrypt_field(&k));
-
-            println!(
-                "[Settings] Loaded: theme={}, ai_provider={}, cloud_provider={}",
-                settings.theme, settings.ai_provider, settings.cloud_provider
-            );
-            Ok(settings)
-        }
-        Err(e) => {
-            eprintln!("[Settings] Load failed, returning defaults: {}", e);
-            Ok(AppSettings {
-                theme: "system".into(),
-                ai_provider: "ollama".into(),
-                cloud_provider: "openrouter".into(),
-                open_router_api_key: None,
-                open_router_model: None,
-                anthropic_api_key: None,
-                gemini_api_key: None,
-                gemini_model: None,
-                ollama_cloud_model: None,
-                foreground_model: None,
-                openai_api_key: None,
-                llama_server_binary: None,
-                gguf_model_folder: None,
-                auto_save: true,
-                auto_save_interval: 5,
-                default_project_type: "general".into(),
-                date_format: "MMM dd, yyyy".into(),
-                time_format: "24h".into(),
-                language: "en".into(),
-                strict_local_mode: false,
-                backup_enabled: true,
-                backup_frequency: "weekly".into(),
-                backup_location: None,
-            })
-        }
-    }
+    })
+    .map_err(|e| e.to_string())
 }
 
-#[command]
-pub fn settings_update(data: serde_json::Value) -> Result<AppSettings, String> {
-    use crate::encryption::encrypt_field;
-
-    let now = chrono::Utc::now().timestamp_millis();
-    let current = settings_get().unwrap_or(AppSettings {
+fn default_settings() -> AppSettings {
+    AppSettings {
         theme: "system".into(),
         ai_provider: "ollama".into(),
         cloud_provider: "openrouter".into(),
@@ -133,7 +94,55 @@ pub fn settings_update(data: serde_json::Value) -> Result<AppSettings, String> {
         backup_enabled: true,
         backup_frequency: "weekly".into(),
         backup_location: None,
-    });
+    }
+}
+
+#[command]
+pub fn settings_get() -> Result<AppSettings, String> {
+    use crate::encryption::decrypt_field;
+
+    match settings_get_raw() {
+        Ok(mut settings) => {
+            // Decrypt sensitive API keys before returning to frontend
+            settings.open_router_api_key = settings.open_router_api_key.map(|k| decrypt_field(&k));
+            settings.anthropic_api_key = settings.anthropic_api_key.map(|k| decrypt_field(&k));
+            settings.gemini_api_key = settings.gemini_api_key.map(|k| decrypt_field(&k));
+            settings.openai_api_key = settings.openai_api_key.map(|k| decrypt_field(&k));
+
+            println!(
+                "[Settings] Loaded: theme={}, ai_provider={}, cloud_provider={}",
+                settings.theme, settings.ai_provider, settings.cloud_provider
+            );
+            Ok(settings)
+        }
+        Err(e) => {
+            eprintln!("[Settings] Load failed, returning defaults: {}", e);
+            Ok(default_settings())
+        }
+    }
+}
+
+#[command]
+pub fn settings_update(data: serde_json::Value) -> Result<AppSettings, String> {
+    use crate::encryption::{encrypt_field, is_encryption_sentinel};
+
+    let now = chrono::Utc::now().timestamp_millis();
+    // Stage 2E (F6): the RAW row, not the decrypting settings_get() — see
+    // settings_get_raw()'s doc comment for why. `current`'s 4 secret
+    // fields below are ciphertext (or None), never a decrypted value or a
+    // decryption-failure sentinel.
+    let current = settings_get_raw().unwrap_or_else(|_| default_settings());
+
+    // A caller-supplied value that LOOKS like our own decrypt/encrypt
+    // failure sentinel is not a real new secret — almost certainly the
+    // frontend echoing back whatever settings_get() last returned it (it
+    // always resends the full draft, sentinel included, on every save).
+    // Treated the same as "field not provided": falls through to
+    // preserving the raw ciphertext below rather than encrypting the
+    // sentinel text itself.
+    let encrypt_new_secret = |raw: Option<&str>| -> Option<String> {
+        raw.filter(|s| !is_encryption_sentinel(s)).map(encrypt_field)
+    };
 
     // Extract all settings from the JSON data
     let theme = data
@@ -152,32 +161,20 @@ pub fn settings_update(data: serde_json::Value) -> Result<AppSettings, String> {
         .map(|s| s.to_string())
         .unwrap_or(current.cloud_provider);
 
-    // Encrypt API keys before storing in database
-    let open_router_api_key = data
-        .get("openRouterApiKey")
-        .and_then(|v| v.as_str())
-        .map(|s| encrypt_field(s))
-        .or_else(|| {
-            current
-                .open_router_api_key
-                .clone()
-                .map(|k| encrypt_field(&k))
-        });
+    // Encrypt API keys before storing in database. The fallback is the RAW
+    // ciphertext from `current` (§ above) — already encrypted, so it is
+    // preserved as-is, never re-encrypted (and never a sentinel).
+    let open_router_api_key = encrypt_new_secret(data.get("openRouterApiKey").and_then(|v| v.as_str()))
+        .or_else(|| current.open_router_api_key.clone());
     let open_router_model = data
         .get("openRouterModel")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
         .or(current.open_router_model);
-    let anthropic_api_key = data
-        .get("anthropicApiKey")
-        .and_then(|v| v.as_str())
-        .map(|s| encrypt_field(s))
-        .or_else(|| current.anthropic_api_key.clone().map(|k| encrypt_field(&k)));
-    let gemini_api_key = data
-        .get("geminiApiKey")
-        .and_then(|v| v.as_str())
-        .map(|s| encrypt_field(s))
-        .or_else(|| current.gemini_api_key.clone().map(|k| encrypt_field(&k)));
+    let anthropic_api_key = encrypt_new_secret(data.get("anthropicApiKey").and_then(|v| v.as_str()))
+        .or_else(|| current.anthropic_api_key.clone());
+    let gemini_api_key = encrypt_new_secret(data.get("geminiApiKey").and_then(|v| v.as_str()))
+        .or_else(|| current.gemini_api_key.clone());
     let gemini_model = data
         .get("geminiModel")
         .and_then(|v| v.as_str())
@@ -201,11 +198,8 @@ pub fn settings_update(data: serde_json::Value) -> Result<AppSettings, String> {
         "[Settings] Received: gemini_api_key_present={}, gemini_model={:?}",
         key_present, gemini_model
     );
-    let openai_api_key = data
-        .get("openaiApiKey")
-        .and_then(|v| v.as_str())
-        .map(|s| encrypt_field(s))
-        .or_else(|| current.openai_api_key.clone().map(|k| encrypt_field(&k)));
+    let openai_api_key = encrypt_new_secret(data.get("openaiApiKey").and_then(|v| v.as_str()))
+        .or_else(|| current.openai_api_key.clone());
     let auto_save = data
         .get("autoSave")
         .and_then(|v| v.as_bool())
@@ -1840,4 +1834,190 @@ pub(crate) fn normalize_status_rust(raw: &str) -> &'static str {
         return "blocked";
     }
     "todo"
+}
+
+#[cfg(test)]
+mod secret_recovery_tests {
+    //! Stage 2E (F6) — the full reproduction AND the regression proof in
+    //! one test: a secret encrypted under one derivation context, restored
+    //! (simulated) under a different one, then saved through the EXACT
+    //! payload shape the real frontend sends (the full draft, including
+    //! whatever `settings_get()` last returned for the key field — proven
+    //! this session by reading `Settings.tsx`'s `handleSave`, which always
+    //! includes `geminiApiKey` from its own component state, populated
+    //! straight from `settings_get()`'s response with no sentinel
+    //! awareness at all). Drives the REAL `settings_update`/`settings_get`
+    //! commands against a real on-disk SQLite DB — never a helper function
+    //! in isolation. Run serially (`--test-threads=1`, already the repo's
+    //! mandated invocation) — shared global DB connection AND shared
+    //! global encryption key.
+    use super::*;
+    use crate::database;
+    use crate::encryption::{is_encryption_sentinel, set_key_for_test};
+
+    const SALT: &[u8] = b"stage2e-settings-test-fixed-salt";
+
+    fn init_test_db(name: &str) {
+        let path_buf = std::env::temp_dir().join(format!("gn_secret_recovery_{}_{}.db", name, std::process::id()));
+        let path = path_buf.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        database::init_database(path).expect("init db");
+    }
+
+    fn raw_gemini_ciphertext() -> Option<String> {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row("SELECT gemini_api_key FROM settings WHERE id = 1", [], |r| r.get(0)).unwrap()
+    }
+
+    /// The core reproduction + regression proof.
+    #[test]
+    fn a_decryption_failure_sentinel_resaved_by_the_frontend_does_not_destroy_the_original_secret() {
+        init_test_db("core");
+
+        // Context A: the secret is entered and saved for real.
+        set_key_for_test("PC-A", "alice", r"C:\Users\alice", SALT);
+        settings_update(serde_json::json!({ "geminiApiKey": "sk-real-secret-abc123" })).unwrap();
+        assert_eq!(settings_get().unwrap().gemini_api_key.as_deref(), Some("sk-real-secret-abc123"));
+        let original_ciphertext = raw_gemini_ciphertext().expect("a ciphertext was stored");
+        assert!(original_ciphertext.starts_with("enc:v2:"));
+
+        // Simulated restore onto a different context (a different machine,
+        // or the same machine with a regenerated salt — either way, the
+        // key derived is different, and this app's own DB rows travelled
+        // via a backup that never carried the salt file — see backup.rs's
+        // BACKUP_FILE_DIRS).
+        set_key_for_test("PC-B", "someone-else", r"C:\Users\someone-else", SALT);
+        let loaded = settings_get().unwrap();
+        let sentinel_value = loaded.gemini_api_key.expect("a value is still returned, not silently dropped");
+        assert!(is_encryption_sentinel(&sentinel_value), "expected a sentinel, got: {}", sentinel_value);
+
+        // The exact real-world shape: the frontend changes ONE unrelated
+        // setting (theme) and saves the FULL draft it holds — which
+        // includes the sentinel string it received above, because
+        // Settings.tsx has no sentinel awareness and always resends
+        // whatever is in its geminiApiKey component state.
+        settings_update(serde_json::json!({
+            "theme": "dark",
+            "geminiApiKey": sentinel_value,
+        })).unwrap();
+
+        // The unrelated change DID apply...
+        assert_eq!(settings_get().unwrap().theme, "dark");
+
+        // ...but the original ciphertext must be BYTE-FOR-BYTE unchanged —
+        // not re-encrypted as the sentinel text, not cleared, not touched.
+        let ciphertext_after_save = raw_gemini_ciphertext().expect("ciphertext must still be present");
+        assert_eq!(
+            ciphertext_after_save, original_ciphertext,
+            "the unrelated Settings save must not have touched the encrypted secret at all"
+        );
+
+        // The ultimate proof of recoverability: switch back to the ORIGINAL
+        // context and confirm the secret still decrypts correctly — it was
+        // never destroyed, only temporarily unreadable.
+        set_key_for_test("PC-A", "alice", r"C:\Users\alice", SALT);
+        assert_eq!(
+            settings_get().unwrap().gemini_api_key.as_deref(),
+            Some("sk-real-secret-abc123"),
+            "the secret must still be recoverable once the correct context returns"
+        );
+    }
+
+    /// Multiple encrypted fields: one failing to decrypt must not corrupt
+    /// or even touch the others.
+    #[test]
+    fn one_undecryptable_field_does_not_affect_other_encrypted_fields() {
+        init_test_db("multi_field");
+
+        set_key_for_test("PC-A", "alice", r"C:\Users\alice", SALT);
+        settings_update(serde_json::json!({
+            "geminiApiKey": "sk-gemini-secret",
+            "openRouterApiKey": "sk-or-secret",
+            "anthropicApiKey": "sk-anthropic-secret",
+        })).unwrap();
+
+        set_key_for_test("PC-B", "bob", r"C:\Users\bob", SALT);
+        let loaded = settings_get().unwrap();
+        assert!(is_encryption_sentinel(&loaded.gemini_api_key.clone().unwrap()));
+        assert!(is_encryption_sentinel(&loaded.open_router_api_key.clone().unwrap()));
+        assert!(is_encryption_sentinel(&loaded.anthropic_api_key.clone().unwrap()));
+
+        // Save with all three sentinels resent, as the frontend would.
+        settings_update(serde_json::json!({
+            "geminiApiKey": loaded.gemini_api_key,
+            "openRouterApiKey": loaded.open_router_api_key,
+            "anthropicApiKey": loaded.anthropic_api_key,
+        })).unwrap();
+
+        set_key_for_test("PC-A", "alice", r"C:\Users\alice", SALT);
+        let restored = settings_get().unwrap();
+        assert_eq!(restored.gemini_api_key.as_deref(), Some("sk-gemini-secret"));
+        assert_eq!(restored.open_router_api_key.as_deref(), Some("sk-or-secret"));
+        assert_eq!(restored.anthropic_api_key.as_deref(), Some("sk-anthropic-secret"));
+    }
+
+    /// Secret re-entry: the user explicitly typing a NEW key under the new
+    /// context must genuinely replace the old, unusable one — the
+    /// sentinel-filtering must not block a real, deliberate change.
+    #[test]
+    fn explicit_re_entry_under_the_new_context_genuinely_replaces_the_old_secret() {
+        init_test_db("reentry");
+
+        set_key_for_test("PC-A", "alice", r"C:\Users\alice", SALT);
+        settings_update(serde_json::json!({ "geminiApiKey": "sk-old-secret" })).unwrap();
+
+        set_key_for_test("PC-B", "bob", r"C:\Users\bob", SALT);
+        // The user notices the key doesn't work and types a brand new one.
+        settings_update(serde_json::json!({ "geminiApiKey": "sk-new-secret-typed-by-user" })).unwrap();
+
+        // It is usable immediately, under the CURRENT (B) context.
+        assert_eq!(
+            settings_get().unwrap().gemini_api_key.as_deref(),
+            Some("sk-new-secret-typed-by-user")
+        );
+
+        // And the OLD secret is gone — this was an intentional replace,
+        // not a preserve. Confirmed by checking A can no longer produce
+        // the new key (different ciphertext/key entirely).
+        set_key_for_test("PC-A", "alice", r"C:\Users\alice", SALT);
+        let under_a = settings_get().unwrap().gemini_api_key.unwrap_or_default();
+        assert_ne!(under_a, "sk-new-secret-typed-by-user");
+    }
+
+    /// A backup/restore with no secrets configured at all must restore
+    /// normally — the sentinel machinery must never fire on a genuinely
+    /// empty field.
+    #[test]
+    fn no_secret_configured_restores_and_saves_normally() {
+        init_test_db("no_secrets");
+        set_key_for_test("PC-A", "alice", r"C:\Users\alice", SALT);
+
+        let loaded = settings_get().unwrap();
+        assert!(loaded.gemini_api_key.unwrap_or_default().is_empty());
+
+        settings_update(serde_json::json!({ "theme": "dark" })).unwrap();
+        let after = settings_get().unwrap();
+        assert_eq!(after.theme, "dark");
+        // settings_update's SQL always writes a value for every column
+        // (None becomes "" at write time, pre-existing/unrelated behaviour)
+        // — either representation of "not configured" is correct here, and
+        // neither is ever mistaken for a sentinel: encrypt_field/
+        // decrypt_field both special-case an empty string as a no-op.
+        assert!(after.gemini_api_key.unwrap_or_default().is_empty());
+    }
+
+    /// Same-machine regression: Stage 1's proven behaviour must still
+    /// hold — a secret set and read back within the SAME context works
+    /// exactly as before, unaffected by this stage's changes.
+    #[test]
+    fn same_context_round_trip_is_unaffected() {
+        init_test_db("same_context");
+        set_key_for_test("PC-A", "alice", r"C:\Users\alice", SALT);
+
+        settings_update(serde_json::json!({ "geminiApiKey": "sk-stable-secret" })).unwrap();
+        settings_update(serde_json::json!({ "theme": "dark" })).unwrap(); // unrelated save, same context
+        assert_eq!(settings_get().unwrap().gemini_api_key.as_deref(), Some("sk-stable-secret"));
+        assert_eq!(settings_get().unwrap().theme, "dark");
+    }
 }
