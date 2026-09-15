@@ -380,12 +380,25 @@ pub fn init_database(db_path: &str) -> Result<()> {
 
     // Performance PRAGMAs — use execute_batch (sqlite3_exec) which discards result rows
     // Note: journal_mode and mmap_size return rows, so execute() would fail with ExecuteReturnedResults
+    //
+    // Stage 2D (N8): busy_timeout was unset, so any connection that found
+    // the database locked — even briefly, by this app's OWN second
+    // connection (DB_READ, below) or an external tool — failed the very
+    // next statement instead of waiting, proven by
+    // `concurrency_tests::without_busy_timeout_a_competing_writer_fails_immediately`.
+    // 5s matches this app's other SQLite-adjacent timeouts in spirit
+    // (short enough to fail loudly rather than hang the UI, long enough to
+    // ride out a normal transaction). The single-instance guard (main.rs)
+    // is the primary fix for cross-PROCESS contention; this is the
+    // narrower, complementary fix for any two connections that legitimately
+    // do coexist.
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA cache_size = -65536;
          PRAGMA temp_store = MEMORY;
          PRAGMA mmap_size = 134217728;
+         PRAGMA busy_timeout = 5000;
          PRAGMA foreign_keys = ON;",
     )?;
 
@@ -409,6 +422,7 @@ pub fn init_database(db_path: &str) -> Result<()> {
              PRAGMA cache_size = -65536;
              PRAGMA temp_store = MEMORY;
              PRAGMA mmap_size = 134217728;
+             PRAGMA busy_timeout = 5000;
              PRAGMA query_only = ON;",
         ).ok();
         let mut read_guard = DB_READ.lock().unwrap();
@@ -2036,6 +2050,7 @@ pub fn get_connection() -> std::sync::MutexGuard<'static, Option<Connection>> {
                          PRAGMA cache_size = -65536;
                          PRAGMA temp_store = MEMORY;
                          PRAGMA mmap_size = 134217728;
+                         PRAGMA busy_timeout = 5000;
                          PRAGMA foreign_keys = ON;",
                     ).ok();
                     *guard = Some(new_conn);
@@ -2751,5 +2766,125 @@ mod coordination_readiness_migration_tests {
             .query_row("SELECT COUNT(*) FROM coordination_readiness", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count2, 2, "a new recorded_date is a new snapshot row");
+    }
+}
+
+#[cfg(test)]
+mod concurrency_tests {
+    //! Stage 2D (N8) — SQLite concurrency behaviour, independent of the
+    //! single-instance guard (which closes off duplicate-APP-process
+    //! access, but a second raw connection to the same file — a backup
+    //! tool, DB Browser, a future legitimate second connection — can still
+    //! exist). Two real `Connection`s to the same ON-DISK file (an
+    //! in-memory DB has no shared lock to contend over), matching
+    //! `init_database`'s own pragmas exactly.
+    use rusqlite::Connection;
+    use std::sync::{Arc, Barrier};
+    use std::time::Duration;
+
+    fn open_like_init_database(path: &str) -> Connection {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA foreign_keys = ON;",
+        ).unwrap();
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY, v TEXT)").unwrap();
+        conn
+    }
+
+    /// Confirms the actual gap: with no `busy_timeout` set (this codebase's
+    /// current state), a writer that arrives while another connection holds
+    /// an open write transaction does not wait — it fails immediately.
+    #[test]
+    fn without_busy_timeout_a_competing_writer_fails_immediately() {
+        let path_buf = std::env::temp_dir().join(format!("gn_concurrency_busy_{}.db", std::process::id()));
+        let path = path_buf.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+
+        let a = open_like_init_database(&path);
+        let b = open_like_init_database(&path);
+
+        a.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        a.execute("INSERT INTO t (v) VALUES ('from-a')", []).unwrap();
+        // a's transaction is still open — it holds the write lock.
+
+        let result = b.execute("INSERT INTO t (v) VALUES ('from-b')", []);
+        assert!(
+            result.is_err(),
+            "with no busy_timeout, a competing writer must fail immediately, not silently corrupt or hang"
+        );
+        let msg = result.unwrap_err().to_string().to_lowercase();
+        assert!(
+            msg.contains("lock") || msg.contains("busy"),
+            "unexpected error shape: {}",
+            msg
+        );
+
+        a.execute_batch("COMMIT;").unwrap();
+    }
+
+    /// Proves `PRAGMA busy_timeout` changes "fails immediately" into "waits
+    /// for the lock, then succeeds" — the behaviour to adopt for the
+    /// legitimate case (this app's own two connections, or a brief window
+    /// where an external tool touches the file), so a transient lock is
+    /// recoverable rather than a hard error on the very next statement.
+    #[test]
+    fn with_busy_timeout_a_competing_writer_waits_then_succeeds() {
+        let path_buf = std::env::temp_dir().join(format!("gn_concurrency_wait_{}.db", std::process::id()));
+        let path = path_buf.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+
+        let a = open_like_init_database(&path);
+        let b = open_like_init_database(&path);
+        b.busy_timeout(Duration::from_millis(2000)).unwrap();
+
+        let barrier = Arc::new(Barrier::new(2));
+        let barrier_a = barrier.clone();
+
+        let handle = std::thread::spawn(move || {
+            a.execute_batch("BEGIN IMMEDIATE;").unwrap();
+            a.execute("INSERT INTO t (v) VALUES ('from-a')", []).unwrap();
+            barrier_a.wait(); // signal b to start its write attempt now
+            std::thread::sleep(Duration::from_millis(150));
+            a.execute_batch("COMMIT;").unwrap();
+        });
+
+        barrier.wait(); // b starts only once a genuinely holds the lock
+        let result = b.execute("INSERT INTO t (v) VALUES ('from-b')", []);
+        handle.join().unwrap();
+
+        assert!(
+            result.is_ok(),
+            "busy_timeout should have waited out a's ~150ms transaction, not failed: {:?}",
+            result.err()
+        );
+
+        let count: i64 = b.query_row("SELECT COUNT(*) FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 2, "both writers' rows must be present — no silent loss");
+    }
+
+    /// The read connection remains readable while a write transaction is
+    /// open — WAL's actual point, verified rather than assumed.
+    #[test]
+    fn concurrent_reads_succeed_while_a_write_transaction_is_open() {
+        let path_buf = std::env::temp_dir().join(format!("gn_concurrency_read_{}.db", std::process::id()));
+        let path = path_buf.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+
+        let a = open_like_init_database(&path);
+        let reader = open_like_init_database(&path);
+        reader.execute_batch("PRAGMA query_only = ON;").unwrap();
+
+        a.execute("INSERT INTO t (v) VALUES ('pre-existing')", []).unwrap();
+        a.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        a.execute("INSERT INTO t (v) VALUES ('uncommitted')", []).unwrap();
+
+        // A reader must still be able to read the LAST COMMITTED state
+        // without blocking on a's open write transaction.
+        let count: i64 = reader.query_row("SELECT COUNT(*) FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 1, "reader sees only the committed row, and is not blocked by the open write");
+
+        a.execute_batch("COMMIT;").unwrap();
     }
 }

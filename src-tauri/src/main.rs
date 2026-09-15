@@ -123,6 +123,29 @@ fn main() {
     }));
 
     tauri::Builder::default()
+        // Stage 2D (N8) — MUST be the first plugin registered: Tauri runs
+        // plugins in registration order, and this one's whole job is to
+        // detect a second launch and exit that process BEFORE any later
+        // plugin or .setup() code runs. Every dangerous singleton resource
+        // in this file — database::init_database (migrations), the
+        // llama-server child process, the API server on :9001, the
+        // Telegram bot, the ingest worker — lives inside .setup() below,
+        // so a losing second instance never reaches any of them; it never
+        // gets a window, and therefore the renderer-side systems
+        // (Atlas's autonomous loop, the scheduled-intent runner, the
+        // working set) never start either, since none of those can exist
+        // without a renderer.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            log_msg(&format!(
+                "[Tauri] A second launch was attempted (args={:?}, cwd={:?}) — focusing the existing window instead of starting a second instance",
+                argv, cwd
+            ));
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
@@ -477,6 +500,9 @@ fn main() {
             commands::scheduled_intent_create,
             commands::scheduled_intent_list,
             commands::scheduled_intent_due,
+            commands::scheduled_intent_claim,
+            commands::scheduled_intent_release,
+            commands::scheduled_intent_release_stale_claims,
             commands::scheduled_intent_resolve,
             commands::scheduled_intent_delete,
             commands::entity_link_create,

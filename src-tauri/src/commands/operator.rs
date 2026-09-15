@@ -179,6 +179,75 @@ pub fn scheduled_intent_due(now: Option<i64>) -> Result<Vec<ScheduledIntent>, St
         .map_err(|e| e.to_string())
 }
 
+/// Atomically claim one due intent before acting on it.
+///
+/// Stage 2D (N8): `scheduled_intent_due` and `scheduled_intent_resolve`
+/// together used to form a check-then-act race — anything that could see
+/// the same `pending` row twice (two application processes before the
+/// Stage 2D single-instance guard, or two overlapping evaluation cycles)
+/// could both execute the intent's action and then both call `resolve`,
+/// which had no guard of its own (`UPDATE ... WHERE id = ?`, unconditional).
+/// The double EXECUTION — sending the reminder twice — would already have
+/// happened before either `resolve` call, so fixing `resolve` alone cannot
+/// close this; the claim has to happen BEFORE the action runs.
+///
+/// `WHERE id = ?1 AND status = 'pending'` is the atomic compare-and-swap:
+/// SQLite serializes writers, so of two callers racing on the same row,
+/// exactly one UPDATE affects a row and the other affects zero — the
+/// caller checks the returned count, not just that the call succeeded.
+/// Returns `true` only for the caller that actually won the claim.
+#[command]
+pub fn scheduled_intent_claim(id: String) -> Result<bool, String> {
+    let now = now_ms();
+    let rows = database::execute(
+        "UPDATE scheduled_intents SET status = 'claimed', updated_at = ?1 WHERE id = ?2 AND status = 'pending'",
+        &[&now, &id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(rows > 0)
+}
+
+/// Recover claims a crashed process never got to release.
+///
+/// `scheduled_intent_release` (below) handles the caught-exception path —
+/// but a hard crash (not a JS `throw`) leaves nothing to run that catch
+/// block at all, and a row stuck in `claimed` is invisible to
+/// `scheduled_intent_due`'s `WHERE status = 'pending'` forever — the exact
+/// "stale lock bricks recovery" failure Stage 2D's crash-recovery
+/// principle exists to prevent, generalized from app-instance ownership to
+/// per-intent ownership. Called once per evaluation cycle, before fetching
+/// due intents: any `claimed` row untouched for longer than `older_than_ms`
+/// (a real claim-to-resolve span is milliseconds to a few seconds; minutes
+/// means the claimant is gone) goes back to `pending` and gets a genuine
+/// retry. Returns how many were recovered, for logging.
+#[command]
+pub fn scheduled_intent_release_stale_claims(older_than_ms: i64) -> Result<usize, String> {
+    let cutoff = now_ms() - older_than_ms;
+    database::execute(
+        "UPDATE scheduled_intents SET status = 'pending', updated_at = ?1 WHERE status = 'claimed' AND updated_at < ?2",
+        &[&now_ms(), &cutoff],
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Release a claim back to `pending` after the claimed action failed —
+/// e.g. the intent's condition check or delivery threw. Without this, a
+/// crash between claim and resolve would strand the intent in `claimed`
+/// forever (never retried, never reported) — the exact "stale lock bricks
+/// recovery" failure Stage 2D's crash-recovery principle warns against.
+/// Only releases a row this call itself still finds `claimed` — if it was
+/// already resolved by the time this runs, leave that resolution alone.
+#[command]
+pub fn scheduled_intent_release(id: String) -> Result<bool, String> {
+    let now = now_ms();
+    let rows = database::execute(
+        "UPDATE scheduled_intents SET status = 'pending', updated_at = ?1 WHERE id = ?2 AND status = 'claimed'",
+        &[&now, &id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(rows > 0)
+}
+
 /// Mark an intent resolved. `status` is `fired`, `cancelled` or `expired`.
 #[command]
 pub fn scheduled_intent_resolve(
@@ -520,4 +589,116 @@ pub fn backup_run_now(app: tauri::AppHandle) -> Result<serde_json::Value, String
     let dir = crate::scheduled_backup::resolve_data_dir(&dir);
     let path = crate::scheduled_backup::run_now(&dir, settings.backup_location.as_deref())?;
     Ok(serde_json::json!({ "success": true, "path": path }))
+}
+
+#[cfg(test)]
+mod scheduled_intent_claim_tests {
+    //! Stage 2D (N8) — proves the atomic claim closes the check-then-act
+    //! race `scheduled_intent_due` + `scheduled_intent_resolve` used to
+    //! leave open: two callers racing on the SAME row could both see it
+    //! `pending`, both act, and both `resolve` (whose UPDATE had no guard).
+    //! This is exactly-once at the database layer — the layer any number
+    //! of racing callers (two overlapping cycles within one process, or,
+    //! before Stage 2D's single-instance guard, two app processes) must
+    //! funnel through.
+    use super::*;
+    use crate::database;
+
+    fn init_test_db(name: &str) -> String {
+        let path_buf = std::env::temp_dir().join(format!("gn_intent_claim_{}_{}.db", name, std::process::id()));
+        let path = path_buf.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+        database::init_database(&path).expect("init db");
+        path
+    }
+
+    fn insert_pending_intent(id: &str, updated_at: i64) {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.execute(
+            "INSERT INTO scheduled_intents (id, project_id, kind, title, detail, fire_at, condition_type, condition_target_id, action, action_payload, status, result_summary, created_at, updated_at) \
+             VALUES (?1, NULL, 'reminder', 'Test', '', 0, 'always', '', 'notify', '{}', 'pending', '', 0, ?2)",
+            rusqlite::params![id, updated_at],
+        ).unwrap();
+    }
+
+    fn status_of(id: &str) -> String {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row("SELECT status FROM scheduled_intents WHERE id = ?1", rusqlite::params![id], |r| r.get(0)).unwrap()
+    }
+
+    /// The core exactly-once proof: of two callers racing to claim the
+    /// SAME pending intent, exactly one wins.
+    #[test]
+    fn only_one_of_two_racing_claims_succeeds() {
+        init_test_db("race");
+        insert_pending_intent("i1", 0);
+
+        let first = scheduled_intent_claim("i1".to_string()).unwrap();
+        let second = scheduled_intent_claim("i1".to_string()).unwrap();
+
+        assert!(first, "the first claim must win");
+        assert!(!second, "a second claim on an already-claimed row must lose, not also win");
+        assert_eq!(status_of("i1"), "claimed");
+    }
+
+    /// Claiming an intent that does not exist, or is not pending
+    /// (already fired/expired/claimed), must fail rather than silently
+    /// succeed — a claim is a real compare-and-swap, not a no-op success.
+    #[test]
+    fn claiming_a_nonexistent_or_non_pending_intent_fails() {
+        init_test_db("nonexistent");
+        assert!(!scheduled_intent_claim("ghost".to_string()).unwrap());
+
+        insert_pending_intent("i2", 0);
+        scheduled_intent_release_stale_claims(0).unwrap(); // no-op, nothing claimed yet
+        assert!(scheduled_intent_claim("i2".to_string()).unwrap()); // now claimed
+        assert!(!scheduled_intent_claim("i2".to_string()).unwrap()); // already claimed — fails
+    }
+
+    /// release() reverts a claim so the SAME caller can retry after a
+    /// caught failure — proving the crash-recovery half of the fix.
+    #[test]
+    fn release_reverts_a_claim_to_pending() {
+        init_test_db("release");
+        insert_pending_intent("i3", 0);
+        assert!(scheduled_intent_claim("i3".to_string()).unwrap());
+        assert_eq!(status_of("i3"), "claimed");
+
+        let released = scheduled_intent_release("i3".to_string()).unwrap();
+        assert!(released);
+        assert_eq!(status_of("i3"), "pending");
+
+        // And now claimable again — the retry this exists to enable.
+        assert!(scheduled_intent_claim("i3".to_string()).unwrap());
+    }
+
+    /// The stale-claim sweep recovers a claim old enough to be an orphan
+    /// from a crashed process, but leaves a fresh, genuinely in-progress
+    /// claim alone — the crash-recovery guarantee without cannibalizing a
+    /// real in-flight claim.
+    #[test]
+    fn stale_claim_sweep_recovers_old_claims_but_not_fresh_ones() {
+        let path = init_test_db("stale");
+        insert_pending_intent("old", 0);
+        insert_pending_intent("fresh", 0);
+        assert!(scheduled_intent_claim("old".to_string()).unwrap());
+        assert!(scheduled_intent_claim("fresh".to_string()).unwrap());
+
+        // Backdate "old"'s updated_at to look like a claim from 10 minutes
+        // ago; leave "fresh" claimed just now.
+        {
+            let guard = database::get_connection();
+            let conn = guard.as_ref().unwrap();
+            let ten_min_ago = chrono::Utc::now().timestamp_millis() - 10 * 60_000;
+            conn.execute("UPDATE scheduled_intents SET updated_at = ?1 WHERE id = 'old'", rusqlite::params![ten_min_ago]).unwrap();
+        }
+        let _ = path; // keep the temp db alive for the duration of this test
+
+        let recovered = scheduled_intent_release_stale_claims(5 * 60_000).unwrap();
+        assert_eq!(recovered, 1, "exactly the old claim is recovered");
+        assert_eq!(status_of("old"), "pending", "old claim recovered to pending");
+        assert_eq!(status_of("fresh"), "claimed", "fresh claim must survive the sweep");
+    }
 }

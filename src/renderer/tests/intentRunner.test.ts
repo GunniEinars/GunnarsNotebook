@@ -28,6 +28,14 @@ vi.mock('../lib/ipc', () => ({
     scheduledIntent: {
       due: async () => [...dueIntents],
       list: async () => dueIntents.filter((i) => i.status === 'pending'),
+      // Stage 2D (N8) — the claim/release/releaseStaleClaims race-safety
+      // mechanism has its own dedicated coverage in
+      // intentRunnerClaim.test.ts (mocked to actually contend). Here,
+      // where every test is about condition-evaluation logic with no
+      // contention, claim always wins so existing behaviour is unchanged.
+      claim: async () => true,
+      release: async () => true,
+      releaseStaleClaims: async () => 0,
       resolve: async (id: string, status: string, summary?: string) => {
         resolved.push({ id, status, summary });
         return { id, status };

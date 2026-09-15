@@ -34,6 +34,13 @@ tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-notification = "2"
+# Stage 2D (N8) — the official Tauri single-instance guard. Must be the
+# FIRST plugin registered in main.rs's builder chain (see the comment
+# there): a second launch is redirected into the running instance's
+# callback and its own process exits before any other plugin or .setup()
+# code runs, so DB init/migrations, llama-server, the API server, the
+# Telegram bot and the ingest worker are never started twice.
+tauri-plugin-single-instance = "2"
 open = "5.3.3"
 
 # Image resizing for vision model (CPU-efficient inference needs smaller images)

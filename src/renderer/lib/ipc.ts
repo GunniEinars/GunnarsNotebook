@@ -183,6 +183,21 @@ export const ipc = {
       tauriAdapter.invoke<T>('scheduled_intent_list', { projectId, status }),
     due: <T = ScheduledIntent[]>(now?: number) =>
       tauriAdapter.invoke<T>('scheduled_intent_due', { now }),
+    // Stage 2D (N8) — atomic claim before acting. `due()` + act + `resolve()`
+    // was a check-then-act race: two callers could both see `pending`, both
+    // execute the action, and `resolve()`'s unconditional UPDATE had no way
+    // to tell. `claim()` returns true only for the caller whose
+    // `WHERE status='pending'` UPDATE actually matched a row — the other
+    // caller sees false and must not act. `release()` puts a claimed intent
+    // back to pending if acting on it failed, so a crash between claim and
+    // resolve does not strand it unreachable forever.
+    claim: (id: string) => tauriAdapter.invoke<boolean>('scheduled_intent_claim', { id }),
+    release: (id: string) => tauriAdapter.invoke<boolean>('scheduled_intent_release', { id }),
+    // Recovers a claim a crashed process never released — see the Rust
+    // command's doc comment. `olderThanMs` should exceed any real
+    // claim-to-resolve span by a wide margin.
+    releaseStaleClaims: (olderThanMs: number) =>
+      tauriAdapter.invoke<number>('scheduled_intent_release_stale_claims', { olderThanMs }),
     resolve: <T = ScheduledIntent>(id: string, status: string, resultSummary?: string) =>
       tauriAdapter.invoke<T>('scheduled_intent_resolve', { id, status, resultSummary }),
     delete: (id: string) => tauriAdapter.invoke<boolean>('scheduled_intent_delete', { id }),

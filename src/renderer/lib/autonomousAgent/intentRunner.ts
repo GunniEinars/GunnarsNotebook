@@ -112,8 +112,15 @@ function composeMessage(intent: ScheduledIntent, why: string): string {
  * Called once per autonomous cycle. Safe to call when the agent is idle — it
  * touches only intents that are already due.
  */
+const STALE_CLAIM_MS = 5 * 60_000; // a real claim-to-resolve span is ms, not minutes
+
 export async function runDueIntents(now: number = Date.now()): Promise<IntentRunSummary> {
   const summary: IntentRunSummary = { evaluated: 0, fired: 0, expired: 0, failed: 0, messages: [] };
+
+  // Recover any claim a crashed process never released, BEFORE fetching due
+  // intents — otherwise a stranded 'claimed' row stays invisible to
+  // `due()`'s `WHERE status='pending'` for the life of the app.
+  await ipc.scheduledIntent.releaseStaleClaims(STALE_CLAIM_MS).catch(() => 0);
 
   let due: ScheduledIntent[] = [];
   try {
@@ -125,6 +132,24 @@ export async function runDueIntents(now: number = Date.now()): Promise<IntentRun
 
   for (const intent of due) {
     summary.evaluated += 1;
+
+    // Stage 2D (N8) — claim before acting. `ipc.scheduledIntent.due()`
+    // above and the resolve() calls below used to form a check-then-act
+    // race with nothing atomic between them: two evaluation passes (two
+    // app processes before the single-instance guard, or two overlapping
+    // cycles) could both see this row as `pending`, both deliver the
+    // reminder, and both then call `resolve()`, which had no guard of its
+    // own. The double DELIVERY would already have happened by the time
+    // either `resolve()` ran, so fixing `resolve()` alone cannot close
+    // this — the claim has to gate the action itself. `claim()`'s
+    // `WHERE status='pending'` UPDATE is the atomic compare-and-swap; only
+    // the caller it returns `true` for may proceed.
+    const claimed = await ipc.scheduledIntent.claim(intent.id).catch(() => false);
+    if (!claimed) {
+      appLog('[IntentRunner]', 'Intent already claimed elsewhere this cycle — skipped', { id: intent.id });
+      continue;
+    }
+
     try {
       const { holds, why } = await conditionStillHolds(intent);
 
@@ -161,6 +186,11 @@ export async function runDueIntents(now: number = Date.now()): Promise<IntentRun
     } catch (e) {
       summary.failed += 1;
       appError('[IntentRunner]', 'Intent evaluation failed', { id: intent.id, error: String(e) });
+      // Release the claim so a crash/throw between claim() and resolve()
+      // does not strand the intent in 'claimed' forever — it goes back to
+      // 'pending' and gets a real retry next cycle, the same recovery
+      // guarantee Stage 2D's crash/stale-lock principle asks for.
+      await ipc.scheduledIntent.release(intent.id).catch(() => {});
     }
   }
 

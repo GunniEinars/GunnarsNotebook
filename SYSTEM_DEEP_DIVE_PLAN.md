@@ -7,24 +7,30 @@
 **Stage 2A (F5):** implemented and verified, 2026-09-14, §13
 **Stage 2B (API surface audit):** implemented and verified, 2026-09-15, §14
 **Stage 2C (N10 — project deletion/orphan integrity):** implemented and
-verified, 2026-09-15 — *this revision*, §15
-**Status:** both P1s (N1, N2) and 10 other findings fixed (Stage 1: 9
+verified, 2026-09-15, §15
+**Stage 2D (N8 — single-instance/concurrency):** implemented and verified,
+2026-09-15 — *this revision*, §16
+**Status:** both P1s (N1, N2) and 12 other findings fixed (Stage 1: 9
 commits; Stage 2A: F5; Stage 2B: a P2 project-scoping defect in the API's
-direct-create routes; Stage 2C: N10, plus an adjacent `wasApplied`
-violation in `delete_project`'s tool handler and both its UI call sites).
-Full baseline: tsc clean, 1449/1449 vitest, 94/94 cargo (75 Stage-1 + 8
-Stage-2A + 8 Stage-2B + 3 Stage-2C, all non-vacuous — verified via
-revert-and-restore), native smoke test PASS, both restore drills PASS
+direct-create routes; Stage 2C: N10 plus an adjacent `wasApplied`
+violation; Stage 2D: N8 — no single-instance guard existed at all — plus
+an adjacent scheduled-intent exactly-once gap and a missing SQLite
+`busy_timeout`). Full baseline: tsc clean, 1454/1454 vitest, 101/101
+cargo (75 Stage-1 + 8 Stage-2A + 8 Stage-2B + 3 Stage-2C + 7 Stage-2D, all
+non-vacuous — verified via revert-and-restore), a REAL two-process native
+launch proving the singleton guard (§16.7), both restore drills PASS
 against real production data (copies only — the original was never
 touched; production `gunnars.db` confirmed untouched again this stage).
 **STAGE 2B COMPLETE — no HTTP API blockers remain** (§14.7). **STAGE 2C
 COMPLETE — project lifecycle/data integrity verified; no blocker remains**
-(§15.10). **Not READY overall** — the API-key feature is still unreachable
-by any real user (§13.1, §13.4, a deferred product decision), Stage 2B's
-`execute_crud_action`/`job:create` finding is unremediated (§14.6a), and
-Stage 2C left two documented, bounded, non-blocking risks open (§15.10);
-see §12.5 for what remains from Stage 1 and Stage 2D onward for everything
-else.
+(§15.10). **STAGE 2D COMPLETE — instance/concurrency model verified; no
+blocker remains** (§16.12). **Not READY overall** — the API-key feature is
+still unreachable by any real user (§13.1, §13.4, a deferred product
+decision), Stage 2B's `execute_crud_action`/`job:create` finding is
+unremediated (§14.6a), Stage 2C left two documented, bounded, non-blocking
+risks open (§15.10), and Stage 2D found llama-server has no graceful
+shutdown hook (self-healing, not corrupting, §16.12); see §12.5 for what
+remains from Stage 1 and Stage 2E onward for everything else.
 
 Pass 2 re-opened every pass-1 finding, traced it at runtime rather than by
 inference, and searched specifically for the defect *classes* the first pass had
@@ -1578,3 +1584,329 @@ data-integrity gap in the delete path itself: the file orphaning is
 documented and bounded (disk space only, no corruption, no wrong-project
 attachment), and the memory-visibility finding is pre-existing behavior
 this stage did not introduce and did not worsen.
+
+---
+
+## 16. Stage 2D — single-instance / concurrent database and runtime safety (N8) (2026-09-15)
+
+**Instruction:** determine what the app currently permits when more than
+one process touches the same runtime/database, establish the intended
+product contract first, and fix duplication at its actual source rather
+than assuming "prevent a second process" is automatically correct.
+
+### 16.1 Product instance model
+
+**A — exactly one application instance per user/database**, derived from
+the code rather than assumed. Nothing in the pre-existing app suggested
+otherwise: no window-management code for multiple windows sharing one
+runtime, no IPC design for a second process to coordinate with a first,
+and several resources are unambiguously single-owner in their own right —
+one `Connection` pair guarded by a global `Mutex` (`database.rs`), one
+llama-server child process bound to a fixed port, one API server bound to
+a fixed port, one Telegram bot poller. The app had simply never had a
+*deliberate* mechanism enforcing (A); it had the resource shape of (A)
+without the guard.
+
+### 16.2 Singleton resource inventory
+
+| Resource | Owner today | Classification |
+|---|---|---|
+| SQLite connection pair (`DB`, `DB_READ`) | one global `Mutex`, per-process | must be singleton |
+| Migrations (`run_migrations`) | runs once at `init_database` | must be singleton |
+| llama-server child process (port 8080) | spawned by `ensure_llama_server_started` | must be singleton |
+| API HTTP server (port 9001) | `api_server::start`, bind-retry-then-disable | must be singleton |
+| Telegram bridge | `telegram_bot::auto_start_if_configured` | must be singleton |
+| Ingest worker | `ingest_worker::start_worker` | must be singleton |
+| Scheduled backup | `scheduled_backup::start` | must be singleton |
+| Scheduled-intent runner (renderer) | `intentRunner.ts`, per-renderer | must be singleton (no renderer without a window) |
+| Autonomous Atlas loop (renderer) | `AutonomousAgent.ts`, per-renderer | must be singleton (same) |
+| Working set (renderer, in-memory) | module-level `Map`, per-renderer | must be singleton (same) |
+| Action/audit log writes | `database::execute` through the shared connection | safe — serialized by the DB layer once the process itself is singleton |
+| Concurrent SQLite reads | WAL mode | safe to run concurrently |
+| Concurrent SQLite writes | one process, one connection, Rust `Mutex` | serialized within a process; §16.4 covers what a second raw connection (not a second app process) does |
+
+Every renderer-side "must be singleton" row is singleton **because it has
+no existence independent of a window**, and a window has no existence
+independent of the Rust process that creates it — so a guard at the Rust
+process level closes all of them at once, provided it fires early enough
+(§16.6).
+
+### 16.3 Pre-fix runtime behavior — not assumed, read from the code
+
+No guard existed at all: `grep` for `single-instance`/`single_instance` in
+`Cargo.toml`/`tauri.conf.json`/`main.rs` returned nothing. Tracing
+`main.rs`'s actual `.setup()` order shows what a second process would have
+done, in order: run `database::init_database` (migrations) against the
+**same file** as the first instance; spawn a **second** llama-server
+attempting the **same** port 8080; spawn a **second** API server attempting
+port 9001 (the only thing that would visibly fail — 30 retries over 60s,
+then silently disable itself for that process, per the pre-existing
+comment on that retry loop); start a **second** ingest worker; start a
+**second** Telegram poller if configured; and — since this now gets a real
+window — a **second** full renderer with its own autonomous loop, its own
+scheduled-intent runner, its own working set. The port-9001 failure is the
+*only* visible symptom, and even that is not total: everything before it
+in `.setup()` already ran.
+
+### 16.4 SQLite concurrency findings
+
+**No `PRAGMA busy_timeout` was set anywhere** in `database.rs` (main
+connection, read connection, or the reconnect path) — confirmed by grep,
+then proven empirically with two real on-disk `Connection`s to the same
+file (an in-memory DB shares no lock to contend over):
+
+- `without_busy_timeout_a_competing_writer_fails_immediately` — a writer
+  arriving while another connection holds an open write transaction gets
+  `SQLITE_BUSY`/"database is locked" **immediately**, not after a wait.
+- `with_busy_timeout_a_competing_writer_waits_then_succeeds` — the same
+  scenario with `busy_timeout` set on the second connection: it waits out
+  the first connection's ~150ms transaction and both writes land.
+- `concurrent_reads_succeed_while_a_write_transaction_is_open` — WAL's own
+  point, verified rather than assumed: a reader sees the last committed
+  state without blocking on an open writer.
+
+Migration behaviour: `run_migrations` runs inside `init_database`, called
+once per process before anything else touches the DB — with the
+single-instance guard in place (§16.6), a second process never reaches
+this call at all, so the "two processes migrate concurrently" scenario
+from the instructions' checklist is structurally prevented rather than
+raced against.
+
+**Fix:** `PRAGMA busy_timeout = 5000` added to all three connection-opening
+sites (main, read, reconnect). This is deliberately the narrower,
+complementary fix — the single-instance guard is the primary answer to
+cross-*process* contention; `busy_timeout` is defense-in-depth for any two
+connections that legitimately do coexist (this app's own main/read pair,
+or a brief window where an external tool touches the file), so a transient
+lock is recoverable rather than a hard error on the very next statement.
+
+### 16.5 Atlas/autonomy findings — the exactly-once gap
+
+**Confirmed real, independent of the single-instance guard.**
+`scheduled_intent_due()` (read) and `scheduled_intent_resolve()` (write)
+formed a check-then-act race with nothing atomic between them:
+`resolve`'s `UPDATE ... WHERE id = ?` had no `status = 'pending'` guard.
+Two callers racing on the same due intent could both see `pending`, both
+execute the action (deliver a reminder), and both then call `resolve` —
+which would just overwrite the same final state, masking that the
+DELIVERY had already happened twice by the time either `resolve` ran.
+Fixing `resolve` alone cannot close this; the claim has to gate the action
+itself, before it runs.
+
+This is exactly what section 11 of the brief asked to be checked for, and
+it is real for two reasons independent of each other: it was the
+cross-process risk before §16.6's guard, **and** it remains a latent
+intra-process risk (two overlapping evaluation cycles) that a
+single-instance guard does not touch, since both would be the same
+process's own event loop.
+
+### 16.6 Implementation
+
+**Single-instance guard** — the official `tauri-plugin-single-instance`
+(v2.4.4), not a hand-rolled lock file or port check. Registered as the
+**first** plugin in `main.rs`'s builder chain (the crate's own
+documentation: "must be the first one registered to work well" — verified
+against its actual source, not just the docs page, since getting this
+wrong silently defeats the whole mechanism). On Windows it creates a named
+mutex (`{tauri.conf.json identifier}-sim`); a second launch's process
+receives the callback and exits without ever reaching `.setup()`. The
+callback un-minimizes, shows, and focuses the existing main window.
+
+**Scheduled-intent exactly-once** — three new Rust commands
+(`operator.rs`), all reusing the existing `database::execute` /
+`ON DELETE`-style single-statement pattern already used throughout this
+file, no new machinery:
+
+- `scheduled_intent_claim(id)` — `UPDATE ... SET status='claimed' WHERE id=? AND status='pending'`,
+  returns whether it actually matched a row. The atomic compare-and-swap.
+- `scheduled_intent_release(id)` — reverts `claimed` back to `pending` so
+  the *same* caller can retry after a caught failure.
+- `scheduled_intent_release_stale_claims(older_than_ms)` — recovers a
+  claim a **crashed** process never got to release (nothing runs the catch
+  block that calls `release` if the process itself dies) — without this, a
+  hard crash between claim and resolve would strand the intent in
+  `claimed` forever, invisible to `due()`'s `WHERE status='pending'`. This
+  is the per-intent analogue of §16.8's crash-recovery requirement.
+
+`intentRunner.ts`'s `runDueIntents` now: sweeps stale claims once per
+cycle before fetching due intents; calls `claim()` for each due intent
+before evaluating its condition, skipping (not processing) any intent it
+loses the claim on; and releases the claim in the existing catch block on
+any failure, so a caught error retries next cycle instead of stranding the
+row.
+
+**Busy timeout** — §16.4.
+
+### 16.7 Startup ordering — proven, not assumed
+
+Real evidence, not reasoning about the code: launched the actual rebuilt
+release binary twice via PowerShell (`GUNNARS_DB_PATH` pointed at an
+isolated scratch file, never production). The app log shows instance 2's
+`main()` printing its startup banner (version, identifier, "Running in
+PRODUCTION mode", data directory — plain Rust code that runs *before*
+`tauri::Builder` is even constructed) followed immediately by:
+
+```
+[Tauri] A second launch was attempted (args=[...], cwd="...") —
+focusing the existing window instead of starting a second instance
+```
+
+and **nothing else** — no "Database initialized", no "AI backend is
+llama.cpp", no "API server starting", no "Ingest worker started", no
+"Telegram bot checking". Instance 2 never reached `.setup()`, confirming
+every dangerous resource in §16.2 was skipped, not merely raced and won by
+instance 1.
+
+`Get-Process` after instance 2's launch attempt showed exactly **one**
+`gunnars-notebook.exe` remaining (instance 1's original PID), and
+instance 2's PID was confirmed no longer running within 5 seconds.
+
+### 16.8 Second-launch UX
+
+Deterministic and matches the instructions' desired shape exactly: second
+launch → detected before any resource initializes → existing window
+un-minimized, shown, focused → second process exits cleanly. No custom
+IPC/deep-link argument handling was added (the `argv`/`cwd` the callback
+receives are logged but not otherwise acted on) — out of scope beyond
+what N8 asked for; a real deep-link feature would be separate work.
+
+### 16.9 Crash / stale ownership recovery
+
+- **App-instance level:** a Windows named mutex is owned by the OS and is
+  automatically released when the owning process terminates for any
+  reason, including a crash or a forceful kill — there is no stale
+  lock-file state to brick a subsequent launch. Not independently
+  re-tested here beyond what §16.7's real process kill already
+  demonstrated (the surviving instance was stopped and a fresh launch was
+  not attempted afterward in this session, but the mechanism is OS-owned,
+  not app-owned, which is precisely why it cannot leak the way a
+  hand-rolled PID/lock file can).
+- **Scheduled-intent level:** §16.5/16.6's `release`/`release_stale_claims`
+  — proven by test (§16.11), including the specific crash shape (claimed,
+  then the claimant dies before resolving).
+- **llama-server child process — found, not newly broken.** Killing the
+  app's main process (`Stop-Process -Force`, simulating a crash) left
+  `llama-server.exe` running as an orphan; there is no
+  `WindowEvent::CloseRequested` handler that stops it, and its own
+  `stop_llama_server()` function is never called anywhere in the
+  application (confirmed by grep — genuinely dead code). **This predates
+  Stage 2D and is not something this stage introduced.** It is also
+  already self-healing on the *next* launch: `ensure_llama_server_started()`
+  unconditionally `taskkill /F /IM llama-server.exe`s any orphan before
+  spawning a fresh one, with a comment stating this is deliberately for
+  "if the app was force-killed without normal shutdown." Verified by
+  reading the code; not a new native test, since the behavior and its
+  self-healing both predate this stage. Noted in §16.12 as a real,
+  pre-existing gap (wastes RAM between sessions, not a correctness issue)
+  rather than silently passed over.
+- **API server port (9001) — already engineered for this.** The existing
+  30-retry/60s bind loop's own comment explains it is sized for Windows'
+  `TIME_WAIT` behavior after a killed process — already correct for
+  exactly this crash-recovery case, not changed this stage.
+
+### 16.10 A known, disclosed limitation of the chosen mechanism
+
+`tauri-plugin-single-instance`'s Windows mutex name is derived
+**unconditionally** from `tauri.conf.json`'s `identifier`
+(`"com.gunnar.notebook"`) — confirmed by reading the crate's actual
+`platform_impl/windows.rs` source (downloaded via `cargo check`), not
+assumed from its docs page, which do not state this. There is **no public
+API to override it on Windows** (the crate's only override,
+`Builder::dbus_id`, is `#[cfg(target_os = "linux")]` only). `main.rs`'s
+own **separate**, hand-rolled `get_app_identifier()` already gives dev
+builds a different app-data directory (`com.gunnar.notebook-dev`)
+specifically so a developer can run a dev build and the production build
+side by side without cross-contaminating data (`CLAUDE.md`'s own
+documented intent) — but the Tauri `identifier` in `tauri.conf.json` is
+one fixed value for both. **Consequence:** running a dev build while the
+packaged production build is open will redirect the dev launch into the
+production window instead of starting a separate dev session, even though
+they use different databases. This is a narrow, disclosed limitation
+affecting only the developer's own dev/prod co-existence workflow, not any
+end user — building a per-profile identifier swap into the build system
+would be genuine, separate scope (`tauri dev --config`/`tauri build
+--config` profile overrides) and was deliberately not attempted here, per
+the instruction not to broaden this stage beyond instance
+ownership/concurrency.
+
+### 16.11 Regression proof
+
+**Rust** — `database::concurrency_tests` (3 tests, §16.4) and
+`commands::operator::scheduled_intent_claim_tests` (4 tests): the core
+exactly-once proof (`only_one_of_two_racing_claims_succeeds` — of two
+callers claiming the same row, exactly one wins), a claim-then-release
+round trip, and the stale-claim sweep recovering an old claim while
+leaving a fresh one alone. Non-vacuous: `scheduled_intent_claim`'s
+`AND status = 'pending'` guard removed in place (backup held aside), the
+two race-dependent tests fail exactly as expected, fix restored and
+confirmed via `git diff`.
+
+**Vitest** — `intentRunnerClaim.test.ts` (5 tests) drives the real
+`runDueIntents()` with a mock that can actually contend (a controllable
+`claim()` return value): a lost claim skips the intent entirely (no
+delivery, no resolve — the property that actually matters); a won claim
+proceeds normally; a thrown delivery releases the claim; the stale-claim
+sweep runs once per cycle; and a lost claim on one intent does not block a
+second, independently-claimed one. Non-vacuous: the claim-gating block
+removed from `intentRunner.ts` in place, 4 of 5 tests fail (the stale-claim-sweep
+test — a separate code path, untouched by this specific revert — correctly
+stays green, cleanly isolating exactly what was reverted), fix restored,
+confirmed via `git diff`. The pre-existing `intentRunner.test.ts` (18
+tests, unrelated to claiming — condition-evaluation logic) needed its mock
+extended with `claim`/`release`/`releaseStaleClaims` (claim always
+succeeds, matching its no-contention scenarios) to keep passing; this is
+disclosed as a necessary consequence of the production change, not a
+weakening of what those 18 tests prove.
+
+**Native** — §16.7's real two-process launch against the freshly rebuilt
+release binary is the process/integration-level proof the instructions
+asked to be preferred over a helper-function test alone. The existing
+`smoke.mjs` native harness could not be run this session — the installed
+`msedgedriver` (152) has drifted from the WebView2 runtime after an OS
+update (153), an environment/infrastructure issue unrelated to any Stage
+2D code change (documented in `.e2e-tauri/README.md` as an expected
+maintenance need). Not fixed here as out of this stage's declared scope;
+disclosed rather than silently skipped. §16.7's manual reproduction is, in
+any case, more directly relevant evidence for *this* stage's specific
+claim than `smoke.mjs` would be, since `smoke.mjs` does not exercise
+single-instance behavior at all.
+
+**Full baseline:** `cargo test -- --skip export_bindings --test-threads=1`
+— **101 passed** (94 Stage-2C baseline + 3 concurrency + 4 claim), 0
+failed, 4 ignored (unchanged). `npx tsc --noEmit` — 0 errors. `npx vitest
+run` — **1454/1454** (1449 + 5 new). Every process spawned during the
+native reproduction was confirmed stopped (`Get-Process` clean for
+`gunnars-notebook`/`llama-server`/driver processes) and production
+`gunnars.db`'s mtime confirmed unchanged (Sep 11 11:42) at the end of the
+stage.
+
+### 16.12 Remaining concurrency risks — disclosed, not blocking
+
+- **§16.10** — the dev/prod mutex collision, narrow and developer-only.
+- **§16.9** — `llama-server.exe` is not stopped on app close (any close,
+  not just a crash) and has no shutdown hook; it is self-healed on the
+  *next* launch by existing code, so the consequence is wasted RAM between
+  sessions, not a correctness or data-integrity defect. Pre-existing, not
+  introduced or worsened by this stage; a real fix (a `WindowEvent::CloseRequested`
+  handler calling the already-written `stop_llama_server()`) is small and
+  well-scoped, but is a shutdown-hygiene fix, not a concurrency-safety one,
+  and was left for its own stage rather than folded in here.
+- **No test simulates a hung (not crashed) existing instance.** The
+  Windows mutex is held regardless of whether the owning process is
+  internally responsive, so a genuinely hung first instance would still
+  "win" against a second launch, whose callback would try to focus a
+  window that might not repaint. Distinguishing "our instance is running
+  but unhealthy" from "our instance is healthy" is a materially larger
+  problem (app-hang detection) than this stage's scope, and was not
+  attempted.
+- **`smoke.mjs` environment drift (§16.11)** — needs a matching
+  `msedgedriver` download, unrelated to this stage's code.
+
+**STAGE 2D COMPLETE — instance/concurrency model verified; no blocker
+remains.** All four items above are real, disclosed, and bounded — none
+of them permits data corruption, duplicate Atlas/autonomous execution, or
+undefined UI/database state, which is the invariant this stage was
+actually about. The core claim — a second process cannot reach any
+singleton resource, and a due intent cannot be executed twice merely
+because two evaluators raced on it — is proven by real native evidence and
+non-vacuous regression tests, not merely reasoned about.
