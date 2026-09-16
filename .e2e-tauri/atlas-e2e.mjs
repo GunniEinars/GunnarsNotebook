@@ -419,6 +419,71 @@ async function scenarioWorkingSetIsolation(driver) {
   check(scenario, rowB?.status === 'done', "project B's row was the one actually updated — resolution is project-scoped, not leaked via the working set");
 }
 
+// Part 11 — FINAL_READINESS_AUDIT.md P1: explicit project-NAME resolution,
+// as opposed to Parts 5/9's active-project-context resolution. Two projects
+// share a name prefix (one is a COMPLETE, EXACT match for the request; the
+// other merely contains it as a substring, and is touched more recently —
+// the live incident's exact shape, where `project:list`'s
+// `ORDER BY updated_at DESC` made the wrong one match first). The user is
+// on the EXACT project's own page and still explicitly NAMES it — proving
+// resolution is genuinely by name, not just by active context — then, in
+// the same project's context, sends an update naming the AMBIGUOUS shared
+// prefix, which must refuse rather than silently picking either project.
+async function scenarioProjectNameResolution(driver) {
+  const scenario = 'Part11-project-name-resolution';
+  const projectLong = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Hverfisgata 12 - viðbygging', status: 'active' } });
+  const projectExact = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Hverfisgata 12', status: 'active' } });
+  const taskLong = await invoke(driver, 'task_create', { data: { title: 'E2E-NAME — Úttekt', projectId: projectLong.id, status: 'todo' } });
+  const taskExact = await invoke(driver, 'task_create', { data: { title: 'E2E-NAME — Úttekt', projectId: projectExact.id, status: 'todo' } });
+
+  await navigateToProject(driver, projectExact.id, projectExact.name);
+  await openAtlasPanel(driver);
+
+  // 1. Sitting ON the exact project's page, still name it explicitly by its
+  // COMPLETE, EXACT name — the live reproduction, verbatim.
+  await fakeReset();
+  await fakeQueue(
+    'Updating that.\n```action\n' +
+    JSON.stringify({
+      name: 'update_task',
+      args: { targetName: 'E2E-NAME — Úttekt', _projectName: 'E2E Atlas — Hverfisgata 12', status: 'done' },
+    }) +
+    '\n```',
+    'Done.',
+  );
+  await sendChatMessage(driver, 'Mark "E2E-NAME — Úttekt" as done in E2E Atlas — Hverfisgata 12.');
+
+  let refreshedLong = await invoke(driver, 'task_list', { projectId: projectLong.id });
+  let refreshedExact = await invoke(driver, 'task_list', { projectId: projectExact.id });
+  let rowLong = (refreshedLong || []).find((t) => t.id === taskLong.id);
+  let rowExact = (refreshedExact || []).find((t) => t.id === taskExact.id);
+
+  check(scenario, rowExact?.status === 'done',
+    'the EXACT-name project\'s row was updated — the complete, unambiguous name was honoured');
+  check(scenario, rowLong?.status === 'todo',
+    'the OTHER project\'s identically-titled row is untouched — an exact name must never lose to another project\'s substring match');
+
+  // 2. Now an AMBIGUOUS explicit reference — the shared prefix both project
+  // names contain. Neither project may change.
+  await fakeReset();
+  await fakeQueue(
+    'Updating that.\n```action\n' +
+    JSON.stringify({
+      name: 'update_task',
+      args: { targetName: 'E2E-NAME — Úttekt', _projectName: 'Hverfisgata 12', status: 'done' },
+    }) +
+    '\n```',
+    'Done.',
+  );
+  await sendChatMessage(driver, 'Mark "E2E-NAME — Úttekt" as done in Hverfisgata 12.');
+
+  refreshedLong = await invoke(driver, 'task_list', { projectId: projectLong.id });
+  rowLong = (refreshedLong || []).find((t) => t.id === taskLong.id);
+
+  check(scenario, rowLong?.status === 'todo',
+    'an AMBIGUOUS explicit project reference changed NOTHING — no project was mutated on a guess');
+}
+
 // Part 10 — cloud write-kind tool-policy capture, the real "Lokaðu RFI"
 // incident shape. Asserts what tool catalogue the CLOUD model was actually
 // shown for an update-shaped request: update_rfi present, create_rfi absent.
@@ -522,6 +587,7 @@ async function main() {
       ['Part 8 — failure honesty (claimCheck)', scenarioFailureHonesty],
       ['Part 9 — project-switch / working-set isolation', scenarioWorkingSetIsolation],
       ['Part 10 — cloud tool-policy capture', scenarioCloudToolPolicy],
+      ['Part 11 — project-NAME resolution (FINAL_READINESS_AUDIT.md P1)', scenarioProjectNameResolution],
     ];
 
     for (const [label, fn] of scenarios) {
@@ -533,7 +599,7 @@ async function main() {
     if (failures.length > 0) {
       throw new Error(`${failures.length} assertion(s) failed:\n  - ${failures.join('\n  - ')}`);
     }
-    console.log('[atlas-e2e] \u2705 ATLAS E2E SUITE PASSED — 7 scenarios, real desktop app, real IPC/SQLite/prompt-assembly/target-resolution/claimCheck, deterministic model boundary only.');
+    console.log('[atlas-e2e] \u2705 ATLAS E2E SUITE PASSED — 8 scenarios, real desktop app, real IPC/SQLite/prompt-assembly/target-resolution/claimCheck, deterministic model boundary only.');
   } catch (err) {
     hardFailure = err;
     console.error('\n[atlas-e2e] \u274c ATLAS E2E SUITE FAILED:', err?.message || err);

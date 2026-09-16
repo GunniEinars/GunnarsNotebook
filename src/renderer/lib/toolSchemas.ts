@@ -254,7 +254,8 @@ const CHAT_TOOLS: ToolSchema[] = [
           projectId: { type: 'string', description: 'Project ID (use if known)' },
           _projectName: {
             type: 'string',
-            description: 'Project name for fuzzy lookup (use instead of projectId when ID unknown)',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
           },
         },
         required: ['title'],
@@ -287,7 +288,8 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           _projectName: {
             type: 'string',
-            description: 'Project name for fuzzy lookup — narrows a title lookup like projectId.',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
           },
           title: {
             type: 'string',
@@ -329,7 +331,11 @@ const CHAT_TOOLS: ToolSchema[] = [
         type: 'object',
         properties: {
           projectId: { type: 'string', description: 'Project to re-baseline' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
           startFrom: {
             type: 'string',
             description: 'Earliest date any movable task may start, YYYY-MM-DD',
@@ -360,7 +366,11 @@ const CHAT_TOOLS: ToolSchema[] = [
         type: 'object',
         properties: {
           projectId: { type: 'string' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
           category: {
             type: 'string',
             description: 'Filter: progress, safety, quality, defect, receipt, other',
@@ -383,7 +393,11 @@ const CHAT_TOOLS: ToolSchema[] = [
         type: 'object',
         properties: {
           projectId: { type: 'string' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
         },
       },
     },
@@ -404,7 +418,8 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           _projectName: {
             type: 'string',
-            description: 'Project name for fuzzy lookup — narrows the same way as projectId.',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
           },
           updates: {
             type: 'array',
@@ -512,7 +527,8 @@ const CHAT_TOOLS: ToolSchema[] = [
           projectId: { type: 'string', description: 'Project ID (use if known)' },
           _projectName: {
             type: 'string',
-            description: 'Project name for fuzzy lookup (use instead of projectId when ID unknown)',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
           },
           type: {
             type: 'string',
@@ -600,7 +616,8 @@ const CHAT_TOOLS: ToolSchema[] = [
           projectId: { type: 'string', description: 'Project ID (use if known)' },
           _projectName: {
             type: 'string',
-            description: 'Project name for fuzzy lookup (use instead of projectId when ID unknown)',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
           },
         },
         required: ['title', 'content'],
@@ -1189,7 +1206,11 @@ const CHAT_TOOLS: ToolSchema[] = [
           status: { type: 'string', enum: [...TRANSMITTAL_STATUSES], description: 'Current status' },
           description: { type: 'string', description: 'Additional notes or description' },
           projectId: { type: 'string', description: 'Project ID (use if known)' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup (use instead of projectId when ID unknown)' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
         },
         required: ['title'],
       },
@@ -1254,7 +1275,11 @@ const CHAT_TOOLS: ToolSchema[] = [
           priority: { type: 'string', enum: ['low', 'medium', 'high', 'urgent'], description: 'Priority level' },
           costImpact: { type: 'boolean', description: 'Whether there is a potential cost impact' },
           projectId: { type: 'string', description: 'Project ID (use if known)' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
         },
         required: ['subject'],
       },
@@ -1321,7 +1346,11 @@ const CHAT_TOOLS: ToolSchema[] = [
           mitigation: { type: 'string', description: 'Mitigation or contingency plan' },
           owner: { type: 'string', description: 'Person responsible for managing this risk' },
           projectId: { type: 'string', description: 'Project ID' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
         },
         required: ['title'],
       },
@@ -1384,7 +1413,11 @@ const CHAT_TOOLS: ToolSchema[] = [
           dueDate: { type: 'string', description: 'Review due date (YYYY-MM-DD)' },
           description: { type: 'string', description: 'Additional notes or scope' },
           projectId: { type: 'string', description: 'Project ID' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
         },
         required: ['title'],
       },
@@ -1448,7 +1481,11 @@ const CHAT_TOOLS: ToolSchema[] = [
           bidCloseDate: { type: 'string', description: 'Bid close date (YYYY-MM-DD)' },
           description: { type: 'string', description: 'Scope / notes' },
           projectId: { type: 'string', description: 'Project ID' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
         },
         required: ['name'],
       },
@@ -1577,7 +1614,11 @@ const CHAT_TOOLS: ToolSchema[] = [
           owner: { type: 'string' },
           notes: { type: 'string' },
           projectId: { type: 'string', description: 'Project ID' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
         },
         required: ['providerLabel', 'consumerLabel', 'title'],
       },
@@ -1596,7 +1637,11 @@ const CHAT_TOOLS: ToolSchema[] = [
           targetDate: { type: 'string', description: 'Gate date (YYYY-MM-DD)' },
           status: { type: 'string', enum: [...MILESTONE_STATUSES] },
           projectId: { type: 'string', description: 'Project ID' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
         },
         required: ['name'],
       },
@@ -1635,7 +1680,11 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           notes: { type: 'string', description: 'Anything worth remembering about them' },
           projectId: { type: 'string', description: 'Project this contact belongs to, if any' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
           isInternal: {
             type: 'boolean',
             description: 'True if this person is Verkís staff, not a client/contractor/consultant. Shown on the Team page.',
@@ -1690,7 +1739,11 @@ const CHAT_TOOLS: ToolSchema[] = [
             description: 'Action items agreed. Each should say who owns it and by when, if stated.',
           },
           projectId: { type: 'string' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
         },
         required: ['title'],
       },
@@ -1733,7 +1786,11 @@ const CHAT_TOOLS: ToolSchema[] = [
           phase: { type: 'string' },
           description: { type: 'string' },
           projectId: { type: 'string' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
         },
         required: ['title'],
       },
@@ -1831,7 +1888,11 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           receivedAt: { type: 'number', description: 'Epoch ms the mail arrived' },
           projectId: { type: 'string' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
         },
         required: ['subject'],
       },
@@ -1863,7 +1924,11 @@ const CHAT_TOOLS: ToolSchema[] = [
             description: 'Id of the task / RFI / deliverable the condition is about',
           },
           projectId: { type: 'string' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
         },
         required: ['title', 'fireDate'],
       },
@@ -2036,7 +2101,11 @@ const CHAT_TOOLS: ToolSchema[] = [
           scheduleImpactDays: { type: 'number', description: 'Programme impact in calendar days. MUST be a number. If unknown, omit this field entirely — never pass a string.' },
           contractRef: { type: 'string', description: 'Contract clause or reference' },
           projectId: { type: 'string', description: 'Project ID' },
-          _projectName: { type: 'string', description: 'Project name for fuzzy lookup' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
         },
         required: ['title'],
       },

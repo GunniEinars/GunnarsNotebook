@@ -30,6 +30,7 @@ import {
 } from '../components/ui/dialog';
 import { formatDate } from '../lib/dateFormat';
 import { isOpenTask, isCompletedTask } from '../lib/taskStatus';
+import { resolveWriteTarget } from '../lib/targetResolution';
 
 // Construction phase order — determines group sort order in list view
 const PHASE_ORDER = [
@@ -443,8 +444,20 @@ export function Tasks() {
       for (const row of csvRows) {
         const title = row['title'] || row['task'] || row['name'] || '';
         if (!title) continue;
-        const projectName = (row['project'] || row['project name'] || '').toLowerCase();
-        const projectId = projects.find((p) => p.name.toLowerCase().includes(projectName))?.id || defaultProjectId;
+        // FINAL_READINESS_AUDIT.md P1: `p.name.includes(projectName)` matches
+        // EVERY project when the CSV's "project" column is blank (an empty
+        // string is a substring of anything), so a row with no project cell
+        // silently landed in `projects[0]`, and an ambiguous partial name
+        // picked whichever project the array happened to return first.
+        // Shares `resolveWriteTarget` with every other project-name
+        // resolution in the app — exact name wins, a unique partial
+        // resolves, anything else falls to the SAME default this page
+        // already used for "no project column at all", never a guess.
+        const projectNameRaw = row['project'] || row['project name'] || '';
+        const projectMatch = projectNameRaw
+          ? resolveWriteTarget(projects, projectNameRaw, (p: any) => p.name, 'project')
+          : null;
+        const projectId = (projectMatch?.kind === 'resolved' ? projectMatch.entity.id : null) || defaultProjectId;
         const parseDue = (val: string) => { const d = new Date(val); return isNaN(d.getTime()) ? null : d.getTime(); };
         await tauriAdapter.invoke('task:create', {
           title,

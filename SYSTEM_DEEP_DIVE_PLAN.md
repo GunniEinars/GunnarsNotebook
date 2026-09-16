@@ -3113,3 +3113,416 @@ evidence needed for a future stage to pick up without re-deriving it.
 
 **STAGE 2G COMPLETE — failure/recovery/observability invariants verified;
 no blocker remains.**
+
+---
+
+## 20. Final P1 Remediation — Project Resolution (2026-09-16)
+
+An independent final readiness audit (`FINAL_READINESS_AUDIT.md`, run against
+`f419305`) classified the application **NOT READY**, finding one P1 blocker
+that survived every stage above: project-scoped writes could resolve to the
+**wrong project** while reporting a clean success, because project-name
+resolution used unguarded first-match substring search with no ambiguity
+check. This section is the isolated remediation of that ONE blocker. It does
+**not** revisit, merge, or fix any of that audit's other findings (F-2
+through F-17) — those remain exactly as reported, listed untouched at the
+end of this section.
+
+### 20.1 Original blocker — independently reproduced before any fix
+
+Two projects, `"Hverfisgata 12 - viðbygging"` (touched more recently) and
+`"Hverfisgata 12"` (the exact name a user would type), each holding a task
+titled `"Úttekt"`. Against the real `toolExecutor`, on `f419305`, before any
+change in this section:
+
+```
+update_task { targetName:'Úttekt', _projectName:'Hverfisgata 12', status:'done' }
+  → rows written: ["long-1"]        ← "Hverfisgata 12 - viðbygging"'s row
+  → returned: Updated "Úttekt" — status done.
+```
+
+The user's **complete, exact, unambiguous** project name resolved to a
+different project, and the write reported success. Confirmed via a temporary
+probe test (deleted after use, superseded by §20.9's permanent suite) —
+non-vacuous by construction, since it ran against the unmodified head.
+
+### 20.2 Root cause — every independent resolver found
+
+Per the remediation brief's explicit instruction not to assume the three
+previously-named sites were the only ones, the entire repository was
+searched for `_projectName`, `includes(`, `startsWith(`, `projects.find`,
+and every project-list scan feeding a write. **Nine** distinct code
+locations carrying the same bug shape were found, not three. Two of the
+nine are not independent buggy implementations in their own right:
+`reschedule_project`/`check_schedule` (row 5) had no matching logic of its
+own — it was buggy only because it called row 1's unsafe function — and row
+2 (`resolveTargetProject`'s name tier) also called row 1's function
+pre-fix. Row 2 is listed separately here because this remediation
+deliberately SEPARATED it from row 1: post-fix it calls `resolveWriteTarget`
+directly so it can surface a proper `ambiguous` result with a candidate
+list, which row 1's bare `string | undefined` return could never carry. The
+remaining seven rows (1, 3, 4, 6, 7, 8, 9) each had their own, textually
+distinct, unguarded matching logic — row 9 alone covers two separate files
+(`RfiLog.tsx` and `Tasks.tsx`), each with its own copy of the identical bug:
+
+| # | Location | Reached by | Exact tier? | Ambiguity refusal? | Severity |
+|---|---|---|---|---|---|
+| 1 | `toolExecutor.ts` `resolveProjectRef` (standalone helper) | 12 direct callers (3 cost-estimate reads, `log_email`, `schedule_reminder`, `link_entities`, `list_reminders`, `list_links`, 4 more list handlers) | Yes | **No** | High — feeds several register writes |
+| 2 | `toolExecutor.ts` `resolveTargetProject`'s name tier (a SIBLING fix, not a caller of #1 — it calls `resolveWriteTarget` directly) | 16 `create_*` handlers, via `projectResolutionError` | Yes | **No** | High — feeds every register `create_*` |
+| 3 | `toolExecutor.ts` `update_task` (inline) | `update_task` | **No** | **No** | **Critical — the live reproduction** |
+| 4 | `toolExecutor.ts` `update_tasks` (inline) | batch re-baseline | **No** | **No** | Critical — bulk write |
+| 5 | `toolExecutor.ts` `reschedule_project`/`check_schedule` | bulk schedule re-baseline — upgraded from calling #1 to calling #2's resolver directly | Yes (via #2) | **No** | Critical — audit reproduction #3 |
+| 6 | **`ToolExecutor.resolveProjectId`** | **unconditional pre-processing at the top of `execute()`, for EVERY tool call** whose `projectId` arg isn't UUID-shaped | Yes | **No** | **Most dangerous — see §20.3** |
+| 7 | `toolExecutor.ts` `list_tasks`/`get_project_tasks` | read path | No | **No** | Medium — read-only, but adjacent to #6 |
+| 8 | `toolExecutor.ts` `link_notebook_to_project` | notebook↔project link (write) | No | **No** | High — misdirects document filing |
+| 9 | **`RfiLog.tsx` / `Tasks.tsx` CSV import** | **UI-driven bulk create, no Atlas/model involved at all** | No | **No — worse: an EMPTY cell matched every project** | **High — live, human-reachable, no AI uncertainty gating it** |
+
+Two Rust-side resolvers were checked and found **already correct**, requiring
+no change: `project_get_by_name` (`entities.rs`, fixed in Stage 2B to exact
+match only) and its caller `resolve_project_reference` (`api_server.rs`).
+Both are exact-or-refuse, a strict subset of the renderer's new
+exact-or-unique-substring-or-refuse semantics — compatible by construction.
+
+**One further site was found and deliberately NOT fixed — `entityResolver.ts`
+(`resolve()`, supports `entityType: 'project'`).** It has the identical
+ambiguity-blind `.find()` bug on its partial-match tier. It is **not fixed**
+because it is **provably unreachable**: `resolve_entity`, its only tool-level
+caller, is absent from both `toolSchemas.ts` and `agentController.ts`'s
+`isValidToolName` — confirmed by grep, zero hits in either. No model can ever
+invoke it. This is the same class of finding as the audit's own F-10
+(`USE_CREATED_PROJECT`'s dead fallback) — a latent trap in dead code, not a
+live defect — and is classified accordingly in §20.11, not fixed here, to
+keep this remediation isolated to reachable paths per the brief's own
+instruction not to perform a broad rewrite. `entityResolver`'s OTHER live
+caller (`scaffoldSessionService.ts:364`) uses `entityType: 'task'`,
+already scoped to one project via `context.projectId` — a task-dependency
+resolution bug sharing the same root cause, but not a PROJECT-selection bug,
+and out of this section's declared scope.
+
+### 20.3 Why site #5 was the most dangerous finding
+
+`ToolExecutor.resolveProjectId()` ran **unconditionally, before the switch
+statement**, for every tool call — including ones that would otherwise reach
+the now-fixed `resolveTargetProject`. A model that puts a human name directly
+into the `projectId` argument (rather than `_projectName`) is explicitly
+documented, expected behaviour elsewhere in this same file ("models
+routinely put a human name where an id belongs"). Before the fix, this
+function's own substring tier silently rewrote `toolCall.args.projectId` to
+a **valid-but-wrong** project UUID at this pre-processing step — so by the
+time execution reached the switch statement, `resolveTargetProject` saw only
+a syntactically valid, EXISTING project id and correctly trusted it as
+caller-supplied and authoritative. **This was a complete, silent bypass of
+every other fix in this section simultaneously**, for any tool call shaped
+this way. Fixing the switch-statement-level resolvers alone would not have
+closed the P1.
+
+### 20.4 Resolution contract implemented
+
+One rule, applied everywhere in §20.2's table:
+
+> A project-scoped operation resolves EXACTLY, or refuses. Exact name match
+> wins outright. A UNIQUE substring match is accepted (the existing product
+> contract — `resolveWriteTarget` already worked this way for every
+> row-level write). Two or more candidates, or zero, REFUSE — never a guess,
+> never a fallback to an unrelated project.
+
+Implemented by reusing `resolveWriteTarget` (`targetResolution.ts`) — **not**
+a new function — applied to `Project.name` exactly as it was already applied
+to a task's or register row's title. This was the explicit recommendation in
+`FINAL_READINESS_AUDIT.md` §"Smallest likely remediation," and is why no new
+resolution algorithm was written anywhere in this section: the correct,
+tested template already existed.
+
+`resolveTargetProject`'s three-tier priority (unchanged in shape, its name
+tier now safe):
+
+1. An explicit, valid project named in the call — exact-or-unique-name, or a
+   UUID that exists. **Ambiguous now refuses** (new: a proper
+   `{ kind: 'ambiguous', candidates, message }` outcome, carrying a candidate
+   list exactly like a row-level refusal).
+2. The ACTIVE project (`context.projectId`) — unchanged.
+3. Exactly one project exists in the whole workspace — unchanged, a
+   certainty, not a guess.
+
+### 20.5 Implementation
+
+**One shared primitive (`resolveWriteTarget`, unchanged), wired into every
+one of §20.2's nine locations:**
+
+- `toolExecutor.ts`: `resolveProjectRef` (12 direct callers) and
+  `resolveTargetProject`'s name tier (16 `create_*` handlers via
+  `projectResolutionError`, which gained an `ambiguous` branch) now share
+  `resolveWriteTarget`. `create_contact`/`create_meeting_minutes` — the two
+  callers that previously checked `kind === 'name-not-found'` rather than
+  `kind !== 'resolved'` — were updated to also refuse on the new `ambiguous`
+  kind, so a project-optional create cannot silently file an ambiguously-named
+  reference as unlinked.
+- `reschedule_project`/`check_schedule` were upgraded from the narrow,
+  standalone `resolveProjectRef` to the full `resolveTargetProject` — closing
+  the ambiguity bug AND gaining the active-project/only-project fallback
+  tiers every other write tool already had (previously this pair **always**
+  hard-refused with no project named, even from the project's own page — a
+  real, if lesser, inconsistency fixed as a natural consequence of sharing
+  the one resolver rather than a separately-scoped change).
+- `update_task` / `update_tasks` — the two inline copies with **no exact
+  tier at all** — now scope candidates via `resolveWriteTarget` directly,
+  and **a named-but-unresolvable project now refuses the whole operation**
+  rather than silently falling through to searching every project in the
+  workspace (the `if (scoped) { candidates = … }` shape meant "not found"
+  and "ambiguous" were previously indistinguishable from "no project named,"
+  all three defaulting to an unscoped search).
+- `ToolExecutor.resolveProjectId` (§20.3) rewritten to the same algorithm.
+- `list_tasks`/`get_project_tasks`'s inline copy fixed identically, for
+  consistency with the read-path classification precedent in the audit
+  itself (§20.2 row 7).
+- `link_notebook_to_project` fixed identically; its refusal paths now also
+  carry `metadata: { notApplied: true }` (previously relied solely on the
+  `wasApplied()` text-prefix convention, which was already correct but
+  inconsistent with every other refusal in this file).
+- `RfiLog.tsx` / `Tasks.tsx`: both CSV-import handlers now import
+  `resolveWriteTarget` from `targetResolution.ts` directly and guard the
+  empty-cell case before calling it at all (`projectNameRaw ? resolveWriteTarget(...) : null`),
+  closing the worse of the two bugs (an empty "project" column previously
+  matched **every** project via `''.includes()`, landing on `projects[0]`
+  unconditionally — not even the page's own `defaultProjectId` fallback ever
+  ran). The pages' own existing "fall back to the active project" default
+  product behaviour is preserved unchanged for the genuine not-found/ambiguous
+  case — no new refusal UX was introduced into these two page components,
+  matching their existing design.
+
+**Not centralized into a brand-new module, and deliberately so** — the brief
+explicitly asked for "one deterministic project-resolution rule... not
+architectural churn." `resolveWriteTarget` already was that one rule; this
+section's job was making every site actually use it, not inventing a second
+one.
+
+### 20.6 Surface coverage
+
+- **Global/in-app chat** — the primary tool loop already passed
+  `context.projectId` (verified: all 9 live `toolExecutor.execute()` call
+  sites in `agentController.ts` pass `projectId: context.projectId`, from
+  Stage 2F's `ChatInterface.tsx` fix). This section did not need to add that
+  wiring — only to stop the name-resolution TIER from silently overriding a
+  correct active-project match with a wrong explicit one.
+- **Notebook chat** — reaches the same `toolExecutor.execute()`, the same
+  fix; no separate code path exists for project resolution.
+- **Telegram/API bridge (`rendererToolBridge.ts`)** — confirmed by reading
+  the file: `handleRequest` passes `{ aiSource: req.source }`, no
+  `projectId`, and correctly so — there is no active UI project on this
+  surface, and the fix does not manufacture one. §20.9's Part H drives the
+  REAL `rendererToolBridge.__testing.handleRequest` (not a hand-copied
+  context shape) and proves: an exact name resolves correctly with no active
+  project available; an ambiguous name refuses; a missing, required project
+  refuses. This is the surface the original audit named as **worst-hit**
+  (fuzzy name is the *only* resolution tier available), and it is now
+  provably safe.
+- **Autonomous loop** — no project-name resolution changes reach this path;
+  the loop always operates on a known `projectId` from its own observation
+  cycle, never a name. Unaffected, not touched.
+
+### 20.7 Tool-schema correction
+
+All **21** occurrences of the `_projectName` argument description in
+`toolSchemas.ts` (four distinct wordings, all variants of *"Project name for
+fuzzy lookup"*) rewritten to one canonical description:
+
+> "Project name, used when the id is unknown. Resolves only if it exactly
+> matches one project or uniquely narrows to one — an ambiguous or unmatched
+> name is refused, never guessed."
+
+Verified: zero remaining occurrences of the word "fuzzy" anywhere in
+`toolSchemas.ts`. The two directive files (`surface_cloud.md`,
+`surface_local.md`) that mention `_projectName` were checked and left
+unchanged — their example usage text was already accurate ("use `_projectName`
+when you know the project by name but not by id") and made no claim about
+fuzzy/guessing behaviour.
+
+### 20.8 Call-site audit — every occurrence, classified
+
+Per the brief's explicit requirement. Searched: `_projectName`, `fuzzy`,
+`includes(`, `startsWith(`, `projects.find`, `projects.filter`, and the
+Rust-side `LIKE` project queries.
+
+| Site | Classification | Action |
+|---|---|---|
+| `resolveProjectRef` (12 call sites) | unsafe write resolution | **Fixed** (§20.5) |
+| `resolveTargetProject` name tier (16 call sites) | unsafe write resolution | **Fixed** (§20.5) |
+| `update_task` / `update_tasks` inline copies | unsafe write resolution | **Fixed** (§20.5) |
+| `reschedule_project` / `check_schedule` | unsafe write resolution (bulk) | **Fixed** (§20.5) |
+| `ToolExecutor.resolveProjectId` | unsafe write resolution, universal bypass | **Fixed** (§20.5) — see §20.3 |
+| `list_tasks` / `get_project_tasks` inline copy | read-only convenience, adjacent to an unsafe site | **Fixed** for consistency (§20.5) |
+| `link_notebook_to_project` | unsafe write resolution | **Fixed** (§20.5) |
+| `RfiLog.tsx` / `Tasks.tsx` CSV import | unsafe write resolution, UI-driven, no model in the loop | **Fixed** (§20.5) |
+| `entityResolver.ts` `resolve()`, `entityType: 'project'` | unsafe write-ADJACENT resolution, but **unreachable** (unadvertised `resolve_entity` tool) | **Disclosed, not fixed** — §20.2, §20.11 |
+| `entityResolver.ts` `resolve()`, `entityType: 'task'` (via `scaffoldSessionService.ts`) | same bug shape, different entity type, already project-scoped | **Out of declared scope** — not a project-selection bug |
+| `project_get_by_name` (Rust, `entities.rs`) | safe exact resolver (Stage 2B) | Verified unchanged, compatible |
+| `resolve_project_reference` (Rust, `api_server.rs`) | safe exact resolver (Stage 2B) | Verified unchanged, compatible |
+| `execute_crud_action` (Rust, `settings.rs`, via `job:create`) | calls the now-verified-safe `project_get_by_name` | Verified safe; the SANDBOX-BYPASS half of this path (F-3) remains explicitly out of scope, untouched |
+| `search_global` (Rust, `settings.rs`) | intentionally fuzzy UI search — returns up to 10 candidates for the model/user to pick from, never commits to one | Safe, no action needed |
+| `smartRouter.ts` (3 sites) | pass-through — extracts raw user text into `_projectName`, performs no DB lookup itself | Safe, no action needed — resolution happens downstream at the now-fixed sites |
+| Every other `projects.find(p => p.id === X)` across the renderer (~45 sites, `agentController.ts`, page components, `mockElectron.ts`, `useProjectStore.ts`, etc.) | safe exact-id lookup | Verified, no action needed |
+| Every `projects.filter(p => p.status === 'active')` (RfiLog/ChangeOrderRegister/TransmittalRegister default-project pattern) | intentional, pre-existing product default — same shape my CSV-import fix preserves | Safe, no action needed |
+
+**No project-scoped write path in the renderer retains independent
+fuzzy-first selection.** The one exception (`entityResolver.ts`) is
+write-ADJACENT (a lookup tool, not a mutation) and provably unreachable.
+
+### 20.9 Regression proof — pre-fix red, post-fix green, non-vacuous
+
+**`src/renderer/tests/projectNameAmbiguity.test.ts`** (new, 31 tests,
+sections A–M) covers the full test matrix requested in the brief:
+
+| § | Covers |
+|---|---|
+| A | Exact overlapping names — `create_task`, `update_task` (the live reproduction, verbatim), `update_tasks` (batch), `reschedule_project` (bulk) |
+| B | The reverse exact name resolves to the OTHER project |
+| C | Ambiguous partial refuses — `create_task` (incl. while standing on one of the two matching projects), `update_task`, `reschedule_project`, `create_rfi` |
+| D | A genuinely unique partial still resolves (existing, preserved product contract) |
+| E | An unknown name refuses rather than falling through to an unscoped/every-project search |
+| F | The active project is honoured as the default scope (incl. `reschedule_project`'s NEW fallback tier) |
+| G | An unambiguous explicit project still overrides the active one, even under a near-collision |
+| H | **The real `rendererToolBridge.__testing.handleRequest`** (Telegram/API, no active-project context) — exact resolves, ambiguous refuses, missing-and-required refuses |
+| I | Identical task names in two projects cannot cause cross-project mutation — project resolves BEFORE entity |
+| J | `create_rfi` (register create) obeys the identical rule |
+| K | **The critical `resolveProjectId` universal bypass (§20.3)** — an ambiguous name placed directly in `projectId` refuses; an exact one resolves; `list_tasks` never silently narrows to the wrong project under an ambiguous `projectId` |
+| L | `link_notebook_to_project` never links to the wrong project |
+| M | The CSV-import matching algorithm (`RfiLog.tsx`/`Tasks.tsx`), tested directly against `resolveWriteTarget` with the exact input shape those two sites now feed it, including the empty-cell case |
+
+Plus the other-`resolveProjectRef`-write-sites block (`log_email`,
+`link_entities`): an ambiguous name creates an unscoped row, never a
+wrong-project one.
+
+**Non-vacuousness, proven by reverting the production fix in place** (`git
+stash push` on `toolExecutor.ts` + `RfiLog.tsx` + `Tasks.tsx` only, keeping
+the test file, then `git stash pop` to restore — confirmed via `git diff
+--stat` identical before/after):
+
+```
+Tests  16 failed | 15 passed (31)   [pre-fix]
+```
+
+The 16 failures span sections A, C, E, F, H, K, L, and the other-write-sites
+block — i.e., every section that exercises `toolExecutor.ts` directly, and
+specifically both the live-reproduction test and the two newly-discovered
+critical/dangerous findings (§20.3's `resolveProjectId` bypass and
+`link_notebook_to_project`). Section M's 3 tests pass in both states by
+design — they test the `resolveWriteTarget` **algorithm** in isolation
+(always correct; it was never the bug) rather than the two React pages'
+*usage* of it, which has no automated integration test — see §20.10 for
+this disclosed limitation.
+
+A second, smaller regression was found and fixed in the same pass:
+**`rescheduleProject.test.ts`** had one existing test
+(`refuses without a project rather than re-baselining everything`) that
+pinned the OLD, narrower `reschedule_project` behaviour (always hard-refused
+with no project named, even from the project's own page — because it never
+had the active-project/only-project tiers). This was not a regression in the
+new suite; it was a correct test of behaviour this section deliberately
+improved (§20.5). Updated to assert the new, correct, and consistent
+behaviour — with a cross-reference comment to `projectNameAmbiguity.test.ts`
+§C/E/F for the genuinely-ambiguous case this test no longer needs to cover
+itself.
+
+### 20.10 Native/runtime proof
+
+**A new scenario, Part 11, added to `.e2e-tauri/atlas-e2e.mjs`** — the real
+desktop app, real chat panel, real IPC/SQLite, only the model's text
+scripted (Stage 2F's harness, unmodified in design). Two projects sharing a
+name prefix (`"E2E Atlas — Hverfisgata 12"` / `"E2E Atlas — Hverfisgata 12 -
+viðbygging"`), each with an identically-titled task:
+
+1. The user is ON the exact-name project's own page and still explicitly
+   NAMES it (proving genuine name resolution, not merely active-context
+   matching, which Parts 5/9 already prove) — asserts the named project's
+   row changes and the other, identically-titled row does not.
+2. In the same context, an AMBIGUOUS explicit reference (the shared prefix)
+   — asserts NEITHER project's row changes.
+
+Run against a freshly rebuilt release binary (confirmed to postdate every
+source change in this section). Result: **8/8 scenarios passed**
+(§20.13) — Parts 1–10 (unmodified) plus the new Part 11.
+
+**Disclosed limitation, stated plainly rather than overclaimed:** the CSV
+import fix (`RfiLog.tsx`/`Tasks.tsx`) has no native or component-level test
+at any tier — neither page had one before this section, and building React
+Testing Library coverage for two large, previously-untested page components
+was judged disproportionate to this isolated P1's scope. §20.9's §M tests
+prove the shared algorithm is correct; they do not prove the two pages call
+it correctly at runtime. This was verified by direct code reading instead
+(§20.5), which is a lower evidence tier than a runtime test and is named as
+such here rather than left implicit.
+
+### 20.11 Untouched final-audit findings — explicitly not rolled into this fix
+
+Per the brief's explicit instruction. All of the following remain exactly as
+`FINAL_READINESS_AUDIT.md` reported them, unfixed and unreverted, and were
+not merged into this commit:
+
+- **F-2** — register `delete_*` handlers report success with no existence
+  check.
+- **F-3** — `execute_crud_action` via `job:create` bypasses the sandbox gate
+  (its project-NAME-resolution half is verified safe — §20.8 — but its
+  sandbox/duplicate-guard/`wasApplied` gaps are untouched).
+- **F-4** — notebook "reasoning mode" is wired to a stub.
+- **F-5** — `credentialsNeedReentry` is never surfaced in the UI.
+- **F-6** — `log_email`/`schedule_reminder`/`list_reminders`/`link_entities`/
+  `list_links` still do not consult the active project as a fallback tier
+  (only their AMBIGUITY-safety was fixed here, per §20.5's explicit note —
+  the scoping omission itself is unchanged, matching F-6's own severity
+  classification).
+- **F-7** through **F-17** — cross-project memory visibility, `AiAuditEntityType`
+  mislabeling, `autopilotService` running live, `PROJECT_OWNED_TABLES` being
+  hand-maintained, dead navigation code, no autonomous-loop E2E evidence,
+  local-mode error collapsing, `cost_estimate_update`'s unwrapped statements,
+  the TTF-abandoned-request resource leak — all unchanged.
+- **Newly found, newly disclosed, explicitly NOT fixed:** `entityResolver.ts`'s
+  project-type ambiguity bug (§20.2, §20.8) — unreachable dead code, same
+  class as F-10, left for a future dead-code pass rather than fixed blind.
+
+### 20.12 Non-goals honoured
+
+- **No `claimCheck.ts` change.** The write genuinely applied; the guard was
+  never responsible for detecting which project it applied to, and nothing
+  in this section touches it.
+- **No `toolExecutor.ts` rewrite.** Every change traces to a specific,
+  identified resolver; the file's overall structure, the other ~150 tool
+  cases, and every unrelated handler are byte-identical.
+- **No new resolution algorithm.** `resolveWriteTarget` did all the work;
+  this section's job was wiring, not invention.
+- **No autonomous-loop, cloud-routing, or Rust changes.** `git diff --stat`
+  confirms the full file list is exactly six renderer/test files plus the
+  E2E harness — no `src-tauri/` file appears in the diff.
+
+### 20.13 Full verification, fresh, in order
+
+- `npx tsc --noEmit` — **0 errors**, checked after every incremental change
+  in this section, not only at the end.
+- `npx vitest run` — **89 files, 1495 tests, all passed** (1464 baseline +
+  31 new in `projectNameAmbiguity.test.ts`, with `rescheduleProject.test.ts`'s
+  9 tests — 1 corrected, 8 unchanged — folded into the same total).
+- `cargo test -- --skip export_bindings --test-threads=1` — **111 passed, 0
+  failed, 4 ignored** — byte-identical to the pre-remediation baseline, as
+  expected for a change that touches no Rust file.
+- Fresh release build via `build.ps1` (never `npm run build:tauri` directly,
+  per this repo's own build rule) — binary timestamp confirmed to postdate
+  every source change in this section.
+- `node .e2e-tauri/smoke.mjs` (unmodified) — **PASSED** in full.
+- `node .e2e-tauri/atlas-e2e.mjs` (Part 11 added) — **8/8 scenarios PASSED**.
+- `node .e2e-tauri/atlas-e2e-failures.mjs` (unmodified) — **PASSED** in full.
+
+### 20.14 Production safety
+
+- `gunnars.db` mtime confirmed **Sep 11 11:42** — unchanged before and after
+  this entire section.
+- The backups folder holds exactly the three genuine backups; no test
+  artefact was written there.
+- No stray `gunnars-notebook.exe` / `llama-server.exe` / `msedgedriver.exe` /
+  `tauri-driver.exe` process remained after the native suites completed.
+- No temporary test database (`gn_e2e_*`) remained under the OS temp
+  directory after the native suites completed.
+- All isolated vitest probes used during independent reproduction (§20.1)
+  were deleted before this section's permanent test suite was written; `git
+  status` confirms no stray file remains.
+
+**P1 REMEDIATION COMPLETE — ready for independent blocker-closure
+verification.**

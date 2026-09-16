@@ -250,6 +250,29 @@ async function resolveEstimateTarget(args: Record<string, any>) {
   });
 }
 
+/**
+ * Turn whatever the model gave us for "which project" into an id — or
+ * `undefined` if it does not resolve to EXACTLY one project.
+ *
+ * FINAL_READINESS_AUDIT.md P1: this used to be first-match substring search
+ * (`projects.find(p => p.name.includes(needle) || needle.includes(p.name))`),
+ * which silently picked WHICHEVER matching project `project:list`'s
+ * `ORDER BY updated_at DESC` happened to return first — including when the
+ * caller's name was the COMPLETE, EXACT name of a *different* project than
+ * the one that matched first. Proven live: `_projectName: 'Hverfisgata 12'`
+ * (exact) wrote to "Hverfisgata 12 - viðbygging" because that project had
+ * been touched more recently, and the write reported a clean success —
+ * `wasApplied()` was true and `claimCheck` never saw it, because the
+ * mutation genuinely happened, just against the wrong project.
+ *
+ * Reuses `resolveWriteTarget` — the exact-then-unique-substring-else-refuse
+ * algorithm every ROW-level write already trusts — applied to `Project.name`
+ * instead of a row's title, so the two can never drift apart again. Ambiguous
+ * or unmatched now returns `undefined`, exactly like "no name was given" —
+ * never a guess. Callers that must tell a refusal apart from "not asked"
+ * (the 16 `create_*` handlers) use `resolveTargetProject` below instead,
+ * which carries the full ambiguous/not-found distinction and a candidate list.
+ */
 async function resolveProjectRef(
   projectId?: unknown,
   projectName?: unknown
@@ -257,17 +280,12 @@ async function resolveProjectRef(
   const explicit = typeof projectId === 'string' ? projectId.trim() : '';
   if (explicit && looksLikeUuid(explicit)) return explicit;
 
-  const needle = (explicit || (typeof projectName === 'string' ? projectName : '')).trim().toLowerCase();
+  const needle = explicit || (typeof projectName === 'string' ? projectName.trim() : '');
   if (!needle) return undefined;
 
   const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-  return (
-    projects.find((p: any) => p.name.trim().toLowerCase() === needle)?.id ??
-    projects.find((p: any) => {
-      const n = p.name.trim().toLowerCase();
-      return n.includes(needle) || needle.includes(n);
-    })?.id
-  );
+  const match = resolveWriteTarget(projects, needle, (p: any) => p.name, 'project');
+  return match.kind === 'resolved' ? match.entity.id : undefined;
 }
 
 /**
@@ -292,21 +310,31 @@ async function resolveProjectRef(
  * instead of row selection — resolve exactly, or refuse and say so, never
  * guess. Priority:
  *
- *   1. An explicit, valid project named IN THE CALL — an id, or a name that
- *      matches exactly one project. The user/model said which project; that
- *      wins outright, even over an open project on screen.
+ *   1. An explicit, valid project named IN THE CALL — an id, or a NAME that
+ *      resolves to EXACTLY one project (exact match wins outright; a unique
+ *      substring match is accepted; two or more candidates REFUSE). The
+ *      user/model said which project; that wins over an open project on
+ *      screen — but only when it is unambiguous.
  *   2. The ACTIVE project — `context.projectId`, the project Atlas is actually
  *      running from. This is the tier that was missing everywhere.
  *   3. Exactly one project exists in the whole workspace — not a guess, a
  *      certainty; there is nowhere else the row could belong.
  *
- * Deliberately absent: "the most recently updated project". That is a guess
- * dressed as a default, and it is what put fifteen years of "reported success
- * under the requested name" bugs into this file's write-target-resolution
- * history. If none of the three tiers resolve, the caller refuses.
+ * Deliberately absent: "the most recently updated project" and "the first
+ * project whose name happens to contain this substring". Both are a guess
+ * dressed as a default, and between them they put every "reported success
+ * against the wrong project" bug into this file's history — most recently
+ * FINAL_READINESS_AUDIT.md's P1: `_projectName: 'Hverfisgata 12'`, the
+ * COMPLETE exact name of one project, silently wrote to a different project
+ * ("Hverfisgata 12 - viðbygging") because tier 1's old substring search found
+ * that one first. Tier 1 now shares `resolveWriteTarget` with every row-level
+ * write, so "does this name resolve to exactly one candidate" can never
+ * drift between rows and projects again. If none of the three tiers resolve,
+ * the caller refuses.
  */
 type ProjectResolution =
   | { kind: 'resolved'; id: string; source: 'explicit' | 'context' | 'only-project' }
+  | { kind: 'ambiguous'; candidates: Project[]; message: string }
   | { kind: 'name-not-found'; name: string }
   | { kind: 'unresolved' };
 
@@ -339,8 +367,20 @@ async function resolveTargetProject(
       return { kind: 'resolved', id: rawId, source: 'explicit' };
     }
   } else if (nameArg) {
-    const resolved = await resolveProjectRef(undefined, nameArg);
-    if (resolved) return { kind: 'resolved', id: resolved, source: 'explicit' };
+    // The SAME algorithm every row-level write already trusts
+    // (targetResolution.ts's exact-then-unique-substring-else-refuse),
+    // applied to the project name instead of a row's title.
+    const match = resolveWriteTarget(projects, nameArg, (p: any) => p.name, 'project');
+    if (match.kind === 'resolved') {
+      return { kind: 'resolved', id: match.entity.id, source: 'explicit' };
+    }
+    if (match.kind === 'ambiguous') {
+      // Named explicitly, and it names more than one project — refuse with
+      // the candidate list rather than pick whichever the database happened
+      // to return first. This is the exact shape of the P1: two projects
+      // both plausibly match, and guessing between them is never safe.
+      return { kind: 'ambiguous', candidates: match.candidates as Project[], message: match.message };
+    }
     // Named explicitly and not found — refuse rather than silently falling
     // through to the active project. A typo'd or invented project name must
     // be reported, not quietly redirected somewhere the user didn't ask for.
@@ -368,8 +408,13 @@ async function resolveTargetProject(
 
 /** The refusal message for a `resolveTargetProject` call that did not resolve. */
 function projectResolutionError(
-  res: Extract<ProjectResolution, { kind: 'name-not-found' | 'unresolved' }>
+  res: Extract<ProjectResolution, { kind: 'ambiguous' | 'name-not-found' | 'unresolved' }>
 ): ToolResult {
+  if (res.kind === 'ambiguous') {
+    // `resolveWriteTarget`'s own message already lists the candidates and
+    // ends with "Nothing was changed." — the wasApplied() contract sentence.
+    return { content: res.message, metadata: { notApplied: true } };
+  }
   if (res.kind === 'name-not-found') {
     return {
       content: `Error: could not find a project matching "${res.name}". Nothing was changed.`,
@@ -564,7 +609,21 @@ function statusRefusal(raw: string, vocabulary: readonly string[], entity: strin
 
 export class ToolExecutor {
   /**
-   * Helper: Resolve project name to project ID
+   * Helper: Resolve project name to project ID.
+   *
+   * FINAL_READINESS_AUDIT.md P1: this is called unconditionally near the top
+   * of `execute()` (below) for EVERY tool call whose `projectId` arg isn't
+   * UUID-shaped — which is exactly what happens when a model puts a human
+   * name directly into `projectId` instead of `_projectName`, something this
+   * codebase's own resolvers have always had to plan for ("models routinely
+   * put a human name where an id belongs"). Its own substring tier used to be
+   * `.find()` with no ambiguity check — the SAME bug shape as
+   * `resolveProjectRef`, but reached EARLIER: it silently rewrote
+   * `toolCall.args.projectId` to a VALID-but-WRONG project id before the
+   * switch statement, let alone `resolveTargetProject`'s fixed tiers, ever
+   * saw the original name — a complete, silent bypass of every fix below it.
+   * Shares `resolveWriteTarget` with the rest of the file, so it can no
+   * longer drift back into this shape.
    */
   private async resolveProjectId(projectIdOrName: string | undefined): Promise<string | undefined> {
     if (!projectIdOrName) return undefined;
@@ -574,34 +633,20 @@ export class ToolExecutor {
       return projectIdOrName;
     }
 
-    // Treat as project name and look it up
+    // Treat as project name and look it up — exact match wins outright, a
+    // UNIQUE substring match is accepted, and anything else (including two
+    // or more candidates) returns undefined rather than guessing, exactly
+    // as this function's own comment always claimed for the "no match" case.
     const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
     if (!projects || projects.length === 0) return undefined;
 
-    const normalizedSearch = projectIdOrName.toLowerCase().trim();
-
-    // 1. Exact match (case-insensitive)
-    const exactMatch = projects.find((p: any) => p.name.toLowerCase() === normalizedSearch);
-    if (exactMatch) {
-      console.log(`[ToolExecutor] Exact project match "${projectIdOrName}" → ${exactMatch.id}`);
-      return exactMatch.id;
+    const match = resolveWriteTarget(projects, projectIdOrName, (p: any) => p.name, 'project');
+    if (match.kind === 'resolved') {
+      console.log(`[ToolExecutor] Project match "${projectIdOrName}" → ${match.entity.id}`);
+      return match.entity.id;
     }
 
-    // 2. Substring match: search term must be at least 3 chars to avoid false positives
-    if (normalizedSearch.length >= 3) {
-      const substringMatch = projects.find((p: any) =>
-        p.name.toLowerCase().includes(normalizedSearch)
-      );
-      if (substringMatch) {
-        console.log(
-          `[ToolExecutor] Substring project match "${projectIdOrName}" → ${substringMatch.name}`
-        );
-        return substringMatch.id;
-      }
-    }
-
-    // 3. No match — return undefined instead of silently falling back to wrong project
-    console.warn(`[ToolExecutor] Project "${projectIdOrName}" not found. No fallback.`);
+    console.warn(`[ToolExecutor] Project "${projectIdOrName}" not found or ambiguous. No fallback.`);
     return undefined;
   }
 
@@ -716,18 +761,17 @@ export class ToolExecutor {
             toolCall.args?.project_name ??
             toolCall.args?.projectName;
 
-          // If projectRef exists but isn't a UUID, resolve it to an ID
+          // If projectRef exists but isn't a UUID, resolve it to an ID — same
+          // exact-or-unique-substring-else-refuse algorithm as every write
+          // path now uses, so a READ cannot silently narrow to a project the
+          // name didn't actually, unambiguously identify.
           if (projectRef && !/^[a-f0-9-]{36}$/i.test(projectRef)) {
             console.log(`[ToolExecutor] Resolving project name "${projectRef}" to ID`);
             const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
             if (projects && projects.length > 0) {
-              const norm = projectRef.toLowerCase().trim();
-              const matched = projects.find(
-                (p: any) =>
-                  p.name.toLowerCase().includes(norm) || norm.includes(p.name.toLowerCase())
-              );
-              if (matched) {
-                projectRef = matched.id;
+              const matched = resolveWriteTarget(projects, projectRef, (p: any) => p.name, 'project');
+              if (matched.kind === 'resolved') {
+                projectRef = matched.entity.id;
                 console.log(`[ToolExecutor] Resolved to project ID: ${projectRef}`);
               }
             }
@@ -816,19 +860,30 @@ export class ToolExecutor {
           const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
           if (!projects || projects.length === 0) return { content: 'Error: No projects found.' };
 
+          // FINAL_READINESS_AUDIT.md P1: this linked a knowledge base to
+          // whichever project's name happened to match first under a bare
+          // substring search — the identical bug shape as every other
+          // resolver in this file, on a WRITE that misdirects where a
+          // project's documents are filed and searched. Shares
+          // `resolveWriteTarget`: exact name wins, a unique substring
+          // resolves, an ambiguous or unmatched name refuses.
           let project: any = null;
+          let ambiguousMessage: string | undefined;
           if (projectId) {
             project = projects.find((p: any) => p.id === projectId);
           } else if (resolvedName) {
-            const norm = resolvedName.toLowerCase().trim();
-            project = projects.find(
-              (p: any) => p.name.toLowerCase().includes(norm) || norm.includes(p.name.toLowerCase())
-            );
+            const match = resolveWriteTarget(projects, resolvedName, (p: any) => p.name, 'project');
+            if (match.kind === 'resolved') project = match.entity;
+            else if (match.kind === 'ambiguous') ambiguousMessage = match.message;
           }
 
+          if (ambiguousMessage) {
+            return { content: ambiguousMessage, metadata: { notApplied: true } };
+          }
           if (!project) {
             return {
               content: `Error: Could not find a project matching "${resolvedName || projectId}". Check the project name and try again.`,
+              metadata: { notApplied: true },
             };
           }
 
@@ -1450,6 +1505,17 @@ export class ToolExecutor {
             // Scope to the named project when one is given — two projects can
             // easily both hold a task called "Ástandsmat", and the right answer
             // is to narrow the search, not to pick one at random.
+            //
+            // FINAL_READINESS_AUDIT.md P1: this used to be a bare first-match
+            // substring find with no ambiguity check — the identical bug shape
+            // as `resolveProjectRef`, hand-inlined here instead of shared. An
+            // EXACT project name could silently narrow to a DIFFERENT project
+            // that merely matched first, and a named-but-unresolvable project
+            // fell through to searching every project in the workspace rather
+            // than refusing. Now shares `resolveWriteTarget` with the row match
+            // two lines below, and a project that was NAMED but does not
+            // resolve to exactly one candidate refuses the whole update instead
+            // of silently widening the search.
             let candidates = allTasks;
             const projectRef =
               (toolCall.args.projectId as string | undefined) ||
@@ -1457,16 +1523,21 @@ export class ToolExecutor {
             if (projectRef) {
               const projects =
                 (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-              const scoped = looksLikeUuid(projectRef)
-                ? projects.find((p: any) => p.id === projectRef)
-                : projects.find((p: any) => {
-                    const a = p.name.toLowerCase();
-                    const b = projectRef.toLowerCase();
-                    return a.includes(b) || b.includes(a);
-                  });
-              if (scoped) {
-                const inProject = allTasks.filter((t: any) => t.projectId === scoped.id);
-                if (inProject.length > 0) candidates = inProject;
+              if (looksLikeUuid(projectRef)) {
+                const scoped = projects.find((p: any) => p.id === projectRef);
+                if (!scoped) {
+                  return {
+                    content: `No project with id ${projectRef} exists here. Nothing was changed.`,
+                    metadata: { notApplied: true },
+                  };
+                }
+                candidates = allTasks.filter((t: any) => t.projectId === scoped.id);
+              } else {
+                const projMatch = resolveWriteTarget(projects, projectRef, (p: any) => p.name, 'project');
+                if (projMatch.kind !== 'resolved') {
+                  return { content: projMatch.message, metadata: { notApplied: true } };
+                }
+                candidates = allTasks.filter((t: any) => t.projectId === projMatch.entity.id);
               }
             }
 
@@ -1750,12 +1821,19 @@ export class ToolExecutor {
         case 'reschedule_project':
         case 'check_schedule': {
           const sa = toolCall.args as Record<string, any>;
-          const schedProjectId = await resolveProjectRef(sa.projectId, sa._projectName);
-          if (!schedProjectId)
-            return {
-              content: 'Error: name the project to look at. Nothing was changed.',
-              metadata: { notApplied: true },
-            };
+          // FINAL_READINESS_AUDIT.md P1 reproduction #3: this used the bare,
+          // ambiguity-blind `resolveProjectRef` — an ambiguous or even an
+          // EXACT-but-not-first-matched `_projectName` silently re-baselined
+          // a DIFFERENT project's entire task list while the user was looking
+          // at another one, and reported a clean success. `resolveTargetProject`
+          // is the same resolver every `create_*` handler already trusts:
+          // exact-or-unique name wins, an ambiguous name refuses with the
+          // candidate list, and — new here — a call with NO project named at
+          // all now falls back to the active project instead of hard-refusing,
+          // which is what every other write tool already does.
+          const schedProjRes = await resolveTargetProject(sa, context);
+          if (schedProjRes.kind !== 'resolved') return projectResolutionError(schedProjRes);
+          const schedProjectId = schedProjRes.id;
 
           const projTasks =
             (await tauriAdapter.invoke<any[]>('task:list', { projectId: schedProjectId })) || [];
@@ -1893,21 +1971,36 @@ export class ToolExecutor {
           }
 
           // One listing for the whole batch, scoped to the project when named.
+          //
+          // FINAL_READINESS_AUDIT.md P1: the same bare first-match substring
+          // find as update_task's single-row copy, and the same fix — shares
+          // resolveWriteTarget so an exact name can never lose to another
+          // project's substring match, and a NAMED-but-unresolvable project
+          // refuses the whole batch instead of silently re-baselining every
+          // project in the workspace.
           const allBatchTasks = (await tauriAdapter.invoke<Task[]>('task:list', {})) || [];
           let scoped = allBatchTasks;
-          const batchProjectRef = batchArgs.projectId || batchArgs._projectName;
+          const batchProjectRef: string | undefined =
+            (typeof batchArgs.projectId === 'string' && batchArgs.projectId.trim()) ||
+            (typeof batchArgs._projectName === 'string' && batchArgs._projectName.trim()) ||
+            undefined;
           if (batchProjectRef) {
             const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-            const needle = String(batchProjectRef).toLowerCase();
-            const proj = looksLikeUuid(batchProjectRef)
-              ? projects.find((p: any) => p.id === batchProjectRef)
-              : projects.find((p: any) => {
-                  const n = p.name.toLowerCase();
-                  return n.includes(needle) || needle.includes(n);
-                });
-            if (proj) {
-              const inProject = allBatchTasks.filter((t: any) => t.projectId === proj.id);
-              if (inProject.length > 0) scoped = inProject;
+            if (looksLikeUuid(batchProjectRef)) {
+              const proj = projects.find((p: any) => p.id === batchProjectRef);
+              if (!proj) {
+                return {
+                  content: `No project with id ${batchProjectRef} exists here. Nothing was changed.`,
+                  metadata: { notApplied: true },
+                };
+              }
+              scoped = allBatchTasks.filter((t: any) => t.projectId === proj.id);
+            } else {
+              const projMatch = resolveWriteTarget(projects, batchProjectRef, (p: any) => p.name, 'project');
+              if (projMatch.kind !== 'resolved') {
+                return { content: projMatch.message, metadata: { notApplied: true } };
+              }
+              scoped = allBatchTasks.filter((t: any) => t.projectId === projMatch.entity.id);
             }
           }
 
@@ -3635,7 +3728,11 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             { projectId: ca.projectId, _projectName: ca._projectName },
             context
           );
-          if (contactProjRes.kind === 'name-not-found') return projectResolutionError(contactProjRes);
+          // A named project that doesn't resolve to exactly one row must be
+          // reported, not silently filed as unlinked — only "no project was
+          // named at all" (`unresolved`) leaves the contact unlinked.
+          if (contactProjRes.kind === 'name-not-found' || contactProjRes.kind === 'ambiguous')
+            return projectResolutionError(contactProjRes);
           const contactProjectId = contactProjRes.kind === 'resolved' ? contactProjRes.id : undefined;
           const created = await tauriAdapter.invoke<any>('contact:create', {
             name: ca.name,
@@ -3688,7 +3785,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             { projectId: ma.projectId, _projectName: ma._projectName },
             context
           );
-          if (meetProjRes.kind === 'name-not-found') return projectResolutionError(meetProjRes);
+          // Same rule as create_contact: a named-but-ambiguous project must be
+          // reported, not silently filed as a general internal meeting.
+          if (meetProjRes.kind === 'name-not-found' || meetProjRes.kind === 'ambiguous')
+            return projectResolutionError(meetProjRes);
           const meetProjectId = meetProjRes.kind === 'resolved' ? meetProjRes.id : undefined;
           // FS-013-05 fields live in the `data` JSON blob (schema v21).
           const minutesData = {

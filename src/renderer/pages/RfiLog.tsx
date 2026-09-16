@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isOverdueRfi, isAwaitingResponse, RFI_STATUSES } from '../lib/rfiStatus';
+import { resolveWriteTarget } from '../lib/targetResolution';
 import { BulkActionBar } from '../components/registers/BulkActionBar';
 import { applyToSelection, describePartialFailure } from '../lib/bulkRegisterUpdate';
 import { printHtmlReport, downloadCSV } from '../lib/exportUtils';
@@ -739,8 +740,21 @@ export function RfiLog() {
       for (const row of csvRows) {
         const subject = row['subject'] || row['rfi subject'] || '';
         if (!subject) continue;
-        const projectName = (row['project'] || '').toLowerCase();
-        const projectId = projects.find((p) => p.name.toLowerCase().includes(projectName))?.id || defaultProjectId;
+        // FINAL_READINESS_AUDIT.md P1: `p.name.includes(projectName)` matches
+        // EVERY project when the CSV's "project" column is blank (an empty
+        // string is a substring of anything), so a row with no project cell
+        // silently landed in `projects[0]` — not even the active-project
+        // default — and an ambiguous partial name picked whichever project
+        // the array happened to return first. Shares `resolveWriteTarget`
+        // with every other project-name resolution in the app: exact name
+        // wins, a unique partial resolves, anything else (including a blank
+        // column) falls to the SAME default this page already used for "no
+        // project column at all" — never an arbitrary guess.
+        const projectNameRaw = row['project'] || '';
+        const projectMatch = projectNameRaw
+          ? resolveWriteTarget(projects, projectNameRaw, (p: any) => p.name, 'project')
+          : null;
+        const projectId = (projectMatch?.kind === 'resolved' ? projectMatch.entity.id : null) || defaultProjectId;
         const parseDue = (val: string) => { const d = new Date(val); return isNaN(d.getTime()) ? null : d.getTime(); };
         await tauriAdapter.invoke('rfi:create', {
           rfiNo: row['rfi no.'] || row['rfi no'] || row['rfino'] || '',

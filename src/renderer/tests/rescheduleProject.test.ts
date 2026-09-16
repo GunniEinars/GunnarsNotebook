@@ -107,10 +107,19 @@ describe('reschedule_project', () => {
     expect(tasks[1].startDate).toBeGreaterThan(at('2026-10-15'));
   });
 
-  it('refuses without a project rather than re-baselining everything', async () => {
+  it('with no project named, resolves the ONE project in the workspace — a certainty, not a guess', async () => {
+    // FINAL_READINESS_AUDIT.md P1 remediation: reschedule_project now shares
+    // resolveTargetProject with every other write tool (previously it used
+    // the narrower, standalone resolveProjectRef, which had no "only one
+    // project exists" tier and no active-project fallback — it always
+    // hard-refused with no name given, even from the project's own page).
+    // This fixture has exactly one project, so "no name given" is no longer
+    // ambiguous: there is nowhere else the re-baseline could mean. The
+    // genuinely-ambiguous case (2+ projects, nothing to disambiguate with)
+    // is covered exhaustively in projectNameAmbiguity.test.ts §C/§E/§F.
     const res = await run('reschedule_project', { startFrom: '2026-09-01' });
-    expect(res.metadata?.notApplied).toBe(true);
-    expect(res.content).toMatch(/name the project/i);
+    expect(res.metadata?.notApplied).not.toBe(true);
+    expect(res.content).toContain('Re-baselined 3 task(s)');
   });
 
   it('refuses an unreadable start date', async () => {

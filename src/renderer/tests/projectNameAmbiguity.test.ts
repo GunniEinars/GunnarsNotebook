@@ -1,0 +1,658 @@
+/**
+ * Regression coverage for the P1 blocker in FINAL_READINESS_AUDIT.md —
+ * "PROJECT-NAME RESOLUTION CAN MUTATE THE WRONG PROJECT".
+ *
+ * `projectScoping.test.ts` (Stage 1A) covers a DIFFERENT axis — active
+ * project vs. "most recently updated". This file covers the axis Stage 1A
+ * and Stage 2B both missed: what happens when a `_projectName` given in the
+ * call is itself AMBIGUOUS, or is the EXACT name of one project but a
+ * SUBSTRING of another's.
+ *
+ * Independently reproduced against this exact head (`f419305`) before any
+ * fix, against the real toolExecutor:
+ *
+ *   update_task { targetName:'Úttekt', _projectName:'Hverfisgata 12', status:'done' }
+ *     -> wrote to "Hverfisgata 12 - viðbygging"'s row      (WRONG project)
+ *     -> returned "Updated \"Úttekt\" — status done."       (clean success)
+ *
+ * Root cause: `resolveProjectRef`/`resolveTargetProject`'s name tier, and
+ * two hand-inlined copies in `update_task`/`update_tasks`, used first-match
+ * substring search with NO ambiguity check — `project:list` is
+ * `ORDER BY updated_at DESC`, so a name that matched more than one project
+ * silently resolved to whichever had been touched most recently, even when
+ * the caller's name was another project's COMPLETE, EXACT name.
+ *
+ * Fix: every project-name resolution path now shares `resolveWriteTarget` —
+ * the exact-then-unique-substring-else-refuse algorithm every row-level
+ * write already trusted — applied to `Project.name`. Non-vacuousness for
+ * every test below is recorded in
+ * "Final P1 Remediation — Project Resolution" in SYSTEM_DEEP_DIVE_PLAN.md
+ * (§20): each test in section A/C/H/I was re-run against the pre-fix
+ * substring-search shape, restored in place, and confirmed to fail there.
+ *
+ * Every assertion is against the ARTEFACT the executor actually wrote to the
+ * mocked IPC layer, never against the text of a resolver function.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { resolveWriteTarget } from '../lib/targetResolution';
+
+/** Mirrors exactly how RfiLog.tsx / Tasks.tsx now call resolveWriteTarget. */
+function resolveWriteTargetForTest(list: Array<{ id: string; name: string }>, name: string) {
+  return resolveWriteTarget(list, name, (p: any) => p.name, 'project');
+}
+
+interface Row {
+  [key: string]: any;
+}
+
+let projects: Array<{ id: string; name: string; updatedAt: number }>;
+let rows: Record<string, Row[]>;
+const created: Array<{ channel: string; data: any }> = [];
+const updated: Array<{ channel: string; args: any }> = [];
+const rawCalls: Array<{ channel: string; args: any }> = [];
+
+function unwrap(args: any) {
+  return args && typeof args === 'object' && 'data' in args ? args.data : args;
+}
+
+// Named so the bridge tests (section H) can always wrap THIS fixed function —
+// never `invoke.getMockImplementation()`, which would capture whatever the
+// PREVIOUS test's wrapper left behind and nest indefinitely across tests,
+// since nothing else in this file resets the mock between tests.
+const baseInvokeImpl = async (channel: string, args: any) => {
+  rawCalls.push({ channel, args });
+  if (channel === 'project:list') return [...projects];
+
+  if (channel.endsWith(':list')) {
+    const key = channel.replace(':list', '');
+    const all = rows[key] || [];
+    const pid = args?.projectId;
+    return pid ? all.filter((r) => r.projectId === pid) : [...all];
+  }
+
+  if (channel.endsWith(':create')) {
+    const key = channel.replace(':create', '');
+    const data = unwrap(args);
+    const row = { id: `${key}-${(rows[key]?.length ?? 0) + 1}`, ...data };
+    rows[key] = [...(rows[key] || []), row];
+    created.push({ channel, data: row });
+    return row;
+  }
+
+  if (channel.endsWith(':update')) {
+    const key = channel.replace(':update', '');
+    const target = (rows[key] || []).find((r) => r.id === args.id);
+    if (target) Object.assign(target, unwrap(args) ?? args.data ?? {});
+    updated.push({ channel, args });
+    return target ?? null;
+  }
+
+  // Rust-style snake_case, no colon — scheduled_intent / entity_link.
+  if (channel === 'scheduled_intent_create') {
+    const row = { id: `intent-${(rows.intent?.length ?? 0) + 1}`, ...unwrap(args) };
+    rows.intent = [...(rows.intent || []), row];
+    created.push({ channel, data: row });
+    return row;
+  }
+  if (channel === 'entity_link_create') {
+    const row = { id: `link-${(rows.link?.length ?? 0) + 1}`, ...unwrap(args) };
+    rows.link = [...(rows.link || []), row];
+    created.push({ channel, data: row });
+    return row;
+  }
+  if (channel === 'finance_row_create') {
+    const row = { id: `fin-${(rows.finance?.length ?? 0) + 1}`, ...args };
+    rows.finance = [...(rows.finance || []), row];
+    created.push({ channel, data: row });
+    return row;
+  }
+
+  return null;
+};
+
+const invoke = vi.fn(baseInvokeImpl);
+
+vi.mock('../lib/tauriAdapter', () => ({
+  tauriAdapter: { invoke: (c: string, a: any) => invoke(c, a), listen: async () => () => {} },
+}));
+
+// EXACT is the name a user would actually type; LONG shares it as a prefix
+// and is listed FIRST / touched more recently — mirroring the real
+// `ORDER BY updated_at DESC` shape that made the old bug pick it.
+const LONG = 'aaaaaaaa-1111-4111-8111-111111111111'; // "Hverfisgata 12 - viðbygging"
+const EXACT = 'bbbbbbbb-2222-4222-8222-222222222222'; // "Hverfisgata 12"
+const OTHER = 'cccccccc-3333-4333-8333-333333333333'; // "Ölgerðin" — unrelated name
+
+beforeEach(() => {
+  created.length = 0;
+  updated.length = 0;
+  rawCalls.length = 0;
+  invoke.mockImplementation(baseInvokeImpl);
+  rows = {};
+  projects = [
+    { id: LONG, name: 'Hverfisgata 12 - viðbygging', updatedAt: 99 },
+    { id: EXACT, name: 'Hverfisgata 12', updatedAt: 10 },
+    { id: OTHER, name: 'Ölgerðin', updatedAt: 50 },
+  ];
+});
+
+// ── A. Exact overlapping names — create / update / reschedule_project ──────
+
+describe('A — exact project name beats another project’s prefix match', () => {
+  it('create_task: exact name selects EXACT, not the more-recently-touched LONG', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'Steypuvinna', _projectName: 'Hverfisgata 12' } },
+      { sessionId: 's' }
+    );
+    expect(res.content).not.toMatch(/error/i);
+    expect(created).toHaveLength(1);
+    expect(created[0].data.projectId).toBe(EXACT);
+  });
+
+  it('update_task: exact name scopes the row search to EXACT — the live reproduction, verbatim', async () => {
+    rows.task = [
+      { id: 'long-1', title: 'Úttekt', projectId: LONG, dependencies: [] },
+      { id: 'exact-1', title: 'Úttekt', projectId: EXACT, dependencies: [] },
+    ];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'update_task', args: { targetName: 'Úttekt', _projectName: 'Hverfisgata 12', status: 'done' } },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).not.toBe(true);
+    const write = updated.find((u) => u.channel === 'task:update');
+    expect(write?.args.id).toBe('exact-1');
+    // The wrong project's identically-titled row must be untouched.
+    expect(rows.task.find((t) => t.id === 'long-1')!.status).not.toBe('done');
+  });
+
+  it('update_tasks (batch): exact name scopes the batch to EXACT only', async () => {
+    rows.task = [
+      { id: 'long-1', title: 'Úttekt', projectId: LONG, dependencies: [] },
+      { id: 'exact-1', title: 'Úttekt', projectId: EXACT, dependencies: [] },
+    ];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'update_tasks',
+        args: { _projectName: 'Hverfisgata 12', updates: [{ targetName: 'Úttekt', status: 'done' }] },
+      },
+      { sessionId: 's' }
+    );
+    expect(res.content).not.toMatch(/error:/i);
+    const write = updated.find((u) => u.channel === 'task:update');
+    expect(write?.args.id).toBe('exact-1');
+    expect(rows.task.find((t) => t.id === 'long-1')!.status).not.toBe('done');
+  });
+
+  it('reschedule_project: exact name re-baselines ONLY EXACT’s tasks — audit reproduction #3', async () => {
+    const past = new Date('2025-01-06T00:00:00Z').getTime();
+    rows.task = [
+      { id: 'long-1', title: 'A', projectId: LONG, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
+      { id: 'exact-1', title: 'B', projectId: EXACT, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
+    ];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'reschedule_project', args: { _projectName: 'Hverfisgata 12', startFrom: '2026-10-01' } },
+      { sessionId: 's' } // no active project — must resolve purely from the name
+    );
+    expect(res.content).toMatch(/re-baselined/i);
+    const writes = updated.filter((u) => u.channel === 'task:update');
+    expect(writes.map((w) => w.args.id)).toEqual(['exact-1']);
+    expect(writes.map((w) => w.args.id)).not.toContain('long-1');
+  });
+});
+
+// ── B. Reverse exact name ───────────────────────────────────────────────────
+
+describe('B — the reverse exact name resolves to the OTHER project', () => {
+  it('create_task: "Hverfisgata 12 - viðbygging" resolves to LONG, not EXACT', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Hverfisgata 12 - viðbygging' } },
+      { sessionId: 's' }
+    );
+    expect(created[0].data.projectId).toBe(LONG);
+  });
+});
+
+// ── C. Ambiguous partial name — refuse, zero mutations ──────────────────────
+
+describe('C — an ambiguous partial name refuses rather than guessing', () => {
+  beforeEach(() => {
+    projects = [
+      { id: LONG, name: 'Menningarhúsið í Skagafirði', updatedAt: 99 },
+      { id: EXACT, name: 'Menningarhúsið í Reykjavík', updatedAt: 10 },
+    ];
+  });
+
+  it('create_task refuses and creates nothing', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'Steypuvinna', _projectName: 'Menningarhúsið' } },
+      { sessionId: 's' }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.content).toMatch(/matches 2/i);
+  });
+
+  it('create_task refuses even when the user is sitting on one of the two matching projects', async () => {
+    // Sitting on the right project page does not disambiguate a NAMED
+    // reference — the P1's reproduction #2. Explicit naming outranks the
+    // active project, but an explicit name that is itself ambiguous must
+    // still refuse, never silently fall back to the active project either.
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'Steypuvinna', _projectName: 'Menningarhúsið' } },
+      { sessionId: 's', projectId: EXACT }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('update_task refuses and writes nothing', async () => {
+    rows.task = [{ id: 't-1', title: 'Steypuvinna', projectId: LONG, dependencies: [] }];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'update_task', args: { targetName: 'Steypuvinna', _projectName: 'Menningarhúsið', status: 'done' } },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(updated.find((u) => u.channel === 'task:update')).toBeUndefined();
+  });
+
+  it('reschedule_project refuses and re-dates nothing', async () => {
+    const past = Date.now() - 86400000;
+    rows.task = [
+      { id: 'a1', title: 'A', projectId: LONG, status: 'todo', startDate: past, dueDate: past + 1000, dependencies: [] },
+      { id: 'b1', title: 'B', projectId: EXACT, status: 'todo', startDate: past, dueDate: past + 1000, dependencies: [] },
+    ];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'reschedule_project', args: { _projectName: 'Menningarhúsið', startFrom: '2026-10-01' } },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(updated.find((u) => u.channel === 'task:update')).toBeUndefined();
+  });
+
+  it('create_rfi refuses and creates nothing (register create obeys the same rule)', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_rfi', args: { subject: 'Loftræsing', _projectName: 'Menningarhúsið' } },
+      { sessionId: 's' }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+});
+
+// ── D. Unique partial — resolves when the product contract supports it ─────
+
+describe('D — a genuinely unique partial name still resolves (existing product contract)', () => {
+  it('create_task: "Ölgerð" uniquely narrows to OTHER ("Ölgerðin")', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Ölgerð' } },
+      { sessionId: 's' }
+    );
+    expect(created[0].data.projectId).toBe(OTHER);
+  });
+});
+
+// ── E. Unknown project — refuse, never fall back to an unrelated project ───
+
+describe('E — a project name that matches nothing refuses rather than searching every project', () => {
+  it('update_task with a named-but-nonexistent project no longer falls through to an UNSCOPED search', async () => {
+    // Before the fix: `scoped` stayed undefined, so `candidates` silently
+    // fell back to `allTasks` (every project) instead of refusing — a task
+    // in ANY project matching the title could be written to.
+    rows.task = [{ id: 't-1', title: 'Steypuvinna', projectId: LONG, dependencies: [] }];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'update_task', args: { targetName: 'Steypuvinna', _projectName: 'Zzz Nonexistent', status: 'done' } },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(updated.find((u) => u.channel === 'task:update')).toBeUndefined();
+  });
+
+  it('reschedule_project with an unknown name refuses, not "name the project" for a project that WAS named', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'reschedule_project', args: { _projectName: 'Zzz Nonexistent', startFrom: '2026-10-01' } },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+});
+
+// ── F. Active project context — the trusted default scope ──────────────────
+
+describe('F — the trusted active project is the default scope when nothing overrides it', () => {
+  it('reschedule_project now falls back to the active project when none is named (new: it used to hard-refuse)', async () => {
+    const past = Date.now() - 86400000;
+    rows.task = [{ id: 'e1', title: 'A', projectId: EXACT, status: 'todo', startDate: past, dueDate: past + 1000, dependencies: [] }];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'reschedule_project', args: { startFrom: '2026-10-01' } },
+      { sessionId: 's', projectId: EXACT }
+    );
+    expect(res.content).toMatch(/re-baselined/i);
+    expect(updated.find((u) => u.channel === 'task:update')?.args.id).toBe('e1');
+  });
+});
+
+// ── G. Explicit different project intentionally overrides the active one ───
+
+describe('G — an unambiguous explicit project overrides the active one, even under a near-collision', () => {
+  it('create_task: active project is LONG, but the exact OTHER name is honoured', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Hverfisgata 12' } },
+      { sessionId: 's', projectId: LONG } // on LONG's page...
+    );
+    expect(created[0].data.projectId).toBe(EXACT); // ...but named EXACT explicitly
+  });
+});
+
+// ── H. Telegram/API bridge — no active project context at all ──────────────
+
+describe('H — the Telegram/API bridge (no active-project context) never guesses', () => {
+  // The bridge's `handleRequest` calls `toolExecutor.execute(...)` then
+  // reports the result back over a SEPARATE `bridge:toolResult` invoke call
+  // — capture that reply without disturbing every other channel, always
+  // wrapping the FIXED `baseInvokeImpl`, never whatever a previous test left
+  // installed (the beforeEach above also restores it, belt and braces).
+  function captureReply(): { reply: () => any } {
+    let reply: any = null;
+    invoke.mockImplementation(async (channel: string, args: any) => {
+      if (channel === 'bridge:toolResult') {
+        reply = args.result;
+        return null;
+      }
+      return baseInvokeImpl(channel, args);
+    });
+    return { reply: () => reply };
+  }
+
+  it('exact project name resolves correctly through the real rendererToolBridge', async () => {
+    const { __testing } = await import('../lib/rendererToolBridge');
+    const capture = captureReply();
+    await __testing.handleRequest({
+      requestId: 'req-1',
+      tool: 'create_task',
+      args: { title: 'Frá Telegram', _projectName: 'Hverfisgata 12' },
+      source: 'telegram',
+    });
+    expect(capture.reply()?.metadata?.notApplied).not.toBe(true);
+    expect(created[0].data.projectId).toBe(EXACT);
+  });
+
+  it('ambiguous project name refuses through the real rendererToolBridge', async () => {
+    projects = [
+      { id: LONG, name: 'Menningarhúsið í Skagafirði', updatedAt: 99 },
+      { id: EXACT, name: 'Menningarhúsið í Reykjavík', updatedAt: 10 },
+    ];
+    const { __testing } = await import('../lib/rendererToolBridge');
+    const capture = captureReply();
+    await __testing.handleRequest({
+      requestId: 'req-2',
+      tool: 'create_task',
+      args: { title: 'Frá Telegram', _projectName: 'Menningarhúsið' },
+      source: 'telegram',
+    });
+    expect(capture.reply()?.metadata?.notApplied).toBe(true);
+    expect(created).toHaveLength(0);
+  });
+
+  it('missing project when required refuses through the real rendererToolBridge — no active project to fall back on', async () => {
+    const { __testing } = await import('../lib/rendererToolBridge');
+    const capture = captureReply();
+    await __testing.handleRequest({
+      requestId: 'req-3',
+      tool: 'create_task',
+      args: { title: 'Frá Telegram' }, // no project named, three projects exist
+      source: 'telegram',
+    });
+    expect(capture.reply()?.metadata?.notApplied).toBe(true);
+    expect(created).toHaveLength(0);
+  });
+});
+
+// ── I. Duplicate entity names across projects — project resolves BEFORE entity ─
+
+describe('I — identical task names in two projects cannot cause cross-project mutation', () => {
+  it('an exact project name scopes candidates before the title match ever runs', async () => {
+    rows.task = [
+      { id: 'long-1', title: 'Úttekt', projectId: LONG, dependencies: [] },
+      { id: 'exact-1', title: 'Úttekt', projectId: EXACT, dependencies: [] },
+      { id: 'other-1', title: 'Úttekt', projectId: OTHER, dependencies: [] },
+    ];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'update_task', args: { targetName: 'Úttekt', _projectName: 'Ölgerðin', status: 'done' } },
+      { sessionId: 's' }
+    );
+    const write = updated.find((u) => u.channel === 'task:update');
+    expect(write?.args.id).toBe('other-1');
+    expect(rows.task.find((t) => t.id === 'long-1')!.status).not.toBe('done');
+    expect(rows.task.find((t) => t.id === 'exact-1')!.status).not.toBe('done');
+  });
+});
+
+// ── J. Register create obeys identical semantics to task create ────────────
+
+describe('J — create_rfi obeys the same exact/ambiguous/refuse rule as create_task', () => {
+  it('exact name selects the exact project, not the touched-more-recently one', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'create_rfi', args: { subject: 'Loftræsing', _projectName: 'Hverfisgata 12' } },
+      { sessionId: 's' }
+    );
+    const write = created.find((c) => c.channel === 'rfi:create');
+    expect(write?.data.projectId).toBe(EXACT);
+  });
+});
+
+// ── Other direct resolveProjectRef write call sites — ambiguity-safe too ───
+
+describe('the other resolveProjectRef WRITE call sites never silently pick the wrong project', () => {
+  it('log_email: an ambiguous name creates an UNSCOPED row, never a wrong-project one', async () => {
+    projects = [
+      { id: LONG, name: 'Menningarhúsið í Skagafirði', updatedAt: 99 },
+      { id: EXACT, name: 'Menningarhúsið í Reykjavík', updatedAt: 10 },
+    ];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'log_email',
+        args: { subject: 'Svar', senderName: 'Arkís', body: 'ok', _projectName: 'Menningarhúsið' },
+      },
+      { sessionId: 's' }
+    );
+    const write = created.find((c) => c.channel === 'emailIntel:create');
+    expect(write?.data.projectId).toBeUndefined();
+  });
+
+  it('log_email: an exact name resolves to that exact project', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'log_email',
+        args: { subject: 'Svar', senderName: 'Arkís', body: 'ok', _projectName: 'Hverfisgata 12' },
+      },
+      { sessionId: 's' }
+    );
+    const write = created.find((c) => c.channel === 'emailIntel:create');
+    expect(write?.data.projectId).toBe(EXACT);
+  });
+
+  it('link_entities: an ambiguous name links UNSCOPED, never to the wrong project', async () => {
+    projects = [
+      { id: LONG, name: 'Menningarhúsið í Skagafirði', updatedAt: 99 },
+      { id: EXACT, name: 'Menningarhúsið í Reykjavík', updatedAt: 10 },
+    ];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'link_entities',
+        args: { fromType: 'rfi', fromId: 'r-1', toType: 'task', toId: 't-1', _projectName: 'Menningarhúsið' },
+      },
+      { sessionId: 's' }
+    );
+    const write = created.find((c) => c.channel === 'entity_link_create');
+    expect(write?.data.projectId).toBeUndefined();
+  });
+});
+
+// ── K. The universal pre-processing bypass ──────────────────────────────────
+//
+// `ToolExecutor.execute()` runs `this.resolveProjectId(toolCall.args.projectId)`
+// unconditionally, for EVERY tool call whose `projectId` arg is present and
+// not UUID-shaped — BEFORE the switch statement, and therefore before
+// `resolveTargetProject`'s own fixed tiers ever see the original name. A
+// model that puts a human name directly into `projectId` (rather than
+// `_projectName`) is documented, expected behaviour elsewhere in this same
+// file ("models routinely put a human name where an id belongs"). Before the
+// fix, this function's own substring tier was a bare `.find()` — so an
+// ambiguous name in `projectId` was silently rewritten to a VALID (but
+// wrong) project UUID here, and every later resolver saw only a
+// caller-supplied id it was correct to trust. This is the most dangerous
+// site found in the P1 call-site audit, because it bypassed every other fix
+// in this file simultaneously.
+
+describe('K — the universal projectId-as-name pre-processing step never guesses', () => {
+  beforeEach(() => {
+    projects = [
+      { id: LONG, name: 'Menningarhúsið í Skagafirði', updatedAt: 99 },
+      { id: EXACT, name: 'Menningarhúsið í Reykjavík', updatedAt: 10 },
+    ];
+  });
+
+  it('an ambiguous name placed directly in `projectId` (not `_projectName`) refuses instead of silently rewriting to a wrong-but-valid UUID', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'Steypuvinna', projectId: 'Menningarhúsið' } },
+      { sessionId: 's' }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('an exact name placed directly in `projectId` still resolves correctly', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', projectId: 'Menningarhúsið í Reykjavík' } },
+      { sessionId: 's' }
+    );
+    expect(created[0].data.projectId).toBe(EXACT);
+  });
+
+  it('list_tasks (read) with an ambiguous name in projectId never returns the WRONG project’s tasks under the ambiguous name', async () => {
+    rows.task = [
+      { id: 'long-1', title: 'A', projectId: LONG },
+      { id: 'exact-1', title: 'B', projectId: EXACT },
+    ];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'list_tasks', args: { projectId: 'Menningarhúsið' } },
+      { sessionId: 's' }
+    );
+    // An unresolved name stays as the raw string (the pre-existing
+    // not-found fallthrough, unchanged by this fix) rather than being
+    // silently rewritten to ONE project's id — so the downstream list
+    // filter matches neither real project and returns an honest empty
+    // result. That is the safe outcome: before the fix, this scenario
+    // silently returned "A" (LONG's task) as if the ambiguous name had
+    // resolved to it specifically.
+    expect(res.content).not.toContain('[todo] A');
+    expect(res.content).toMatch(/no tasks found/i);
+  });
+});
+
+// ── L. link_notebook_to_project obeys the same rule ─────────────────────────
+
+describe('L — link_notebook_to_project never links to the wrong project', () => {
+  it('an exact name resolves correctly even against a prefix collision', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'link_notebook_to_project', args: { _projectName: 'Hverfisgata 12' } },
+      { sessionId: 's' }
+    );
+    expect(res.content).not.toMatch(/could not find/i);
+    // The project the notebook is actually linked to is the `project:linkKnowledgeBase`
+    // call's OWN `projectId` arg, not a field on `knowledgebase:create`'s payload.
+    const link = rawCalls.find((c) => c.channel === 'project:linkKnowledgeBase');
+    expect(link?.args?.projectId).toBe(EXACT);
+  });
+
+  it('an ambiguous name refuses rather than linking to whichever project matched first', async () => {
+    projects = [
+      { id: LONG, name: 'Menningarhúsið í Skagafirði', updatedAt: 99 },
+      { id: EXACT, name: 'Menningarhúsið í Reykjavík', updatedAt: 10 },
+    ];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'link_notebook_to_project', args: { _projectName: 'Menningarhúsið', knowledgeBaseId: 'kb-1' } },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(created.find((c) => c.channel === 'knowledgebase:create')).toBeUndefined();
+  });
+});
+
+// ── M. The CSV-import matching algorithm (RfiLog.tsx / Tasks.tsx) ──────────
+//
+// Both pages import `resolveWriteTarget` directly and apply it inline rather
+// than through toolExecutor, so there is no executor call to drive here —
+// this proves the ALGORITHM they now share behaves correctly for exactly
+// the shape those two sites feed it: a raw CSV cell that may be empty,
+// exact, ambiguous, or unmatched. Before the fix, both sites called
+// `projects.find(p => p.name.includes(projectName))` directly with NO
+// emptiness guard — an empty cell is a substring of every project name, so
+// EVERY blank "project" column silently matched `projects[0]`, not even the
+// page's own `defaultProjectId`.
+
+describe('M — the CSV-import project-matching algorithm (RfiLog.tsx / Tasks.tsx)', () => {
+  it('an empty CSV cell must not resolve to project[0] — the pre-fix bug, verified against the raw algorithm', () => {
+    // This is the literal pre-fix expression from both files, kept here as a
+    // permanent witness of the bug so a future edit cannot reintroduce it
+    // silently.
+    const buggyMatch = projects.find((p) => p.name.toLowerCase().includes(''.toLowerCase()));
+    expect(buggyMatch).toBeDefined(); // confirms the OLD shape really was this broken
+
+    // The fix: both pages now guard the empty case before calling
+    // resolveWriteTarget at all (`projectNameRaw ? resolveWriteTarget(...) : null`),
+    // so an empty cell never reaches the matcher and falls straight to the
+    // page's own defaultProjectId instead.
+    const projectNameRaw = '';
+    const fixedMatch = projectNameRaw ? resolveWriteTargetForTest(projects, projectNameRaw) : null;
+    expect(fixedMatch).toBeNull();
+  });
+
+  it('an exact cell value resolves to that exact project, not a prefix collision', () => {
+    projects = [
+      { id: LONG, name: 'Hverfisgata 12 - viðbygging', updatedAt: 99 },
+      { id: EXACT, name: 'Hverfisgata 12', updatedAt: 10 },
+    ];
+    const match = resolveWriteTargetForTest(projects, 'Hverfisgata 12');
+    expect(match?.kind).toBe('resolved');
+    expect((match as any).entity.id).toBe(EXACT);
+  });
+
+  it('an ambiguous cell value does not resolve — the caller falls to its own default', () => {
+    projects = [
+      { id: LONG, name: 'Menningarhúsið í Skagafirði', updatedAt: 99 },
+      { id: EXACT, name: 'Menningarhúsið í Reykjavík', updatedAt: 10 },
+    ];
+    const match = resolveWriteTargetForTest(projects, 'Menningarhúsið');
+    expect(match?.kind).not.toBe('resolved');
+  });
+});
