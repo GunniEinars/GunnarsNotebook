@@ -25,8 +25,9 @@ import { createServer } from 'node:http';
 
 const PORT = Number(process.argv[2] || process.env.FAKE_MODEL_PORT || 18080);
 
-/** @type {string[]} */
+/** @type {Array<string | { text: string, chunkDelayMs: number }>} */
 let responseQueue = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** @type {Array<{ path: string, body: any, at: number }>} */
 let capturedRequests = [];
 
@@ -59,15 +60,22 @@ function chunksOf(text) {
   return out;
 }
 
-function streamCompletion(res, text) {
+// `chunkDelayMs` (Stage 2G, §12 interrupted-streaming scenarios) inserts a
+// real pause between SSE frames so a test can reliably click Stop partway
+// through a response — with no delay, all 5 chunks land in one JS tick and
+// there is no window to interrupt. 0/undefined preserves the original
+// instant behaviour every other scenario depends on.
+async function streamCompletion(res, text, chunkDelayMs = 0) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
     Connection: 'keep-alive',
   });
-  for (const piece of chunksOf(text)) {
-    const frame = { choices: [{ delta: { content: piece }, index: 0, finish_reason: null }] };
+  const pieces = chunksOf(text);
+  for (let i = 0; i < pieces.length; i++) {
+    const frame = { choices: [{ delta: { content: pieces[i] }, index: 0, finish_reason: null }] };
     res.write(`data: ${JSON.stringify(frame)}\n\n`);
+    if (chunkDelayMs > 0 && i < pieces.length - 1) await sleep(chunkDelayMs);
   }
   res.write(`data: [DONE]\n\n`);
   res.end();
@@ -118,21 +126,22 @@ const server = createServer(async (req, res) => {
       console.log(`[fake-model-server] chat/completions hit: stream=${body.stream} nMsgs=${body.messages?.length} model=${body.model}`);
 
       const next = responseQueue.shift();
-      const text = next !== undefined ? next : '__NO_SCRIPTED_RESPONSE_QUEUED__';
+      const text = typeof next === 'string' ? next : next?.text;
+      const chunkDelayMs = typeof next === 'object' && next ? next.chunkDelayMs : 0;
       if (next === undefined) {
         console.error(`[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. ` +
           `Returning a marker string instead of hanging.`);
       }
 
-      if (body.stream) return streamCompletion(res, text);
-      return nonStreamCompletion(res, text);
+      if (body.stream) return streamCompletion(res, text ?? '__NO_SCRIPTED_RESPONSE_QUEUED__', chunkDelayMs);
+      return nonStreamCompletion(res, text ?? '__NO_SCRIPTED_RESPONSE_QUEUED__');
     }
 
     // ── Test control plane ──────────────────────────────────────────
     if (req.method === 'POST' && url.pathname === '/__test__/queue') {
       const body = await readBody(req);
       const items = Array.isArray(body.responses) ? body.responses : [body.response];
-      responseQueue.push(...items.filter((s) => typeof s === 'string'));
+      responseQueue.push(...items.filter((s) => typeof s === 'string' || (s && typeof s.text === 'string')));
       return sendJson(res, 200, { queued: responseQueue.length });
     }
     if (req.method === 'POST' && url.pathname === '/__test__/reset') {

@@ -512,6 +512,16 @@ export interface ExecutionContext {
   aiSource?: string;
   /** Current project context — used by folder tools to resolve attachedFolder. */
   projectId?: string;
+  /**
+   * Stage 2G — a per-CHAT-TURN correlation id (not per-conversation:
+   * `sessionId`/`conversationId` is a constant for the whole main chat
+   * panel, so it cannot tell two different turns apart). Generated once in
+   * `agentController.processMessageStream()` and threaded into every tool
+   * call that turn makes, so every `[ToolExecutor]`/`[Atlas]` log line for
+   * one logical turn shares one id — the thing "which tool execution
+   * belonged to this chat message?" needs, without a tracing framework.
+   */
+  turnId?: string;
 }
 
 /**
@@ -640,6 +650,12 @@ export class ToolExecutor {
    * Execute a single tool call with optional chaining context
    */
   async execute(toolCall: ToolCall, context?: ExecutionContext): Promise<ToolResult> {
+    // Stage 2G: one line, at the one real entry point every tool call passes
+    // through, tagged with the turn correlation id (when the caller has one)
+    // so a developer reconstructing a reported failure can filter every
+    // [ToolExecutor] line for one turn without guessing from timestamps alone.
+    console.log(`[ToolExecutor] ${context?.turnId ?? 'no-turn-id'} executing "${toolCall.name}"`);
+
     // Sandbox mode — the central boundary. Every path into this function
     // gets this check now, not just the two that used to ask. A tool the
     // model decided to call is not authorization; this is.
@@ -2042,7 +2058,10 @@ export class ToolExecutor {
               if (evMatch) {
                 // Capture previous state for the event before deleting
                 const prevEvState = await this.fetchPreviousState('event', evMatch.id);
-                await tauriAdapter.invoke<any>('event_delete', evMatch.id);
+                const evRowsDeleted = (await tauriAdapter.invoke<number>('event_delete', evMatch.id)) ?? 0;
+                if (evRowsDeleted === 0) {
+                  return { content: `"${evMatch.title}" was already gone. Nothing was changed.`, metadata: { notApplied: true } };
+                }
                 emitDataChanged({ type: 'event', action: 'delete', id: evMatch.id });
                 return {
                   content: `Successfully deleted event: ${evMatch.title}`,
@@ -2055,7 +2074,19 @@ export class ToolExecutor {
           if (!taskId) return { content: 'Could not identify which task to delete.' };
           // Capture previous state for undo (recreate) support
           const prevDelTaskState = await this.fetchPreviousState('task', taskId);
-          await tauriAdapter.invoke<any>('task:delete', taskId);
+          // Stage 2G: task:delete has returned the real rows-affected count
+          // since Stage 1's Undo-correctness fix, but this case discarded it
+          // — a delete racing with another delete of the same row (or a
+          // stale id surviving the earlier existence check) reported
+          // "Successfully deleted" while affecting nothing. Same contract
+          // delete_project already follows (Stage 2C).
+          const rowsDeleted = (await tauriAdapter.invoke<number>('task:delete', taskId)) ?? 0;
+          if (rowsDeleted === 0) {
+            return {
+              content: `"${taskTitle || taskId}" was already gone. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
           emitDataChanged({ type: 'task', action: 'delete', id: taskId });
           return {
             content: `Successfully deleted task: ${taskTitle || taskId}`,
@@ -2082,7 +2113,15 @@ export class ToolExecutor {
           if (!noteId) return { content: 'Could not identify which note to delete.' };
           // Capture previous state for undo (recreate) support
           const prevNoteState = await this.fetchPreviousState('note', noteId);
-          await tauriAdapter.invoke<any>('note:delete', noteId);
+          // Stage 2G: same fix as delete_task — note:delete has returned the
+          // real rows-affected count since Stage 1, this case just never read it.
+          const rowsDeleted = (await tauriAdapter.invoke<number>('note:delete', noteId)) ?? 0;
+          if (rowsDeleted === 0) {
+            return {
+              content: `"${noteTitle || noteId}" was already gone. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
           emitDataChanged({ type: 'note', action: 'delete', id: noteId });
           return {
             content: `Successfully deleted note: ${noteTitle || noteId}`,
@@ -2889,7 +2928,10 @@ export class ToolExecutor {
                     eventTitle.toLowerCase().replace(/\s+/g, '')
               );
               if (taskMatch) {
-                await tauriAdapter.invoke<any>('task:delete', taskMatch.id);
+                const taskRowsDeleted = (await tauriAdapter.invoke<number>('task:delete', taskMatch.id)) ?? 0;
+                if (taskRowsDeleted === 0) {
+                  return { content: `"${taskMatch.title}" was already gone. Nothing was changed.`, metadata: { notApplied: true } };
+                }
                 emitDataChanged({ type: 'task', action: 'delete', id: taskMatch.id });
                 return { content: `Successfully deleted task: ${taskMatch.title}` };
               }
@@ -2899,7 +2941,15 @@ export class ToolExecutor {
           if (!eventId) return { content: 'Could not identify which event to delete.' };
           // Capture previous state for undo (recreate) support
           const prevDelEventState = await this.fetchPreviousState('event', eventId);
-          await tauriAdapter.invoke<any>('event_delete', eventId);
+          // Stage 2G: event_delete has returned the real rows-affected count
+          // since Stage 1, this case just never read it (same fix as delete_task/delete_note).
+          const eventRowsDeleted = (await tauriAdapter.invoke<number>('event_delete', eventId)) ?? 0;
+          if (eventRowsDeleted === 0) {
+            return {
+              content: `"${eventTitle || eventId}" was already gone. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
           emitDataChanged({ type: 'event', action: 'delete', id: eventId });
           return {
             content: `Successfully deleted event: ${eventTitle || eventId}`,
@@ -5543,9 +5593,22 @@ Analyze the current project state and suggest concrete, actionable tasks to move
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      console.error(`[ToolExecutor] Error executing ${toolCall.name}:`, msg);
-      // Surface Rust backend error messages cleanly to the user
-      return { content: `Failed to ${toolCall.name.replace(/_/g, ' ')}: ${msg}` };
+      console.error(`[ToolExecutor] ${context?.turnId ?? 'no-turn-id'} error executing ${toolCall.name}:`, msg);
+      // Surface Rust backend error messages cleanly to the user. `metadata.isError`
+      // is load-bearing, not decoration: this is the ONE catch-all for every tool
+      // case (a rejected IPC call, a thrown TypeError, a DB constraint failure —
+      // anything not already handled locally), and until now it relied ENTIRELY
+      // on `wasApplied()`'s text-prefix fallback matching the literal word
+      // "Failed" this template starts with. That happened to work, but nothing
+      // enforced it: reword this one string and an uncaught Rust/DB failure would
+      // silently read as a successful mutation to wasApplied()/claimCheck's
+      // appliedTools and the autonomous action log alike. A structural flag on
+      // the one branch that exists specifically to catch "something went wrong
+      // in a way no case anticipated" must not depend on wording.
+      return {
+        content: `Failed to ${toolCall.name.replace(/_/g, ' ')}: ${msg}`,
+        metadata: { notApplied: true, isError: true },
+      };
     }
   }
 

@@ -973,6 +973,16 @@ export class AgentController {
       forceCloud,
     } = options;
 
+    // Stage 2G — a per-turn correlation id. `conversationId`/`sessionId` is a
+    // constant for the whole main chat panel (MAIN_CHAT_CONVERSATION_ID), so
+    // it cannot tell two different turns apart — there was previously no way
+    // to answer "which tool execution belonged to THIS chat message?" other
+    // than timestamp proximity. Generated once per turn, threaded into every
+    // ExecutionContext this turn builds and into the claim-check log lines,
+    // so every [ToolExecutor]/[Atlas] log line for one logical turn shares
+    // one id. Not a tracing framework — one short id, logged, nothing more.
+    const turnId = `turn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
     // 0. Check for autopilot commands first
     if (projectId) {
       const autopilotResponse = await this.processAutopilotCommand(message, projectId);
@@ -1039,7 +1049,8 @@ export class AgentController {
         crudContext,
         message,
         signal,
-        conversationId
+        conversationId,
+        turnId
       );
       yield crudResponse;
       return crudResponse;
@@ -1061,7 +1072,8 @@ export class AgentController {
           context,
           message,
           signal,
-          convId
+          convId,
+          turnId
         );
         yield response;
         return response;
@@ -2007,6 +2019,7 @@ export class AgentController {
           const toolResult = await toolExecutor.execute(toolCallObj, {
             rawUserMessage: message,
             sessionId: convId,
+            turnId,
             projectId: context.projectId,
           });
           executedToolCalls.push({ name: toolName, args: toolArgs, resultMetadata: toolResult.metadata });
@@ -2062,7 +2075,10 @@ export class AgentController {
     // confirms a creation in text but did not emit a tool call or action block.
     // Double-execution is prevented by the limitedToolCalls.length === 0 guard:
     // if a tool was actually called, this block is skipped entirely.
-    if (limitedToolCalls.length === 0) {
+    // Stage 2G: also gated on abort — both recovery paths below (the note-specific
+    // one and the generic creationRecoveryPatterns loop) force-execute a create_*
+    // tool; a cancelled turn must not have this compensating write fire either.
+    if (limitedToolCalls.length === 0 && !signal?.aborted) {
       const fakeNoteSaved = /Note\s+"([^"]+)"\s+saved/i.test(fullContent);
       if (fakeNoteSaved) {
         const noteTitleMatch = fullContent.match(/Note\s+"([^"]+)"/i);
@@ -2083,6 +2099,7 @@ export class AgentController {
           const toolResult = await toolExecutor.execute(toolCallObj, {
             rawUserMessage: message,
             sessionId: convId,
+            turnId,
             projectId: context.projectId,
           });
             executedToolCalls.push({ name: 'create_note', args, resultMetadata: toolResult.metadata });
@@ -2194,6 +2211,7 @@ export class AgentController {
             const toolResult = await toolExecutor.execute(toolCallObj, {
               rawUserMessage: message,
               sessionId: convId,
+              turnId,
               projectId: context.projectId,
             });
             executedToolCalls.push({ name: toolName, args, resultMetadata: toolResult.metadata });
@@ -2211,7 +2229,20 @@ export class AgentController {
     // Strip tool call block from original model output and prepare final content
     let strippedContent: string = '';
 
-    if (limitedToolCalls.length > 0) {
+    // Stage 2G: once the user has cancelled this turn, a tool call parsed from
+    // whatever text DID arrive before the stream loop broke must not execute.
+    // The streaming loops above already check `signal?.aborted` per chunk, but
+    // that only stops MORE content accumulating — it does nothing once a
+    // complete, valid action block already landed in `fullContent` and the
+    // user clicks Stop while trailing prose is still streaming. Nothing
+    // between there and here re-checked abort, so the write proceeded anyway.
+    // Checked once, here, rather than per-call: the user cancelled the WHOLE
+    // turn, not individual actions within it.
+    if (signal?.aborted && limitedToolCalls.length > 0) {
+      console.log('[AgentController] Turn aborted before tool execution — skipping all tool calls');
+    }
+
+    if (limitedToolCalls.length > 0 && !signal?.aborted) {
       console.log(`[AgentController] Executing ${limitedToolCalls.length} tool call(s)`);
       const confirmParts: string[] = [];
       for (const toolCall of limitedToolCalls) {
@@ -2274,6 +2305,7 @@ export class AgentController {
           const toolResult = await toolExecutor.execute(toolCallObj, {
             rawUserMessage: message,
             sessionId: convId,
+            turnId,
             projectId: context.projectId,
           });
           executedToolCalls.push({
@@ -2322,7 +2354,7 @@ export class AgentController {
       let iteration = 0;
       const toolResultsForLoop = confirmParts; // Results from the initial execution
 
-      while (iteration < MAX_TOOL_ITERATIONS && executedToolCalls.length > 0) {
+      while (iteration < MAX_TOOL_ITERATIONS && executedToolCalls.length > 0 && !signal?.aborted) {
         // Check if the tool results suggest a follow-up is needed
         // (e.g., listing items that the user then wants to modify)
         const hasListResult = executedToolCalls.some(
@@ -2470,6 +2502,7 @@ User's original request: "${message}"`;
               const toolResult = await toolExecutor.execute(toolCallObj, {
                 rawUserMessage: message,
                 sessionId: convId,
+                turnId,
                 projectId: context.projectId,
               });
               executedToolCalls.push({
@@ -2584,6 +2617,7 @@ User's original request: "${message}"`;
     // believing something is still in progress after the turn has ended.
     if (claim.announcedOnly) {
       appWarn('[Atlas]', 'Answer announced an action it did not take', {
+        turnId,
         target: routing.target,
         executed: executedToolCalls.map((t) => t.name),
       });
@@ -2600,6 +2634,7 @@ User's original request: "${message}"`;
     // catches all of them, and the next one nobody has hit yet.
     if (claim.unattempted) {
       appWarn('[Atlas]', 'Write request ended with no write attempted', {
+        turnId,
         target: routing.target,
         writeKind: turnIntent.writeKind,
         executed: executedToolCalls.map((t) => t.name),
@@ -2612,6 +2647,7 @@ User's original request: "${message}"`;
     if (claim.fabricated) {
       appError('[Atlas]', 'Answer claimed a change that no tool made', {
         reason: claim.reason,
+        turnId,
         target: routing.target,
         executed: executedToolCalls.map((t) => t.name),
         applied: appliedTools,
@@ -2666,8 +2702,21 @@ User's original request: "${message}"`;
     context: AgentContext,
     userInput: string,
     signal?: AbortSignal,
-    sessionId?: string
+    sessionId?: string,
+    turnId?: string
   ): Promise<AgentResponse> {
+    // Stage 2G: this is the write path for BOTH the "Direct CRUD" no-LLM fast
+    // path and a confirmed pending-delete proposal (processMessageStream's two
+    // real callers, both mutations) — same abort invariant as the main
+    // streaming tool loop: a cancelled turn must not still execute a write.
+    if (signal?.aborted) {
+      return {
+        content: 'Cancelled. Nothing was changed.',
+        agentName: 'System',
+        metadata: { notApplied: true, cancelled: true },
+      };
+    }
+
     // Handle LIST actions - use list tool directly
     if (action.startsWith('LIST_')) {
       const listToolMap: Record<string, string> = {
@@ -2682,6 +2731,7 @@ User's original request: "${message}"`;
       try {
         const toolResult = await toolExecutor.execute(toolCall, {
           sessionId: sessionId || 'system',
+          turnId,
           projectId: context.projectId,
         });
         this.logToolOperation(
@@ -2832,7 +2882,7 @@ User's original request: "${message}"`;
     };
 
     try {
-      const toolResult = await toolExecutor.execute(toolCall, { sessionId: sessionId || 'system', projectId: context.projectId });
+      const toolResult = await toolExecutor.execute(toolCall, { sessionId: sessionId || 'system', turnId, projectId: context.projectId });
       this.logToolOperation(
         sessionId || 'system',
         toolName || 'unknown',

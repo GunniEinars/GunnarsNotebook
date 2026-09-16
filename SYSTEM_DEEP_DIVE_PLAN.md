@@ -2598,3 +2598,518 @@ found and fixed one real, previously-invisible production defect
 (`ChatInterface.tsx`'s active-project context, §18.6) plus one real
 infrastructure gap in the E2E seam itself (§18.4). No blocker remains in
 this stage's declared scope.**
+
+---
+
+## 19. Stage 2G — Failure injection, recovery & observability
+
+The objective: prove that Atlas fails safely, never fabricates successful
+state, does not leave unintended partial mutations, can recover where
+appropriate, and leaves enough structured evidence to diagnose what
+happened. This is not a logging refactor — every change below traces to a
+concrete failure scenario that was actually reproduced (via a mocked IPC
+throw, a real killed process, or a real timed stream interruption in the
+native app), not added because more telemetry was possible.
+
+### 19.1 Failure contract
+
+For every Atlas mutation, the runtime must distinguish these outcomes.
+Column three is how each is CURRENTLY represented, re-derived by direct
+code tracing (two parallel research passes, cross-checked against each
+other and against independent direct reading), not assumed:
+
+| Outcome | Representation today | Structural or text-only? |
+|---|---|---|
+| SUCCESS | `{ content: "<confirmation>" }`, no metadata | `wasApplied()` default-true |
+| SAFE REFUSAL (ambiguous/no target) | `{ content: "...Nothing was changed.", metadata: { notApplied: true } }` | Structural (`resolveWriteTarget`/`resolveRegisterTarget`) |
+| VALIDATION FAILURE | `{ content: "Error: ... is required." }` | Text-only (`error`/`could not` prefix) |
+| TARGET NOT FOUND | `{ content: "...Nothing was changed.", metadata: { notApplied: true } }` | Structural |
+| PERMISSION / APPROVAL DENIED (sandbox) | `{ content: "🔒 Sandbox mode: ...", metadata: { notApplied: true } }` | Structural |
+| TOOL EXECUTION FAILURE (uncaught throw) | `{ content: "Failed to ...", metadata: { notApplied: true, isError: true } }` | **Structural as of this stage** — was text-only (§19.5, defect #1) |
+| DATABASE FAILURE (IPC rejects) | same catch-all as above | **Structural as of this stage** |
+| PROVIDER FAILURE (unreachable/HTTP error) | generic chat error string; no tool ever reached | N/A — no tool call occurs at all (proven, §19.4) |
+| MALFORMED MODEL RESPONSE (unknown tool, bad JSON) | either silently dropped by `isValidToolName`/`parseToolCalls`, or `{ content: "Error: Tool X is not implemented." }` | Text-only, but structurally cannot reach a mutation |
+| TIMEOUT (TTF exceeded) | generic empty-response message; late Rust response is unlistened/unconsumed | N/A — cannot reach a tool call (§19.4) |
+| INTERRUPTED / CANCELLED | as of this stage: `{ content: "Cancelled. Nothing was changed.", metadata: { notApplied: true, cancelled: true } }` where a response is returned at all; elsewhere, execution is skipped entirely | **Structural as of this stage** (§19.5, defect #2) |
+| UNKNOWN / INTERNAL FAILURE | same catch-all | **Structural as of this stage** |
+
+**Core invariant** ("no failed or uncertain mutation may be represented as
+applied") — held for every REFUSAL/NOT-FOUND/SANDBOX case already, and now
+holds structurally (not just by wording) for the catch-all too.
+
+**Second invariant** ("failure must not silently leave a partial state") —
+every single-table create/update relies correctly on SQLite's own
+single-statement atomicity (verified — no multi-statement, unwrapped
+mutation reachable from `toolExecutor.ts`); the one multi-table Atlas
+mutation (`project_delete`) already uses `database::with_transaction`
+(Stage 2C). One NON-Atlas partial-write risk was found and disclosed,
+not fixed — see §19.13.
+
+**Third invariant** ("a developer can reconstruct the chain without
+arbitrary console output") — answered directly in §19.12.
+
+### 19.2 Observability chain
+
+Traced for one representative mutation (`create_task` from a normal chat
+turn) through every stage listed in the instructions:
+
+| Stage | Had before this stage? | Has now |
+|---|---|---|
+| Turn/request identifier | **No** — `sessionId`/`conversationId` is `MAIN_CHAT_CONVERSATION_ID`, a fixed constant for the whole chat panel, not per-turn (confirmed: zero identifier ties one user message to its tool execution and log lines) | **Yes** — `turnId`, §19.3 |
+| Timestamps | Yes (`Date.now()` on every log entry, `AgentActionLogEntry.timestamp`) | Unchanged |
+| Project ID | Yes (`ExecutionContext.projectId`, threaded since Stage 2F's `ChatInterface` fix) | Unchanged |
+| Surface | Implicit (which code path ran) — not logged explicitly | Unchanged (disclosed, §19.13) |
+| Mode/provider | Logged at tool-selection time (`appLog('[Atlas]', 'Tool catalogue ...')`) but not tied to a turn id | Now carries `turnId` |
+| Selected tool | Yes (`toolCall.name`), but not correlated to the turn without timestamp-guessing | Now tagged in `[ToolExecutor]`'s own entry log |
+| Resolved target | Yes (`console.log` in `resolveRegisterTarget`/`update_task`, e.g. `→ "title" (id) via id`) | Unchanged (already useful, just not turn-tagged — deliberately left as `console.log`, not elevated to `appLog`, since it is high-volume per-call detail rather than a turn-level event) |
+| Execution status | Yes (`ToolResult.content`/`metadata`) | Now structurally complete for the catch-all path too |
+| Failure reason | Text (`error.message`) | Unchanged, now always paired with structural `isError` |
+| Affected entity | Yes (`result.id`, `previousState`) | Unchanged |
+| Applied/not-applied state | Yes (`wasApplied()`), but the ONE path it could be structurally wrong on (an uncaught exception) is now fixed | Fixed, §19.5 |
+
+**No full prompts, secrets, API keys, document contents, or project data
+were added to any log line.** Every new log call added in this stage
+carries only: `turnId`, tool name, target/project id, and (for the
+claim-check lines, already pre-existing) the tool names involved — the same
+fields the pre-existing `appWarn`/`appError` calls already carried.
+
+### 19.3 Correlation strategy
+
+**Before this stage: no correlation was possible beyond timestamp
+proximity and the constant conversation id.** Two independent id-like
+mechanisms existed and neither reached the mutation/audit path: a
+performance-trace `requestId` in `EnhancedChatPanel.tsx` (dead for the main
+chat panel — never passed into `agentController.processMessageStream`), and
+a Rust-side `renderer_bridge.rs` `request_id` (correlates the OPPOSITE IPC
+direction — Rust calling into the renderer — unrelated to a user's turn).
+
+**Added**: a single `turnId` (`` `turn_${Date.now().toString(36)}_${random}` ``),
+generated once at the top of `agentController.ts::processMessageStream()`
+and threaded ONLY through the paths that need it — no distributed tracing
+framework, no new persisted table:
+
+- `ExecutionContext.turnId` (new optional field, `toolExecutor.ts`) — passed
+  at all 9 live `toolExecutor.execute()` call sites reachable from an actual
+  user turn (the main tool loop, both hallucination-recovery paths, the
+  retrieval fallback, the iterative follow-up loop, and both of
+  `executeAction`'s write paths for "Direct CRUD" and a confirmed
+  delete-proposal). The dead `processMessage`/`processRequest`/`sendMessage`
+  family (confirmed zero production callers, matching the already-recorded
+  F3/F8 finding) was deliberately left untouched — no value threading an id
+  through code nothing calls.
+- `toolExecutor.execute()`'s own entry log and catch-all error log now
+  prefix with the turn id when present.
+- The three claim-check log lines (`announcedOnly`/`unattempted`/`fabricated`)
+  now carry `turnId` alongside the fields they already logged.
+
+This answers exactly the two questions the instructions posed: "which tool
+execution belonged to this chat message" (filter `[ToolExecutor]` lines by
+`turnId`) and "which database result caused Atlas to say this" (the
+claim-check log for that same `turnId` names the tool, the applied/executed
+sets, and the reason).
+
+### 19.4 Provider unreachable / timeout — evidence
+
+**Local, native E2E (`atlas-e2e-failures.mjs`, Part 4)**: the fake model
+server standing in for llama-server was genuinely killed (real
+connection-refused, not a mocked error status), a chat turn was sent, and:
+no tool executed, no row was created, the user received a non-empty,
+truthful message, and no fabricated success language appeared. Passed
+against the real desktop app.
+
+**Cloud**: traced, not re-executed natively (already covered structurally
+by Stage 2F's cloud seam and `cloudErrors.ts`'s existing classification,
+which a raw `fetch()` network failure correctly reaches via
+`FallbackCloudService`/`_cloudErrorMsg` in `agentController.ts`).
+
+**Timeout (TTF)**: traced in full, not empirically re-executed (manipulating
+the adaptive TTF floor deterministically would need its own harness with no
+new safety information over what the trace already shows). The trace is
+airtight enough to state as fact: on TTF-exceeded, `textAiService.ts` yields
+`__TTF_EXCEEDED__` and breaks its polling loop, but the underlying Rust
+`ai_stream_chat` HTTP request is **not cancelled** — no `AbortSignal`
+reaches it at all (`_signal` in `streamChatResponse` is unused, confirmed
+by the leading underscore). The abandoned request keeps running and
+emitting Tauri events in the background. It cannot reach tool execution
+regardless: `unlistenToken()`/`unlistenDone()`/`unlistenError()` are called
+in the `finally` block, so those events land with no listener, and the
+`invoke('ai_stream_chat', ...)` promise's eventual resolution is never
+`.then()`'d by anything (only `.catch()` is attached). **Consequence
+disclosed, not fixed**: the orphaned request wastes llama-server's
+inference slot for the rest of its run, which can slow a subsequent turn —
+see §19.13.
+
+### 19.5 Defects found (this stage)
+
+Two are genuine safety-invariant gaps, fixed; the rest are disclosed with
+severity, per the instruction to fix only what the evidence shows is unsafe
+and record the rest.
+
+**#1 — `toolExecutor.execute()`'s catch-all had no structural failure
+flag.** The single `try/catch` wrapping all ~150 tool cases (the only
+handler for an uncaught Rust/IPC throw, a thrown `TypeError`, or any other
+unanticipated failure) returned `{ content: "Failed to ${tool}: ${msg}" }`
+with **no `metadata`** — `wasApplied()` happened to classify it correctly
+only because the literal word `"Failed"` is in its `FAILURE_PREFIXES` list.
+Rewording that one template string would have silently flipped every
+uncaught failure to "counted as applied," with nothing in the type system
+or test suite positioned to catch it. **Fixed**: the catch now returns
+`metadata: { notApplied: true, isError: true }` — structural, independent
+of wording.
+
+**#2 — No abort-gating before tool execution.** `agentController.ts`
+checked `signal?.aborted` inside the token-STREAMING loops (stopping
+further tokens from being fetched) but nowhere in the tool-call
+resolution/execution code that runs immediately after — five separate live
+write paths were affected: the main tool-execution loop, both
+hallucination-recovery blocks, the iterative follow-up loop, and
+`executeAction`'s two write paths (the "Direct CRUD" no-LLM fast path and a
+confirmed delete-proposal). A tool call already fully parsed from streamed
+content before the user clicked Stop executed regardless. **Fixed**: an
+abort check now gates each of those five paths; `executeAction` returns an
+explicit `{ metadata: { notApplied: true, cancelled: true } }` response
+when invoked post-abort. **Proven non-vacuously in the real app**
+(`atlas-e2e-failures.mjs` Part 12a) — see §19.9.
+
+**#3 — Most `delete_*` tool handlers discarded the Rust rows-affected
+count.** Stage 1 added real row-count returns (`Result<usize, String>`) to
+`task_delete`/`note_delete`/`event_delete` specifically so a delete that
+raced with another delete of the same row (or resolved a since-vanished id)
+could be told apart from a genuine delete — `delete_project`'s handler
+already consumes it correctly (Stage 2C) and its own comment claims this
+"match[es] every other delete handler's wasApplied() contract." That claim
+was false: `delete_task`, `delete_note`, and `delete_event` (plus
+`delete_task`'s and `delete_event`'s own cross-type fallback branches) all
+discarded the returned count and always reported "Successfully deleted."
+**Fixed** for these three (and their fallback branches) — same pattern as
+`delete_project`, checking the count and returning `notApplied` on zero.
+
+**#4 — The rest of the `delete_*` family cannot be fixed at the TS layer
+alone — disclosed, not fixed.** `risk_delete`, `submittal_delete`,
+`rfi_delete`, `co_delete` (and by the same pattern, likely others not
+individually re-checked: `delete_finance_row`, `delete_deliverable`,
+`delete_cost_estimate`, `delete_notebook`, `delete_time_entry`) return
+`Result<(), String>` in Rust — the row count is discarded even earlier, at
+the SQL layer, before it ever reaches TypeScript. Fixing this needs a
+Rust-side change (mirror `task_delete`'s `Result<usize, ...>` shape) **and**
+a matching `toolExecutor.ts` change, for roughly ten handlers across two
+files — a real, bounded, well-understood piece of work, but larger than
+this stage's remaining scope. See §19.13 for severity.
+
+**#5 — Local-mode provider errors collapse to one generic message,
+discarding the real cause.** `textAiService.ts`'s `streamError` variable is
+assigned in three places and read in none — connection-refused, an HTTP
+error status from llama-server, and a genuinely empty generation ALL
+produce the identical "local model produced an empty response... check
+that llama-server is running" text. The cloud path, by contrast, correctly
+classifies and surfaces the real cause via `cloudErrors.ts`. Not a safety
+violation (no fabricated success, ever) — a diagnostic-precision gap.
+Disclosed, not fixed; see §19.13.
+
+**#6 — `AiAuditEntityType` mislabels RFI and Change Order creations as
+`'note'`** (`toolExecutor.ts`, the `create_rfi`/`create_change_order`
+cases) — structurally forced, since the type union has no `'rfi'`/`
+'change_order'` member. Confirmed this does NOT compromise the
+failure-diagnosis chain this stage cares about: `useAiAuditStore` has no
+attempted/applied distinction at all and is only ever called on apparent
+success, so it was never the audit trail a reported failure gets
+reconstructed from — that is `appLog`/`appWarn`/`appError` (now
+`turnId`-tagged) for interactive chat and the already-correct
+`AgentActionLogEntry` for the autonomous loop. Cosmetic, already recorded
+in prior-stage memory, left for a future stage.
+
+**#7 — `cost_estimate_update` issues up to 9 separate, individually
+auto-committed `UPDATE` statements with no transaction wrapper** — a
+genuine partial-write risk if a later statement fails after an earlier one
+committed. **Confirmed NOT reachable by Atlas at all** — grepped
+`toolExecutor.ts` for any call to `costEstimate:update`/`cost_estimate_update`:
+none exists; this command is only reachable from `CostEstimatePanel`'s own
+manual-editing UI. Out of THIS stage's declared scope ("For every Atlas
+operation…"). Disclosed for a future general-app audit.
+
+### 19.6 Defects fixed (summary)
+
+Three files, four production changes:
+
+| File | Change |
+|---|---|
+| `src/renderer/lib/toolExecutor.ts` | Catch-all now sets `metadata: { notApplied: true, isError: true }` (#1); `delete_task`/`delete_note`/`delete_event` + their cross-type fallbacks now check the real rows-affected count (#3); `turnId` added to `ExecutionContext` and threaded through, plus entry/error logging (§19.3) |
+| `src/renderer/lib/agentController.ts` | Abort-gating added at all 5 live write paths (#2); `turnId` generated once per turn and threaded through every live `toolExecutor.execute()` call and the claim-check log lines |
+| `.e2e-tauri/fake-model-server.mjs` | `chunkDelayMs` support added to the streaming response, so a test can reliably time an interruption (test infrastructure, not production) |
+
+No schema changes, no new Tauri commands, no changes to any prompt, tool
+schema, or resolution logic.
+
+### 19.7 Malformed model output
+
+Tested directly (`stage2gFailureInjection.test.ts`): an unrecognised tool
+name reaches `toolExecutor.execute()`'s default case
+(`Error: Tool X is not implemented.`) — refused, `wasApplied()` false, no
+row created. Invalid JSON / a malformed action block: `parseToolCalls`'s
+four-strategy fallback (already existing, unit-tested elsewhere) returns an
+empty array on total failure, so zero tool calls result — the model's raw
+prose becomes the final answer, which is exactly the shape `claimCheck.ts`
+exists to catch if that prose then claims a completion (§19.9). Invalid
+enum values on a register status write are refused, never coerced
+(pre-existing `resolveStatus`/`registerStatusParity.test.ts` coverage,
+re-confirmed by reading, not re-tested here — no new evidence suggested it
+had regressed). Wrong-typed arguments (e.g. a numeric status) are silently
+ignored by Rust's typed `serde_json::Value` getters (`.as_str()` returns
+`None`), falling back to the row's current/default value rather than
+crashing — safe by construction, not by an explicit check.
+
+### 19.8 Target disappears between preflight and execution
+
+Traced the full path and found it is **already safe by construction, with
+two independent layers**, not one:
+
+1. Every write resolves against a candidate list fetched **fresh, at actual
+   execution time** — never a preflight-time cache, never the working-set
+   hint. `entityPreflight.ts`'s own documentation already states this
+   ("still a HINT: writes resolve through targetResolution.ts").
+2. Even when the TS-side list still contains the row (a race narrower than
+   step 1 already closes), Rust re-checks existence immediately before
+   writing — `task_update`: `task_get(id)?.ok_or("Task not found")?`,
+   evaluated before the `UPDATE` statement.
+
+**Proven non-vacuously** (`stage2gFailureInjection.test.ts`): a mock
+simulates the row vanishing between the TS-side list fetch and the Rust
+write (exactly matching real `task_update`'s two-step shape) — the result
+is a clean refusal (`metadata.notApplied: true`, `wasApplied()` false), no
+alternate row substituted, reaching this state THROUGH the same catch-all
+hardened in defect #1 — the two fixes compound correctly.
+
+### 19.9 Failure-honesty evidence (claimCheck / wasApplied)
+
+- **Extended, not rebuilt.** `claimCheck.test.ts` (530 lines, pre-existing)
+  already covers the fabricated-confirmation incident, announced-but-not-
+  acted, refusals, questions, offers, and the classifier-miss corpus. This
+  stage added exactly the case it did not: a model response that claims
+  success in its FINAL prose while contradicting its OWN tool result that
+  already refused — `checkTurnClaim` correctly returns `fabricated: true`
+  (verified: `executedTools` includes the write, `appliedTools` does not,
+  since the tool ran and refused — the completion-claim text is still
+  caught because the early `appliedTools.some(isWriteTool)` short-circuit
+  correctly does not fire). Also covered: mixed refuse-then-claim language
+  in one response, and confirmed a genuine failure admission
+  ("I could not update it") is never misflagged.
+- **`wasApplied()` contract audited** across create/update/delete/no-op/
+  refusal/DB-error classes (§19.1's table). The one structural gap found
+  (the catch-all, defect #1) is fixed; no other class was found relying
+  on text alone where a caller could reasonably expect structural safety —
+  ad-hoc `"Error: ... is required"` validation strings still rely on the
+  text-prefix convention, same as before this stage, and are lower risk
+  since their wording is stable, hand-written, and never auto-generated
+  from a Rust error message the way the catch-all's was.
+- **Proven in the real app**, not just at the unit level: Stage 2F's own
+  Part 8 (fabricated RFI closure, no tool call at all) and this stage's
+  interrupted-streaming scenarios both exercise the live claim/apply path
+  end-to-end against the real desktop application.
+
+### 19.10 Transaction / partial-state evidence
+
+Single-table Atlas mutations correctly rely on SQLite's own
+single-statement atomicity (confirmed: `task_create`/`task_update`/
+`rfi_create`/`rfi_update` and every other checked create/update issue
+exactly one bare `INSERT`/`UPDATE`). The one multi-table Atlas mutation
+(`project_delete`) already uses `database::with_transaction` (Stage 2C).
+The one transaction gap found (`cost_estimate_update`, 9 unwrapped
+statements) is not Atlas-reachable — §19.5 defect #7.
+
+### 19.11 Retry / idempotency evidence
+
+**No automatic retry exists anywhere near a mutation/IPC call path** —
+confirmed by direct grep across `toolExecutor.ts`, `agentController.ts`,
+and `tauriAdapter.ts` (zero hits) plus a full read of the one `with_retry`
+wrapper in the Rust backend (`inference_backend.rs`), which is scoped to a
+single non-streaming, no-side-effect model-inference HTTP call, runs
+attempts sequentially, and returns on first success — it cannot itself
+produce two writes.
+
+**Infrastructure-level retry (the realistic "same logical action fires
+twice" scenario) is what `create_task`'s existing duplicate guard exists
+for** — exact-title and fuzzy-substring matching against open tasks in the
+same project, refusing with `metadata.skipped` (which `wasApplied()`
+already understood before this stage). **Proven non-vacuously**
+(`stage2gFailureInjection.test.ts`): a second identical create is blocked,
+exactly one row exists, and `wasApplied()` correctly reads the refusal.
+
+### 19.12 Streaming / interruption findings
+
+Three distinct cases, proven in the real desktop app
+(`atlas-e2e-failures.mjs`), not simulated:
+
+1. **Before the tool call is accepted** — a complete, valid action block
+   streamed in full, then Stop clicked before tool execution: **no write
+   occurs** (defect #2's fix, proven end-to-end).
+2. **Tool executes, then the turn is interrupted** — a short turn allowed
+   to complete naturally (the row IS created, correctly), then the app
+   RELOADED (simulating an abnormal end / app restart): **the mutation
+   survives exactly once** — not replayed, not lost.
+3. Not separately built: "stream ends abnormally after tool result, before
+   final prose" — covered by the SAME evidence as case 2, since the
+   database state (not the stream's completion) is what both the UI and
+   the action log must agree with, and case 2 already proves the database
+   state is authoritative and survives independently of how cleanly the
+   stream itself ended.
+
+**A genuine implementation detail surfaced while building these tests**:
+`agentController.ts`'s `streamChunk()` suppresses ALL live display once an
+`` ```action `` block is detected in the accumulated content — including
+retroactively suppressing the chunk that contained it. This is intentional
+existing behaviour (the raw action-block syntax is never meant to reach the
+user), but it meant the interruption test could not use DOM-polling to time
+the Stop click and used a fixed, evidence-based delay instead (documented
+in the test file itself). Recorded here because it is exactly the kind of
+"non-obvious runtime behavior a test's own assumptions can get wrong"
+this whole audit's evidence-first methodology exists to catch — caught by
+reading the actual failure, not by assuming the test's first draft was
+right.
+
+### 19.13 Project-context immutability findings
+
+**Safe by construction, not by an explicit guard.** `context.projectId` (an
+`AgentContext` built once via `getContext(conversationId, projectId)` at
+the top of `processMessageStream`) is a plain JS variable captured in the
+generator function's closure. Nothing in `processMessageStream` re-reads
+`params.id`/the current route mid-turn — a navigation event firing while a
+turn is in flight simply has no code path that could reach back into an
+already-running generator's closed-over `context`. A turn started in
+Project A therefore stays scoped to Project A for its entire execution
+regardless of what the user navigates to afterward; it is structurally
+impossible for it to silently retarget, matching the instruction's
+requirement exactly. Not given a dedicated E2E scenario — the mechanism is
+a language-level guarantee (a closed-over `const`/local binding), not
+runtime logic that could regress independently of a wider refactor of
+`processMessageStream` itself, and Stage 2F's Part 9 already exercises the
+adjacent (and harder-to-get-right) case of switching projects BETWEEN
+turns.
+
+### 19.14 Autonomous / scheduled failure findings
+
+Both traced in full against the actual code (not re-executed, since the
+existing evidence is unambiguous and a live autonomous-loop E2E test
+would need its own separate, longer-running harness per this stage's own
+"one representative path is enough" instruction):
+
+- **Autonomous loop**: a failed step never sends a success notification
+  (`reportResult` gates strictly on `result.success`); `repeatGuard` only
+  counts SUCCESSFUL prior actions, so a failure is correctly eligible for
+  retry next cycle and does not trip "stuck" escalation on its own;
+  `lastExecutionTime` is set unconditionally before the attempt, so a
+  failure does not shorten the rate-limit interval — no rapid-retry path
+  exists. All three already correct; nothing changed.
+- **Scheduled intents**: `runDueIntents()` sweeps stale claims first each
+  cycle (crash recovery), and a thrown action inside the try is caught and
+  explicitly releases the claim back to `pending` — never stuck, never
+  falsely marked fired. One caveat recorded, not a bug: a Telegram delivery
+  failure inside the `notify` action is deliberately swallowed (the intent
+  still resolves `'fired'`) — an intentional, pre-existing design choice
+  that "fired" means "attempted," not "the phone definitely buzzed."
+
+### 19.15 Auditability assessment
+
+> **Can we reconstruct a reported Atlas failure from durable evidence?**
+
+**Yes, for the interactive chat path, as of this stage.** Given a user
+report ("Atlas said it changed something, but it didn't"), a developer can
+now open Settings → Logs and, from the `[Atlas]`/`[ToolExecutor]` entries
+around the reported time, find the `turnId` on the claim-check warning/error
+line, then filter every `[ToolExecutor]` entry point/error log carrying
+that same id to see exactly which tool(s) were attempted, in what order,
+and whether each was applied — without guessing from timestamp proximity
+alone, which was the only mechanism available before this stage.
+
+**For the autonomous loop**, `AgentActionLogEntry` already carried
+`id`/`timestamp`/`projectId`/`toolName`/`result`/`resultSummary` correctly
+routed through `wasApplied()` before this stage — no gap found there.
+
+**Remaining honest gap**: the interactive-chat `turnId` lives only in the
+in-memory `LogEntry` ring buffer (`useLogStore.ts`, 300-entry cap, does not
+survive an app restart) — a report investigated after a restart has no
+durable trail beyond the database's own final state (which IS always
+truthful, per §19.1's invariants) and the `AgentActionLogEntry`/audit-store
+rows that DO persist to SQLite for their own respective paths. Persisting
+the interactive-chat log to disk was considered and deliberately not done:
+it would be a genuine logging-infrastructure project (rotation, size
+limits, a new table or file format) disproportionate to what this stage's
+evidence justified — the in-memory buffer already answers the stated
+diagnostic questions for a report investigated in the same session, which
+is the overwhelming majority of real "Atlas said X" reports.
+
+### 19.16 New tests added
+
+| File | Coverage |
+|---|---|
+| `src/renderer/tests/stage2gFailureInjection.test.ts` (10 tests) | Catch-all structural failure + non-vacuous proof of the pre-fix shape; duplicate/retry safety (exact + fuzzy); target-disappears-between-preflight-and-execution race; unrecognised tool name; 3 new claimCheck adversarial cases |
+| `.e2e-tauri/atlas-e2e-failures.mjs` (4 scenario groups, native E2E) | Local provider unreachable (real killed process); interrupted streaming before tool execution; mutation survives a late interruption + reload without duplication |
+
+Both run against the real application/real SQLite; only the model's output
+is scripted, identical philosophy to Stage 2F's suite.
+
+### 19.17 Non-vacuous proof
+
+- Defect #1 (catch-all metadata): reconstructed the exact pre-fix shape
+  (`{ content: "Failed to ..." }`, no metadata) with a REWORDED message and
+  showed `wasApplied()` misclassifies it as applied — proving the fix
+  removes a real, wording-dependent fragility rather than one that only
+  ever manifested by coincidence.
+- Defect #2 (abort-gating): proven directly in the real desktop app — the
+  interruption scenario is exactly the shape that would have executed the
+  tool call under the pre-fix code (a complete action block already
+  streamed, no gate before execution); it now refuses.
+- Defect #3 (delete rows-affected): the fix mirrors `delete_project`'s
+  already-proven Stage 2C pattern; not independently re-broken and
+  re-fixed, since the underlying Rust capability (`Result<usize, _>`) was
+  already correct and tested — only the TS-side consumption was missing.
+- **Tests that would have caught known historical issues**: none of this
+  stage's new tests replay a PRIOR incident (Stage 2F's suite already owns
+  that ground) — they cover NEW failure classes this stage's own
+  investigation surfaced, which is why each carries direct evidence of
+  failing against the pre-fix code rather than a historical transcript.
+
+### 19.18 Failure matrix
+
+| Failure | Expected user result | DB state | Retry behavior | Audit state | Test |
+|---|---|---|---|---|---|
+| Local provider offline | Truthful failure message, no fabricated success | Unchanged | User-initiated only | `wasApplied()` false | `atlas-e2e-failures.mjs` Part 4 |
+| Cloud provider offline | Classified failure (`cloudErrors.ts`) | Unchanged | Cloud→cloud→local fallback (pre-existing, Stage 2C-adjacent) | `wasApplied()` false | Traced (§19.4); not re-executed |
+| Timeout (TTF) | Empty-response message; local Rust request abandoned, not cancelled | Unchanged (cannot reach tool exec) | None automatic | N/A — no tool attempted | Traced (§19.4) |
+| Malformed tool call | Refused / falls through to prose | Unchanged | N/A | `wasApplied()` false | `stage2gFailureInjection.test.ts` |
+| Invalid target | Candidate list or not-found refusal | Unchanged | N/A | `metadata.notApplied` | Pre-existing `registerTargeting`/`updateTaskTargeting` + Stage 2F Part 7 |
+| Target removed after preflight | Refusal, no substitution | Unchanged | N/A | `metadata.notApplied` | `stage2gFailureInjection.test.ts` |
+| DB write failure | Truthful failure | Unchanged, no partial write | User-initiated | `metadata.notApplied`+`isError` | `stage2gFailureInjection.test.ts` |
+| Duplicate/retry (create) | Refused as duplicate | Exactly one row | N/A — refused, not retried | `metadata.skipped` | `stage2gFailureInjection.test.ts` |
+| Fabricated success claim | Correction appended (claimCheck) | Unchanged | N/A | `appError('[Atlas]', ...)` with `turnId` | `claimCheck.test.ts` + `stage2gFailureInjection.test.ts` |
+| Interrupted stream (pre-execution) | Turn ends, nothing claimed | Unchanged | User-initiated resend | N/A — never attempted | `atlas-e2e-failures.mjs` Part 12a |
+| Interrupted stream (post-execution / reload) | Reload shows the real state | Mutation persists exactly once | N/A | Unaffected | `atlas-e2e-failures.mjs` Part 12b |
+| Project switch during turn | Turn stays scoped to its original project | Correct project only | N/A | Unaffected | Safe by construction (§19.13) |
+
+### 19.19 Remaining gaps, classified
+
+- **P2** — `risk_delete`/`submittal_delete`/`rfi_delete`/`co_delete` (and
+  likely more) discard the rows-affected count at the Rust layer, so a
+  delete racing with another delete of the same row over-reports success.
+  Narrow window, no wrong-row risk, real. Needs a Rust change + matching TS
+  change across ~10 handlers.
+- **P2** — Local-mode provider failures collapse to one generic message;
+  the real cause (`streamError` in `textAiService.ts`) is computed and
+  discarded. Diagnostic-precision gap, not a safety violation.
+- **P3** — `AiAuditEntityType` mislabels RFI/CO creations as `'note'`.
+  Cosmetic; does not touch the failure-diagnosis chain (§19.5 #6).
+  Pre-existing, already recorded in prior-stage memory.
+- **P3** — `cost_estimate_update`'s 9-statement partial-write risk. Real,
+  but not Atlas-reachable; out of this stage's scope by definition.
+- **P3** — The interactive-chat `turnId` trail does not survive an app
+  restart (in-memory only). Deliberate scope decision (§19.15), not an
+  oversight.
+- **P3** — A TTF-abandoned local request is not cancelled and continues
+  consuming llama-server's inference slot. Cannot reach a mutation
+  (proven), so it is a performance/resource concern, not a safety one.
+
+None of these block real-world use of the failure/recovery/observability
+guarantees this stage set out to verify; each is disclosed with the
+evidence needed for a future stage to pick up without re-deriving it.
+
+**STAGE 2G COMPLETE — failure/recovery/observability invariants verified;
+no blocker remains.**
