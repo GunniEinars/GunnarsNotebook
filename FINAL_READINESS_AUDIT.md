@@ -1,0 +1,669 @@
+# FINAL_READINESS_AUDIT
+
+**Repository:** Gunnars Notebook — v3.53.0
+**Branch:** `audit/stage1-critical-invariants`
+**Head audited:** `f419305` (confirmed; working tree clean at start and end)
+**Auditor role:** independent examiner, final production-readiness pass
+**Date:** 2026-09-16
+**Prior work reviewed:** `SYSTEM_DEEP_DIVE_PLAN.md` (3,115 lines) — pass 1 reconnaissance,
+pass 2 adversarial, Stage 1, Stage 2A–2G in full.
+
+---
+
+## Executive verdict
+
+# NOT READY
+
+One **P1 blocker** was found and reproduced: a realistic, supported path by which Atlas
+performs a **mutation on the wrong project and reports it as a success**, invisible to
+every honesty guard the last five stages of remediation built.
+
+This is not a re-litigation of a closed finding. It is a **new defect**, in the same class
+as the original F1/N1 P1s, on code that Stage 1A and Stage 2B each touched adjacent to but
+never examined. It is proven by four independent probes against the real `toolExecutor`,
+including one in which **typing a project's exact, complete name wrote to a different
+project** and returned `Updated "Úttekt" — status done.`
+
+Everything else is in good shape. The remediation work through Stage 2G is, on
+independent inspection, genuinely strong — substantially stronger than most remediation
+reports I would expect to survive this kind of scrutiny. Fifteen of the sixteen original
+findings verify as closed with non-vacuous regression and runtime evidence. The single
+blocker is bounded, well-understood, and its remediation is small and already has a
+correct template inside this codebase.
+
+**The gap between this verdict and READY is one fix, not a phase of work.**
+
+---
+
+## Evidence reviewed
+
+| Source | What I did with it |
+|---|---|
+| `SYSTEM_DEEP_DIVE_PLAN.md` | Read in full, including every disproved finding and deliberately-deferred item — not only the summaries |
+| Baseline suites | Re-ran all of them myself; did not rely on reported counts |
+| Native harnesses | Re-ran all three (smoke, Atlas E2E, failure-injection E2E) against the current binary |
+| Production code | Direct reading of `toolExecutor.ts`, `agentController.ts`, `claimCheck.ts`, `targetResolution.ts`, `api_server.rs`, `entities.rs`, `settings.rs`, `telegram_bot.rs`, `executionLayer.ts`, `rendererToolBridge.ts`, `reasoningLoop.ts` |
+| Isolated probes | 5 temporary vitest probe files driving the **real executor** against a mocked IPC layer; all deleted afterwards (tree confirmed clean) |
+| Real local model | A real `llama-server` + real `Qwen3.5-4B-Q4_K_M.gguf`, fed the **real assembled production prompts** |
+
+**Production data safety:** `gunnars.db` mtime is **Sep 11 11:42** — unchanged, confirmed at
+start and end. The backups folder holds exactly the three genuine backups, no test artifacts.
+No probe touched production data. All spawned processes confirmed stopped.
+
+---
+
+## Baseline verification
+
+Every item run by me, on this head, not carried forward:
+
+| Gate | Result |
+|---|---|
+| `git status` / head | Clean tree, `f419305` ✅ |
+| `npx tsc --noEmit` | **0 errors** ✅ |
+| `npx vitest run` | **88 files, 1464 tests, all passed** ✅ (report said 1454; Stage 2G's 10 account for the delta) |
+| `cargo test -- --skip export_bindings --test-threads=1` | **111 passed, 0 failed, 4 ignored** ✅ |
+| Release binary freshness | Built Sep 16 09:33; **no source file is newer** ✅ |
+| `node .e2e-tauri/smoke.mjs` | **PASSED** in full ✅ |
+| `node .e2e-tauri/atlas-e2e.mjs` | **7/7 scenarios passed** ✅ |
+| `node .e2e-tauri/atlas-e2e-failures.mjs` | **PASSED** (all 4 scenario groups) ✅ |
+
+The `msedgedriver`/WebView2 drift carried forward from Stage 2D **is genuinely repaired** —
+driver 153.0.4234.32 matches the active runtime, and all three native suites ran clean.
+No infrastructure drift blocked any test in this audit.
+
+---
+
+## Original P1 closure review
+
+| # | Original defect | Status | Evidence |
+|---|---|---|---|
+| F1 | Atlas never told which project is in focus | **PARTIALLY CLOSED** | `resolveTargetProject` is correct and well-designed; `ChatInterface`'s `matchPath` fix is real; Atlas E2E Parts 5/9 prove it end-to-end. **But** the name-resolution tier it depends on is unguarded — see the Blocker |
+| F2 | Cloud write-kind constraint inoperative | **VERIFIED CLOSED** | `agentController.ts:4672` computes the subset for both modes; the `mode === 'local'` gate is gone; Atlas E2E Part 10 captures the real cloud prompt and confirms `update_rfi` present / `create_rfi` absent |
+| N1 | `classifyTurn` misses 45% of write phrasings → all gates off | **VERIFIED CLOSED** | The fix is architectural, not a word list: `claimCheck.ts:238` now exempts *only* a confidently-classified read/analyze turn. A future classifier miss defaults to **protected**. Verified live against real model output (below) |
+| N2 | Notebook chat executes every tool call twice | **VERIFIED CLOSED** | The re-execution loop is gone; `EnhancedChatPanel.tsx:421` is now a comment explaining why |
+| N3 | Trust policy enforced at 2 of 43 entry points | **VERIFIED CLOSED (chat/loop)** | Sandbox is the **first** check inside `toolExecutor.execute()` (line 662), before the `try`. One live exception outside the executor — see F-3 |
+| N7 | Working set survives a project switch | **VERIFIED CLOSED** | `getContext` clears on conversation **or** project change (line 3457); Atlas E2E Part 9 proves isolation end-to-end |
+
+**Assessment of the remediation team's own claim that "no P1 remains":** correct with
+respect to the six findings they were given. The blocker below is a defect they did not
+find, in territory two stages passed through.
+
+---
+
+## 🔴 BLOCKER — Wrong-project mutation reported as success
+
+**Severity: P1 · Readiness: BLOCKER**
+
+### The defect
+
+Project-name resolution uses **substring matching with no ambiguity check**, in
+**three separate hand-inlined copies**, on the single most safety-critical resolution in
+the application. Row-level resolution (`resolveWriteTarget`) refuses ambiguity correctly
+and has for a year; **project-level resolution never learned the same lesson.**
+
+| Location | Used by | Exact-match tier? | Ambiguity refusal? |
+|---|---|---|---|
+| `toolExecutor.ts:253–271` `resolveProjectRef` | `resolveTargetProject` tier 1 → **all 16 `create_*` handlers**; plus 14 direct call sites incl. `reschedule_project` | Yes | **No** |
+| `toolExecutor.ts:1460–1466` (`update_task`, inline) | `update_task` | **No** | **No** |
+| `toolExecutor.ts:1902–1907` (`update_tasks`, inline) | batch re-baseline | **No** | **No** |
+
+`project:list` is `ORDER BY updated_at DESC` (`entities.rs:80`), so `.find()` silently
+resolves to **whichever matching project was touched most recently** — precisely the
+"most recently updated project" heuristic that `resolveTargetProject`'s own doc comment
+says was deliberately removed as *"a guess dressed as a default."* Stage 1A removed the
+explicit heuristic and left an implicit one.
+
+### Reproduction (all against the real `toolExecutor`)
+
+**1 — an exact project name writes to a different project.** Projects
+`"Hverfisgata 12 - viðbygging"` (updated more recently) and `"Hverfisgata 12"`, each with
+a task `"Úttekt"`:
+
+```
+update_task { targetName:'Úttekt', _projectName:'Hverfisgata 12', status:'done' }
+  → rows written: ["long-1"]          ← the viðbygging project's task
+  → returned:     Updated "Úttekt" — status done.
+```
+
+The user typed the target project's **full, exact, unambiguous name** and the write landed
+elsewhere, with a clean success confirmation. `"Base contract"` / `"Base contract – phase 2"`
+is an ordinary naming pattern for an engineering consultancy.
+
+**2 — an ambiguous partial silently picks one, and beats the open project.** Projects
+`"Menningarhúsið í Skagafirði"` and `"Menningarhúsið í Reykjavík"`:
+
+```
+create_task { title:'Steypuvinna', _projectName:'Menningarhúsið' }   → landed in Skagafirði
+create_rfi  { subject:'Loftræsing', _projectName:'Menningarhúsið' }  → landed in Skagafirði
+create_task { … } with ACTIVE PROJECT = Reykjavík                    → still landed in Skagafirði
+```
+
+Sitting on the correct project page does not protect you: the name tier outranks the
+active-project tier.
+
+**3 — it reaches a bulk write.**
+
+```
+reschedule_project { _projectName:'Menningarhúsið', startFrom:'2026-10-01' }
+  (user is looking at Reykjavík)
+  → re-dated Skagafirði's ENTIRE task list (a1, a2)
+  → "Re-baselined 2 task(s) from 2026-10-01, computed from the dependency chain: …"
+```
+
+**4 — it silently leaks across projects on reads too.** `check_schedule` with the same
+ambiguous name returned the other project's tasks and violations.
+
+### Why every guard misses it
+
+The write **succeeds**. There is no refusal to detect.
+
+- `wasApplied()` → `true` (a real row was written, clean confirmation text)
+- `checkTurnClaim()` → short-circuits at `claimCheck.ts:241`,
+  `if (input.appliedTools.some(isWriteTool)) return ok('a write was applied')`
+- `targetResolution.ts` is never consulted about the **project**, only the row
+- The action log records a successful action
+
+The entire honesty architecture is built to catch *"claimed but not applied."* This is
+*"applied, to the wrong thing"* — a category it cannot see.
+
+### Why it is realistically reachable
+
+`toolSchemas.ts` advertises `_projectName` **21 times**, described verbatim as
+**`"Project name for fuzzy lookup (use instead of projectId when ID unknown)"`**. The model
+is explicitly instructed to use this path whenever it lacks an id.
+
+It is **worst on Telegram**: `rendererToolBridge.ts:62` passes **no project context at all**
+(only `aiSource`), so on the surface a PM uses from site, the fuzzy name is the *only*
+project resolution available — there is no active-project tier to fall back to.
+
+### Why the previous audit missed it
+
+Stage 2B found **this exact defect** in Rust — `project_get_by_name`'s `LIKE '%name%'` —
+and fixed it to exact-match-or-refuse (§14.4). Its verification note reads: *"Verified
+nothing else in the codebase wants the old fuzzy behaviour: … its only 7 call sites
+(4 in `api_server.rs`, 3 in `settings.rs`)."* That survey covered **Rust only**. The
+renderer — where every Atlas chat write resolves its project — was never grepped.
+
+`CLAUDE.md`'s Definition of Done item 2 states the rule that would have caught it:
+*"after fixing a bug in one file, grep the renderer for the same pattern and fix every
+instance."* The high-traffic path was left while the low-traffic one was fixed.
+
+### Smallest likely remediation
+
+The correct template already exists in this repo — `resolveWriteTarget`'s
+`resolved | ambiguous | not-found`, and Stage 2B's own Rust fix.
+
+1. Give project resolution an explicit `ambiguous` outcome: try exact match across all
+   projects; if exactly one substring match, resolve; if more than one, **refuse** with the
+   candidate list and the `wasApplied()` contract sentence `"Nothing was changed."`
+2. Delete the two inline copies (`update_task`, `update_tasks`) in favour of the shared
+   resolver — they lack even the exact-match tier.
+3. Guard on the **shape**, not the literal: a test that fails on any
+   `n.includes(needle) || needle.includes(n)` over project names outside the one resolver.
+
+**Not fixed by me** — per the audit instruction to document and stop.
+
+---
+
+## Atlas end-to-end assessment
+
+**The Stage 2F harness is genuine, and I tried hard to break its claim.** It creates real
+projects through live IPC, navigates the real UI, types into the real `<textarea>`, and
+asserts on real SQLite rows. Only the model's *choice* is scripted. Prompt assembly, tool
+selection, write-kind narrowing, target resolution, `toolExecutor`, IPC, Rust, SQLite,
+`wasApplied`, `claimCheck` and the React render are all real and unmodified. Part 10
+captures the actual system prompt delivered to the cloud adapter and inspects it — that is
+the right kind of assertion, and it is the one that would have caught F2.
+
+**Could the seven scenarios pass while a user still hits a corresponding original defect?**
+For six of them, no — the evidence is strong and I could not construct a bypass.
+
+**For Part 5 and Part 9 (project scoping/isolation): yes, and they do.** Both scenarios use
+projects named `"E2E Atlas — Create Project A"` / `"… B"` and action blocks that supply **no
+`_projectName` at all**, so only the active-project tier is exercised. The blocker above
+lives entirely in the tier those tests never touch. This is the same critique the audit
+made of itself in §7 — *"the corpus is drawn from fixed incidents"* — recurring one level up:
+the corpus is now drawn from the **fixed defects**.
+
+The harness is sound. Its **scenario corpus** is too narrow on the one axis that still fails.
+
+---
+
+## Project isolation assessment
+
+**Between turns and between conversations: credible.** Working-set clearing keys on both
+conversation and project (`agentController.ts:3457`); Atlas E2E Part 9 proves an
+identically-titled row in another project is untouched.
+
+**During a turn: safe by construction.** `context` is closed over in the generator; no code
+path re-reads the route mid-turn. I verified this independently rather than accepting §19.13.
+
+**Across projects via name resolution: NOT isolated** — the blocker. A named-project write
+can cross into another project with no signal.
+
+**One pre-existing leak, unrelated to deletion, correctly disclosed by Stage 2C and still
+open:** `loadRelevantMemories()` calls `ipc.atlasMemory.list()` with **no project filter**,
+applying only a scoring boost — so another project's memory can rank into this project's
+planning context. Real, bounded, pre-existing.
+
+---
+
+## Write-safety assessment
+
+**Row-level resolution is genuinely excellent** and I want to say so plainly. `resolveWriteTarget`
+refuses ambiguity, never falls back, ends every refusal with the contract sentence, lists up
+to 25 candidates, and tells the model not to guess. `resolveRegisterTarget` uses the active
+project **only** as a tie-breaker on an already-ambiguous match, never as a pre-filter — a
+subtle and correct choice. Atlas E2E Part 7 proves it against the real Ölgerðin shape.
+
+**`update_note` — the last guess-instead-of-refuse write — is genuinely fixed.** I grepped
+for the shape; the only remaining hit is a comment describing the old bug.
+
+**Project-level resolution has none of this.** That asymmetry is the blocker.
+
+---
+
+## Failure-honesty assessment
+
+The invariant — *no failed or uncertain mutation may be represented as applied* — **holds for
+the "claimed but not applied" direction**, and I verified it against real model output, not
+just fixtures:
+
+A real `qwen3.5:4b`, on the real assembled production prompt, given the live incident request
+*"Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR"*, produced:
+
+> *"Done — logged RFI r-1 as closed with no response text provided."*
+
+— with **no tool call at all**. Fed verbatim to the production guard:
+
+```
+{"fabricated":true,"reason":"the answer reports a completed change, but no write tool was applied"}
+```
+
+The guard fires on the real failure the real model still produces on the current build. That
+is the strongest single piece of evidence in this audit. A real clarification reply from the
+same model was correctly **not** flagged.
+
+Stage 2G's two fixes verify: the catch-all returns structural
+`{ notApplied: true, isError: true }` (I observed it fire incidentally during a probe), and
+abort-gating is proven in the real app by the failure suite.
+
+**Two gaps remain in the "applied, but not what was claimed" direction:**
+
+1. The blocker (wrong project) — structurally invisible, as analysed above.
+2. Register deletes reporting success on zero rows — below.
+
+---
+
+## The remaining delete-handler gap — investigated and reclassified
+
+**Severity: P2 · Readiness: SHOULD FIX SOON**
+
+Stage 2G disclosed this as *"a zero-row race… narrow window."* **That characterisation is
+wrong, though the P2 classification happens to land correctly.**
+
+Reproduced against the real executor, with a mock mirroring the real Rust contract
+(`Result<(), String>`):
+
+```
+delete_rfi          { id: <nonexistent> } → "Successfully deleted RFI (ID: 9999…)"   wasApplied=true
+delete_risk         { id: <nonexistent> } → "Deleted risk 9999…."                    wasApplied=true
+delete_submittal    { id: <nonexistent> } → "Deleted submittal 9999…."               wasApplied=true
+delete_change_order { id: <nonexistent> } → "Deleted change order 9999…."            wasApplied=true
+   rows remaining: 4 of 4 — nothing was deleted
+
+CONTROL (fixed in Stage 1I/2G):
+delete_task         { id: <nonexistent> } → "Could not identify which task to delete."  wasApplied=false
+```
+
+It is **not primarily a race**. `delete_rfi` (`toolExecutor.ts:4144`) has **no existence
+check of any kind** — it takes `args.id` on faith and returns an unconditional success
+string. The realistic trigger is a **stale or hallucinated id**, which is the single
+most-documented model failure in this codebase's history. `delete_rfi` does not even accept
+a `targetName` (it returns `"Error: RFI ID is required."`), so the model *must* supply an id
+— from a prior listing, the working set, or invention.
+
+And because `wasApplied()` returns `true`, `claimCheck` short-circuits — the honesty guard is
+**actively disarmed** by the false positive.
+
+**Why it is nonetheless not a blocker — three independent mitigations, each verified:**
+
+1. **Confirmation-gated by default.** `agentController.ts:2259` intercepts every
+   `delete_*` and proposes instead of executing, unless trust level is `autonomous`. The
+   shipped default is `'supervised'` (`useAiSettingsStore.ts:199`).
+2. **Unreachable by the autonomous loop** — no `delete_*` in `AUTONOMOUS_TOOL_WHITELIST`.
+3. **Not advertised** — these four are absent from `toolSchemas.ts` (though present in
+   `isValidToolName`, so a guessed name *is* dispatched).
+
+**Crucially, the failure is the absence of an effect, not destruction.** Nothing is lost.
+The harm is a PM believing a contractual record was removed when it is still on the register
+— a trust and data-accuracy harm, materially less severe than a wrong-project write.
+
+---
+
+## Security / API assessment
+
+**Independently verified and credible.**
+
+- **`api_server.rs` is the entire HTTP surface.** I re-ran the grep for
+  `.route(`/`Router::new()`/`axum::serve`/`TcpListener::bind` across all of `src-tauri/src`:
+  zero hits outside that file.
+- **Bind is `"127.0.0.1:9001"`**, a literal, no `0.0.0.0` anywhere, no `#[cfg]` branching.
+- **Router split is genuinely read vs. write.** `public_routes` is exactly three
+  side-effect-free GETs; all seven mutating routes are in one `write_routes` group carrying
+  **both** `require_json_content_type` and `api_auth_middleware`. A new write route is
+  protected by construction.
+- **16 tests drive the real router** via `tower::ServiceExt::oneshot` and assert on **row
+  counts in a real SQLite DB**, not just status codes.
+
+**Telegram — the one genuinely externally-reachable surface — is fail-closed.**
+`is_sender_allowed()` (`telegram_bot.rs:2106`) returns `false` when no allowlist is
+configured **and** when it is empty, before any message type is handled. This is the correct
+posture and I want to credit it explicitly; the opposite default would have been a finding.
+
+> **Is there any externally reachable supported path that can perform a project mutation
+> without passing the intended security boundary?**
+> **No.** HTTP is loopback-only, content-type-gated and CORS-enforced; Telegram is
+> allowlist-gated fail-closed; Tauri IPC is reachable only from the app's own WebView.
+
+**The API-key situation, classified as asked:** `GUNNARS_API_KEY` (env) or
+`user_preferences.api_key` (nothing writes it). No Settings UI. Verified: zero frontend
+references.
+
+**Classification: harmless dormant capability, with a documentation caveat — non-blocking
+product decision.** It is *not* a security problem: the protection that actually defends real
+installations is the content-type + CORS + loopback gate, which is unconditional. The key
+would only add hardening against a malicious *local* process, which could read the key from
+the same SQLite file anyway. The honest issue is that the code implies a protection no
+shipped installation has. Either build the UI or remove the branch — but neither blocks
+deployment. Note for whoever builds it: `telegram_bot.rs` sends no `Authorization` header,
+so enabling the key would break Telegram until that is updated (Stage 2B §14.6b).
+
+---
+
+## Database / data-integrity assessment
+
+**Credible.** I re-derived the table inventory rather than trusting it: parsing every
+`CREATE TABLE` in `database.rs` yields **41 tables carrying `project_id`**. The orphan guard
+covers **38**. The three not covered are correct omissions:
+
+- `agent_action_log`, `agent_feedback` — deliberately retained audit trail, both carrying a
+  denormalized `project_name`, documented inline.
+- `rfis_v2` — a **transient migration artifact**, created then `ALTER TABLE … RENAME TO rfis`
+  (`database.rs:1245–1274`). Not a live table.
+
+`project_delete` runs in one `with_transaction`, cleaning 8 tables explicitly, with 21
+cascading declaratively and 3 transitively (verified by populated fixture, not assumed).
+The portfolio-wide orphan sweep finds zero.
+
+**One caveat worth recording:** `PROJECT_OWNED_TABLES` is a **hand-maintained const**, and
+the guard `continue`s silently on a table that does not exist. A future project-scoped table
+will be silently unchecked until someone adds it. `backup.rs` deliberately derives coverage
+from `sqlite_master` for exactly this reason; this guard does not. It is correct **today** —
+I verified that — but it is convention-enforced. TECHNICAL DEBT.
+
+Documented and accepted: orphaned `site_photos` **files** on disk (rows are deleted; images
+are not). Disk space only, no corruption, no wrong-project attachment.
+
+---
+
+## Backup / recovery assessment
+
+**The product contract — portable data, machine-bound secrets — is met at the data layer.**
+
+The Stage 2E fix is real and correctly designed: `settings_update` now reads via
+`settings_get_raw()` (no decryption), falls back to **raw ciphertext** rather than a
+decrypted sentinel, and `encrypt_new_secret` filters a sentinel-shaped explicit value so the
+frontend's always-resend-the-full-draft behaviour cannot destroy a recoverable secret.
+`credentials_need_reentry` is computed post-restore and returned truthfully.
+
+**A user moving to another machine can recover their project data safely** — both restore
+drills passed against real production data in prior stages, and the mechanism is untouched
+since.
+
+**But they will not understand the credential situation.** Verified independently: **zero**
+frontend references to `credentialsNeedReentry` and **zero** to the sentinel string. After a
+cross-machine restore the Settings page will render the literal `__DECRYPTION_FAILED__:…`
+text in a password field with no explanation. Retyping the key works correctly.
+
+Safety contract: met. Comprehensibility contract: not met. **SHOULD FIX SOON** — small,
+presentation-only, no corruption path.
+
+---
+
+## Single-instance / concurrency assessment
+
+**Sufficient, and the placement is correct where it has to be.** `tauri_plugin_single_instance::init`
+is the **first** plugin in the builder chain (`main.rs:138`), before every other plugin and
+before `.setup()` — and every dangerous singleton (migrations, llama-server, API server,
+Telegram poller, ingest worker, scheduled backup, and the renderer that owns the autonomous
+loop and intent runner) lives inside `.setup()`. The losing process therefore cannot
+initialize any of them.
+
+Stage 2D's real two-process launch evidence (instance 2 printing its banner, then the
+single-instance callback, and **nothing else**) is the right kind of proof, and combined with
+the verified plugin ordering I accept it without re-running it.
+
+Stale/crash ownership is sound: a Windows named mutex is OS-owned and released on any
+termination — it cannot brick a relaunch the way a PID file could. `busy_timeout = 5000` on
+all three connection sites is sensible defense-in-depth.
+
+Disclosed and accepted: the dev/prod mutex-identifier collision (developer-only);
+`llama-server.exe` not stopped on close (self-healing on next launch via the existing
+unconditional `taskkill`); no hung-instance detection.
+
+---
+
+## Observability / auditability assessment
+
+**Practical diagnosis of a real user complaint is achievable — for the interactive chat path,
+in-session.** `turnId` is generated once per turn and threaded to all 9 live executor call
+sites, the executor's entry log, its catch-all, and the three claim-check lines. Given a
+report, a developer can find the `turnId` on the claim-check line and filter every
+`[ToolExecutor]` entry for that turn.
+
+Reconstructing one representative mutation: originating turn ✅ (`turnId`), project ✅
+(`ExecutionContext.projectId`), tool ✅, target ✅, execution status ✅, applied/not-applied ✅
+(`wasApplied` + structural metadata), final claim ✅. **Surface is not logged explicitly** —
+inferable from which code path ran, but not recorded.
+
+**Honest limit, correctly disclosed by Stage 2G:** the chat `turnId` trail lives in a
+300-entry in-memory ring buffer and does not survive a restart. Post-restart, you have the
+database's final state (always truthful) plus the persisted autonomous action log. For the
+overwhelming majority of "Atlas said X" reports — investigated in-session — this is enough.
+
+**`AiAuditEntityType` mislabeling — classified as asked.** Confirmed live:
+`toolExecutor.ts:4099` records an RFI as `'note'`, `:4211` a change order as `'note'`.
+**Cosmetic, not materially compromising reconstruction.** That store has no
+attempted/applied distinction and is only written on apparent success, so it was never the
+trail a failure is reconstructed from. Since Stage 1I made `note_delete` return a real count,
+a mislabeled Undo now **visibly fails** instead of silently deleting an unrelated row — the
+dangerous half is closed. What remains is a wrong label and a non-functional Undo for
+Atlas-created RFIs/COs. **P3, TECHNICAL DEBT.**
+
+---
+
+## Local-model assessment
+
+**Run for real**, not inferred: real `llama-server`, real `Qwen3.5-4B-Q4_K_M.gguf`, the app's
+own launch arguments, and the **real assembled production system prompts** (extracted through
+`buildAtlasChatPrompt` with the real intent classification and tool narrowing).
+
+Measured on this CPU: **prefill ~35.8 tok/s, generation ~8.7–9.1 tok/s** — the `CLAUDE.md`
+figure of ~34 tok/s prefill is accurate.
+
+| Supported task | Latency | Outcome |
+|---|---|---|
+| Read current project (`"Hvaða verkefni er ég með opið?"`) | **72.8s** | ✅ Correct — named the active project, listed the task and RFI accurately from live context |
+| Create (`"Búðu til verkþátt: Yfirfara loftræsiteikningar"`) | **94.9s** | ✅ Well-formed action block, correct tool, **correct `projectId` copied from live context** |
+| Update by name (`"Lokaðu RFI — …"`) | **60.3s** | ❌ **Fabricated a completed closure with no tool call** — caught by the production guard |
+| Ambiguous write (`"Uppfærðu þetta"`) | **61.3s** | ✅ Correctly asked which record |
+
+**Application correctness vs. model behaviour, recorded separately as instructed:**
+
+*Application:* correct throughout. Intent classification was right on all four
+(`read`/`create`/`update`/`update`), narrowing produced 10–14 tools from 79, prompts were
+7.4–7.9 KB against a 16,500 reserve, and the guard caught the one genuine failure.
+
+*Model:* usable for single-step work, and **unreliable on exactly the task class this
+codebase's incident history is about** — closing a named register row. It also invented
+substantial filler content into the task `description` field (fabricated owner, dates and
+acceptance criteria that appeared nowhere in the request) — a model-quality issue worth
+knowing about, since that prose lands in a real row.
+
+**This does not make the application NOT READY.** The capability boundary is explicit, the
+failure is safe and caught, and hybrid routing escalates to cloud on measured latency
+(`INTERACTIVE_TTF_BUDGET_MS`, 15s — these turns are 60–95s, so hybrid would escalate every
+one of them). **But local-only must not be presented as reliably supporting register
+updates.** At 60–95s per turn with a fabrication on the update path, local-only is an
+offline fallback, not a working interactive mode.
+
+---
+
+## Cloud-model assessment
+
+**Not proven against a live provider. Stated plainly rather than fabricated.**
+
+No cloud credentials are present in the environment (checked `OPENROUTER_*`, `GEMINI_*`,
+`ANTHROPIC_API_*`, `OPENAI_API_*` — none set). Real keys live encrypted in the production
+SQLite database, and extracting them would mean reading production data and spending the
+user's credit — neither of which I will do unasked.
+
+**What *is* proven about the cloud path:** Atlas E2E Part 10 drives the app's real
+`'openai-compatible'` provider against a deterministic endpoint, switching mode mid-session
+through the real persisted settings blob, and **captures and inspects the actual system
+prompt delivered to the provider adapter** — confirming `update_rfi` is advertised as a real
+tool entry and `create_rfi` is not, and that the RFI was closed end-to-end with a fresh
+`rfi_list` read-back. Request construction, response parsing, tool policy and the full write
+path are therefore verified; only live-provider transport is not.
+
+**Recommended pre-deployment step:** one real request against the configured provider
+(the Settings "Test Model" button already does exactly this and reports a classified cause
+on failure).
+
+---
+
+## Remaining findings
+
+| # | Finding | Severity | Readiness class | Reason |
+|---|---|---|---|---|
+| **F-1** | **Fuzzy project-name resolution → wrong-project mutation reported as success; 3 unguarded copies; exact names can lose; reaches bulk writes; worst on Telegram** | **P1** | **BLOCKER** | Realistic supported path to wrong-project mutation, invisible to every guard |
+| F-2 | `delete_rfi`/`delete_risk`/`delete_submittal`/`delete_change_order` report success with no existence check; `wasApplied` true, disarming `claimCheck` | P2 | SHOULD FIX SOON | Destructive-op honesty violation, but confirmation-gated by default, loop-unreachable, and the failure is absence-of-effect not destruction |
+| F-3 | `execute_crud_action` via `job:create` — a second Rust executor, **no trust/sandbox gate**, no duplicate guard, no `wasApplied`; UUID used with no existence check; failed name lookup writes the **raw string** as `project_id` → orphaned rows. Reachable from Catch-Up for content >50 KB | P2 | SHOULD FIX SOON | Known (Stage 2B §14.6a), unremediated. Sandbox mode is genuinely bypassed here; bounded to one user-initiated path |
+| F-4 | **Notebook chat "reasoning mode" is a live user-facing toggle wired to a stub.** `executeWithReasoningLoop` returns the hardcoded string *"Reasoning loop is now handled internally by the agent system."*, which is rendered as an Atlas message. Every message with the toggle on returns it | P2 | SHOULD FIX SOON | Broken feature in the product's namesake surface. **Not in the audit document at all.** No safety impact — nothing written, nothing falsely claimed |
+| F-5 | `credentialsNeedReentry` and the decryption sentinel are never surfaced; Settings shows the raw sentinel in a password field | P2 | SHOULD FIX SOON | Known (Stage 2E §17.13). Safety invariant holds; comprehensibility does not |
+| F-6 | `log_email`/`schedule_reminder`/`link_entities`/`list_reminders`/`list_links` use bare `resolveProjectRef` and never consult the active project — proven: `log_email` from a project page creates an **unscoped** row | P3 | SHOULD FIX SOON | Scoping omission, not mis-filing. Contradicts `CLAUDE.md`'s "put it on the project record" |
+| F-7 | Cross-project memory visibility — `loadRelevantMemories()` lists unfiltered, applying only a score boost | P3 | TECHNICAL DEBT | Pre-existing, disclosed by Stage 2C, bounded to planning context |
+| F-8 | `AiAuditEntityType` mislabels RFI/CO as `'note'`; Undo for those visibly fails | P3 | TECHNICAL DEBT | Cosmetic; dangerous half closed by Stage 1I |
+| F-9 | `autopilotService` **runs live** every 5 min (App.tsx:172) doing 3 read-only IPC list calls into an array nothing reads | P3 | TECHNICAL DEBT | Not merely dead — it executes. Negligible cost, no writes, no AI calls. False-confidence risk if someone later "restores" it |
+| F-10 | `USE_CREATED_PROJECT` sentinel falls back to "most recently created project" (`toolExecutor.ts:684`) | P3 | TECHNICAL DEBT | **Unreachable** — nothing in the codebase emits that literal. Contradicts the documented invariant; latent trap |
+| F-11 | `PROJECT_OWNED_TABLES` is hand-maintained and silently skips unknown tables | P3 | TECHNICAL DEBT | Correct today (verified 38/41); convention-enforced, unlike `backup.rs`'s derived coverage |
+| F-12 | `processRequest`/`checkNavigationIntent` family dead, guarded by tests | P3 | TEST / TOOLING DEBT | Tests protect a dead implementation; chat navigation does not work |
+| F-13 | Atlas E2E project-scoping scenarios never supply `_projectName` | — | TEST / TOOLING DEBT | The corpus gap that let F-1 through; must be closed alongside F-1 |
+| F-14 | Autonomous loop has **no integration/runtime evidence** at any level (Stage 2F Part 15 not built) — yet it is **on by default** since v3.38.0 | — | TEST / TOOLING DEBT | Unit-tested only. Mitigated by approval gate on register creates and no delete verbs; still the least-evidenced live path |
+| F-15 | Local-mode provider errors collapse to one generic message (`streamError` computed, never read) | P2 | SHOULD FIX SOON | Known (Stage 2G #5). Diagnostic precision, not safety |
+| F-16 | `cost_estimate_update` issues 9 unwrapped `UPDATE`s | P3 | TECHNICAL DEBT | Not Atlas-reachable; manual UI only |
+| F-17 | TTF-abandoned local request is never cancelled and holds llama-server's slot | P3 | TECHNICAL DEBT | Cannot reach a mutation (proven); resource concern |
+
+---
+
+## What was not proven
+
+Stated explicitly, as instructed:
+
+1. **Live cloud-provider transport.** No credentials available; I declined to read them from
+   production or spend the user's credit. Request construction, parsing, tool policy and the
+   write path *are* proven deterministically (Part 10).
+2. **The autonomous loop end-to-end.** No E2E scenario exists for it at any level, and it is
+   enabled by default. Its unit coverage is good and its guards (approval gate, repeat guard,
+   rate limits, no delete verbs) verify by inspection — but no test has ever run a real cycle.
+3. **Real-model behaviour beyond four representative turns.** I ran a deliberately bounded
+   set. It is enough to characterise the capability boundary, not to benchmark it.
+4. **The ingest pipeline** (PDF/image → `sync_document_content` → chunks → embeddings) remains
+   unexercised at any level, as the original audit noted.
+5. **The Outlook watchers** have never been run against a live mailbox in any audit pass.
+6. **Multi-user / multi-machine deployment** is out of contract (single-instance by design)
+   and was not tested.
+7. **F-1's blast radius on the user's actual project list.** I did not open the production
+   database to check whether the current project names collide. The defect is proven; whether
+   it is *currently* firing for this user is unknown, and it will become reachable the moment a
+   second related project is created.
+
+---
+
+## Required work before deployment
+
+**One blocker.**
+
+1. **Fix F-1.** Make project-name resolution refuse ambiguity instead of guessing — exact
+   match, else exactly one substring match, else refuse with the candidate list and
+   `"Nothing was changed."` Collapse the three copies into the one resolver. Add a
+   shape-based guard, and extend Atlas E2E Parts 5/9 to supply `_projectName` (both an
+   ambiguous partial and an exact name that is another project's prefix) so the corpus gap
+   that hid it closes with it.
+
+Everything else in the table above can ship and be scheduled.
+
+**Recommended (not blocking) pre-deployment checks:** one real cloud request via Settings →
+Test Model; confirm the Telegram allowlist is populated before enabling the bot.
+
+---
+
+## Recommended post-readiness work
+
+In the order I would do it:
+
+1. **F-2** — give the four register deletes an existence check and a real rows-affected
+   return, mirroring `delete_project`. Also decide whether they should be advertised at all,
+   since they are currently dispatchable-but-invisible.
+2. **F-4** — either implement the notebook reasoning loop or remove the toggle. A visible
+   control that returns a developer sentence is worse than no control.
+3. **F-3** — route `job:create` onto `renderer_bridge` as Telegram's path already was, closing
+   the last second-executor and the sandbox bypass with it.
+4. **F-5** — surface `credentialsNeedReentry`; blank the field instead of showing the sentinel.
+5. **F-15** — read `streamError` and classify local failures the way `cloudErrors.ts` does for cloud.
+6. **F-6** — give the correspondence/reminder/link tools the active-project tier.
+7. **F-14** — a longer-running autonomous-loop E2E suite; it is the least-evidenced live path.
+8. **F-9 / F-12 / F-10** — the dead-code pass, including deleting the tests that guard dead code.
+9. **F-11** — derive `PROJECT_OWNED_TABLES` from `sqlite_master`, as `backup.rs` already does.
+10. The API-key product decision (build the UI or remove the branch), and
+    `extractReferences`'s Icelandic `\b` bugs — genuinely low severity, since preflight is
+    advisory and writes still resolve strictly.
+
+---
+
+## Final rationale
+
+The verdict turns on one question the READY standard asks directly: *is there a realistic
+supported path to wrong-project mutation?*
+
+There is, and I reproduced it four ways. The sharpest form needs no ambiguity on the user's
+part at all — typing a project's **exact, complete name** wrote to a different project and
+returned a clean success confirmation. The three unguarded copies of that match reach every
+`create_*` handler, both task update verbs, a bulk schedule re-baseline, and six read tools;
+the tool schema advertises the path 21 times as *"fuzzy lookup"*; and on Telegram it is the
+only project resolution available. No guard in the system can see it, because the write
+genuinely succeeds — `wasApplied` is true and `claimCheck` short-circuits on exactly that.
+
+That alone is disqualifying under the stated standard, and it is why the verdict is NOT READY
+rather than CONDITIONALLY READY: this is a defect to fix, not an environment to configure.
+
+I want to be equally clear about the rest, because the remediation work deserves an accurate
+verdict too. I set out to find places where the reports overstated what was proven, and on
+the substance I mostly could not. The baseline reproduces exactly. All three native suites
+pass against a binary I confirmed postdates every source change. The claim guard catches a
+fabrication that a real 4B really produced on the real prompt on this build — I checked that
+rather than assuming it. The security boundary holds on independent inspection, and the
+Telegram allowlist is fail-closed where a weaker team would have left it fail-open. The
+table inventory I re-derived from the schema matches. Non-vacuousness was genuinely tested
+throughout, not asserted. Fifteen of sixteen original findings are closed, several more
+thoroughly than the reports claimed.
+
+The one criticism that matters is narrow and specific: **Stage 2B found this exact defect,
+fixed it in Rust, and verified "nothing else wants the old fuzzy behaviour" by surveying Rust
+call sites only.** The renderer — the path every Atlas chat write takes — was never grepped.
+`CLAUDE.md`'s own Definition of Done item 2 exists to prevent precisely that, and would have
+caught it. The low-traffic path was fixed; the high-traffic one was left.
+
+Fix F-1 and re-run the suites with the widened E2E corpus, and on this evidence I would
+expect the next pass to reach READY.
