@@ -1,0 +1,652 @@
+# Atlas Evolution Plan
+
+**Status:** Draft for review. No production behavior changes until this is read and approved —
+per Phase 3 of the direction that produced this document, implementation does not start from
+this file alone.
+**Branch:** `feature/atlas-evolution`, branched from tag `atlas-verified-ready-2026-09-17`
+(commit `8a8f08f`)
+**Date:** 2026-09-17
+**Author role:** planning pass following the independent round-4 readiness audit
+**Supersedes:** any earlier "Atlas Improvement Plan" referenced in prior sessions — this document
+replaces it. Do not implement that one; it was written before the readiness audit and does not
+reflect what the audit proved about the 4B's real failure modes or the trusted-project-scope
+mechanism that now exists.
+
+This plan was deliberately NOT written by transcribing the direction that requested it. Every
+section below was checked against the actual current source (file:line, not recollection) before
+being written, and several sections revise the requested structure where the real codebase
+disagreed with the assumption behind it — each revision is called out inline.
+
+---
+
+## 1. Verified baseline
+
+Tag **`atlas-verified-ready-2026-09-17`** at commit `8a8f08f` (one docs-only commit after
+`2fcbaef`, the audited commit itself). Verdict: **READY** per `FINAL_READINESS_AUDIT.md`'s
+independent round-4 re-verification — a separate pass from the implementing engineer, using its
+own 28-case adversarial matrix and a verbatim pre-fix copy of `entityPreflight.ts` for the
+red/green proof, not the existing test names.
+
+At this baseline: `npx tsc --noEmit` 0 errors; `npm run test` 1577/1577 across 90 files;
+`cargo test -- --skip export_bindings --test-threads=1` 117 passed/0 failed/4 ignored; a fresh
+v3.55.0 release build; all three native `.e2e-tauri` harnesses (`smoke.mjs`, `atlas-e2e.mjs`,
+`atlas-e2e-failures.mjs`) green. tsc and vitest were re-run on `feature/atlas-evolution` itself
+after branching (both clean) — cargo test / the release build / the e2e harnesses were not
+re-run, since nothing but two `.md` files changed between the audited commit and this branch's
+tip; re-running multi-minute native suites against a no-op source diff would prove nothing the
+audit didn't already prove hours earlier.
+
+**READY means no known production blocker, not zero defects.** Two residuals were opened by the
+round-4 verification itself (R-1, R-2) and every prior P2/P3 finding stands, unfixed, by design —
+see §2.
+
+One correction to the standing documentation, found while grounding this plan: root `CLAUDE.md`'s
+§5 header says "Schema v29"; the actual latest migration is **v30** (`events.outlook_entry_id`,
+for Outlook-calendar dedup — CLAUDE.md's own coordination section already describes it correctly
+elsewhere, so this is a stale header line, not a wrong fact). Not fixed as part of this plan
+(out of scope for a planning document); worth a one-line correction next time that file is
+touched.
+
+## 2. Remaining post-READY backlog
+
+Full detail, priority classification and fix direction for every open finding: `POST_READY_BACKLOG.md`
+at repo root. Summary of what matters most for this plan specifically:
+
+- **R-1 (P2, HIGH PRIORITY here)** — `preflightProject()` collapses "explicitly named but
+  ambiguous" and "nothing named at all" into the same `null` return. Confirmed directly in
+  `src/renderer/lib/atlasRuntime/entityPreflight.ts`: every refusal path (no match, >1 independent
+  match, the F-29 `unsafe`-nesting veto) returns plain `null` — there is no distinct ambiguous
+  signal anywhere in the type. §8 explains why this matters more once Missions/Routines exist than
+  it did for a single chat turn.
+- **R-2 (P3)** — `link_knowledge_base_to_project`/`unlink_...` bypass trusted scope entirely, but
+  are gated-and-unadvertised (unreachable by the model today). Same "gated but unadvertised legacy
+  handler" shape as prior findings; low urgency because unreachable.
+- **F-14** — the autonomous loop has no integration/runtime evidence beyond unit tests despite
+  being on-by-default since v3.38.0. This is the same gap §14 identifies for Missions/Routines —
+  worth closing once, generically, rather than twice.
+- Everything else in the backlog is independent of this plan and does not block any phase below.
+
+Do not fix any of these directly on `feature/atlas-evolution` as drive-by work. If a phase below
+needs one fixed first (R-1 does, per §16 step C), it gets its own commit with its own regression
+test, same discipline as everything in `FINAL_READINESS_AUDIT.md`.
+
+## 3. Product vision — one Atlas
+
+Non-negotiable, restated because everything below has to fit inside it: the user interacts with
+**Atlas**, one identity, always. Never a user-facing "RFI Bot," "Schedule Bot," "Risk Bot," or any
+other named sub-agent. This already has real architectural teeth in this codebase — `atlasPrompt.ts`
+assembles every surface's system prompt from the same layered directive files
+(`src/renderer/directives/`), and `atlasIdentityCoverage.test.ts` fails if any user-visible output
+path declares its own persona instead of going through `buildAtlasAgentPrompt`/`buildAtlasChatPrompt`/
+`buildAtlasLoopPrompt`. Missions, Routines, Skills and bounded Workers are **internal execution
+mechanisms** — the same discipline that already keeps Atlas one identity across chat, the
+autonomous loop, Telegram and background agents extends to whatever runs inside a Mission or a
+Skill. If a Skill or Worker ever needs to produce user-facing text, it goes through
+`buildAtlasAgentPrompt` like everything else, not a bespoke prompt.
+
+## 4. Current architecture — what already exists
+
+This section states facts, verified against source, not the aspirational picture. Read this before
+proposing anything that duplicates a piece already here.
+
+**Per-turn pipeline** (chat, either surface): `atlasRuntime/intent.ts`'s `classifyTurn()` derives
+`TurnIntent` (verb, write-kind, register references, language) from the raw message →
+`atlasRuntime/routing.ts`'s `routeTurn()` decides local/cloud, now latency-aware via a measured
+per-machine TTF EMA, not just shape-scored → `atlasRuntime/entityPreflight.ts`'s
+`preflightProject()`/`preflightEntities()` deterministically resolve an explicitly-named project
+and/or row **before inference**, from the raw message, never from model output →
+`atlasRuntime/toolSelection.ts`'s `selectTools()` + `applyWriteKindConstraint()` narrow the tool
+catalogue handed to the model, correctness-constrained (a turn that can only be an update is never
+offered `create_*`) not just a token-budget optimization → the model runs → tool calls are parsed
+by a **structured** parser (JSON-object or fenced-block, both requiring a `name`/`tool` key — there
+is no path from bare prose to a mutation, confirmed deleted at `2fcbaef`) → each call executes
+through `toolExecutor.ts`'s single `execute()` entry point, carrying an `ExecutionContext` built
+once per turn (`toolExecutor.ts:835-882`: `projectId`, `namedProjectId?`/`namedProjectName?` from
+preflight, `lastCreatedProjectId`/`lastCreatedTaskId`/etc., `turnId`, `rawUserMessage`,
+`aiSource`) → register/task/project writes resolve their target through `resolveTargetProject()`
+/ `scopeTasksToNamedProject()` / `matchProjectIdentity()` / `resolveRegisterTarget()`
+(`targetResolution.ts`), which refuse rather than guess and never accept a lone model-supplied id
+that disagrees with `namedProjectId` → the real row is read back for the confirmation, never the
+request parameters → `wasApplied()` (`toolOutcome.ts`) is the one predicate every surface checks
+before announcing success → `atlasRuntime/claimCheck.ts`'s `checkTurnClaim()` runs after the turn
+completes and catches the case `wasApplied()` structurally cannot see: a fluent claim of a
+completed change with **no tool executed at all** (`fabricated`/`announcedOnly`/`unattempted`
+verdicts, most-severe-wins ordering).
+
+**Autonomous loop pipeline**: `observationLayer.ts` (all registers + Outlook watchers + memory) →
+`planningLayer.ts` builds the prompt (identity + standards, no chat behaviour layer), enforces
+`AUTONOMOUS_TOOL_WHITELIST` (a flat `Set` of 49 tool names, `autonomousAgent/types.ts:333-406`,
+organized only by inline comments into groups — core CRUD, scaffold, reads, PM writes/updates,
+procurement, coordination, communication, contacts, correspondence/deliverables/calendar/links)
+and discards the **whole plan** on the first step naming a tool outside it → `executionLayer.ts`
+checks `APPROVAL_REQUIRED_TOOLS` (10 tools: `scaffold_project_comprehensive`, `refine_scaffold`,
+`create_project`, and the register-create tools that are both whitelisted for the loop AND
+genuinely contractual — `create_rfi`/`create_transmittal`/`create_change_order`/`create_risk`/
+`create_submittal`/`create_procurement_package`/`create_coordination_milestone`) — a match emits
+`agent:approval_required` on `eventBus`, renders as an inline chat card or a Telegram ✅/❌
+keyboard via `ApprovalCard.tsx`, and the actual tool call **does not reach `toolExecutor` until
+approved**; approving calls `executeApprovedAction()` → `_executeStep()` directly, bypassing the
+gate a second time deliberately (it already passed once) → `repeatGuard.ts` hard-suppresses
+repeats per verb family before anything executes → `reportingLayer.ts` logs the action
+(`isSignificantAction()` = "not in the small `READ_ONLY_TOOLS` set," so a new write tool narrates
+itself by default without a matching allowlist entry) and delivers via `atlasMessenger.ts`'s
+presence-aware ladder (chat bubble / OS toast / Telegram, by `presence.ts`'s resolution).
+
+**The approval boundary already encodes the right principle for §11**: it is not "create vs.
+update," it is "does this create a new contractual/external record." `create_task`/`create_note`/
+`create_event` are whitelisted with no approval; register-update tools are whitelisted with no
+approval ("updating existing records" — inline comment, `types.ts:363`); `add_bidder` and
+`create_interface` are explicitly commented as deliberately low-stakes exceptions. This is a
+coherent, already-working design, not a gap to fix.
+
+**Deferred work primitive**: `scheduled_intents` (schema v25, unchanged since) —
+`id, project_id (FK, nullable), kind (default 'reminder'), title, detail, fire_at, condition_type
+(default 'always'), condition_target_id, action (default 'notify'), action_payload, status
+(default 'pending'), fired_at, result_summary, created_at, updated_at`. `project_id` is a real FK
+to a canonical id, never a fuzzy name — this table already does the one thing §8 insists on.
+`condition_type` has **five** values in the generated binding
+(`src/renderer/lib/bindings/ScheduledIntent.ts`): `always | task_open | rfi_unanswered |
+deliverable_not_issued | event_upcoming`. `intentRunner.ts` (224 lines) implements real logic for
+the first four; `event_upcoming` falls through `conditionStillHolds()`'s `default` arm and just
+fires, unconditionally — the schema anticipated a calendar-triggered deferred intent
+(`calendarWatcher.ts` is the obvious source) and nobody finished wiring it. Nothing in the app
+creates that condition type today, so this is a live gap with zero blast radius — see §16 step D.
+This table has **no recurrence concept at all**: it fires once, moves to `fired`/`expired`/
+`cancelled`, and is done. That absence is the single most important fact for §6.
+
+**Other primitives worth knowing exist**: `entity_links` (v25) — generic
+`from_type/from_id → to_type/to_id, relation` edges, bidirectional lookup, `link_entities`/
+`list_links` tools (the latter omits the `context` parameter the former passes to
+`resolveProjectRef` — a small trusted-scope inconsistency on a read path, not a write; worth
+folding into whichever future pass touches this file, not urgent enough for its own backlog
+entry). `projectProfile.ts` — durable per-project facts (contract type, client disposition, phase,
+priority notes) inside the existing `projects.metadata.profile` JSON, no dedicated table, no
+migration, read into every planning cycle, never decays, never competes with other projects for a
+ranked slot the way `atlas_memory` does. `DATA_CHANGED_EVENT` (actually `'gunnars:data-changed'` in
+`lib/constants.ts`, not `eventBus.ts`) — generic `{type, action, id?, projectId?}`, ~155 emit call
+sites (almost all in `toolExecutor.ts`), ~25 listener registrations. This is the substrate §9
+builds on, not replaces.
+
+## 5. What Grok-style concepts actually add — and what to reject
+
+Stripped of branding, the useful ideas are: (a) work that persists and keeps running after the
+triggering conversation ends; (b) recurring procedures that don't need to be re-explained every
+time; (c) reusable named procedures with a defined contract instead of ad hoc tool improvisation
+every turn; (d) narrowly-scoped execution contexts instead of one generalist seeing everything.
+
+What this codebase already has, in a different shape: the autonomous loop IS persistent
+background work (a) — one global cycle per app instance, urgency-paced, not user-nameable or
+per-objective. `scheduled_intents` IS a deferred/conditional commitment, but strictly one-shot, not
+recurring (b). Ad hoc tool improvisation (c) is the norm everywhere — `costEstimate/`,
+`scheduling.ts` and `handoverService.ts` are already pure, deterministic, tested modules that
+LOOK like Skills but aren't registered as a first-class concept anywhere; nothing today does
+bounded, validated model inference as a reusable named procedure. Narrow execution scope (d) does
+not exist for LLM calls at all — every autonomous cycle and every chat turn talks to the same
+generalist Atlas with a (narrowed, but still broad) tool catalogue; there is no notion of spinning
+up a small-context specialist for one bounded question.
+
+So the genuine gaps are (b), a formalized (c), and (d) — not (a), which already exists and works.
+
+**What to explicitly reject**: Grok's persistent-computer/browser-driving model. This app's tools
+are structured APIs over a database this codebase has spent an entire audit cycle proving is
+authoritative over project identity, entity identity and write success — never the model. A
+browser/computer-use worker is, by construction, a worker whose "tool" is an unconstrained UI it
+can click anything in; there is no `resolveTargetProject()` for a browser session. If external
+automation is ever wanted (contractor portals, municipal tender systems — §13 of the original
+direction, correctly deferred there), it stays on the far side of a hard boundary: an external
+worker returns a validated RESULT, never a tool call, and that result re-enters through the exact
+same `toolExecutor`/`resolveTargetProject` gate as everything else. Not in scope for any phase
+below.
+
+## 6. Missions vs. Routines vs. Deferred Intents
+
+The three-way distinction the requesting direction draws is right, and the codebase's actual gap
+is narrower than it looks: **`scheduled_intents` already is the Deferred Intent primitive**,
+correctly project-scoped by canonical id, with a working condition-evaluation model
+(`conditionStillHolds()`) for four of its five declared condition types. Nothing needs to be built
+for "remind me tomorrow if RFI-031 is still unanswered" — it exists, works, and is guarded
+(`intentRunner.test.ts`).
+
+**Routine** ("every Monday, review unanswered RFIs that may affect the next two weeks") is a
+Deferred Intent that recreates itself. The schema has no recurrence field at all — this is the one
+real structural gap, and it is small: a nullable `recurrence` spec (interval or day-of-week/cron-
+lite) plus a `next_fire_at` the runner advances after each fire, instead of moving to `fired` and
+stopping. A Routine is a `scheduled_intent` with `recurrence` set; nothing else about the row
+changes shape.
+
+**Mission** ("keep watching RFI-031 until an acceptable response arrives or work starts") is
+harder, and the honest architectural observation is that it is **structurally the same evaluate-a-
+condition loop `scheduled_intents` already runs**, just kept open instead of closed after one
+firing, and able to invoke a Skill rather than only `notify | escalate_task | create_task`. A
+Mission is not a timer; it is a Deferred Intent whose `condition_type` evaluation, instead of
+ending the row's life, decides at each check-in whether to act, re-arm for the next check-in, or
+close (satisfied or abandoned) — with an explicit exit condition using the exact same condition
+vocabulary (`rfi_unanswered`, etc.) a Deferred Intent already expresses.
+
+**Recommendation — do not build three parallel tables or three parallel runners.** That repeats
+the "two independent copies of a safety rule drift" failure this codebase's own audit history is
+full of (rfiStatus/riskStatus/taskStatus each needed their own remediation for exactly this
+reason). Extend `scheduled_intents` with a `kind` discriminator that actually distinguishes
+`deferred | routine | mission` (today `kind` exists but only ever holds `'reminder'` — nothing
+else has been built against it yet, so widening it is a pure addition, not a migration of live
+data) and let one runner branch on it. This is a structural bet, not yet a committed schema — see
+§13 for what's designed vs. decided, and §16 for why Routine (the smallest delta: add recurrence,
+keep everything else) is the first one built, before Mission (the hardest: open-ended lifecycle,
+Skill invocation) is attempted at all.
+
+**Product surface**: the requesting direction's "Atlas Commitments" unified view is right, and
+falls out naturally if the backing store is genuinely one table with a `kind` field — the UI
+doesn't have to reconcile three APIs, it groups one list by `kind`.
+
+## 7. Skills architecture
+
+**What already exists that is Skill-shaped, unregistered**: `lib/costEstimate/` (vísitala uplift,
+version diff, reconciliation — pure, tested, deliberately never done by the model) and
+`scheduling.ts` (forward-pass re-baseline, refuses cycles, pure/no-IPC) are both, today, exactly
+the "deterministic Skill" the requesting direction describes: explicit input, explicit output,
+tested, no model involved. `handoverService.ts` is a bigger deterministic Skill (compose a
+document from many registers). None of them are invoked through anything Atlas can discover or
+reason about generically — each is its own bespoke `case` in `toolExecutor.ts`'s switch.
+
+**What does not exist at all**: a "bounded inference" Skill — deterministic retrieval → a small,
+scoped model call → a validated structured output. The closest analogues
+(`notebookTemplates.ts`'s grounded templates, `atlasGanttService.ts`/`atlasRiskNarrativeService.ts`'s
+narrative generators) produce prose for a human to read, with no output schema and no
+post-generation validation. This is the genuinely new capability worth building, and the
+requesting direction's suggested first candidate (`rfi-impact-review`: RFI + linked schedule data
+→ `{impact, evidence, recommended_next_step}`, validated against a schema before it's shown to
+anyone) is a good, narrow proof case — small enough to build once, prove the pattern, and decide
+whether it's worth generalizing before writing a second one.
+
+**Contract** — adopt the requesting direction's shape close to as-drafted, because it is already
+right for this codebase:
+
+```ts
+interface Skill {
+  id: string;
+  name: string;
+  description: string;
+  scope: 'global' | 'project';   // this app has no company/user tier yet — don't add one speculatively
+  inputSchema: Schema;
+  outputSchema: Schema;
+  requiredTools: string[];       // empty for a pure-deterministic skill
+  execution: 'deterministic' | 'bounded_inference';
+  approvalPolicy: ApprovalTier;  // §11 — reuses the SAME gate, never a second one
+}
+```
+
+`scope` is narrowed from the draft's four-tier version to two, because this app has no
+company/user account model to hang the other two tiers on — adding them now would be designing
+for a multi-tenant future with zero present evidence of need (this app serves one org, Verkís).
+
+**Storage — start as code, not data.** The draft floats `projects.metadata.skills` and correctly
+talks itself out of it; the right call is not a dedicated table either, not yet. Every Skill-shaped
+thing that exists today (`costEstimate/`, `scheduling.ts`) is a TypeScript module, exactly like
+every Tool is a code-defined entry in `toolSchemas.ts`, not a database row. A Skill registry as a
+static array of objects implementing the interface above, alongside a `skills/` directory of pure
+modules, costs nothing, needs no migration, and matches the existing tool-definition convention
+this codebase already trusts. Move to a persisted, versioned, ownable Skill model only if a real
+requirement for user/PM-authored Skills materializes — there is no evidence of that need today,
+and building the storage/versioning/rollback/distribution model the draft describes for a need
+that may never arrive is exactly the "don't design for hypothetical future requirements" rule this
+repo's own CLAUDE.md leads with.
+
+**The model cannot escape the procedure.** For `bounded_inference`, the model receives exactly the
+Skill's own inputs (already resolved — see §8) and exactly its `requiredTools` (see §10 on why
+that list should usually be empty or near it), and its raw output is validated against
+`outputSchema` before anything downstream sees it — a malformed or scope-violating output is a
+failed Skill invocation, reported as such, never silently passed through. This is the same
+discipline `claimCheck.ts` enforces for chat turns, applied one level down.
+
+## 8. Project-scope architecture — the load-bearing constraint
+
+This is the section every other phase depends on getting right, because it is the one the entire
+audit thread was about. State the mechanism precisely, once, so nothing below reinvents it.
+
+**The current mechanism** (verified against source, not CLAUDE.md's older description of
+`targetResolution.ts` alone — that module is real and still does row-level resolution, but a newer
+layer sits above it): `preflightProject(message, intent)` in `entityPreflight.ts` runs once per
+turn, before inference, against the raw user message, and returns `{id, name} | null` — never
+touched by model output. Its result becomes `ExecutionContext.namedProjectId`/`namedProjectName`,
+set once in `agentController.ts` and carried, read-only, through every tool call the turn makes.
+`matchProjectIdentity()` treats `namedProjectId` as a **veto**: a lone model-supplied id that
+disagrees with it is refused outright. A wider `trustedProjectScope()` (named → same-turn-created →
+active route) is only the **fallback** for calls that supply nothing to conflict with. This
+two-tier split (narrow veto vs. wide fallback) is deliberate and was arrived at the hard way — an
+earlier attempt let the wide, ambient signal veto too, which broke an existing, intentionally
+different contract (`projectScoping.test.ts`'s "an explicit projectId still outranks the active
+page" rule) and was caught only by running the full suite, not by inspection.
+
+**The rule this generalizes to, for every abstraction below**: a canonical project id is
+established exactly once, from a source the model cannot influence (the user's own message, or —
+for something created without one — an explicit user action), and is carried as inert data from
+that point on. Nothing downstream re-derives it, and nothing downstream accepts a model-supplied id
+that disagrees with it.
+
+- **Missions/Routines**: resolved at CREATION time, through this exact `preflightProject()` call —
+  not a new copy of it. The resolved id becomes the row's stored `project_id` (already how
+  `scheduled_intents` works today — this is not a new requirement, just a continuation). At FIRE
+  time, the row's stored id is used; the runner never asks "which project did this mean" again.
+  This makes R-1 (§2) more important here than it was for a single chat turn: a chat turn's wrong
+  scope corrupts one write; a Mission's wrong scope, resolved once and trusted for weeks, could
+  misdirect an unbounded number of future actions. This is the concrete argument for fixing R-1
+  before Missions exist, not merely after (§16 step C, before step J).
+- **Skills**: receive the canonical id as a plain function argument. A Skill's signature never
+  accepts a raw message string — this isn't a convention to remember, it's enforced by the type
+  signature having no such parameter. A Skill cannot call `preflightProject()` because it has
+  nothing to call it with.
+- **Workers**: receive the canonical id as part of a pre-resolved input payload, same as a Skill,
+  and — because a bounded worker's tool grant should usually be `[]` or near it (§10) — there is
+  typically no tool through which a worker could even attempt to resolve a different project. The
+  guarantee comes from absent capability, not from an instruction the model might ignore.
+
+**`TurnProjectScope` — the R-1 fix, stated conceptually, not prescribed.** The requesting
+direction's proposed shape is right in spirit:
+
+```
+TurnProjectScope =
+  | trusted(projectId)
+  | explicit_unresolved(reference)   // named, but preflight could not safely resolve it
+  | ambiguous(candidates?)
+  | none                              // nothing named at all
+```
+
+Concretely, this means widening `preflightProject()`'s return type past `ResolvedProject | null`
+to distinguish "refused to hint" from "found nothing to hint about," and having the write path
+refuse a lone disagreeing id under the refused-to-hint case exactly as it already refuses when a
+name is present. This is deliberately left as a direction, not a diff, in this document — per §16
+it gets its own small implementation pass with its own non-vacuous regression test (proving the
+old, collapsing behavior actually fails the new test) before Missions are built on top of it.
+
+## 9. Event architecture
+
+`DATA_CHANGED_EVENT` already exists, already fires from ~155 sites, already has ~25 listeners, and
+already carries a `projectId`. **Do not replace it.** A rip-and-replace across 155 call sites for
+the sake of richer event names is a large, purely mechanical, high-blast-radius change for a
+benefit that can be had additively.
+
+**Recommended shape**: a new, small derivation layer (e.g. `lib/autonomousAgent/domainEvents.ts`)
+subscribes to the existing `DATA_CHANGED_EVENT` and, using the entity's own before/after state
+(the same comparison `updateDiff.ts` already does for "did anything actually change") derives
+richer, named domain events — `rfi.status_changed`, `task.completed`, `risk.status_changed` — onto
+a separate, additive event channel. Routines and Missions subscribe to the rich channel; nothing
+about the 155 existing emit sites or 25 existing listeners changes. This is the generic version of
+what the inbox/calendar watchers already do informally (match raw signal, hand the planner a
+labelled block) — formalizing it as real named events makes it something a Routine/Mission
+trigger definition can name directly instead of re-deriving from a generic `{type, action}` pair.
+
+The general autonomous loop remains the safety net exactly as the requesting direction says — this
+layer is additive signal for Routines/Missions to react faster than their own polling schedule
+would, not a replacement for the loop's own observation pass.
+
+## 10. Worker architecture
+
+The measured, documented reason this matters (CLAUDE.md's v3.49.0 entry, and this repo's own audit
+history of id-hallucination under load): the local 4B's two failure modes are unrelated and both
+get worse with more responsibility, not less. Interactive latency (90–271s measured first-token on
+this machine, vs. 0.7–1.7s cloud) is a **time** problem — irrelevant to background work, where
+nobody is watching a spinner. Id/tool hallucination under a large tool catalogue and large context
+is a **surface-area** problem — irrelevant once a task has no ids to guess (they're pre-resolved)
+and nothing to search (near-zero tools).
+
+**A worker receives**: one bounded job description, canonical ids already resolved (§8 — never a
+raw message), the minimal data the job needs, an output schema, and a tool list that is usually
+`[]`. It has no memory, no `workingSet.ts` access, no responsibility for discovering anything.
+
+**Do not grant global floor tools by default.** An earlier draft of this idea proposed every
+worker automatically getting `global_search`/`whats_next` "just in case." Reject that outright: if
+the parent has already resolved the data a worker needs, giving it a search tool is giving it a
+way to wander outside the one question it was asked, which is the exact shape of the problem
+bounding it was supposed to solve. A worker gets a tool only when its specific task cannot be
+completed without it, decided per-Skill, not by a global default.
+
+**Tool grouping already exists to build this on.** `toolCatalog.ts`'s `toolGroupKey` derivation
+(the same one the interactive-turn narrowing in `atlasRuntime/toolSelection.ts` uses) is the right
+primitive for "does this worker's task touch register X" — do not invent a second categorization.
+
+**Benchmark before integrating — do not skip this.** Take ~20-30 representative local tasks,
+compare current local Atlas (full narrowed catalogue, full context) against a bounded-worker shape
+(pre-resolved ids, ≤5 tools, strict schema) on: tool/result correctness, schema compliance,
+hallucinated ids, completion rate, latency, token usage. This app's own audit history is full of
+architecture that looked obviously right and measured differently (the v3.46.0 hybrid-routing
+weights were "reasoned, not measured" until real use overturned the premise in v3.49.0 — apply
+that lesson here before, not after, wiring workers into `planningLayer.ts`).
+
+**Worker authority — none.** A worker never resolves project identity, never chooses a different
+target, never claims a write succeeded (it doesn't call `toolExecutor` directly — its structured
+output returns to the calling Skill/Mission, which is what actually writes, through the one real
+executor). This is not a new rule; it is Rule 8 applied to a new component.
+
+## 11. Approval model
+
+§4 already showed the existing gate is coherent: `APPROVAL_REQUIRED_TOOLS` gates "creates a new
+contractual/external record," not every `create_*`, with every exclusion deliberately commented at
+the point of decision. **Reuse this gate exactly — do not build a second one.** A Mission step, a
+Routine action, or a Skill's terminal write, if it would call a tool in `APPROVAL_REQUIRED_TOOLS`,
+emits the same `agent:approval_required` event on the same `eventBus`, rendered by the same
+`ApprovalCard.tsx`, resolved through the same `pendingApprovals` store — whether the call
+originated from interactive chat, the general autonomous loop, or a new Mission/Routine engine.
+This is Rule 1 (one authoritative implementation for safety decisions) applied to approvals
+specifically, and it is the same reasoning that made "one assistant, one executor" the fix for the
+Telegram/renderer split documented elsewhere in this codebase's history.
+
+The three-tier split the requesting direction proposes (safe-automatic / configurable / always-
+approval) maps cleanly onto what's already there: safe-automatic = anything not in
+`APPROVAL_REQUIRED_TOOLS` (already true today); always-approval = the existing 10-tool set, which
+already tracks "contractual or external," not a verb pattern; configurable is the one genuinely
+new tier, and the right place for it is a **Skill-level** `approvalPolicy` field (§7's contract) —
+a Skill author declares whether its own writes need approval regardless of which underlying tool
+they call, rather than the gate trying to infer risk from the tool name alone. Policy stays
+deterministic application code, never a prompt instruction — restated because the loop's own
+history (`planningLayer.ts` discarding a whole plan for an unwhitelisted tool) is what happens when
+capability and instruction drift apart, and approval policy is exactly that same class of contract.
+
+## 12. Atlas activity/inbox direction
+
+`reportingLayer.ts`'s action log, `isSignificantAction()`/`ROUTINE_ACTION_VERBS` (the reads-
+allowlist model — anything not a known read narrates itself, so a new write is visible by default)
+already IS most of "what Atlas did." What's missing is "what Atlas is watching" and "what needs a
+decision" as a single legible surface, which is exactly what §6's Atlas Commitments view supplies
+for the watching half, and the existing `pendingApprovals` store for the decision half.
+
+Recommend these as **two tabs of one page**, not two separate nav items: "Commitments" (Deferred
+Intents / Routines / Missions, from §6) and "Activity" (the existing action log, reframed). They
+already share a visual vocabulary (`ApprovalCard.tsx`, the existing dashboard panel) — splitting
+them into unrelated nav entries would cost the "what is Atlas doing, right now, in one place" value
+the requesting direction is actually after. This is a product-shape recommendation for whenever
+§16 step K is built, not a decision to make now.
+
+## 13. Data model implications (design only — no migrations in this document)
+
+**Routines** — extend `scheduled_intents` additively: a nullable `recurrence` (JSON: interval or
+simple day/time spec) and a `next_fire_at` the runner advances instead of moving to `fired`.
+`kind` already exists as a column (currently only ever `'reminder'`) — widen its meaning to
+`deferred | routine | mission` rather than adding a parallel discriminator. Every existing row
+(`kind = 'reminder'`, `recurrence = NULL`) continues to behave exactly as `intentRunner.ts`
+behaves today; this is purely additive.
+
+**Missions** — the harder case, deliberately not fully specified here. The structural bet (§6) is
+that a Mission is the same row shape with `status` widened past `pending | fired | cancelled |
+expired` to include an open-ended `active` state, and an `action` that can mean "invoke this Skill,
+then re-arm using this same condition" rather than only "notify once." This needs a design spike
+(§16 step G is that spike, done as a benchmark before commitment) before real DDL is written — the
+requesting direction is explicit that tables should not be created until requirements are clear,
+and Missions are the one piece of this whole plan where that's still genuinely true.
+
+**Skills** — no schema at all in v1 (§7): code-defined registry, no table.
+
+**Small, zero-risk items to fold in opportunistically, not as their own migration**: the
+`event_upcoming` condition-type fall-through (§4) — give it a real check in
+`conditionStillHolds()` (does the linked calendar event still exist and lie in the future) the
+first time any Routine/Mission work touches `intentRunner.ts`, since nothing live depends on the
+current "fires anyway" behavior. The `list_links` vs. `link_entities` context-passing asymmetry
+(§4) — pass `context` through both, same low-urgency opportunistic fix.
+
+**Migration discipline carries over unchanged**: additive-only, `IF NOT EXISTS`-shaped, and a
+failed migration must not stamp `PRAGMA user_version` on failure (the exact rule `database.rs`
+already documents and enforces for the existing 30 migrations) — nothing about Missions/Routines
+changes that contract.
+
+## 14. Test architecture
+
+Reuse what exists rather than inventing a second test story:
+
+- **Unit**: pure logic (recurrence computation, Mission exit-condition evaluation, Skill
+  input/output schema validation) — colocated `*.test.ts`, same as `scheduling.test.ts`/
+  `costEstimate.test.ts` today.
+- **Integration**: Skill/Routine/Mission → `toolExecutor` → mocked IPC, same shape as
+  `registerTargeting.test.ts`/`batchTaskUpdate.test.ts`.
+- **Native E2E**: extend `.e2e-tauri/atlas-e2e.mjs`'s existing `fake-model-server.mjs` pattern
+  (a deterministic, queue-driven stand-in for the model, real everything else) rather than building
+  a new harness. This is the one piece of infrastructure that let the round-4 audit prove F-28/
+  F-29/F-30 against real (if scripted) model output instead of only source inspection — the same
+  proof standard should apply to a Mission actually firing, a Routine actually recurring, and a
+  Worker actually receiving only the tools it was granted.
+- **Non-vacuous by construction (Rule 10)**: every new safety-relevant test (a Mission cannot
+  target the wrong project, a rejected approval cannot mutate anything, a Worker cannot invent a
+  target) needs the same proof this audit thread now requires everywhere else — confirm the test
+  fails against a deliberately-reintroduced defective version before trusting it green against the
+  real fix. `entityPreflight.test.ts`'s verbatim-pre-fix-module technique is the reusable pattern.
+- **The F-14 gap (§2) is the thing to close once, generically**: build the autonomous-loop
+  integration-test harness this backlog item calls for AS the Routine/Mission E2E harness, not as
+  a separate effort — a Routine firing IS a scheduled autonomous action, so the evidence gap and
+  the new feature's test need are the same missing piece.
+
+## 15. Migration/compatibility concerns
+
+`scheduled_intents` is live today — real reminders exist in production databases created by real
+users running v3.24.0+. Any schema change here is additive-only and must leave every existing row
+behaving identically (§13). `intentRunner.ts`'s `runDueIntents()` must keep firing `kind='reminder'`
+rows exactly as it does now; a Routine/Mission branch is new code reached only when `kind` holds a
+new value that no existing row has.
+
+Nothing about `AUTONOMOUS_TOOL_WHITELIST` or `APPROVAL_REQUIRED_TOOLS` needs to change to support
+Routines/Missions calling existing tools through the existing gate — a Mission that ends up calling
+`create_rfi` goes through the identical approval flow a loop cycle calling it does today. New Skill-
+invocable tools, if any are added, need the same "instruction and capability added together"
+discipline `loopToolReachability.test.ts` already enforces for the loop's own prompts — extend that
+guard's coverage to Skill/Mission prompt builders when they exist, don't build a second copy of it.
+
+## 16. Phased implementation sequence
+
+Revised from the requesting direction's own A–J ordering in two ways: R-1's fix is pulled forward
+(their step D) to before Routines are built at all, per §8's argument that a wrong scope resolved
+once and trusted for weeks is higher-stakes than the single-turn case it was originally scoped
+against; and the `event_upcoming` fix is folded into the Routine step rather than kept separate,
+since both touch `intentRunner.ts` in the same pass.
+
+- **A — Baseline preservation.** Done this session: tag, backlog, branch, this document.
+- **B — Atlas Commitments UI.** Surface existing `scheduled_intents` read-only. No execution
+  architecture change. Lowest risk possible delivery; see §19.
+- **C — R-1 fix.** `TurnProjectScope`'s ambiguous/absent distinction (§8), with a non-vacuous
+  regression test. Gates everything after it that creates a project-scoped commitment.
+- **D — Routine model.** Extend `scheduled_intents` (recurrence, `next_fire_at`, widened `kind`);
+  fix `event_upcoming`'s fall-through in the same pass. Build the native E2E harness extension
+  (§14) here, since a Routine firing is the first thing that needs it.
+- **E — Skill architecture, first two cases.** One deterministic (wrap `costEstimate/` or
+  `scheduling.ts` in the formal contract — proves the registry costs nothing to retrofit onto code
+  that already exists) and one bounded-inference (`rfi-impact-review`, §7) — enough to decide
+  whether the pattern generalizes before writing a tenth Skill.
+- **F — Event-aware triggers.** The additive `domainEvents.ts` layer (§9), wired to at least one
+  Routine as a real consumer.
+- **G — Worker benchmark.** Measure, don't assume (§10). This is a spike with a report, not a
+  merge to main functionality.
+- **H — Worker integration.** Only if G's numbers justify it. If they don't, document why and stop
+  — a negative result here is a legitimate outcome, not a failed phase.
+- **I — Mission model.** The hardest and last of the three commitment types (§6, §13) — open-ended
+  lifecycle, Skill-invoking, exit-condition-driven. Built on a Routine mechanism that's already
+  live and a Skill registry that's already proven.
+- **J — Atlas Inbox/Activity UX.** The two-tab surface (§12), once there's enough Mission/Routine
+  volume for it to earn its place.
+
+Each step ships independently; nothing here requires the next step to exist to be useful on its
+own (B is useful with nothing after it; D is useful with no Skills yet; E is useful with no
+Missions yet).
+
+## 17. Risks
+
+- **Local-model load under Mission/Routine/Worker execution.** Mitigated structurally, not by
+  hoping the model behaves — bounded workers exist specifically because §10 measured this. The
+  risk is building H before G's benchmark exists, not the model itself.
+- **Schema churn on a table already serving real users.** Mitigated by additive-only migrations
+  and the existing "failed migration doesn't stamp the version" discipline (§13, §15).
+- **Approval fatigue.** If every Mission/Routine step requiring approval floods the user the way
+  the pre-remediation Menningarhúsið loop flooded Telegram (191 actions/10 weeks, documented
+  elsewhere in this codebase's history), the feature teaches the user to ignore approval cards.
+  Mitigated by reusing the existing, already-narrow approval gate (§11) rather than defaulting new
+  capability to "ask every time," and by `repeatGuard.ts`'s existing suppression applying
+  unchanged to whatever calls through the one executor.
+- **Building all four concepts (Missions/Routines/Skills/Workers) at once.** Mitigated by §16's
+  sequencing and the explicit "stop if the benchmark doesn't justify it" branch at step H.
+- **The Telegram/Catch-Up boundary is a standing, documented gap** (F-1b's closure means "no
+  project reference refuses rather than guesses" there, but `namedProjectId` is never established
+  on that surface at all, by design — the raw message never crosses the Rust/renderer boundary).
+  Any Mission/Routine that "talks back" on that surface inherits this boundary; it must go through
+  `atlasMessenger.ts`'s existing presence-aware delivery, not a new notification path that would
+  need to independently rediscover this constraint.
+- **Scope-creep risk specific to this document**: it is long, and length invites "implement all of
+  it." It isn't a spec to build in one pass — §16's phasing is the actual commitment; everything
+  else is context for making phase-by-phase decisions well, not a queue to clear.
+
+## 18. Explicit non-goals
+
+- No separate named assistants (RFI Bot, Schedule Bot, etc.) — restated from §3 because it is the
+  one rule every other section assumes.
+- No user-facing Skill marketplace or cross-tenant Skill sharing — no multi-tenant model exists in
+  this app and no evidence anyone needs one.
+- No browser/computer-use automation in any phase of this plan (§5) — deferred indefinitely, not
+  merely to "later," until a concrete need names a specific unsupported system and a hard-boundary
+  design for it exists on its own merits.
+- No replacement of the general autonomous loop — it remains the safety net; Missions/Routines are
+  additive signal/scheduling on top of it, not a rewrite of it.
+- No relaxation of trusted-scope rules (§8) for any new feature's convenience. If a phase can't be
+  built without weakening `preflightProject`/`matchProjectIdentity`/`resolveTargetProject`, the
+  phase is wrong, not the invariant.
+- No second approval mechanism, no second event bus replacing `DATA_CHANGED_EVENT`, no second Skill
+  registry format — every "second X" temptation in this plan has an explicit "reuse, don't
+  duplicate" call above; treat a proposal to add a second one as a design smell, not a shortcut.
+
+## 19. First recommended delivery
+
+**Bundle §16 steps B and C into one delivery**: the Atlas Commitments UI (read-only, surfaces
+existing `scheduled_intents`, zero execution-architecture change) plus the R-1 fix (small, already
+well-scoped in the backlog, has a clear non-vacuous test shape). These are both small, both are
+"make what already exists legible and trustworthy" rather than "add new autonomy" — exactly the
+requesting direction's own Phase 5 instinct — and C directly protects the trust the UI in B is
+about to make visible: shipping a UI that shows the user what Atlas is watching, while a known gap
+means a stray model-supplied id could still misdirect a future commitment, is a worse sequencing
+than closing the gap first or alongside.
+
+Concretely, as sequential PRs on `feature/atlas-evolution`, each with its own regression tests and
+each independently mergeable:
+1. R-1 fix (`TurnProjectScope`, §8) — ships alone, benefits every future phase immediately.
+2. Atlas Commitments UI (read-only view over `scheduled_intents`) — ships alone, no schema change.
+
+Neither requires the other to be useful, but doing R-1 first means the UI in step 2 is showing the
+user a system that is already slightly safer than it was at the READY baseline, not merely more
+visible.
+
+---
+
+## Open architectural questions — need a decision before further code
+
+1. **Missions/Routines: one extended table vs. separate tables.** §6/§13 recommend extending
+   `scheduled_intents` with a `kind` discriminator over building parallel schemas, on the grounds
+   that Rule 1 (one authoritative implementation) applies to storage shape too, not just to
+   resolution logic. This is a real fork worth confirming before step D's migration is written —
+   the alternative (separate `routines`/`missions` tables) is not wrong, just a different bet on
+   how much the three concepts will diverge as Missions get built out in step I.
+2. **Skills: code-only vs. needing a data-backed registry from day one.** §7 recommends starting
+   as a static, code-defined registry (matching how Tools already work) and deferring persisted/
+   versioned/user-authored Skills until real demand appears. If there's already a concrete near-
+   term want for PM-authored Skills (not just Atlas-authored, built-in ones), that changes the
+   answer and is worth surfacing now rather than after step E is built the cheap way.
+3. **Whether Worker integration happens at all is genuinely open** (§10/§16 step G→H) — contingent
+   on a benchmark that hasn't been run yet. This isn't a question to answer now; it's flagged so
+   the answer is expected to come from measurement at step G, not from this document.
+4. **R-1's exact fix shape** — a full 4-case discriminated union (`trusted | explicit_unresolved |
+   ambiguous | none`) vs. a narrower 3-case version (`trusted | refused | none`) that folds
+   "explicit_unresolved" and "ambiguous" together, since both currently trigger the identical
+   downstream behavior (refuse a lone disagreeing id). The narrower version is less speculative
+   engineering for a distinction nothing yet needs to tell apart — worth deciding at step C's
+   start, not blocking on it now.
