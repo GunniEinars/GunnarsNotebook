@@ -1261,7 +1261,7 @@ export class AgentController {
       }
     }
 
-    // ── FINAL_READINESS_AUDIT.md F-1c: resolve a NAMED project too ───────────
+    // ── FINAL_READINESS_AUDIT.md F-1c / F-30: resolve a NAMED project too ────
     //
     // The local live-context snapshot lists ids for only the 5 (local) / 8
     // (cloud) most-recently-updated projects. A user naming a project outside
@@ -1273,24 +1273,32 @@ export class AgentController {
     // as succeeding: this closes the cause, not only the symptom, by giving
     // the model the canonical id before it has to guess at all.
     //
-    // A write turn only — a read can call list_projects freely — and this is
-    // a HINT exactly like the row preflight above: it changes nothing about
-    // safety, since toolExecutor's resolvers re-validate (and, since F-1c,
-    // cross-check an id against a name) regardless of what this returns.
-    if (turnIntent.verb === 'write') {
-      try {
-        const targetProject = await preflightProject(cleanMessage, turnIntent);
-        if (targetProject) {
-          preflightAppend += `\n\n${renderProjectPreflight(targetProject)}`;
-          appLog(
-            '[Atlas]',
-            `Preflight resolved the target project before inference: "${targetProject.name}"`,
-            { projectId: targetProject.id }
-          );
-        }
-      } catch (err) {
-        console.warn('[AgentController] Project preflight failed (non-fatal):', err);
+    // F-30: this used to gate on `turnIntent.verb === 'write'`, on the theory
+    // that only a write needs the hint. But the live incident's own wording
+    // ("Endurskipuleggðu…") classifies `read`/`needsMultiStep`, never
+    // `write`, and the model can and does emit a project-scoped WRITE call
+    // on such a turn regardless. Project-scope safety must not depend on the
+    // intent classifier's label, so this now runs on EVERY turn and its
+    // result is stored in `namedProject` — threaded into every
+    // `toolExecutor.execute()` call this turn makes as
+    // `ExecutionContext.namedProjectId`, which `matchProjectIdentity` treats
+    // as TRUSTED, cross-checking a lone model-supplied id against it. The
+    // prompt hint below stays exactly what it always was — a HINT, changing
+    // nothing about safety on its own — but `namedProject` itself is now
+    // load-bearing for the executor, not merely cosmetic for the model.
+    let namedProject: { id: string; name: string } | null = null;
+    try {
+      namedProject = await preflightProject(cleanMessage, turnIntent);
+      if (namedProject) {
+        preflightAppend += `\n\n${renderProjectPreflight(namedProject)}`;
+        appLog(
+          '[Atlas]',
+          `Preflight resolved the target project before inference: "${namedProject.name}"`,
+          { projectId: namedProject.id }
+        );
       }
+    } catch (err) {
+      console.warn('[AgentController] Project preflight failed (non-fatal):', err);
     }
 
     let ragAppend = '';
@@ -2105,160 +2113,38 @@ export class AgentController {
       fullContent += parseFailNotice;
     }
 
-    // Hallucination recovery — fires for ALL providers (cloud and local) when the model
-    // confirms a creation in text but did not emit a tool call or action block.
-    // Double-execution is prevented by the limitedToolCalls.length === 0 guard:
-    // if a tool was actually called, this block is skipped entirely.
-    // Stage 2G: also gated on abort — both recovery paths below (the note-specific
-    // one and the generic creationRecoveryPatterns loop) force-execute a create_*
-    // tool; a cancelled turn must not have this compensating write fire either.
-    if (limitedToolCalls.length === 0 && !signal?.aborted) {
-      const fakeNoteSaved = /Note\s+"([^"]+)"\s+saved/i.test(fullContent);
-      if (fakeNoteSaved) {
-        const noteTitleMatch = fullContent.match(/Note\s+"([^"]+)"/i);
-        const noteContentMatch = fullContent.match(/(?:with content|content)\s+"([^"]+)"/i);
-        if (noteTitleMatch) {
-          const title = noteTitleMatch[1].trim();
-          const content = noteContentMatch ? noteContentMatch[1].trim() : title;
-          // Try to extract project from user message
-          const projMatch = message.match(/(?:for|in)\s+(?:project\s+)?([A-Za-zÀ-ÿ0-9_-]+)/i);
-          const args: Record<string, string> = { title, content };
-          if (projMatch) args.projectId = projMatch[1];
-          console.log(
-            '[AgentController] Cloud note recovery: extracting from fake text response',
-            args
-          );
-          try {
-            const toolCallObj = { id: `note-recovery-${Date.now()}`, name: 'create_note', args };
-          const toolResult = await toolExecutor.execute(toolCallObj, {
-            rawUserMessage: message,
-            sessionId: convId,
-            turnId,
-            projectId: context.projectId,
-          });
-            executedToolCalls.push({ name: 'create_note', args, resultMetadata: toolResult.metadata });
-            const confirmText = this.buildNaturalConfirmation(
-              'CREATE_NOTE',
-              args,
-              toolResult.content || '',
-              toolResult.metadata
-            );
-            yield `\n\n${confirmText}`;
-            fullContent = confirmText;
-          } catch (recoveryErr) {
-            console.error('[AgentController] Note recovery failed:', recoveryErr);
-          }
-        }
-      }
-
-      // Hallucination recovery for all creation tools.
-      // When the model outputs a confirmation phrase without making a function call
-      // (common on 2nd+ requests due to history pattern-matching), intercept and
-      // force-execute the real tool so the record is actually saved.
-      // Helper: extract the best title from the user's original message (more reliable
-      // than parsing the AI's summary text which may abbreviate or rephrase).
-      const extractTitleFromUserMsg = (userMsg: string, fallback: string): string => {
-        const quoted = userMsg.match(/["'`]([^"'`]{3,100})["'`]/);
-        if (quoted) return quoted[1].trim();
-        const titled = userMsg.match(/(?:titled?|called|named)\s+(.{3,80})(?:\s*[,\n]|$)/i);
-        if (titled) return titled[1].trim();
-        return fallback;
-      };
-
-      const creationRecoveryPatterns: Array<{
-        // Detection pattern — group 1 = fallback title from AI text (used only when user msg yields nothing)
-        pattern: RegExp;
-        toolName: string;
-        titleKey: string;
-        confirmAction: string;
-        extraArgs?: (content: string) => Record<string, string>;
-      }> = [
-        {
-          // Matches: "created transmittal TX-007", "logged transmittal for X", etc.
-          pattern: /(?:created|logged)\s+transmittal(?:\s+([^,.\n]{2,60}))?/i,
-          toolName: 'create_transmittal',
-          titleKey: 'title',
-          confirmAction: 'CREATE_TRANSMITTAL',
-          extraArgs: (c) => {
-            const refNoMatch = c.match(/\b(TX-\d+|T-\d+)\b/i);
-            return refNoMatch ? { refNo: refNoMatch[1].trim() } : {} as Record<string, string>;
-          },
-        },
-        {
-          pattern: /(?:created|added|logged)\s+task(?:\s+([^,.\n]{2,80}))?/i,
-          toolName: 'create_task',
-          titleKey: 'title',
-          confirmAction: 'CREATE_TASK',
-        },
-        {
-          pattern: /(?:created|scheduled|added)\s+event(?:\s+([^,.\n]{2,80}))?/i,
-          toolName: 'create_event',
-          titleKey: 'title',
-          confirmAction: 'CREATE_EVENT',
-        },
-        {
-          pattern: /(?:created|logged|raised)\s+rfi(?:\s+([^,.\n]{2,80}))?/i,
-          toolName: 'create_rfi',
-          titleKey: 'subject',
-          confirmAction: 'CREATE_RFI',
-        },
-        {
-          pattern: /(?:created|logged)\s+risk(?:\s+([^,.\n]{2,80}))?/i,
-          toolName: 'create_risk',
-          titleKey: 'title',
-          confirmAction: 'CREATE_RISK',
-        },
-        {
-          pattern: /(?:created|logged)\s+submittal(?:\s+([^,.\n]{2,80}))?/i,
-          toolName: 'create_submittal',
-          titleKey: 'title',
-          confirmAction: 'CREATE_SUBMITTAL',
-        },
-        {
-          pattern: /(?:created|logged)\s+change\s+order(?:\s+([^,.\n]{2,80}))?/i,
-          toolName: 'create_change_order',
-          titleKey: 'title',
-          confirmAction: 'CREATE_CHANGE_ORDER',
-        },
-        {
-          pattern: /(?:created|saved|added)\s+note(?:\s+([^,.\n]{2,80}))?/i,
-          toolName: 'create_note',
-          titleKey: 'title',
-          confirmAction: 'CREATE_NOTE',
-        },
-      ];
-
-      for (const { pattern, toolName, titleKey, confirmAction, extraArgs } of creationRecoveryPatterns) {
-        const match = fullContent.match(pattern);
-        if (match) {
-          // Prefer title from user message; fall back to what AI mentioned
-          const aiFallback = match[1] ? match[1].trim() : toolName.replace('create_', '');
-          const title = extractTitleFromUserMsg(message, aiFallback);
-          const args: Record<string, string> = {
-            [titleKey]: title,
-            ...(extraArgs ? extraArgs(fullContent) : {}),
-          };
-          if (context.projectId) args.projectId = context.projectId;
-          console.log(`[AgentController] Hallucination recovery: forcing ${toolName}`, args);
-          try {
-            const toolCallObj = { id: `recovery-${Date.now()}`, name: toolName, args };
-            const toolResult = await toolExecutor.execute(toolCallObj, {
-              rawUserMessage: message,
-              sessionId: convId,
-              turnId,
-              projectId: context.projectId,
-            });
-            executedToolCalls.push({ name: toolName, args, resultMetadata: toolResult.metadata });
-            const confirmText = this.buildNaturalConfirmation(confirmAction, args, toolResult.content || '', toolResult.metadata);
-            yield `\n\n${confirmText}`;
-            fullContent = confirmText;
-          } catch (recoveryErr) {
-            console.error(`[AgentController] ${toolName} recovery failed:`, recoveryErr);
-          }
-          break; // one recovery per response
-        }
-      }
-    }
+    // FINAL_READINESS_AUDIT.md F-28 (P1, deleted): this used to be a
+    // "hallucination recovery" block that scraped the model's OWN PROSE
+    // ("Done — created task …") for a title and a project, then manufactured
+    // and force-executed a create_* tool call from that guess — no valid
+    // tool call from the model was required at all. On the real Qwen3.5-4B,
+    // 20 of 30 realistic cross-project create requests produced exactly this
+    // shape, and replaying them created 13 tasks in whichever project the
+    // chat happened to have open — not the project the user named — while
+    // Atlas reported success for the NAMED project. The project came from
+    // `context.projectId` (the open page) or a regex match on the word after
+    // "for"/"in" in the user's message: both are a guess dressed as a
+    // default, the exact pattern this codebase has removed everywhere else
+    // (`resolveWriteTarget`'s doc comment, `resolveTargetProject`'s doc
+    // comment). And because the manufactured call was never a real parsed
+    // tool call, it was invisible to `appliedTools`/`executedTools` — so
+    // `checkTurnClaim` below could not see it either, and no correction ever
+    // followed the false "created" confirmation this block yielded itself.
+    //
+    // The fix is deletion, not a smarter regex or a project check bolted onto
+    // the guess: a write must never be synthesised from what the model SAID
+    // it did. "No valid structured tool call → no mutation." With this block
+    // gone, `limitedToolCalls.length === 0` now falls straight to the
+    // no-tool-call branch below, `fullContent` stays the model's own
+    // (unexecuted) prose, and `checkTurnClaim` — which DOES inspect
+    // `appliedTools`/`executedTools` — correctly reports `fabricated` for a
+    // completed-change claim, `announcedOnly` for an imminent one, or
+    // `unattempted` for a listing/non-answer, in every case telling the user
+    // "Nothing was changed." Repository-searched for any equivalent path
+    // (regex-driven create_*, prose-to-tool reconstruction, fallback action
+    // synthesis after a parse failure): this was the only one. See
+    // FINAL_READINESS_AUDIT.md's "Final P1 Remediation Round 4" for the
+    // search and the read-only exceptions found (entity/list lookups only).
 
     // Strip tool call block from original model output and prepare final content
     let strippedContent: string = '';
@@ -2341,6 +2227,8 @@ export class AgentController {
             sessionId: convId,
             turnId,
             projectId: context.projectId,
+            namedProjectId: namedProject?.id,
+            namedProjectName: namedProject?.name,
           });
           executedToolCalls.push({
             name: toolCall.name,
@@ -2538,6 +2426,8 @@ User's original request: "${message}"`;
                 sessionId: convId,
                 turnId,
                 projectId: context.projectId,
+                namedProjectId: namedProject?.id,
+                namedProjectName: namedProject?.name,
               });
               executedToolCalls.push({
                 name: toolCall.name,

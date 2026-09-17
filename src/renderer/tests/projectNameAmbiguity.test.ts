@@ -1408,3 +1408,224 @@ describe('S — the real Qwen3.5-4B output, replayed verbatim (non-vacuous proof
     expect(write?.args.id).toBe('named-1');
   });
 });
+
+// ── T. Trusted turn project scope — a lone model-supplied id is never ──────
+//     authoritative merely because it exists (F-30)
+//
+// FINAL_READINESS_AUDIT.md F-30 — round 2's item B, unfinished by round 3:
+// `ExecutionContext.namedProjectId`/`namedProjectName` carries what THIS
+// TURN'S OWN MESSAGE named, resolved deterministically by
+// `preflightProject()` before the model ever ran. A lone id the model
+// supplies (no name of its own) is now cross-checked against it —
+// real-but-wrong is not the same as right, and a real id is only evidence
+// the model has seen SOME project's id somewhere in its context.
+//
+// Naming follows the audit's own regression matrix: A is the project the
+// user's message named (or the active page, for the "no explicit name"
+// cases); B is a real, different project's id the model supplies instead;
+// C is a third, currently-open project that must never be used as an
+// unrequested fallback either.
+
+describe('T — a lone model-supplied project id is not trusted merely because it exists (F-30)', () => {
+  const A = 'aaaaaaaa-1111-4111-8111-111111111111'; // "Hverfisgata 12 - viðbygging" — the named/intended project
+  const B = 'dddddddd-4444-4444-8444-444444444444'; // "Brú yfir Ölfusá" — a real, different project's id
+  const C = 'eeeeeeee-5555-4555-8555-555555555555'; // "Skólphreinsistöð Klettagörðum" — the currently open project
+
+  beforeEach(() => {
+    projects = [
+      { id: A, name: 'Hverfisgata 12 - viðbygging', updatedAt: 99, status: 'active', metadata: {} },
+      { id: B, name: 'Brú yfir Ölfusá', updatedAt: 50, status: 'active', metadata: {} },
+      { id: C, name: 'Skólphreinsistöð Klettagörðum', updatedAt: 40, status: 'active', metadata: {} },
+    ] as any;
+  });
+
+  describe('explicit A (namedProjectId set) + model ID A — allowed', () => {
+    it('create_task: model ID matching the trusted named project creates there', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      await toolExecutor.execute(
+        { id: 'x', name: 'create_task', args: { title: 'X', projectId: A } },
+        { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
+      );
+      expect(created[0]?.data.projectId).toBe(A);
+    });
+  });
+
+  describe('explicit A (namedProjectId set) + model ID B, no model name — B must not change', () => {
+    it('create_task refuses; nothing is created anywhere', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        { id: 'x', name: 'create_task', args: { title: 'X', projectId: B } },
+        { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
+      );
+      expect(created).toHaveLength(0);
+      expect(res.metadata?.notApplied).toBe(true);
+    });
+
+    it('create_rfi refuses; nothing is created anywhere', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        { id: 'x', name: 'create_rfi', args: { subject: 'X', projectId: B } },
+        { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
+      );
+      expect(created.find((c) => c.channel === 'rfi:create')).toBeUndefined();
+      expect(res.metadata?.notApplied).toBe(true);
+    });
+
+    it('update_project_profile refuses — B\'s profile is untouched (the production incident, unfenced this time)', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        {
+          id: 'x',
+          name: 'update_project_profile',
+          args: { id: B, contractType: 'fasti', clientDisposition: 'Borgarstjórn Hverfisgata 12' },
+        },
+        { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
+      );
+      expect(res.metadata?.notApplied).toBe(true);
+      expect(updated.find((u) => u.channel === 'project:update')).toBeUndefined();
+    });
+
+    it('update_task refuses via project scoping — B\'s row is untouched even though it shares the searched title', async () => {
+      rows.task = [
+        { id: 'a-1', title: 'Úttekt', projectId: A, dependencies: [] },
+        { id: 'b-1', title: 'Úttekt', projectId: B, dependencies: [] },
+      ];
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        { id: 'x', name: 'update_task', args: { targetName: 'Úttekt', projectId: B, status: 'done' } },
+        { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
+      );
+      expect(res.metadata?.notApplied).toBe(true);
+      expect(updated.find((u) => u.channel === 'task:update')).toBeUndefined();
+      expect(rows.task.find((t) => t.id === 'b-1')!.status).not.toBe('done');
+    });
+
+    it('reschedule_project refuses up front — B\'s tasks are never re-dated', async () => {
+      const past = Date.now() - 5 * 86400000;
+      rows.task = [
+        { id: 'b-1', title: 'A', projectId: B, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
+      ];
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        { id: 'x', name: 'reschedule_project', args: { projectId: B, startFrom: '2026-10-05' } },
+        { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
+      );
+      expect(res.metadata?.notApplied).toBe(true);
+      expect(updated.find((u) => u.channel === 'task:update')).toBeUndefined();
+      expect(rows.task[0].startDate).toBe(past);
+    });
+  });
+
+  it('explicit A + model ID B + model name A — still refused (F-1c\'s existing agreement rule, unaffected by F-30)', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', projectId: B, _projectName: 'Hverfisgata 12 - viðbygging' } },
+      { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('explicit A + an INVALID (non-existent) model ID — never falls back to the open project C; resolves to trusted A', async () => {
+    const BAD_ID = 'ffffffff-9999-4999-8999-999999999999';
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', projectId: BAD_ID } },
+      { sessionId: 's', projectId: C, namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
+    );
+    expect(created[0]?.data.projectId).toBe(A);
+    expect(created[0]?.data.projectId).not.toBe(C);
+  });
+
+  it('explicit A + no model projectId at all — uses trusted A, never the open project C', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X' } },
+      { sessionId: 's', projectId: C, namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
+    );
+    expect(created[0]?.data.projectId).toBe(A);
+  });
+
+  describe('no explicit named project + active page C — the ambient page is a FALLBACK, never a veto against an explicit arg', () => {
+    // FINAL_READINESS_AUDIT.md's regression matrix asks what should happen
+    // when the message names no project at all, the user is on page C, and
+    // the model supplies a lone, different, valid id B. The first version of
+    // this fix made `context.projectId` veto a disagreeing id here — and
+    // that broke a real, deliberately-designed contract:
+    // `projectScoping.test.ts`'s Stage 1A test "an explicit projectId in the
+    // update args still outranks the active project", proven live and kept
+    // ever since. A model correctly carrying a different project's id
+    // forward (e.g. from earlier in the same conversation) without
+    // re-stating its name is legitimate, not suspicious — unlike
+    // `namedProjectId`, which is derived from THIS message, ambient page
+    // context was never trusted enough to overrule an explicit arg, and
+    // F-30's own captured evidence never required it to be. So B WINS here,
+    // exactly as it always has; these are positive controls proving F-30
+    // did not reverse that.
+    it('create_task: an explicit id with no name still outranks the active page C, unchanged', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      await toolExecutor.execute(
+        { id: 'x', name: 'create_task', args: { title: 'X', projectId: B } },
+        { sessionId: 's', projectId: C } // no namedProjectId — the message named nothing
+      );
+      expect(created[0]?.data.projectId).toBe(B);
+    });
+
+    it('create_task with no projectId at all still lands in the active page C', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      await toolExecutor.execute(
+        { id: 'x', name: 'create_task', args: { title: 'X' } },
+        { sessionId: 's', projectId: C }
+      );
+      expect(created[0]?.data.projectId).toBe(C);
+    });
+
+    it('update_project_profile: an explicit id with no name still outranks a same-turn create, unchanged', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      await toolExecutor.execute(
+        { id: 'x', name: 'update_project_profile', args: { id: B, contractType: 'fasti' } },
+        { sessionId: 's', projectId: C, lastCreatedProjectId: A }
+      );
+      const write = updated.find((u) => u.channel === 'project:update');
+      expect(write?.args.id).toBe(B);
+    });
+  });
+
+  it('no trusted project scope at all (Telegram-shaped context) — a lone existing id is still used; this is the documented, unchanged F-31 boundary, not a regression', async () => {
+    // No `projectId`, no `namedProjectId` — exactly what the Telegram/Catch-Up
+    // bridge passes (FINAL_READINESS_AUDIT.md F-1b: no project context at
+    // all). There is nothing here to deterministically resolve the message
+    // against (Rust hands the bridge only the parsed tool name + args, never
+    // the raw text), so this shape is knowingly NOT covered by F-30 — see
+    // "Final P1 Remediation Round 4" for why, and F-31 for the closest
+    // related, pre-existing P2.
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', projectId: B } },
+      { sessionId: 's', aiSource: 'telegram' }
+    );
+    expect(created[0]?.data.projectId).toBe(B);
+  });
+
+  it('log_email (a resolveProjectRef WRITE tool) refuses a lone id that disagrees with the trusted named project', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'log_email', args: { subject: 'Re: steypa', from: 'x@y.is', summary: 's', projectId: B } },
+      { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(created.find((c) => c.channel === 'email_intel:create')).toBeUndefined();
+  });
+
+  it('list_emails (a resolveProjectRef READ tool) is NOT narrowed by the trusted scope — reads keep their existing degrade-on-uncertainty contract', async () => {
+    rows.email_intel = [{ id: 'em-1', subject: 'x', projectId: B }];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'list_emails', args: { projectId: B } },
+      { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
+    );
+    // A read is not refused by a scope mismatch — it simply answers about
+    // the project the model actually asked to read, exactly as before F-30.
+    expect(res.metadata?.notApplied).toBeUndefined();
+  });
+});

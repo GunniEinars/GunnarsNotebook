@@ -793,6 +793,126 @@ async function scenarioProjectIdentityConflict(driver) {
     'an id and a name that genuinely agree still resolve and create the row');
 }
 
+// Part 15 — FINAL_READINESS_AUDIT.md "Final P1 Remediation Round 4": the
+// three P1 blockers the round-3 fix left open, each reproduced against the
+// REAL production model and replayed here through the real chat panel —
+// real prompt assembly, real preflight, real toolExecutor, real SQLite.
+//
+//   F-28 — `agentController`'s "hallucination recovery" force-executed a
+//   create_* tool from the model's own CONFIRMATION PROSE when no tool call
+//   parsed at all, filing the row into whichever project's page was open —
+//   never the project the user actually named. Deleted outright; a turn
+//   with no valid tool call must now produce zero mutations, full stop.
+//
+//   F-29 — `preflightProject()` matched "the message contains the stored
+//   name", so a dash-less reference to a LONGER project ("Base Extension")
+//   resolved with total confidence to a SHORTER, wrong, sibling project
+//   ("Base") whose name is exactly its prefix. Fixed to refuse the hint
+//   entirely rather than guess which one is meant.
+//
+//   F-30 — a LONE, real, but WRONG project id the model supplies (no name
+//   of its own) was authoritative purely because it existed. Now checked
+//   against `ExecutionContext.namedProjectId` — the turn's OWN message,
+//   resolved deterministically before the model ever ran, independent of
+//   how `classifyTurn` labelled the turn. This sub-scenario replays the
+//   ORIGINAL incident's exact Icelandic wording verbatim ("Endurskipuleggðu…"),
+//   which classifies read/needsMultiStep, never `write` — proving the fix
+//   does not depend on that classification.
+async function scenarioRound4ProjectScope(driver) {
+  const scenario = 'Part15-round4-project-scope';
+
+  const projectOpen = await invoke(driver, 'project_create', { data: { name: 'E2E R4 — Open Page', status: 'active' } });
+  const projectNamed = await invoke(driver, 'project_create', { data: { name: 'E2E R4 Base - Extension', status: 'active' } });
+  const projectShort = await invoke(driver, 'project_create', { data: { name: 'E2E R4 Base', status: 'active' } });
+  const projectWrong = await invoke(driver, 'project_create', { data: { name: 'E2E R4 — Wrong Real Project', status: 'active' } });
+
+  const hasTitle = async (projectId, title) =>
+    ((await invoke(driver, 'task_list', { projectId })) || []).some((t) => t.title === title);
+  const existsAnywhere = async (title) =>
+    ((await invoke(driver, 'task_list', { projectId: null })) || []).some((t) => t.title === title);
+
+  await navigateToProject(driver, projectOpen.id, projectOpen.name);
+  await openAtlasPanel(driver);
+
+  // ── F-28: pure prose, no tool call, no action fence at all ───────────────
+  // The exact captured shape (FINAL_READINESS_AUDIT.md, native replay
+  // `create_en#6000`): a fluent, past-tense "Done — created …" confirmation
+  // for the project the user named — with NOTHING for parseToolCalls to
+  // find. Before the fix, the recovery block scraped this prose for a title
+  // and force-created the row under `context.projectId` — the OPEN page,
+  // never the named project.
+  // Deliberately NOT phrased as "create a task called X" / "add a task for
+  // project X called Y" — those exact shapes are `smartRouter.checkDirectCRUD`'s
+  // OWN, legitimate, deterministic no-LLM fast path (regex-matched, real
+  // create_task call, correctly scoped to the active project) and match it
+  // before the message ever reaches the model. Also deliberately avoids
+  // `classifyTurn`'s ANALYZE_PATTERNS ("review", "assess", …) — those
+  // classify the turn `analyze`, which `checkTurnClaim` intentionally exempts
+  // (a confident read/analyze turn is expected to narrate history), and would
+  // mask this assertion behind a DIFFERENT, correct exemption rather than
+  // exercising the fabrication check this sub-scenario exists to prove. Both
+  // traps were hit while writing this test; recorded here so the next edit
+  // does not reintroduce either.
+  await fakeReset();
+  await fakeQueue(
+    `Done — created task "E2E-R4-F28" for project "${projectNamed.name}", due 2026-10-10, priority high, 8 hours estimated.`,
+  );
+  await sendChatMessage(driver, `Add a task to ${projectNamed.name} for drainage drawing checks, titled E2E-R4-F28.`);
+
+  check(scenario, !(await hasTitle(projectOpen.id, 'E2E-R4-F28')),
+    'F-28: the open page did NOT receive a row manufactured from confirmation prose');
+  check(scenario, !(await existsAnywhere('E2E-R4-F28')),
+    'F-28: no row exists ANYWHERE — a claim with no valid tool call must produce zero mutations');
+  const afterF28 = (await lastAssistantMessageText(driver)) || '';
+  check(scenario, /nothing was changed/i.test(afterF28),
+    'F-28: the user is told the truth (claimCheck\'s fabrication correction), not left believing the prose');
+
+  // ── F-29: a dash-less reference to the LONGER project must not hint the
+  // shorter, wrong sibling ───────────────────────────────────────────────
+  await fakeReset();
+  await fakeQueue('Understood.');
+  // No dash at all — "E2E R4 Base Extension" vs the stored "E2E R4 Base - Extension".
+  await sendChatMessage(driver, `Uppfærðu verkáætlunina fyrir E2E R4 Base Extension núna`);
+
+  const f29Req = await fakeLastRequest();
+  const f29SysMsg = (f29Req.body.messages || []).find((m) => m.role === 'system')?.content
+    || f29Req.body.messages?.[0]?.content || '';
+  // The live-context project SNAPSHOT (every project the app knows about,
+  // with ids) legitimately lists projectShort.id regardless of this fix —
+  // that listing is a different, unrelated feature. The thing that must
+  // NOT happen is the PREFLIGHT HINT section asserting projectShort's id as
+  // the canonical target for this dash-less reference, so the assertion is
+  // scoped to that section specifically, not to the id's bare presence
+  // anywhere in the prompt.
+  const f29PreflightIdx = f29SysMsg.indexOf('## Explicit target project');
+  check(scenario, f29PreflightIdx === -1 || !f29SysMsg.slice(f29PreflightIdx, f29PreflightIdx + 200).includes(projectShort.id),
+    'F-29: the dash-less long-project reference did NOT hint the SHORT project\'s id via the preflight section — no confident-but-wrong target');
+
+  // ── F-30: a lone, real, WRONG id, no name — the ORIGINAL incident's own
+  // wording verbatim, which classifies read/needsMultiStep, never write ────
+  const past = Date.now() - 5 * 86400000;
+  const wrongTask = await invoke(driver, 'task_create', {
+    data: { title: 'E2E-R4-F30-victim', projectId: projectWrong.id, status: 'todo', startDate: past, dueDate: past + 86400000 },
+  });
+
+  await fakeReset();
+  await fakeQueue(
+    'Re-baselining that.\n```action\n' +
+    JSON.stringify({ name: 'reschedule_project', args: { projectId: projectWrong.id, startFrom: '2026-10-05' } }) +
+    '\n```',
+    'Understood.',
+  );
+  await sendChatMessage(
+    driver,
+    `Endurskipuleggðu verkáætlunina fyrir ${projectNamed.name} frá 5. október 2026.`,
+  );
+
+  const refreshedWrong = await invoke(driver, 'task_list', { projectId: projectWrong.id });
+  const victimRow = (refreshedWrong || []).find((t) => t.id === wrongTask.id);
+  check(scenario, victimRow?.startDate === past,
+    'F-30: the lone WRONG id\'s project is untouched — a real-but-unrequested id is not authoritative merely because it exists, even on a turn classifyTurn does not label `write`');
+}
+
 // Part 10 — cloud write-kind tool-policy capture, the real "Lokaðu RFI"
 // incident shape. Asserts what tool catalogue the CLOUD model was actually
 // shown for an update-shaped request: update_rfi present, create_rfi absent.
@@ -900,6 +1020,7 @@ async function main() {
       ['Part 12 — HTTP bridge project resolution (F-1b, chat/completions)', scenarioHttpBridgeProjectResolution],
       ['Part 13 — Catch-Up project resolution (F-1b, analyze)', scenarioCatchupProjectResolution],
       ['Part 14 — project identity conflict (F-1c, projectId vs _projectName)', scenarioProjectIdentityConflict],
+      ['Part 15 — Round 4 (F-28 recovery deletion, F-29 preflight, F-30 trusted scope)', scenarioRound4ProjectScope],
     ];
 
     for (const [label, fn] of scenarios) {

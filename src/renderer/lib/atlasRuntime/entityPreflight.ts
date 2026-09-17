@@ -137,6 +137,33 @@ function normalizeText(value: string): string {
 }
 
 /**
+ * FINAL_READINESS_AUDIT.md F-29: `normalizeText` canonicalises WHICH dash
+ * character is used, but a stored "Base — Extension" name still has a dash
+ * character where a dash-less, comma'd, or unspaced-hyphen reference to that
+ * SAME longer project has none at all — so `normalizeText` alone treats them
+ * as different strings. That let "Hverfisgata 12 viðbygging" (no dash)
+ * resolve to the SHORT "Hverfisgata 12" with total confidence: the long
+ * name's normalised form ("hverfisgata 12 - viðbygging") was never even a
+ * candidate, so the existing nested-match collapse (below) had nothing to
+ * collapse onto. Replayed against the real production model: 21 of 24
+ * answers used the short project's canonical id for a request that named
+ * the long one, and it overwrote the short project's operating profile.
+ *
+ * `looseText` goes one step further than `normalizeText` for exactly one
+ * purpose — detecting this risk, never for resolving anything itself: it
+ * also removes dashes and commas outright (as if they were spaces) rather
+ * than merely canonicalising them, so "12 - viðbygging", "12-viðbygging"
+ * and "12, viðbygging" all collapse to the same "12 viðbygging" a dash-less
+ * reference already produces.
+ */
+function looseText(value: string): string {
+  return normalizeText(value)
+    .replace(/[-,;]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
  * How long a title has to be before its appearance in the message means
  * anything.
  *
@@ -338,15 +365,22 @@ export interface ResolvedProject {
  * "the model looks it up or guesses, and the executor catches the guess" —
  * never to a wrong write. Usability and safety are deliberately separate
  * concerns; this function is entirely the former.
+ *
+ * FINAL_READINESS_AUDIT.md F-30: project-scope safety must not depend on
+ * `classifyTurn`'s verb label — the live incident's own wording
+ * ("Endurskipuleggðu…") classifies `read`/`needsMultiStep`, never `write`,
+ * yet the model can and does emit a project-scoped write on that turn. So
+ * this no longer gates on `intent.verb`: it always attempts resolution, and
+ * the caller (`agentController.ts`) always threads whatever it returns into
+ * `ExecutionContext.namedProjectId` as the turn's trusted scope — regardless
+ * of how the turn classified. `intent` is kept as a parameter (unused here
+ * now) rather than removed, so a future caller cannot silently drop it
+ * without a compile error at every call site.
  */
 export async function preflightProject(
   message: string,
-  intent: TurnIntent
+  _intent: TurnIntent
 ): Promise<ResolvedProject | null> {
-  // Only worth the lookup on a WRITE turn — a read can call list_projects
-  // freely, and this exists to hand a WRITE its target id before inference.
-  if (intent.verb !== 'write') return null;
-
   let projects: any[] = [];
   try {
     projects = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
@@ -383,7 +417,38 @@ export async function preflightProject(
   // message is genuinely ambiguous — hand the turn back rather than guess
   // which one is the target.
   if (matches.length !== 1) return null;
-  return { id: matches[0].id, name: matches[0].name };
+  const candidate = matches[0];
+
+  // FINAL_READINESS_AUDIT.md F-29: the check above only collapses nesting
+  // between projects that BOTH already passed the strict, dash-normalised
+  // containment test. A dash-less, comma'd, or unspaced-hyphen reference to
+  // the LONGER project never enters `matches` at all — its normalised name
+  // still carries a dash character that the message does not — so the
+  // shorter project resolves ALONE, with total (and false) confidence.
+  //
+  // `looseText` strips dashes/commas outright rather than merely
+  // canonicalising them, so it can see what the strict check cannot: would
+  // some OTHER, unmatched project's name — punctuation stripped — ALSO be
+  // found in the message once ITS punctuation is stripped, in a way that
+  // nests the candidate we are about to return inside it? If so, the
+  // message may be naming that longer project informally, and resolving the
+  // shorter one would be exactly the wrong-project write that overwrote
+  // "Hverfisgata 12"'s operating profile in production. Refuse to hint at
+  // all rather than guess which one is meant — recall is cheap to lose here
+  // ("the model looks it up itself"); a false positive is not.
+  const looseHaystack = looseText(message);
+  const looseCandidate = looseText(candidate.name);
+  const unsafe = projects.some((p) => {
+    if (p.id === candidate.id) return false;
+    const name = typeof p?.name === 'string' ? p.name.trim() : '';
+    if (name.length < MIN_LABEL_CHARS) return false;
+    const looseOther = looseText(name);
+    if (!looseOther || looseOther === looseCandidate) return false;
+    return looseOther.includes(looseCandidate) && looseHaystack.includes(looseOther);
+  });
+  if (unsafe) return null;
+
+  return { id: candidate.id, name: candidate.name };
 }
 
 /**

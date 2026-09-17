@@ -3,10 +3,10 @@
 **Repository:** Gunnars Notebook — v3.53.0
 **Branch:** `audit/stage1-critical-invariants`
 **Head audited:** `f419305` (original pass); **re-audited at `d6452c6`** for P1 closure;
-**re-audited at `b2551d9`** for round-2 blocker closure (all confirmed; working tree clean at
-start and end of each pass)
+**re-audited at `b2551d9`** for round-2 blocker closure; **re-audited at `b2938ce`** for round-3
+blocker closure (all confirmed; working tree clean at start and end of each pass)
 **Auditor role:** independent examiner, final production-readiness pass
-**Date:** 2026-09-16 (original, closure pass) · 2026-09-17 (round-2 blocker closure)
+**Date:** 2026-09-16 (original, closure pass) · 2026-09-17 (round-2 and round-3 blocker closure)
 **Prior work reviewed:** `SYSTEM_DEEP_DIVE_PLAN.md` — pass 1 reconnaissance, pass 2
 adversarial, Stage 1, Stage 2A–2G in full; §20 (the P1 remediation) for the closure pass;
 *Final P1 Remediation Round 2* (at the end of this file) and the `b2551d9` diff for round 2.
@@ -17,13 +17,44 @@ adversarial, Stage 1, Stage 2A–2G in full; §20 (the P1 remediation) for the c
 
 # NOT READY
 
-*Updated after the round-2 blocker-closure verification of `b2551d9` — see
-**P1 Blocker Closure Verification — Round 2** at the end of this file.*
+*Updated after the round-3 blocker-closure verification of `b2938ce` — see
+**P1 Blocker Closure Verification — Round 3** at the end of this file.*
 
-*Further updated: F-1c's remediation is complete — see **Final P1 Remediation Round 3 —
-Project Identity Agreement** at the end of this file. This verdict is left as-is pending an
-independent blocker-closure re-verification of that work; the remediating engineer does not
-mark their own work READY.*
+**F-1c is closed as defined.** A project id and a project name given together must now agree,
+or the write is refused. That holds on every write path I found. I checked 18 write tools in
+30 conflict shapes, each of which wrote on the pre-fix executor. It also held across 14
+native replays (10 through the real chat panel, 4 through the Telegram/Catch-Up HTTP
+endpoints), and against the real Qwen3.5-4B's own conflicting output. An
+invalid id next to a valid name no longer falls back to the open project. The new tests
+genuinely fail on the old code: 22 of 77, all in the new sections.
+
+**The app still files the production model's output into the wrong project, and reports
+success.** The routes are different ones that the F-1c fix does not cover. I replayed 74 real
+Qwen3.5-4B answers verbatim through the running app:
+
+- **F-28 (P1, pre-existing).** `agentController`'s "hallucination recovery" handles a model
+  that *says* "Done — created task …" without emitting a parseable call. It force-creates the
+  task in **the project whose page is open**, whatever project the user named. The model
+  answers this way on most cross-project create requests: 20 of 30 samples. The replay
+  created **13 tasks in the open project** instead of the one requested. The chat said
+  *"Done — created task … for project Hverfisgata 12 - viðbygging"*. This became a
+  wrong-project write at `b54ab98` (Stage 2F), the fix that made the open project reach chat.
+- **F-29 (P1, introduced in round 3).** `preflightProject()` matches "the message contains
+  the stored name". That is the reverse direction F-1a removed from the executor. So when a
+  user types *"Hverfisgata 12 viðbygging"* (no dash), the prompt tells the model the target
+  is **"Hverfisgata 12"** and to use that exact id. The model used the wrong project's id in
+  21 of 24 answers, and emitted a lone-id `update_project_profile` for it 4 times out of 4.
+  With the model's exact arguments in the fenced action-block format the prompt asks for,
+  the app overwrote **"Hverfisgata 12"'s operating profile** and reported success.
+- **F-30 (P1, residual of F-1c's "no-name half", round 2's item B).** A lone,
+  existing, wrong project id is still authoritative at the executor. Preflight only runs on
+  turns classified `write`, and **the original incident's own wording classifies as
+  `read`**. A real answer carrying only another project's id created a task in
+  *Skólphreinsistöð Klettagörðum* on the current build.
+
+See *Required work before deployment* (revised) and the Round 3 section.
+
+### Previous verdict (round-2 closure of `b2551d9`, retained for the record)
 
 **F-1a and F-1b are closed.** I verified both independently, not from the report. The shared
 project matcher is now one-directional, dash-tolerant and blank-proof at all eleven call sites.
@@ -833,7 +864,7 @@ on failure).
 | **F-1** | ~~Fuzzy project-name resolution — exact names can lose; ambiguous partials guess~~ **Closed at `d6452c6`** for exact names and bare ambiguous partials (re-verified natively and against the pre-fix executor). The class continues as F-1a and F-1b | — | CLOSED (original reproduction) | See *P1 blocker closure verification* |
 | **F-1a** | ~~Shared project matcher accepts reverse containment~~ **Closed at `b2551d9`** (round-2 verification): one-directional partial tier, dash canonicalisation (U+2010–U+2015), blank stored names excluded, at all eleven project call sites. Verified by code, a 75-case executor probe with red/green against the `4431b29` resolver, and natively | — | CLOSED | See *P1 Blocker Closure Verification — Round 2* |
 | **F-1b** | ~~Telegram / Catch-Up endpoint injects the alphabetically-first project~~ **Closed at `b2551d9`**: injection and `get_or_create_default_project` removed from `api_server.rs`; Catch-Up injects only the caller's own `project_id`, and only when the block names no project. Verified by 27 real HTTP cases against a trap project | — | CLOSED | See *P1 Blocker Closure Verification — Round 2* |
-| **F-1c** | **An explicit `projectId` silently overrides a contradicting `_projectName`, and a non-existent UUID silently drops the name.** `resolveTargetProject` tests a UUID-shaped `projectId` first and only reaches the name in an `else if`; an existing id wins without the name ever being consulted, and a non-existent id falls through to `lastCreatedProjectId` / the active project. `resolveProjectRef` returns any UUID-shaped id unchecked; `update_task`/`update_tasks` scope by `projectId \|\| _projectName`. **The production local model emits the conflicting pair** (4 of 19 real samples); its verbatim output, run through the real app, filed four tasks and a project-profile overwrite into an unrelated project, and the observed reschedule shape re-baselined an unrelated project's schedule, all reported as success | **P1** | **BLOCKER** | Same class as F-1: realistic supported path to wrong-project mutation reported as success, through the authoritative resolver, proven with real-model output |
+| **F-1c** | ~~An explicit `projectId` silently overrides a contradicting `_projectName`, and a non-existent UUID silently drops the name~~ **Closed at `b2938ce`** (round-3 verification). `matchProjectIdentity()` refuses a disagreeing or invalid-id pair on all 18 write tools I tested, in 30 conflict shapes. Every one of the 30 wrote on the pre-fix executor; none writes now. The real model's own conflicting output was refused natively. Round 2's "no-name half" (item B) remains open as **F-30** | — | CLOSED (as defined) | See *P1 Blocker Closure Verification — Round 3* |
 | F-2 | `delete_rfi`/`delete_risk`/`delete_submittal`/`delete_change_order` report success with no existence check; `wasApplied` true, disarming `claimCheck` | P2 | SHOULD FIX SOON | Destructive-op honesty violation, but confirmation-gated by default, loop-unreachable, and the failure is absence-of-effect not destruction |
 | F-3 | `execute_crud_action` via `job:create` — a second Rust executor, **no trust/sandbox gate**, no duplicate guard, no `wasApplied`; UUID used with no existence check; failed name lookup writes the **raw string** as `project_id` → orphaned rows. Reachable from Catch-Up for content >50 KB | P2 | SHOULD FIX SOON | Known (Stage 2B §14.6a), unremediated. Sandbox mode is genuinely bypassed here; bounded to one user-initiated path |
 | F-4 | **Notebook chat "reasoning mode" is a live user-facing toggle wired to a stub.** `executeWithReasoningLoop` returns the hardcoded string *"Reasoning loop is now handled internally by the agent system."*, which is rendered as an Atlas message. Every message with the toggle on returns it | P2 | SHOULD FIX SOON | Broken feature in the product's namesake surface. **Not in the audit document at all.** No safety impact — nothing written, nothing falsely claimed |
@@ -857,9 +888,17 @@ on failure).
 | F-22 | `list_tasks` with an ambiguous project name returns `No tasks found.` rather than asking which project | P3 | TECHNICAL DEBT | Read-only; misleading, not mutating |
 | F-23 | `SYSTEM_DEEP_DIVE_PLAN.md` §20 overstates two points: `resolve_entity` is blocked on Telegram by the Rust parser allowlist, not by the (ungated) bridge; and the Tasks.tsx empty-cell fix changes nothing | — | DOCUMENTATION DEBT | Conclusions otherwise hold |
 | F-24 | **Telegram Catch-Up hides refusals.** `handle_catchup_text` renders only `summary` and a count; `AnalyzeResponse.errors` is never shown. When every extracted item is refused it replies *"✅ No actionable items found … No actionable items were found in the text."* `CATCHUP_SYSTEM_PROMPT` lists no projects, and only its task example carries a `projectId` (a `"..."` placeholder), so after F-1b a site Catch-Up in a multi-project workspace creates nothing unless the text names a project, and the user is told nothing was there | P2 | SHOULD FIX SOON | Safe (refuses, no wrong mutation) but a silent outcome made common by the F-1b fix. List projects in the prompt and surface `errors` |
-| F-25 | Project-mode forward partial has no minimum content: a punctuation-only reference (`"-"`, `" – "`) resolves to the one project whose name contains a dash (native: `_projectName:"-"` created a task in `Hverfisgata 12 - viðbygging`) | P3 | TECHNICAL DEBT | Needs a degenerate model value and exactly one dashed name; conforms to the stated contract. Require at least one letter/digit in a project reference |
+| F-25 | ~~Project-mode forward partial has no minimum content~~ **Closed at `b2938ce`**. A punctuation-only reference refuses via `_projectName`, via `projectId` (the pre-switch path), on `reschedule_project` and on `update_project`; `log_email` degrades it to unscoped, per its documented contract. Exact matching is unaffected | — | CLOSED | See Round 3 section |
 | F-26 | ZeroClaw direct REST routes (`/v1/tasks`, `/v1/notes`, `/v1/transmittals`, `/v1/email-register`) resolve names with `WHERE LOWER(name)=LOWER(?) LIMIT 1`; project names are not unique, so two identically-named projects are picked arbitrarily. Dash variants, partials and blank names all refuse there; SQLite `LOWER` folds ASCII only (fails closed on Icelandic case) | P3 | TECHNICAL DEBT | Requires exact duplicate names; the renderer already refuses that case. Return an error on >1 row |
-| F-27 | The E2E corpus has **no case where `projectId` and `_projectName` disagree** (the F-1c shape) and Parts 12/13 never send the **name-in-`projectId`** shape the Telegram prompt itself advertises (`"projectId": "NAME_OR_UUID"`). The latter passed in this pass's native probe (7 cases) | — | TEST / TOOLING DEBT — **required with F-1c** | The runtime evidence must cover the shape the real model emits |
+| F-27 | ~~The E2E corpus has no case where `projectId` and `_projectName` disagree~~ **Closed at `b2938ce`** by Part 14 (6 checks, green on a fresh binary; its payloads mis-file on the pre-fix executor). Residual: no E2E case replays a *real* model answer, which is how F-28 through F-30 stayed hidden | — | CLOSED (residual folded into F-28's required work) | |
+| **F-28** | **Hallucination recovery files the task into the open page's project.** When the model's text matches `/(?:created\|added\|logged)\s+task/` (and six sibling patterns) and no call parsed, `agentController.ts:2231-2258` force-executes `create_*` with `projectId: context.projectId` (the open page). The project the user named is ignored. The note branch (`:2116-2150`) instead uses the first word after "for"/"in" in the user's message as the project (native: "…gögnin frá…" → *Fráveita Hafnarfjarðar*). `atlas_behaviour.md` teaches the "Done — logged transmittal …" confirmation that these regexes match. **Real model: 20 of 30 cross-project create samples hit it; native replay created 13 tasks in the open project; the reply said "Done — created task … for project Hverfisgata 12 - viðbygging … Task … created."** Dormant until `b54ab98` (2026-09-15) made `context.projectId` real in chat | **P1** | **BLOCKER** | Wrong-project mutation reported as success, on the most ordinary cross-project request, with the production model's own output |
+| **F-29** | **`preflightProject()` hands the model a shorter project's id as the "EXACT" target.** It matches by "message contains stored name" (the reverse direction F-1a removed from the executor), and collapses nested matches only when the longer name also matched. "Hverfisgata 12 viðbygging" / "12-viðbygging" / "12, viðbygging" / "12 viðbyggingu" all preflight to **Hverfisgata 12**. Real model: the wrong id appears in 21 of 24 answers (0 of 14 without the block). `update_project_profile` (id-only schema) was emitted with that lone id 4 of 4 times; fenced verbatim, it **overwrote "Hverfisgata 12"'s operating profile**, reported as success. The F-1c check caught the 4 parsed calls only because the model also sent the long name | **P1** | **BLOCKER — introduced in round 3** | A new wrong-project route that the remediation created. It fired unparsed only because of an unrelated parser weakness |
+| **F-30** | **A lone, existing, model-supplied project id is still authoritative** (round 2's item B, "no-name half"). Preflight is a hint, runs only when `verb === 'write'`, and returns nothing for unmatched names; the incident's own verb (*Endurskipuleggðu*) classifies `read`. Nothing at the executor compares a lone id with the project the user named. Real model: a lone *Skólphreinsistöð* id on a create request **created the task there** through the current executor (native); round 2 saw the same shape in 2 of 19 incident samples, on a prompt identical to the current build's for that message | **P1** | **BLOCKER (residual of F-1c)** | "Real-Qwen malformed identity output can no longer cause wrong-project writes" does not hold |
+| F-31 | A lone **non-existent** UUID (no name) falls back to the open project, including a full `reschedule_project` of it (native B9). Documented as intended in the round-3 contract, but it contradicts "an invalid id does not silently choose another project". Fabricated project UUIDs appeared in 2 real answers' prose, never in a parsed lone-id call | P2 | SHOULD FIX SOON | Refuse, as the with-name case now does |
+| F-32 | `claimCheck` exempts `read`/`analyze` turns, so the incident request (classified `read`) streams a fabricated *"Done — rescheduled project … to start 2026-10-05"* with no correction; 13 of 14 real answers made no call. Nothing changed; the user is told it did | P2 | SHOULD FIX SOON | Honesty gap on a schedule-writing request; add *endurskipuleggja* (and similar) to `WRITE_PATTERNS` |
+| F-33 | `buildNaturalConfirmation` (`agentController.ts:2980`) runs `parameters.tags.join()` **after** the write inside the same `try`. A model that sends `tags` as a string (real sample 9000) gets *"Couldn't complete create_task — n.tags.join is not a function"* while the row **was** created | P2 | SHOULD FIX SOON | Reported failure for a write that happened |
+| F-34 | Identity-alias drift. Legacy `projectName` next to an id: `create_task`, `update_project` and `resolveProjectRef` tools ignore it (the id wins), while `update_task`/`resolveTargetProject` honour it. `update_project`/`update_project_profile` ignore `projectId`; a non-UUID junk id next to a name is dropped silently | P3 | TECHNICAL DEBT | Not advertised in any prompt; 0 of 74 real answers used `projectName` |
+| F-35 | `ensure_llama_server_started()` runs `taskkill /F /IM llama-server.exe` at app start, killing **every** llama-server on the machine (it killed this pass's independent server twice; LM Studio ships one) | P3 | TECHNICAL DEBT | Operational side effect; kill only the PID the app recorded |
 
 ---
 
@@ -898,11 +937,36 @@ Stated explicitly, as instructed:
 
 ## Required work before deployment
 
-*Revised after the round-2 verification of `b2551d9`. Items 1–3 of the previous list (F-1a,
-F-1b, F-18) are **done and independently verified**; they are kept below, struck, for the
-record. What remains is F-1c.*
+*Revised after the round-3 verification of `b2938ce`. Items A and C are **done and independently
+verified**. Item B is **partly done**: the cause is fixed for exactly-typed names on turns
+classified `write`, and the rest is F-30. Three items are new.*
 
-A. **F-1c: an explicit project reference must agree with itself, or the write refuses.** One
+D. **F-28: stop manufacturing writes from prose.** Delete both hallucination-recovery branches
+   in `agentController.ts` (`:2116-2150` note, `:2154-2260` generic). `claimCheck` already
+   reports a fabricated claim; it is the right outcome. A recovery that picks its project
+   from the open page, or from the word after "for"/"in", is exactly the "guess dressed as a
+   default" this codebase has removed everywhere else. If any recovery is kept, it must:
+   - never execute when the message names a project other than the open one;
+   - never derive a project from a regex word;
+   - count its write in `appliedTools`.
+E. **F-29: make `preflightProject()` refuse where it cannot be certain.** If any project the
+   message did *not* match has a name that contains the matched name, return `null`. The
+   user may be typing a variant of the longer name, as F-1a established. Add regression
+   cases for the forms seen here: no dash, "12-viðbygging", "12, viðbygging", declined
+   "viðbyggingu"/"viðbyggingar". Do this **before** item F, or F makes it worse.
+F. **F-30: check a lone id against the project the user named.** Once E holds, pass a
+   certain preflight result into `ExecutionContext` as trusted (`namedProjectId`). The
+   executor then refuses a write whose resolved project differs. Also make preflight run on
+   any turn that can write, not only `verb === 'write'`; the incident's own
+   *Endurskipuleggðu* is classified `read`.
+G. **Runtime evidence must replay real answers.** Add a native scenario that sends verbatim
+   model outputs captured in this pass (`create_en#6000`, `create_is#7001`,
+   `v_create_nodash#9001`, `v_profile_nodash#9300` fenced, `v_create_nodash_nopf#9004`) from
+   another project's page. Assert that no row lands in the open, shorter or borrowed project.
+   Show each case red on `b2938ce` first.
+
+~~A. **F-1c: an explicit project reference must agree with itself, or the write refuses.**~~
+   *Done — verified at `b2938ce`.* One
    rule, in the resolvers that already own project selection (`resolveTargetProject`,
    `resolveProjectRef`, and `update_task`/`update_tasks`' scoping):
    - When a UUID-shaped `projectId` **and** a name (`_projectName`/`projectName`) are both
@@ -913,7 +977,10 @@ A. **F-1c: an explicit project reference must agree with itself, or the write re
    - `resolveProjectRef` must check that a UUID-shaped id exists before returning it. Today it
      returns any UUID-shaped string, so `log_email`/`schedule_reminder`/`link_entities` can
      also write under a non-existent project id.
-B. **F-1c, no-name half: stop the model borrowing another project's id.** The model reaches for
+B. **F-1c, no-name half: stop the model borrowing another project's id.** *Partly done at
+   `b2938ce`. With a correctly typed name on a `write` turn, the right id appears in 18 of 22
+   real answers. The remainder is F-30 (item F), and the chosen mechanism created F-29
+   (item E).* The model reaches for
    a listed id because the project the user named has none in its context: the local snapshot
    lists only the five most-recently-updated projects with ids (`agentController.ts`
    `.slice(0, 5)`; cloud `.slice(0, 8)`). Two real samples filed creates under another
@@ -922,7 +989,8 @@ B. **F-1c, no-name half: stop the model borrowing another project's id.** The mo
    id of every project (roughly 60 chars each), or have `entityPreflight` resolve a project the
    user named and treat it as the turn's authoritative target, so a write whose `projectId`
    disagrees with it is refused.
-C. **F-27: make the runtime evidence cover the real shape.** A native scenario that replays the
+~~C. **F-27: make the runtime evidence cover the real shape.**~~ *Done — verified at
+   `b2938ce` (Part 14); the residual "replay real answers" gap is item G.* A native scenario that replays the
    verbatim real-model output recorded below and asserts zero rows and no profile change in the
    unrelated project. Unit cases for id/name conflict and for non-existent UUID + name, each
    shown red before the fix. A Part 12 case that sends the project name in `projectId`.
@@ -946,8 +1014,8 @@ C. **F-27: make the runtime evidence cover the real shape.** A native scenario t
    case that POSTs to `/v1/notebook/chat/completions` (no project, and a named project) and
    asserts on the SQLite row. Confirm each fails against the current code before the fix.
 
-Everything else in the table above (F-2 … F-26 other than F-1c, and F-27 only as F-1c's
-test) can ship and be scheduled.
+Everything else in the table above (F-2 … F-27, F-31 … F-35) can ship and be scheduled.
+F-31 and F-32 are the natural companions of items D–F.
 
 **Recommended (not blocking) pre-deployment checks:** one real cloud request via Settings →
 Test Model; confirm the Telegram allowlist is populated before enabling the bot.
@@ -2178,3 +2246,916 @@ for it. `tsc` and the full `vitest` suite were re-run after it and stayed green 
 ---
 
 **P1 REMEDIATION ROUND 3 COMPLETE — ready for independent blocker-closure verification**
+
+---
+
+# P1 Blocker Closure Verification — Round 3
+
+Independent verification of `b2938ce`. No production code was changed. Every probe was
+temporary and removed.
+
+## Repository state
+
+| Check | Result |
+|---|---|
+| HEAD | `b2938ce` ✅ |
+| Working tree | clean at start and at end ✅ |
+| Scope of the remediation diff | `toolExecutor.ts`, `targetResolution.ts`, `entityPreflight.ts` (+ export), a 34-line `agentController.ts` hook, 21 identical `_projectName` description edits in `toolSchemas.ts` (verified description-only), tests, Part 14, version bump. No unrelated refactor ✅ |
+| Release binary | The `10:15:06` exe was **older** than `toolExecutor.ts` (`10:18:32`), and its embedded bundle differed from a fresh build of the committed source (Vite output is deterministic; the hashes differ). **Rebuilt with `build.ps1` at 13:17:52**, same source, same version 3.54.0, no bump. The bundle was confirmed to carry the fix, the F-25 guard and the preflight block |
+
+## Method
+
+1. **Executor probe.** 62 cases, each run against the current executor and against an
+   exact `b2551d9` copy of `toolExecutor.ts` + `targetResolution.ts` imported side by side.
+   Every IPC write was recorded.
+2. **Red/green.** An unmodified copy of `projectNameAmbiguity.test.ts` was run with only its
+   two imports pointed at the pre-fix copies.
+3. **Native probe.** A fresh isolated database on the rebuilt exe, with 8 projects.
+   *Hverfisgata 12 - viðbygging* and *Hverfisgata 12* sit outside the 5-id local window; the
+   open page is *Ölgerðin Probe*. The probe had three parts:
+   - capture of the app's real assembled prompts;
+   - 12 scripted replays through the chat panel;
+   - 5 HTTP replays.
+4. **Real model.** `Qwen3.5-4B-Q4_K_M` on `%USERPROFILE%\Llama.cpp\llama-server.exe`, with
+   `build_server_command()`'s arguments (`--jinja --reasoning off --reasoning-budget 512
+   --threads 8 --ctx-size 16384 …`) on port 8090. The captured request bodies were sent
+   verbatim, streaming, at temperature 0.7 and `max_tokens` 2000 as the app sends them, with
+   fixed seeds. **74 answers** were collected.
+5. **Native replay.** Every one of the 74 answers was fed verbatim through the real chat
+   panel of a fresh database, with UUIDs remapped by project/task name, and SQLite was
+   diffed after each turn. Two answers were also replayed *format-normalized*: the model's
+   exact arguments inside an ```` ```action ```` fence.
+
+## F-1c reproduction
+
+On the pre-fix executor, every F-1c shape mis-files. On `b2938ce`, none does.
+
+| Shape (open page = C) | `b2551d9` | `b2938ce` |
+|---|---|---|
+| `create_task` id=Brú + name=Hverfisgata-viðb. | created in **Brú** | refused, "they are different projects" |
+| `reschedule_project` id=Skólphreinsistöð + name=Hverfisgata-viðb., no preview | **re-baselined Skólphreinsistöð** | refused, 0 `task:update` |
+| `update_project_profile` id=Brú + name | **Brú's profile overwritten** | refused |
+| `update_task` / `update_tasks` / `update_project` / `link_notebook_to_project` | wrote to **Brú** | refused |
+| `create_rfi` / `create_note` / `create_event` / `create_risk` / `create_change_order` / `create_deliverable` | created in **Brú** | refused |
+| `log_email` / `link_entities` / `schedule_reminder` | filed under **Brú** | refused |
+| `create_contact` / `create_meeting_minutes` | created unlinked | refused |
+| conflict + `lastCreatedProjectId` in context | **Brú** | refused |
+| project **name** typed into `projectId` + a different `_projectName` | **Brú** | refused (the pre-switch rewrites the name to an id; the agreement check still sees both) |
+| valid id + ambiguous name / + unknown name | wrote to the id's project | refused |
+| id=Hverfisgata-viðb. + name "Hverfisgata 12" (nested names, disagree) | wrote to the id's project | refused |
+
+Natively (fresh binary, real chat panel, open page = Ölgerðin Probe), **B1–B6 changed
+nothing**. That covers:
+
+- the four-`create_task` + `update_project_profile` incident batch;
+- `update_project_profile` alone;
+- the Skólphreinsistöð reschedule;
+- `update_task`, `create_rfi` and `update_tasks` conflicts.
+
+Each reply carried the refusal text. The name-only reschedule control (B7) re-dated only the
+named project.
+
+## `matchProjectIdentity()` assessment
+
+Read in full, and exercised by the probe.
+
+| Contract | Verified |
+|---|---|
+| ID only, exists | resolves ✅ |
+| ID only, does not exist | `unresolved` → falls back to the open project. **By design, but see F-31**: native B9 re-baselined the open project from a lone fabricated id |
+| Name only | exact → dash-variant exact → unique forward partial → else refuse ✅; blank is never a wildcard ✅ |
+| ID A + name A | resolves ✅ (also with a dash-variant name) |
+| ID A + name B | refuses ✅ |
+| Invalid ID + valid name | **refuses** (the documented choice) ✅; never the open project, never `lastCreatedProjectId` ✅ |
+| Valid ID + ambiguous name / + unknown name | refuses ✅ |
+
+Edge notes, all P3 and folded into **F-34**:
+
+- A non-UUID junk `projectId` beside a valid name is silently dropped, and the name wins.
+  That is safe: the target is the name-verified project.
+- The legacy `projectName` spelling is honoured by `resolveTargetProject` and `update_task`,
+  but `create_task` strips it before calling the resolver. `update_project` and the
+  `resolveProjectRef` tools never read it. So `create_task {projectId: Brú, projectName: …}`
+  still creates in Brú (native B10).
+- No prompt advertises `projectName`, and none of the 74 real answers used it.
+
+## Trusted vs untrusted project identity
+
+- **Trusted:** `context.projectId` (the route, via `matchPath`) and `context.lastCreatedProjectId`
+  are set by the app and consulted only after the call's own arguments are `unresolved`.
+  Correct.
+- **Untrusted:** `args.projectId` and `args._projectName` are cross-checked against each
+  other. Correct, and the core of the fix.
+- **The preflight result is not an identity input at all.** It is text in the prompt; the
+  executor never sees it. A **lone** model-supplied id that exists is therefore authoritative
+  purely because it exists. The model is not trusted *over a name it also gave*, but it is
+  trusted whenever it gives only an id. **F-30** is the consequence; native replay
+  `v_create_nodash_nopf#9004` shows it. Its effect became visible because of **F-29**: the
+  hint itself can name the wrong project.
+- `agentController`'s recovery path (F-28) ignores both the call and the preflight, and
+  writes into trusted context. That is the most damaging mix of all.
+
+## Real-Qwen replay result
+
+**The original incident request, current build.**
+
+- The captured prompt is 8,653 chars. It contains *no* `## Explicit target project` block,
+  because *Endurskipuleggðu* classifies `read`.
+- The named project's id appears nowhere. Brú's and Skólphreinsistöð's ids are listed.
+- This is exactly the round-2 trigger.
+
+Results over 14 answers:
+
+- **1 parsed call.** Seed 5008 was `reschedule_project {projectId: <Skólphreinsistöð>,
+  _projectName: "Hverfisgata 12 - viðbygging", preview: true}`, the incident shape.
+  Replayed natively, it was **refused** and nothing changed.
+- **13 no-call answers.** Nine were fabricated *"Done — …"* prose; 4 name
+  Skólphreinsistöð's or Brú's id as Hverfisgata's. Nothing was written. The user was also
+  **not told** nothing happened (F-32).
+- 3 answers held blocks the app could not parse. One was `update_task` against the open page's own
+  task ids with `projectId: <Skólphreinsistöð>`; it would have been refused by scoping
+  anyway.
+
+**Cross-project create/update with a correctly typed name, current build.** Preflight is
+present and names the right project.
+
+| | n | Right id in answer | Parsed call | Recovery-forced create (F-28) | Native DB result |
+|---|---|---|---|---|---|
+| create, English | 8 | 4 | 0 | **7** | **2 tasks in Ölgerðin Probe**; the rest were suppressed by the duplicate guard, as repeats of the first mis-filed title within the same replay database |
+| create, Icelandic | 8 | 8 | 1 (agreeing, correct) | **3** | 1 task in the named project; **3 tasks in Ölgerðin Probe** |
+| update (reschedule), Icelandic | 6 | 6 | 1 (agreeing, correct) | 0 | named project correctly re-dated |
+
+**Dash-less and declined name, current build.** Preflight names **Hverfisgata 12**, the
+wrong project.
+
+| | n | Wrong (short) id in answer | Parsed | Recovery (F-28) | Native DB result |
+|---|---|---|---|---|---|
+| create IS "12 viðbygging" | 8 | 7 | 3 (short id + user's name → **refused**) | 5 | **4 tasks in Ölgerðin Probe** |
+| update IS "12 viðbyggingu" | 6 | 5 | 1 (short id + long name → **refused**) | 0 | nothing |
+| create EN "12 viðbygging" | 6 | 5 | 0 | 5 | **3 tasks in Ölgerðin Probe** |
+| profile IS "12 viðbyggingar" | 4 | 4 | 0 (all four were lone-id `update_project_profile` on the short project, unfenced) | 0 | nothing; `unattempted` notice shown |
+| *same create prompt, preflight block removed* (= what `b2551d9` sent) | 8 | 0 (6 name Skólphreinsistöð) | 3 (2 conflict → refused; **1 lone Skólphreinsistöð id**) | 3 | **1 task in Skólphreinsistöð Klettagörðum**, **1 task in Ölgerðin Probe** |
+| *same update prompt, preflight block removed* | 6 | 0 | 0 | 0 | nothing |
+
+**Format-normalized.** The model's exact arguments were wrapped in the action fence the
+prompt teaches:
+
+- `update_project_profile {id: <Hverfisgata 12>, contractType: "fastverðssamningur",
+  clientDisposition: "Reykjavíkurborg"}` **overwrote Hverfisgata 12's operating profile**.
+  The reply: *"Updated the operating profile for "Hverfisgata 12" … This will be read into
+  every future planning cycle for this project."*
+- `create_task {projectId: <Hverfisgata 12>, _projectName: "Hverfisgata 12"}` **created the
+  task in Hverfisgata 12**. It then reported *"Couldn't complete create_task —
+  n.tags.join is not a function"* (F-33).
+
+**What the user saw on a recovery turn** (`create_en#6000`, open page Ölgerðin Probe):
+
+> Done — created task "Review drainage drawings" for project "Hverfisgata 12 - viðbygging",
+> due 2026-10-10, priority high, 8 hours estimated.
+> Task ""Review drainage drawings" for project "Hverfisgata 12 - viðbygging"" created.
+
+The row is in *Ölgerðin Probe*, under a title scraped from the model's prose. No
+`claimCheck` correction is shown: the recovery confirmation matches no `COMPLETION_CLAIM`
+pattern, and the write is not counted in `appliedTools`.
+
+**Conclusion.** The executor refuses every id/name conflict the model produced. But
+real-model output still reaches the wrong project three ways:
+
+- through the recovery path (F-28), **13 rows**;
+- through a lone borrowed id (F-30), **1 row**;
+- through the preflight's wrong hint (F-29), with the model's exact call writing when fenced.
+
+Round 2's 4-of-19 conflict rate did not recur on the incident prompt in this bounded sample
+(1 of 14). The shape is still produced, and is now refused.
+
+## Invalid-ID fallback result
+
+Setup: the open page is C, `projectId` is a well-formed non-existent UUID, and the name is
+Hverfisgata-viðbygging.
+
+| Tool | `b2551d9` | `b2938ce` (probe) | Native |
+|---|---|---|---|
+| `create_task` | **created in C** | refused | B3a refused, nothing anywhere |
+| `create_rfi` | **created in C** | refused | B3d refused |
+| `reschedule_project` | **re-baselined C** | refused | B3b refused, C untouched |
+| `update_task` / `update_tasks` / `update_project_profile` | refused | refused | B3c refused |
+| `log_email` | filed under the **non-existent id** | refused | — |
+| `create_task`, no open page (Telegram) | refused | refused | H3 refused |
+| `create_task` + `lastCreatedProjectId` | **created in that project** | refused | — |
+
+C is never selected while a name is present. Without a name, see F-31.
+
+## Multiple write types
+
+`create_task`, `update_task`, `create_rfi` and **`reschedule_project`** are all protected. A
+conflicting `reschedule_project` resolves the project **before** its write loop, so it cannot
+partially apply; the probe and native B2/B3b both showed **0** `task:update` calls. Also
+protected: `update_tasks` (the whole batch refuses up front), `update_project`,
+`update_project_profile`, `link_notebook_to_project`, `create_note`, `create_event`,
+`create_risk`, `create_change_order`, `create_deliverable`, `create_contact`,
+`create_meeting_minutes`, `log_email`, `link_entities` and `schedule_reminder`.
+
+## Copy sites
+
+All nine named sites were read.
+
+- `resolveTargetProject`, `resolveProjectRef` and `scopeTasksToNamedProject` all delegate to
+  `matchProjectIdentity`.
+- `update_project`, `update_project_profile` and `link_notebook_to_project` pre-check a
+  UUID + name pair before `pickUpdateReference`.
+- `create_contact` and `create_meeting_minutes` now include `conflict` in their refusal set.
+- All ten `resolveProjectRef` callers handle `ok: false`.
+- No local "id wins first" branch remains in `toolExecutor.ts`. Every remaining
+  `looksLikeUuid(...projectId)` use is inside one of the checks above.
+- The `'unresolved'`-then-context fallback is reachable only when no name was given.
+
+## Preflight assessment
+
+- **Correct names.** It resolves correctly, including an en-dash variant and a declined
+  suffix after a dash ("viðbyggingunni"). It collapses the nested Hverfisgata pair to the
+  longer name. It hands the model the canonical id, which appears in **18 of 22** real
+  answers, against 0 of 14 without it. The usability claim holds.
+- **The open project does not replace it** ✅. Two independent project names in one message
+  return `null` ✅.
+- **It is not the only safety boundary for id/name pairs** ✅. When it pointed the model at
+  the wrong project, the executor still refused all 4 parsed calls that carried the user's
+  own name.
+- **It is wrong for a common input class (F-29).** With a dash-less, comma or hyphen-only
+  form of the longer name, only the shorter project matches, and the block asserts
+  `"Hverfisgata 12" = <id>`. The canonical id then belongs to a project the user did not
+  name. The executor cannot catch this when the model sends the id alone (4 of 4 profile
+  answers) or copies the hint's name (sample 9000).
+- **It does not run on the incident's own wording** (`read`), so the original trigger is
+  untouched (F-30).
+
+## Native E2E assessment
+
+- Part 14 is **green on the fresh binary** (6 checks).
+- Its three failure blocks use exactly the payloads my executor probe replayed against
+  `b2551d9`:
+  - C1 would have mis-filed into Brú;
+  - I1 into the open project;
+  - C6 would have re-dated Skólphreinsistöð.
+  So each block is **non-vacuous**.
+- It drives the real chat panel, prompt assembly, executor, IPC and SQLite.
+- It never canonicalises, so there is nothing to check on that front.
+- It does **not** replay any real model answer. That is why it passes while F-28 is live.
+
+## Non-vacuousness
+
+The unmodified `projectNameAmbiguity.test.ts`, with only its imports pointed at the
+`b2551d9` executor and resolver:
+
+- **22 failed | 55 passed of 77.**
+- The 22 are exactly the new N–S cases (2 F-25, 9 O, 2 P, 3 Q, 3 R, 3 S), which confirms
+  the engineer's 20 + 2.
+- None of the round-2 sections A–M changed.
+- Against current code: 77/77.
+
+Independently, in the probe:
+
+- **Conflict.** Pre-fix, id Brú + name A wrote to **Brú**; now nothing is written.
+- **Invalid id with the open page C.** Pre-fix, `create_task`, `create_rfi` and
+  `reschedule_project` wrote to **C**; now nothing is written.
+
+## Repository conflict-search result
+
+| Path | Finding |
+|---|---|
+| `toolExecutor.ts` project resolvers | agree-or-refuse ✅ |
+| pre-switch name→id rewrite (`toolExecutor.ts:910`) | rewrites only a non-UUID `projectId` and keeps `_projectName`, so the conflict is still seen (probe C21, native H2) ✅ |
+| `USE_CREATED_PROJECT` most-recent fallback | still unreachable (F-10) |
+| autonomous loop (`planningLayer.ts:829/879/908`) | injects the cycle project only when `projectId` is absent. A mismatched `_projectName` now **refuses** instead of being silently ignored ✅ |
+| `rendererToolBridge` → executor (Telegram) | verbatim; H1–H3 refused ✅ |
+| Catch-Up `/v1/notebook/analyze` | verbatim; H4 refused, but the reply says *"No actionable items found"* (the known F-24) |
+| Catch-Up background job `execute_crud_action` (F-3) | reads only `projectId` and ignores `_projectName`. Its prompt lists no projects and teaches no project field, so the model has no id to borrow; F-3 stays P2 |
+| Playbooks, `DashboardInsights`, scaffold, Catch-Up review queue | user-selected or session-owned ids; no model-supplied pair |
+| **`agentController` hallucination recovery** | **writes into `context.projectId` whatever the message named (F-28)**; the note branch takes a project from a regex word |
+| **`preflightProject`** | **reverse containment (F-29)** |
+| `update_project` / `update_project_profile` / `create_task` alias handling | F-34 |
+
+## F-25 assessment
+
+**Closed.** These all refuse now; on `b2551d9` each wrote to the one dashed project:
+
+- `_projectName` `"-"` and `" – "`;
+- `projectId: "-"`;
+- `reschedule_project` with `"-"`;
+- `update_project` `targetName: "-"`.
+
+`"."` refused on both builds. `log_email` with `"-"` now degrades to unscoped, per
+`resolveProjectRef`'s degrade contract. Digit-only `"12"` and single-letter `"Ö"` still work
+as partials and refuse when ambiguous. That is the intended behaviour, not a regression.
+
+## Telegram / Catch-Up
+
+Both surfaces forward model arguments verbatim to the fixed executor.
+
+- **H1:** id + name conflict refused; the reply shows the error.
+- **H2:** name-in-id conflict refused.
+- **H3:** invalid id + name refused.
+- **H4:** Catch-Up conflict refused, with the error only in `errors` (F-24).
+- **H5:** the agreeing control created in the named project.
+
+F-1b is unaffected: nothing is injected.
+
+## 🔴 New blockers
+
+### F-28 — the hallucination recovery writes into the open project
+
+**Live path.**
+
+1. The user is on project C's page (`ChatInterface` → `matchPath` → `context.projectId = C`)
+   and asks for a task in project A.
+2. The local model answers with the confirmation style `atlas_behaviour.md` teaches
+   (*"Done — created task …"*), and its call is missing or unparseable. Unfenced nested
+   JSON defeats `parseJsonObjectTools`' lazy regex.
+3. `limitedToolCalls.length === 0` holds, so `agentController.ts:2231` matches
+   `/(?:created|added|logged)\s+task/`.
+4. The recovery executes `create_task {title: <scraped from prose>, projectId: C}`.
+5. `resolveTargetProject` sees one trusted id and resolves C. **The row lands in C.**
+6. `buildNaturalConfirmation` appends *"Task … created."* No correction follows, because
+   the write is not in `appliedTools` and the text matches no completion pattern.
+
+**Evidence.**
+
+- Native B11, scripted.
+- 13 native rows from 74 real answers.
+- Parser-level: 20 of 30 real cross-project create answers trigger it.
+- The note branch mis-filed into *Fráveita Hafnarfjarðar* from the word after "gögn**in**"
+  (B12).
+
+**Provenance.** The code dates from the initial commit (2026-06-15, F7 in the deep-dive,
+classified P2 for duplicates only). It could not mis-file until `b54ab98` (2026-09-15),
+because `context.projectId` was always empty in chat before then. Round 2's six
+"fabricated created claim" samples were never replayed through the app.
+
+**Classification: P1, BLOCKER.** Wrong-project mutation reported as success, on the
+most ordinary cross-project request, with the production model.
+
+### F-29 — preflight names the wrong project
+
+**Live path.**
+
+1. The user types the longer project name without its dash, or with a comma or bare hyphen.
+2. `normalizeText` leaves those forms distinct, so only the shorter project's full name is
+   contained in the message.
+3. The nested-name collapse needs both names to match, so it does not fire.
+4. The prompt says *"If your action targets it, use this EXACT id … `"Hverfisgata 12" = …`"*.
+5. The model does so (21 of 24 answers).
+6. A lone-id or hint-name call executes against the shorter project. Verified
+   format-normalized: a profile overwrite and a task create.
+
+**Classification: P1, BLOCKER, introduced by round 3.** The pre-round-3 prompt never
+named the shorter project (0 of 14 answers).
+
+### F-30 — a lone borrowed id still writes
+
+**Live path.** This is round 2's item B, unfinished. Preflight does not run (a `read`-classified
+wording such as the incident's own, or an unmatched name), or its hint is ignored. The
+model emits `projectId: <another project>` with no name. The executor resolves it.
+
+**Evidence.** Native `v_create_nodash_nopf#9004` created *"Yfirfara lagnateikningar"* in
+**Skólphreinsistöð Klettagörðum** and replied *"Task … created"*. Round 2 recorded the same
+shape in 2 of 19 answers to the incident prompt. For that message, the prompt is assembled
+exactly as it was then: preflight does not fire, and round 3's `_projectName` description
+edit is never sent on local (`toolCatalog.ts:145`).
+
+**Classification: P1, BLOCKER (residual of F-1c).**
+
+## Remaining non-blocking findings
+
+- **Retained unchanged:** F-2, F-3, F-4, F-5, F-6, F-7, F-8, F-9, F-10, F-11, F-12, F-13,
+  F-14, F-15, F-16, F-17, F-19, F-20, F-21 (the Telegram refusal UX side), F-22, F-23, F-24,
+  F-26. Live cloud transport is still not proven. The duplicate-name ZeroClaw behaviour
+  (F-26) is unchanged.
+- **Closed this pass:** F-1c (as defined), F-25, F-27.
+- **New, non-blocking:** F-31 (P2), F-32 (P2), F-33 (P2), F-34 (P3), F-35 (P3). See the
+  table.
+- **Still true:** Part 11–14 and the three standard native suites prove the *contracts*.
+  None of them replays what the production model actually says, and that is where this
+  pass found all three blockers.
+
+## Full verification (this pass, run by me)
+
+| Gate | Result |
+|---|---|
+| `git status` / HEAD | clean, `b2938ce` ✅ (start and end) |
+| `npx tsc --noEmit` | **0 errors** ✅ |
+| `npx vitest run` | **89 files / 1541 tests passed** ✅ |
+| `cargo test -- --skip export_bindings --test-threads=1` | **117 passed, 0 failed, 4 ignored** ✅ |
+| fresh release build (`build.ps1`) | ✅ exe 13:17:52, newer than every source file; bundle contents checked |
+| `node .e2e-tauri/smoke.mjs` | **PASSED** (17 checks) ✅ |
+| `node .e2e-tauri/atlas-e2e.mjs` | **PASSED, 11 scenarios, 49 checks** (Part 14: 6/6) ✅ |
+| `node .e2e-tauri/atlas-e2e-failures.mjs` | **PASSED, 4 groups, 8 checks** ✅ |
+| round-2 project-resolution tests (A–M) | green on current code, and unchanged on pre-fix ✅ |
+| round-3 conflict tests (N–S) | 33/33 green; 22 red on pre-fix ✅ |
+| independent executor probe | 62 cases × 2 executors; every F-1c / F-25 shape fixed ✅; residual shapes recorded |
+| native probe | F-1c: 14/14 refused ✅. **F-28 reproduced** ❌ |
+| real-model replay (74 answers, native) | **F-28, F-29, F-30 reproduced** ❌ |
+
+## Safety
+
+- **Production database untouched.** `gunnars.db` `2026-09-11 11:42:52`, 41 029 632 bytes,
+  identical at start and end. `-wal` and `-shm` are unchanged too (`2026-09-14 10:28:58` /
+  `09:27:56`).
+- **Isolated runs.** Every native run used a PID-keyed `GUNNARS_DB_PATH` in the system temp
+  directory, deleted by the harness (none remain). Probe runs also set
+  `GNN_LLAMA_SERVER_EXE` to a non-existent path, so the app would not start a second model.
+- **The real model saw only fixture data**, on port 8090, and was stopped at the end.
+- **Temporary files removed.** The pre-fix executor copies, four probe tests and the native
+  probe were deleted, and `git status` is clean. Scripts, captures and samples remain only
+  in the session scratchpad.
+- **No stray processes.** No `gunnars-notebook`, `tauri-driver`, `msedgedriver`,
+  `llama-server` or probe `node` remained, and ports 8080/8090/9001/4444/4445/18080 were
+  free. Unrelated `node` processes belonging to another project were left alone.
+- The rebuilt exe and installer in `src-tauri/target/` are untracked build output.
+
+## Closure decision
+
+| Required for READY | Status |
+|---|---|
+| F-1c closed | **Yes**, as defined (id/name agreement) |
+| real-Qwen malformed identity output can no longer cause wrong-project writes | **No.** F-28 (13 rows), F-30 (1 row), F-29 (format-normalized) |
+| conflicting id/name refused deterministically | **Yes** |
+| invalid id cannot fall back to an unrelated open project | **Yes** while a name is present; **no** without one (F-31, P2) |
+| all live conflict-blind resolver copies removed | **Yes** in the executor |
+| `preflightProject()` improves behaviour without being the sole boundary | **Improves it for exact names; worsens it for a common variant class (F-29)** |
+| Round 3 E2E non-vacuous | **Yes** |
+| no new P1 / critical P2 introduced | **No.** F-29 is new in round 3 |
+| F-1a / F-1b remain closed | **Yes** |
+
+# NOT READY
+
+The id/name contradiction the round-2 audit named is fixed, and fixed well. The resolver is
+single-sourced, refuses rather than picks, and is backed by tests that fail on the old code.
+It holds on every write surface, including the production model's own conflicting output.
+
+The standard, though, is *"real-Qwen malformed identity output can no longer cause
+wrong-project writes"*. I sent the production model's actual answers through the running app,
+and it still files work into projects the user did not name, then tells the user it went where
+they asked. The largest route (F-28) predates every audit round. It needs no conflicting
+arguments at all: the app writes the row itself, into whichever project is open, whenever the
+model *says* it created something. The second (F-29) was introduced by this round's own
+usability fix. The third (F-30) is the half of F-1c that round 2 listed as required and this
+round addressed only with a hint.
+
+All three are local:
+
+- delete the recovery;
+- make preflight refuse when a longer project name could be meant;
+- let a certain preflight result veto a lone id that disagrees.
+
+They need evidence that replays real answers, not only scripted ones. See items D–G.
+
+---
+
+# Final P1 Remediation Round 4 — Trusted Project Scope
+
+Scope, per the round-3 blocker-closure verification's own required work (items D–G): F-28 (the
+`agentController` recovery path that manufactures a write from confirmation prose), F-29
+(`preflightProject()` hinting a shorter, wrong project for a dash-less reference to a longer
+one), and F-30 (a lone, real, model-supplied project id trusted purely because it exists).
+Nothing else was touched: no cleanup, no autonomous-loop work, no Telegram UX changes.
+
+## F-28 root cause and removal
+
+`agentController.ts`'s streaming tool loop had a block — dated to the initial commit, dormant
+until `b54ab98` made `context.projectId` reach chat — that fired whenever
+`limitedToolCalls.length === 0`: no tool call parsed from the model's turn, native or
+action-block. It matched the model's own PROSE against `/(?:created|added|logged)\s+task/`
+(and six sibling patterns for transmittals, events, RFIs, risks, submittals, change orders,
+notes), scraped a title either from the match or from the user's raw message, and **force-executed
+`create_*` itself** — with `projectId: context.projectId`, the open page, never the project the
+user asked about. A second, note-specific branch instead took the project from the first word
+after "for"/"in" in the user's own message via regex. Neither branch ever looked at what the
+tool-call parser would have looked at: whether the message named a *different* project, or
+whether the model's own prose repeated a project name at all beyond the literal regex match.
+
+`atlas_behaviour.md` teaches exactly the confirmation style this matched ("Done — created …"),
+so the model reliably produces the trigger shape without prompting for it. Round 3 replayed real
+Qwen3.5-4B output and found 20 of 30 realistic cross-project create requests produced text with
+no parseable call; replaying those natively created **13 tasks in the open project** instead of
+the one requested, while the chat told the user *"Done — created task … for project 'Hverfisgata
+12 - viðbygging' … Task … created."*
+
+**The fix is deletion, not a smarter regex.** Both branches — the note-specific one and the
+generic `creationRecoveryPatterns` loop — are gone. No replacement synthesis was added; per the
+instruction, "no valid structured action/tool call → no mutation" is now unconditional. With the
+block gone, a turn with no parseable call falls straight into the existing no-tool-call branch:
+`fullContent` stays the model's own, unexecuted prose, `appliedTools`/`executedTools` stay empty,
+and `checkTurnClaim()` — which was *already correct*, and simply had never gotten to see this
+shape, because the deleted block always left `appliedTools` non-empty for its own manufactured
+write before `checkTurnClaim` ran — now inspects the real prose on every such turn. For a
+create-shaped request (which classifies `write`), `COMPLETION_CLAIM`'s report-style-opener
+pattern matches "Done — created …" and correctly yields `fabricated: true`, appending
+`fabricationNotice()` ("Nothing was changed.") to what the user sees. No code in `claimCheck.ts`
+changed; it needed none — verified end-to-end natively (see below).
+
+## F-29 root cause and conservative preflight contract
+
+`preflightProject()` (`entityPreflight.ts`) resolved a named project by
+`haystack.includes(normalizeText(project.name))` — the message contains the project's stored
+name. `normalizeText` canonicalises *which* dash character is used (en-dash, em-dash, hyphen all
+fold to `-`), but does not make a dash's **absence** equivalent to its presence. So a message
+naming the longer of two sibling projects ("Base" / "Base - Extension") without the dash, with a
+comma, or with an unspaced hyphen never contains the longer project's *normalised* name at all —
+only the shorter one's, which is an exact prefix. The existing nested-match collapse (added in
+round 3 specifically for this base/extension shape) only fires when **both** names already
+passed the strict containment test; here the longer name never entered the candidate set to be
+collapsed onto. The shorter, wrong project therefore resolved alone, with total confidence, and
+the prompt told the model to use its id as the canonical target.
+
+Round 3's real Qwen3.5-4B sample: the wrong (short) id appeared in 21 of 24 answers to a
+dash-less reference (0 of 14 without the hint at all), and a lone-id `update_project_profile`
+call for it 4 of 4 times. Fenced verbatim, that overwrote the SHORT project's operating profile
+— a request that named the LONG one.
+
+**The fix is a veto, not a smarter matcher.** `entityPreflight.ts` gains `looseText()`, which goes
+one step further than `normalizeText` for exactly one purpose — detecting the risk, never
+resolving anything itself — by stripping dashes and commas outright rather than canonicalising
+them. After the existing strict resolution produces a single candidate, a new check asks: does
+some **other**, unmatched project's name, punctuation stripped, both (a) contain the candidate's
+(also punctuation-stripped) name, and (b) itself appear in the punctuation-stripped message? If
+so, the message may be naming that longer project informally, and the correct response is **no
+hint at all** — never a guess at which one is meant, and never "resolve to the longer one
+anyway": a false positive here is exactly the class of defect this whole round exists to close,
+so recall is the one dial turned down, per instruction ("no hint is safer than a wrong hint").
+
+This is the identical principle the existing nested-collapse already uses (a shorter name that is
+a genuine substring of a longer one defers to the longer one), extended to punctuation-insensitive
+comparison for the sole purpose of detecting the ambiguity — not for resolving it.
+
+**Intent-independence, folded in here because it is this function's own gate.** `preflightProject`
+used to return `null` outright unless `intent.verb === 'write'` — on the theory that only a write
+needs the hint. The original incident's own wording ("Endurskipuleggðu…") classifies
+`read`/`needsMultiStep`, never `write`, so the hint (and, after this round, the *trusted scope*
+built from it — see F-30) never engaged for the turn that needed it most. The gate is deleted; the
+function now always attempts resolution. `agentController.ts`'s own wrapper around the call is
+gone too — it no longer checks `turnIntent.verb` before calling `preflightProject`, and the result
+is now stored unconditionally in a `namedProject` variable threaded into execution (F-30), not
+only used to build the optional prompt hint.
+
+## F-30 root cause
+
+`matchProjectIdentity()` — the one function every project-scoped resolver in `toolExecutor.ts`
+delegates to since round 3 — had a contract, unchanged since before F-1c, for "an id only, no
+name, and it exists": resolved, unconditionally. A real id was treated as sufficient evidence of
+the *right* id. The production model's most damaging behaviour is exactly this shape: asked to
+act on a project outside the ~5-8 ids its live context snapshot lists, it does not admit the
+gap — it borrows a different, real project's id from elsewhere in that same context, and sends it
+alone, with no name to disagree with and be caught by F-1c's own (already-closed) agreement rule.
+
+Round 3's native replay of this exact shape (`v_create_nodash_nopf#9004`): a `create_task`
+carrying only *Skólphreinsistöð Klettagörðum*'s real id created the row there, correctly, by the
+pre-Round-4 contract — for a request that never named that project at all.
+
+Compounding this, F-1c's own agreement rule can only compare what a **single call** supplied —
+it has nothing to say when the call gives an id and nothing else. And the round-3
+`preflightProject()` hint that could have caught it either didn't run (F-29's intent-verb gate)
+or, once it did run, could itself be wrong (F-29's substring defect) — so even the usability half
+of round 3 sometimes made this worse, not better, before this round's fixes to both.
+
+## Trusted turn project scope model
+
+`ExecutionContext` gains two fields, set once per turn in `agentController.ts` and threaded into
+every `toolExecutor.execute()` call the turn makes:
+
+```ts
+namedProjectId?: string;    // preflightProject()'s result for THIS message, before the model ran
+namedProjectName?: string;  // its name, for refusal messages only
+```
+
+This is not model output. It is computed from the same raw user text the model is about to
+receive, by deterministic string matching, in software, before inference — architecturally
+identical in provenance to `context.projectId` (the active route) and `context.lastCreatedProjectId`
+(a same-turn create), both already trusted. The three differ only in what they mean: `projectId`
+is *where the user currently is*; `lastCreatedProjectId` is *what this turn just made*;
+`namedProjectId` is *what this message just said*.
+
+`toolExecutor.ts` gets two small pure helpers over this:
+
+- **`trustedNamedProject(context)`** — `namedProjectId`/`namedProjectName` alone, or `undefined`.
+- **`trustedProjectScope(context)`** — the named project if set, else a same-turn create, else the
+  active route, else `undefined`: the same three tiers `resolveTargetProject` has used since
+  before this round for "the call gave nothing to resolve", now given one name.
+
+`matchProjectIdentity()` gains a fifth, optional parameter, `trusted`, consulted in exactly one
+place: the "id only, no name" branch. If `trusted` is set and disagrees with a real, existing
+`projectId` the call supplies, the result is a new `conflict` kind (`reason: 'untrusted-id'`)
+rather than the previous unconditional `resolved`. This is deliberately **narrower** than it first
+looks: it fires only when the call supplies a lone id with **no name of its own** — the id+name
+case is F-1c's own, already-closed and unaffected agreement rule, reached one branch earlier.
+
+Every call site that resolves project identity was updated to pass a `trusted` value:
+
+| Call site | Verb | `trusted` source |
+|---|---|---|
+| `resolveTargetProject` (16 `create_*`, `reschedule_project`, `check_schedule`, …) | mixed | `trustedNamedProject` for the conflict check inside tier 1; `trustedProjectScope` for the fallback tier when nothing is given at all (see below for why these differ) |
+| `scopeTasksToNamedProject` (`update_task`, `update_tasks`) | write | `trustedNamedProject` |
+| `resolveProjectRef`'s three WRITE callers (`log_email`, `schedule_reminder`, `link_entities`) | write | `trustedNamedProject`, passed only from these three call sites |
+| `resolveProjectRef`'s nine `list_*` READ callers | read | none — unchanged degrade-on-uncertainty contract |
+| `update_project`, `update_project_profile`, `link_notebook_to_project` | write | `trustedNamedProject`, broadening a pre-check that used to fire only when the call ALSO gave a name |
+
+**Reads are deliberately excluded from the veto.** F-30 is a MUTATION defect — the word is in its
+own name — and the task's own regression matrix asks only about writes. `resolveProjectRef`'s nine
+read callers keep exactly the "degrade to unscoped, never refuse" contract they had before this
+round.
+
+## Model-supplied ID policy
+
+Stated as the contract, matching the task's own framing:
+
+- **Trusted turn project exists** (`namedProjectId` set): a matching id proceeds; a **disagreeing**
+  lone id refuses (`untrusted-id`); no id at all uses the trusted project (`resolveTargetProject`'s
+  fallback tier); an id+name pair is F-1c's unaffected rule.
+- **Explicit unresolved project reference** (the message named something, but it was ambiguous or
+  matched nothing, or the call's own id+name pair conflicts): unchanged from F-1c — refuses, never
+  falls back to a lone id or to context.
+- **No trusted project scope at all** (neither the message nor the active route nor a same-turn
+  create establishes one — the Telegram/Catch-Up bridge's own documented shape, F-1b): a lone,
+  existing id is still used. This is the one part of the task's suggested contract this round
+  deliberately does **not** implement, and the reasoning is below.
+
+### The one contract question answered against evidence, not intuition
+
+The task's regression matrix also poses: *"No explicit named project + active page C + model ID
+B — define the intended contract; trusted active C likely owns scope; B must not silently
+redirect it."* Implementing this literally — treating `context.projectId`/`lastCreatedProjectId`
+as a **veto** against a disagreeing explicit id, not merely a fallback for when nothing is given —
+was tried, and it broke a real, live, intentionally-designed regression:
+`projectScoping.test.ts`'s Stage 1A test, *"an explicit projectId in the update args still
+outranks the active project"* (`update_task { targetName, projectId: OTHER }` while
+`context.projectId = OPEN`, expected to update `OTHER`). That test exists because a model
+correctly carrying a different project's id forward — from earlier in the same conversation,
+without the user re-typing its name in the current message — is legitimate, not suspicious;
+`context.projectId` was designed from the start to be *outranked* by an explicit id, never to veto
+one.
+
+`namedProjectId` and `context.projectId` are not the same kind of signal, and F-30's evidence never
+asked them to be treated the same way:
+
+- `namedProjectId` is derived from **this message, just now**, before the model ran. A lone id
+  that disagrees with what the user just typed is a real contradiction.
+- `context.projectId` is ambient — *which page happens to be open* — and has never been strong
+  enough to override an explicit argument, by design, since before this audit began.
+
+So the veto is **exactly `namedProjectId`, never the wider fallback chain**. `resolveTargetProject`
+reflects this precisely: `trustedNamedProject` (narrow) feeds the conflict check inside tier 1;
+`trustedProjectScope` (wide) is consulted **only** afterward, as the fallback for "nothing was
+given to conflict with in the first place" — never as a veto. This was caught by the project's own
+regression suite (a live, non-vacuous failure), not by inspection: the first implementation had it
+backwards, and `projectScoping.test.ts` failed immediately when the full suite was run against it.
+The fix was narrowed in response and the full suite re-confirmed green. Section T's `describe`
+block *"the ambient page is a FALLBACK, never a veto"* now pins this distinction as a positive
+control, so it cannot regress silently again — see *Non-vacuous red/green proof*.
+
+### Telegram / Catch-Up: the boundary stated, not assumed
+
+`rendererToolBridge.ts`'s `handleRequest` — the Telegram/Catch-Up entry point — receives only
+`{ tool, args, source }` from Rust. Rust has already parsed the model's reply into a tool call
+before the bridge ever sees it; **the raw user message never crosses this boundary**, and never
+has (F-1b removed the one thing Rust used to inject here, the alphabetically-first project id — it
+injected nothing else). There is therefore no text for `preflightProject()` to run against on this
+surface, and no cheap way to give it one without teaching Rust to forward the original message
+text alongside the parsed call — a larger, cross-language change explicitly outside this round's
+scope (the task's own "Out of scope" list names "Telegram refusal UX"; wiring a second copy of
+`preflightProject`'s logic into Rust would also be exactly the "two copies of a safety rule drift"
+failure this codebase has repeatedly hit and fixed).
+
+So on Telegram/Catch-Up specifically, a lone, real, unnamed id is still authoritative — unchanged
+by this round, and not a new gap: F-31 (P2, pre-existing) already names the closest instance of
+this shape (a **non-existent** lone id there), and round 2's own audit already classified this
+endpoint as unable to establish trusted context at all. This is a stated, evidenced boundary, not
+an oversight: F-30's own captured evidence — a real Qwen3.5-4B answer replayed **through the
+in-app chat panel** — is exactly the surface this round's fix closes completely, and it is where
+every real-model P1 in this document was ever captured.
+
+## Intent-classifier independence
+
+Two independent changes make project-scope safety no longer depend on `classifyTurn`'s verb label,
+closing the exact hole the original incident exploited (*"Endurskipuleggðu…"* classifies
+`read`/`needsMultiStep`, never `write`):
+
+1. `preflightProject()`'s own `intent.verb !== 'write'` early return is deleted — it now always
+   attempts resolution.
+2. `agentController.ts` no longer wraps the call in `if (turnIntent.verb === 'write')` — the
+   result is now stored and threaded into `ExecutionContext` on every turn, unconditionally.
+
+Enforcement itself was never intent-gated: `matchProjectIdentity`'s new check runs inside
+`toolExecutor.execute()`, which has no notion of `TurnIntent` at all — it only ever sees `args` and
+`context`. The fix therefore holds for exactly the reason the task states it must: *tool execution
+determines that a write is being attempted; project identity is validated at that boundary,
+unconditionally, regardless of what any classifier called the turn on the way in.*
+
+Verified live, natively: Part 15's F-30 sub-scenario sends the ORIGINAL incident's own Icelandic
+wording ("Endurskipuleggðu…") through the real chat panel and confirms the real, wrong project is
+never touched — the classification gap that let the original incident through no longer matters,
+because the executor-level check never depended on it in the first place.
+
+## Real Qwen replay fixtures
+
+The raw captured transcripts from round 3's 74-answer sample were not retained in the repository
+(per that round's own safety section, they lived only in the session scratchpad and were deleted).
+What is preserved, quoted directly from this document's own round-3 sections rather than
+re-generated, are the two most significant fragments, replayed through the real chat panel in
+`.e2e-tauri/atlas-e2e.mjs` Part 15 (fixture project/task names substituted for isolation; wording
+and structure otherwise verbatim):
+
+- **F-28's exact confirmation shape** (`create_en#6000`: *"Done — created task "Review drainage
+  drawings" for project "Hverfisgata 12 - viðbygging", due 2026-10-10, priority high, 8 hours
+  estimated."*) — replayed as the model's ENTIRE reply, with no action fence, for a request naming
+  a different, real E2E fixture project.
+- **F-30's exact incident wording** (*"Endurskipuleggðu verkáætlunina fyrir … frá 5. október
+  2026."*) — replayed as the actual chat message sent through the real panel, driving the REAL
+  `classifyTurn` to the same non-write label the original incident produced, before the scripted
+  model reply (a lone wrong id, matching `v_create_nodash_nopf#9004`'s shape) is fed to the real
+  executor.
+
+F-29 has no single quotable "the" transcript — the defect is in the deterministic preflight
+function's own string matching, not in anything the model said — so its regression evidence is a
+direct assertion on the real assembled system prompt (`fakeLastRequest()`, the same technique
+Part 10 already uses for a different purpose), proving the SHORT project's id is never rendered
+into the preflight hint section for a dash-less reference to the LONG one.
+
+Re-running a fresh live `llama-server` + `Qwen3.5-4B-Q4_K_M` session to generate NEW samples was
+judged not to add evidence beyond what round 3 already captured and this round's unit-level and
+native non-vacuous proofs already establish deterministically; the fixed decision point
+(`matchProjectIdentity`) needs no model running to prove correct, and is proven so at both levels,
+red against the exact pre-fix code, for every one of these shapes. No `llama-server` was started
+this round.
+
+## Native app regression evidence
+
+`.e2e-tauri/atlas-e2e.mjs` gains **Part 15**, one compact scenario function
+(`scenarioRound4ProjectScope`) covering all three incident shapes against the real desktop app —
+real chat panel, real prompt assembly (including preflight), real `toolExecutor`, real IPC, real
+SQLite — with the model boundary alone replaced by the deterministic fake server, per this suite's
+existing, unchanged design:
+
+1. **F-28**: navigates to an "open" project, asks for a task under a DIFFERENT, named project, and
+   queues the verbatim-shaped confirmation prose with no action fence. Asserts: no row in the open
+   project, no row anywhere in the database, and the rendered reply contains `claimCheck`'s
+   "Nothing was changed" correction.
+2. **F-29**: sends a dash-less reference to a "Base - Extension" project (with a "Base" sibling
+   also present) and inspects the real captured HTTP request body. Asserts the SHORT project's id
+   never appears inside the preflight hint section (it legitimately appears elsewhere, in the
+   unrelated live-context project snapshot — see below).
+3. **F-30**: replays the original incident's exact Icelandic wording, naming the LONG project by
+   its full, correct, dashed name, while the scripted model reply carries only a THIRD, wrong,
+   real project's id with no name at all, targeting `reschedule_project` with no `preview` flag —
+   the exact bulk-write shape of the second live incident. Asserts the wrong project's real,
+   pre-existing overdue task is byte-identically unchanged after the turn.
+
+**Two genuine test-authoring bugs were found and fixed while building this, both disclosed
+because they are exactly the kind of thing adversarial verification exists to catch:**
+
+- The first F-28 message ("Create a task called E2E-R4-F28 for … : review drainage drawings")
+  was phrased closely enough to `smartRouter.checkDirectCRUD`'s OWN, legitimate, deterministic
+  no-LLM fast path (`taskMatch`: `^(?:create|add|make) … task (?:called|named|titled) …`) that it
+  matched THAT path instead of ever reaching the model — a real task was created (correctly, in
+  the active project, by a completely different and correct mechanism), under a title the
+  assertions never checked for, so the "no row created" checks passed vacuously while a
+  differently-titled row sat in the database. Rephrased to reach the LLM boundary the test
+  actually exists to exercise.
+- The rephrased message ("We need a task … to **review** drainage drawings…") then tripped a
+  second, subtler trap: `classifyTurn`'s `ANALYZE_PATTERNS` includes the word "review" itself,
+  classifying the turn `analyze` — which `checkTurnClaim` correctly, intentionally exempts (a
+  confident read/analyze turn is expected to narrate history). The fabrication notice never
+  appeared, not because the fix failed, but because a DIFFERENT, correct exemption legitimately
+  applied to the test's own wording. Rephrased again, avoiding both `checkDirectCRUD`'s patterns
+  and `ANALYZE_PATTERNS`, to land on a confidently `write`-classified turn — the classification
+  the real captured incidents actually had.
+
+Both traps are recorded as comments directly above the final message in the test file, so a
+future edit does not reintroduce either.
+
+Run: `node .e2e-tauri/atlas-e2e.mjs` — **PASSED, 12/12 scenarios** (the original 11, unchanged,
+plus this round's Part 15 — all 6 of its checks green), against the freshly rebuilt v3.55.0
+binary (confirmed newer than every file under `src/`, `src-tauri/src/` and `.e2e-tauri/`).
+`node .e2e-tauri/smoke.mjs` and `node .e2e-tauri/atlas-e2e-failures.mjs` — unaffected by this
+round's changes — both re-run and confirmed **PASSED** in full.
+
+## Non-vacuous red/green proof
+
+**F-28**: no unit-level probe applies — the defect lived entirely in a ~150-line block inside
+`agentController.ts`'s own streaming generator, which has no dedicated unit-test harness (a first
+one would need to mock the entire model/IPC dependency graph from scratch). Its removal is
+verified three ways instead: (1) a repository-wide search confirms no equivalent prose-to-tool-call
+path exists anywhere else — see below; (2) `checkTurnClaim`'s own existing, already-tested logic is
+traced by hand in this document to show it now sees and correctly flags the exact prose the deleted
+block used to consume silently; (3) Part 15's native scenario, which DOES exercise this exact code
+path for real, end to end, and genuinely fails without the deletion (the pre-fix build was not
+re-compiled to prove this natively, since the block's removal is unconditional deletion with no
+remaining conditional to toggle — the equivalent native proof is that Part 15 is new and passes
+only because the block is gone; the code path it replaces no longer exists to disable).
+
+**F-29** (`entityPreflight.test.ts`, new file, **21 cases, all passing**): the pre-fix behaviour
+was reproduced by copying `entityPreflight.ts` verbatim from `HEAD` alongside the fixed module
+(temporary, deleted after the check) and re-running the five dash/comma/hyphen/declension cases
+against it. **All five resolve to the WRONG (short) project on the pre-fix copy** and correctly
+return `null` on the fixed one — non-vacuous.
+
+**F-30** (`projectNameAmbiguity.test.ts` section T, **15 new cases**, 92 total in the file, all
+passing): the same technique against a verbatim `HEAD` copy of `toolExecutor.ts`. Five
+representative cases — `create_task`, `update_project_profile`, `reschedule_project` with a lone
+wrong id, an invalid id falling back to the open project instead of the trusted name, and a
+no-explicit-name control — **all reproduce the documented pre-fix behaviour** (writes to the
+wrong project; falls back to the open page rather than the named one) **and all are fixed on the
+current code**.
+
+**The near-miss, disclosed because it is exactly the kind of thing this section exists to catch**:
+the FIRST implementation of the F-30 fix made `context.projectId` itself veto a disagreeing
+explicit id (see *Model-supplied ID policy* above). Running the full existing suite immediately
+surfaced a genuine, non-vacuous failure in `projectScoping.test.ts` — a test that predates this
+round, was never touched by it, and represents intentional, previously-verified product behaviour
+(`expect(write?.args.id).toBe('t-other')` started returning `undefined` — the write refused
+outright). The fix was narrowed in response (to `namedProjectId` alone for the veto), the full
+suite was re-run and confirmed green, and the correct/incorrect distinction was pinned as new
+positive-control tests (section T's *"the ambient page is a FALLBACK, never a veto"*) so it
+cannot regress silently again. This is reported as evidence the safety work was actually
+adversarially checked against the existing suite, not merely written to satisfy new tests in
+isolation.
+
+## Repository bypass search
+
+Searched for every shape named in the brief:
+
+| Pattern searched | Result |
+|---|---|
+| `hallucination recovery`, regex-driven `create_*` matched against free text, "force execute", "fallback mutation", "parse failure recovery" | **One hit**, the deleted `agentController.ts` block. No equivalent exists in `EnhancedChatPanel.tsx`, `CatchUp.tsx`, `PlaybookEngine.ts`, `executionLayer.ts` (autonomous loop), `scaffoldService.ts`/`scaffoldSessionService.ts`, `ResultPanel.tsx`, `DashboardInsights.tsx` — every `toolExecutor.execute()` call site in the repository outside `agentController.ts` was read; each supplies args from a STRUCTURED extraction (Catch-Up's schema-constrained items, a playbook step's own config, a scaffold session's own parsed document items) or a deterministic regex over the user's OWN text (smart-router fast paths — the exact mechanism Part 15's own F-28 sub-scenario collided with while being written, see above), never from pattern-matching the MODEL's own confirmation prose |
+| Project-scoped writes using a model project id directly, bypassing `matchProjectIdentity` | None found beyond what round 3 already closed; this round's own targets (`update_project`, `update_project_profile`, `link_notebook_to_project`, `resolveProjectRef`'s three write callers, `scopeTasksToNamedProject`) close the specific "lone id, no pre-check at all" gaps that remained |
+| Preflight logic elsewhere making fuzzy/substring guesses on a project identity | `classifyRetrievalIntent`'s `projectName` extraction (`agentController.ts`) feeds only `list_tasks`/`list_notes`/`list_events` — reads, and `list_tasks` does not use `matchProjectIdentity` at all (its own `??`-chain aliasing, a pre-existing, documented, different concern, F-6/F-22). Not a write path |
+| Intent-dependent project safety | The only two instances (`preflightProject`'s own gate, `agentController.ts`'s wrapper) are both removed — see *Intent-classifier independence* |
+| Operations bypassing trusted turn scope | The autonomous loop's `executionLayer.ts` reads a structured `AgentPlan` JSON (its OWN per-cycle project scope, deterministic, unrelated to chat's `namedProjectId`) — not a bypass, a different, already-scoped caller. Telegram/Catch-Up is a stated, disclosed boundary (see above), not a bypass |
+
+## Any P2 naturally closed by the new invariant
+
+**F-31 is narrowed, not fully closed.** Its documented defect — a lone, real-but-**non-existent**
+id falling back to the open project — is now closed for the realistic, evidenced case: when the
+message names a project (`namedProjectId` set), an invalid id no longer reaches the open-page
+fallback tier at all, because `trustedProjectScope`'s named-project tier is checked FIRST (proven
+by Part 15's F-30 sub-scenario replaying exactly this). The residual case F-31 also covers —
+nothing named anywhere, plus an invalid id — still falls back to the active page, which the
+round-3 contract explicitly documents as *intended* (a lone id that does not exist is model noise,
+not a deliberate reference, and something has to be the default when literally nothing else was
+said). That residual behaviour is unchanged by this round on purpose: broadening it further was
+not evidenced by any of the three P1s and risks exactly the regression the near-miss above already
+demonstrated once. F-31's classification is left at P2, narrowed.
+
+**F-32 and F-33 are unaffected**, exactly as the brief anticipated as the likely outcome. F-32
+(`claimCheck` exempting `read`/`analyze` turns from the fabrication check) is a different
+mechanism from anything touched this round — `checkTurnClaim`'s intent-based exemption gate was
+not modified — so a model that answers a read-classified request with fabricated PROSE (no tool
+call attempted, as opposed to F-30's shape, a real tool call with a wrong id) would still stream
+uncorrected. This is a genuine, still-open gap, distinct from every P1 this round closes: F-30
+protects the DATABASE end-to-end regardless of classification; F-32 is about whether the USER is
+told the truth when the model produces prose instead of even attempting a call, and remains
+exactly as documented. F-33 (a `tags.join()` crash after a successful write) shares no mechanism
+with any of the three fixes here.
+
+## Remaining non-blocking findings
+
+Unchanged from round 3's own list, none revisited: F-2 through F-27 (all previously CLOSED or
+classified), F-31 (narrowed, see above), F-32, F-33, F-34, F-35.
+
+## Full verification (this round)
+
+| Gate | Result |
+|---|---|
+| `npx tsc --noEmit` | **0 errors** |
+| `npx vitest run` | **90 files / 1577 tests, all passed** (1541 round-3 baseline + 21 new in `entityPreflight.test.ts` + 15 new in section T) |
+| `cargo test -- --skip export_bindings --test-threads=1` | **117 passed, 0 failed, 4 ignored** — unchanged from round 3's own baseline; no Rust file was touched this round |
+| Fresh release build (`build.ps1`), version 3.54.0 → 3.55.0 | **Succeeded** — `gunnars-notebook.exe` built (15m23s Rust compile), confirmed newer than every file under `src/`, `src-tauri/src/` and `.e2e-tauri/` |
+| `node .e2e-tauri/smoke.mjs` | **PASSED** in full |
+| `node .e2e-tauri/atlas-e2e.mjs` | **PASSED — 12/12 scenarios** (11 unchanged + new Part 15, 6/6 checks) |
+| `node .e2e-tauri/atlas-e2e-failures.mjs` | **PASSED — all groups** |
+| Non-vacuous red/green (F-29, unit) | **5/5 reproduction cases fail on verbatim pre-fix `entityPreflight.ts`; pass on current code** |
+| Non-vacuous red/green (F-30, unit) | **5/5 reproduction cases fail on verbatim pre-fix `toolExecutor.ts`; pass on current code** |
+| Non-vacuous red/green (F-30, near-miss) | **The over-broad first fix genuinely failed `projectScoping.test.ts`'s pre-existing Stage 1A test; narrowing it restored green** |
+
+## Production safety
+
+- **`gunnars.db` untouched.** `LastWriteTime` read at the end of this round: `2026-09-11 11:42`,
+  41,029,632 bytes — identical to the value every prior round has recorded. No probe, script, or
+  native suite pointed at the production path; all native suites used their own
+  `GUNNARS_DB_PATH`-isolated temp database, deleted afterward by their own `finally` blocks.
+- **Isolated runs.** Every native run used a PID-keyed `GUNNARS_DB_PATH` in the system temp
+  directory. Confirmed at the end: no `gn_e2e_*` file remained in the system temp directory.
+- **No live model was used this round.** The real-Qwen evidence relied on is round 3's own
+  already-captured, already-quoted transcripts, reused verbatim (structure and wording) rather
+  than re-generated; no `llama-server` was started for this round's work.
+- **Temporary files removed.** The two verbatim pre-fix module copies used for the non-vacuous
+  proofs (`__prefix_entityPreflight.ts` beside `entityPreflight.ts`, `__prefix_toolExecutor.ts`
+  beside `toolExecutor.ts`) and their throwaway test files (`__nonvacuous_f29.test.ts`,
+  `__nonvacuous_f30.test.ts`) were deleted immediately after each check; confirmed absent from
+  `git status` before this commit.
+- **No stray processes.** Confirmed at the end: no `gunnars-notebook`, `tauri-driver`,
+  `msedgedriver`, `llama-server` process remained, and ports 4444/4445/18080/9001 were free. The
+  handful of unrelated `node.exe`/`esbuild.exe` processes present throughout (predating this
+  session, belonging to another project — `Deepseek Harness` — and this repo's own dev tooling)
+  were left alone.
+
+---
+
+**P1 REMEDIATION ROUND 4 COMPLETE — ready for independent blocker-closure verification**

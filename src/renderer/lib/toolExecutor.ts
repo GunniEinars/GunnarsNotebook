@@ -264,13 +264,62 @@ type ProjectResolution =
   | {
       kind: 'conflict';
       /** Which half of the pair is the problem. */
-      reason: 'mismatch' | 'invalid-id';
+      reason: 'mismatch' | 'invalid-id' | 'untrusted-id';
       /** What the id resolves to — the raw id string itself when it does not exist. */
       idLabel: string;
       /** What the name resolves to. */
       nameLabel: string;
     }
   | { kind: 'unresolved' };
+
+/**
+ * The turn's own deterministically-resolved project reference —
+ * FINAL_READINESS_AUDIT.md F-30 — never the model's. Threaded in from
+ * `ExecutionContext.namedProjectId`/`namedProjectName`, which
+ * `agentController.ts` sets ONCE per turn from `preflightProject()`'s read of
+ * the user's own raw message, before the model ever ran. See
+ * `matchProjectIdentity`'s doc comment for why this exists as a SEPARATE
+ * input from `context.projectId` (the active route) and from the call's own
+ * `args` (untrusted, model-generated).
+ */
+function trustedNamedProject(context?: ExecutionContext): { id: string; name: string } | undefined {
+  return context?.namedProjectId
+    ? { id: context.namedProjectId, name: context.namedProjectName || context.namedProjectId }
+    : undefined;
+}
+
+/**
+ * `resolveTargetProject`'s FALLBACK scope for "the call gave nothing at
+ * all" — never a veto. The turn's own named project wins first
+ * (`trustedNamedProject`); otherwise a project created earlier in THIS turn,
+ * then the active route, in the same order this function has always used
+ * them (tiers 2–3, pre-dating F-30).
+ *
+ * Deliberately NOT used to veto a LONE, disagreeing, EXPLICIT id the call
+ * DOES supply. An earlier version of this fix tried exactly that — treating
+ * `context.projectId`/`lastCreatedProjectId` as authoritative enough to
+ * refuse a disagreeing explicit `projectId` — and it broke a real,
+ * deliberately-designed contract: `projectScoping.test.ts`'s Stage 1A test
+ * "an explicit projectId in the update args still outranks the active
+ * project" exists precisely because a model correctly carrying forward a
+ * different project's id (from earlier in the same conversation, without
+ * the user re-typing its name) is legitimate, not suspicious. Only
+ * `namedProjectId` — derived from THIS message, just now — is a strong
+ * enough signal to justify refusing a disagreeing explicit id; merely
+ * ambient context never was, and F-30's own evidence never required it to
+ * be.
+ */
+function trustedProjectScope(context?: ExecutionContext): { id: string; name: string } | undefined {
+  const named = trustedNamedProject(context);
+  if (named) return named;
+  if (context?.lastCreatedProjectId) {
+    return { id: context.lastCreatedProjectId, name: 'the project just created this turn' };
+  }
+  if (context?.projectId) {
+    return { id: context.projectId, name: 'the active project' };
+  }
+  return undefined;
+}
 
 /**
  * Resolve project identity from a call's OWN id/name arguments alone — no
@@ -326,12 +375,26 @@ type ProjectResolution =
  *          is malformed, and silently repairing it into "just use the name"
  *          is how a hallucinated argument turns into a write anyway.
  *          Refusing forces a clean retry instead.
+ *   6. FINAL_READINESS_AUDIT.md F-30: an id only (no name), and it EXISTS —
+ *      case 3 above — but the caller also carries a `trusted` project (the
+ *      turn's own deterministic resolution of what the user's message
+ *      named, from `ExecutionContext.namedProjectId`). If the id disagrees
+ *      with it → `conflict` (reason: 'untrusted-id'). This is the second,
+ *      INDEPENDENT check the id/name agreement rule above cannot provide:
+ *      that rule only ever sees what the SAME call supplied, and the
+ *      production model's most damaging failure supplies no name at all —
+ *      it borrows a different, real project's id from elsewhere in its own
+ *      visible context and pairs it with nothing. `trusted` is never one of
+ *      the call's own arguments, so it is not model output to begin with;
+ *      it is the one thing in this function that is actually trusted rather
+ *      than merely checked for self-consistency.
  */
 function matchProjectIdentity(
   projects: Project[],
   rawIdIsUuid: boolean,
   rawId: string,
-  nameArg: string
+  nameArg: string,
+  trusted?: { id: string; name: string }
 ): ProjectResolution {
   if (rawIdIsUuid && rawId) {
     const idProject = projects.find((p) => p.id === rawId);
@@ -352,6 +415,19 @@ function matchProjectIdentity(
         reason: idProject ? 'mismatch' : 'invalid-id',
         idLabel: idProject ? idProject.name : rawId,
         nameLabel: (nameMatch.entity as Project).name,
+      };
+    }
+
+    // F-30: no name was given ALONGSIDE the id, but the turn's own trusted
+    // scope names a project and this id is a REAL, existing, but DIFFERENT
+    // one. A real id is not evidence of the right id — it is only evidence
+    // that the model has seen SOME project's id somewhere in its context.
+    if (trusted && idProject && idProject.id !== trusted.id) {
+      return {
+        kind: 'conflict',
+        reason: 'untrusted-id',
+        idLabel: idProject.name,
+        nameLabel: trusted.name,
       };
     }
 
@@ -387,6 +463,20 @@ function projectResolutionError(
     };
   }
   if (res.kind === 'conflict') {
+    if (res.reason === 'untrusted-id') {
+      // FINAL_READINESS_AUDIT.md F-30: no name was given in THIS call to
+      // disagree with the id — the disagreement is against the turn's own
+      // deterministically-resolved target, not against another one of the
+      // model's own arguments. The retry advice is therefore different:
+      // dropping projectId entirely lets the trusted turn scope apply.
+      return {
+        content:
+          `Error: projectId points to "${res.idLabel}", but this request names "${res.nameLabel}" — ` +
+          `a project id cannot redirect which project a write targets. Nothing was changed. ` +
+          `Call again naming "${res.nameLabel}" explicitly, or omit projectId so the request's own target applies.`,
+        metadata: { notApplied: true },
+      };
+    }
     const detail =
       res.reason === 'invalid-id'
         ? `projectId "${res.idLabel}" does not match any project here, and the project name given ("${res.nameLabel}") is a different, real project`
@@ -438,10 +528,19 @@ function projectResolutionError(
  * thrown away without saying so. Ambiguous-name and name-not-found, even
  * when a (valid or invalid) id was ALSO given, still degrade — neither one
  * hands this function a second SPECIFIC answer to conflict with the id.
+ *
+ * FINAL_READINESS_AUDIT.md F-30: `trustedContext` is passed ONLY by this
+ * function's three WRITE callers (`log_email`, `schedule_reminder`,
+ * `link_entities`) — never by its `list_*` read callers. A lone, existing,
+ * but wrong id disagreeing with the turn's own named project is worth
+ * refusing before it FILES something; it is not worth refusing before
+ * merely READING something, where the existing degrade-on-uncertainty
+ * contract stays exactly as it was.
  */
 async function resolveProjectRef(
   projectId?: unknown,
-  projectName?: unknown
+  projectName?: unknown,
+  trustedContext?: ExecutionContext
 ): Promise<{ ok: true; id?: string } | { ok: false; message: string }> {
   const rawId = typeof projectId === 'string' ? projectId.trim() : '';
   const rawIdIsUuid = !!rawId && looksLikeUuid(rawId);
@@ -453,7 +552,7 @@ async function resolveProjectRef(
   if (!rawId && !nameArg) return { ok: true, id: undefined };
 
   const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-  const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg);
+  const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, trustedNamedProject(trustedContext));
 
   if (identity.kind === 'resolved') return { ok: true, id: identity.id };
   if (identity.kind === 'conflict') {
@@ -509,6 +608,22 @@ async function resolveProjectRef(
  * contain this substring" — both are a guess dressed as a default, and
  * between them they put every "reported success against the wrong project"
  * bug into this file's history.
+ *
+ * FINAL_READINESS_AUDIT.md F-30 adds a check INSIDE tier 1 itself: a LONE id
+ * (no name) the call supplies is cross-checked against `context.namedProjectId`
+ * — deliberately ONLY the message-derived signal, not the wider
+ * `trustedProjectScope` fallback used below. An explicit `projectId` in the
+ * call has ALWAYS been designed to outrank the merely-ambient tiers 2–3
+ * (`projectScoping.test.ts`'s Stage 1A contract, "an explicit projectId in
+ * the update args still outranks the active project" — proven live and
+ * deliberately unchanged), so letting `context.projectId` itself veto a
+ * disagreeing explicit id would silently reverse that, breaking legitimate
+ * cross-project calls where the model correctly carries a different
+ * project's id forward without the user re-typing its name. `namedProjectId`
+ * is categorically different: it is derived from THIS message, just now,
+ * before the model ran — not ambient state — so a lone id that disagrees
+ * with what the user JUST typed is genuinely suspicious in a way that
+ * disagreeing with the open page alone is not.
  */
 async function resolveTargetProject(
   args: Record<string, unknown>,
@@ -530,15 +645,16 @@ async function resolveTargetProject(
   // this used to be a second, separate IPC round trip in create_task alone.
   const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
 
-  const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg);
+  const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, trustedNamedProject(context));
   if (identity.kind !== 'unresolved') return identity;
 
-  if (context?.lastCreatedProjectId) {
-    return { kind: 'resolved', id: context.lastCreatedProjectId, source: 'context' };
-  }
-
-  if (context?.projectId) {
-    return { kind: 'resolved', id: context.projectId, source: 'context' };
+  // The call gave nothing tier 1 could resolve or conflict with. Here, and
+  // ONLY here, the wider `trustedProjectScope` applies — the turn's own
+  // named project, else a same-turn create, else the active route, in
+  // exactly that order tiers 2–4 always used.
+  const trusted = trustedProjectScope(context);
+  if (trusted) {
+    return { kind: 'resolved', id: trusted.id, source: 'context' };
   }
 
   if (projects.length === 1) {
@@ -558,13 +674,19 @@ async function resolveTargetProject(
  *
  * Unlike `resolveTargetProject`, a call with NO project reference at all is
  * not an error here — it means "search every task in the workspace", exactly
- * as before. A reference that IS given but does not resolve — including one
- * that contradicts itself — refuses the whole update rather than silently
- * widening or narrowing the search.
+ * as before. That contract is deliberately UNCHANGED by FINAL_READINESS_AUDIT.md
+ * F-30 — narrowing an unscoped batch update to a trusted named project would
+ * be a real behaviour change beyond what the incident evidenced, and
+ * row-level ambiguity (two projects sharing a task title) already refuses
+ * independently, downstream, via `resolveWriteTarget`. A reference that IS
+ * given but does not resolve — including one that contradicts itself, or a
+ * lone id that disagrees with the turn's trusted named project — refuses the
+ * whole update rather than silently widening or narrowing the search.
  */
 async function scopeTasksToNamedProject(
   allTasks: Task[],
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  context?: ExecutionContext
 ): Promise<{ ok: true; tasks: Task[] } | { ok: false; message: string }> {
   const rawId = typeof args.projectId === 'string' ? args.projectId.trim() : '';
   const rawIdIsUuid = !!rawId && looksLikeUuid(rawId);
@@ -577,7 +699,7 @@ async function scopeTasksToNamedProject(
   if (!rawId && !nameArg) return { ok: true, tasks: allTasks };
 
   const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-  const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg);
+  const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, trustedNamedProject(context));
 
   if (identity.kind === 'resolved') {
     return { ok: true, tasks: allTasks.filter((t: any) => t.projectId === identity.id) };
@@ -732,6 +854,31 @@ export interface ExecutionContext {
    * belonged to this chat message?" needs, without a tracing framework.
    */
   turnId?: string;
+  /**
+   * FINAL_READINESS_AUDIT.md F-30 — the project THIS TURN'S OWN MESSAGE
+   * named, resolved deterministically by `preflightProject()` in
+   * `agentController.ts` before the model ever ran, and threaded into every
+   * tool call the turn makes. Trusted the same way `projectId` (the active
+   * route) already is: this is never model output, and the model cannot
+   * see or influence it.
+   *
+   * The production model's most damaging failure supplies a LONE, real,
+   * but WRONG project id with no name of its own — a real id is only
+   * evidence that the model has seen SOME project's id somewhere in its
+   * context, never evidence that it is the RIGHT one. `matchProjectIdentity`
+   * (`toolExecutor.ts`) cross-checks a lone id against this field and
+   * refuses on disagreement, and `resolveTargetProject` uses it as a
+   * fallback — ranked above the ambient open page — when the call gives
+   * nothing to resolve at all.
+   *
+   * Deliberately set from the SAME message on every turn regardless of how
+   * `classifyTurn` labelled it — project-scope safety must not depend on
+   * intent classification, which is what let "Endurskipuleggðu…" (labelled
+   * `read`) reach a `reschedule_project` write with no scope check at all.
+   */
+  namedProjectId?: string;
+  /** The name behind `namedProjectId`, used only to compose a refusal message. */
+  namedProjectName?: string;
 }
 
 /**
@@ -1043,7 +1190,7 @@ export class ToolExecutor {
             (typeof resolvedName === 'string' && resolvedName.trim()) ||
             (rawId && !rawIdIsUuid ? rawId : '') ||
             '';
-          const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg);
+          const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, trustedNamedProject(context));
           if (identity.kind !== 'resolved') return projectResolutionError(identity);
           const project = projects.find((p: any) => p.id === identity.id);
           if (!project) {
@@ -1683,7 +1830,7 @@ export class ToolExecutor {
             // refuses — and a project that was named but does not resolve
             // (ambiguous, unknown, or self-contradicting) refuses instead of
             // silently widening or narrowing the search.
-            const scopeRes = await scopeTasksToNamedProject(allTasks, toolCall.args as Record<string, unknown>);
+            const scopeRes = await scopeTasksToNamedProject(allTasks, toolCall.args as Record<string, unknown>, context);
             if (!scopeRes.ok) return { content: scopeRes.message, metadata: { notApplied: true } };
             const candidates = scopeRes.tasks;
             const hasExplicitProjectRef =
@@ -1806,8 +1953,26 @@ export class ToolExecutor {
               (typeof (toolCall.args as any)._projectName === 'string' &&
                 (toolCall.args as any)._projectName.trim()) ||
               '';
-            if (typeof projectId === 'string' && looksLikeUuid(projectId.trim()) && explicitName) {
-              const identity = matchProjectIdentity(projects, true, projectId.trim(), explicitName);
+            // FINAL_READINESS_AUDIT.md F-30: this pre-check used to fire only
+            // when the call ALSO gave an explicit name — so a LONE id (no
+            // name at all) skipped it entirely and went straight to
+            // `pickUpdateReference`'s id-first priority below with no
+            // cross-check against anything. Broadened to also fire against
+            // the turn's own trusted named project when the call gave no
+            // name of its own.
+            const updateProjectTrusted = trustedNamedProject(context);
+            if (
+              typeof projectId === 'string' &&
+              looksLikeUuid(projectId.trim()) &&
+              (explicitName || updateProjectTrusted)
+            ) {
+              const identity = matchProjectIdentity(
+                projects,
+                true,
+                projectId.trim(),
+                explicitName,
+                updateProjectTrusted
+              );
               if (identity.kind !== 'resolved') return projectResolutionError(identity);
             }
 
@@ -1877,12 +2042,28 @@ export class ToolExecutor {
             typeof (toolCall.args as any)._projectName === 'string'
               ? (toolCall.args as any)._projectName.trim()
               : '';
+          // FINAL_READINESS_AUDIT.md F-30: this is the exact tool behind the
+          // production incident where a fenced, self-consistent
+          // `update_project_profile { id: <Hverfisgata 12> }` — a LONE id,
+          // no name at all — overwrote "Hverfisgata 12"'s operating profile
+          // for a request that named "Hverfisgata 12 - viðbygging". The
+          // pre-check above only ever fired when a name was ALSO given, so a
+          // lone id skipped it and went straight to `pickUpdateReference`'s
+          // id-first priority with nothing to check it against. Broadened to
+          // also fire against the turn's own trusted named project.
+          const updateProfileTrusted = trustedNamedProject(context);
           if (
             typeof profileRefId === 'string' &&
             looksLikeUuid(profileRefId.trim()) &&
-            explicitProfileName
+            (explicitProfileName || updateProfileTrusted)
           ) {
-            const identity = matchProjectIdentity(projects, true, profileRefId.trim(), explicitProfileName);
+            const identity = matchProjectIdentity(
+              projects,
+              true,
+              profileRefId.trim(),
+              explicitProfileName,
+              updateProfileTrusted
+            );
             if (identity.kind !== 'resolved') return projectResolutionError(identity);
           }
 
@@ -2167,7 +2348,7 @@ export class ToolExecutor {
           // refuses — this used to pick `projectId` outright and never even
           // read `_projectName` when both were present.
           const allBatchTasks = (await tauriAdapter.invoke<Task[]>('task:list', {})) || [];
-          const batchScopeRes = await scopeTasksToNamedProject(allBatchTasks, batchArgs);
+          const batchScopeRes = await scopeTasksToNamedProject(allBatchTasks, batchArgs, context);
           if (!batchScopeRes.ok) return { content: batchScopeRes.message, metadata: { notApplied: true } };
           const scoped = batchScopeRes.tasks;
           const hasExplicitBatchProjectRef =
@@ -4718,7 +4899,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
         case 'log_email': {
           const leaArgs = toolCall.args as Record<string, any>;
-          const leaProjectRes = await resolveProjectRef(leaArgs.projectId, leaArgs._projectName);
+          const leaProjectRes = await resolveProjectRef(leaArgs.projectId, leaArgs._projectName, context);
           if (!leaProjectRes.ok) return { content: leaProjectRes.message, metadata: { notApplied: true } };
           const leaProject = leaProjectRes.id;
           // Urgency used to be written through as `String(args.urgency ?? 'routine')`
@@ -4754,7 +4935,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // itself if the work gets done — an unconditional reminder that nags
           // about a finished task is how people learn to ignore reminders.
           const srArgs = toolCall.args as Record<string, any>;
-          const srProjectRes = await resolveProjectRef(srArgs.projectId, srArgs._projectName);
+          const srProjectRes = await resolveProjectRef(srArgs.projectId, srArgs._projectName, context);
           if (!srProjectRes.ok) return { content: srProjectRes.message, metadata: { notApplied: true } };
           const srProject = srProjectRes.id;
           const fireIso = await parseNaturalLanguageDate(String(srArgs.fireDate ?? ''));
@@ -4808,7 +4989,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         case 'link_entities': {
           // The edge that made downstream impact derivable instead of guessed.
           const leArgs = toolCall.args as Record<string, any>;
-          const leProjectRes = await resolveProjectRef(leArgs.projectId, leArgs._projectName);
+          const leProjectRes = await resolveProjectRef(leArgs.projectId, leArgs._projectName, context);
           if (!leProjectRes.ok) return { content: leProjectRes.message, metadata: { notApplied: true } };
           const leProject = leProjectRes.id;
           const link = await ipc.entityLink.create({
