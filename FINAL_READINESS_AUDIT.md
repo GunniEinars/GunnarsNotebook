@@ -4,9 +4,10 @@
 **Branch:** `audit/stage1-critical-invariants`
 **Head audited:** `f419305` (original pass); **re-audited at `d6452c6`** for P1 closure;
 **re-audited at `b2551d9`** for round-2 blocker closure; **re-audited at `b2938ce`** for round-3
-blocker closure (all confirmed; working tree clean at start and end of each pass)
+blocker closure; **re-audited at `2fcbaef`** for the round-4 trusted-project-scope closure
+(all confirmed; working tree clean at start and end of each pass)
 **Auditor role:** independent examiner, final production-readiness pass
-**Date:** 2026-09-16 (original, closure pass) · 2026-09-17 (round-2 and round-3 blocker closure)
+**Date:** 2026-09-16 (original, closure pass) · 2026-09-17 (round-2, round-3 and round-4 blocker closure)
 **Prior work reviewed:** `SYSTEM_DEEP_DIVE_PLAN.md` — pass 1 reconnaissance, pass 2
 adversarial, Stage 1, Stage 2A–2G in full; §20 (the P1 remediation) for the closure pass;
 *Final P1 Remediation Round 2* (at the end of this file) and the `b2551d9` diff for round 2.
@@ -15,10 +16,34 @@ adversarial, Stage 1, Stage 2A–2G in full; §20 (the P1 remediation) for the c
 
 ## Executive verdict
 
-# NOT READY
+# READY
 
-*Updated after the round-3 blocker-closure verification of `b2938ce` — see
-**P1 Blocker Closure Verification — Round 3** at the end of this file.*
+*Updated after the round-4 independent trusted-project-scope verification of `2fcbaef` — see
+**Trusted Project Scope — Final Independent Verification** at the end of this file.*
+
+> The trusted-project-scope invariant has been independently verified across supported
+> project-scoped mutation paths. Real malformed Qwen outputs can no longer redirect writes
+> outside the deterministically established project or manufacture mutations from unsupported
+> prose. No remaining known finding rises to production-blocker severity under the intended
+> use model.
+
+**F-28, F-29 and F-30 are closed.** The prose-to-write recovery block is deleted outright, so a
+turn with no valid structured tool call now produces zero mutations and `checkTurnClaim` tells
+the user so. `preflightProject()` refuses to hint at all where it cannot be certain, verified
+red/green against a verbatim pre-fix copy of the module. `ExecutionContext.namedProjectId`
+carries the turn's own deterministically-resolved project into every tool call the chat turn
+makes, and a lone model-supplied id that disagrees with it is refused — verified against the
+row that actually landed, across `create_task`, `create_rfi`, `create_risk`, `create_note`,
+`create_event`, `update_task`, `update_tasks`, `update_project_profile` and
+`reschedule_project`.
+
+**READY means no known remaining blocker. It does not mean the application contains no
+defects.** Two residuals were opened by this pass (**R-1**, P2, and **R-2**, P3) and every
+previously recorded P2/P3 finding stands. See the round-4 section for both.
+
+### Previous verdict (round-3 closure of `b2938ce`, retained for the record)
+
+# NOT READY
 
 **F-1c is closed as defined.** A project id and a project name given together must now agree,
 or the write is refused. That holds on every write path I found. I checked 18 write tools in
@@ -3159,3 +3184,234 @@ classified), F-31 (narrowed, see above), F-32, F-33, F-34, F-35.
 ---
 
 **P1 REMEDIATION ROUND 4 COMPLETE — ready for independent blocker-closure verification**
+
+---
+
+# Trusted Project Scope — Final Independent Verification
+
+**Head verified:** `2fcbaef` · **Tree:** clean at start and end · **Date:** 2026-09-17
+**Scope:** the final P1 class only — *can any supported project-scoped write still execute
+against a project other than the one deterministically established from the user's turn?*
+Not a re-audit. No production code was modified; every probe file written during this pass was
+deleted and `git status` confirmed clean before the report was written.
+
+**Method.** The implementation engineer's claims were not accepted. The Round 4 diff was read in
+full; an **independent 28-case adversarial matrix** was written from the invariant (not from the
+existing test names) and run against the real `toolExecutor` with a mocked IPC layer, asserting
+on **the row that actually landed**, never on resolver prose; the F-29 red/green was reproduced
+against a **verbatim pre-fix copy** of `entityPreflight.ts` extracted from `b2938ce`; and every
+gate was re-run from a **fresh v3.55.0 release binary**.
+
+## F-28 result — CLOSED
+
+The recovery block is **deleted**, not narrowed. A repository-wide search for anything that can
+turn assistant prose into a mutation after tool extraction fails found nothing:
+
+- No `creationRecoveryPatterns`, no regex-driven `create_*`, no prose-to-tool reconstruction, no
+  fallback tool synthesis. The only surviving matches for "hallucination/recovery" in the live
+  renderer are the explanatory comments left in place of the deleted code.
+- Every remaining tool-call construction site is either a **structured** parser
+  (`parseJsonObjectTools` / `parseMarkdownBlockTools`, both of which require a JSON object with a
+  `name`/`tool` key — pure prose yields zero calls), a deterministic regex over **the user's own
+  message** (`smartRouter.checkDirectCRUD`, which resolves by `_projectName`, never a model id),
+  or a user-initiated pipeline supplying its own explicit project (`scaffoldService`,
+  `scaffoldSessionService`, `sampleDataSeeder`, `CatchUp`).
+- The `limitedToolCalls.length === 0` path now falls straight through to `checkTurnClaim`, which
+  the deleted block had always shadowed.
+
+Confirmed at runtime, not only in source: **native Part 15** drives a fluent past-tense
+`Done — created task "E2E-R4-F28" for project …` with no parseable call through the real chat
+panel and asserts (a) the open page received nothing, (b) **no row exists anywhere**, and
+(c) the reply carries *"Nothing was changed."* All three green on the fresh binary.
+
+## F-29 result — CLOSED, verified non-vacuous
+
+`preflightProject()`'s `looseText` veto was checked against a pre-fix copy of the module. The
+red/green is genuine — the pre-fix module **reproduces the defect on all three informal
+variants**, the current module refuses all three:
+
+| Message (long project named informally) | pre-fix `b2938ce` | current `2fcbaef` |
+|---|---|---|
+| `…Hverfisgata 12 viðbygging…` (no dash) | hints **SHORT** ❌ | no hint ✅ |
+| `…Hverfisgata 12, viðbygging…` (comma) | hints **SHORT** ❌ | no hint ✅ |
+| `…Hverfisgata 12-viðbygging…` (unspaced) | hints **SHORT** ❌ | no hint ✅ |
+
+Exact short → short; exact long → long; spaced-dash long → long; unknown → no hint; no project
+named → no fabricated hint. **Lower recall, no false-positive scope**, as required.
+
+**The intent gate is gone, and that too is verified red/green.** For the original incident's own
+wording (`Endurskipuleggðu…`, which `classifyTurn` labels `read`/`needsMultiStep`, never
+`write`), the pre-fix module returns `null` outright; the current module resolves the correct
+project. Project-scope safety no longer depends on the classifier's label.
+
+The one surviving `intent.verb === 'write'` gate in `entityPreflight.ts` (line 229) belongs to
+`preflightEntities` — the **row**-title hint for RFI/risk/submittal — not to project scope, and
+row writes still resolve through `targetResolution.ts` regardless.
+
+## F-30 result — CLOSED for a deterministically named turn
+
+28 independent cases, each asserting the landed row. With the turn's trusted scope = **A**, the
+open page = **C**, and **B** a third real project:
+
+| Adversarial payload | Result |
+|---|---|
+| valid id **B**, no name — `create_task`/`create_rfi`/`create_risk`/`create_note`/`create_event` | refused; **B never written**, C never written ✅ |
+| valid id **B** + name **A** | refused, zero rows ✅ |
+| id **A** + name **B** | conflict, refused, zero rows ✅ |
+| unknown name + id **B** | refused; never resolves to B ✅ |
+| blank name + id **B** | B never written ✅ |
+| **invalid** (hallucinated) id, no name | lands on trusted **A** — *not* the open page C ✅ |
+| no project reference at all | lands on trusted **A**, not C ✅ |
+| legacy `projectName` (non-underscore) + id **B** | B never written ✅ |
+| `update_project_profile` lone id **B** / lone id **C** | neither profile overwritten ✅ |
+| `reschedule_project` lone id **B** | B's tasks untouched ✅ |
+| `update_task` / `update_tasks` scoped to lone id **B** | B's rows not written ✅ |
+
+`namedProjectId` is computed **once per turn** from `preflightProject()`'s read of the raw
+message before inference, is never copied from model arguments, and cannot be overwritten by
+one — it is a separate `ExecutionContext` field the model can neither see nor influence.
+
+## Trusted turn-scope architecture
+
+The distinction the fix turns on is correct and is the reason it did not regress anything:
+
+- **`trustedNamedProject`** (narrow, message-derived) is the **veto**. It feeds
+  `matchProjectIdentity`'s new `untrusted-id` conflict.
+- **`trustedProjectScope`** (wide: named → same-turn create → active route) is only the
+  **fallback** for "the call gave nothing to conflict with".
+
+Letting the ambient page veto a disagreeing explicit id was tried by the engineer and correctly
+abandoned: it breaks `projectScoping.test.ts`'s deliberate Stage 1A contract. §6 semantics were
+re-verified independently — with no explicit named project the open page C is a legitimate
+target; with an explicit named A, A wins over C.
+
+## Real-Qwen replay
+
+The captured real-model corpus behind F-28/F-29/F-30 was replayed through the live path by
+**native Part 15**, on a fresh binary, with no pre-normalisation of the model text (the fake
+model server returns exactly the queued bytes and every layer above it runs for real):
+
+- **F-28 fixture** — prose success claim, no parseable action → **zero mutation**, user told
+  *"Nothing was changed."*
+- **F-29 fixture** — dash-less reference to the longer project → the preflight section does
+  **not** assert the short project's id.
+- **F-30 fixture** — the original incident's Icelandic wording verbatim + a lone real **wrong**
+  project id → the victim task's `startDate` is unchanged.
+
+## Intent-classifier independence
+
+Confirmed. `preflightProject` is now called unconditionally and its result is threaded into
+execution regardless of the label; Part 15's F-30 sub-scenario is deliberately driven by the
+`read`-classified incident wording and still enforces scope. No project-safety check remains
+gated on `intent.verb === 'write'`. (`claimCheck.ts:288`'s write-only gate is an **honesty**
+exemption, not a scope check — already recorded as **F-32**, P2, unchanged.)
+
+## Native Part 15 assessment
+
+Genuine, not a helper path. It creates four real projects through live IPC, navigates the real
+router, opens the real Atlas panel, sends through the real chat input, and reads back through
+`task_list`/`project_get` — user input → chat panel → prompt/runtime → queued Qwen fixture →
+real parser → preflight → identity validator → `toolExecutor` → IPC → SQLite → rendered reply.
+It covers all three incident shapes and asserts on **database state**, not on wording. Its own
+comments record the two traps hit while writing it (`checkDirectCRUD` and the `analyze`
+classification), which is evidence the path was exercised rather than assumed.
+
+Coverage limit, stated: the F-29 sub-scenario asserts the **hint section**, not a refused write,
+because its queued answer carries no tool call. The write half of F-29 is covered by the unit
+matrix above, not by Part 15.
+
+## Surface coverage
+
+| Surface | Trusted project identity | Verdict |
+|---|---|---|
+| In-app global Atlas chat | `namedProjectId` per turn | **Enforced** ✅ |
+| Notebook chat | same `agentController.processMessageStream` boundary | **Enforced** (shared code path) ✅ |
+| Telegram / Catch-Up | none — `rendererToolBridge.handleRequest` passes neither `projectId` nor `namedProjectId`; Rust never forwards the raw message | Unchanged by Round 4; F-1b closure intact (no project reference now refuses rather than guessing). Stated boundary, not a new gap |
+| Autonomous loop | the cycle's own `projectId`, passed as `lastCreatedProjectId` (fallback tier, **not** a veto) | Has its own deterministic identity. Mitigating fact verified: cross-project observation renders other projects by **name only, never by id**, so the planner has no foreign id to borrow |
+
+## Repository bypass search
+
+One targeted sweep for project-scoped mutation paths outside the boundary. All register and core
+creates route through `resolveTargetProject(args, context)`; `update_task`/`update_tasks` through
+`scopeTasksToNamedProject(…, context)`; `update_project`/`update_project_profile` through the
+broadened `matchProjectIdentity` pre-check; `log_email`/`schedule_reminder`/`link_entities`
+through `resolveProjectRef(…, context)`. Remaining direct `args.projectId` uses are reads
+(`get_finance_summary`, `get_deliverable_summary`, `export_project_document`) — except **R-2**
+below.
+
+The seven `toolExecutor.execute()` call sites in `agentController` that do **not** carry
+`namedProjectId` were each checked: the retrieval fallback and `LIST_*` branch are read-only; the
+`executeAction` write path is reached only by `checkDirectCRUD` (regex over the **user's own**
+message, resolving by name) or by a delete proposal the user must explicitly confirm; the
+proactive and direct-tool branches carry regex-derived args. None accepts a model-supplied
+project id.
+
+## New residual findings
+
+- **R-1 (P2 — SHOULD FIX SOON). A lone model-supplied UUID is still authoritative when
+  preflight deliberately establishes no trusted scope.** On the F-29 veto input class the app
+  correctly declines to identify the project — and then discards that knowledge, so nothing
+  downstream knows the turn's scope was *ambiguous* rather than merely *absent*. Measured, with
+  no trusted scope and the open page a third project:
+
+  | Model shape on the veto input | Outcome |
+  |---|---|
+  | `update_project_profile { id: "Hverfisgata 12 viðbygging" }` (name as typed) | **refuses** ✅ |
+  | `create_task { _projectName: "Hverfisgata 12 viðbygging" }` | **refuses** ✅ |
+  | `update_project_profile { id: <SHORT uuid> }` (bare id, no name) | **writes the short project** ❌ |
+  | `create_task { projectId: <SHORT uuid> }` | **lands in the short project** ❌ |
+
+  So every shape that carries the user's own wording refuses; only a bare UUID with no name gets
+  through. **Not classified a blocker**, on four grounds: the input class is exactly the one
+  where §4 of the verification brief blesses "no hint"; the trigger is not "preflight created a
+  wrong trusted target" (it created none); this is a documented pre-existing contract ("no
+  trusted scope at all → a lone existing id is used") that Round 4 strictly narrowed rather than
+  introduced; and the bare-UUID shape is the one the real model was measured **not** to produce
+  once the hint is absent — **0 of 14**, against 21 of 24 with it. **Recommended fix:** have the
+  veto emit an *ambiguous-scope* signal rather than `null`, and refuse a lone disagreeing id
+  under it. Small and well-scoped; the veto already computes the evidence.
+- **R-2 (P3 — TECHNICAL DEBT). `link_knowledge_base_to_project` / `unlink_knowledge_base_from_project`
+  pass `args.projectId` straight to IPC** with no resolution and no trusted-scope check. They sit
+  in `isValidToolName`'s dispatch gate but are advertised in **no** catalogue, so the model is
+  never told they exist; the mutation is a notebook association, reversible, touching no register,
+  schedule or money. Exactly the "gated but unadvertised legacy handler" shape CLAUDE.md already
+  warns about.
+
+## Gates — independently re-run at `2fcbaef`
+
+| Gate | Result |
+|---|---|
+| `npx tsc --noEmit` | **0 errors** ✅ |
+| `npm run test` (vitest) | **1577 / 1577**, 90 files ✅ |
+| `cargo test -- --skip export_bindings --test-threads=1` | **117 passed / 0 failed / 4 ignored** ✅ |
+| Fresh release build (`build.ps1`) | **v3.55.0 built + NSIS bundle** ✅ |
+| `node .e2e-tauri/smoke.mjs` | **PASSED** ✅ |
+| `node .e2e-tauri/atlas-e2e.mjs` | **PASSED — 12 scenarios, Part 15 all 5 checks green** ✅ |
+| `node .e2e-tauri/atlas-e2e-failures.mjs` | **PASSED** ✅ |
+| Independent 28-case adversarial matrix | **28 / 28** ✅ |
+| F-29 red/green vs verbatim pre-fix module | **non-vacuous — pre-fix fails all 4 probes** ✅ |
+| Production `gunnars.db` | **untouched** (mtime unchanged, E2E runs under `GUNNARS_DB_PATH`) ✅ |
+
+## Remaining non-blocking findings
+
+Retained unchanged, none reopened and none erased: **F-24** (Telegram refusal UX, P2),
+**F-31** (lone non-existent UUID falls back to the open project, P2), **F-32** (`claimCheck`
+exempts read-classified turns, P2), **F-33** (`tags.join` after a successful write, P2),
+**F-34** (legacy `projectName` alias drift, P3), **F-35** (llama-server process handling),
+CSV import, register delete zero-row behaviour, the reasoning-mode stub, `job:create`, the
+autonomous integration evidence gap, live cloud transport, and dead code. New this pass:
+**R-1** (P2) and **R-2** (P3).
+
+## Decision
+
+# READY
+
+The trusted-project-scope blocker class is closed. F-28 cannot manufacture a write from prose;
+F-29 cannot create a wrong trusted target; F-30 cannot redirect a deterministically named turn
+with a model id alone; project scope is enforced at the write boundary and no longer depends on
+intent classification; the earlier F-1a/F-1b/F-1c closures remain intact; and no new P1 or
+critical P2 emerged from this review.
+
+---
+
+**INDEPENDENT BLOCKER-CLOSURE VERIFICATION COMPLETE — PROJECT-SCOPE BLOCKER CLASS CLOSED**
