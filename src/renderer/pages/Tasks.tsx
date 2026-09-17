@@ -455,7 +455,7 @@ export function Tasks() {
         // already used for "no project column at all", never a guess.
         const projectNameRaw = row['project'] || row['project name'] || '';
         const projectMatch = projectNameRaw
-          ? resolveWriteTarget(projects, projectNameRaw, (p: any) => p.name, 'project')
+          ? resolveWriteTarget(projects, projectNameRaw, (p: any) => p.name, 'project', 'project')
           : null;
         const projectId = (projectMatch?.kind === 'resolved' ? projectMatch.entity.id : null) || defaultProjectId;
         const parseDue = (val: string) => { const d = new Date(val); return isNaN(d.getTime()) ? null : d.getTime(); };

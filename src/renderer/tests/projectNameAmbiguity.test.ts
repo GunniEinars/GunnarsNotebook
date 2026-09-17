@@ -38,7 +38,36 @@ import { resolveWriteTarget } from '../lib/targetResolution';
 
 /** Mirrors exactly how RfiLog.tsx / Tasks.tsx now call resolveWriteTarget. */
 function resolveWriteTargetForTest(list: Array<{ id: string; name: string }>, name: string) {
-  return resolveWriteTarget(list, name, (p: any) => p.name, 'project');
+  return resolveWriteTarget(list, name, (p: any) => p.name, 'project', 'project');
+}
+
+/**
+ * A verbatim copy of `resolveWriteTarget`'s PRE-round-2 partial tier — the
+ * shape FINAL_READINESS_AUDIT.md's closure pass found still live after the
+ * round-1 fix: exact-then-ambiguity-refuse was already correct, but the
+ * partial tier still accepted EITHER direction of substring containment and
+ * did no dash normalisation. Kept here as a permanent, non-vacuous witness —
+ * see section N below — so a future edit cannot silently reintroduce F-1a
+ * without a test noticing.
+ */
+function preRound2ProjectMatch(
+  items: Array<{ id: string; name: string }>,
+  reference: string
+): { id: string } | 'ambiguous' | 'not-found' {
+  const normalise = (v: string) => v.toLowerCase().replace(/\s+/g, ' ').trim();
+  const ref = reference.trim();
+  if (!ref) return 'not-found';
+  const needle = normalise(ref);
+  const exact = items.filter((item) => normalise(item.name) === needle);
+  if (exact.length === 1) return { id: exact[0].id };
+  if (exact.length > 1) return 'ambiguous';
+  const partial = items.filter((item) => {
+    const hay = normalise(item.name);
+    return hay.includes(needle) || needle.includes(hay); // the un-fixed, bidirectional shape
+  });
+  if (partial.length === 1) return { id: partial[0].id };
+  if (partial.length > 1) return 'ambiguous';
+  return 'not-found';
 }
 
 interface Row {
@@ -215,6 +244,153 @@ describe('B — the reverse exact name resolves to the OTHER project', () => {
       { sessionId: 's' }
     );
     expect(created[0].data.projectId).toBe(LONG);
+  });
+});
+
+// ── B2. F-1a round 2 — a dash/punctuation variant of the LONG project's name
+// must never resolve to the SHORT project ───────────────────────────────────
+//
+// FINAL_READINESS_AUDIT.md's closure pass: the round-1 fix (exact-then-
+// unique-substring-else-refuse) was applied, and STILL let
+// "Hverfisgata 12 – viðbygging" (en dash) write to "Hverfisgata 12" (the
+// SHORT project), live, through the real chat panel — because the reference,
+// after normalising everything BUT the dash, no longer exact-matched LONG's
+// stored hyphenated name, so it fell to the old bidirectional partial tier,
+// where the REFERENCE contains SHORT's stored name. Fixed by (a) canonicalising
+// dash variants before comparison so this case is an EXACT match again, and
+// (b) making the partial tier one-directional (stored name contains
+// reference, never the reverse) so no future dash/punctuation gap can
+// reproduce the same shape.
+describe('B2 — a dash-variant reference to the LONG project resolves to LONG, never SHORT', () => {
+  it('non-vacuous: the pre-round-2 shape really does pick the WRONG (short) project on this exact input', () => {
+    const result = preRound2ProjectMatch(
+      [
+        { id: LONG, name: 'Hverfisgata 12 - viðbygging' },
+        { id: EXACT, name: 'Hverfisgata 12' },
+      ],
+      'Hverfisgata 12 – viðbygging' // en dash
+    );
+    expect(result).toEqual({ id: EXACT }); // the historical bug, pinned as a witness
+  });
+
+  it('create_task: en-dash reference resolves to LONG', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Hverfisgata 12 – viðbygging' } },
+      { sessionId: 's' }
+    );
+    expect(created[0].data.projectId).toBe(LONG);
+  });
+
+  it('create_task: em-dash reference resolves to LONG', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Hverfisgata 12 — viðbygging' } },
+      { sessionId: 's' }
+    );
+    expect(created[0].data.projectId).toBe(LONG);
+  });
+
+  it('update_task: the live reproduction, verbatim — en-dash reference updates LONG\'s row, never SHORT\'s', async () => {
+    rows.task = [
+      { id: 'long-1', title: 'Úttekt', projectId: LONG, dependencies: [] },
+      { id: 'exact-1', title: 'Úttekt', projectId: EXACT, dependencies: [] },
+    ];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'update_task',
+        args: { targetName: 'Úttekt', _projectName: 'Hverfisgata 12 – viðbygging', status: 'done' },
+      },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).not.toBe(true);
+    const write = updated.find((u) => u.channel === 'task:update');
+    expect(write?.args.id).toBe('long-1');
+    expect(rows.task.find((t) => t.id === 'exact-1')!.status).not.toBe('done');
+  });
+
+  it('create_rfi: en-dash reference resolves to LONG', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'create_rfi', args: { subject: 'Loftræsing', _projectName: 'Hverfisgata 12 – viðbygging' } },
+      { sessionId: 's' }
+    );
+    const write = created.find((c) => c.channel === 'rfi:create');
+    expect(write?.data.projectId).toBe(LONG);
+  });
+
+  it('reschedule_project: en-dash reference re-baselines ONLY LONG\'s tasks', async () => {
+    const past = new Date('2025-01-06T00:00:00Z').getTime();
+    rows.task = [
+      { id: 'long-1', title: 'A', projectId: LONG, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
+      { id: 'exact-1', title: 'B', projectId: EXACT, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
+    ];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'reschedule_project', args: { _projectName: 'Hverfisgata 12 – viðbygging', startFrom: '2026-10-01' } },
+      { sessionId: 's' }
+    );
+    expect(res.content).toMatch(/re-baselined/i);
+    const writes = updated.filter((u) => u.channel === 'task:update');
+    expect(writes.map((w) => w.args.id)).toEqual(['long-1']);
+    expect(writes.map((w) => w.args.id)).not.toContain('exact-1');
+  });
+
+  it('a hyphen-typed reference and an em-dash-typed reference both resolve to the same project', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Hverfisgata 12 - viðbygging' } },
+      { sessionId: 's' }
+    );
+    await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'Y', _projectName: 'Hverfisgata 12 — viðbygging' } },
+      { sessionId: 's' }
+    );
+    expect(created[0].data.projectId).toBe(LONG);
+    expect(created[1].data.projectId).toBe(LONG);
+  });
+});
+
+// ── B3. F-1a round 2 — a blank-named project must never capture an unmatched
+// reference ───────────────────────────────────────────────────────────────
+describe('B3 — a blank-named project is never a wildcard', () => {
+  beforeEach(() => {
+    projects = [
+      ...projects,
+      { id: 'dddddddd-4444-4444-8444-444444444444', name: '', updatedAt: 200 },
+    ];
+  });
+
+  it('non-vacuous: the pre-round-2 shape really does resolve an unrelated name to the blank project', () => {
+    const result = preRound2ProjectMatch(
+      [{ id: 'blank-1', name: '' }],
+      'Menningarhúsið' // matches nothing real — every string "contains" ''
+    );
+    expect(result).toEqual({ id: 'blank-1' }); // the historical bug, pinned as a witness
+  });
+
+  it('create_task: a name matching no real project refuses, never falls into the blank project', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Menningarhúsið' } },
+      { sessionId: 's' }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.content).not.toMatch(/matches 1/i);
+  });
+
+  it('a whitespace-only stored name is treated exactly like an empty one', async () => {
+    projects = projects.map((p) => (p.name === '' ? { ...p, name: '   ' } : p));
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Ölgerðin' } },
+      { sessionId: 's' }
+    );
+    // Ölgerðin still resolves uniquely to OTHER — the blank project never enters the pool.
+    expect(created[0].data.projectId).toBe(OTHER);
   });
 });
 
@@ -407,6 +583,24 @@ describe('H — the Telegram/API bridge (no active-project context) never guesse
     });
     expect(capture.reply()?.metadata?.notApplied).toBe(true);
     expect(created).toHaveLength(0);
+  });
+
+  // F-1b, closure pass: the Rust bridge used to overwrite an EMPTY
+  // `args.projectId` with the alphabetically-first project before this call
+  // ever ran, so `_projectName` was frequently ignored. The renderer half is
+  // exercised here with args shaped exactly as the fixed Rust side now sends
+  // them — `projectId` genuinely absent, `_projectName` intact.
+  it('a dash-variant project name resolves correctly through the real rendererToolBridge, with no projectId in the args at all', async () => {
+    const { __testing } = await import('../lib/rendererToolBridge');
+    const capture = captureReply();
+    await __testing.handleRequest({
+      requestId: 'req-1b',
+      tool: 'create_task',
+      args: { title: 'Frá Telegram', _projectName: 'Hverfisgata 12 – viðbygging' },
+      source: 'telegram',
+    });
+    expect(capture.reply()?.metadata?.notApplied).not.toBe(true);
+    expect(created[0].data.projectId).toBe(LONG);
   });
 
   it('missing project when required refuses through the real rendererToolBridge — no active project to fall back on', async () => {
@@ -651,6 +845,28 @@ describe('M — the CSV-import project-matching algorithm (RfiLog.tsx / Tasks.ts
     projects = [
       { id: LONG, name: 'Menningarhúsið í Skagafirði', updatedAt: 99 },
       { id: EXACT, name: 'Menningarhúsið í Reykjavík', updatedAt: 10 },
+    ];
+    const match = resolveWriteTargetForTest(projects, 'Menningarhúsið');
+    expect(match?.kind).not.toBe('resolved');
+  });
+
+  // FINAL_READINESS_AUDIT.md round 2, F-1a: both pages call the SAME
+  // resolver used by every chat-driven write, so the dash/blank-name fix
+  // applies to a CSV import for free — recorded here rather than assumed.
+  it('a dash-variant cell value resolves to the LONG project, not the short one it contains', () => {
+    projects = [
+      { id: LONG, name: 'Hverfisgata 12 - viðbygging', updatedAt: 99 },
+      { id: EXACT, name: 'Hverfisgata 12', updatedAt: 10 },
+    ];
+    const match = resolveWriteTargetForTest(projects, 'Hverfisgata 12 – viðbygging');
+    expect(match?.kind).toBe('resolved');
+    expect((match as any).entity.id).toBe(LONG);
+  });
+
+  it('a blank-named project never absorbs a CSV cell that matches nothing real', () => {
+    projects = [
+      { id: OTHER, name: 'Ölgerðin', updatedAt: 50 },
+      { id: 'blank-1', name: '', updatedAt: 999 },
     ];
     const match = resolveWriteTargetForTest(projects, 'Menningarhúsið');
     expect(match?.kind).not.toBe('resolved');

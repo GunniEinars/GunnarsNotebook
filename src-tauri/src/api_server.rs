@@ -696,7 +696,6 @@ async fn handle_notebook_chat_completions(
 
     let mut action_results: Vec<serde_json::Value> = vec![];
     let mut action_errors: Vec<String> = vec![];
-    let default_project_id: Option<String> = get_or_create_default_project();
     let mut followup_depth: u32 = 0;
     const MAX_FOLLOWUP_DEPTH: u32 = 5;
 
@@ -720,17 +719,17 @@ async fn handle_notebook_chat_completions(
         // implementation that trusted args.id, knew none of the nine
         // registers, and had no wasApplied — so a refusal could be narrated
         // as a success. See renderer_bridge for the full account.
-        let mut args = args;
-        if let Some(default_pid) = default_project_id.as_ref() {
-            // Give the executor the same project default the old path had, but
-            // only as a fallback — never overriding what the model named.
-            if args.get("projectId").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
-                if let Some(obj) = args.as_object_mut() {
-                    obj.insert("projectId".into(), serde_json::json!(default_pid));
-                }
-            }
-        }
-
+        //
+        // FINAL_READINESS_AUDIT.md F-1b: this used to fill a missing
+        // `projectId` with `get_or_create_default_project()` — the
+        // alphabetically-first project — BEFORE the renderer ever saw the
+        // call, so a no-project create or one naming a project only via
+        // `_projectName` silently landed in whatever project sorted first.
+        // There is no trusted explicit project on this request (unlike
+        // Catch-Up's `AnalyzeRequest.project_id`), so there is nothing
+        // legitimate to inject — `args` reach the executor exactly as the
+        // model produced them, and `resolveTargetProject` refuses cleanly
+        // when nothing resolves.
         match crate::renderer_bridge::execute_via_renderer(tool_name, args, "telegram").await {
             Ok(result) => {
                 // A refused write is NOT a success. The renderer marks one with
@@ -1032,11 +1031,16 @@ async fn handle_catchup_analysis(
         ));
     }
 
-    // Resolve project ID
-    let project_id = req
-        .project_id
-        .clone()
-        .or_else(get_or_create_default_project);
+    // FINAL_READINESS_AUDIT.md F-1b: this used to fall back to
+    // `get_or_create_default_project()` — the alphabetically-first project —
+    // whenever the caller sent no `project_id`, which Telegram's Catch-Up
+    // text/photo handlers never do. Every extracted item then silently landed
+    // in that arbitrary project. `project_id` is now exactly what the caller
+    // explicitly supplied (a genuine trusted value, e.g. a UI that already
+    // knows which project it is working in) — `None` when it did not, which
+    // the injection below and `resolveTargetProject` both treat as "refuse or
+    // resolve by name", never "invent one".
+    let project_id = req.project_id.clone();
 
     // Build messages for Ollama
     let today = chrono::Local::now().format("%A, %d %B %Y").to_string();
@@ -1154,10 +1158,24 @@ async fn handle_catchup_analysis(
         // Catch-Up writes go through the one executor too. This endpoint
         // creates tasks and events from a wall of pasted text, which is
         // precisely where a fabricated id or a silent no-op does most damage.
+        //
+        // FINAL_READINESS_AUDIT.md F-1b: this used to inject `project_id`
+        // (itself `get_or_create_default_project()`'s alphabetically-first
+        // fallback until the fix above) whenever the block's OWN `projectId`
+        // was empty — even when the model had named a project by
+        // `_projectName`. Since `resolveTargetProject` checks a present
+        // `projectId` before it ever looks at `_projectName`, the injected
+        // value silently overrode the model's own, correct reference. Only
+        // fill in the CALLER's own explicit `project_id` (never a fabricated
+        // one — there is none any more), and only when the block references
+        // no project of its own by either id or name, so a named reference
+        // always reaches `resolveTargetProject` untouched.
         let mut args = args;
-        if let Some(obj) = args.as_object_mut() {
-            if obj.get("projectId").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
-                obj.insert("projectId".into(), serde_json::json!(project_id));
+        if !args_reference_a_project(&args) {
+            if let Some(pid) = project_id.as_ref() {
+                if let Some(obj) = args.as_object_mut() {
+                    obj.insert("projectId".into(), serde_json::json!(pid));
+                }
             }
         }
         match crate::renderer_bridge::execute_via_renderer(tool_name, args, "catchup").await {
@@ -1544,47 +1562,20 @@ fn status_for_create_error(message: &str) -> StatusCode {
     }
 }
 
-/// Get or create a default project for CRUD operations that need a project_id.
-fn get_or_create_default_project() -> Option<String> {
-    use crate::database;
-
-    let guard = database::get_connection();
-    let conn = guard.as_ref()?;
-
-    // Try to get first existing project (alphabetical — deterministic fallback)
-    let existing: Result<String, rusqlite::Error> = conn.query_row(
-        "SELECT id FROM projects ORDER BY name ASC LIMIT 1",
-        [],
-        |row| row.get::<_, String>(0),
-    );
-
-    if let Ok(id) = existing {
-        return Some(id);
-    }
-
-    // No project exists - create default
-    let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().timestamp_millis();
-
-    if let Err(e) = conn.execute(
-        "INSERT INTO projects (id, name, description, type, status, color, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        rusqlite::params![
-            &id,
-            "Default Project",
-            "Auto-created default project for API operations",
-            "general",
-            "active",
-            "#6366f1",
-            now,
-            now
-        ],
-    ) {
-        eprintln!("[ApiServer] Failed to create default project: {}", e);
-        return None;
-    }
-
-    println!("[ApiServer] Created default project: {}", id);
-    Some(id)
+/// True when an action block's own args already reference a project — by id
+/// OR by name. FINAL_READINESS_AUDIT.md F-1b: a caller-trusted project id
+/// must never be injected over a name the model explicitly supplied, because
+/// `resolveTargetProject` (the renderer's resolver) checks a present
+/// `projectId` before it ever looks at `_projectName` — an injected id would
+/// silently win over a correct name.
+fn args_reference_a_project(args: &serde_json::Value) -> bool {
+    let non_empty = |key: &str| {
+        args.get(key)
+            .and_then(|v| v.as_str())
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+    };
+    non_empty("projectId") || non_empty("_projectName") || non_empty("projectName")
 }
 
 pub fn strip_think_blocks(text: &str) -> String {
@@ -2779,5 +2770,72 @@ mod project_reference_tests {
         let resp = post_task(serde_json::json!({"project_id": "", "title": "x"})).await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
         assert_eq!(total_tasks(), 0);
+    }
+}
+
+#[cfg(test)]
+mod default_project_injection_tests {
+    //! FINAL_READINESS_AUDIT.md F-1b, closure pass — the Telegram/Catch-Up
+    //! endpoints (`handle_notebook_chat_completions`, `handle_catchup_analysis`)
+    //! used to fill a missing `projectId` with `get_or_create_default_project()`
+    //! (the alphabetically-first project) BEFORE the renderer's own safe
+    //! resolver ever saw the call. `handle_notebook_chat_completions` no longer
+    //! injects anything at all — it has no trusted project source. Catch-Up
+    //! still has one (`AnalyzeRequest.project_id`, an explicit value the
+    //! caller supplied), gated by `args_reference_a_project`: the function this
+    //! module tests directly.
+    //!
+    //! `execute_via_renderer` needs a live renderer to answer, which a plain
+    //! `cargo test` has none of (`get_app_handle()` returns `None` and the call
+    //! fails immediately) — so the end-to-end "did the right project id reach
+    //! SQLite" proof lives in the native E2E suite
+    //! (`.e2e-tauri/atlas-e2e.mjs`), which drives the real HTTP endpoint against
+    //! the real renderer. What IS unit-testable, deterministically and without
+    //! a renderer, is the gating decision itself.
+    use super::*;
+
+    #[test]
+    fn a_block_with_no_project_reference_at_all_may_receive_the_injected_id() {
+        assert!(!args_reference_a_project(&serde_json::json!({ "title": "x" })));
+    }
+
+    #[test]
+    fn an_explicit_project_name_must_never_be_overridden() {
+        // The exact shape of the live bug: the model named a project by
+        // `_projectName` and the Rust side injected a DIFFERENT project's id
+        // over it because only `projectId` was checked for emptiness.
+        assert!(args_reference_a_project(&serde_json::json!({
+            "title": "x", "_projectName": "Hverfisgata 12"
+        })));
+    }
+
+    #[test]
+    fn the_legacy_project_name_field_is_also_respected() {
+        assert!(args_reference_a_project(&serde_json::json!({
+            "title": "x", "projectName": "Hverfisgata 12"
+        })));
+    }
+
+    #[test]
+    fn an_explicit_project_id_must_never_be_overridden() {
+        assert!(args_reference_a_project(&serde_json::json!({
+            "title": "x", "projectId": "aaaaaaaa-1111-4111-8111-111111111111"
+        })));
+    }
+
+    #[test]
+    fn a_blank_or_whitespace_only_reference_does_not_count_as_one() {
+        assert!(!args_reference_a_project(&serde_json::json!({
+            "title": "x", "projectId": "", "_projectName": "   "
+        })));
+    }
+
+    #[test]
+    fn a_non_string_project_field_does_not_count_as_a_reference() {
+        // Defends against a malformed action block crashing the check —
+        // treated as absent, never as a panic.
+        assert!(!args_reference_a_project(&serde_json::json!({
+            "title": "x", "projectId": null
+        })));
     }
 }

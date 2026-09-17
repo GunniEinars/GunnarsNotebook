@@ -422,25 +422,47 @@ async function scenarioWorkingSetIsolation(driver) {
 // Part 11 — FINAL_READINESS_AUDIT.md P1: explicit project-NAME resolution,
 // as opposed to Parts 5/9's active-project-context resolution. Two projects
 // share a name prefix (one is a COMPLETE, EXACT match for the request; the
-// other merely contains it as a substring, and is touched more recently —
-// the live incident's exact shape, where `project:list`'s
-// `ORDER BY updated_at DESC` made the wrong one match first). The user is
-// on the EXACT project's own page and still explicitly NAMES it — proving
-// resolution is genuinely by name, not just by active context — then, in
-// the same project's context, sends an update naming the AMBIGUOUS shared
-// prefix, which must refuse rather than silently picking either project.
+// other merely contains it as a substring).
+//
+// FINAL_READINESS_AUDIT.md's closure pass (F-18) found this scenario could
+// not fail on the PRE-FIX (first-match, no ambiguity check) resolver: task
+// writes never touch `projects.updated_at`, so `project:list`'s
+// `ORDER BY updated_at DESC` lists whichever project was CREATED more
+// recently — and the original fixture created LONG first, EXACT second, so
+// EXACT (the correct answer) always sorted first and a naive `.find()` got
+// it right BY ACCIDENT. The fixture now creates EXACT first and LONG
+// second, so LONG — the WRONG fuzzy candidate — sorts first under the
+// app's real ordering. `project_list` is queried directly below to prove
+// that ordering, rather than assumed.
+//
+// Block 3 adds FINAL_READINESS_AUDIT.md's F-1a round 2: a DASH-VARIANT
+// reference to the long project's name (en dash in place of the stored
+// hyphen), which must resolve to LONG — the live reproduction was exactly
+// this shape resolving to the SHORT project instead.
 async function scenarioProjectNameResolution(driver) {
   const scenario = 'Part11-project-name-resolution';
-  const projectLong = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Hverfisgata 12 - viðbygging', status: 'active' } });
+  // Adversarial creation order — EXACT first, LONG second — see comment above.
   const projectExact = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Hverfisgata 12', status: 'active' } });
+  const projectLong = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Hverfisgata 12 - viðbygging', status: 'active' } });
   const taskLong = await invoke(driver, 'task_create', { data: { title: 'E2E-NAME — Úttekt', projectId: projectLong.id, status: 'todo' } });
   const taskExact = await invoke(driver, 'task_create', { data: { title: 'E2E-NAME — Úttekt', projectId: projectExact.id, status: 'todo' } });
+
+  // Prove the adversarial ordering is real, not assumed: LONG (created
+  // SECOND, so touched most recently) must sort BEFORE EXACT under the
+  // app's own `project:list`. A naive first-match resolver iterating this
+  // exact order would try LONG first for every reference below.
+  const listedOrder = (await invoke(driver, 'project_list', undefined)) || [];
+  const idxLong = listedOrder.findIndex((p) => p.id === projectLong.id);
+  const idxExact = listedOrder.findIndex((p) => p.id === projectExact.id);
+  check(scenario, idxLong >= 0 && idxExact >= 0 && idxLong < idxExact,
+    'fixture is genuinely adversarial: project_list lists LONG (the wrong fuzzy candidate) before EXACT');
 
   await navigateToProject(driver, projectExact.id, projectExact.name);
   await openAtlasPanel(driver);
 
   // 1. Sitting ON the exact project's page, still name it explicitly by its
-  // COMPLETE, EXACT name — the live reproduction, verbatim.
+  // COMPLETE, EXACT name — the live reproduction, verbatim. LONG sorts
+  // first in project:list, so a first-match resolver would pick LONG here.
   await fakeReset();
   await fakeQueue(
     'Updating that.\n```action\n' +
@@ -459,7 +481,7 @@ async function scenarioProjectNameResolution(driver) {
   let rowExact = (refreshedExact || []).find((t) => t.id === taskExact.id);
 
   check(scenario, rowExact?.status === 'done',
-    'the EXACT-name project\'s row was updated — the complete, unambiguous name was honoured');
+    'the EXACT-name project\'s row was updated — the complete, unambiguous name was honoured even though LONG sorts first');
   check(scenario, rowLong?.status === 'todo',
     'the OTHER project\'s identically-titled row is untouched — an exact name must never lose to another project\'s substring match');
 
@@ -482,6 +504,181 @@ async function scenarioProjectNameResolution(driver) {
 
   check(scenario, rowLong?.status === 'todo',
     'an AMBIGUOUS explicit project reference changed NOTHING — no project was mutated on a guess');
+
+  // 3. F-1a round 2 — a DASH-VARIANT reference (en dash) to LONG's stored,
+  // hyphenated name. Fresh tasks so blocks 1/2's mutations cannot mask a
+  // wrong-project write here. The live reproduction was exactly this
+  // reference resolving to the SHORT project ("Hverfisgata 12") instead.
+  const taskLong2 = await invoke(driver, 'task_create', { data: { title: 'E2E-DASH — Frágangur', projectId: projectLong.id, status: 'todo' } });
+  const taskExact2 = await invoke(driver, 'task_create', { data: { title: 'E2E-DASH — Frágangur', projectId: projectExact.id, status: 'todo' } });
+
+  await fakeReset();
+  await fakeQueue(
+    'Updating that.\n```action\n' +
+    JSON.stringify({
+      name: 'update_task',
+      args: { targetName: 'E2E-DASH — Frágangur', _projectName: 'E2E Atlas — Hverfisgata 12 – viðbygging', status: 'done' },
+    }) +
+    '\n```',
+    'Done.',
+  );
+  await sendChatMessage(driver, 'Mark "E2E-DASH — Frágangur" as done in E2E Atlas — Hverfisgata 12 – viðbygging.');
+
+  const refreshedLong2 = await invoke(driver, 'task_list', { projectId: projectLong.id });
+  const refreshedExact2 = await invoke(driver, 'task_list', { projectId: projectExact.id });
+  const rowLong2 = (refreshedLong2 || []).find((t) => t.id === taskLong2.id);
+  const rowExact2 = (refreshedExact2 || []).find((t) => t.id === taskExact2.id);
+
+  check(scenario, rowLong2?.status === 'done',
+    'a dash-variant (en dash) reference to LONG\'s hyphenated name updated LONG\'s row');
+  check(scenario, rowExact2?.status === 'todo',
+    'the SHORT project\'s identically-titled row is untouched — a dash variant must never fall through to a shorter project it merely contains');
+}
+
+// Simple raw-HTTP POST helper for Parts 12/13 — these hit the real axum
+// server running inside THIS app process on 127.0.0.1:9001, never the
+// WebDriver/chat-panel path Parts 4-11 use. That is the point: F-1b's
+// defect lived entirely in Rust, before the renderer bridge is even
+// reached, so only a real HTTP request against the real endpoint can prove
+// it — a renderer-only test (however real) is structurally unable to see it.
+async function postJson(url, body) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  let json = null;
+  try { json = await res.json(); } catch { /* non-JSON error body is fine */ }
+  return { status: res.status, body: json };
+}
+
+const CHAT_COMPLETIONS_URL = 'http://127.0.0.1:9001/v1/notebook/chat/completions';
+const CATCHUP_ANALYZE_URL = 'http://127.0.0.1:9001/v1/notebook/analyze';
+
+// Part 12 — FINAL_READINESS_AUDIT.md F-1b: `POST /v1/notebook/chat/completions`
+// (the Telegram bot's own transport) used to inject
+// `get_or_create_default_project()` — the ALPHABETICALLY-FIRST project —
+// into an empty `projectId` BEFORE the renderer's resolver ever ran, so a
+// no-project create, a `_projectName`-only create, and an ambiguous name all
+// silently landed in whichever project sorted first, reported as success.
+// `projectTrap` ("AAA Probe Default") sorts first alphabetically AND is
+// created first here, so it would have won under the old Rust logic on
+// every axis. Every case posts directly to the real endpoint — no WebDriver
+// chat panel involved — and reads results back through the same IPC
+// `invoke()` Parts 4-11 use.
+async function scenarioHttpBridgeProjectResolution(driver) {
+  const scenario = 'Part12-http-bridge-project-resolution';
+  const projectTrap = await invoke(driver, 'project_create', { data: { name: 'AAA Probe Default', status: 'active' } });
+  const projectExact = await invoke(driver, 'project_create', { data: { name: 'E2E HTTP — Hverfisgata 12', status: 'active' } });
+  const projectLong = await invoke(driver, 'project_create', { data: { name: 'E2E HTTP — Hverfisgata 12 - viðbygging', status: 'active' } });
+
+  const hasTitle = async (projectId, title) =>
+    ((await invoke(driver, 'task_list', { projectId })) || []).some((t) => t.title === title);
+  // Unscoped `task_list` (no projectId) returns EVERY task in the database —
+  // a stronger "created nothing" proof than checking only the three projects
+  // this scenario itself created, since it also catches an orphaned row or
+  // one filed into a project from an EARLIER Part.
+  const existsAnywhere = async (title) =>
+    ((await invoke(driver, 'task_list', { projectId: null })) || []).some((t) => t.title === title);
+
+  // Case A — exact project name via `_projectName`, no `projectId` at all.
+  await fakeReset();
+  await fakeQueue('Creating that.\n```action\n' +
+    JSON.stringify({ name: 'create_task', args: { title: 'E2E-HTTP-A', _projectName: 'E2E HTTP — Hverfisgata 12' } }) +
+    '\n```');
+  let resp = await postJson(CHAT_COMPLETIONS_URL, { messages: [{ role: 'user', content: 'create a task' }] });
+  check(scenario, resp.status === 200, 'Case A: POST /v1/notebook/chat/completions responded 200');
+  check(scenario, await hasTitle(projectExact.id, 'E2E-HTTP-A'),
+    'Case A: exact project name with no projectId landed in the NAMED project');
+  check(scenario, !(await hasTitle(projectTrap.id, 'E2E-HTTP-A')),
+    'Case A: did NOT fall back to the alphabetically-first trap project');
+
+  // Case B — dash-variant (en dash) exact name of the LONG project.
+  await fakeReset();
+  await fakeQueue('Creating that.\n```action\n' +
+    JSON.stringify({ name: 'create_task', args: { title: 'E2E-HTTP-B', _projectName: 'E2E HTTP — Hverfisgata 12 – viðbygging' } }) +
+    '\n```');
+  resp = await postJson(CHAT_COMPLETIONS_URL, { messages: [{ role: 'user', content: 'create a task' }] });
+  check(scenario, resp.status === 200, 'Case B: POST /v1/notebook/chat/completions responded 200');
+  check(scenario, await hasTitle(projectLong.id, 'E2E-HTTP-B'), 'Case B: dash-variant reference landed in the LONG project');
+  check(scenario, !(await hasTitle(projectExact.id, 'E2E-HTTP-B')), 'Case B: did NOT fall through to the SHORT project');
+  check(scenario, !(await hasTitle(projectTrap.id, 'E2E-HTTP-B')), 'Case B: did NOT fall back to the trap project');
+
+  // Case C — ambiguous name: the shared prefix both E2E HTTP projects contain.
+  await fakeReset();
+  await fakeQueue('Creating that.\n```action\n' +
+    JSON.stringify({ name: 'create_task', args: { title: 'E2E-HTTP-C', _projectName: 'Hverfisgata 12' } }) +
+    '\n```');
+  resp = await postJson(CHAT_COMPLETIONS_URL, { messages: [{ role: 'user', content: 'create a task' }] });
+  check(scenario, resp.status === 200, 'Case C: POST /v1/notebook/chat/completions responded 200 (the HTTP call succeeds; the WRITE inside it is refused)');
+  check(scenario, !(await existsAnywhere('E2E-HTTP-C')), 'Case C: an ambiguous name created NOTHING anywhere in the database — no project was mutated on a guess');
+
+  // Case D — no project reference of any kind. Telegram's real ExecutionContext
+  // carries no active project (rendererToolBridge passes only `aiSource`), and
+  // more than one project exists, so this must refuse, never invent one.
+  await fakeReset();
+  await fakeQueue('Creating that.\n```action\n' +
+    JSON.stringify({ name: 'create_task', args: { title: 'E2E-HTTP-D' } }) +
+    '\n```');
+  resp = await postJson(CHAT_COMPLETIONS_URL, { messages: [{ role: 'user', content: 'create a task' }] });
+  check(scenario, resp.status === 200, 'Case D: POST /v1/notebook/chat/completions responded 200');
+  check(scenario, !(await existsAnywhere('E2E-HTTP-D')), 'Case D: a request naming NO project created nothing anywhere — never an arbitrary default');
+
+  // Case E — the alphabetical trap, checked explicitly and cumulatively: after
+  // cases A-D above, the project that sorts first must still be exactly as
+  // empty as it started.
+  const trapTasks = (await invoke(driver, 'task_list', { projectId: projectTrap.id })) || [];
+  check(scenario, trapTasks.length === 0,
+    'Case E: the alphabetically-first project received ZERO of the four requests above — it changes only when explicitly targeted');
+}
+
+// Part 13 — the Catch-Up half of F-1b: `POST /v1/notebook/analyze` used to
+// fall back to the SAME `get_or_create_default_project()` whenever the
+// caller sent no `project_id` — which Telegram's real `handle_catchup_text`
+// never does (it posts only `text`/`image_base64`). Mirrors the audit's own
+// live reproduction: a Catch-Up extraction naming the long project by its
+// dash-variant name.
+async function scenarioCatchupProjectResolution(driver) {
+  const scenario = 'Part13-catchup-project-resolution';
+  const projectTrap = await invoke(driver, 'project_create', { data: { name: 'AAA Probe Default — Catchup', status: 'active' } });
+  const projectExact = await invoke(driver, 'project_create', { data: { name: 'E2E Catchup — Hverfisgata 12', status: 'active' } });
+  const projectLong = await invoke(driver, 'project_create', { data: { name: 'E2E Catchup — Hverfisgata 12 - viðbygging', status: 'active' } });
+
+  const hasTitle = async (projectId, title) =>
+    ((await invoke(driver, 'task_list', { projectId })) || []).some((t) => t.title === title);
+  const existsAnywhere = async (title) =>
+    ((await invoke(driver, 'task_list', { projectId: null })) || []).some((t) => t.title === title);
+
+  // Dash-variant exact name, no project_id in the request body at all — the
+  // real shape of a Telegram Catch-Up call.
+  await fakeReset();
+  await fakeQueue('Extracted one task.\n```action\n' +
+    JSON.stringify({ name: 'create_task', args: { title: 'E2E-CATCHUP-B', _projectName: 'E2E Catchup — Hverfisgata 12 – viðbygging' } }) +
+    '\n```');
+  let resp = await postJson(CATCHUP_ANALYZE_URL, { text: 'Fylgja eftir viðbyggingu, frágangur á lofti.' });
+  check(scenario, resp.status === 200, 'dash-variant case: POST /v1/notebook/analyze responded 200');
+  check(scenario, await hasTitle(projectLong.id, 'E2E-CATCHUP-B'), 'dash-variant case: landed in the LONG project');
+  check(scenario, !(await hasTitle(projectExact.id, 'E2E-CATCHUP-B')), 'dash-variant case: did NOT fall through to the SHORT project');
+  check(scenario, !(await hasTitle(projectTrap.id, 'E2E-CATCHUP-B')), 'dash-variant case: did NOT fall back to the trap project');
+
+  // Ambiguous name — refuses, creates nothing.
+  await fakeReset();
+  await fakeQueue('Extracted one task.\n```action\n' +
+    JSON.stringify({ name: 'create_task', args: { title: 'E2E-CATCHUP-C', _projectName: 'Hverfisgata 12' } }) +
+    '\n```');
+  resp = await postJson(CATCHUP_ANALYZE_URL, { text: 'Eitthvað um Hverfisgata 12.' });
+  check(scenario, resp.status === 200, 'ambiguous case: POST /v1/notebook/analyze responded 200');
+  check(scenario, !(await existsAnywhere('E2E-CATCHUP-C')), 'ambiguous case: created nothing anywhere rather than guessing between two real projects');
+
+  // No project_id in the request AND no project named in the extracted
+  // action — must refuse, never fall back to the alphabetically-first project.
+  await fakeReset();
+  await fakeQueue('Extracted one task.\n```action\n' +
+    JSON.stringify({ name: 'create_task', args: { title: 'E2E-CATCHUP-D' } }) +
+    '\n```');
+  resp = await postJson(CATCHUP_ANALYZE_URL, { text: 'Óskilgreint verkefni sem tilheyrir engu.' });
+  check(scenario, resp.status === 200, 'missing-project case: POST /v1/notebook/analyze responded 200');
+  check(scenario, !(await existsAnywhere('E2E-CATCHUP-D')), 'missing-project case: created nothing anywhere — no arbitrary default project');
 }
 
 // Part 10 — cloud write-kind tool-policy capture, the real "Lokaðu RFI"
@@ -588,6 +785,8 @@ async function main() {
       ['Part 9 — project-switch / working-set isolation', scenarioWorkingSetIsolation],
       ['Part 10 — cloud tool-policy capture', scenarioCloudToolPolicy],
       ['Part 11 — project-NAME resolution (FINAL_READINESS_AUDIT.md P1)', scenarioProjectNameResolution],
+      ['Part 12 — HTTP bridge project resolution (F-1b, chat/completions)', scenarioHttpBridgeProjectResolution],
+      ['Part 13 — Catch-Up project resolution (F-1b, analyze)', scenarioCatchupProjectResolution],
     ];
 
     for (const [label, fn] of scenarios) {
@@ -599,7 +798,7 @@ async function main() {
     if (failures.length > 0) {
       throw new Error(`${failures.length} assertion(s) failed:\n  - ${failures.join('\n  - ')}`);
     }
-    console.log('[atlas-e2e] \u2705 ATLAS E2E SUITE PASSED — 8 scenarios, real desktop app, real IPC/SQLite/prompt-assembly/target-resolution/claimCheck, deterministic model boundary only.');
+    console.log(`[atlas-e2e] \u2705 ATLAS E2E SUITE PASSED — ${scenarios.length} scenarios, real desktop app, real IPC/SQLite/prompt-assembly/target-resolution/claimCheck, deterministic model boundary only.`);
   } catch (err) {
     hardFailure = err;
     console.error('\n[atlas-e2e] \u274c ATLAS E2E SUITE FAILED:', err?.message || err);

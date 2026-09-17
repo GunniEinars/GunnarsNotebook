@@ -51,6 +51,17 @@ function normalise(value: string): string {
 }
 
 /**
+ * Dash variants a user or a model routinely substitutes when repeating a
+ * name back (hyphen-minus, non-breaking hyphen, figure dash, en dash, em
+ * dash, horizontal bar) — canonicalised to a plain hyphen. PROJECT matching
+ * only (`resolveWriteTarget`'s `mode: 'project'`); row-level titles are out
+ * of scope for FINAL_READINESS_AUDIT.md's F-1a.
+ */
+function canonicaliseDashes(value: string): string {
+  return value.replace(/[‐-―]/g, '-');
+}
+
+/**
  * Cap the candidate list. This message is read by a model, not just a human, so
  * the cap has to clear a realistic register: at 8, a twelve-task re-baseline saw
  * eight ids and INVENTED UUIDs for the other four. Completeness beats brevity.
@@ -105,12 +116,39 @@ function describe<T extends Named>(items: T[], labelOf: (item: T) => string): st
  * @param reference  an id, or a name/title to match
  * @param labelOf    how to read an entity's display name
  * @param entityLabel word used in messages, e.g. "task"
+ * @param mode       `'project'` tightens matching for FINAL_READINESS_AUDIT.md's
+ *   F-1a — round 2 of the same defect class, this time a punctuation/wording
+ *   variant of a longer project's name resolving uniquely to a SHORTER
+ *   project, and (as a special case of the same direction) a blank-named
+ *   project silently absorbing every reference that matched nothing else:
+ *
+ *     - dash variants canonicalise before comparison (both tiers), so
+ *       "Hverfisgata 12 – viðbygging" (en dash) is an EXACT match for the
+ *       stored "Hverfisgata 12 - viðbygging" (hyphen) rather than falling
+ *       through to the partial tier at all.
+ *     - the partial tier accepts only "the STORED name contains the
+ *       reference", never the reverse. Reversing it is how the live
+ *       reproduction happened even with the round-1 exact/ambiguity fix in
+ *       place: "Hverfisgata 12 – viðbygging" (en dash) does not exact-match
+ *       the stored "Hverfisgata 12 - viðbygging" (hyphen), so it fell to the
+ *       old bidirectional partial tier, where the REFERENCE contains the
+ *       shorter project's stored name "Hverfisgata 12" — a unique match to
+ *       the WRONG, shorter project. The same reverse direction is also why a
+ *       blank stored name used to match every reference: every string
+ *       contains the empty string.
+ *     - a stored name that normalises to empty never participates. It isn't
+ *       a wildcard.
+ *
+ *   Row-level callers (RFI/task/risk/... titles) are deliberately unaffected
+ *   — a title being a substring of what the model typed, or vice versa, is a
+ *   separate, already-relied-upon behaviour this audit did not touch.
  */
 export function resolveWriteTarget<T extends Named>(
   items: T[],
   reference: string | undefined,
   labelOf: (item: T) => string,
-  entityLabel: string
+  entityLabel: string,
+  mode?: 'project'
 ): TargetResolution<T> {
   if (!items || items.length === 0) {
     return { kind: 'not-found', message: `There are no ${entityLabel}s to update. Nothing was changed.` };
@@ -140,10 +178,16 @@ export function resolveWriteTarget<T extends Named>(
     };
   }
 
-  const needle = normalise(ref);
+  const label = (value: string): string => normalise(mode === 'project' ? canonicaliseDashes(value) : value);
+  const needle = label(ref);
 
-  // 2. Exact name match.
-  const exact = items.filter((item) => normalise(labelOf(item)) === needle);
+  // In project mode a blank stored name must never be a candidate at all —
+  // see the function doc. Excluded up front so neither tier below has to
+  // reason about it independently.
+  const pool = mode === 'project' ? items.filter((item) => label(labelOf(item)) !== '') : items;
+
+  // 2. Exact name match (dash-canonicalised in project mode).
+  const exact = pool.filter((item) => label(labelOf(item)) === needle);
   if (exact.length === 1) return { kind: 'resolved', entity: exact[0], matchedOn: 'exact' };
   if (exact.length > 1) {
     return {
@@ -155,11 +199,14 @@ export function resolveWriteTarget<T extends Named>(
     };
   }
 
-  // 3. Substring match, in either direction — models abbreviate, and titles get
-  //    prefixed. One hit is good enough; more than one is not.
-  const partial = items.filter((item) => {
-    const hay = normalise(labelOf(item));
-    return hay.includes(needle) || needle.includes(hay);
+  // 3. Substring match. Row-level callers keep both directions — models
+  //    abbreviate, and titles get prefixed, so one hit either way is good
+  //    enough. Project mode accepts only "the stored name contains the
+  //    reference" — see the function doc for why the reverse direction is
+  //    the F-1a defect.
+  const partial = pool.filter((item) => {
+    const hay = label(labelOf(item));
+    return mode === 'project' ? hay.includes(needle) : hay.includes(needle) || needle.includes(hay);
   });
   if (partial.length === 1) return { kind: 'resolved', entity: partial[0], matchedOn: 'partial' };
   if (partial.length > 1) {
@@ -175,7 +222,7 @@ export function resolveWriteTarget<T extends Named>(
   return {
     kind: 'not-found',
     message:
-      `No ${entityLabel} matching "${ref}". Available:\n${describe(items, labelOf)}\n` +
+      `No ${entityLabel} matching "${ref}". Available:\n${describe(pool, labelOf)}\n` +
       `Nothing was changed.`,
   };
 }

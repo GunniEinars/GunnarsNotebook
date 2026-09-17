@@ -752,7 +752,7 @@ export function RfiLog() {
         // project column at all" — never an arbitrary guess.
         const projectNameRaw = row['project'] || '';
         const projectMatch = projectNameRaw
-          ? resolveWriteTarget(projects, projectNameRaw, (p: any) => p.name, 'project')
+          ? resolveWriteTarget(projects, projectNameRaw, (p: any) => p.name, 'project', 'project')
           : null;
         const projectId = (projectMatch?.kind === 'resolved' ? projectMatch.entity.id : null) || defaultProjectId;
         const parseDue = (val: string) => { const d = new Date(val); return isNaN(d.getTime()) ? null : d.getTime(); };

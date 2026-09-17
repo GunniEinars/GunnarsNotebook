@@ -284,7 +284,7 @@ async function resolveProjectRef(
   if (!needle) return undefined;
 
   const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-  const match = resolveWriteTarget(projects, needle, (p: any) => p.name, 'project');
+  const match = resolveWriteTarget(projects, needle, (p: any) => p.name, 'project', 'project');
   return match.kind === 'resolved' ? match.entity.id : undefined;
 }
 
@@ -370,7 +370,7 @@ async function resolveTargetProject(
     // The SAME algorithm every row-level write already trusts
     // (targetResolution.ts's exact-then-unique-substring-else-refuse),
     // applied to the project name instead of a row's title.
-    const match = resolveWriteTarget(projects, nameArg, (p: any) => p.name, 'project');
+    const match = resolveWriteTarget(projects, nameArg, (p: any) => p.name, 'project', 'project');
     if (match.kind === 'resolved') {
       return { kind: 'resolved', id: match.entity.id, source: 'explicit' };
     }
@@ -640,7 +640,7 @@ export class ToolExecutor {
     const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
     if (!projects || projects.length === 0) return undefined;
 
-    const match = resolveWriteTarget(projects, projectIdOrName, (p: any) => p.name, 'project');
+    const match = resolveWriteTarget(projects, projectIdOrName, (p: any) => p.name, 'project', 'project');
     if (match.kind === 'resolved') {
       console.log(`[ToolExecutor] Project match "${projectIdOrName}" → ${match.entity.id}`);
       return match.entity.id;
@@ -769,7 +769,7 @@ export class ToolExecutor {
             console.log(`[ToolExecutor] Resolving project name "${projectRef}" to ID`);
             const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
             if (projects && projects.length > 0) {
-              const matched = resolveWriteTarget(projects, projectRef, (p: any) => p.name, 'project');
+              const matched = resolveWriteTarget(projects, projectRef, (p: any) => p.name, 'project', 'project');
               if (matched.kind === 'resolved') {
                 projectRef = matched.entity.id;
                 console.log(`[ToolExecutor] Resolved to project ID: ${projectRef}`);
@@ -872,7 +872,7 @@ export class ToolExecutor {
           if (projectId) {
             project = projects.find((p: any) => p.id === projectId);
           } else if (resolvedName) {
-            const match = resolveWriteTarget(projects, resolvedName, (p: any) => p.name, 'project');
+            const match = resolveWriteTarget(projects, resolvedName, (p: any) => p.name, 'project', 'project');
             if (match.kind === 'resolved') project = match.entity;
             else if (match.kind === 'ambiguous') ambiguousMessage = match.message;
           }
@@ -1533,7 +1533,7 @@ export class ToolExecutor {
                 }
                 candidates = allTasks.filter((t: any) => t.projectId === scoped.id);
               } else {
-                const projMatch = resolveWriteTarget(projects, projectRef, (p: any) => p.name, 'project');
+                const projMatch = resolveWriteTarget(projects, projectRef, (p: any) => p.name, 'project', 'project');
                 if (projMatch.kind !== 'resolved') {
                   return { content: projMatch.message, metadata: { notApplied: true } };
                 }
@@ -1650,7 +1650,7 @@ export class ToolExecutor {
             if (usedTitleAsLookup) delete projectData.name;
 
             const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-            const target = resolveWriteTarget(projects, reference, (p: any) => p.name, 'project');
+            const target = resolveWriteTarget(projects, reference, (p: any) => p.name, 'project', 'project');
             if (target.kind !== 'resolved') {
               return { content: target.message, metadata: { notApplied: true } };
             }
@@ -1702,7 +1702,7 @@ export class ToolExecutor {
 
           const { reference } = pickUpdateReference({ id: profileRefId, targetName: (toolCall.args as any)._projectName });
           const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-          const target = resolveWriteTarget(projects, reference, (p: any) => p.name, 'project');
+          const target = resolveWriteTarget(projects, reference, (p: any) => p.name, 'project', 'project');
           if (target.kind !== 'resolved') {
             return { content: target.message, metadata: { notApplied: true } };
           }
@@ -1996,7 +1996,7 @@ export class ToolExecutor {
               }
               scoped = allBatchTasks.filter((t: any) => t.projectId === proj.id);
             } else {
-              const projMatch = resolveWriteTarget(projects, batchProjectRef, (p: any) => p.name, 'project');
+              const projMatch = resolveWriteTarget(projects, batchProjectRef, (p: any) => p.name, 'project', 'project');
               if (projMatch.kind !== 'resolved') {
                 return { content: projMatch.message, metadata: { notApplied: true } };
               }

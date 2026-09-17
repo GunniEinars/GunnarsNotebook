@@ -963,3 +963,304 @@ pointed both the remediation and its tests at the renderer half of the bridge.
 Neither is a new regression, neither needs a redesign, and both have a one-function fix
 (*Required work*, items 1–2). With those fixes and a Part 11 fixture that can actually fail,
 I expect the next pass to reach READY.
+
+---
+
+# Final P1 Remediation Round 2
+
+Scope, per the closure pass's own *Required work*: F-1a (the shared matcher's reverse-containment
+clause and blank-project capture), F-1b (the Rust-side default-project injection on the
+Telegram/Catch-Up HTTP endpoints), and making Part 11 able to fail on the pre-fix code. Nothing
+else was touched.
+
+## F-1a root cause
+
+`resolveWriteTarget` (`targetResolution.ts`) is the ONE matcher every project-name resolution
+site already shared — `resolveProjectRef`, `resolveTargetProject`, `ToolExecutor.resolveProjectId`,
+`list_tasks`'s read-path resolution, `link_notebook_to_project`, `update_project`,
+`update_project_profile`, `update_tasks`'s batch scoping, and the two CSV-import call sites in
+`Tasks.tsx`/`RfiLog.tsx` — eleven sites in total, confirmed by grepping every call passing
+`entityLabel: 'project'`. Its partial-match tier accepted substring containment in **either**
+direction:
+
+```ts
+return hay.includes(needle) || needle.includes(hay);
+```
+
+The second clause is the defect. Round 1 fixed the exact-match tier and added ambiguity refusal,
+but a dash/wording variant of a longer project's name does not exact-match anything, so it still
+reaches this tier — where it **contains** a shorter project's complete stored name and resolves to
+it uniquely. "Hverfisgata 12 – viðbygging" (en dash) does not equal the stored
+"Hverfisgata 12 - viðbygging" (hyphen) after case/whitespace normalisation alone, falls to the
+partial tier, and `"hverfisgata 12 – viðbygging".includes("hverfisgata 12")` is true — a unique
+match to the wrong, shorter project, reported as a clean success. The identical direction is why a
+blank-named project (creatable via the `create_project` tool, which never validated `name`)
+absorbed every reference that matched nothing else: every string contains the empty string.
+
+## Final project-matching contract
+
+Rather than change the shared matcher's default behaviour — which would also silently change
+ROW-level matching (RFI/task/risk titles), a deliberately bidirectional, already-relied-upon
+behaviour this defect never touched — `resolveWriteTarget` gained one optional fifth parameter,
+`mode?: 'project'`, that only the eleven project-resolution sites pass. Every row-level caller is
+byte-for-byte unchanged (verified: the full pre-existing `targetResolution.test.ts` suite, none of
+which passes a mode, is untouched and still green). This is the "single change" the original audit
+asked for, just additive rather than in place.
+
+In `mode: 'project'`:
+
+1. **Exact match, after canonicalising dashes**, still wins outright and two exact matches still
+   refuse — round 1's behaviour, unchanged.
+2. **Partial match accepts only one direction**: the *stored* project name must contain the
+   reference; the reverse is never accepted. A reference that happens to contain a shorter
+   project's complete name no longer resolves to it.
+3. Two or more matches at either tier → **ambiguous**, refuses with the candidate list.
+4. No match at all → **not-found**, refuses.
+5. **Never falls back** to `projects[0]`, alphabetical order, or most-recently-updated. The
+   pre-existing "exactly one project exists" tier inside `resolveTargetProject` (round 1, not part
+   of this defect) is unchanged — see *One-project case* below.
+
+## Dash normalization
+
+`canonicaliseDashes()` maps the Unicode dash-punctuation block U+2010–U+2015 (hyphen, non-breaking
+hyphen, figure dash, en dash, em dash, horizontal bar) to a plain ASCII hyphen, applied before the
+existing case-fold/whitespace-collapse, for both the exact and partial tiers, in project mode only.
+No accent stripping was added — Icelandic case-folding already worked via plain
+`.toLowerCase()`, and broadening that was explicitly out of scope.
+
+## Blank-project handling
+
+A stored name that normalises to empty is filtered out of the candidate pool before either tier
+runs, in project mode only. This is made explicit rather than left to fall out of the
+one-directional fix alone (though it would: `''.includes(needle)` is false for any non-empty
+needle) — an explicit filter keeps the invariant true even if the partial-match direction is ever
+revisited independently. A blank *reference* was already rejected upfront (empty `ref` returns
+not-found before any comparison runs), so both halves of the brief's Step 2 hold. `create_project`
+was deliberately **not** changed to reject a blank `name` at the tool level — the matching contract
+alone closes the exploitable behaviour (a blank-named project can no longer be found by any
+non-blank reference), which is what F-19 asked for; the original audit tagged F-19 "closed by
+F-1a's fix if blank names never partially match," and they now do not.
+
+## F-1b root cause
+
+`handle_notebook_chat_completions` (`api_server.rs`) called `get_or_create_default_project()` —
+`SELECT id FROM projects ORDER BY name ASC LIMIT 1` — once per request and injected the result into
+any action block whose own `projectId` was empty, **before** the renderer bridge — and therefore
+before `resolveTargetProject` — ever ran. Because `resolveTargetProject` checks a present
+`projectId` before it ever looks at `_projectName`, the injected id silently won over a project the
+model had named correctly. `handle_catchup_analysis` did the same with a slightly different
+fallback chain (`req.project_id.clone().or_else(get_or_create_default_project)`), and Telegram's
+real Catch-Up callers (`handle_catchup_text`, the photo handler) never send `project_id` at all, so
+this fallback fired on every real Catch-Up request from site.
+
+## Rust default-project removal
+
+- **`handle_notebook_chat_completions`**: the injection block and the
+  `get_or_create_default_project()` call are deleted outright. This endpoint's request struct
+  (`ChatCompletionRequest`) carries no project field of any kind, so there is no trusted value to
+  inject — `args` now reach `execute_via_renderer` exactly as the model produced them, and the
+  renderer's resolver refuses cleanly when nothing resolves.
+- **`handle_catchup_analysis`**: `project_id` is now exactly `req.project_id.clone()` — the
+  *caller's* own explicit value (a real field on `AnalyzeRequest`, for a future caller that does
+  set it), never a fabricated default. The per-action injection now checks a new pure function,
+  `args_reference_a_project(&args) -> bool` (true when `projectId`, `_projectName` or
+  `projectName` is a non-blank string), and only fills in the caller's `project_id` when **none**
+  of those are present — so a model that named a project by `_projectName` is never overridden.
+- `get_or_create_default_project()` itself is deleted from `api_server.rs` (both its callers are
+  gone; `cargo check` confirmed no unused-function warning). A second, module-private,
+  `#[allow(dead_code)]`-annotated copy in `telegram_bot.rs` was confirmed to have **zero call
+  sites** (its own annotation already said so) and was left untouched — dead-code cleanup is
+  explicitly out of scope for this remediation.
+
+## Telegram/Catch-Up behavior
+
+Reproduced against the real HTTP endpoints on the rebuilt app (Parts 12/13 below, native, not
+mocked): an exact project name with no `projectId`, a dash-variant exact name, an ambiguous name,
+and a request naming no project at all now each either land in the correctly-resolved project or
+create nothing at all — never the alphabetically-first project. Catch-Up (`/v1/notebook/analyze`)
+behaves identically, since it shares the same renderer-side resolver and the same Rust-side gating
+rule.
+
+## One-project case
+
+Left alone, deliberately, per the brief's own stated preference. `resolveTargetProject`'s
+pre-existing tier 3 ("exactly one project exists in the whole workspace") is round-1 work, not part
+of F-1a or F-1b, and the closure audit never flagged it as unsafe — it is a certainty, not a guess,
+and it only applies when **no name was given at all**; a named-but-unresolved reference still
+refuses regardless of how many projects exist (`resolveTargetProject` returns on the name branch
+before tier 3 is ever reached). No new one-project special case was added anywhere in this
+remediation. It is exercised, unchanged, by the pre-existing
+`rescheduleProject.test.ts › 'with no project named, resolves the ONE project in the workspace —
+a certainty, not a guess'`, which remains green.
+
+## Repository default-project search
+
+Searched `src/renderer` and `src-tauri/src` for `projects[0]`, `.find(`, "default project",
+"fallback project", alphabetical-order queries, and empty-`projectId` replacement. Classification:
+
+| Location | Kind | Verdict |
+|---|---|---|
+| `api_server.rs` `handle_notebook_chat_completions` / `handle_catchup_analysis` | project-scoped WRITE injection | **Fixed, this remediation** |
+| `api_server.rs::get_or_create_default_project` | the injected function | **Deleted** |
+| `telegram_bot.rs::get_or_create_default_project` | same shape, `#[allow(dead_code)]` | **Confirmed unreachable, zero call sites — left untouched (dead-code cleanup is out of scope)** |
+| `commands/settings.rs::execute_crud_action` (the `job:create` sandbox path) | takes a `default_project_id: &Option<String>` param | **Out of scope — explicitly the `job:create` sandbox issue.** Its only caller (`process_job_background`) never passes a fabricated default; `project_id` there is exactly whatever the job's own input specified, `None` otherwise |
+| `Tasks.tsx` / `RfiLog.tsx` CSV import — `defaultProjectId = projects[0]?.id` (Tasks) / first active project (RfiLog) | page-level fallback for an unresolved/blank cell | **Behaviour unchanged (P2, F-20)** — see *CSV import* below; the resolver call itself now shares the fixed algorithm |
+| `toolExecutor.ts` `resolveTargetProject`'s "only one project" tier | round-1, a certainty, not a guess | **Unchanged — round 1, not this defect** |
+| `toolExecutor.ts` `USE_CREATED_PROJECT` sentinel fallback | pre-existing finding (F-10): unreachable, nothing emits the literal it matches | **Left as documented, unreachable technical debt** |
+| `mockElectron.ts` `global_search`'s bidirectional `.includes()` | dev-only, READ-ONLY search mock | **Out of scope — read-only UX** |
+| `multiDocSynthesisService.ts` bidirectional `.includes()` | matches TEMPLATE PHASE names ("Design", "Construction") during document scaffolding — a different entity type entirely, not a project | **Unrelated** |
+| `telegram_bot.rs::build_project_status_text` (`/status <name>`) | `LIKE`+`ORDER BY` fuzzy match, but strictly READ-ONLY (task/RFI/risk counts, no mutation) | **Out of scope — read-only, explicitly excluded** |
+| `backup.rs` "ORDER BY name" (×2) | enumerates **table** names from `sqlite_master` for backup coverage, not projects | **Unrelated** |
+
+No other project-scoped **write** path invents a project.
+
+## CSV import (recorded, not fixed further)
+
+Both `Tasks.tsx` and `RfiLog.tsx` now call
+`resolveWriteTarget(projects, projectNameRaw, p => p.name, 'project', 'project')` — the one-line,
+narrow correction the brief allowed ("shares the same authoritative resolver ... a trivial safe
+adjustment"). This closes the reverse-containment and blank-project holes on CSV import too
+(`projectNameAmbiguity.test.ts` §M gained a dash-variant and a blank-project case, both green). The
+pre-existing P2 (F-20) is **unchanged** and intentionally not touched further: an ambiguous or
+unresolved cell still falls to the page's own `defaultProjectId` rather than refusing the row. That
+fallback is human-initiated, previewed before import, and create-only — explicitly out of scope
+here, and not made any worse by this change.
+
+## Corrected Part 11 E2E
+
+The original fixture created the LONG project first and EXACT second; since task writes never
+touch `projects.updated_at`, `project_list`'s `ORDER BY updated_at DESC` listed EXACT — the correct
+answer — first, so a naive first-match resolver got it right by accident. The fixture now creates
+EXACT first and LONG second, and the scenario asserts the resulting order via a live `project_list`
+call **before** running any resolution assertion, against the real running app:
+
+```
+✓ Part11-project-name-resolution: fixture is genuinely adversarial: project_list lists LONG
+  (the wrong fuzzy candidate) before EXACT
+```
+
+A third block was added on top of the original two, exercising the specific F-1a round-2 shape: an
+en-dash reference to LONG's hyphenated name, on freshly-created tasks so blocks 1–2's mutations
+cannot mask a wrong-project write in block 3.
+
+## Native dash-variant E2E
+
+Part 11's new third block (above) is the in-app/chat-panel dash-variant case. Parts 12 and 13
+(new) add the identical shape on the two HTTP surfaces the closure audit found were unproven:
+`POST /v1/notebook/chat/completions` and `POST /v1/notebook/analyze`.
+
+## Telegram/HTTP regression proof
+
+Two new native E2E scenarios drive the **real** axum server on `127.0.0.1:9001` — not the
+renderer-only bridge Part H of the unit-test suite already covered — with real `fetch()` POSTs,
+using a project deliberately named to sort alphabetically first ("AAA Probe Default") as the trap:
+
+- **Part 12** (`chat/completions`): Case A (exact name, no id at all) — lands in the named project.
+  Case B (dash variant) — lands in LONG, not SHORT, not the trap. Case C (ambiguous) — creates
+  nothing anywhere. Case D (no project reference of any kind) — creates nothing anywhere. Case E —
+  the trap project received zero of the four requests above. All five pass.
+- **Part 13** (`analyze`, Catch-Up): dash-variant exact name (lands in LONG), ambiguous name
+  (creates nothing), no project at all (creates nothing). All three pass.
+
+"Created nothing" is checked via an **unscoped** `task_list` call (`{ projectId: null }`, which
+Rust's `task_list(project_id: Option<String>)` resolves to "every task in the database") rather
+than only the scenario's own three local projects — so a row landing in an orphaned row or an
+unrelated *earlier-scenario* project would also be caught, not only one landing in the local trap.
+This mattered in practice: see the next section.
+
+## Non-vacuous red/green evidence
+
+**F-1a, TypeScript level — fast, empirically run, not merely asserted.**
+`projectNameAmbiguity.test.ts` gained sections B2/B3, which include a verbatim copy of the
+pre-round-2 partial-match tier (`preRound2ProjectMatch` — bidirectional, no dash canonicalisation,
+the exact shape that shipped in `d6452c6`) and assert it actually resolves the en-dash reference to
+the WRONG (short) project and the blank-named project to an unrelated reference that matches
+nothing real, *before* asserting the FIXED code does neither. 61/61 tests pass against the current
+tree (44 in `projectNameAmbiguity.test.ts`, 17 in `targetResolution.test.ts`).
+
+**F-1a/F-1b, native level — the app itself, genuinely rebuilt both ways, not inferred.**
+`targetResolution.ts` and `api_server.rs` were reverted to their pre-round-2 state with
+`git checkout HEAD --`, a full release build was produced from that reverted tree (confirmed via
+`cargo check`/`build.ps1`, no other file touched), and `atlas-e2e.mjs` — already carrying the new
+adversarial Part 11/12/13 fixtures — was run against it:
+
+```
+❌ [Part11] a dash-variant (en dash) reference to LONG's hyphenated name updated LONG's row
+❌ [Part11] the SHORT project's identically-titled row is untouched
+❌ [Part12] Case A: exact project name with no projectId landed in the NAMED project
+❌ [Part12] Case A: did NOT fall back to the alphabetically-first trap project
+❌ [Part12] Case B: dash-variant reference landed in the LONG project
+❌ [Part12] Case B: did NOT fall back to the trap project
+❌ [Part12] Case C: an ambiguous name created NOTHING anywhere in the database
+❌ [Part12] Case D: a request naming NO project created nothing anywhere
+❌ [Part12] Case E: the alphabetically-first project received ZERO of the four requests above
+❌ [Part13] dash-variant case: landed in the LONG project
+❌ [Part13] ambiguous case: created nothing anywhere rather than guessing
+❌ [Part13] missing-project case: created nothing anywhere
+12 assertion(s) failed
+```
+
+Two things are worth stating plainly about this run. First, Part 11's blocks 1 and 2 (the complete
+exact name; the bare ambiguous partial "Hverfisgata 12") **passed even on this reverted build** —
+exact confirmation that round 1's fix is real, and that these new tests correctly isolate the
+round-2 defect rather than re-testing round 1 by accident. Second, Part 13's dash-variant case
+failed on the "landed in LONG" assertion but its own local "fell back to the trap" assertion
+happened to pass — because by the time Part 13 ran, an *earlier* scenario (Part 12) had already
+created a shorter-named project ("AAA Probe Default") that sorts before Part 13's own trap
+("AAA Probe Default — Catchup"), so the old Rust code's global alphabetical fallback attached the
+row to that unrelated, earlier-scenario project instead. This is a stronger finding than the
+scenario was built to prove, not a weaker one, and it is exactly why "created nothing" is checked
+against the whole database (see above) rather than only a scenario's own local fixtures.
+
+The fix was then restored in full (`git apply` of the saved patch — a diff against the same two
+files, confirmed identical afterward by `git diff --stat` and a grep for `mode?: 'project'` /
+`args_reference_a_project`), a second full release build was produced, and every native suite was
+re-run against it.
+
+**Static suites, final tree:**
+
+| Gate | Result |
+|---|---|
+| `npx tsc --noEmit` | **0 errors** |
+| `npx vitest run` | **89 files / 1508 tests, all passed** |
+| `cargo test -- --skip export_bindings --test-threads=1` | **117 passed, 0 failed, 4 ignored** (the `GNN_DRILL_*` backup drills, which need an external copy of a real database and are unaffected by this change) |
+
+**Native suites, final tree** (fresh release build; exe timestamp confirmed newer than every
+source file under `src/`, `src-tauri/src/` and `.e2e-tauri/`):
+
+| Suite | Result |
+|---|---|
+| `node .e2e-tauri/smoke.mjs` | **PASSED** in full |
+| `node .e2e-tauri/atlas-e2e.mjs` | **PASSED — 10/10 scenarios** (the original 8, unchanged, plus new Parts 12/13) |
+| `node .e2e-tauri/atlas-e2e-failures.mjs` | **PASSED — all 4 scenario groups** |
+
+## Remaining P2 findings
+
+Explicitly retained, not addressed in this remediation, and not conflated with blocker closure:
+
+- **F-20** — CSV import still falls back to the page default for an ambiguous or unresolved cell
+  rather than skipping or reporting the row. Only the reverse-containment and blank-project holes
+  were closed on this path (see *CSV import*, above).
+- **F-21** — the Telegram/Catch-Up Rust action-block validator (`validate_action_block`) still
+  allows only ~21 core tools and requires a literal `id` for every `update_*`/`delete_*`, so a
+  name-addressed update, `reschedule_project`, and every register tool are silently dropped on
+  this surface. Unrelated to F-1a/F-1b: every case reproduced and fixed in this remediation used
+  `create_task`, which the validator already allows, and none of the fixes here touch the
+  validator.
+- Every other P2/P3/technical-debt finding from the closure pass (F-2 through F-23, excluding the
+  F-1 family and F-18/F-19 which this remediation closes) is unchanged and was not revisited, per
+  the explicit scope instruction for this round.
+
+## Safety
+
+Production `gunnars.db` mtime unchanged (2026-09-11 11:42:52) across the entire remediation,
+verified before and after. All probe/build artefacts were temporary release builds of the app
+itself (not test data); every temporary SQLite file created by the native suites and by
+`cargo test`'s `security_tests`/`project_reference_tests` modules (system temp directory, PID-keyed
+filenames, never the production path) was removed afterward. No stray `gunnars-notebook.exe`,
+`tauri-driver`, `msedgedriver`, `llama-server` or fake-model-server process remained running at the
+end of any phase.
+
+---
+
+**P1 REMEDIATION ROUND 2 COMPLETE — ready for independent blocker-closure verification**
