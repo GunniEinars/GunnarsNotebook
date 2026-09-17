@@ -306,3 +306,100 @@ export function renderPreflight(entities: ResolvedEntity[]): string {
     ...lines,
   ].join('\n');
 }
+
+export interface ResolvedProject {
+  id: string;
+  name: string;
+}
+
+/**
+ * Resolve an explicitly-named PROJECT before inference — the same principle
+ * as the row preflight above, applied to the identifier that matters most.
+ *
+ * FINAL_READINESS_AUDIT.md P1 (F-1c): the live-context snapshot handed to the
+ * model lists ids for only the 5 (local) / 8 (cloud) most-recently-updated
+ * projects (`agentController.ts`'s `getContextSnapshot`/`_getMinimalContext`
+ * — widening that window is explicitly the wrong fix, since it would buy a
+ * few more ids by spending the RAG/summary budget on every turn regardless of
+ * need). A user naming a project OUTSIDE that window therefore gives the
+ * model a name with no id anywhere in sight. Sampled against the real
+ * production model on the real assembled prompt: it does not reliably admit
+ * that — it borrows another visible project's real UUID and pairs it with the
+ * CORRECT name it was actually asked about. Two live examples, replayed
+ * through the real app: a `create_task` batch and an `update_project_profile`
+ * overwrote "Brú yfir Ölfusá", and a `reschedule_project` re-baselined
+ * "Skólphreinsistöð Klettagörðum" — both carried the right `_projectName`
+ * next to the wrong project's `projectId`.
+ *
+ * This is a HINT, exactly like `preflightEntities` — it lowers how often the
+ * model has to guess, but changes nothing about safety: every write still
+ * resolves (and, since F-1c, cross-checks an id against a name when both are
+ * given) through `toolExecutor`'s resolvers. A stale or wrong hint degrades to
+ * "the model looks it up or guesses, and the executor catches the guess" —
+ * never to a wrong write. Usability and safety are deliberately separate
+ * concerns; this function is entirely the former.
+ */
+export async function preflightProject(
+  message: string,
+  intent: TurnIntent
+): Promise<ResolvedProject | null> {
+  // Only worth the lookup on a WRITE turn — a read can call list_projects
+  // freely, and this exists to hand a WRITE its target id before inference.
+  if (intent.verb !== 'write') return null;
+
+  let projects: any[] = [];
+  try {
+    projects = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
+  } catch {
+    return null; // Never block a turn on an optimisation.
+  }
+  if (projects.length === 0) return null;
+
+  const haystack = normalizeText(message);
+  let matches = projects.filter((p) => {
+    const name = typeof p?.name === 'string' ? p.name.trim() : '';
+    // Same certainty floor as the row preflight: a short name would be
+    // "found" inside almost any message and prove nothing.
+    if (name.length < MIN_LABEL_CHARS) return false;
+    return haystack.includes(normalizeText(name));
+  });
+
+  if (matches.length > 1) {
+    // A shorter project's complete name can be a substring of a longer,
+    // UNRELATED project's name that also appears in the message — exactly
+    // the live F-1c shape: "Hverfisgata 12" is a substring of "Hverfisgata
+    // 12 - viðbygging". Prefer the most specific (longest) match rather than
+    // call this genuinely ambiguous, mirroring `targetResolution.ts`'s own
+    // asymmetric-containment reasoning for the same pair of names.
+    const byLength = [...matches].sort(
+      (a, b) => normalizeText(b.name).length - normalizeText(a.name).length
+    );
+    const longestNorm = normalizeText(byLength[0].name);
+    const allNested = byLength.slice(1).every((p) => longestNorm.includes(normalizeText(p.name)));
+    if (allNested) matches = [byLength[0]];
+  }
+
+  // More than one REAL, mutually-independent project name in the same
+  // message is genuinely ambiguous — hand the turn back rather than guess
+  // which one is the target.
+  if (matches.length !== 1) return null;
+  return { id: matches[0].id, name: matches[0].name };
+}
+
+/**
+ * Render the resolved project for the live-context tail.
+ *
+ * Framed the same way `renderPreflight` is: "already looked up", to be used
+ * verbatim, and explicitly not license to invent or reuse a different id.
+ */
+export function renderProjectPreflight(project: ResolvedProject | null): string {
+  if (!project) return '';
+  return [
+    '## Explicit target project',
+    'The message names this project by name. If your action targets it, use',
+    'this EXACT id for projectId — do NOT invent one, and do NOT reuse a',
+    "different project's id from elsewhere in this context:",
+    '',
+    `- "${project.name}" = ${project.id}`,
+  ].join('\n');
+}

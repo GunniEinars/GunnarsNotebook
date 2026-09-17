@@ -255,7 +255,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
         required: ['title'],
@@ -289,7 +289,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
           title: {
             type: 'string',
@@ -334,7 +334,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
           startFrom: {
             type: 'string',
@@ -369,7 +369,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
           category: {
             type: 'string',
@@ -396,7 +396,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
       },
@@ -419,7 +419,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
           updates: {
             type: 'array',
@@ -528,7 +528,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
           type: {
             type: 'string',
@@ -617,7 +617,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
         required: ['title', 'content'],
@@ -1209,7 +1209,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
         required: ['title'],
@@ -1278,7 +1278,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
         required: ['subject'],
@@ -1349,7 +1349,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
         required: ['title'],
@@ -1416,7 +1416,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
         required: ['title'],
@@ -1484,7 +1484,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
         required: ['name'],
@@ -1617,7 +1617,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
         required: ['providerLabel', 'consumerLabel', 'title'],
@@ -1640,7 +1640,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
         required: ['name'],
@@ -1683,7 +1683,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
           isInternal: {
             type: 'boolean',
@@ -1742,7 +1742,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
         required: ['title'],
@@ -1789,7 +1789,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
         required: ['title'],
@@ -1891,7 +1891,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
         required: ['subject'],
@@ -1927,7 +1927,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
         required: ['title', 'fireDate'],
@@ -2104,7 +2104,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
           },
         },
         required: ['title'],

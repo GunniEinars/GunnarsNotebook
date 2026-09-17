@@ -40,6 +40,8 @@ import {
   selectTools,
   preflightEntities,
   renderPreflight,
+  preflightProject,
+  renderProjectPreflight,
 } from './atlasRuntime';
 import { useAiConversationStore } from '../store/useAiConversationStore';
 import {
@@ -1245,7 +1247,7 @@ export class AgentController {
         // rather than guessed at (see preflightEntities).
         const resolved = await preflightEntities(cleanMessage, turnIntent);
         if (resolved.length > 0) {
-          preflightAppend = `\n\n${renderPreflight(resolved)}`;
+          preflightAppend += `\n\n${renderPreflight(resolved)}`;
           appLog(
             '[Atlas]',
             `Preflight resolved ${resolved.length} row(s) before inference: ` +
@@ -1256,6 +1258,38 @@ export class AgentController {
       } catch (err) {
         // Never block a turn on an optimisation.
         console.warn('[AgentController] Entity preflight failed (non-fatal):', err);
+      }
+    }
+
+    // ── FINAL_READINESS_AUDIT.md F-1c: resolve a NAMED project too ───────────
+    //
+    // The local live-context snapshot lists ids for only the 5 (local) / 8
+    // (cloud) most-recently-updated projects. A user naming a project outside
+    // that window hands the model a name with no id anywhere in context — and
+    // the production model's answer, often enough to matter, is to borrow
+    // another visible project's real id rather than admit it has none. That
+    // pairing (the RIGHT name next to the WRONG id) is exactly what F-1c's
+    // executor-level fix now refuses outright, but refusing is not the same
+    // as succeeding: this closes the cause, not only the symptom, by giving
+    // the model the canonical id before it has to guess at all.
+    //
+    // A write turn only — a read can call list_projects freely — and this is
+    // a HINT exactly like the row preflight above: it changes nothing about
+    // safety, since toolExecutor's resolvers re-validate (and, since F-1c,
+    // cross-check an id against a name) regardless of what this returns.
+    if (turnIntent.verb === 'write') {
+      try {
+        const targetProject = await preflightProject(cleanMessage, turnIntent);
+        if (targetProject) {
+          preflightAppend += `\n\n${renderProjectPreflight(targetProject)}`;
+          appLog(
+            '[Atlas]',
+            `Preflight resolved the target project before inference: "${targetProject.name}"`,
+            { projectId: targetProject.id }
+          );
+        }
+      } catch (err) {
+        console.warn('[AgentController] Project preflight failed (non-fatal):', err);
       }
     }
 

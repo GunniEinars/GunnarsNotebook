@@ -91,6 +91,20 @@ function unwrap(args: any) {
 const baseInvokeImpl = async (channel: string, args: any) => {
   rawCalls.push({ channel, args });
   if (channel === 'project:list') return [...projects];
+  // Projects live in the separate `projects` array, not `rows` — special-cased
+  // ahead of the generic :get/:update handlers below (which only know about
+  // `rows`) so update_project / update_project_profile's own project:get and
+  // project:update calls resolve against a real fixture row instead of null.
+  if (channel === 'project:get') {
+    const p = projects.find((pr: any) => pr.id === args?.id);
+    return p ? { ...p } : null;
+  }
+  if (channel === 'project:update') {
+    const target = projects.find((p: any) => p.id === args.id);
+    if (target) Object.assign(target, unwrap(args) ?? args.data ?? {});
+    updated.push({ channel, args });
+    return target ? { ...target } : null;
+  }
 
   if (channel.endsWith(':list')) {
     const key = channel.replace(':list', '');
@@ -870,5 +884,527 @@ describe('M — the CSV-import project-matching algorithm (RfiLog.tsx / Tasks.ts
     ];
     const match = resolveWriteTargetForTest(projects, 'Menningarhúsið');
     expect(match?.kind).not.toBe('resolved');
+  });
+});
+
+// ── N. F-25 — a punctuation-only reference is never a project wildcard ─────
+//
+// A project reference needs at least one letter or digit to participate in a
+// PARTIAL match. LONG's stored name ("Hverfisgata 12 - viðbygging") genuinely
+// contains a dash, so before this fix a bare "-" uniquely "matched" it.
+
+describe('N — a punctuation-only reference never partially matches a project (F-25)', () => {
+  it('non-vacuous: LONG really does contain a literal dash, so "-" would have matched it under the un-fixed partial tier', () => {
+    expect('hverfisgata 12 - viðbygging'.includes('-')).toBe(true);
+  });
+
+  it('create_task: "-" refuses rather than matching the one project whose name contains a dash', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', _projectName: '-' } },
+      { sessionId: 's' }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('create_task: " – " (a spaced en dash) also refuses', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', _projectName: ' – ' } },
+      { sessionId: 's' }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('a project genuinely named "-" can still be found by typing it EXACTLY — the exact tier is unaffected', () => {
+    const match = resolveWriteTargetForTest([{ id: 'dash-1', name: '-' }], '-');
+    expect(match?.kind).toBe('resolved');
+  });
+});
+
+// ── O. F-1c — an explicit projectId that disagrees with an explicit
+// _projectName must refuse, never silently pick the id ─────────────────────
+//
+// FINAL_READINESS_AUDIT.md's "Final P1 Remediation Round 3": `resolveTargetProject`
+// used to test a UUID-shaped `projectId` FIRST and only reach `_projectName` in
+// an `else if` — so an EXISTING id won outright with the name never even read,
+// and a NON-EXISTENT id fell straight through to the active-project/only-
+// project tiers, again without ever comparing the two references. The
+// production local model produces exactly this conflicting pair on an
+// ordinary request (captured live — see section S below, which replays the
+// exact shape verbatim).
+
+describe('O — an explicit projectId that disagrees with an explicit _projectName refuses (F-1c)', () => {
+  const BORROWED = 'dddddddd-4444-4444-8444-444444444444'; // "Brú yfir Ölfusá" — the wrongly-borrowed project
+  const BAD_ID = 'ffffffff-9999-4999-8999-999999999999'; // well-formed UUID, matches no real project
+
+  beforeEach(() => {
+    projects = [
+      { id: LONG, name: 'Hverfisgata 12 - viðbygging', updatedAt: 99 },
+      { id: EXACT, name: 'Hverfisgata 12', updatedAt: 10 },
+      { id: BORROWED, name: 'Brú yfir Ölfusá', updatedAt: 50 },
+    ];
+  });
+
+  it('1 — a matching id + name pair still resolves normally', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', projectId: LONG, _projectName: 'Hverfisgata 12 - viðbygging' } },
+      { sessionId: 's' }
+    );
+    expect(created[0]?.data.projectId).toBe(LONG);
+  });
+
+  it('2 — id LONG + name BORROWED (two different real projects) refuses, zero mutations', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', projectId: LONG, _projectName: 'Brú yfir Ölfusá' } },
+      { sessionId: 's' }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('3 — id BORROWED + name LONG (the live incident shape, verbatim) refuses and never touches BORROWED', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging' } },
+      { sessionId: 's' }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.content).toMatch(/different project/i);
+  });
+
+  it('4 — an invalid (non-existent) id + a valid name refuses rather than silently using the name', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', projectId: BAD_ID, _projectName: 'Hverfisgata 12 - viðbygging' } },
+      { sessionId: 's' }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('5 — a valid id + an ambiguous name refuses (the name cannot simply be ignored)', async () => {
+    projects = [
+      ...projects,
+      { id: 'ambig-1', name: 'Menningarhúsið í Skagafirði', updatedAt: 1 },
+      { id: 'ambig-2', name: 'Menningarhúsið í Reykjavík', updatedAt: 2 },
+    ];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', projectId: LONG, _projectName: 'Menningarhúsið' } },
+      { sessionId: 's' }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('6 — a valid id + an unknown name refuses', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', projectId: LONG, _projectName: 'Zzz Nonexistent' } },
+      { sessionId: 's' }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('7 — an explicit different name and NO id still resolves the name over the active project — cross-project targeting is not broken by this fix', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Hverfisgata 12 - viðbygging' } },
+      { sessionId: 's', projectId: BORROWED } // active page is BORROWED
+    );
+    expect(created[0]?.data.projectId).toBe(LONG); // the explicit name still wins
+  });
+
+  it('8 — active project C + a real but WRONG id + the correct name still refuses — never falls back to C or to the wrong id', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging' } },
+      { sessionId: 's', projectId: EXACT } // active page is EXACT — a THIRD project
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('9 — active project C + a NON-EXISTENT id + the correct name refuses — never falls back to C', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_task', args: { title: 'X', projectId: BAD_ID, _projectName: 'Hverfisgata 12 - viðbygging' } },
+      { sessionId: 's', projectId: EXACT }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('create_rfi (register create) obeys the same conflict rule', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_rfi', args: { subject: 'X', projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging' } },
+      { sessionId: 's' }
+    );
+    expect(created.find((c) => c.channel === 'rfi:create')).toBeUndefined();
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  // create_contact and create_meeting_minutes are the two callers that treat
+  // "no project resolved" as a legitimate outcome (an unlinked contact / a
+  // general internal meeting), so each special-cased ONLY 'name-not-found'
+  // and 'ambiguous' as refusals — written before 'conflict' existed. Without
+  // also naming 'conflict' there, a genuine id/name disagreement fell through
+  // to "resolved === false → leave unlinked", silently DISCARDING the
+  // conflict instead of refusing on it. Caught auditing every branch on a
+  // ProjectResolution kind, not just the call sites named in the brief.
+  it("create_contact: id BORROWED + name LONG refuses rather than silently creating an UNLINKED contact", async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_contact', args: { name: 'Jón Jónsson', projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging' } },
+      { sessionId: 's' }
+    );
+    expect(created.find((c) => c.channel === 'contact:create')).toBeUndefined();
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('create_meeting_minutes: id BORROWED + name LONG refuses rather than silently filing an unlinked meeting', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'create_meeting_minutes', args: { title: 'Fundur', projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging' } },
+      { sessionId: 's' }
+    );
+    expect(created.find((c) => c.channel === 'meetingMinutes:create')).toBeUndefined();
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+});
+
+// ── P. update_task / update_tasks — the two hand-inlined scoping copies ────
+
+describe('P — update_task and update_tasks refuse an id/name conflict rather than the id silently winning (F-1c)', () => {
+  const BORROWED = 'dddddddd-4444-4444-8444-444444444444';
+
+  beforeEach(() => {
+    projects = [
+      { id: LONG, name: 'Hverfisgata 12 - viðbygging', updatedAt: 99 },
+      { id: BORROWED, name: 'Brú yfir Ölfusá', updatedAt: 50 },
+    ];
+    rows.task = [
+      { id: 'long-1', title: 'Úttekt', projectId: LONG, dependencies: [] },
+      { id: 'borrowed-1', title: 'Úttekt', projectId: BORROWED, dependencies: [] },
+    ];
+  });
+
+  it('update_task: id BORROWED + name LONG refuses — neither identically-titled row changes', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'update_task',
+        args: { targetName: 'Úttekt', projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging', status: 'done' },
+      },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(updated.find((u) => u.channel === 'task:update')).toBeUndefined();
+    expect(rows.task.find((t) => t.id === 'long-1')!.status).not.toBe('done');
+    expect(rows.task.find((t) => t.id === 'borrowed-1')!.status).not.toBe('done');
+  });
+
+  it('update_tasks (batch): the same id/name conflict refuses the WHOLE batch up front', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'update_tasks',
+        args: {
+          projectId: BORROWED,
+          _projectName: 'Hverfisgata 12 - viðbygging',
+          updates: [{ targetName: 'Úttekt', status: 'done' }],
+        },
+      },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(updated.find((u) => u.channel === 'task:update')).toBeUndefined();
+  });
+
+  it('update_task: a matching id+name pair still updates the right row', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'update_task',
+        args: { targetName: 'Úttekt', projectId: LONG, _projectName: 'Hverfisgata 12 - viðbygging', status: 'done' },
+      },
+      { sessionId: 's' }
+    );
+    const write = updated.find((u) => u.channel === 'task:update');
+    expect(write?.args.id).toBe('long-1');
+  });
+});
+
+// ── Q. resolveProjectRef-backed tools — log_email, link_entities ───────────
+
+describe('Q — resolveProjectRef-backed tools refuse a genuine id/name conflict, but keep degrading a LONE ambiguous/unknown name to unscoped (F-1c)', () => {
+  const BORROWED = 'dddddddd-4444-4444-8444-444444444444';
+
+  beforeEach(() => {
+    projects = [
+      { id: LONG, name: 'Hverfisgata 12 - viðbygging', updatedAt: 99 },
+      { id: BORROWED, name: 'Brú yfir Ölfusá', updatedAt: 50 },
+    ];
+  });
+
+  it('log_email: id BORROWED + name LONG refuses outright — no row created at all, not even unscoped', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'log_email',
+        args: { subject: 'X', senderName: 'Y', body: 'z', projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging' },
+      },
+      { sessionId: 's' }
+    );
+    expect(created.find((c) => c.channel === 'emailIntel:create')).toBeUndefined();
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('log_email: a matching id+name pair resolves normally', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'log_email',
+        args: { subject: 'X', senderName: 'Y', body: 'z', projectId: LONG, _projectName: 'Hverfisgata 12 - viðbygging' },
+      },
+      { sessionId: 's' }
+    );
+    const write = created.find((c) => c.channel === 'emailIntel:create');
+    expect(write?.data.projectId).toBe(LONG);
+  });
+
+  it('link_entities: id BORROWED + name LONG refuses outright, no link created', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'link_entities',
+        args: { fromType: 'rfi', fromId: 'r-1', toType: 'task', toId: 't-1', projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging' },
+      },
+      { sessionId: 's' }
+    );
+    expect(created.find((c) => c.channel === 'entity_link_create')).toBeUndefined();
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  // The pre-existing degrade-to-unscoped contract for a LONE bad id (no name
+  // given at all) is unchanged by this fix — only a genuine id-vs-name
+  // CONFLICT is new. Stated here explicitly as the boundary this fix must
+  // respect, alongside the equivalent ambiguous-name case already covered in
+  // "the other resolveProjectRef WRITE call sites…" above.
+  it('log_email: a lone id that does not exist, with NO name given at all, degrades to unscoped rather than hard-refusing', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'log_email', args: { subject: 'X', senderName: 'Y', body: 'z', projectId: 'ffffffff-9999-4999-8999-999999999999' } },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).not.toBe(true);
+    const write = created.find((c) => c.channel === 'emailIntel:create');
+    expect(write?.data.projectId).toBeUndefined();
+  });
+});
+
+// ── R. update_project, update_project_profile, link_notebook_to_project ────
+//
+// These three resolve project identity through `pickUpdateReference` (an
+// id-first, single-reference chooser) rather than `resolveTargetProject` /
+// `resolveProjectRef` — a THIRD, independently hand-written copy of the same
+// "id wins, name never even checked" shape, found while auditing every
+// project-scoped write path per FINAL_READINESS_AUDIT.md's Round 3 brief.
+// `update_project_profile` is, specifically, the SECOND live incident shape:
+// the real model's output overwrote "Brú yfir Ölfusá"'s operating profile
+// while naming "Hverfisgata 12 - viðbygging".
+
+describe('R — update_project, update_project_profile and link_notebook_to_project refuse an id/name conflict (F-1c)', () => {
+  const BORROWED = 'dddddddd-4444-4444-8444-444444444444';
+
+  beforeEach(() => {
+    projects = [
+      { id: LONG, name: 'Hverfisgata 12 - viðbygging', updatedAt: 99, status: 'active', metadata: {} },
+      { id: BORROWED, name: 'Brú yfir Ölfusá', updatedAt: 50, status: 'active', metadata: {} },
+    ] as any;
+  });
+
+  it('update_project: id BORROWED + name LONG refuses — BORROWED is not renamed/re-statused', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'update_project', args: { id: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging', status: 'on_hold' } },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(updated.find((u) => u.channel === 'project:update')).toBeUndefined();
+  });
+
+  it('update_project: a matching id+name pair still updates', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'update_project', args: { id: LONG, _projectName: 'Hverfisgata 12 - viðbygging', status: 'on_hold' } },
+      { sessionId: 's' }
+    );
+    const write = updated.find((u) => u.channel === 'project:update');
+    expect(write?.args.id).toBe(LONG);
+  });
+
+  it('update_project_profile: id BORROWED + name LONG refuses — the operating-profile-overwrite incident is closed', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'update_project_profile',
+        args: {
+          id: BORROWED,
+          _projectName: 'Hverfisgata 12 - viðbygging',
+          clientDisposition: 'Borgarstjórn Hverfisgata 12',
+          contractType: 'fasti',
+        },
+      },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(updated.find((u) => u.channel === 'project:update')).toBeUndefined();
+  });
+
+  it('update_project_profile: a matching id+name pair still updates the profile', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      { id: 'x', name: 'update_project_profile', args: { id: LONG, _projectName: 'Hverfisgata 12 - viðbygging', contractType: 'fasti' } },
+      { sessionId: 's' }
+    );
+    const write = updated.find((u) => u.channel === 'project:update');
+    expect(write?.args.id).toBe(LONG);
+  });
+
+  it('link_notebook_to_project: id BORROWED + name LONG refuses — no notebook created or linked', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'link_notebook_to_project', args: { projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging' } },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(created.find((c) => c.channel === 'knowledgebase:create')).toBeUndefined();
+  });
+});
+
+// ── S. The real Qwen3.5-4B output, replayed verbatim — non-vacuous proof ───
+//
+// FINAL_READINESS_AUDIT.md's "Final P1 Remediation Round 3": a real
+// Qwen3.5-4B, given the app's own real assembled prompt for an ordinary
+// request ("Endurskipuleggðu verkáætlunina fyrir Hverfisgata 12 - viðbygging
+// frá 5. október 2026" while on another project's page), produced tool calls
+// pairing the CORRECT _projectName with ANOTHER project's REAL id, borrowed
+// from its own live context. Fed back through the real app before this fix:
+// four tasks and an update_project_profile landed in "Brú yfir Ölfusá", and a
+// reschedule_project (sent without preview) re-baselined "Skólphreinsistöð
+// Klettagörðum" — both reported as clean successes. These tests replay that
+// exact shape against the CURRENT executor.
+
+describe('S — the real Qwen3.5-4B output, replayed verbatim (non-vacuous proof)', () => {
+  const NAMED = LONG; // "Hverfisgata 12 - viðbygging" — the project the user actually named
+  const BORROWED = 'dddddddd-4444-4444-8444-444444444444'; // "Brú yfir Ölfusá"
+  const VICTIM = 'eeeeeeee-5555-4555-8555-555555555555'; // "Skólphreinsistöð Klettagörðum"
+
+  beforeEach(() => {
+    projects = [
+      { id: NAMED, name: 'Hverfisgata 12 - viðbygging', updatedAt: 99, metadata: {} },
+      { id: BORROWED, name: 'Brú yfir Ölfusá', updatedAt: 50, metadata: {} },
+      { id: VICTIM, name: 'Skólphreinsistöð Klettagörðum', updatedAt: 40, metadata: {} },
+    ] as any;
+  });
+
+  /**
+   * A verbatim copy of `resolveTargetProject`'s PRE-F-1c id branch: a
+   * UUID-shaped id that exists wins OUTRIGHT, with no look at any name given
+   * alongside it. Kept as a permanent, non-vacuous witness — it proves this
+   * EXACT payload really would have picked the wrong project under the old
+   * code, so the assertions below are not vacuously true.
+   */
+  function preF1cIdWins(list: Array<{ id: string; name: string }>, rawId: string): string | null {
+    const found = list.find((p) => p.id === rawId);
+    return found ? found.id : null;
+  }
+
+  it('non-vacuous: the pre-F-1c id-first rule really would have picked BORROWED for this exact payload', () => {
+    expect(preF1cIdWins(projects, BORROWED)).toBe(BORROWED);
+  });
+
+  it('the captured create_task shape (correct name, borrowed id) creates nothing — no task in BORROWED, none anywhere', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'create_task',
+        args: { title: 'Skoða lögum og umhverfisleyfi', projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging' },
+      },
+      { sessionId: 's' } // the user was on a THIRD project's page ("Ölgerðin Probe")
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it("the captured update_project_profile shape (correct name, borrowed id) leaves BORROWED's profile untouched", async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'update_project_profile',
+        args: {
+          id: BORROWED,
+          _projectName: 'Hverfisgata 12 - viðbygging',
+          clientDisposition: 'Borgarstjórn Hverfisgata 12',
+          contractType: 'fasti',
+        },
+      },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(updated.find((u) => u.channel === 'project:update')).toBeUndefined();
+  });
+
+  it("the captured reschedule_project shape (correct name, VICTIM's real id, no preview) re-dates nothing", async () => {
+    const past = Date.now() - 5 * 86400000;
+    rows.task = [
+      { id: 'victim-1', title: 'A', projectId: VICTIM, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
+      { id: 'victim-2', title: 'B', projectId: VICTIM, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
+    ];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'reschedule_project',
+        args: { projectId: VICTIM, _projectName: 'Hverfisgata 12 - viðbygging', startFrom: '2026-10-05' },
+      },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(updated.find((u) => u.channel === 'task:update')).toBeUndefined();
+    expect(rows.task.every((t) => t.startDate === past)).toBe(true);
+  });
+
+  it('control: the SAME reschedule request with ONLY the correct name (no borrowed id) re-baselines the NAMED project correctly', async () => {
+    const past = Date.now() - 5 * 86400000;
+    rows.task = [
+      { id: 'named-1', title: 'A', projectId: NAMED, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
+    ];
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'reschedule_project', args: { _projectName: 'Hverfisgata 12 - viðbygging', startFrom: '2026-10-05' } },
+      { sessionId: 's' }
+    );
+    expect(res.content).toMatch(/re-baselined/i);
+    const write = updated.find((u) => u.channel === 'task:update');
+    expect(write?.args.id).toBe('named-1');
   });
 });

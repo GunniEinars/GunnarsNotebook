@@ -204,7 +204,17 @@ export function resolveWriteTarget<T extends Named>(
   //    enough. Project mode accepts only "the stored name contains the
   //    reference" — see the function doc for why the reverse direction is
   //    the F-1a defect.
+  //
+  //    FINAL_READINESS_AUDIT.md F-25: a punctuation-only reference ("-", " – ")
+  //    has no meaningful content, yet it is a substring of any project whose
+  //    name happens to contain a dash — native reproduction: `_projectName: "-"`
+  //    uniquely "matched" (and created a task in) the one project with a dash
+  //    in its name. A project reference needs at least one letter or digit to
+  //    participate in a PARTIAL match. Exact matching is unaffected — a
+  //    project genuinely named "-" can still be found by typing exactly "-".
+  const hasMeaningfulContent = /[\p{L}\p{N}]/u.test(needle);
   const partial = pool.filter((item) => {
+    if (mode === 'project' && !hasMeaningfulContent) return false;
     const hay = label(labelOf(item));
     return mode === 'project' ? hay.includes(needle) : hay.includes(needle) || needle.includes(hay);
   });

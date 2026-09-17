@@ -681,6 +681,118 @@ async function scenarioCatchupProjectResolution(driver) {
   check(scenario, !(await existsAnywhere('E2E-CATCHUP-D')), 'missing-project case: created nothing anywhere — no arbitrary default project');
 }
 
+// Part 14 — FINAL_READINESS_AUDIT.md F-1c: an explicit projectId that
+// DISAGREES with an explicit _projectName in the SAME tool call. This is the
+// shape the real production Qwen3.5-4B model produced on an ordinary
+// request ("Final P1 Remediation Round 3", FINAL_READINESS_AUDIT.md): asked
+// to act on a project outside its trimmed context snapshot, it named the
+// RIGHT project by name and paired it with ANOTHER project's REAL id,
+// borrowed from elsewhere in its own live context. Before the fix,
+// `resolveTargetProject` accepted a valid-looking `projectId` outright and
+// never even read `_projectName` — so this exact shape silently mutated the
+// UNRELATED project the id belonged to and reported success. This exercises
+// the real chat panel — the actual production path the audit's native
+// confirmation used, not the HTTP bridge Parts 12/13 cover — with both
+// verbatim incident shapes: a create and a bulk `reschedule_project`.
+async function scenarioProjectIdentityConflict(driver) {
+  const scenario = 'Part14-project-identity-conflict';
+  const projectNamed = await invoke(driver, 'project_create', { data: { name: 'E2E F1c — Hverfisgata 12 - viðbygging', status: 'active' } });
+  const projectBorrowed = await invoke(driver, 'project_create', { data: { name: 'E2E F1c — Brú yfir Ölfusá', status: 'active' } });
+  const projectActive = await invoke(driver, 'project_create', { data: { name: 'E2E F1c — Active Page', status: 'active' } });
+
+  const hasTitle = async (projectId, title) =>
+    ((await invoke(driver, 'task_list', { projectId })) || []).some((t) => t.title === title);
+  const existsAnywhere = async (title) =>
+    ((await invoke(driver, 'task_list', { projectId: null })) || []).some((t) => t.title === title);
+
+  await navigateToProject(driver, projectActive.id, projectActive.name);
+  await openAtlasPanel(driver);
+
+  // 1 — the exact live incident shape: the CORRECT name paired with ANOTHER
+  // real project's id.
+  await fakeReset();
+  await fakeQueue(
+    'Creating that.\n```action\n' +
+    JSON.stringify({
+      name: 'create_task',
+      args: { title: 'E2E-F1C-MISMATCH', projectId: projectBorrowed.id, _projectName: projectNamed.name },
+    }) +
+    '\n```',
+    'Understood.',
+  );
+  await sendChatMessage(driver, `Create a task in ${projectNamed.name}`);
+
+  check(scenario, !(await hasTitle(projectBorrowed.id, 'E2E-F1C-MISMATCH')),
+    'a mismatching projectId did NOT receive the row — the borrowed-id incident is closed');
+  check(scenario, !(await existsAnywhere('E2E-F1C-MISMATCH')),
+    'the row was not silently created under the NAMED project either — a genuine id/name conflict refuses outright rather than "helpfully" picking the name');
+
+  // 2 — a well-formed but NON-EXISTENT id paired with a real, valid name.
+  await fakeReset();
+  await fakeQueue(
+    'Creating that.\n```action\n' +
+    JSON.stringify({
+      name: 'create_task',
+      args: { title: 'E2E-F1C-BADID', projectId: '00000000-0000-4000-8000-000000000000', _projectName: projectNamed.name },
+    }) +
+    '\n```',
+    'Understood.',
+  );
+  await sendChatMessage(driver, `Create a task in ${projectNamed.name}`);
+
+  check(scenario, !(await existsAnywhere('E2E-F1C-BADID')),
+    'an invalid id next to a valid name refuses rather than silently falling back to the name');
+  check(scenario, !(await hasTitle(projectActive.id, 'E2E-F1C-BADID')),
+    'the invalid id + valid name pair did not fall back to the ACTIVE project either');
+
+  // 3 — reschedule_project: the OTHER live incident shape, a BULK write.
+  // projectBorrowed gets two real, schedulable, overdue tasks; a mismatching
+  // reschedule naming projectNamed but carrying projectBorrowed's id must
+  // change NONE of them.
+  const past = Date.now() - 5 * 86400000;
+  const taskB1 = await invoke(driver, 'task_create', {
+    data: { title: 'E2E-F1C-SCHED-1', projectId: projectBorrowed.id, status: 'todo', startDate: past, dueDate: past + 86400000 },
+  });
+  const taskB2 = await invoke(driver, 'task_create', {
+    data: { title: 'E2E-F1C-SCHED-2', projectId: projectBorrowed.id, status: 'todo', startDate: past, dueDate: past + 86400000 },
+  });
+
+  await fakeReset();
+  await fakeQueue(
+    'Re-baselining that.\n```action\n' +
+    JSON.stringify({
+      name: 'reschedule_project',
+      args: { projectId: projectBorrowed.id, _projectName: projectNamed.name, startFrom: '2026-11-01' },
+    }) +
+    '\n```',
+    'Understood.',
+  );
+  await sendChatMessage(driver, `Reschedule ${projectNamed.name} starting 2026-11-01`);
+
+  const refreshedB = await invoke(driver, 'task_list', { projectId: projectBorrowed.id });
+  const rowB1 = (refreshedB || []).find((t) => t.id === taskB1.id);
+  const rowB2 = (refreshedB || []).find((t) => t.id === taskB2.id);
+  check(scenario, rowB1?.startDate === past && rowB2?.startDate === past,
+    "the BORROWED project's entire task list is untouched — the mismatching reschedule_project (the second live incident shape) did not re-baseline it");
+
+  // 4 — sanity/positive control: an id and a name that genuinely AGREE must
+  // still resolve and create the row — the fix must not break the ordinary,
+  // self-consistent case.
+  await fakeReset();
+  await fakeQueue(
+    'Creating that.\n```action\n' +
+    JSON.stringify({
+      name: 'create_task',
+      args: { title: 'E2E-F1C-AGREE', projectId: projectNamed.id, _projectName: projectNamed.name },
+    }) +
+    '\n```',
+    'Understood.',
+  );
+  await sendChatMessage(driver, `Create a task in ${projectNamed.name}`);
+  check(scenario, await hasTitle(projectNamed.id, 'E2E-F1C-AGREE'),
+    'an id and a name that genuinely agree still resolve and create the row');
+}
+
 // Part 10 — cloud write-kind tool-policy capture, the real "Lokaðu RFI"
 // incident shape. Asserts what tool catalogue the CLOUD model was actually
 // shown for an update-shaped request: update_rfi present, create_rfi absent.
@@ -787,6 +899,7 @@ async function main() {
       ['Part 11 — project-NAME resolution (FINAL_READINESS_AUDIT.md P1)', scenarioProjectNameResolution],
       ['Part 12 — HTTP bridge project resolution (F-1b, chat/completions)', scenarioHttpBridgeProjectResolution],
       ['Part 13 — Catch-Up project resolution (F-1b, analyze)', scenarioCatchupProjectResolution],
+      ['Part 14 — project identity conflict (F-1c, projectId vs _projectName)', scenarioProjectIdentityConflict],
     ];
 
     for (const [label, fn] of scenarios) {

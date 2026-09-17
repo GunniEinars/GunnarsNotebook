@@ -44,7 +44,7 @@ export type { RoutingDecision, RoutingInput, ExecutionTarget } from './routing';
 export { selectTools, applyWriteKindConstraint, FLOOR_TOOLS, MIN_TOOLS } from './toolSelection';
 export type { ToolSelection, SelectionOptions } from './toolSelection';
 
-export { preflightEntities, renderPreflight } from './entityPreflight';
+export { preflightEntities, renderPreflight, preflightProject, renderProjectPreflight } from './entityPreflight';
 
 export {
   checkTurnClaim,
@@ -54,4 +54,4 @@ export {
   isWriteTool,
 } from './claimCheck';
 export type { ClaimVerdict, ClaimCheckInput } from './claimCheck';
-export type { ResolvedEntity } from './entityPreflight';
+export type { ResolvedEntity, ResolvedProject } from './entityPreflight';
