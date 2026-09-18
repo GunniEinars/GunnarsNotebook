@@ -1,8 +1,8 @@
 # Atlas Evolution Plan
 
-**Status:** Draft for review. No production behavior changes until this is read and approved —
-per Phase 3 of the direction that produced this document, implementation does not start from
-this file alone.
+**Status:** Delivery 1 (R-1 fix + read-only Atlas Commitments UI) implemented — see "Delivery 1 —
+Results" at the end of this file. Everything past Delivery 1 in the phased sequence (§16, steps D
+onward) is still a plan, not implemented.
 **Branch:** `feature/atlas-evolution`, branched from tag `atlas-verified-ready-2026-09-17`
 (commit `8a8f08f`)
 **Date:** 2026-09-17
@@ -644,9 +644,168 @@ visible.
 3. **Whether Worker integration happens at all is genuinely open** (§10/§16 step G→H) — contingent
    on a benchmark that hasn't been run yet. This isn't a question to answer now; it's flagged so
    the answer is expected to come from measurement at step G, not from this document.
-4. **R-1's exact fix shape** — a full 4-case discriminated union (`trusted | explicit_unresolved |
-   ambiguous | none`) vs. a narrower 3-case version (`trusted | refused | none`) that folds
-   "explicit_unresolved" and "ambiguous" together, since both currently trigger the identical
-   downstream behavior (refuse a lone disagreeing id). The narrower version is less speculative
-   engineering for a distinction nothing yet needs to tell apart — worth deciding at step C's
-   start, not blocking on it now.
+4. ~~**R-1's exact fix shape**~~ — **RESOLVED in Delivery 1**: implemented as the full 4-case
+   `ProjectScopeState` (`trusted | ambiguous | explicit_unresolved | none`), not the narrower
+   3-case fallback this document floated as an alternative. See "Delivery 1 — Results" below for
+   why the distinction turned out to earn its keep even though both non-`trusted` refusal states
+   currently produce the same "refuse the write" behavior downstream.
+
+---
+
+## Delivery 1 — Results
+
+Implemented on `feature/atlas-evolution`: the R-1 fix (§8/§16 step C) and the read-only Atlas
+Commitments UI (§16 step B), bundled as one delivery per §19's recommendation. Committed
+separately from this plan document. Both are described here as built, not as planned — read this
+section, not §8/§16 above, for the current actual state of either.
+
+### R-1 — what changed and why
+
+The bug, confirmed directly in source before writing a line of fix: `preflightProject()`
+(`entityPreflight.ts`) had exactly three `return null` paths — IPC failure, zero real projects,
+and "matches.length !== 1" (which conflated TWO different situations: zero real project names
+found in the message, and two-or-more found). Downstream, `toolExecutor.ts`'s
+`matchProjectIdentity()` treated `context.namedProjectId` being unset as "nothing to disagree
+with" and let a lone model-supplied UUID through — the exact R-1 gap.
+
+**Final scope-state representation** — the full four states, per the architectural decision
+already made for this delivery, not the narrower fallback §8 had floated:
+
+```ts
+export type ProjectScopeState =
+  | { kind: 'trusted'; projectId: string; projectName: string }
+  | { kind: 'ambiguous'; candidates: Array<{ id: string; name: string }> }
+  | { kind: 'explicit_unresolved'; reference: string }
+  | { kind: 'none' };
+```
+
+Lives in `entityPreflight.ts` (produced by `preflightProject`, now returning this type instead of
+`ResolvedProject | null`) and is carried on a new `ExecutionContext.projectScope?` field in
+`toolExecutor.ts`. `ambiguous` covers BOTH the case of two independent real project names in one
+message AND the F-29 unsafe-nesting veto (an exact match that might really mean a different,
+longer sibling project) — both are "two concrete candidates, no way to pick," so both got the same
+kind rather than inventing a fifth state. `explicit_unresolved` is new capability: a small,
+quote-anchored trigger-phrase detector (`fyrir verkefnið "…"` / `for the project "…"`, IS+EN) fires
+only when ordinary substring matching finds zero real projects, so a request naming a project that
+does not exist is no longer indistinguishable from a request naming nothing.
+
+**Enforcement, once**: `matchProjectIdentity()` checks `scope.kind` FIRST, before looking at the
+call's own `rawId`/`nameArg` at all — `ambiguous`/`explicit_unresolved` refuse unconditionally,
+even a call whose own id/name are internally self-consistent. Every caller that already reaches
+`matchProjectIdentity()` unconditionally (`resolveTargetProject`, `scopeTasksToNamedProject`,
+`resolveProjectRef`, `link_notebook_to_project`) inherited correct behavior with **zero** changes
+to their own code — the fix lives in exactly one function. Two callers (`update_project`,
+`update_project_profile`) only ran that check conditionally (when the call's `id` looked like a
+UUID AND something existed to compare it against), so a name-only or argument-less call under
+ambiguous scope could bypass it entirely; both gained one new unconditional guard,
+`checkScopeBlocksWrite(context)`, called first, before any of their existing branching.
+
+**A genuinely different tier, left alone on purpose**: `resolveProjectRef` — the resolver behind
+`log_email`/`schedule_reminder`/`link_entities` — has always degraded to "file it unscoped" rather
+than hard-refuse when it cannot be certain (F-6's documented contract). Once
+`matchProjectIdentity` stops wrongly resolving a lone id under ambiguous scope, this resolver's
+EXISTING fallthrough already does the right thing — nothing about it needed to change. Confirmed
+by test (`projectNameAmbiguity.test.ts`, "AMBIGUOUS scope" → `log_email` case): the row is still
+created, just with no project attached, never attached to the wrong one.
+
+### Non-vacuous regression evidence
+
+Eleven new tests were written and run against the pre-fix code BEFORE any fix was implemented —
+all eleven failed, for the predicted reason. The clearest single proof: a `log_email` call with a
+lone valid id and `ambiguousScope` set, pre-fix, created the row with `projectId` set to that lone
+id (wrongly trusted); the assertion `expect(write?.data.projectId).toBeUndefined()` failed with
+`Received: "aaaaaaaa-…"`. Post-fix, the same test passes — the row is created, unscoped, because
+`matchProjectIdentity` no longer resolves the disagreeing lone id and `resolveProjectRef`'s
+existing degrade path takes over. All eleven are `projectNameAmbiguity.test.ts`'s new section "U".
+
+### Atlas Commitments UI — what it exposes
+
+Read-only, exactly as scoped — no create/edit/repeat/fire-now/cancel action of any kind.
+
+- **Location**: a new collapsible section inside the existing `AutonomousAgentPanel.tsx` dashboard
+  widget (rendered after "Recent Actions"), not a new page or nav item. Chosen over a Dashboard-
+  level card because the panel already IS the one surface for "what is Atlas doing," and
+  Commitments is that surface's forward-looking half.
+- **Data**: `ipc.scheduledIntent.list()` (no filter → every intent, all projects, all statuses,
+  already `ORDER BY fire_at ASC` server-side) plus `project:list` for name resolution. No new IPC,
+  no new Rust command — the existing surface had everything a read-only view needs.
+- **Shaping logic lives in `commitmentsDisplay.ts`** (new, pure, IPC-free) — humanises
+  `conditionType`/`action`/`kind`/`status`, and resolves a project's display name truthfully:
+  `projectId: null` reads "All projects" (an unscoped, workspace-wide commitment — not a missing
+  one); a `projectId` matching no real project reads "Project no longer exists" and is never
+  silently reattached elsewhere. `event_upcoming` (§4's "latent, unimplemented condition type")
+  renders a safe, readable label even though `intentRunner.ts` never evaluates it correctly yet.
+- **Grouping**: active (`pending`) commitments sorted soonest-first, always shown; resolved
+  (`fired`/`expired`/`cancelled`) sorted most-recent-first, collapsed behind a "Show N resolved"
+  toggle capped at 10 — small, deliberate list shaping, not the "large clarification framework"
+  this delivery was told to avoid.
+- **States handled**: loading, empty ("Atlas has nothing scheduled right now"), and IPC/backend
+  error shown as an explicit error message — never silently rendered as an empty list.
+
+### Tests
+
+- `commitmentsDisplay.test.ts` (new, 17 cases) — every humaniser, the missing-project case, the
+  active/resolved split and sort order. Pure logic, no rendering — this codebase has zero
+  `.test.tsx` files and no `@testing-library/react` dependency at all; every existing status-
+  vocabulary module (`taskStatus.ts`, `riskStatus.ts`, `rfiStatus.ts`) is tested the same way, with
+  the component left as a thin, untested renderer over tested logic. Followed that convention
+  rather than introducing a new one for this single feature.
+- `entityPreflight.test.ts` — every pre-existing F-29 "refuses" assertion migrated from
+  `toBeNull()` to `expect(out.kind).toBe('ambiguous')`; added a new "R-1: the four-state contract"
+  block (6 cases) proving all four states from one consistent sentence template, including the
+  first-ever test of `explicit_unresolved`.
+- `projectNameAmbiguity.test.ts` — new section "U" (11 cases): both refusal states across
+  `create_task`/`create_rfi`/`update_project`/`update_project_profile`/`reschedule_project`, the
+  model-names-a-genuine-candidate case (still refused — a coin-flip is not a resolution), the
+  no-args-at-all case (still refused — the active page is not a fallback under ambiguity), the
+  `resolveProjectRef`-degrades case, and three `NONE`-scope positive controls proving the ordinary
+  case is unchanged.
+- **Full suite after both parts**: `npx tsc --noEmit` — 0 errors. `npm run test` — 1612/1612 passed
+  across 91 files (1595 baseline + 17 new), zero regressions.
+- **Native E2E**: `smoke.mjs` gained one new scenario — seeds a `scheduled_intent` through the same
+  canonical `scheduled_intent_create` command `intentRunner.ts` itself calls, navigates to the
+  dashboard, expands the panel, and asserts the row renders under the CORRECT project's name (never
+  a raw UUID, never a different project). See the harness run log for pass/fail — recorded
+  separately since it requires a fresh release binary.
+- **Not re-run, deliberately**: `cargo test` — no `.rs` file changed in this delivery (every change
+  is TypeScript/React using existing IPC), so the audit's last measurement stands unchanged.
+
+### What this changes about later Routine/Mission design
+
+- **The "one guard at the write boundary" pattern worked cleanly** and generalizes directly: a
+  Mission/Routine that resolves its own project scope at creation time should register that scope
+  the same way — as one typed value threaded through context, checked once, not re-derived per
+  tool. `checkScopeBlocksWrite`'s shape (a single function, called first, returning either `null`
+  or a ready-made refusal) is the template to reuse for "does this Mission/Routine's stored scope
+  still make sense" checks later.
+- **The existing `scheduled_intents` IPC surface needed nothing added** to support a full
+  read-only view — confirms §13's assumption that Routines/Missions can extend this same
+  table/IPC surface rather than needing a parallel one from day one.
+- **The degrade-vs-refuse tiering already in the codebase (§4's "contractual record" principle)
+  extended to the new scope states with zero code changes** — further evidence for §11's
+  recommendation to classify Mission/Routine/Skill approval and safety tiers by CONSEQUENCE
+  (contractual vs. not, hard-refuse vs. degrade) rather than by mechanism.
+- **`explicit_unresolved`'s trigger-phrase detector is new, reusable surface.** The first
+  mechanism in this codebase that detects "the user is explicitly naming something" independent of
+  whether that something exists. Worth reusing verbatim when a Mission/Routine is created by chat
+  ("watch the project 'X'" where X does not yet exist) rather than re-deriving a second copy of it.
+- **`event_upcoming` is confirmed, by direct code read, still a no-op in `intentRunner.ts`** — the
+  UI renders it safely now, but nothing evaluates it. Unchanged assessment from §4/§16 step D:
+  first small thing to fix when building the Routine model, zero live rows depend on current
+  behavior.
+- **The four-state distinction earned its keep even though `ambiguous` and `explicit_unresolved`
+  currently drive identical downstream behavior** (both refuse unconditionally) — because the
+  Commitments UI work made concrete what the original plan only argued abstractly: a future
+  Mission/Routine creation flow will want to say something different to the user for "I found two
+  candidates, which did you mean?" versus "I can't find that project at all" — collapsing them now
+  would have meant re-splitting them later.
+
+### Recommendation for Delivery 2
+
+Confirmed, not just carried over: the **Routine model** (§16 step D — recurrence on
+`scheduled_intents`, plus fixing `event_upcoming`'s fall-through in the same pass) is the right
+next step, for a reason sharpened by actually building Delivery 1 rather than only planning it —
+the Commitments UI just gave users their first look at `scheduled_intents`' current one-shot-only
+behavior, and a Routine is the smallest possible extension of exactly what they're now looking at.
+Building Skills (step E) or the Worker benchmark (step G) first would mean shipping capability the
+new UI cannot yet show.

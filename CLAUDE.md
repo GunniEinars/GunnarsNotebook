@@ -279,7 +279,7 @@ the table into a `no-break` div.
 ## 5. PROJECT CONTEXT
 
 Engineering PM app for **Verkís hf.** (Icelandic engineering consultancy). Icelandic-language content,
-ÍST 35:2018 construction contract workflows. Schema **v29** (history: `src-tauri/CLAUDE.md`).
+ÍST 35:2018 construction contract workflows. Schema **v30** (history: `src-tauri/CLAUDE.md`).
 
 ### Registers
 
