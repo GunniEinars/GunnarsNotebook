@@ -10,7 +10,7 @@ import {
   humanizeStatus,
   resolveProjectDisplay,
   buildDisplayCommitments,
-  splitByStatus,
+  splitCommitments,
 } from '../lib/autonomousAgent/commitmentsDisplay';
 import type { ScheduledIntent } from '../lib/bindings';
 
@@ -31,6 +31,8 @@ function makeIntent(overrides: Partial<ScheduledIntent> = {}): ScheduledIntent {
     resultSummary: '',
     createdAt: 500,
     updatedAt: 500,
+    commitmentKind: 'deferred',
+    recurrenceRule: null,
     ...overrides,
   };
 }
@@ -41,7 +43,6 @@ describe('humanizeCondition', () => {
     expect(humanizeCondition('task_open')).toBe('If the task is still open');
     expect(humanizeCondition('rfi_unanswered')).toBe('If the RFI is still awaiting a response');
     expect(humanizeCondition('deliverable_not_issued')).toMatch(/deliverable/i);
-    // Not yet evaluated by intentRunner.ts — must still render safely.
     expect(humanizeCondition('event_upcoming')).toMatch(/meeting/i);
   });
 
@@ -77,6 +78,7 @@ describe('humanizeKind', () => {
 describe('humanizeStatus', () => {
   it.each([
     ['pending', 'active'],
+    ['paused', 'paused'],
     ['fired', 'done'],
     ['expired', 'cancelled'],
     ['cancelled', 'cancelled'],
@@ -134,29 +136,83 @@ describe('buildDisplayCommitments', () => {
     expect(out[0].conditionLabel).toBe('If the RFI is still awaiting a response');
     expect(out[0].actionLabel).toMatch(/notify/i);
     expect(out[0].statusLabel).toBe('Watching');
+    expect(out[0].recurrenceLabel).toBeNull();
     expect(out[1].project.missing).toBe(true);
     expect(out[1].statusLabel).toBe('Fired');
   });
+
+  it('a routine row carries a recurrenceLabel humanised from its stored rule', () => {
+    const intents = [
+      makeIntent({
+        id: 'r1',
+        commitmentKind: 'routine',
+        recurrenceRule: JSON.stringify({ type: 'weekly', weekday: 1, hour: 8, minute: 0 }),
+      }),
+    ];
+    const out = buildDisplayCommitments(intents, projects);
+    expect(out[0].recurrenceLabel).toBe('every Monday at 08:00');
+  });
+
+  it('a routine row with a malformed/missing rule falls back to a generic label, never throws', () => {
+    const intents = [makeIntent({ id: 'r2', commitmentKind: 'routine', recurrenceRule: 'not json' })];
+    const out = buildDisplayCommitments(intents, projects);
+    expect(out[0].recurrenceLabel).toBe('recurring');
+  });
+
+  it('a deferred row never carries a recurrenceLabel even if recurrenceRule is somehow set', () => {
+    const intents = [
+      makeIntent({
+        id: 'd1',
+        commitmentKind: 'deferred',
+        recurrenceRule: JSON.stringify({ type: 'daily', hour: 8, minute: 0 }),
+      }),
+    ];
+    const out = buildDisplayCommitments(intents, projects);
+    expect(out[0].recurrenceLabel).toBeNull();
+  });
 });
 
-describe('splitByStatus', () => {
-  it('active (pending) commitments sort soonest-first', () => {
-    const projects: Array<{ id: string; name: string }> = [];
+describe('splitCommitments', () => {
+  const projects: Array<{ id: string; name: string }> = [];
+
+  it('separates routines from deferred commitments even when both are active', () => {
     const items = buildDisplayCommitments(
       [
-        makeIntent({ id: 'late', fireAt: 3000, status: 'pending' }),
-        makeIntent({ id: 'soon', fireAt: 1000, status: 'pending' }),
-        makeIntent({ id: 'mid', fireAt: 2000, status: 'pending' }),
+        makeIntent({ id: 'routine-1', commitmentKind: 'routine', status: 'pending', fireAt: 2000 }),
+        makeIntent({ id: 'deferred-1', commitmentKind: 'deferred', status: 'pending', fireAt: 1000 }),
       ],
       projects
     );
-    const { active, resolved } = splitByStatus(items);
-    expect(active.map((i) => i.intent.id)).toEqual(['soon', 'mid', 'late']);
+    const { routines, deferred, resolved } = splitCommitments(items);
+    expect(routines.map((i) => i.intent.id)).toEqual(['routine-1']);
+    expect(deferred.map((i) => i.intent.id)).toEqual(['deferred-1']);
+    expect(resolved).toHaveLength(0);
+  });
+
+  it('active items (routines and deferred) sort soonest-first within their own group', () => {
+    const items = buildDisplayCommitments(
+      [
+        makeIntent({ id: 'late', commitmentKind: 'routine', fireAt: 3000, status: 'pending' }),
+        makeIntent({ id: 'soon', commitmentKind: 'routine', fireAt: 1000, status: 'pending' }),
+        makeIntent({ id: 'mid', commitmentKind: 'routine', fireAt: 2000, status: 'pending' }),
+      ],
+      projects
+    );
+    const { routines } = splitCommitments(items);
+    expect(routines.map((i) => i.intent.id)).toEqual(['soon', 'mid', 'late']);
+  });
+
+  it('a PAUSED routine counts as active (still shown among routines), not resolved', () => {
+    const items = buildDisplayCommitments(
+      [makeIntent({ id: 'paused-routine', commitmentKind: 'routine', status: 'paused' })],
+      projects
+    );
+    const { routines, resolved } = splitCommitments(items);
+    expect(routines.map((i) => i.intent.id)).toEqual(['paused-routine']);
     expect(resolved).toHaveLength(0);
   });
 
   it('resolved (fired/expired/cancelled) commitments sort most-recent-first and are separated from active', () => {
-    const projects: Array<{ id: string; name: string }> = [];
     const items = buildDisplayCommitments(
       [
         makeIntent({ id: 'old-fired', fireAt: 1000, status: 'fired' }),
@@ -166,8 +222,18 @@ describe('splitByStatus', () => {
       ],
       projects
     );
-    const { active, resolved } = splitByStatus(items);
-    expect(active.map((i) => i.intent.id)).toEqual(['still-pending']);
+    const { deferred, resolved } = splitCommitments(items);
+    expect(deferred.map((i) => i.intent.id)).toEqual(['still-pending']);
     expect(resolved.map((i) => i.intent.id)).toEqual(['new-expired', 'old-fired', 'cancelled-one']);
+  });
+
+  it('a cancelled ROUTINE moves to resolved, not routines — cancellation is terminal for both kinds', () => {
+    const items = buildDisplayCommitments(
+      [makeIntent({ id: 'cancelled-routine', commitmentKind: 'routine', status: 'cancelled' })],
+      projects
+    );
+    const { routines, resolved } = splitCommitments(items);
+    expect(routines).toHaveLength(0);
+    expect(resolved.map((i) => i.intent.id)).toEqual(['cancelled-routine']);
   });
 });

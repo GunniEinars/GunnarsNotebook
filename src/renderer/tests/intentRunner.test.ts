@@ -20,7 +20,10 @@ let dueIntents: any[] = [];
 let tasks: Record<string, any> = {};
 let rfis: any[] = [];
 let deliverables: any[] = [];
+let events: Record<string, any> = {};
+let projects: Record<string, any> = {};
 const resolved: Array<{ id: string; status: string; summary?: string }> = [];
+const rescheduled: Array<{ id: string; nextFireAt: number; summary?: string }> = [];
 const pushed: string[] = [];
 
 vi.mock('../lib/ipc', () => ({
@@ -40,6 +43,10 @@ vi.mock('../lib/ipc', () => ({
         resolved.push({ id, status, summary });
         return { id, status };
       },
+      reschedule: async (id: string, nextFireAt: number, summary?: string) => {
+        rescheduled.push({ id, nextFireAt, summary });
+        return true;
+      },
     },
   },
 }));
@@ -50,6 +57,8 @@ vi.mock('../lib/tauriAdapter', () => ({
       if (cmd === 'task:get') return tasks[args.id] ?? null;
       if (cmd === 'rfi:list') return rfis;
       if (cmd === 'deliverable_list') return deliverables;
+      if (cmd === 'event:get') return events[args.id] ?? null;
+      if (cmd === 'project:get') return projects[args.id] ?? null;
       if (cmd === 'telegram:sendPush') { pushed.push(args.text); return true; }
       return null;
     },
@@ -82,15 +91,28 @@ const intent = (over: Partial<any> = {}) => ({
   resultSummary: '',
   createdAt: NOW - 48 * HOUR,
   updatedAt: NOW - 48 * HOUR,
+  commitmentKind: 'deferred',
+  recurrenceRule: null,
   ...over,
 });
+
+/** A daily-at-08:00 routine due right now, unless overridden. */
+const routine = (over: Partial<any> = {}) =>
+  intent({
+    commitmentKind: 'routine',
+    recurrenceRule: JSON.stringify({ type: 'daily', hour: 8, minute: 0 }),
+    ...over,
+  });
 
 beforeEach(() => {
   dueIntents = [];
   tasks = {};
   rfis = [];
   deliverables = [];
+  events = {};
+  projects = { p1: { id: 'p1', name: 'Project One' } };
   resolved.length = 0;
+  rescheduled.length = 0;
   pushed.length = 0;
 });
 
@@ -262,5 +284,196 @@ describe('telling the planner what is already promised', () => {
   it('is empty when nothing is scheduled', async () => {
     dueIntents = [];
     expect(await renderPendingIntentsForPrompt('p1')).toBe('');
+  });
+
+  it('a routine renders its recurrence and next check, not a bare due date', async () => {
+    dueIntents = [routine({ status: 'pending', fireAt: NOW + 48 * HOUR })];
+    const block = await renderPendingIntentsForPrompt('p1');
+    expect(block).toContain('ROUTINE');
+    expect(block).toContain('every day at 08:00');
+    expect(block).toContain('do not schedule a second one for the same thing');
+  });
+});
+
+// ── ATLAS_EVOLUTION_PLAN.md Delivery 2 — Routines ──────────────────────────
+//
+// A routine never reaches a terminal state on a normal cycle: it is
+// RESCHEDULED (status back to 'pending', fire_at advanced), never RESOLVED
+// (a terminal status). These tests are the direct analogue of the
+// `conditions`/`scope` blocks above, generalised to the case that does not
+// terminate.
+describe('routines', () => {
+  it('condition holds — notifies AND reschedules; never resolved to a terminal status', async () => {
+    // A distinctive title/detail — alertQuality's dedup is TEXT-based (6h
+    // window, module-level state) and several earlier tests in this file
+    // already "send" the default intent()'s title, which would otherwise
+    // make this test's own delivery look like a duplicate of one of THOSE.
+    dueIntents = [routine({ title: 'Routine cycle notify check', detail: 'Distinct from other fixtures in this file' })];
+    const s = await runDueIntents(NOW);
+
+    expect(pushed).toHaveLength(1); // notified
+    expect(resolved).toHaveLength(0); // never a terminal resolve()
+    expect(rescheduled).toHaveLength(1);
+    expect(rescheduled[0].id).toBe('si_1');
+    expect(rescheduled[0].nextFireAt).toBeGreaterThan(NOW); // always strictly in the future
+    expect(s.fired).toBe(1);
+  });
+
+  it('condition does NOT hold — reschedules silently, no notification, never expired', async () => {
+    tasks.t1 = { id: 't1', title: 'Done already', status: 'done' };
+    dueIntents = [routine({ conditionType: 'task_open', conditionTargetId: 't1' })];
+    const s = await runDueIntents(NOW);
+
+    expect(pushed).toHaveLength(0); // §22 — nothing worth telling the user
+    expect(resolved).toHaveLength(0); // a routine's condition clearing is NOT the same as a deferred intent expiring
+    expect(rescheduled).toHaveLength(1);
+    expect(rescheduled[0].summary).toMatch(/not raised/i);
+    expect(s.expired).toBe(0);
+  });
+
+  it('the next occurrence is always computed from NOW, not from the stale fire_at — missed occurrences self-heal', async () => {
+    // A daily routine that was due 5 days ago (app was closed) must land on
+    // the NEXT future slot from NOW, never re-fire once per missed day.
+    dueIntents = [routine({ fireAt: NOW - 5 * 24 * HOUR })];
+    await runDueIntents(NOW);
+
+    expect(rescheduled).toHaveLength(1);
+    const next = rescheduled[0].nextFireAt;
+    expect(next).toBeGreaterThan(NOW);
+    // At most ~1 day ahead — proves it did NOT walk forward one missed
+    // occurrence at a time (which would land it still deep in the past).
+    expect(next - NOW).toBeLessThan(25 * HOUR);
+  });
+
+  it("the routine's project no longer exists — expires (terminal), never loops forever on a dead project", async () => {
+    projects = {}; // p1 no longer resolves
+    dueIntents = [routine({ projectId: 'p1' })];
+    const s = await runDueIntents(NOW);
+
+    expect(resolved).toEqual([{ id: 'si_1', status: 'expired', summary: 'Expired — its project no longer exists.' }]);
+    expect(rescheduled).toHaveLength(0);
+    expect(pushed).toHaveLength(0);
+    expect(s.expired).toBe(1);
+  });
+
+  it('a workspace-wide routine (no projectId) is never blocked by the project-existence check', async () => {
+    dueIntents = [routine({ projectId: null })];
+    const s = await runDueIntents(NOW);
+    expect(s.expired).toBe(0);
+    expect(rescheduled).toHaveLength(1);
+  });
+
+  it('a malformed recurrence rule releases without acting rather than guessing a next occurrence', async () => {
+    dueIntents = [routine({ recurrenceRule: 'not valid json' })];
+    const s = await runDueIntents(NOW);
+
+    expect(resolved).toHaveLength(0);
+    expect(rescheduled).toHaveLength(0);
+    expect(pushed).toHaveLength(0);
+    expect(s.fired).toBe(0);
+    expect(s.expired).toBe(0);
+  });
+
+  it('a routine with NO recurrence rule at all releases without acting (defensive — should not occur via the tool)', async () => {
+    dueIntents = [routine({ recurrenceRule: null })];
+    await runDueIntents(NOW);
+    expect(rescheduled).toHaveLength(0);
+    expect(resolved).toHaveLength(0);
+  });
+
+  it('two routines due in the same cycle are each evaluated and rescheduled independently', async () => {
+    dueIntents = [routine({ id: 'r1' }), routine({ id: 'r2' })];
+    const s = await runDueIntents(NOW);
+    expect(rescheduled.map((r) => r.id).sort()).toEqual(['r1', 'r2']);
+    expect(s.fired).toBe(2);
+  });
+});
+
+// ── event_upcoming (Delivery 2, §14) — latent since schema v25, ────────────
+//     unevaluated until now.
+describe('conditions — event_upcoming', () => {
+  const event = (over: Partial<any> = {}) => ({
+    id: 'ev1',
+    title: 'Samræmingarfundur',
+    startTime: NOW + 10 * HOUR,
+    ...over,
+  });
+
+  it('holds when the event is within the default 24h threshold', async () => {
+    events.ev1 = event({ startTime: NOW + 10 * HOUR });
+    dueIntents = [intent({ conditionType: 'event_upcoming', conditionTargetId: 'ev1' })];
+    const s = await runDueIntents(NOW);
+    expect(s.fired).toBe(1);
+    expect(resolved[0].status).toBe('fired');
+  });
+
+  it('does not hold when the event is further away than the configured threshold', async () => {
+    events.ev1 = event({ startTime: NOW + 72 * HOUR });
+    dueIntents = [
+      intent({
+        conditionType: 'event_upcoming',
+        conditionTargetId: 'ev1',
+        actionPayload: JSON.stringify({ thresholdHours: 24 }),
+      }),
+    ];
+    const s = await runDueIntents(NOW);
+    expect(s.expired).toBe(1);
+    expect(resolved[0].why ?? resolved[0].summary).toMatch(/more than 24h away/);
+  });
+
+  it('respects a custom thresholdHours from action_payload', async () => {
+    events.ev1 = event({ startTime: NOW + 40 * HOUR });
+    dueIntents = [
+      intent({
+        conditionType: 'event_upcoming',
+        conditionTargetId: 'ev1',
+        actionPayload: JSON.stringify({ thresholdHours: 48 }),
+      }),
+    ];
+    const s = await runDueIntents(NOW);
+    expect(s.fired).toBe(1); // 40h away is within a 48h threshold
+  });
+
+  it('an event exactly at the boundary holds (<=, not <)', async () => {
+    events.ev1 = event({ startTime: NOW + 24 * HOUR });
+    dueIntents = [
+      intent({
+        conditionType: 'event_upcoming',
+        conditionTargetId: 'ev1',
+        actionPayload: JSON.stringify({ thresholdHours: 24 }),
+      }),
+    ];
+    const s = await runDueIntents(NOW);
+    expect(s.fired).toBe(1);
+  });
+
+  it('an event already in the past does not hold', async () => {
+    events.ev1 = event({ startTime: NOW - HOUR });
+    dueIntents = [intent({ conditionType: 'event_upcoming', conditionTargetId: 'ev1' })];
+    const s = await runDueIntents(NOW);
+    expect(s.expired).toBe(1);
+  });
+
+  it('a deleted/missing event does not hold', async () => {
+    // events.ev1 intentionally absent
+    dueIntents = [intent({ conditionType: 'event_upcoming', conditionTargetId: 'ev1' })];
+    const s = await runDueIntents(NOW);
+    expect(s.expired).toBe(1);
+    expect(resolved[0].summary).toMatch(/no longer exists/i);
+  });
+
+  it('no target recorded at all is treated as unconditional, matching every other condition type', async () => {
+    dueIntents = [intent({ conditionType: 'event_upcoming', conditionTargetId: '' })];
+    const s = await runDueIntents(NOW);
+    expect(s.fired).toBe(1);
+  });
+
+  it('a routine using event_upcoming reschedules on hold, never resolves', async () => {
+    events.ev1 = event({ startTime: NOW + 10 * HOUR });
+    dueIntents = [routine({ conditionType: 'event_upcoming', conditionTargetId: 'ev1' })];
+    const s = await runDueIntents(NOW);
+    expect(rescheduled).toHaveLength(1);
+    expect(resolved).toHaveLength(0);
+    expect(s.fired).toBe(1);
   });
 });

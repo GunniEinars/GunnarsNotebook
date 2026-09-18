@@ -15,6 +15,7 @@
  */
 
 import type { ScheduledIntent } from '../bindings';
+import { describeRecurrence, type RoutineRecurrenceRule } from './routineRecurrence';
 
 export interface CommitmentProjectInfo {
   id: string | null;
@@ -23,7 +24,7 @@ export interface CommitmentProjectInfo {
   missing: boolean;
 }
 
-export type CommitmentTone = 'active' | 'done' | 'cancelled';
+export type CommitmentTone = 'active' | 'paused' | 'done' | 'cancelled';
 
 export interface DisplayCommitment {
   intent: ScheduledIntent;
@@ -33,6 +34,8 @@ export interface DisplayCommitment {
   actionLabel: string;
   statusLabel: string;
   statusTone: CommitmentTone;
+  /** ATLAS_EVOLUTION_PLAN.md Delivery 2 — null for a `deferred` (one-shot) commitment. */
+  recurrenceLabel: string | null;
 }
 
 const CONDITION_LABELS: Record<string, string> = {
@@ -76,6 +79,8 @@ export function humanizeStatus(status: string): { label: string; tone: Commitmen
   switch (status) {
     case 'pending':
       return { label: 'Watching', tone: 'active' };
+    case 'paused':
+      return { label: 'Paused', tone: 'paused' };
     case 'fired':
       return { label: 'Fired', tone: 'done' };
     case 'expired':
@@ -109,12 +114,24 @@ export function resolveProjectDisplay(
   return { id: projectId, name: match.name, missing: false };
 }
 
+/** `recurrence_rule` is opaque JSON at rest; a malformed or missing one on a routine row renders as "recurring" rather than throwing. */
+function parseRecurrenceRule(raw: string | null): RoutineRecurrenceRule | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && typeof parsed.type === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function buildDisplayCommitments(
   intents: ScheduledIntent[],
   projects: Array<{ id: string; name: string }>
 ): DisplayCommitment[] {
   return intents.map((intent) => {
     const { label, tone } = humanizeStatus(intent.status);
+    const rule = intent.commitmentKind === 'routine' ? parseRecurrenceRule(intent.recurrenceRule) : null;
     return {
       intent,
       project: resolveProjectDisplay(intent.projectId, projects),
@@ -123,25 +140,35 @@ export function buildDisplayCommitments(
       actionLabel: humanizeAction(intent.action),
       statusLabel: label,
       statusTone: tone,
+      recurrenceLabel:
+        intent.commitmentKind === 'routine' ? (rule ? describeRecurrence(rule) : 'recurring') : null,
     };
   });
 }
 
 /**
- * Active (still watching) sorted soonest-first; resolved (fired/expired/
- * cancelled) sorted most-recent-first — the two questions this UI exists to
- * answer ("what is Atlas still watching" and "what has it already done")
- * read naturally in opposite chronological directions.
+ * Three groups, matching what a user actually asks about this UI: routines
+ * still running, one-off commitments still pending, and everything already
+ * resolved. Routines/deferred sort soonest-first (their next occurrence is
+ * the useful thing to see); resolved sorts most-recent-first — the two
+ * questions this UI exists to answer ("what is Atlas still watching" and
+ * "what has it already done") read naturally in opposite chronological
+ * directions. A PAUSED routine counts as still active (§19 — paused is not
+ * a terminal state) and sorts among the routines by its stored `fireAt`
+ * even though it will not actually fire until resumed.
  */
-export function splitByStatus(items: DisplayCommitment[]): {
-  active: DisplayCommitment[];
+export function splitCommitments(items: DisplayCommitment[]): {
+  routines: DisplayCommitment[];
+  deferred: DisplayCommitment[];
   resolved: DisplayCommitment[];
 } {
-  const active = items
-    .filter((i) => i.intent.status === 'pending')
+  const activeStatus = (i: DisplayCommitment) => i.intent.status === 'pending' || i.intent.status === 'paused';
+  const routines = items
+    .filter((i) => i.intent.commitmentKind === 'routine' && activeStatus(i))
     .sort((a, b) => a.intent.fireAt - b.intent.fireAt);
-  const resolved = items
-    .filter((i) => i.intent.status !== 'pending')
-    .sort((a, b) => b.intent.fireAt - a.intent.fireAt);
-  return { active, resolved };
+  const deferred = items
+    .filter((i) => i.intent.commitmentKind !== 'routine' && activeStatus(i))
+    .sort((a, b) => a.intent.fireAt - b.intent.fireAt);
+  const resolved = items.filter((i) => !activeStatus(i)).sort((a, b) => b.intent.fireAt - a.intent.fireAt);
+  return { routines, deferred, resolved };
 }

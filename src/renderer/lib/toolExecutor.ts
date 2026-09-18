@@ -18,6 +18,7 @@ import {
   resolveWriteTarget,
 } from './targetResolution';
 import type { ProjectScopeState } from './atlasRuntime';
+import { validateRecurrenceArgs, nextOccurrence, describeRecurrence } from './autonomousAgent/routineRecurrence';
 import { recordAiCreation } from '../store/useAiAuditStore';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { deliverAtlasMessage } from './autonomousAgent/atlasMessenger';
@@ -5052,32 +5053,78 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // Deferred, CONDITIONAL follow-up. The whole point is that it drops
           // itself if the work gets done — an unconditional reminder that nags
           // about a finished task is how people learn to ignore reminders.
+          //
+          // ATLAS_EVOLUTION_PLAN.md Delivery 2, §12: creating a persistent
+          // commitment (one-shot OR recurring) under ambiguous/unresolved
+          // scope must be blocked outright, never degraded to unscoped the
+          // way resolveProjectRef's OWN callers below normally would —
+          // "which project" was decided when the commitment was made, and a
+          // guess here is trusted for however long the Routine runs.
+          const scopeBlocked = checkScopeBlocksWrite(context);
+          if (scopeBlocked) return scopeBlocked;
+
           const srArgs = toolCall.args as Record<string, any>;
           const srProjectRes = await resolveProjectRef(srArgs.projectId, srArgs._projectName, context);
           if (!srProjectRes.ok) return { content: srProjectRes.message, metadata: { notApplied: true } };
           const srProject = srProjectRes.id;
-          const fireIso = await parseNaturalLanguageDate(String(srArgs.fireDate ?? ''));
-          const fireAt = fireIso ? new Date(fireIso).getTime() : NaN;
-          if (!Number.isFinite(fireAt)) {
-            return {
-              content: `I could not read "${srArgs.fireDate}" as a date, so no reminder was set. Nothing was changed.`,
-              metadata: { notApplied: true },
-            };
+
+          const recurrence = validateRecurrenceArgs(srArgs);
+          if (!recurrence.ok) {
+            return { content: `${recurrence.error} Nothing was changed.`, metadata: { notApplied: true } };
           }
+          const rule = recurrence.rule;
+
+          let fireAt: number;
+          if (rule) {
+            // A Routine's first check is always computed from now — §16
+            // deliberately keeps this bounded rather than also supporting a
+            // separate "starting on" date for v1.
+            fireAt = nextOccurrence(rule, Date.now());
+          } else {
+            const fireIso = await parseNaturalLanguageDate(String(srArgs.fireDate ?? ''));
+            fireAt = fireIso ? new Date(fireIso).getTime() : NaN;
+            if (!Number.isFinite(fireAt)) {
+              return {
+                content: `I could not read "${srArgs.fireDate}" as a date, so no reminder was set. Nothing was changed.`,
+                metadata: { notApplied: true },
+              };
+            }
+          }
+
+          const conditionType = String(srArgs.conditionType ?? 'always');
+          const actionPayload =
+            conditionType === 'event_upcoming' && srArgs.thresholdHours !== undefined
+              ? JSON.stringify({ thresholdHours: Number(srArgs.thresholdHours) })
+              : '{}';
+
           const srIntent = await ipc.scheduledIntent.create({
             projectId: srProject ?? undefined,
             kind: 'reminder',
             title: String(srArgs.title ?? '').trim(),
             detail: String(srArgs.detail ?? '').trim(),
             fireAt,
-            conditionType: String(srArgs.conditionType ?? 'always'),
+            conditionType,
             conditionTargetId: String(srArgs.conditionTargetId ?? ''),
             action: 'notify',
+            actionPayload,
+            commitmentKind: rule ? 'routine' : 'deferred',
+            recurrenceRule: rule ? JSON.stringify(rule) : undefined,
           });
           const condNote =
             srIntent.conditionType !== 'always'
               ? ` — only if ${srIntent.conditionType.replace(/_/g, ' ')}`
               : '';
+
+          // §21: the confirmation is built from the SAVED canonical record
+          // (srIntent, what actually landed), never echoed from the
+          // request's own arguments.
+          if (rule) {
+            return {
+              content:
+                `I'll check on "${srIntent.title}" ${describeRecurrence(rule)}${condNote}. ` +
+                `First check: ${formatDate(srIntent.fireAt)}.`,
+            };
+          }
           return {
             content: `Reminder set for ${formatDate(srIntent.fireAt)}: "${srIntent.title}"${condNote}.`,
           };
@@ -5095,11 +5142,20 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             content:
               `${lrRows.length} reminder(s):\n` +
               lrRows
-                .map(
-                  (r) =>
-                    `• ${formatDate(r.fireAt)} — "${r.title}" [${r.status}]` +
-                    (r.conditionType !== 'always' ? ` (only if ${r.conditionType.replace(/_/g, ' ')})` : '')
-                )
+                .map((r) => {
+                  const condition = r.conditionType !== 'always' ? ` (only if ${r.conditionType.replace(/_/g, ' ')})` : '';
+                  if (r.commitmentKind === 'routine') {
+                    let rule: ReturnType<typeof JSON.parse> | null = null;
+                    try {
+                      rule = r.recurrenceRule ? JSON.parse(r.recurrenceRule) : null;
+                    } catch {
+                      rule = null;
+                    }
+                    const cadence = rule ? describeRecurrence(rule) : 'recurring';
+                    return `• ROUTINE — ${cadence} — "${r.title}" [${r.status}], next ${formatDate(r.fireAt)}${condition}`;
+                  }
+                  return `• ${formatDate(r.fireAt)} — "${r.title}" [${r.status}]${condition}`;
+                })
                 .join('\n'),
           };
         }

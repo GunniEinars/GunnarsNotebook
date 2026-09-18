@@ -70,7 +70,10 @@ const EXPECTED: Record<string, readonly string[]> = {
   create_change_order: CHANGE_ORDER_STATUSES,
   // scheduled_intents lives in Rust (operator.rs) and has no TS vocabulary to
   // derive from; it is not a register and never reaches a register page.
-  list_reminders: ['pending', 'fired', 'expired', 'cancelled'],
+  // `paused` (v31, Atlas Routines) is included — `claimed` deliberately is
+  // not: it is a narrow, internal race-window state, never something a
+  // user-facing list_reminders call has a legitimate reason to filter by.
+  list_reminders: ['pending', 'paused', 'fired', 'expired', 'cancelled'],
   update_change_order: CHANGE_ORDER_STATUSES,
   update_email: EMAIL_STATUSES,
   create_interface: INTERFACE_STATUSES,
@@ -125,7 +128,7 @@ describe('the schema derives its enums rather than repeating them', () => {
       // list_reminders describes scheduled_intents, whose vocabulary is owned by
       // Rust (operator.rs). There is no TS const to derive from, and it is not a
       // register — it never reaches a page that has to render it.
-      .filter(([l]) => !/'pending', 'fired', 'expired', 'cancelled'/.test(l))
+      .filter(([l]) => !/'pending', 'paused', 'fired', 'expired', 'cancelled'/.test(l))
       .map(([l, n]) => `${n}: ${l.trim().slice(0, 90)}`);
     expect(literals).toEqual([]);
   });

@@ -200,6 +200,16 @@ export const ipc = {
       tauriAdapter.invoke<number>('scheduled_intent_release_stale_claims', { olderThanMs }),
     resolve: <T = ScheduledIntent>(id: string, status: string, resultSummary?: string) =>
       tauriAdapter.invoke<T>('scheduled_intent_resolve', { id, status, resultSummary }),
+    // Routines (Delivery 2) — the non-terminal counterpart to resolve(): puts
+    // a claimed row back to `pending` with `fireAt` advanced instead of a
+    // terminal status. Same claim-guarded contract as claim()/release() —
+    // returns false if the row was not this caller's claim to resolve.
+    reschedule: (id: string, nextFireAt: number, resultSummary?: string) =>
+      tauriAdapter.invoke<boolean>('scheduled_intent_reschedule', { id, nextFireAt, resultSummary }),
+    // User-initiated Pause/Resume/Cancel from the Commitments UI — never the
+    // runner's own outcome recording, which stays resolve()/reschedule()'s job.
+    setStatus: <T = ScheduledIntent>(id: string, status: 'pending' | 'paused' | 'cancelled') =>
+      tauriAdapter.invoke<T>('scheduled_intent_set_status', { id, status }),
     delete: (id: string) => tauriAdapter.invoke<boolean>('scheduled_intent_delete', { id }),
   },
 

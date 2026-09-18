@@ -1840,3 +1840,157 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
     });
   });
 });
+
+// ── V. schedule_reminder — scope-blocking + Routine creation ──────────────
+//     (ATLAS_EVOLUTION_PLAN.md Delivery 2)
+//
+// §12: creating a PERSISTENT commitment (one-shot OR recurring) under
+// ambiguous/unresolved scope must be blocked outright — unlike
+// resolveProjectRef's normal degrade-to-unscoped contract for its other two
+// callers (log_email, link_entities), which section U already proved stays
+// unchanged. "Which project" is decided once, at creation, and trusted for
+// however long the commitment (especially a Routine) runs.
+describe('V — schedule_reminder: scope-blocking and Routine creation (Delivery 2)', () => {
+  const A = 'aaaaaaaa-1111-4111-8111-111111111111';
+  const C = 'eeeeeeee-5555-4555-8555-555555555555';
+
+  beforeEach(() => {
+    projects = [
+      { id: A, name: 'Hverfisgata 12 - viðbygging', updatedAt: 99, status: 'active', metadata: {} },
+      { id: C, name: 'Skólphreinsistöð Klettagörðum', updatedAt: 40, status: 'active', metadata: {} },
+    ] as any;
+  });
+
+  const ambiguousScope = {
+    kind: 'ambiguous' as const,
+    candidates: [
+      { id: A, name: 'Hverfisgata 12 - viðbygging' },
+      { id: C, name: 'Skólphreinsistöð Klettagörðum' },
+    ],
+  };
+  const unresolvedScope = { kind: 'explicit_unresolved' as const, reference: 'Verkefni sem er ekki til' };
+
+  it('a plain one-off reminder still creates normally under NONE scope (unchanged baseline)', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'schedule_reminder', args: { title: 'Chase RFI-004', fireDate: '2026-10-01', projectId: A } },
+      { sessionId: 's' }
+    );
+    expect(created).toHaveLength(1);
+    expect(created[0].data.commitmentKind).toBe('deferred');
+    expect(res.metadata?.notApplied).toBeUndefined();
+  });
+
+  it('AMBIGUOUS scope refuses to create a one-off reminder — nothing created anywhere', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'schedule_reminder', args: { title: 'Chase RFI-004', fireDate: '2026-10-01' } },
+      { sessionId: 's', projectScope: ambiguousScope }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('EXPLICIT_UNRESOLVED scope refuses to create a Routine — nothing created anywhere', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'schedule_reminder',
+        args: { title: 'Weekly RFI review', fireDate: '2026-10-01', recurrenceType: 'weekly', recurrenceWeekday: 1 },
+      },
+      { sessionId: 's', projectScope: unresolvedScope }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('a valid daily Routine creates with commitmentKind=routine and a JSON recurrenceRule, ignoring fireDate', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'schedule_reminder',
+        args: {
+          title: 'Daily overdue check',
+          fireDate: 'this text is ignored because recurrenceType is set',
+          recurrenceType: 'daily',
+          recurrenceHour: 8,
+          projectId: A,
+        },
+      },
+      { sessionId: 's' }
+    );
+    expect(res.metadata?.notApplied).toBeUndefined();
+    expect(created).toHaveLength(1);
+    const row = created[0].data;
+    expect(row.commitmentKind).toBe('routine');
+    const rule = JSON.parse(row.recurrenceRule);
+    expect(rule).toEqual({ type: 'daily', hour: 8, minute: 0 });
+    expect(typeof row.fireAt).toBe('number');
+  });
+
+  it('a weekly Routine with no recurrenceWeekday is refused, not defaulted to a made-up day', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'schedule_reminder',
+        args: { title: 'Weekly review', fireDate: '2026-10-01', recurrenceType: 'weekly', projectId: A },
+      },
+      { sessionId: 's' }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.content).toMatch(/recurrenceWeekday/);
+  });
+
+  it('an out-of-range recurrenceHour is refused outright, never clamped', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'schedule_reminder',
+        args: { title: 'Bad hour', fireDate: '2026-10-01', recurrenceType: 'daily', recurrenceHour: 99, projectId: A },
+      },
+      { sessionId: 's' }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('event_upcoming with a thresholdHours stores it in actionPayload for the runner to read', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'schedule_reminder',
+        args: {
+          title: 'Meeting prep',
+          fireDate: '2026-10-01',
+          conditionType: 'event_upcoming',
+          conditionTargetId: 'ev-1',
+          thresholdHours: 48,
+          projectId: A,
+        },
+      },
+      { sessionId: 's' }
+    );
+    const payload = JSON.parse(created[0].data.actionPayload);
+    expect(payload.thresholdHours).toBe(48);
+  });
+
+  it('the confirmation message for a Routine describes the recurrence and the first check date, not raw JSON', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x',
+        name: 'schedule_reminder',
+        args: { title: 'Weekly RFI review', fireDate: '2026-10-01', recurrenceType: 'weekly', recurrenceWeekday: 1, projectId: A },
+      },
+      { sessionId: 's' }
+    );
+    expect(res.content).toContain('every Monday');
+    expect(res.content).not.toMatch(/[{}]/); // never leaks raw JSON to the user
+  });
+});

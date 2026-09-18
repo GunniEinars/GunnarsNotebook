@@ -1903,7 +1903,7 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'schedule_reminder',
       description:
-        'Commit to chase something LATER, only if it is still unresolved. Use when the answer is "check back on Friday" rather than "act now" — e.g. "remind me Friday if the drawings are still not issued". The reminder is silently dropped if the thing has been dealt with by then, so it never nags about finished work.',
+        'Commit to chase something LATER, only if it is still unresolved. Use when the answer is "check back on Friday" rather than "act now" — e.g. "remind me Friday if the drawings are still not issued". The reminder is silently dropped if the thing has been dealt with by then, so it never nags about finished work. To make this a RECURRING commitment ("every Monday, check…") instead of a one-off, ALSO set recurrenceType — fireDate is then ignored and the first check is computed from now.',
       parameters: {
         type: 'object',
         properties: {
@@ -1911,23 +1911,44 @@ const CHAT_TOOLS: ToolSchema[] = [
           detail: { type: 'string', description: 'Any context the reminder should carry' },
           fireDate: {
             type: 'string',
-            description: 'When to check, as YYYY-MM-DD or a phrase like "friday" / "in 3 days"',
+            description:
+              'When to check, as YYYY-MM-DD or a phrase like "friday" / "in 3 days". Ignored when recurrenceType is set.',
           },
           conditionType: {
             type: 'string',
-            enum: ['always', 'task_open', 'rfi_unanswered', 'deliverable_not_issued'],
+            enum: ['always', 'task_open', 'rfi_unanswered', 'deliverable_not_issued', 'event_upcoming'],
             description:
-              'Only raise the reminder if this is still true. Prefer a condition over "always" — an unconditional reminder fires even after the work is done.',
+              'Only raise the reminder if this is still true. Prefer a condition over "always" — an unconditional reminder fires even after the work is done. event_upcoming needs conditionTargetId (a calendar event id) and becomes true once that event is within thresholdHours away.',
           },
           conditionTargetId: {
             type: 'string',
-            description: 'Id of the task / RFI / deliverable the condition is about',
+            description: 'Id of the task / RFI / deliverable / calendar event the condition is about',
+          },
+          thresholdHours: {
+            type: 'number',
+            description: 'Only for conditionType=event_upcoming: how many hours before the event this becomes true. Defaults to 24.',
+          },
+          recurrenceType: {
+            type: 'string',
+            enum: ['daily', 'weekdays', 'weekly', 'interval'],
+            description:
+              'Set this to make a RECURRING Routine instead of a one-off reminder — "every day", "every weekday (Mon-Fri)", "every <weekday>", or "every N days". Omit entirely for a normal one-off reminder.',
+          },
+          recurrenceHour: { type: 'number', description: 'Hour of day (0-23, local time) to check. Default 8.' },
+          recurrenceMinute: { type: 'number', description: 'Minute of hour (0-59). Default 0.' },
+          recurrenceWeekday: {
+            type: 'number',
+            description: 'REQUIRED when recurrenceType=weekly. 0=Sunday, 1=Monday, … 6=Saturday.',
+          },
+          recurrenceIntervalDays: {
+            type: 'number',
+            description: 'REQUIRED when recurrenceType=interval. How many days between checks (1-90).',
           },
           projectId: { type: 'string' },
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side. When the message names a project ambiguously or names one that cannot be found, this call is refused outright and nothing is created — for a RECURRING commitment especially, do not guess.',
           },
         },
         required: ['title', 'fireDate'],
@@ -1939,12 +1960,12 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'list_reminders',
       description:
-        'List follow-ups already scheduled. Check before promising to chase something, so the same commitment is not made twice.',
+        'List follow-ups AND recurring Routines already scheduled. Check before promising to chase something (or setting up a recurring check), so the same commitment is not made twice.',
       parameters: {
         type: 'object',
         properties: {
           projectId: { type: 'string' },
-          status: { type: 'string', enum: ['pending', 'fired', 'expired', 'cancelled'] },
+          status: { type: 'string', enum: ['pending', 'paused', 'fired', 'expired', 'cancelled'] },
         },
       },
     },

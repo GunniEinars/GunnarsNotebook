@@ -1,30 +1,32 @@
 /**
- * Atlas Commitments — read-only visibility over `scheduled_intents`.
+ * Atlas Commitments — visibility and light management over `scheduled_intents`.
  *
- * ATLAS_EVOLUTION_PLAN.md Delivery 1, Part B: make Atlas's EXISTING deferred
- * work legible before granting it any new autonomy. This renders exactly
- * what `scheduled_intents` already holds — nothing here creates, edits,
- * repeats, or fires anything. All the shaping logic (humanising enums,
- * resolving a truthful project name, splitting active vs. resolved) lives in
- * the pure `commitmentsDisplay.ts` module and is unit-tested there; this
- * component is a thin renderer over its output, matching every other
- * status-vocabulary module in this codebase.
+ * ATLAS_EVOLUTION_PLAN.md Delivery 1 made this read-only. Delivery 2 adds
+ * Routines (recurring commitments) and exactly three management actions —
+ * Pause / Resume / Cancel — deliberately no more: no creation UI, no
+ * editing, no "run now". All the shaping logic (humanising enums, resolving
+ * a truthful project name, the three-way routines/deferred/resolved split)
+ * lives in the pure `commitmentsDisplay.ts` module and is unit-tested there;
+ * this component is a thin renderer plus three IPC calls.
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import { CalendarClock, AlertCircle } from 'lucide-react';
+import { CalendarClock, AlertCircle, Pause, Play, X } from 'lucide-react';
 import { ipc } from '../../lib/ipc';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import {
   buildDisplayCommitments,
-  splitByStatus,
+  splitCommitments,
   type DisplayCommitment,
 } from '../../lib/autonomousAgent/commitmentsDisplay';
 import { formatDate } from '../../lib/dateFormat';
+import { useToast } from '../ui/toast';
+import { appError } from '../../store/useLogStore';
 import { cn } from '@/shared/utils/cn';
 
 const TONE_CLASSES: Record<string, string> = {
   active: 'text-sky-400 border-sky-400/30 bg-sky-400/5',
+  paused: 'text-amber-400 border-amber-400/30 bg-amber-400/5',
   done: 'text-emerald-400 border-emerald-400/30 bg-emerald-400/5',
   cancelled: 'text-slate-400 border-slate-400/30 bg-slate-400/5',
 };
@@ -35,9 +37,11 @@ const MAX_RESOLVED_SHOWN = 10;
 type LoadState = 'loading' | 'error' | 'ready';
 
 export function AtlasCommitmentsSection() {
+  const toast = useToast();
   const [state, setState] = useState<LoadState>('loading');
   const [items, setItems] = useState<DisplayCommitment[]>([]);
   const [showResolved, setShowResolved] = useState(false);
+  const [pendingActionId, setPendingActionId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -64,14 +68,35 @@ export function AtlasCommitmentsSection() {
     return () => clearInterval(interval);
   }, [load]);
 
-  const { active, resolved } = splitByStatus(items);
+  const handleSetStatus = useCallback(
+    async (id: string, status: 'pending' | 'paused' | 'cancelled', label: string) => {
+      setPendingActionId(id);
+      try {
+        await ipc.scheduledIntent.setStatus(id, status);
+        await load();
+      } catch (err) {
+        // A refused/failed management action must be reported, not swallowed
+        // into console.error alone — the same rule Delivery 1's approval-card
+        // handler follows: a deliberate click is not a background load, so a
+        // toast here cannot spam.
+        appError('[AtlasCommitmentsSection]', `Failed to ${label.toLowerCase()} commitment`, { id, error: String(err) });
+        toast.error(`Could not ${label.toLowerCase()}`, String(err));
+      } finally {
+        setPendingActionId(null);
+      }
+    },
+    [load, toast]
+  );
+
+  const { routines, deferred, resolved } = splitCommitments(items);
+  const activeCount = routines.length + deferred.length;
 
   return (
     <div data-testid="atlas-commitments-section">
       <div className="flex items-center gap-1.5 mb-2">
         <CalendarClock className="h-3.5 w-3.5 text-sky-400/80" />
         <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground/60">
-          Atlas Commitments{active.length > 0 ? ` (${active.length})` : ''}
+          Atlas Commitments{activeCount > 0 ? ` (${activeCount})` : ''}
         </p>
       </div>
 
@@ -86,18 +111,48 @@ export function AtlasCommitmentsSection() {
         </div>
       )}
 
-      {state === 'ready' && active.length === 0 && resolved.length === 0 && (
+      {state === 'ready' && activeCount === 0 && resolved.length === 0 && (
         <p className="text-xs text-muted-foreground/50 py-2">
           Atlas has nothing scheduled right now.
         </p>
       )}
 
-      {state === 'ready' && active.length > 0 && (
-        <ul role="list" className="space-y-1.5" data-testid="atlas-commitments-active">
-          {active.map((c) => (
-            <CommitmentRow key={c.intent.id} commitment={c} />
-          ))}
-        </ul>
+      {state === 'ready' && routines.length > 0 && (
+        <div className="mb-2">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/40 mb-1">
+            Routines
+          </p>
+          <ul role="list" className="space-y-1.5" data-testid="atlas-commitments-routines">
+            {routines.map((c) => (
+              <CommitmentRow
+                key={c.intent.id}
+                commitment={c}
+                onSetStatus={handleSetStatus}
+                busy={pendingActionId === c.intent.id}
+              />
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {state === 'ready' && deferred.length > 0 && (
+        <div className="mb-2">
+          {routines.length > 0 && (
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/40 mb-1">
+              Deferred
+            </p>
+          )}
+          <ul role="list" className="space-y-1.5" data-testid="atlas-commitments-deferred">
+            {deferred.map((c) => (
+              <CommitmentRow
+                key={c.intent.id}
+                commitment={c}
+                onSetStatus={handleSetStatus}
+                busy={pendingActionId === c.intent.id}
+              />
+            ))}
+          </ul>
+        </div>
       )}
 
       {state === 'ready' && resolved.length > 0 && (
@@ -112,7 +167,7 @@ export function AtlasCommitmentsSection() {
           {showResolved && (
             <ul role="list" className="space-y-1.5 mt-1.5" data-testid="atlas-commitments-resolved">
               {resolved.slice(0, MAX_RESOLVED_SHOWN).map((c) => (
-                <CommitmentRow key={c.intent.id} commitment={c} />
+                <CommitmentRow key={c.intent.id} commitment={c} onSetStatus={handleSetStatus} busy={false} />
               ))}
             </ul>
           )}
@@ -122,13 +177,26 @@ export function AtlasCommitmentsSection() {
   );
 }
 
-function CommitmentRow({ commitment }: { commitment: DisplayCommitment }) {
-  const { intent, project, conditionLabel, actionLabel, kindLabel, statusLabel, statusTone } = commitment;
+function CommitmentRow({
+  commitment,
+  onSetStatus,
+  busy,
+}: {
+  commitment: DisplayCommitment;
+  onSetStatus: (id: string, status: 'pending' | 'paused' | 'cancelled', label: string) => void;
+  busy: boolean;
+}) {
+  const { intent, project, conditionLabel, actionLabel, kindLabel, recurrenceLabel, statusLabel, statusTone } =
+    commitment;
+  const isRoutine = intent.commitmentKind === 'routine';
+  const isActive = intent.status === 'pending' || intent.status === 'paused';
+
   return (
     <li
       data-testid="atlas-commitment-row"
       data-intent-id={intent.id}
       data-status={intent.status}
+      data-commitment-kind={intent.commitmentKind}
       className="rounded-lg border border-border/40 bg-muted/10 p-2.5 text-xs"
     >
       <div className="flex items-start justify-between gap-2">
@@ -150,16 +218,60 @@ function CommitmentRow({ commitment }: { commitment: DisplayCommitment }) {
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground/60">
         <span className={cn(project.missing && 'text-amber-400/80 italic')}>{project.name}</span>
         <span aria-hidden="true">·</span>
-        <span>{formatDate(intent.fireAt)}</span>
+        {recurrenceLabel ? (
+          <>
+            <span>{recurrenceLabel}</span>
+            <span aria-hidden="true">·</span>
+            <span>next {formatDate(intent.fireAt)}</span>
+          </>
+        ) : (
+          <span>{formatDate(intent.fireAt)}</span>
+        )}
         <span aria-hidden="true">·</span>
         <span>{conditionLabel}</span>
       </div>
-      {intent.status === 'pending' ? (
+      {intent.status === 'pending' || intent.status === 'paused' ? (
         <p className="text-[10px] text-muted-foreground/40 mt-0.5">Action: {actionLabel}</p>
       ) : (
         intent.resultSummary?.trim() && (
           <p className="text-[10px] text-muted-foreground/50 mt-0.5 italic">{intent.resultSummary}</p>
         )
+      )}
+
+      {isActive && (
+        <div className="flex gap-1 mt-1.5">
+          {isRoutine && intent.status === 'pending' && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onSetStatus(intent.id, 'paused', 'Pause')}
+              className="flex items-center gap-1 text-[10px] text-amber-400/80 hover:text-amber-300 disabled:opacity-40 transition-colors"
+              title="Pause this routine — it will not evaluate or notify until resumed"
+            >
+              <Pause className="h-2.5 w-2.5" /> Pause
+            </button>
+          )}
+          {isRoutine && intent.status === 'paused' && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onSetStatus(intent.id, 'pending', 'Resume')}
+              className="flex items-center gap-1 text-[10px] text-sky-400/80 hover:text-sky-300 disabled:opacity-40 transition-colors"
+              title="Resume this routine"
+            >
+              <Play className="h-2.5 w-2.5" /> Resume
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onSetStatus(intent.id, 'cancelled', 'Cancel')}
+            className="flex items-center gap-1 text-[10px] text-muted-foreground/50 hover:text-rose-400 disabled:opacity-40 transition-colors"
+            title={isRoutine ? 'Cancel this routine for good' : 'Cancel this reminder'}
+          >
+            <X className="h-2.5 w-2.5" /> Cancel
+          </button>
+        </div>
       )}
     </li>
   );
