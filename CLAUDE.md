@@ -1234,6 +1234,92 @@ logic. One authoritative implementation, the same lesson `rfiStatus.ts`/`riskSta
   verified by reading the real row back through IPC, not just the React state that rendered the
   click's effect).
 
+### Atlas Skills — a code-defined procedure, one executor (Delivery 3)
+
+ATLAS_EVOLUTION_PLAN.md Delivery 3. A **Skill** is a code-defined, controlled professional
+procedure with explicit inputs, outputs, scope and execution mode — *not* another Atlas identity,
+*not* a prompt stored in the database, and *not* a bypass around `toolExecutor`. "Every Monday,
+review unanswered RFIs for impact" needed something real and bounded to DO; a Skill is that thing.
+
+The whole point is the **contract**, not the two Skills that happen to exist today. Both chat
+(`run_skill`) and a Routine (`action: run_skill`) invoke a Skill through the ONE executor in
+[`executor.ts`](src/renderer/lib/skills/executor.ts) — **neither is allowed a second path in**.
+This is the "one executor" rule (`toolExecutor`, `rendererToolBridge`) applied to procedures.
+
+- **The contract** ([`types.ts`](src/renderer/lib/skills/types.ts)): `id`, `version`, `scope`
+  (`project | global`), `execution` (`deterministic | bounded_inference`), zod
+  `inputSchema`/`outputSchema`, and `execute(input, context)`. `inputSchema`/`outputSchema` are
+  **zod**, not hand-rolled validators — the executor validates both generically, the same two
+  lines, for every Skill that will ever exist. (This revives the `zod` dependency that shipped
+  unused after `shared/utils/validation.ts` was deleted as dead code.)
+- **Project scope is never discovered by a Skill.** `SkillExecutionContext.projectId` is a plain,
+  already-resolved string the CALLER hands down; a Skill's function signature has **no parameter a
+  raw user message could occupy**. Interactive chat resolves it the way every project-scoped tool
+  does; a Routine passes its own row's `projectId`.
+- **`now` is the caller's clock, not `Date.now()` inside the Skill.** A Routine threads its own
+  cycle time so the Skill's deadline arithmetic is reproducible and agrees with the condition that
+  triggered it — the same one-clock rule Delivery 2 had to relearn on `event_upcoming`.
+- **`SkillSource` has no `autonomous`.** The loop reaches work through tools, never Skills; adding
+  the member would imply a second execution path that does not exist.
+- **The registry** ([`registry.ts`](src/renderer/lib/skills/registry.ts)) is code-defined, not a
+  table: no plugin loader, no runtime install. A duplicate `id+version` **throws** rather than
+  silently replacing a contract. A Routine records the version it was created with and passes it
+  explicitly, so an old commitment never runs against a materially different Skill.
+- **`runSkill()` fails truthfully:** `skill_not_found`, `version_mismatch`, `missing_scope`,
+  `invalid_input`, `invalid_output`, `execution_failed`. A project-scoped Skill with no project
+  fails `missing_scope` **before** input is parsed.
+- **Skill 1 — `deadline_review` is deterministic: no model call at all.** Overdue and near-term
+  tasks/RFIs/deliverables, computed in TypeScript — `scheduling.ts`'s "computed, never chosen"
+  applied to due dates. It asks the shared predicates (`isOpenTask`/`isOverdueTask`,
+  `isAwaitingResponse`/`isOverdueRfi`, `isOpenDeliverable`/`isOverdueDeliverable`), never a
+  hand-rolled terminal set.
+- **Skill 2 — `rfi_impact_review` is bounded inference with ZERO tools.** Deterministic retrieval →
+  a small pre-resolved dataset → strict JSON → schema validation → **reference validation**: the
+  model may only reference RFI/task ids from its own input, and one invented id rejects the WHOLE
+  result rather than dropping the offending finding. Routing reuses `aiRouting.cloudAvailable()`,
+  never a hand-derived provider test. Its system prompt is a pure extraction stage, allowlisted in
+  `atlasIdentityCoverage.test.ts`.
+- **One schema for the model, another for the result.** The model emits `{rfiId, impact, reasons,
+  affectedTaskIds, recommendedNextStep}`; the Skill DERIVES `label` (from the RFI row, never a raw
+  UUID), `materialCount` (recomputed, never the model's self-report), `reviewSummary` and
+  `truncated`. Requiring the derived fields from the model would reject every real reply — see the
+  audit note below.
+- **Surfaces.** `run_skill(skillId, lookaheadDays?, projectId?, _projectName?)`, advertised on
+  **both cloud and local**; `skillId`'s enum is **derived from the registry**
+  (`SKILL_IDS = listSkills().map(...)`), so a new Skill is reachable the day it is registered and a
+  removed one cannot leave a stale value. `schedule_reminder` gained `action` (`notify | run_skill`),
+  `skillId`, `skillLookaheadDays`; its input is validated at CREATION time against the same
+  `inputSchema` the executor uses at FIRE time, so a Routine cannot be created with input
+  guaranteed to fail on its first cycle.
+- **A Routine tells the user only when the Skill found something.** A deadline review with nothing
+  overdue, or an RFI review with nothing material, reschedules **silently** (§19/§22). A failed
+  Skill on a Routine reschedules (transient, not a reason to stop watching); on a one-shot it
+  resolves **`expired`**, never a phantom `fired`. An unknown/legacy action is REJECTED, never
+  downgraded to a notify.
+- **`escalate_task`/`create_task` were removed, not implemented.** They were declared in the intent
+  schema, the Rust doc comment and `commitmentsDisplay`, but `schedule_reminder` never exposed an
+  `action` parameter, so nothing could create either one, and the runner never implemented them
+  (anything other than `notify` fell through and was reported as fired). Confirmed unused repo-wide
+  and deleted.
+- **Project scope for `run_skill` (and a skill-backed Routine) falls back to the active project.**
+  `resolveProjectRef` deliberately treats "no project named" as a safe UNSCOPED outcome — right for
+  its `list_*` callers, wrong for a project-scoped Skill that cannot run without a project. Both
+  paths therefore fall back through `trustedProjectScope`, which itself withholds that fallback for
+  an AMBIGUOUS turn scope, so ambiguity still refuses rather than guessing.
+- **Audit findings (all fixed before commit).** A first pass had made the DERIVED fields required
+  from the model's own reply (rejecting every real response; the tests hid it by putting them in
+  the mock); `truncated` fired at exactly `MAX_RFIS` though nothing was dropped; a Routine did not
+  thread its cycle clock into the Skill; and `run_skill` refused with "requires a project" when
+  typed on a project page.
+- Guards: `skillExecutor.test.ts` (the executor contract against two fake Skills),
+  `skillRegistry.test.ts`, `deadlineReview.test.ts`, `rfiImpactReview.test.ts` (including the
+  model-vs-derived split and the truncation boundary), `intentRunner.test.ts`'s `run_skill` section,
+  `projectNameAmbiguity.test.ts` section W (the real executor end-to-end),
+  `atlasRuntime.test.ts` (both runtimes + the derived enum), and `atlas-e2e.mjs` Part 16 (real chat
+  turn → action parse → executor → real SQLite → rendered review). **Not yet measured:** the
+  local-4B end-to-end benchmark.
+
+
 ### The graph needs edges — `entity_links` (v25)
 
 The only cross-register links in the schema were `change_orders.linked_rfi_id` and
