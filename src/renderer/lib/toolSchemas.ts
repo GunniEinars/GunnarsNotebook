@@ -35,6 +35,7 @@ import {
 import { EMAIL_STATUSES, EMAIL_URGENCIES } from './emailStatus';
 import { INTERFACE_STATUSES, MILESTONE_STATUSES } from './coordination/types';
 import { PACKAGE_STATUSES, BIDDER_STATUSES } from './procurement/types';
+import { listSkills } from './skills';
 export interface ToolSchema {
   type: 'function';
   function: {
@@ -88,6 +89,13 @@ export function decodeNativeToolCalls(
 // ─────────────────────────────────────────────────────────────────────────────
 // TOOL SCHEMAS
 // ─────────────────────────────────────────────────────────────────────────────
+
+// Never a literal list — a Skill added to the registry (`lib/skills/`) and
+// never added here would be unreachable from chat; a Skill removed from the
+// registry would leave a stale enum value the executor can no longer resolve.
+// This is the same "vocabularies live in lib, never retype an enum" rule
+// applied to Skills instead of a register status.
+const SKILL_IDS = listSkills().map((s) => s.id);
 
 const CHAT_TOOLS: ToolSchema[] = [
   // ── Projects ──────────────────────────────────────────────────────────────
@@ -1903,7 +1911,7 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'schedule_reminder',
       description:
-        'Commit to chase something LATER, only if it is still unresolved. Use when the answer is "check back on Friday" rather than "act now" — e.g. "remind me Friday if the drawings are still not issued". The reminder is silently dropped if the thing has been dealt with by then, so it never nags about finished work. To make this a RECURRING commitment ("every Monday, check…") instead of a one-off, ALSO set recurrenceType — fireDate is then ignored and the first check is computed from now.',
+        'Commit to chase something LATER, only if it is still unresolved. Use when the answer is "check back on Friday" rather than "act now" — e.g. "remind me Friday if the drawings are still not issued". The reminder is silently dropped if the thing has been dealt with by then, so it never nags about finished work. To make this a RECURRING commitment ("every Monday, check…") instead of a one-off, ALSO set recurrenceType — fireDate is then ignored and the first check is computed from now. To have the check itself run a Skill instead of just notifying (e.g. "every Monday, review unanswered RFIs for impact"), set action to run_skill and skillId — you will only be told something if the Skill actually finds something worth reporting.',
       parameters: {
         type: 'object',
         properties: {
@@ -1944,11 +1952,26 @@ const CHAT_TOOLS: ToolSchema[] = [
             type: 'number',
             description: 'REQUIRED when recurrenceType=interval. How many days between checks (1-90).',
           },
+          action: {
+            type: 'string',
+            enum: ['notify', 'run_skill'],
+            description:
+              'What happens when the check fires. Omit or set "notify" for a plain reminder. Set "run_skill" to have the check run a Skill instead — REQUIRES skillId. You will only be told something if the Skill finds something worth reporting; a quiet check is not a failure.',
+          },
+          skillId: {
+            type: 'string',
+            enum: SKILL_IDS,
+            description: 'REQUIRED when action=run_skill. Which Skill to run at each check.',
+          },
+          skillLookaheadDays: {
+            type: 'number',
+            description: 'Only for action=run_skill: how many days ahead counts as "near-term" for that Skill (1-30). Defaults to 14.',
+          },
           projectId: { type: 'string' },
           _projectName: {
             type: 'string',
             description:
-              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side. When the message names a project ambiguously or names one that cannot be found, this call is refused outright and nothing is created — for a RECURRING commitment especially, do not guess.',
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side. When the message names a project ambiguously or names one that cannot be found, this call is refused outright and nothing is created — for a RECURRING commitment especially, do not guess. A run_skill check ALSO requires a resolved project, since both built-in Skills are project-scoped.',
           },
         },
         required: ['title', 'fireDate'],
@@ -2013,6 +2036,31 @@ const CHAT_TOOLS: ToolSchema[] = [
           entityId: { type: 'string' },
           projectId: { type: 'string' },
         },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'run_skill',
+      description:
+        'Run a bounded, code-defined professional procedure ("Skill") and return its validated result. deadline_review finds overdue and near-term tasks/RFIs/deliverables (deterministic, instant). rfi_impact_review assesses whether currently-unresolved RFIs may materially affect near-term work (bounded model analysis). Both are read-only — no Skill writes anything.',
+      parameters: {
+        type: 'object',
+        properties: {
+          skillId: { type: 'string', enum: SKILL_IDS, description: 'Which Skill to run.' },
+          lookaheadDays: {
+            type: 'number',
+            description: 'How many days ahead counts as "near-term" (1-30). Defaults to 14.',
+          },
+          projectId: { type: 'string' },
+          _projectName: {
+            type: 'string',
+            description:
+              'Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed.',
+          },
+        },
+        required: ['skillId'],
       },
     },
   },
@@ -2395,6 +2443,10 @@ const LOCAL_TOOL_NAMES = new Set([
   'summarize_project',
   'list_photos',
   'list_finance_rows',
+  // Both v1 Skills return a COMPUTED result the model only has to read out
+  // (deadline_review) or a small bounded classification (rfi_impact_review) —
+  // the local benchmark this delivery requires needs this reachable on local.
+  'run_skill',
 ]);
 
 export function getLocalChatTools(): ToolSchema[] {

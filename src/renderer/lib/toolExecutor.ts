@@ -22,6 +22,9 @@ import { validateRecurrenceArgs, nextOccurrence, describeRecurrence } from './au
 import { recordAiCreation } from '../store/useAiAuditStore';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { deliverAtlasMessage } from './autonomousAgent/atlasMessenger';
+import { runSkill, getSkill } from './skills';
+import { renderDeadlineReview, type DeadlineReviewOutput } from './skills/deadlineReview';
+import { renderRfiImpactReview, type RfiImpactReviewOutput } from './skills/rfiImpactReview';
 
 // Custom event to signal data changes for UI refresh
 import { DATA_CHANGED_EVENT } from './constants';
@@ -5066,7 +5069,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const srArgs = toolCall.args as Record<string, any>;
           const srProjectRes = await resolveProjectRef(srArgs.projectId, srArgs._projectName, context);
           if (!srProjectRes.ok) return { content: srProjectRes.message, metadata: { notApplied: true } };
-          const srProject = srProjectRes.id;
+          let srProject = srProjectRes.id;
 
           const recurrence = validateRecurrenceArgs(srArgs);
           if (!recurrence.ok) {
@@ -5092,10 +5095,57 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           }
 
           const conditionType = String(srArgs.conditionType ?? 'always');
-          const actionPayload =
+          let srAction = 'notify';
+          let actionPayload =
             conditionType === 'event_upcoming' && srArgs.thresholdHours !== undefined
               ? JSON.stringify({ thresholdHours: Number(srArgs.thresholdHours) })
               : '{}';
+          // ATLAS_EVOLUTION_PLAN.md Delivery 3 — the ONLY creation path for a
+          // Skill-backed check. Validated fully at creation time, using the
+          // SAME `inputSchema` the executor validates against at fire time
+          // (imported, never re-derived), so a Routine cannot be created with
+          // input that is guaranteed to fail on its very first cycle.
+          let srSkillName: string | undefined;
+          if (srArgs.action === 'run_skill') {
+            const skillId = String(srArgs.skillId ?? '').trim();
+            const skillDef = skillId ? getSkill(skillId) : undefined;
+            if (!skillDef) {
+              return {
+                content: `"${skillId || '(none given)'}" is not a known Skill. Nothing was changed.`,
+                metadata: { notApplied: true },
+              };
+            }
+            // A skill-backed check NEEDS a project (both built-in Skills are
+            // project-scoped), and the model is not obliged to echo an id when
+            // the user is plainly on a project page — so fall back to the
+            // active route, the same tier every other project-scoped tool
+            // uses. `trustedProjectScope` refuses to offer a fallback for an
+            // AMBIGUOUS/UNRESOLVED turn scope, so this can only ever pick a
+            // project the app is genuinely certain of, never a guess.
+            if (skillDef.scope === 'project') {
+              srProject = srProject ?? trustedProjectScope(context)?.id;
+              if (!srProject) {
+                return {
+                  content: `Skill "${skillDef.name}" requires a project, and none was resolved for this reminder. Nothing was changed.`,
+                  metadata: { notApplied: true },
+                };
+              }
+            }
+            const parsedSkillInput = skillDef.inputSchema.safeParse({ lookaheadDays: srArgs.skillLookaheadDays });
+            if (!parsedSkillInput.success) {
+              return {
+                content: `Invalid input for Skill "${skillDef.name}": ${parsedSkillInput.error.message} Nothing was changed.`,
+                metadata: { notApplied: true },
+              };
+            }
+            srAction = 'run_skill';
+            actionPayload = JSON.stringify({
+              skillId: skillDef.id,
+              skillVersion: skillDef.version,
+              input: parsedSkillInput.data,
+            });
+            srSkillName = skillDef.name;
+          }
 
           const srIntent = await ipc.scheduledIntent.create({
             projectId: srProject ?? undefined,
@@ -5105,7 +5155,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             fireAt,
             conditionType,
             conditionTargetId: String(srArgs.conditionTargetId ?? ''),
-            action: 'notify',
+            action: srAction,
             actionPayload,
             commitmentKind: rule ? 'routine' : 'deferred',
             recurrenceRule: rule ? JSON.stringify(rule) : undefined,
@@ -5120,13 +5170,15 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // request's own arguments.
           if (rule) {
             return {
-              content:
-                `I'll check on "${srIntent.title}" ${describeRecurrence(rule)}${condNote}. ` +
-                `First check: ${formatDate(srIntent.fireAt)}.`,
+              content: srSkillName
+                ? `I'll run "${srSkillName}" ${describeRecurrence(rule)}${condNote}. First check: ${formatDate(srIntent.fireAt)}. You'll only hear from me if it finds something worth reporting.`
+                : `I'll check on "${srIntent.title}" ${describeRecurrence(rule)}${condNote}. First check: ${formatDate(srIntent.fireAt)}.`,
             };
           }
           return {
-            content: `Reminder set for ${formatDate(srIntent.fireAt)}: "${srIntent.title}"${condNote}.`,
+            content: srSkillName
+              ? `I'll run "${srSkillName}" on ${formatDate(srIntent.fireAt)}. You'll only hear from me if it finds something worth reporting.`
+              : `Reminder set for ${formatDate(srIntent.fireAt)}: "${srIntent.title}"${condNote}.`,
           };
         }
 
@@ -5195,6 +5247,49 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                 .map((l) => `• ${l.fromType} ${l.fromId.slice(0, 8)} —${l.relation}→ ${l.toType} ${l.toId.slice(0, 8)}${l.note ? ` (${l.note})` : ''}`)
                 .join('\n'),
           };
+        }
+
+        case 'run_skill': {
+          // ATLAS_EVOLUTION_PLAN.md Delivery 3 — the one interactive entry
+          // point into a Skill. Project scope is resolved here, the SAME way
+          // every other project-scoped tool resolves it (honouring
+          // context.projectScope/namedProjectId via matchProjectIdentity
+          // upstream) — the Skill itself never sees a message, only the
+          // trusted id this call already resolved.
+          const rsArgs = toolCall.args as Record<string, any>;
+          const rsProjectRes = await resolveProjectRef(rsArgs.projectId, rsArgs._projectName, context);
+          if (!rsProjectRes.ok) return { content: rsProjectRes.message, metadata: { notApplied: true } };
+          // `resolveProjectRef` treats "the caller named no project" as a safe,
+          // UNSCOPED outcome — correct for its `list_*` callers (they then read
+          // the whole workspace) but wrong here, because a project-scoped Skill
+          // cannot run without a project. Fall back to the project Atlas is
+          // actually running from, exactly as `resolveTargetProject` does for
+          // every other project-scoped tool: the model is not required to echo
+          // back an id it was never obliged to supply. `trustedProjectScope`
+          // returns undefined for an AMBIGUOUS/UNRESOLVED turn scope, so an
+          // ambiguous request still refuses via `missing_scope` rather than
+          // guessing a project.
+          const rsProjectId = rsProjectRes.id ?? trustedProjectScope(context)?.id;
+
+          const rsResult = await runSkill(
+            String(rsArgs.skillId ?? ''),
+            { lookaheadDays: rsArgs.lookaheadDays },
+            { projectId: rsProjectId, source: 'interactive', turnId: context?.turnId }
+          );
+
+          if (!rsResult.ok) {
+            return { content: `Could not run "${rsArgs.skillId}": ${rsResult.detail || rsResult.error}` };
+          }
+
+          // Template-rendered, never a second model call to "write up" the
+          // findings — brief §20: Skill output is not assistant prose.
+          const rsRendered =
+            rsResult.skillId === 'deadline_review'
+              ? renderDeadlineReview(rsResult.output as DeadlineReviewOutput)
+              : rsResult.skillId === 'rfi_impact_review'
+                ? renderRfiImpactReview(rsResult.output as RfiImpactReviewOutput)
+                : JSON.stringify(rsResult.output);
+          return { content: rsRendered };
         }
 
         case 'update_email': {

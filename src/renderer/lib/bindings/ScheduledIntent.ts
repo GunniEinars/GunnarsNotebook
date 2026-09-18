@@ -18,7 +18,10 @@ conditionType: string,
  */
 conditionTargetId: string, 
 /**
- * `notify` | `escalate_task` | `create_task`
+ * `notify` | `run_skill` (ATLAS_EVOLUTION_PLAN.md Delivery 3 — `escalate_task`/`create_task`
+ * were declared here but never creatable from `schedule_reminder` and never implemented by
+ * the runner; confirmed unused and removed rather than implemented). `run_skill`'s
+ * `action_payload` is opaque JSON: `{skillId, skillVersion, input}`.
  */
 action: string, actionPayload: string, 
 /**

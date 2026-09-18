@@ -36,6 +36,7 @@ import {
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getChatTools, getLocalChatTools } from '../lib/toolSchemas';
+import { listSkills } from '../lib/skills';
 import { toolGroupKey, renderToolCatalog } from '../lib/toolCatalog';
 import { atlasPromptSections } from '../lib/atlasPrompt';
 
@@ -535,6 +536,10 @@ describe('tool selection — coverage, so nothing goes silently unreachable', ()
     'get_project_context',
     'generate_stakeholder_report',
     'export_project_document',
+    // A Skill can touch whichever register it was built for (deadline_review:
+    // tasks/RFIs/deliverables; rfi_impact_review: RFIs/tasks) — the tool itself
+    // belongs to none of them specifically. ATLAS_EVOLUTION_PLAN.md Delivery 3.
+    'run_skill',
   ];
 
   it('every advertised tool is claimed by a register, in the floor, or knowingly cross-cutting', () => {
@@ -560,6 +565,25 @@ describe('tool selection — coverage, so nothing goes silently unreachable', ()
     // than sit here claiming to be homeless.
     const stillOrphan = CROSS_CUTTING.filter((n) => !CLAIMED_GROUP_KEYS.has(toolGroupKey(n)));
     expect(stillOrphan).toEqual(CROSS_CUTTING);
+  });
+
+  it('run_skill is advertised on BOTH runtimes, and every registered Skill is reachable through its enum', () => {
+    // The Local catalogue is a 4B's entire tool knowledge; a Skill the local
+    // model is never told about is unreachable offline, not merely slower.
+    const chatNames = getChatTools().map((t) => t.function.name);
+    const localNames = getLocalChatTools().map((t) => t.function.name);
+    expect(chatNames).toContain('run_skill');
+    expect(localNames).toContain('run_skill');
+
+    // The enum is DERIVED (`SKILL_IDS = listSkills().map(...)`), so it cannot
+    // drift — but it must actually resolve at module-eval time. An import
+    // cycle that left `SKILL_IDS` empty would advertise a parameter no value
+    // is legal for, and nothing else would notice.
+    const registered = listSkills().map((s) => s.id).sort();
+    expect(registered.length).toBeGreaterThan(0);
+    const runSkillTool = getLocalChatTools().find((t) => t.function.name === 'run_skill')!;
+    const enumValues = (runSkillTool.function.parameters as any).properties.skillId.enum as string[];
+    expect([...enumValues].sort()).toEqual(registered);
   });
 });
 

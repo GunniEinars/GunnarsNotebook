@@ -38,7 +38,10 @@ pub struct ScheduledIntent {
     pub condition_type: String,
     /// The row the condition is about. Empty for `always`.
     pub condition_target_id: String,
-    /// `notify` | `escalate_task` | `create_task`
+    /// `notify` | `run_skill` (ATLAS_EVOLUTION_PLAN.md Delivery 3 — `escalate_task`/`create_task`
+    /// were declared here but never creatable from `schedule_reminder` and never implemented by
+    /// the runner; confirmed unused and removed rather than implemented). `run_skill`'s
+    /// `action_payload` is opaque JSON: `{skillId, skillVersion, input}`.
     pub action: String,
     pub action_payload: String,
     /// `pending` | `claimed` | `paused` | `fired` | `cancelled` | `expired`

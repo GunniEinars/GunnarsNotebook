@@ -26,6 +26,10 @@ import type { ScheduledIntent } from '../bindings';
 import { isAwaitingResponse } from '../rfiStatus';
 import { isOpenDeliverable } from '../registerStatus';
 import { nextOccurrence, describeRecurrence, type RoutineRecurrenceRule } from './routineRecurrence';
+import { runSkill } from '../skills';
+import type { SkillExecutionResult } from '../skills';
+import { renderDeadlineReview, type DeadlineReviewOutput } from '../skills/deadlineReview';
+import { renderRfiImpactReview, type RfiImpactReviewOutput } from '../skills/rfiImpactReview';
 
 /** Outcome of one evaluation pass, for logging and tests. */
 export interface IntentRunSummary {
@@ -183,6 +187,157 @@ async function rescheduleOrWarn(id: string, nextFireAt: number, resultSummary: s
 }
 
 /**
+ * ATLAS_EVOLUTION_PLAN.md Delivery 3, §21 — `action` used to have exactly one
+ * live branch (`=== 'notify'`); `escalate_task`/`create_task` were declared in
+ * the schema/vocabulary and the Rust doc comment but NEVER creatable (the
+ * `schedule_reminder` tool never exposed an `action` parameter at all — the
+ * handler hardcoded `'notify'` on every create) and never implemented here —
+ * anything that was not `'notify'` silently fell through to the tail-end
+ * resolve/reschedule call with no delivery and no effect, reported as a
+ * success. Confirmed unused repo-wide before removing them.
+ *
+ * `run_skill` is the real, third action, run through the ONE canonical Skill
+ * executor (`lib/skills/executor.ts`) — never a second execution path. Every
+ * OTHER action value — including the two dead ones above, kept working
+ * exactly as before would be wrong: a legacy or malformed action must be
+ * REJECTED as unsupported, never silently downgraded to a phantom "fired".
+ */
+interface IntentActionOutcome {
+  /** false only when the action itself could not be carried out — never false merely because delivery was suppressed/deduped (that still counts as the commitment having run). */
+  ok: boolean;
+  /** Short text for the row's `result_summary` column. */
+  resultSummary: string;
+  /** Present only when something was actually communicated (or attempted) — the caller pushes this to `summary.messages`. Absent for a quiet, correctly-nothing-to-report cycle. */
+  deliveredMessage?: string;
+}
+
+interface SkillActionPayload {
+  skillId: string;
+  skillVersion?: number;
+  input: unknown;
+}
+
+/** `action_payload` is opaque JSON to the backend; a malformed or foreign shape is treated as unsupported, never guessed at. */
+function parseSkillActionPayload(raw: string): SkillActionPayload | null {
+  try {
+    const parsed = JSON.parse(raw || '{}');
+    if (parsed && typeof parsed === 'object' && typeof parsed.skillId === 'string' && parsed.skillId) {
+      return {
+        skillId: parsed.skillId,
+        skillVersion: typeof parsed.skillVersion === 'number' ? parsed.skillVersion : undefined,
+        input: parsed.input ?? {},
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Turn a successful Skill result into delivery text, and — deterministically,
+ * never inferred from prose (§20) — decide whether it is worth telling the
+ * user at all. Mirrors §19's example exactly: a deadline review with nothing
+ * overdue, or an RFI impact review with nothing material, completes the
+ * cycle silently rather than nagging every occurrence.
+ */
+function renderSkillResult(result: Extract<SkillExecutionResult<unknown>, { ok: true }>): { hasFindings: boolean; text: string } {
+  if (result.skillId === 'deadline_review') {
+    const output = result.output as DeadlineReviewOutput;
+    if (output.summary.overdueCount === 0) {
+      return {
+        hasFindings: false,
+        text: `Deadline review — nothing overdue (${output.summary.upcomingCount} item(s) due within the window).`,
+      };
+    }
+    return { hasFindings: true, text: renderDeadlineReview(output) };
+  }
+  if (result.skillId === 'rfi_impact_review') {
+    const output = result.output as RfiImpactReviewOutput;
+    if (output.materialCount === 0) {
+      return {
+        hasFindings: false,
+        text: `RFI impact review — ${output.findings.length} unresolved RFI(s) reviewed, none material.`,
+      };
+    }
+    return { hasFindings: true, text: renderRfiImpactReview(output) };
+  }
+  // Unknown Skill id — cannot happen from a payload this module itself wrote,
+  // but a foreign/future payload shape must still render something rather
+  // than throw.
+  return { hasFindings: true, text: JSON.stringify(result.output) };
+}
+
+/**
+ * The one place a due intent's `action` is dispatched — shared by the
+ * one-shot path (`runDueIntents`) and the Routine path (`evaluateRoutineCycle`)
+ * so the 3-way branch (`notify` / `run_skill` / unsupported) exists exactly
+ * once. Callers own what happens to the ROW (resolve vs. reschedule); this
+ * function only decides what happened this cycle.
+ */
+async function performIntentAction(intent: ScheduledIntent, why: string, now: number): Promise<IntentActionOutcome> {
+  if (intent.action === 'notify') {
+    const message = composeMessage(intent, why);
+    const result = await deliverAtlasMessage({ text: message });
+    if (result.status === 'blocked' || result.status === 'duplicate') {
+      const reason = result.status === 'blocked' ? result.reason : 'duplicate of a recent alert';
+      return { ok: true, resultSummary: `Raised in-app only — ${reason}.`, deliveredMessage: message };
+    }
+    // A failed Telegram push is swallowed the same way it always was — the
+    // intent still resolves/reschedules as fired below.
+    return { ok: true, resultSummary: message.split('\n')[0], deliveredMessage: message };
+  }
+
+  if (intent.action === 'run_skill') {
+    const payload = parseSkillActionPayload(intent.actionPayload);
+    if (!payload) {
+      appError('[IntentRunner]', 'Routine action_payload is not a valid run_skill payload', { id: intent.id });
+      return { ok: false, resultSummary: 'Could not run — the stored Skill request was malformed.' };
+    }
+
+    const result = await runSkill(
+      payload.skillId,
+      payload.input,
+      // The cycle's OWN clock, not a fresh `Date.now()` inside the Skill: a
+      // Routine's deadline arithmetic must agree with the condition check that
+      // triggered it, and be reproducible under a caller-supplied `now` in
+      // tests (brief §10's one-clock rule, applied to Skills).
+      { projectId: intent.projectId ?? undefined, source: 'routine', commitmentId: intent.id, now },
+      { version: payload.skillVersion }
+    );
+
+    if (!result.ok) {
+      // An internal failure is the CAUSE, and it goes to the app log — the
+      // user is not paged about a Skill that could not run this cycle.
+      appError('[IntentRunner]', `Skill "${payload.skillId}" failed for a Routine/reminder`, {
+        id: intent.id,
+        error: result.error,
+        detail: result.detail,
+      });
+      return { ok: false, resultSummary: `Skill "${payload.skillId}" could not run — ${result.detail || result.error}.` };
+    }
+
+    const rendered = renderSkillResult(result);
+    if (!rendered.hasFindings) {
+      return { ok: true, resultSummary: rendered.text }; // nothing worth telling the user — no deliveredMessage
+    }
+
+    const delivery = await deliverAtlasMessage({ text: rendered.text });
+    if (delivery.status === 'blocked' || delivery.status === 'duplicate') {
+      const reason = delivery.status === 'blocked' ? delivery.reason : 'duplicate of a recent alert';
+      return { ok: true, resultSummary: `Raised in-app only — ${reason}.`, deliveredMessage: rendered.text };
+    }
+    return { ok: true, resultSummary: rendered.text.split('\n')[0], deliveredMessage: rendered.text };
+  }
+
+  // Anything else — including the never-actually-reachable legacy
+  // `escalate_task`/`create_task` — is rejected as unsupported. No silent
+  // notify-like downgrade.
+  appError('[IntentRunner]', `Unsupported Routine/reminder action "${intent.action}"`, { id: intent.id });
+  return { ok: false, resultSummary: `Action "${intent.action}" is not supported — nothing was done.` };
+}
+
+/**
  * One evaluation cycle for a `routine` row — the non-terminal counterpart to
  * the `deferred` path in `runDueIntents` below. `holds`/`why` are already
  * computed by the SAME `conditionStillHolds()` every one-shot intent uses —
@@ -235,25 +390,21 @@ async function evaluateRoutineCycle(
     return;
   }
 
-  const message = composeMessage(intent, why);
-
-  if (intent.action === 'notify') {
-    const result = await deliverAtlasMessage({ text: message });
-    if (result.status === 'blocked' || result.status === 'duplicate') {
-      const reason = result.status === 'blocked' ? result.reason : 'duplicate of a recent alert';
-      await rescheduleOrWarn(intent.id, nextFireAt, `Raised in-app only — ${reason}.`);
-      summary.fired += 1;
-      summary.messages.push(message);
-      return;
-    }
-    // A failed Telegram push is swallowed the same way the one-shot path
-    // already does — the routine still reschedules below.
+  const outcome = await performIntentAction(intent, why, now);
+  // A failed action (an unsupported action, or a Skill that could not run)
+  // does not kill the Routine — the row is transient trouble, not a reason to
+  // stop watching, so it still reschedules for the next normal occurrence
+  // rather than being released for an immediate retry (that path stays
+  // reserved for a broken recurrence RULE, a data problem this is not).
+  await rescheduleOrWarn(intent.id, nextFireAt, outcome.resultSummary);
+  if (outcome.ok) {
+    summary.fired += 1;
+    if (outcome.deliveredMessage) summary.messages.push(outcome.deliveredMessage);
+    appLog('[IntentRunner]', 'Routine fired and rescheduled', { id: intent.id, nextFireAt });
+  } else {
+    summary.failed += 1;
+    appError('[IntentRunner]', 'Routine action failed — rescheduled without acting', { id: intent.id, reason: outcome.resultSummary });
   }
-
-  await rescheduleOrWarn(intent.id, nextFireAt, message.split('\n')[0]);
-  summary.fired += 1;
-  summary.messages.push(message);
-  appLog('[IntentRunner]', 'Routine fired and rescheduled', { id: intent.id, nextFireAt });
 }
 
 /**
@@ -319,29 +470,25 @@ export async function runDueIntents(now: number = Date.now()): Promise<IntentRun
         continue;
       }
 
-      const message = composeMessage(intent, why);
-
-      if (intent.action === 'notify') {
-        // Same quality gate as any other outbound alert — a reminder is still a
-        // message that reaches the user and must be a complete sentence.
-        // Presence-aware delivery (chat / OS toast / Telegram) reuses the same
-        // choke point as every other outbound Atlas message — atlasMessenger.ts.
-        const result = await deliverAtlasMessage({ text: message });
-        if (result.status === 'blocked' || result.status === 'duplicate') {
-          const reason = result.status === 'blocked' ? result.reason : 'duplicate of a recent alert';
-          await ipc.scheduledIntent.resolve(intent.id, 'fired', `Raised in-app only — ${reason}.`);
-          summary.fired += 1;
-          summary.messages.push(message);
-          continue;
-        }
-        // A failed Telegram push (bot not configured, etc.) is swallowed the same
-        // way the old fire-and-forget send was — the intent still resolves below.
+      // Same quality gate as any other outbound alert applies inside
+      // `performIntentAction` for `notify` — a reminder is still a message
+      // that reaches the user and must be a complete sentence. Presence-aware
+      // delivery (chat / OS toast / Telegram) reuses the same choke point as
+      // every other outbound Atlas message — atlasMessenger.ts.
+      const outcome = await performIntentAction(intent, why, now);
+      // An action that could not be carried out (an unsupported action, or a
+      // Skill that failed) resolves as `expired` — the one-shot commitment is
+      // done, and this is visibly different from `fired`, never a phantom
+      // success (brief §21).
+      await ipc.scheduledIntent.resolve(intent.id, outcome.ok ? 'fired' : 'expired', outcome.resultSummary);
+      if (outcome.ok) {
+        summary.fired += 1;
+        if (outcome.deliveredMessage) summary.messages.push(outcome.deliveredMessage);
+        appLog('[IntentRunner]', 'Intent fired', { id: intent.id, action: intent.action });
+      } else {
+        summary.failed += 1;
+        appError('[IntentRunner]', 'Intent action failed — resolved as expired', { id: intent.id, action: intent.action, reason: outcome.resultSummary });
       }
-
-      await ipc.scheduledIntent.resolve(intent.id, 'fired', message.split('\n')[0]);
-      summary.fired += 1;
-      summary.messages.push(message);
-      appLog('[IntentRunner]', 'Intent fired', { id: intent.id, action: intent.action });
     } catch (e) {
       summary.failed += 1;
       appError('[IntentRunner]', 'Intent evaluation failed', { id: intent.id, error: String(e) });

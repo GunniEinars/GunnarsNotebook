@@ -4445,6 +4445,7 @@ User's original request: "${message}"`;
       'list_reminders',
       'link_entities',
       'list_links',
+      'run_skill',
       'list_deliverables',
       'update_deliverable',
       'create_deliverable',

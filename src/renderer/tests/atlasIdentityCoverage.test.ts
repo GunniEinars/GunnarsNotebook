@@ -28,6 +28,7 @@ const EXTRACTION_ONLY = new Set([
   'lib/catchup/LocalCatchUpHandler.ts',
   'lib/toolExecutor.ts', // the date parser at the top of the file
   'pages/CatchUp.tsx',
+  'lib/skills/rfiImpactReview.ts', // bounded-inference Skill — structured JSON only, never shown to the user verbatim (ATLAS_EVOLUTION_PLAN.md Delivery 3)
 ]);
 
 /**

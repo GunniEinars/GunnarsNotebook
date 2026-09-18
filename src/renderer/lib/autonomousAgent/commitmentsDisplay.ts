@@ -55,10 +55,16 @@ export function humanizeCondition(conditionType: string): string {
   return CONDITION_LABELS[conditionType] ?? `If "${conditionType.replace(/_/g, ' ')}" still holds`;
 }
 
+// ATLAS_EVOLUTION_PLAN.md Delivery 3: `escalate_task`/`create_task` were
+// declared here (and in the Rust doc comment) but never actually creatable —
+// `schedule_reminder` never exposed an `action` parameter, so nothing ever
+// wrote either value. Confirmed unused repo-wide and removed rather than
+// implemented (brief §21's "preferred if unused" path). A row carrying either
+// legacy string, or any other unrecognised action, still renders readably via
+// the fallback below rather than a raw enum value.
 const ACTION_LABELS: Record<string, string> = {
   notify: 'Notify you',
-  escalate_task: 'Escalate the linked task',
-  create_task: 'Create a follow-up task',
+  run_skill: 'Run a Skill',
 };
 
 export function humanizeAction(action: string): string {

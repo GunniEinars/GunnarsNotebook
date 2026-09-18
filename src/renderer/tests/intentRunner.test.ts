@@ -73,6 +73,29 @@ vi.mock('../lib/autonomousAgent/presenceTracking', () => ({
   getCurrentPresence: () => 'away',
 }));
 
+// ATLAS_EVOLUTION_PLAN.md Delivery 3 — the Skill executor/registry has its own
+// dedicated coverage (skillExecutor.test.ts, deadlineReview.test.ts,
+// rfiImpactReview.test.ts). Here the concern is purely "does the RUNNER
+// dispatch a run_skill action correctly", so `runSkill` itself is a
+// fully-controlled fake — the real `deadline_review`/`rfi_impact_review`
+// modules never execute (no real IPC, no real model call) from this file.
+// A partial mock (not a full replacement) because `toolSchemas.ts` — pulled
+// in transitively — calls the module's real `listSkills()` at import time to
+// build the `run_skill` tool's enum; replacing the whole module would leave
+// that undefined and crash on load.
+let mockSkillResult: any = null;
+const mockSkillCalls: Array<{ skillId: string; input: any; ctx: any; opts: any }> = [];
+vi.mock('../lib/skills', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/skills')>();
+  return {
+    ...actual,
+    runSkill: async (skillId: string, input: any, ctx: any, opts: any) => {
+      mockSkillCalls.push({ skillId, input, ctx, opts });
+      return mockSkillResult;
+    },
+  };
+});
+
 import { runDueIntents, renderPendingIntentsForPrompt } from '../lib/autonomousAgent/intentRunner';
 
 const intent = (over: Partial<any> = {}) => ({
@@ -114,6 +137,8 @@ beforeEach(() => {
   resolved.length = 0;
   rescheduled.length = 0;
   pushed.length = 0;
+  mockSkillResult = null;
+  mockSkillCalls.length = 0;
 });
 
 describe('conditions', () => {
@@ -475,5 +500,172 @@ describe('conditions — event_upcoming', () => {
     expect(rescheduled).toHaveLength(1);
     expect(resolved).toHaveLength(0);
     expect(s.fired).toBe(1);
+  });
+});
+
+// ── ATLAS_EVOLUTION_PLAN.md Delivery 3 — run_skill, and the escalate_task/
+//    create_task gap it closes ────────────────────────────────────────────
+//
+// Before this delivery `action` had exactly one live branch (`=== 'notify'`).
+// `escalate_task`/`create_task` were declared in the schema/vocabulary and
+// the Rust doc comment, but were never creatable (schedule_reminder never
+// exposed an `action` param) and never implemented — anything that was not
+// 'notify' silently fell through to the tail-end resolve/reschedule call
+// with NO delivery and no effect, reported as a success. The tests below for
+// an unsupported action are the non-vacuous proof of that fix: under the
+// pre-fix single-`if` code, `action: 'escalate_task'` skipped the notify
+// block entirely and fell through to `resolve(id, 'fired', ...)` /
+// `reschedule(...)` with `summary.fired` incremented and nothing pushed to
+// `pushed` — i.e. exactly the phantom-success shape this suite now asserts
+// is GONE (status 'expired' / `s.failed`, never 'fired' / `s.fired`).
+const skillPayload = (skillId: string, over: Record<string, unknown> = {}) =>
+  JSON.stringify({ skillId, skillVersion: 1, input: { lookaheadDays: 14 }, ...over });
+
+describe('run_skill action', () => {
+  it('a one-shot run_skill intent delivers and resolves fired when the Skill finds something', async () => {
+    mockSkillResult = {
+      ok: true,
+      skillId: 'deadline_review',
+      version: 1,
+      output: {
+        overdue: [{ id: 't1', type: 'task', label: 'Steypuvinna', dueAt: NOW - 86_400_000, daysOverdue: 1 }],
+        upcoming: [],
+        summary: { overdueCount: 1, upcomingCount: 0 },
+      },
+    };
+    dueIntents = [intent({ action: 'run_skill', actionPayload: skillPayload('deadline_review') })];
+    const s = await runDueIntents(NOW);
+
+    expect(s.fired).toBe(1);
+    expect(s.failed).toBe(0);
+    expect(resolved[0].status).toBe('fired');
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]).toContain('Steypuvinna');
+  });
+
+  it('passes the cycle’s own clock and trusted scope into the Skill — never letting it re-derive `now`', async () => {
+    mockSkillResult = {
+      ok: true,
+      skillId: 'deadline_review',
+      version: 1,
+      output: { overdue: [], upcoming: [], summary: { overdueCount: 0, upcomingCount: 0 } },
+    };
+    dueIntents = [routine({ action: 'run_skill', actionPayload: skillPayload('deadline_review') })];
+    await runDueIntents(NOW);
+
+    expect(mockSkillCalls).toHaveLength(1);
+    expect(mockSkillCalls[0].skillId).toBe('deadline_review');
+    // The cycle's clock, not a fresh Date.now() inside the Skill — so the
+    // Skill's deadline arithmetic agrees with the condition that triggered it.
+    expect(mockSkillCalls[0].ctx.now).toBe(NOW);
+    expect(mockSkillCalls[0].ctx.source).toBe('routine');
+    expect(mockSkillCalls[0].ctx.projectId).toBe('p1');
+    expect(mockSkillCalls[0].ctx.commitmentId).toBe('si_1');
+  });
+
+  it('a one-shot run_skill intent resolves fired but delivers NOTHING when the Skill finds nothing worth reporting', async () => {
+    mockSkillResult = {
+      ok: true,
+      skillId: 'deadline_review',
+      version: 1,
+      output: { overdue: [], upcoming: [], summary: { overdueCount: 0, upcomingCount: 3 } },
+    };
+    dueIntents = [intent({ action: 'run_skill', actionPayload: skillPayload('deadline_review') })];
+    const s = await runDueIntents(NOW);
+
+    expect(s.fired).toBe(1); // the commitment DID run this cycle
+    expect(pushed).toHaveLength(0); // §19/§22 — nothing worth telling the user
+    expect(resolved[0].status).toBe('fired');
+  });
+
+  it('a routine running rfi_impact_review delivers only when materialCount > 0, and reschedules either way', async () => {
+    mockSkillResult = {
+      ok: true,
+      skillId: 'rfi_impact_review',
+      version: 1,
+      output: {
+        findings: [{ rfiId: 'r1', label: 'RFI r1 — x', impact: 'material', reasons: ['blocks the pour'], affectedTaskIds: [], recommendedNextStep: 'Escalate' }],
+        materialCount: 1,
+        reviewSummary: { reviewedRfis: 1, totalUnresolved: 1, reviewedTasks: 0, totalRelevantTasks: 1 },
+        truncated: false,
+      },
+    };
+    dueIntents = [routine({ action: 'run_skill', actionPayload: skillPayload('rfi_impact_review') })];
+    const s = await runDueIntents(NOW);
+
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]).toContain('RFI r1 — x');
+    expect(resolved).toHaveLength(0); // a routine never resolves on a normal cycle
+    expect(rescheduled).toHaveLength(1);
+    expect(s.fired).toBe(1);
+  });
+
+  it('a routine running rfi_impact_review with nothing material reschedules silently', async () => {
+    mockSkillResult = {
+      ok: true,
+      skillId: 'rfi_impact_review',
+      version: 1,
+      output: { findings: [], materialCount: 0 },
+    };
+    dueIntents = [routine({ action: 'run_skill', actionPayload: skillPayload('rfi_impact_review') })];
+    const s = await runDueIntents(NOW);
+
+    expect(pushed).toHaveLength(0);
+    expect(rescheduled).toHaveLength(1);
+    expect(s.fired).toBe(1);
+  });
+
+  it('a one-shot run_skill intent whose Skill FAILS resolves expired, never fired, and delivers nothing', async () => {
+    mockSkillResult = { ok: false, skillId: 'deadline_review', error: 'execution_failed', detail: 'boom' };
+    dueIntents = [intent({ action: 'run_skill', actionPayload: skillPayload('deadline_review') })];
+    const s = await runDueIntents(NOW);
+
+    expect(s.fired).toBe(0);
+    expect(s.failed).toBe(1);
+    expect(resolved[0].status).toBe('expired');
+    expect(pushed).toHaveLength(0);
+  });
+
+  it('a routine whose Skill FAILS reschedules (does not kill a recurring commitment) but is counted as failed, not fired', async () => {
+    mockSkillResult = { ok: false, skillId: 'rfi_impact_review', error: 'execution_failed', detail: 'cloud unreachable' };
+    dueIntents = [routine({ action: 'run_skill', actionPayload: skillPayload('rfi_impact_review') })];
+    const s = await runDueIntents(NOW);
+
+    expect(s.fired).toBe(0);
+    expect(s.failed).toBe(1);
+    expect(resolved).toHaveLength(0);
+    expect(rescheduled).toHaveLength(1);
+    expect(pushed).toHaveLength(0);
+  });
+
+  it('a malformed run_skill action_payload is rejected, never guessed at', async () => {
+    dueIntents = [intent({ action: 'run_skill', actionPayload: 'not valid json' })];
+    const s = await runDueIntents(NOW);
+
+    expect(s.fired).toBe(0);
+    expect(s.failed).toBe(1);
+    expect(resolved[0].status).toBe('expired');
+    expect(pushed).toHaveLength(0);
+  });
+
+  it('a legacy/unsupported action (escalate_task) is REJECTED, never a phantom notify-style success — one-shot', async () => {
+    dueIntents = [intent({ action: 'escalate_task' })];
+    const s = await runDueIntents(NOW);
+
+    expect(s.fired).toBe(0);
+    expect(s.failed).toBe(1);
+    expect(resolved[0].status).toBe('expired');
+    expect(pushed).toHaveLength(0);
+  });
+
+  it('a legacy/unsupported action (create_task) is REJECTED, never a phantom notify-style success — routine', async () => {
+    dueIntents = [routine({ action: 'create_task' })];
+    const s = await runDueIntents(NOW);
+
+    expect(s.fired).toBe(0);
+    expect(s.failed).toBe(1);
+    expect(resolved).toHaveLength(0);
+    expect(rescheduled).toHaveLength(1); // a routine still keeps its cadence — cancel is the user's call, not a silent kill
+    expect(pushed).toHaveLength(0);
   });
 });
