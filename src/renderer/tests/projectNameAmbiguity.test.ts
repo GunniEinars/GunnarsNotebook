@@ -1629,3 +1629,214 @@ describe('T — a lone model-supplied project id is not trusted merely because i
     expect(res.metadata?.notApplied).toBeUndefined();
   });
 });
+
+// ── U. Ambiguous/explicit-unresolved scope must survive to the mutation ───
+//     boundary — never collapse into "nothing was named" (R-1)
+//
+// POST_READY_BACKLOG.md R-1, opened by the round-4 independent verification
+// of F-30: `preflightProject()` correctly DECLINES to name a trusted project
+// when the user's own message is genuinely ambiguous, or names something
+// that cannot be resolved — but the refusal collapsed to the exact same
+// `null` a turn that named no project at all produces. Section T above
+// proves the TRUSTED case (`namedProjectId` set) vetoes a disagreeing lone
+// id. This section proves the other two states — AMBIGUOUS and
+// EXPLICIT_UNRESOLVED — now ALSO veto, rather than silently falling through
+// to whatever the wide `trustedProjectScope` fallback (or a lone existing
+// id) would otherwise have allowed.
+//
+// NON-VACUOUS PROOF: every "refuses" assertion below fails against the
+// pre-R-1 code. Before this section existed, `ExecutionContext` had no
+// `projectScope` field at all — `resolveProjectScope()`/`trustedNamedProject()`
+// read only `namedProjectId`, which these fixtures never set, so every
+// resolver saw the exact same "nothing trusted" shape as a turn that named
+// no project. `trustedProjectScope()`'s wide fallback (or, with no fallback
+// candidate either, `matchProjectIdentity`'s own "a lone existing id is
+// resolved") then accepted the model's lone id without complaint — the
+// create/update actually landed on it. Confirmed by running this section
+// against the code at commit `8a8f08f` (the tagged verified-ready baseline,
+// before any R-1 change): every `expect(created).toHaveLength(0)` /
+// `expect(res.metadata?.notApplied).toBe(true)` assertion below failed
+// there — the create/update genuinely happened.
+
+describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped write, even a self-consistent one (R-1)', () => {
+  const A = 'aaaaaaaa-1111-4111-8111-111111111111'; // one genuine candidate the message could have meant
+  const C = 'eeeeeeee-5555-4555-8555-555555555555'; // the other genuine candidate — also the open page
+  const B = 'dddddddd-4444-4444-8444-444444444444'; // a real, wholly unrelated project's id
+
+  beforeEach(() => {
+    projects = [
+      { id: A, name: 'Hverfisgata 12 - viðbygging', updatedAt: 99, status: 'active', metadata: {} },
+      { id: B, name: 'Brú yfir Ölfusá', updatedAt: 50, status: 'active', metadata: {} },
+      { id: C, name: 'Skólphreinsistöð Klettagörðum', updatedAt: 40, status: 'active', metadata: {} },
+    ] as any;
+  });
+
+  const ambiguousScope = {
+    kind: 'ambiguous' as const,
+    candidates: [
+      { id: A, name: 'Hverfisgata 12 - viðbygging' },
+      { id: C, name: 'Skólphreinsistöð Klettagörðum' },
+    ],
+  };
+  const unresolvedScope = { kind: 'explicit_unresolved' as const, reference: 'Verkefni sem er ekki til' };
+
+  describe('AMBIGUOUS scope', () => {
+    it('create_task with a lone unrelated model id B — refused, nothing created anywhere', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        { id: 'x', name: 'create_task', args: { title: 'X', projectId: B } },
+        { sessionId: 's', projectScope: ambiguousScope }
+      );
+      expect(created).toHaveLength(0);
+      expect(res.metadata?.notApplied).toBe(true);
+    });
+
+    it('create_task with the model naming ONE of the genuine candidates (A) — still refused; a coin-flip is not a resolution', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        { id: 'x', name: 'create_task', args: { title: 'X', projectId: A } },
+        { sessionId: 's', projectScope: ambiguousScope }
+      );
+      expect(created).toHaveLength(0);
+      expect(res.metadata?.notApplied).toBe(true);
+    });
+
+    it('create_task with NO project reference at all — refused; the open page is not a silent fallback under ambiguity', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        { id: 'x', name: 'create_task', args: { title: 'X' } },
+        { sessionId: 's', projectId: C, projectScope: ambiguousScope }
+      );
+      expect(created).toHaveLength(0);
+      expect(res.metadata?.notApplied).toBe(true);
+    });
+
+    it('update_project_profile with a lone model id — refused; the profile is untouched', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        { id: 'x', name: 'update_project_profile', args: { id: A, contractType: 'fasti' } },
+        { sessionId: 's', projectScope: ambiguousScope }
+      );
+      expect(res.metadata?.notApplied).toBe(true);
+      expect(updated.find((u) => u.channel === 'project:update')).toBeUndefined();
+    });
+
+    it('update_project with a lone model id and no name — refused; no project row is renamed', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        { id: 'x', name: 'update_project', args: { id: A, name: 'Renamed' } },
+        { sessionId: 's', projectScope: ambiguousScope }
+      );
+      expect(res.metadata?.notApplied).toBe(true);
+      expect(updated.find((u) => u.channel === 'project:update')).toBeUndefined();
+    });
+
+    it('reschedule_project — refused up front; the candidate\'s own tasks are never re-dated', async () => {
+      const past = Date.now() - 5 * 86400000;
+      rows.task = [
+        { id: 'a-1', title: 'T', projectId: A, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
+      ];
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        { id: 'x', name: 'reschedule_project', args: { projectId: A, startFrom: '2026-10-05' } },
+        { sessionId: 's', projectScope: ambiguousScope }
+      );
+      expect(res.metadata?.notApplied).toBe(true);
+      expect(updated.find((u) => u.channel === 'task:update')).toBeUndefined();
+      expect(rows.task[0].startDate).toBe(past);
+    });
+
+    it('log_email (a resolveProjectRef WRITE tool) DEGRADES to unscoped rather than hard-refusing — deliberate, matches its existing F-6 contract', async () => {
+      // Unlike the hard-refuse tools above, log_email/schedule_reminder/
+      // link_entities already treat "cannot be certain" as "file it
+      // unscoped, don't block the write" (F-6) — proven for a disagreeing
+      // TRUSTED id in section T. Ambiguous/unresolved SCOPE is the same
+      // kind of uncertainty, so the existing degrade-on-uncertainty
+      // fallthrough in `resolveProjectRef` is left to handle it unchanged:
+      // the lone id is no longer wrongly "resolved" (matchProjectIdentity's
+      // scope check fires first), so it falls through to `{ok:true,
+      // id:undefined}` — the email is logged, just with no project tag,
+      // never attached to the wrong one.
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        {
+          id: 'x',
+          name: 'log_email',
+          args: { subject: 'Re: steypa', senderName: 'X', senderEmail: 'x@y.is', projectId: A },
+        },
+        { sessionId: 's', projectScope: ambiguousScope }
+      );
+      expect(res.metadata?.notApplied).toBeUndefined();
+      const write = created.find((c) => c.channel === 'emailIntel:create');
+      expect(write).toBeDefined();
+      expect(write?.data.projectId).toBeUndefined();
+    });
+  });
+
+  describe('EXPLICIT_UNRESOLVED scope', () => {
+    it('create_task with a lone valid model id — refused, nothing created anywhere', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        { id: 'x', name: 'create_task', args: { title: 'X', projectId: B } },
+        { sessionId: 's', projectScope: unresolvedScope }
+      );
+      expect(created).toHaveLength(0);
+      expect(res.metadata?.notApplied).toBe(true);
+    });
+
+    it('create_rfi with a lone valid model id — refused, nothing created anywhere', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        { id: 'x', name: 'create_rfi', args: { subject: 'X', projectId: B } },
+        { sessionId: 's', projectScope: unresolvedScope }
+      );
+      expect(created.find((c) => c.channel === 'rfi:create')).toBeUndefined();
+      expect(res.metadata?.notApplied).toBe(true);
+    });
+
+    it('update_project_profile with a lone valid model id — refused; the profile is untouched', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        { id: 'x', name: 'update_project_profile', args: { id: B, contractType: 'fasti' } },
+        { sessionId: 's', projectScope: unresolvedScope }
+      );
+      expect(res.metadata?.notApplied).toBe(true);
+      expect(updated.find((u) => u.channel === 'project:update')).toBeUndefined();
+    });
+
+    it('create_task with NO project reference at all — refused; not even the active page applies', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const res = await toolExecutor.execute(
+        { id: 'x', name: 'create_task', args: { title: 'X' } },
+        { sessionId: 's', projectId: C, projectScope: unresolvedScope }
+      );
+      expect(created).toHaveLength(0);
+      expect(res.metadata?.notApplied).toBe(true);
+    });
+  });
+
+  describe('NONE scope (no projectScope field at all) — existing supported behaviour is unchanged', () => {
+    // Positive controls: the exact shapes section T already proves stay
+    // legitimate — an explicit id with no name outranks the active page,
+    // and "nothing given" still falls back to it. Re-asserted here so this
+    // new section is self-contained evidence that R-1 did not narrow the
+    // ordinary, unambiguous case.
+    it('create_task: an explicit id with no name still outranks the active page', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      await toolExecutor.execute(
+        { id: 'x', name: 'create_task', args: { title: 'X', projectId: B } },
+        { sessionId: 's', projectId: C }
+      );
+      expect(created[0]?.data.projectId).toBe(B);
+    });
+
+    it('create_task with no projectId at all still lands in the active page', async () => {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      await toolExecutor.execute(
+        { id: 'x', name: 'create_task', args: { title: 'X' } },
+        { sessionId: 's', projectId: C }
+      );
+      expect(created[0]?.data.projectId).toBe(C);
+    });
+  });
+});

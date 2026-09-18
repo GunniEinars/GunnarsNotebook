@@ -21,7 +21,17 @@ work this audit just closed — everything else is independent.
 
 ## HIGH PRIORITY P2
 
-### R-1 — Ambiguous project scope collapses to "no scope"
+### R-1 — Ambiguous project scope collapses to "no scope" — CLOSED (Delivery 1, `feature/atlas-evolution`)
+
+**Closed.** `preflightProject()` now returns the full `ProjectScopeState` (`trusted | ambiguous |
+explicit_unresolved | none`), never a collapsing `null`, and `matchProjectIdentity()` in
+`toolExecutor.ts` refuses unconditionally — before even looking at the call's own id/name — when
+scope is `ambiguous`/`explicit_unresolved`. Non-vacuous: 11 new regression tests
+(`projectNameAmbiguity.test.ts` section "U") were run against the pre-fix code first and all 11
+failed for the predicted reason (a lone model-supplied id was wrongly trusted); all 11 pass
+post-fix. Full detail: `ATLAS_EVOLUTION_PLAN.md`, "Delivery 1 — Results".
+
+Original finding, retained for the record:
 
 `preflightProject()` now correctly refuses to hint when an explicit project reference is
 informal/ambiguous (the F-29 fix) — but the refusal is indistinguishable downstream from "the

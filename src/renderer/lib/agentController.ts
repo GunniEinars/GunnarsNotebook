@@ -28,7 +28,7 @@ import { explainCloudFailure } from './cloudErrors';
 import { appError } from '../store/useLogStore';
 import { renderWorkingSet, clearWorkingSet, WORKING_SET_CAP } from './workingSet';
 import { appLog, appWarn } from '../store/useLogStore';
-import type { TurnIntent } from './atlasRuntime';
+import type { TurnIntent, ProjectScopeState } from './atlasRuntime';
 import {
   checkTurnClaim,
   fabricationNotice,
@@ -1286,16 +1286,25 @@ export class AgentController {
     // prompt hint below stays exactly what it always was — a HINT, changing
     // nothing about safety on its own — but `namedProject` itself is now
     // load-bearing for the executor, not merely cosmetic for the model.
-    let namedProject: { id: string; name: string } | null = null;
+    // POST_READY_BACKLOG.md R-1: never collapsed to a bare id/null — see
+    // `ProjectScopeState`'s own doc comment. `namedProject` is threaded into
+    // every `toolExecutor.execute()` call this turn makes as
+    // `ExecutionContext.projectScope`, which `matchProjectIdentity` enforces
+    // for all four states, not only the trusted one.
+    let namedProject: ProjectScopeState = { kind: 'none' };
     try {
       namedProject = await preflightProject(cleanMessage, turnIntent);
-      if (namedProject) {
+      if (namedProject.kind !== 'none') {
         preflightAppend += `\n\n${renderProjectPreflight(namedProject)}`;
+      }
+      if (namedProject.kind === 'trusted') {
         appLog(
           '[Atlas]',
-          `Preflight resolved the target project before inference: "${namedProject.name}"`,
-          { projectId: namedProject.id }
+          `Preflight resolved the target project before inference: "${namedProject.projectName}"`,
+          { projectId: namedProject.projectId }
         );
+      } else if (namedProject.kind === 'ambiguous' || namedProject.kind === 'explicit_unresolved') {
+        appLog('[Atlas]', `Preflight could not establish a trusted target project (${namedProject.kind})`, {});
       }
     } catch (err) {
       console.warn('[AgentController] Project preflight failed (non-fatal):', err);
@@ -2227,8 +2236,9 @@ export class AgentController {
             sessionId: convId,
             turnId,
             projectId: context.projectId,
-            namedProjectId: namedProject?.id,
-            namedProjectName: namedProject?.name,
+            namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
+            namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
+            projectScope: namedProject,
           });
           executedToolCalls.push({
             name: toolCall.name,
@@ -2426,8 +2436,9 @@ User's original request: "${message}"`;
                 sessionId: convId,
                 turnId,
                 projectId: context.projectId,
-                namedProjectId: namedProject?.id,
-                namedProjectName: namedProject?.name,
+                namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
+                namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
+                projectScope: namedProject,
               });
               executedToolCalls.push({
                 name: toolCall.name,

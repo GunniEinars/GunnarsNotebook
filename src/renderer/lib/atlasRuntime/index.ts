@@ -54,4 +54,4 @@ export {
   isWriteTool,
 } from './claimCheck';
 export type { ClaimVerdict, ClaimCheckInput } from './claimCheck';
-export type { ResolvedEntity, ResolvedProject } from './entityPreflight';
+export type { ResolvedEntity, ResolvedProject, ProjectScopeState } from './entityPreflight';

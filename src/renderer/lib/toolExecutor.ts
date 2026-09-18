@@ -17,6 +17,7 @@ import {
   pickUpdateReference,
   resolveWriteTarget,
 } from './targetResolution';
+import type { ProjectScopeState } from './atlasRuntime';
 import { recordAiCreation } from '../store/useAiAuditStore';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { deliverAtlasMessage } from './autonomousAgent/atlasMessenger';
@@ -270,28 +271,45 @@ type ProjectResolution =
       /** What the name resolves to. */
       nameLabel: string;
     }
-  | { kind: 'unresolved' };
+  | { kind: 'unresolved' }
+  /**
+   * POST_READY_BACKLOG.md R-1 — the turn's own message-derived scope is
+   * AMBIGUOUS or EXPLICIT_UNRESOLVED. Distinct from every kind above: those
+   * are all about whether THIS CALL's own id/name resolve; these two fire
+   * BEFORE the call's own id/name are even considered, because no
+   * project-scoped write may proceed for a turn whose scope could not be
+   * established, no matter how self-consistent the call itself looks.
+   */
+  | { kind: 'scope-ambiguous'; candidates: Array<{ id: string; name: string }> }
+  | { kind: 'scope-unresolved'; reference: string };
 
 /**
- * The turn's own deterministically-resolved project reference —
- * FINAL_READINESS_AUDIT.md F-30 — never the model's. Threaded in from
- * `ExecutionContext.namedProjectId`/`namedProjectName`, which
- * `agentController.ts` sets ONCE per turn from `preflightProject()`'s read of
- * the user's own raw message, before the model ever ran. See
- * `matchProjectIdentity`'s doc comment for why this exists as a SEPARATE
- * input from `context.projectId` (the active route) and from the call's own
- * `args` (untrusted, model-generated).
+ * The turn's own deterministically-established project SCOPE —
+ * FINAL_READINESS_AUDIT.md F-30 / POST_READY_BACKLOG.md R-1 — never the
+ * model's. Reads `ExecutionContext.projectScope` (the full four-state
+ * answer `preflightProject()` gave) when present; falls back to the
+ * narrower `namedProjectId`/`namedProjectName` — read exactly as before —
+ * for every existing caller (tests included) that constructs a context by
+ * hand and only ever set those. See `matchProjectIdentity`'s doc comment for
+ * why this exists as a SEPARATE input from `context.projectId` (the active
+ * route) and from the call's own `args` (untrusted, model-generated).
  */
-function trustedNamedProject(context?: ExecutionContext): { id: string; name: string } | undefined {
-  return context?.namedProjectId
-    ? { id: context.namedProjectId, name: context.namedProjectName || context.namedProjectId }
-    : undefined;
+function resolveProjectScope(context?: ExecutionContext): ProjectScopeState {
+  if (context?.projectScope) return context.projectScope;
+  if (context?.namedProjectId) {
+    return {
+      kind: 'trusted',
+      projectId: context.namedProjectId,
+      projectName: context.namedProjectName || context.namedProjectId,
+    };
+  }
+  return { kind: 'none' };
 }
 
 /**
  * `resolveTargetProject`'s FALLBACK scope for "the call gave nothing at
  * all" — never a veto. The turn's own named project wins first
- * (`trustedNamedProject`); otherwise a project created earlier in THIS turn,
+ * (`resolveProjectScope`); otherwise a project created earlier in THIS turn,
  * then the active route, in the same order this function has always used
  * them (tiers 2–3, pre-dating F-30).
  *
@@ -308,10 +326,19 @@ function trustedNamedProject(context?: ExecutionContext): { id: string; name: st
  * enough signal to justify refusing a disagreeing explicit id; merely
  * ambient context never was, and F-30's own evidence never required it to
  * be.
+ *
+ * POST_READY_BACKLOG.md R-1: an AMBIGUOUS/EXPLICIT_UNRESOLVED scope never
+ * falls back to a same-turn create or the active route either. In practice
+ * `matchProjectIdentity`'s own top-of-function check already intercepts and
+ * returns before this function is ever reached for those two states (see
+ * its doc comment) — but the explicit `undefined` below means this
+ * function independently refuses to offer a fallback scope even if that
+ * ordering ever changes.
  */
 function trustedProjectScope(context?: ExecutionContext): { id: string; name: string } | undefined {
-  const named = trustedNamedProject(context);
-  if (named) return named;
+  const scope = resolveProjectScope(context);
+  if (scope.kind === 'trusted') return { id: scope.projectId, name: scope.projectName };
+  if (scope.kind === 'ambiguous' || scope.kind === 'explicit_unresolved') return undefined;
   if (context?.lastCreatedProjectId) {
     return { id: context.lastCreatedProjectId, name: 'the project just created this turn' };
   }
@@ -388,14 +415,31 @@ function trustedProjectScope(context?: ExecutionContext): { id: string; name: st
  *      the call's own arguments, so it is not model output to begin with;
  *      it is the one thing in this function that is actually trusted rather
  *      than merely checked for self-consistency.
+ *
+ *   7. POST_READY_BACKLOG.md R-1: `scope.kind` is `ambiguous` or
+ *      `explicit_unresolved` — checked FIRST, before anything below, and
+ *      unconditionally on what `rawId`/`nameArg` are. No project-scoped
+ *      write may proceed for a turn whose own scope could not be
+ *      established, even one whose id/name are internally self-consistent:
+ *      the model cannot verify which candidate the user meant any better
+ *      than the deterministic preflight already tried to, and a
+ *      well-formed-looking call is not evidence that it guessed right.
  */
 function matchProjectIdentity(
   projects: Project[],
   rawIdIsUuid: boolean,
   rawId: string,
   nameArg: string,
-  trusted?: { id: string; name: string }
+  scope: ProjectScopeState
 ): ProjectResolution {
+  if (scope.kind === 'ambiguous') {
+    return { kind: 'scope-ambiguous', candidates: scope.candidates };
+  }
+  if (scope.kind === 'explicit_unresolved') {
+    return { kind: 'scope-unresolved', reference: scope.reference };
+  }
+  const trusted = scope.kind === 'trusted' ? { id: scope.projectId, name: scope.projectName } : undefined;
+
   if (rawIdIsUuid && rawId) {
     const idProject = projects.find((p) => p.id === rawId);
 
@@ -449,8 +493,31 @@ function matchProjectIdentity(
 
 /** The refusal message for a project resolution that did not resolve. */
 function projectResolutionError(
-  res: Extract<ProjectResolution, { kind: 'ambiguous' | 'name-not-found' | 'unresolved' | 'conflict' }>
+  res: Extract<
+    ProjectResolution,
+    { kind: 'ambiguous' | 'name-not-found' | 'unresolved' | 'conflict' | 'scope-ambiguous' | 'scope-unresolved' }
+  >
 ): ToolResult {
+  if (res.kind === 'scope-ambiguous') {
+    // POST_READY_BACKLOG.md R-1: this fires before the call's own id/name
+    // are even considered — the request itself could mean more than one
+    // real project, and no id the model supplies can pick among them.
+    const names = res.candidates.map((c) => `"${c.name}"`).join(' or ');
+    return {
+      content:
+        `Error: this could refer to more than one project (${names}) and it is not clear which one ` +
+        `is meant. Nothing was changed. Name the project explicitly, or open it first.`,
+      metadata: { notApplied: true },
+    };
+  }
+  if (res.kind === 'scope-unresolved') {
+    return {
+      content:
+        `Error: this names a project ("${res.reference}") that could not be identified. ` +
+        `Nothing was changed. Check the project name, or open it first.`,
+      metadata: { notApplied: true },
+    };
+  }
   if (res.kind === 'ambiguous') {
     // `resolveWriteTarget`'s own message already lists the candidates and
     // ends with "Nothing was changed." — the wasApplied() contract sentence.
@@ -493,6 +560,31 @@ function projectResolutionError(
       'Error: could not determine which project — name the project, or open it first. Nothing was changed.',
     metadata: { notApplied: true },
   };
+}
+
+/**
+ * POST_READY_BACKLOG.md R-1 — an unconditional guard for the two handlers
+ * (`update_project`, `update_project_profile`) that do NOT always call
+ * `matchProjectIdentity`: each only runs it when the call's `id` is
+ * UUID-shaped AND there is something to check it against, so a call that
+ * targets a project by NAME alone (or supplies nothing at all) would
+ * otherwise reach `pickUpdateReference`/`resolveWriteTarget` without ever
+ * seeing the turn's scope. Every other write path reaches
+ * `matchProjectIdentity` unconditionally already (`resolveTargetProject`,
+ * `scopeTasksToNamedProject`, `resolveProjectRef`, `link_notebook_to_project`)
+ * and needs no separate call to this — their existing, unconditional call
+ * is enough. Call this FIRST, before any of a handler's own id/name
+ * branching, and return its result immediately if non-null.
+ */
+function checkScopeBlocksWrite(context?: ExecutionContext): ToolResult | null {
+  const scope = resolveProjectScope(context);
+  if (scope.kind === 'ambiguous') {
+    return projectResolutionError({ kind: 'scope-ambiguous', candidates: scope.candidates });
+  }
+  if (scope.kind === 'explicit_unresolved') {
+    return projectResolutionError({ kind: 'scope-unresolved', reference: scope.reference });
+  }
+  return null;
 }
 
 /**
@@ -552,7 +644,7 @@ async function resolveProjectRef(
   if (!rawId && !nameArg) return { ok: true, id: undefined };
 
   const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-  const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, trustedNamedProject(trustedContext));
+  const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, resolveProjectScope(trustedContext));
 
   if (identity.kind === 'resolved') return { ok: true, id: identity.id };
   if (identity.kind === 'conflict') {
@@ -645,7 +737,7 @@ async function resolveTargetProject(
   // this used to be a second, separate IPC round trip in create_task alone.
   const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
 
-  const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, trustedNamedProject(context));
+  const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, resolveProjectScope(context));
   if (identity.kind !== 'unresolved') return identity;
 
   // The call gave nothing tier 1 could resolve or conflict with. Here, and
@@ -699,7 +791,7 @@ async function scopeTasksToNamedProject(
   if (!rawId && !nameArg) return { ok: true, tasks: allTasks };
 
   const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-  const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, trustedNamedProject(context));
+  const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, resolveProjectScope(context));
 
   if (identity.kind === 'resolved') {
     return { ok: true, tasks: allTasks.filter((t: any) => t.projectId === identity.id) };
@@ -879,6 +971,19 @@ export interface ExecutionContext {
   namedProjectId?: string;
   /** The name behind `namedProjectId`, used only to compose a refusal message. */
   namedProjectName?: string;
+  /**
+   * POST_READY_BACKLOG.md R-1 — the full answer `preflightProject()` gave
+   * this turn, never collapsed to a single id. `namedProjectId`/
+   * `namedProjectName` above are kept, unchanged, for every existing caller
+   * (tests included) that constructs a context by hand and only ever knew
+   * about the TRUSTED case — `resolveProjectScope()` below still honours
+   * them exactly as before when this field is absent. When BOTH are
+   * present, this field is authoritative: it is the only place an
+   * `ambiguous`/`explicit_unresolved` turn can be told apart from a turn
+   * that named no project at all, which is the distinction R-1 exists to
+   * preserve all the way to the write boundary.
+   */
+  projectScope?: ProjectScopeState;
 }
 
 /**
@@ -1190,7 +1295,7 @@ export class ToolExecutor {
             (typeof resolvedName === 'string' && resolvedName.trim()) ||
             (rawId && !rawIdIsUuid ? rawId : '') ||
             '';
-          const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, trustedNamedProject(context));
+          const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, resolveProjectScope(context));
           if (identity.kind !== 'resolved') return projectResolutionError(identity);
           const project = projects.find((p: any) => p.id === identity.id);
           if (!project) {
@@ -1922,6 +2027,15 @@ export class ToolExecutor {
         }
 
         case 'update_project': {
+          // POST_READY_BACKLOG.md R-1: this handler's own scope check below
+          // only ever fires when `id` is UUID-shaped, so a call that targets
+          // a project by NAME alone (or supplies nothing) would otherwise
+          // reach `pickUpdateReference` having never consulted the turn's
+          // scope at all. Checked unconditionally, first, before any of that
+          // branching.
+          const scopeBlocked = checkScopeBlocksWrite(context);
+          if (scopeBlocked) return scopeBlocked;
+
           // eslint-disable-next-line prefer-const
           // `targetName` is destructured OUT, never left in the spread: these
           // three handlers build their payload by spreading the remaining args,
@@ -1957,15 +2071,16 @@ export class ToolExecutor {
             // when the call ALSO gave an explicit name — so a LONE id (no
             // name at all) skipped it entirely and went straight to
             // `pickUpdateReference`'s id-first priority below with no
-            // cross-check against anything. Broadened to also fire against
-            // the turn's own trusted named project when the call gave no
-            // name of its own.
-            const updateProjectTrusted = trustedNamedProject(context);
-            if (
-              typeof projectId === 'string' &&
-              looksLikeUuid(projectId.trim()) &&
-              (explicitName || updateProjectTrusted)
-            ) {
+            // cross-check against anything. Broadened to run whenever `id`
+            // is UUID-shaped, full stop — `updateProjectTrusted` is now
+            // always a real `ProjectScopeState` object (never `undefined`),
+            // so gating on its mere presence would always be true anyway;
+            // `checkScopeBlocksWrite` above has already ruled out
+            // ambiguous/unresolved scope by this point, so this call only
+            // ever needs to check TRUSTED-scope agreement or a plain
+            // non-existent id, exactly as it always did.
+            const updateProjectTrusted = resolveProjectScope(context);
+            if (typeof projectId === 'string' && looksLikeUuid(projectId.trim())) {
               const identity = matchProjectIdentity(
                 projects,
                 true,
@@ -2025,6 +2140,11 @@ export class ToolExecutor {
         }
 
         case 'update_project_profile': {
+          // POST_READY_BACKLOG.md R-1: same reasoning as update_project —
+          // checked unconditionally, first, before any id/name branching.
+          const scopeBlocked = checkScopeBlocksWrite(context);
+          if (scopeBlocked) return scopeBlocked;
+
           const { id: profileRefId, contractType, clientDisposition, currentPhase, priorityNotes } = toolCall.args as {
             id?: string;
             contractType?: string;
@@ -2050,13 +2170,11 @@ export class ToolExecutor {
           // pre-check above only ever fired when a name was ALSO given, so a
           // lone id skipped it and went straight to `pickUpdateReference`'s
           // id-first priority with nothing to check it against. Broadened to
-          // also fire against the turn's own trusted named project.
-          const updateProfileTrusted = trustedNamedProject(context);
-          if (
-            typeof profileRefId === 'string' &&
-            looksLikeUuid(profileRefId.trim()) &&
-            (explicitProfileName || updateProfileTrusted)
-          ) {
+          // run whenever `id` is UUID-shaped, full stop — see the identical
+          // note in `update_project` above for why the old `|| trusted`
+          // disjunct is gone rather than widened.
+          const updateProfileTrusted = resolveProjectScope(context);
+          if (typeof profileRefId === 'string' && looksLikeUuid(profileRefId.trim())) {
             const identity = matchProjectIdentity(
               projects,
               true,

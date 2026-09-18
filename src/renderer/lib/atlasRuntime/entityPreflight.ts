@@ -340,6 +340,72 @@ export interface ResolvedProject {
 }
 
 /**
+ * The turn's own deterministically-established project scope — the full
+ * answer `preflightProject()` gives, never collapsed to a single bit.
+ *
+ * POST_READY_BACKLOG.md R-1: before this type existed, `preflightProject()`
+ * returned `ResolvedProject | null` — a REFUSAL to name a trusted project
+ * (because the reference was genuinely ambiguous, or named something that
+ * does not exist) produced the exact same `null` a turn that named NO
+ * project at all produces. Downstream, `null` meant "nothing to disagree
+ * with", so a lone model-supplied UUID with nothing to disagree with was
+ * silently accepted either way — the ambiguity/absence distinction was
+ * lost the moment `preflightProject` returned.
+ *
+ * Four states, never three collapsed into one:
+ *   - `trusted`             a specific project was deterministically named.
+ *   - `ambiguous`           the message could reasonably mean more than one
+ *                           real project; a model-supplied id must not pick
+ *                           among the candidates on its own.
+ *   - `explicit_unresolved` the message explicitly names a project, but it
+ *                           cannot be identified (does not exist, or the
+ *                           reference is unsafe to resolve — see F-29).
+ *   - `none`                no explicit project reference exists at all.
+ *
+ * `ambiguous` and `explicit_unresolved` are BOTH still a HINT for the
+ * model's own benefit (nothing here becomes authority) — but they are also
+ * threaded into `ExecutionContext.projectScope` and enforced at the write
+ * boundary in `toolExecutor.ts`: unlike `trusted`/`none`, a project-scoped
+ * mutation refuses outright rather than falling back to a lone existing id
+ * or the active project. See `matchProjectIdentity` there for where that is
+ * enforced, once, for every write path that resolves a project.
+ */
+export type ProjectScopeState =
+  | { kind: 'trusted'; projectId: string; projectName: string }
+  | { kind: 'ambiguous'; candidates: Array<{ id: string; name: string }> }
+  | { kind: 'explicit_unresolved'; reference: string }
+  | { kind: 'none' };
+
+/**
+ * A small, fixed set of "the user is explicitly naming A project" trigger
+ * phrases — Icelandic and English — used ONLY to detect `explicit_unresolved`
+ * when the ordinary substring match below finds no real project at all.
+ *
+ * Deliberately narrow and quote-anchored, not a general NLP detector: a
+ * miss here degrades to `none`, which is exactly today's existing, accepted
+ * behaviour (the model looks the project up itself, or falls back to the
+ * active project) — safe. A false positive costs one unnecessary refusal —
+ * also safe, just less convenient. That asymmetry is why this is allowed to
+ * be small rather than needing to be exhaustive; it is not the "large
+ * clarification framework" this delivery deliberately avoids building.
+ */
+const EXPLICIT_PROJECT_TRIGGERS: RegExp[] = [
+  /\bfor\s+(?:the\s+)?project\s+["']([^"']{3,80})["']/i,
+  /\bproject\s*[:=]\s*["']([^"']{3,80})["']/i,
+  /\bfyrir\s+verkefni(?:ð|nu)\s+["']([^"']{3,80})["']/iu,
+  /\bverkefni(?:ð|nu)\s*[:=]?\s*["']([^"']{3,80})["']/iu,
+];
+
+/** The first explicit "naming a project" trigger phrase's captured reference, if any. */
+function findExplicitProjectReference(message: string): string | null {
+  for (const re of EXPLICIT_PROJECT_TRIGGERS) {
+    const m = re.exec(message);
+    if (m?.[1]?.trim()) return m[1].trim();
+  }
+  return null;
+}
+
+/**
  * Resolve an explicitly-named PROJECT before inference — the same principle
  * as the row preflight above, applied to the identifier that matters most.
  *
@@ -372,22 +438,29 @@ export interface ResolvedProject {
  * yet the model can and does emit a project-scoped write on that turn. So
  * this no longer gates on `intent.verb`: it always attempts resolution, and
  * the caller (`agentController.ts`) always threads whatever it returns into
- * `ExecutionContext.namedProjectId` as the turn's trusted scope — regardless
- * of how the turn classified. `intent` is kept as a parameter (unused here
- * now) rather than removed, so a future caller cannot silently drop it
- * without a compile error at every call site.
+ * `ExecutionContext.projectScope` as the turn's scope — regardless of how
+ * the turn classified. `intent` is kept as a parameter (unused here now)
+ * rather than removed, so a future caller cannot silently drop it without a
+ * compile error at every call site.
+ *
+ * POST_READY_BACKLOG.md R-1: returns the full `ProjectScopeState`, never a
+ * bare `null` — see that type's own doc comment for why collapsing
+ * "ambiguous" and "cannot be resolved" into "nothing was named" was itself
+ * the defect. `ambiguous`/`explicit_unresolved` are exactly as much a HINT
+ * as `trusted` always was; the difference from before is that the caller no
+ * longer has to throw the distinction away to get a value it can check.
  */
 export async function preflightProject(
   message: string,
   _intent: TurnIntent
-): Promise<ResolvedProject | null> {
+): Promise<ProjectScopeState> {
   let projects: any[] = [];
   try {
     projects = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
   } catch {
-    return null; // Never block a turn on an optimisation.
+    return { kind: 'none' }; // Never block a turn on an optimisation.
   }
-  if (projects.length === 0) return null;
+  if (projects.length === 0) return { kind: 'none' };
 
   const haystack = normalizeText(message);
   let matches = projects.filter((p) => {
@@ -415,8 +488,20 @@ export async function preflightProject(
 
   // More than one REAL, mutually-independent project name in the same
   // message is genuinely ambiguous — hand the turn back rather than guess
-  // which one is the target.
-  if (matches.length !== 1) return null;
+  // which one is the target. R-1: unlike before, this is now a DISTINCT,
+  // load-bearing state — not the same `null` a turn naming nothing produces.
+  if (matches.length > 1) {
+    return { kind: 'ambiguous', candidates: matches.map((p) => ({ id: p.id, name: p.name })) };
+  }
+  if (matches.length === 0) {
+    // R-1: no real project's name appears anywhere, but the message may
+    // still be explicitly naming ONE by a quoted reference the app cannot
+    // identify — a request naming a project that does not exist is not the
+    // same as a request naming no project at all, and must not be treated
+    // as if it were.
+    const explicitRef = findExplicitProjectReference(message);
+    return explicitRef ? { kind: 'explicit_unresolved', reference: explicitRef } : { kind: 'none' };
+  }
   const candidate = matches[0];
 
   // FINAL_READINESS_AUDIT.md F-29: the check above only collapses nesting
@@ -436,35 +521,78 @@ export async function preflightProject(
   // "Hverfisgata 12"'s operating profile in production. Refuse to hint at
   // all rather than guess which one is meant — recall is cheap to lose here
   // ("the model looks it up itself"); a false positive is not.
+  //
+  // R-1: this is now `ambiguous` (two real, concrete candidates — the exact
+  // match and the suspected longer one), not `null` — a lone model-supplied
+  // id can no longer slip through simply because the caller had nothing to
+  // compare it against.
   const looseHaystack = looseText(message);
   const looseCandidate = looseText(candidate.name);
-  const unsafe = projects.some((p) => {
-    if (p.id === candidate.id) return false;
+  let unsafeOther: { id: string; name: string } | null = null;
+  for (const p of projects) {
+    if (p.id === candidate.id) continue;
     const name = typeof p?.name === 'string' ? p.name.trim() : '';
-    if (name.length < MIN_LABEL_CHARS) return false;
+    if (name.length < MIN_LABEL_CHARS) continue;
     const looseOther = looseText(name);
-    if (!looseOther || looseOther === looseCandidate) return false;
-    return looseOther.includes(looseCandidate) && looseHaystack.includes(looseOther);
-  });
-  if (unsafe) return null;
+    if (!looseOther || looseOther === looseCandidate) continue;
+    if (looseOther.includes(looseCandidate) && looseHaystack.includes(looseOther)) {
+      unsafeOther = { id: p.id, name };
+      break;
+    }
+  }
+  if (unsafeOther) {
+    return {
+      kind: 'ambiguous',
+      candidates: [
+        { id: candidate.id, name: candidate.name },
+        unsafeOther,
+      ],
+    };
+  }
 
-  return { id: candidate.id, name: candidate.name };
+  return { kind: 'trusted', projectId: candidate.id, projectName: candidate.name };
 }
 
 /**
- * Render the resolved project for the live-context tail.
+ * Render the resolved project scope for the live-context tail.
  *
- * Framed the same way `renderPreflight` is: "already looked up", to be used
- * verbatim, and explicitly not license to invent or reuse a different id.
+ * `trusted` is framed the same way `renderPreflight` is: "already looked
+ * up", to be used verbatim, and explicitly not license to invent or reuse a
+ * different id. `ambiguous`/`explicit_unresolved` tell the model plainly
+ * that it must not guess — the model is free to ask the user to clarify,
+ * but nothing here is an id it may invent or borrow from elsewhere in its
+ * own context.
  */
-export function renderProjectPreflight(project: ResolvedProject | null): string {
-  if (!project) return '';
-  return [
-    '## Explicit target project',
-    'The message names this project by name. If your action targets it, use',
-    'this EXACT id for projectId — do NOT invent one, and do NOT reuse a',
-    "different project's id from elsewhere in this context:",
-    '',
-    `- "${project.name}" = ${project.id}`,
-  ].join('\n');
+export function renderProjectPreflight(scope: ProjectScopeState): string {
+  if (scope.kind === 'trusted') {
+    return [
+      '## Explicit target project',
+      'The message names this project by name. If your action targets it, use',
+      'this EXACT id for projectId — do NOT invent one, and do NOT reuse a',
+      "different project's id from elsewhere in this context:",
+      '',
+      `- "${scope.projectName}" = ${scope.projectId}`,
+    ].join('\n');
+  }
+  if (scope.kind === 'ambiguous') {
+    const names = scope.candidates.map((c) => `"${c.name}"`).join(' or ');
+    return [
+      '## Explicit target project — AMBIGUOUS',
+      `The message could name more than one project (${names}) and the app`,
+      'could not tell which. Do NOT guess an id for either one. If a',
+      'project-scoped action is needed, ask the user to say which project',
+      'explicitly, or state that it could not be identified — any write will',
+      'be refused until it is.',
+    ].join('\n');
+  }
+  if (scope.kind === 'explicit_unresolved') {
+    return [
+      '## Explicit target project — NOT FOUND',
+      `The message names a project ("${scope.reference}") that could not be`,
+      'identified. Do NOT invent or reuse an id from elsewhere in this',
+      'context. Tell the user the project could not be identified, or ask',
+      'them to check the name — any write will be refused until it resolves.',
+    ].join('\n');
+  }
+  return '';
 }
