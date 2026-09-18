@@ -526,7 +526,118 @@ async function main() {
     }
     console.log('[e2e]   Atlas Commitments ✓ (seeded intent rendered, correct project name, no raw ids)');
 
-    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns and the Atlas Commitments UI verified end-to-end.');
+    // ── Atlas Routines (ATLAS_EVOLUTION_PLAN.md Delivery 2) ──
+    //
+    // Deliberately does NOT try to trigger a real evaluation cycle here —
+    // that needs a controlled clock, which `intentRunner.test.ts` already
+    // proves thoroughly and deterministically (recurrence advancement,
+    // silent-vs-notifying reschedule, project-deletion expiry, the
+    // claim-guard non-vacuous proof — see routine_tests in operator.rs for
+    // the real-SQLite version of that last one). What ONLY a native run can
+    // prove is the UI-specific vertical slice: a Routine created through the
+    // canonical command renders correctly under "Routines" with its
+    // recurrence and next check, and Pause/Resume/Cancel — real button
+    // clicks — actually change the real row in SQLite, read back through
+    // the same IPC bridge, not just the in-memory React state.
+    console.log('[e2e] seeding a Routine and driving Pause/Resume/Cancel through the real UI …');
+    const dailyRule = JSON.stringify({ type: 'daily', hour: 8, minute: 0 });
+    const routineIntent = await invoke(driver, 'scheduled_intent_create', {
+      data: {
+        projectId: project.id,
+        title: 'E2E — Daglegt yfirlit yfir tilkynningar',
+        detail: 'Created by the smoke test to verify the Routines section.',
+        fireAt: Date.now() + 60_000,
+        commitmentKind: 'routine',
+        recurrenceRule: dailyRule,
+      },
+    });
+    if (!routineIntent?.id) throw new Error('scheduled_intent_create (routine) returned no id');
+    if (routineIntent.commitmentKind !== 'routine') {
+      throw new Error(`expected commitmentKind "routine", got ${JSON.stringify(routineIntent.commitmentKind)}`);
+    }
+
+    // AtlasCommitmentsSection only re-polls every 30s (REFRESH_MS) — this
+    // intent was created after that component's last load(), so waiting on
+    // the row directly would either time out or make the test slow and
+    // flaky depending on interval phase. Collapsing and re-expanding the
+    // panel unmounts/remounts the section (isExpanded is a plain conditional
+    // render, not a display:none toggle), forcing a fresh load() rather than
+    // waiting on the timer.
+    await header.click(); // collapse
+    await driver.wait(
+      async () => (await driver.findElements(By.css('[data-testid="atlas-commitments-section"]'))).length === 0,
+      10000,
+      'panel did not collapse (Atlas Commitments section still mounted)',
+    );
+    await header.click(); // re-expand — remounts with a fresh load()
+
+    const routineRowSelector = By.css(`[data-testid="atlas-commitment-row"][data-intent-id="${routineIntent.id}"]`);
+    let routineRowText = '';
+    await driver.wait(async () => {
+      const els = await driver.findElements(routineRowSelector);
+      if (els.length === 0) return false;
+      routineRowText = await els[0].getText();
+      return routineRowText.length > 0;
+    }, 20000, 'the seeded Routine did not render in Atlas Commitments');
+    if (!routineRowText.includes('E2E — Daglegt yfirlit')) {
+      throw new Error(`Routine row rendered without its title: ${JSON.stringify(routineRowText)}`);
+    }
+    if (!routineRowText.toLowerCase().includes('every day at 08:00')) {
+      throw new Error(`Routine row did not show its humanised recurrence: ${JSON.stringify(routineRowText)}`);
+    }
+    // It must render under the ROUTINES group, not DEFERRED.
+    const routinesGroup = await driver.findElements(
+      By.css(`[data-testid="atlas-commitments-routines"] [data-intent-id="${routineIntent.id}"]`),
+    );
+    if (routinesGroup.length === 0) {
+      throw new Error('the Routine rendered somewhere, but not inside the Routines group');
+    }
+    console.log('[e2e]   Routine renders ✓ (correct title, recurrence, grouped under Routines)');
+
+    // Pause — a real button click, verified against the REAL row via IPC
+    // read-back, not just the React state that rendered the click's effect.
+    const pauseButton = await driver.findElement(
+      By.xpath(`//li[@data-intent-id="${routineIntent.id}"]//button[contains(., 'Pause')]`),
+    );
+    await pauseButton.click();
+    await driver.wait(async () => {
+      const rows = await invoke(driver, 'scheduled_intent_list', {});
+      const row = (rows || []).find((r) => r.id === routineIntent.id);
+      return row?.status === 'paused';
+    }, 15000, 'Pause did not persist to the real scheduled_intents row');
+    console.log('[e2e]   Pause ✓ (real IPC write, verified by reading the row back)');
+
+    // Resume.
+    const resumeButton = await driver.findElement(
+      By.xpath(`//li[@data-intent-id="${routineIntent.id}"]//button[contains(., 'Resume')]`),
+    );
+    await resumeButton.click();
+    await driver.wait(async () => {
+      const rows = await invoke(driver, 'scheduled_intent_list', {});
+      const row = (rows || []).find((r) => r.id === routineIntent.id);
+      return row?.status === 'pending';
+    }, 15000, 'Resume did not persist to the real scheduled_intents row');
+    console.log('[e2e]   Resume ✓ (back to pending in the real row)');
+
+    // Cancel — terminal; the row must leave the active Routines group entirely.
+    const cancelButton = await driver.findElement(
+      By.xpath(`//li[@data-intent-id="${routineIntent.id}"]//button[contains(., 'Cancel')]`),
+    );
+    await cancelButton.click();
+    await driver.wait(async () => {
+      const rows = await invoke(driver, 'scheduled_intent_list', {});
+      const row = (rows || []).find((r) => r.id === routineIntent.id);
+      return row?.status === 'cancelled';
+    }, 15000, 'Cancel did not persist to the real scheduled_intents row');
+    const stillInRoutines = await driver.findElements(
+      By.css(`[data-testid="atlas-commitments-routines"] [data-intent-id="${routineIntent.id}"]`),
+    );
+    if (stillInRoutines.length !== 0) {
+      throw new Error('a CANCELLED routine is still rendered in the active Routines group');
+    }
+    console.log('[e2e]   Cancel ✓ (real IPC write; removed from the active Routines group)');
+
+    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns, the Atlas Commitments UI and Routine creation + Pause/Resume/Cancel verified end-to-end.');
   } catch (err) {
     failed = true;
     console.error('\n[e2e] ❌ SMOKE TEST FAILED:', err?.message || err);

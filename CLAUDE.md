@@ -1128,11 +1128,13 @@ Nothing in the app could act later. The one future-facing mechanism was `snoozeS
 the **inverse** — it hides a task from the agent. So "chase this Friday if it is still open" had
 nowhere to live, which is part of why Atlas kept re-nudging *now*.
 
-`scheduled_intents` (schema **v25**) stores a deferred, **conditional** commitment. The condition
-is evaluated in TypeScript, never SQL, because what "still open" means lives in `taskStatus.ts`
-and the database must not grow a second opinion about it.
+`scheduled_intents` (schema **v25**, extended **v31** — see Routines below) stores a deferred,
+**conditional** commitment. The condition is evaluated in TypeScript, never SQL, because what
+"still open" means lives in `taskStatus.ts` and the database must not grow a second opinion about
+it.
 
-- Conditions: `always`, `task_open`, `rfi_unanswered`, `deliverable_not_issued`.
+- Conditions: `always`, `task_open`, `rfi_unanswered`, `deliverable_not_issued`, `event_upcoming`
+  (v31 — see below; latent in the schema since v25, unevaluated until then).
 - **An intent whose reason has cleared expires with a recorded reason — it never fires.** A
   reminder that nags about finished work teaches the user to ignore reminders.
 - An **unrecognised** condition fires rather than being dropped: losing a commitment the user
@@ -1142,6 +1144,95 @@ and the database must not grow a second opinion about it.
 - `renderPendingIntentsForPrompt()` tells the planner what it has already promised, so it neither
   double-promises nor acts now on something it deliberately deferred.
 - Tools: `schedule_reminder`, `list_reminders`. Guard: `intentRunner.test.ts`.
+
+### Atlas Routines — recurring commitments, same primitive, same executor (v3.58.0 / schema v31)
+
+ATLAS_EVOLUTION_PLAN.md Delivery 2. `scheduled_intents` above was strictly one-shot: it fires once,
+reaches a terminal status, and is done. "Every Monday, review unanswered RFIs" had nowhere to
+live — the architectural decision was to **extend this one primitive**, not build a second
+automation engine: no new scheduler, no duplicate project-scope resolution, no duplicate approval
+logic. One authoritative implementation, the same lesson `rfiStatus.ts`/`riskStatus.ts`/
+`taskStatus.ts` each had to relearn separately.
+
+- **Schema v31, additive:** `commitment_kind TEXT NOT NULL DEFAULT 'deferred'` (`deferred | routine`)
+  + `recurrence_rule TEXT` (nullable JSON, opaque to Rust — [`routineRecurrence.ts`](src/renderer/lib/autonomousAgent/routineRecurrence.ts)
+  owns the shape). Every existing row defaults to `deferred` with a null rule — no migration ever
+  reinterprets a one-shot intent as recurring.
+- **A Routine never reaches a terminal state on a normal cycle.** Firing a one-shot intent calls
+  `scheduled_intent_resolve` (terminal: `fired`/`expired`/`cancelled`). A Routine calls the new
+  **`scheduled_intent_reschedule(id, nextFireAt, resultSummary)`** instead — same row, `status`
+  back to `pending`, `fire_at` advanced to the next occurrence. One logical commitment, not an
+  endless chain of clones — the Commitments UI stays legible and the history stays on one row.
+- **Deterministic recurrence, never the model's arithmetic.** `routineRecurrence.ts`'s
+  `nextOccurrence(rule, afterMs)` is the ONE place "when does this run next" is computed — pure,
+  no IPC, no ambient clock, matching `scheduling.ts`'s own contract for the identical reason. Four
+  bounded rule shapes (`daily | weekdays | weekly | interval`) — deliberately not a generic cron
+  editor; a recurrence measured in months is a Mission, not a Routine. The model emits structured
+  fields (`recurrenceType`/`recurrenceHour`/`recurrenceWeekday`/…) on the EXTENDED `schedule_reminder`
+  tool (no second tool); the app validates ranges and refuses an invalid one outright — never
+  clamped into something unrequested.
+- **Timezone contract: local machine time, because there is no other kind here.** This is a
+  desktop app with no stored per-user/per-project timezone — "every Monday at 08:00" means Monday
+  morning on the machine it runs on, computed via `Date`'s LOCAL getters/setters
+  (`getDay`/`setHours`), never the UTC ones. The persisted `fire_at` is a plain epoch-ms number,
+  exactly like every other timestamp in this schema — there is no separate UTC-vs-local storage
+  split, because there is no second timezone to split from. Do not build one without a real,
+  evidenced need (multi-machine sync, a server component) — there is none today.
+- **Missed occurrences self-heal.** `nextOccurrence` is computed from `Date.now()` (or the
+  runner's own `now` parameter in tests), never from the stale `fire_at` already on the row — a
+  daily routine unattended for two weeks lands on the very next future slot, never a
+  fourteen-occurrence backlog. This is what makes "the app was closed for a while" safe by
+  construction rather than needing a separate catch-up policy.
+- **Notification is gated by the SAME binary condition every one-shot intent already uses —
+  deliberately not a new "is this interesting" layer.** "Alert me only if something matters"
+  falls out for free: the condition holding IS the "matters" signal. Holds → notify (through the
+  existing `alertQuality`-gated `deliverAtlasMessage`) → reschedule. Does not hold → reschedule
+  **silently**, no message, so a routine watching a slow-moving condition does not nag every cycle
+  the way an unconditional one-shot reminder already taught this codebase to avoid.
+- **Project scope is decided once, at Routine creation, exactly like every other write in this
+  file's project-scope sections.** `checkScopeBlocksWrite()` — the same guard R-1 introduced —
+  runs first in `schedule_reminder`'s handler: AMBIGUOUS/EXPLICIT_UNRESOLVED scope refuses to
+  create the commitment at all, one-shot or recurring, rather than degrading to unscoped the way
+  `resolveProjectRef`'s OTHER two callers (`log_email`, `link_entities`) still correctly do for
+  their own, lower-stakes uncertainty. If the Routine's own project is later deleted, the runner
+  expires it (terminal) rather than falling back to another project or looping forever on one that
+  no longer exists.
+- **Exactly-once at the database layer, proven against real SQLite, not a mock.**
+  `scheduled_intent_reschedule`'s guard is `WHERE id = ? AND status = 'claimed'` — the identical
+  shape `scheduled_intent_release` already used, extended to the new non-terminal path. Two
+  callers racing to reschedule the same row: exactly one wins (`routine_tests::
+  only_one_of_two_racing_reschedules_succeeds` in `operator.rs`, and its own non-vacuous sibling
+  proving a row that was never claimed, or was already cancelled, cannot be resurrected).
+- **Pause / Resume / Cancel are user-initiated, and deliberately NOT the runner's own bookkeeping.**
+  New `scheduled_intent_set_status(id, status)` — restricted server-side to exactly `pending |
+  paused | cancelled`, so a UI action can never reach a runner-owned outcome status
+  (`fired`/`claimed`) through the management path. `paused` is a genuinely new status (not a
+  "large workflow state machine" — it is the one state Pause/Resume actually needs): a paused
+  routine is excluded from `scheduled_intent_due`'s existing `WHERE status = 'pending'` with zero
+  SQL changes, and resuming is the same one-column write back.
+- **`event_upcoming` implemented** (latent in the schema since v25): holds once the linked
+  calendar event is within `thresholdHours` of starting (default 24h, carried in the intent's own
+  `action_payload` — that column has been opaque JSON since it was added and nothing else reads
+  it). A missing/deleted event or one already past does not hold.
+- **Atlas Commitments UI** ([`AtlasCommitmentsSection.tsx`](src/renderer/components/dashboard/AtlasCommitmentsSection.tsx))
+  gained a three-way split — Routines / Deferred / Resolved — via
+  [`commitmentsDisplay.ts`](src/renderer/lib/autonomousAgent/commitmentsDisplay.ts)'s
+  `splitCommitments()`, plus the humanised recurrence label and the three management buttons. Still
+  the same surface Delivery 1 added (a section inside the existing `AutonomousAgentPanel` dashboard
+  widget) — no new page, no new nav item, no "create Routine" or "run now" UI: creation stays
+  chat-only, through the one canonical tool.
+- **Found, not fixed:** `alertQuality`'s dedup is TEXT-based (a 6h fingerprint/near-duplicate
+  window), which was designed for "the model reworded the same alert" — a Routine now means two
+  DIFFERENT routines that happen to produce similar notification text can suppress each other.
+  Pre-existing behaviour, newly exercised by this feature; not a regression, not fixed here — a
+  richer, identity-aware dedup would be scope creep past what this delivery asked for.
+- Guards: `routineRecurrence.test.ts` (recurrence math, pure), `intentRunner.test.ts`'s
+  `routines`/`event_upcoming` sections, `operator.rs`'s `routine_tests` module (real SQLite),
+  `commitmentsDisplay.test.ts`, `projectNameAmbiguity.test.ts` section V (scope-blocking +
+  Routine creation through the real executor), and one native E2E scenario in `smoke.mjs`
+  (creation → renders under Routines with the right recurrence → Pause/Resume/Cancel each
+  verified by reading the real row back through IPC, not just the React state that rendered the
+  click's effect).
 
 ### The graph needs edges — `entity_links` (v25)
 

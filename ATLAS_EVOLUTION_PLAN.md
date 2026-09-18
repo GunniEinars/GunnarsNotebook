@@ -809,3 +809,204 @@ the Commitments UI just gave users their first look at `scheduled_intents`' curr
 behavior, and a Routine is the smallest possible extension of exactly what they're now looking at.
 Building Skills (step E) or the Worker benchmark (step G) first would mean shipping capability the
 new UI cannot yet show.
+
+---
+
+## Delivery 2 — Results
+
+Implemented on `feature/atlas-evolution`: Atlas Routines (§16 step D) — recurring commitments on
+the existing `scheduled_intents` primitive, `event_upcoming` implemented, and the Commitments UI
+extended with a Routines/Deferred/Resolved split and Pause/Resume/Cancel. As with Delivery 1, this
+section describes what was actually built; §4/§6/§13 above are the plan that preceded it.
+
+### Data model — exactly what changed
+
+Schema **v31**, additive only, two new columns on `scheduled_intents`:
+
+```sql
+ALTER TABLE scheduled_intents ADD COLUMN commitment_kind TEXT NOT NULL DEFAULT 'deferred';
+ALTER TABLE scheduled_intents ADD COLUMN recurrence_rule TEXT; -- nullable JSON, opaque to Rust
+```
+
+Every existing row defaults to `commitment_kind = 'deferred'`, `recurrence_rule = NULL` — its
+exact current behavior, unchanged. No new table, no separate Routines schema — confirming §13's
+structural bet over the "separate table" alternative in this document's own open questions list.
+Two new Rust commands, both claim/status-guarded rather than free-form updates:
+`scheduled_intent_reschedule(id, nextFireAt, resultSummary)` (non-terminal — the Routine
+counterpart to `resolve()`) and `scheduled_intent_set_status(id, status)` (user-initiated
+Pause/Resume/Cancel, restricted server-side to `pending | paused | cancelled` so a UI action can
+never reach a runner-owned outcome status).
+
+### Routine semantics — what counts as a Routine
+
+A `scheduled_intent` row with `commitment_kind = 'routine'` and a valid `recurrence_rule`. It never
+reaches a terminal state on a normal cycle — `reschedule()` puts it back to `pending` with
+`fire_at` advanced, rather than `resolve()`ing it to `fired`/`expired`. Terminal exits are exactly
+two: user-cancelled, or its project deleted (expired). No bounded "run N times then stop" —
+open-ended until cancelled, per §16's deliberately bounded v1 scope.
+
+### Recurrence representation, including timezone behavior
+
+```ts
+type RoutineRecurrenceRule =
+  | { type: 'daily'; hour: number; minute: number }
+  | { type: 'weekdays'; hour: number; minute: number }
+  | { type: 'weekly'; weekday: number; hour: number; minute: number } // 0=Sunday..6=Saturday
+  | { type: 'interval'; days: number; hour: number; minute: number };   // 1-90 days
+```
+
+`routineRecurrence.ts`'s `nextOccurrence(rule, afterMs)` is the one authoritative implementation —
+pure, no IPC, no ambient clock. **Timezone contract, decided and documented rather than left
+implicit**: this app has no stored per-user/per-project timezone (it is a desktop app with no
+server or sync component), so "every Monday at 08:00" means Monday morning on the machine running
+it, computed via `Date`'s LOCAL getters/setters, never the UTC ones. The persisted `fire_at` stays
+a plain epoch-ms number — no separate UTC/local storage split, because there is no second
+timezone to split from. This was a real decision point (§5), not an oversight: building a
+timezone abstraction with zero evidenced multi-machine use would have been scope creep past what
+this delivery needed.
+
+### Runner changes
+
+**Duplicate-execution safety**: `scheduled_intent_reschedule`'s guard is `WHERE id = ? AND status =
+'claimed'` — the same shape `scheduled_intent_release` already used for the one-shot path, applied
+to the new non-terminal one. Proven against a **real on-disk SQLite database, not a mock**
+(`operator.rs`'s new `routine_tests` module): of two callers racing to reschedule the same claimed
+row, exactly one succeeds; a row that was never claimed, or was already cancelled, cannot be
+resurrected by a stale reschedule call. This is the delivery's clearest non-vacuous evidence — see
+below.
+
+**Missed-run policy**: `nextOccurrence` is always computed from the evaluation cycle's own `now`
+(threaded through from `runDueIntents(now)`, never a fresh `Date.now()` call inside the condition
+or recurrence logic — a real bug caught by the test suite itself, see "New findings"), never from
+the stale `fire_at` already on the row. A daily routine unattended for two weeks lands on the very
+next future slot on the next cycle — no backlog, no catch-up policy needed because there is
+nothing to catch up.
+
+**Notification gating**: reuses the existing binary condition check, unchanged — holds → notify
+(through the existing `alertQuality`-gated `deliverAtlasMessage`) → reschedule; does not hold →
+reschedule silently, no message. "Alert me only if something matters" falls out of this for free,
+per §22's own reasoning — no new "is this worth telling the user" layer was built or needed.
+
+### `event_upcoming` — what it now means
+
+Holds when the linked calendar event (`condition_target_id`, an `events` row) starts within
+`thresholdHours` of the evaluation time (default 24h). The threshold is carried in the intent's
+own `action_payload` as JSON (`{"thresholdHours": N}`) — that column has been opaque, unread JSON
+since the intent primitive was added, so this is a pure addition, not a repurposing of something
+another condition type depends on. Does not hold for: a missing/deleted event, an event with no
+recorded start time, or one already at/past its start time. `<=` at the boundary (an event exactly
+`thresholdHours` away holds, not "more than but not equal").
+
+### Project-scope safety — how a persistent Routine retains canonical authority
+
+`checkScopeBlocksWrite(context)` — the exact guard R-1 introduced in Delivery 1 — now runs first
+in `schedule_reminder`'s handler, before either the one-shot or Routine creation path: AMBIGUOUS or
+EXPLICIT_UNRESOLVED scope refuses to create the commitment AT ALL. This is deliberately stricter
+than `resolveProjectRef`'s normal contract (which still correctly degrades to unscoped for its
+other two callers, `log_email`/`link_entities`, proven unchanged by Delivery 1's own section U) —
+a Routine's scope is trusted for however long it keeps firing, so the bar for establishing it is
+the same hard-refuse bar every other project-scoped write in this codebase already uses, not the
+softer degrade-on-uncertainty one. At evaluation time, `evaluateRoutineCycle` checks the row's own
+stored `projectId` still resolves to a real project — never re-resolves by name, never falls back
+to a different project — and expires (terminal) if it does not.
+
+### Commitments UI — how Routines are presented/managed
+
+Three-way split (`commitmentsDisplay.ts`'s `splitCommitments`): **Routines** (active, sorted
+soonest-next-occurrence-first, includes paused ones — paused is not terminal), **Deferred**
+(one-shot, same sort), **Resolved** (fired/expired/cancelled, most-recent-first, collapsed behind
+a toggle as before). Each Routine row shows its humanised recurrence (`describeRecurrence` —
+"every Monday at 08:00", never raw JSON) and next check date, plus exactly three management
+actions: **Pause**, **Resume**, **Cancel** — no creation UI, no editing, no "run now", matching
+§20's explicit bound. Still the same surface Delivery 1 added (a section inside the existing
+`AutonomousAgentPanel`) — no new page, no new nav item.
+
+### Native proof
+
+Fresh v3.57.0 release build. `smoke.mjs` gained one Routine scenario: seeds a daily routine via
+the canonical `scheduled_intent_create` command, confirms it renders under the Routines group
+(not Deferred) with its humanised recurrence, then drives Pause → Resume → Cancel through real
+button clicks — each verified by reading the actual row back through `scheduled_intent_list` IPC,
+not merely the React state the click produced. Deliberately does **not** attempt to trigger a real
+evaluation cycle from native E2E — see "What native E2E does and does not prove" below for why
+that boundary was drawn deliberately rather than being a gap.
+
+### Non-vacuous regression evidence
+
+- **The claim-guard proof runs against real SQLite**, not a mock (`operator.rs::routine_tests`):
+  `only_one_of_two_racing_reschedules_succeeds` claims a row once, then calls `reschedule` twice —
+  the first succeeds, the second returns `false` and leaves the first caller's `fire_at` intact.
+  Its non-vacuous sibling, `reschedule_fails_on_a_row_that_is_pending_but_never_claimed`, proves the
+  guard is actually `status = 'claimed'` and not merely "the id exists" — without it, any caller
+  could reschedule a row it never claimed at all.
+- **A real bug was caught, not merely a missing feature**: the first pass of `event_upcoming` used
+  `Date.now()` directly inside `conditionStillHolds` instead of the `now` parameter
+  `runDueIntents(now)` already threads through everywhere else. Invisible in production (where
+  `now` defaults to the real clock anyway) but it broke every deterministic test that passed an
+  explicit `now` — 7 of the new `event_upcoming`/routine tests failed against the pre-fix code,
+  which is exactly the non-vacuous signal this codebase's testing discipline exists to produce.
+  Fixed by threading `now` through `conditionStillHolds` and `evaluateRoutineCycle` explicitly;
+  `Date.now()` now appears exactly once in the whole file, as `runDueIntents`'s own default
+  parameter.
+
+### Test results
+
+`npx tsc --noEmit` — 0 errors. `npm run test` — full suite green (see the run immediately following
+this document's own commit for the exact count). `cargo test -- --skip export_bindings
+--test-threads=1` — 126 passed / 0 failed / 4 ignored (117 baseline + 9 new `routine_tests`).
+New/extended files: `routineRecurrence.test.ts` (22 cases, pure recurrence math — daily/weekdays/
+weekly/interval, missed-occurrence self-heal, a non-vacuous "two successive calls must strictly
+advance" case), `intentRunner.test.ts` (+16: routine cycle holds/doesn't-hold/project-deleted/
+malformed-rule, and the full `event_upcoming` matrix), `operator.rs::routine_tests` (+9, real
+SQLite), `commitmentsDisplay.test.ts` (+7, three-way split + recurrence labels),
+`projectNameAmbiguity.test.ts` section V (+8, scope-blocking and recurrence validation through the
+real executor), `registerStatusParity.test.ts` (updated the one pre-existing, documented exception
+for `scheduled_intents`' Rust-owned vocabulary to include the new `paused` status — not a new
+exception, the same one, kept current).
+
+### New findings
+
+- **The `Date.now()` threading bug above** — found and fixed during this delivery, not left open.
+- **`alertQuality`'s dedup is text-based, not identity-based** (a pre-existing property, newly
+  exercised): two structurally different Routines that happen to produce similar notification text
+  can suppress each other within the existing 6h/0.85-similarity window. This is the SAME mechanism
+  working exactly as designed for its original purpose (the model rewording one alert should not
+  bypass dedup) — Routines just gave it a new way to collide. Not fixed here: an identity-aware
+  dedup would be a real design change to a shared, working mechanism, and no evidence yet suggests
+  it is needed in practice. Recorded as a P3/watch item, not a defect.
+- **`registerStatusParity.test.ts`'s one existing Rust-vocabulary exception needed updating**,
+  confirming that test's own anti-drift design worked exactly as intended — it caught the new
+  `paused` status the moment it was added to `toolSchemas.ts`, rather than silently drifting.
+
+### What native E2E does and does not prove (stated plainly, per Delivery 1's own precedent)
+
+Native E2E proves: a Routine created through the canonical command renders correctly (title,
+project, humanised recurrence, grouped under Routines not Deferred), and Pause/Resume/Cancel are
+real button-to-database round trips. It deliberately does NOT trigger a real evaluation cycle —
+that needs a controlled clock, and `intentRunner.test.ts` + `operator.rs`'s `routine_tests` already
+prove the evaluation/recurrence/duplicate-execution logic thoroughly and deterministically, at both
+the TypeScript and real-SQL layers. Simulating wall-clock passage inside a native WebView2 process
+would be slower, flakier, and prove strictly less than what the existing unit/integration tests
+already prove outright — this is a deliberate test-architecture choice, not a gap in coverage.
+
+### Delivery 3 recommendation
+
+Not automatically starting it. Two reasonable candidates, and the choice should be made
+deliberately rather than defaulted:
+
+1. **Built-in Skills** (§7, §16 step E) — one deterministic Skill (wrapping `costEstimate/` or
+   `scheduling.ts` in the formal contract) and one bounded-inference Skill (`rfi-impact-review`).
+   Argument for going here next: Routines currently can only `notify | escalate_task | create_task`
+   — the last two are declared but still not actually implemented by the runner (a pre-existing gap,
+   confirmed still open, not touched by this delivery). A Skill gives a Routine something real and
+   bounded to DO beyond notifying, which is likely the more valuable next capability now that the
+   scheduling substrate is proven.
+2. **Richer event-trigger architecture** (§9, §16 step F) — the additive `domainEvents.ts` layer
+   over `DATA_CHANGED_EVENT`. Argument for going here instead: Routines are purely schedule-driven
+   today (poll on a timer); reacting to a relevant change the moment it happens, not just on the
+   next scheduled check, is the more visible capability jump for a user.
+
+Recommendation: **Skills first.** The `escalate_task`/`create_task` gap just found is concrete
+evidence of a real capability hole a Skill would close; the event-trigger work is a pure
+architecture improvement with no analogous evidenced gap yet. This is a recommendation, not a
+decision — flagged for review, not started.
