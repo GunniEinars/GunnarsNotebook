@@ -504,6 +504,8 @@ fn main() {
             commands::scheduled_intent_release,
             commands::scheduled_intent_release_stale_claims,
             commands::scheduled_intent_resolve,
+            commands::scheduled_intent_reschedule,
+            commands::scheduled_intent_set_status,
             commands::scheduled_intent_delete,
             commands::entity_link_create,
             commands::entity_link_list,

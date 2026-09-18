@@ -41,12 +41,19 @@ pub struct ScheduledIntent {
     /// `notify` | `escalate_task` | `create_task`
     pub action: String,
     pub action_payload: String,
-    /// `pending` | `fired` | `cancelled` | `expired`
+    /// `pending` | `claimed` | `paused` | `fired` | `cancelled` | `expired`
     pub status: String,
     pub fired_at: Option<i64>,
     pub result_summary: String,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Schema v31 — `deferred` (one-shot, the original and default shape) |
+    /// `routine` (recurring — see `recurrence_rule`).
+    pub commitment_kind: String,
+    /// Schema v31 — JSON-encoded `RoutineRecurrenceRule` (renderer-owned
+    /// shape; this side treats it as an opaque string). `None` for every
+    /// `deferred` row and for any `routine` row until the recurrence is set.
+    pub recurrence_rule: Option<String>,
 }
 
 fn map_intent(row: &rusqlite::Row) -> rusqlite::Result<ScheduledIntent> {
@@ -66,6 +73,8 @@ fn map_intent(row: &rusqlite::Row) -> rusqlite::Result<ScheduledIntent> {
         result_summary: row.get("result_summary")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
+        commitment_kind: row.get("commitment_kind")?,
+        recurrence_rule: row.get("recurrence_rule")?,
     })
 }
 
@@ -88,6 +97,18 @@ pub fn scheduled_intent_create(data: serde_json::Value) -> Result<ScheduledInten
         .get("fireAt")
         .and_then(|v| v.as_i64())
         .ok_or("fireAt (epoch ms) is required")?;
+
+    // Schema v31: a real vocabulary, not a free-form label — the same
+    // discipline every register status uses. Refusing an unknown value
+    // beats silently storing it: `intentRunner.ts` branches on this string,
+    // and a typo here would silently behave as neither deferred nor routine.
+    let commitment_kind = str_field(&data, "commitmentKind", "deferred");
+    if commitment_kind != "deferred" && commitment_kind != "routine" {
+        return Err(format!(
+            "commitmentKind must be \"deferred\" or \"routine\", got \"{}\"",
+            commitment_kind
+        ));
+    }
 
     let intent = ScheduledIntent {
         id: format!("si_{}_{}", now, uuid::Uuid::new_v4().simple()),
@@ -112,16 +133,27 @@ pub fn scheduled_intent_create(data: serde_json::Value) -> Result<ScheduledInten
         result_summary: String::new(),
         created_at: now,
         updated_at: now,
+        commitment_kind,
+        // Opaque to Rust — `routineRecurrence.ts` owns the shape and has
+        // already validated it before this call. Same string-or-value
+        // acceptance as action_payload above, for the same reason: a caller
+        // may reasonably pass either a pre-stringified rule or a raw object.
+        recurrence_rule: match data.get("recurrenceRule") {
+            Some(v) if v.is_string() => v.as_str().map(|s| s.to_string()),
+            Some(v) if !v.is_null() => Some(v.to_string()),
+            _ => None,
+        },
     };
 
     database::execute(
-        "INSERT INTO scheduled_intents (id, project_id, kind, title, detail, fire_at, condition_type, condition_target_id, action, action_payload, status, fired_at, result_summary, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        "INSERT INTO scheduled_intents (id, project_id, kind, title, detail, fire_at, condition_type, condition_target_id, action, action_payload, status, fired_at, result_summary, created_at, updated_at, commitment_kind, recurrence_rule) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         &[
             &intent.id, &intent.project_id, &intent.kind, &intent.title, &intent.detail,
             &intent.fire_at, &intent.condition_type, &intent.condition_target_id,
             &intent.action, &intent.action_payload, &intent.status,
             &intent.fired_at, &intent.result_summary, &intent.created_at, &intent.updated_at,
+            &intent.commitment_kind, &intent.recurrence_rule,
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -260,6 +292,72 @@ pub fn scheduled_intent_resolve(
     database::execute(
         "UPDATE scheduled_intents SET status = ?1, fired_at = ?2, result_summary = ?3, updated_at = ?4 WHERE id = ?5",
         &[&status, &now, &summary, &now, &id],
+    )
+    .map_err(|e| e.to_string())?;
+
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    conn.query_row(
+        "SELECT * FROM scheduled_intents WHERE id = ?1",
+        [&id],
+        map_intent,
+    )
+    .map_err(|_| format!("Scheduled intent {} not found", id))
+}
+
+/// Re-arm a Routine for its next occurrence — the non-terminal counterpart
+/// to `scheduled_intent_resolve` above. A `deferred` intent's cycle ends at
+/// `resolve()`; a `routine`'s does not, so this puts it back to `pending`
+/// with `fire_at` advanced rather than moving it to a terminal status.
+///
+/// ATLAS_EVOLUTION_PLAN.md Delivery 2, §9 (no duplicate execution): guarded
+/// exactly like `scheduled_intent_release` — `WHERE id = ?1 AND status =
+/// 'claimed'` — so this can only succeed on a row the caller itself just
+/// claimed. A stale or duplicate reschedule call against a row that has
+/// since moved on (claimed by another cycle, or already cancelled) affects
+/// zero rows; the caller checks the returned bool, the same contract
+/// `scheduled_intent_claim` already established.
+#[command]
+pub fn scheduled_intent_reschedule(
+    id: String,
+    next_fire_at: i64,
+    result_summary: Option<String>,
+) -> Result<bool, String> {
+    let now = now_ms();
+    let summary = result_summary.unwrap_or_default();
+    let rows = database::execute(
+        "UPDATE scheduled_intents SET status = 'pending', fire_at = ?1, fired_at = ?2, result_summary = ?3, updated_at = ?4 \
+         WHERE id = ?5 AND status = 'claimed'",
+        &[&next_fire_at, &now, &summary, &now, &id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(rows > 0)
+}
+
+/// User-initiated lifecycle change — Pause / Resume / Cancel from the Atlas
+/// Commitments UI. Deliberately separate from `scheduled_intent_resolve`:
+/// that command records what the RUNNER did (always stamps `fired_at` +
+/// `result_summary`), whereas pausing or resuming a Routine is not an
+/// evaluation outcome at all and must not be recorded as one. A plain,
+/// unconditional status write — no claim guard, because a human clicking a
+/// button is not racing the runner's own claim/release cycle the way two
+/// evaluation passes could.
+///
+/// Restricted to the three states a management action can actually set —
+/// never `fired`/`claimed`/`expired`, which are runner-owned outcomes, not
+/// user choices.
+#[command]
+pub fn scheduled_intent_set_status(id: String, status: String) -> Result<ScheduledIntent, String> {
+    if status != "pending" && status != "paused" && status != "cancelled" {
+        return Err(format!(
+            "status must be \"pending\", \"paused\" or \"cancelled\" for a user-initiated change, got \"{}\"",
+            status
+        ));
+    }
+    let now = now_ms();
+    database::execute(
+        "UPDATE scheduled_intents SET status = ?1, updated_at = ?2 WHERE id = ?3",
+        &[&status, &now, &id],
     )
     .map_err(|e| e.to_string())?;
 
@@ -700,5 +798,171 @@ mod scheduled_intent_claim_tests {
         assert_eq!(recovered, 1, "exactly the old claim is recovered");
         assert_eq!(status_of("old"), "pending", "old claim recovered to pending");
         assert_eq!(status_of("fresh"), "claimed", "fresh claim must survive the sweep");
+    }
+}
+
+#[cfg(test)]
+mod routine_tests {
+    //! ATLAS_EVOLUTION_PLAN.md Delivery 2 — Atlas Routines. `reschedule()` is
+    //! the non-terminal counterpart to `resolve()`: a Routine's evaluation
+    //! cycle must be exactly-once at the database layer for the SAME reason
+    //! `scheduled_intent_claim_tests` above proves it for the one-shot path —
+    //! these tests prove the NEW mechanism against a real on-disk SQLite
+    //! database, not a mock, so a disabled or loosened guard would actually
+    //! be caught.
+    use super::*;
+    use crate::database;
+
+    fn init_test_db(name: &str) -> String {
+        let path_buf = std::env::temp_dir().join(format!("gn_intent_routine_{}_{}.db", name, std::process::id()));
+        let path = path_buf.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+        database::init_database(&path).expect("init db");
+        path
+    }
+
+    fn status_of(id: &str) -> String {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row("SELECT status FROM scheduled_intents WHERE id = ?1", rusqlite::params![id], |r| r.get(0)).unwrap()
+    }
+
+    fn fire_at_of(id: &str) -> i64 {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row("SELECT fire_at FROM scheduled_intents WHERE id = ?1", rusqlite::params![id], |r| r.get(0)).unwrap()
+    }
+
+    fn create_routine(id_hint: &str, fire_at: i64) -> String {
+        let intent = scheduled_intent_create(serde_json::json!({
+            "title": format!("Routine {}", id_hint),
+            "fireAt": fire_at,
+            "commitmentKind": "routine",
+            "recurrenceRule": {"type": "daily", "hour": 8, "minute": 0},
+        }))
+        .unwrap();
+        intent.id
+    }
+
+    #[test]
+    fn create_defaults_commitment_kind_to_deferred_and_recurrence_rule_to_none() {
+        init_test_db("create_default");
+        let intent = scheduled_intent_create(serde_json::json!({ "title": "Plain", "fireAt": 0 })).unwrap();
+        assert_eq!(intent.commitment_kind, "deferred");
+        assert_eq!(intent.recurrence_rule, None);
+    }
+
+    #[test]
+    fn create_accepts_routine_kind_and_round_trips_the_recurrence_rule_as_json_text() {
+        init_test_db("create_routine");
+        let intent = scheduled_intent_create(serde_json::json!({
+            "title": "Weekly review",
+            "fireAt": 0,
+            "commitmentKind": "routine",
+            "recurrenceRule": {"type": "weekly", "weekday": 1, "hour": 8, "minute": 0},
+        }))
+        .unwrap();
+        assert_eq!(intent.commitment_kind, "routine");
+        let stored: serde_json::Value = serde_json::from_str(&intent.recurrence_rule.unwrap()).unwrap();
+        assert_eq!(stored["weekday"], 1);
+    }
+
+    #[test]
+    fn create_rejects_an_unknown_commitment_kind_rather_than_storing_it() {
+        init_test_db("create_reject");
+        let result = scheduled_intent_create(serde_json::json!({
+            "title": "Bad kind",
+            "fireAt": 0,
+            "commitmentKind": "mission",
+        }));
+        assert!(result.is_err(), "an unrecognised commitmentKind must be refused, not silently stored");
+    }
+
+    /// The core exactly-once proof for Routines, mirroring
+    /// `only_one_of_two_racing_claims_succeeds` above: of two callers racing
+    /// to reschedule the SAME claimed row, exactly one may succeed. Proven
+    /// non-vacuous by the next test, which shows WHY the `status = 'claimed'`
+    /// clause is load-bearing rather than decorative.
+    #[test]
+    fn only_one_of_two_racing_reschedules_succeeds() {
+        init_test_db("reschedule_race");
+        let id = create_routine("race", 0);
+        assert!(scheduled_intent_claim(id.clone()).unwrap());
+
+        let first = scheduled_intent_reschedule(id.clone(), 1_000_000, Some("first".into())).unwrap();
+        let second = scheduled_intent_reschedule(id.clone(), 2_000_000, Some("second".into())).unwrap();
+
+        assert!(first, "the first reschedule (against a genuinely claimed row) must win");
+        assert!(!second, "a second reschedule against the now-pending row must lose, not also apply");
+        // The FIRST caller's fire_at is what stuck — a second, later-arriving
+        // caller cannot silently overwrite it.
+        assert_eq!(fire_at_of(&id), 1_000_000);
+        assert_eq!(status_of(&id), "pending");
+    }
+
+    /// Non-vacuous evidence for the test above: reschedule on a row that was
+    /// NEVER claimed (still plain `pending`) must also fail — the guard is
+    /// `status = 'claimed'`, not merely "the id exists". Without this clause,
+    /// any caller could reschedule an intent it never claimed at all.
+    #[test]
+    fn reschedule_fails_on_a_row_that_is_pending_but_never_claimed() {
+        init_test_db("reschedule_unclaimed");
+        let id = create_routine("unclaimed", 0);
+        // Deliberately no claim() call here.
+        let ok = scheduled_intent_reschedule(id.clone(), 1_000_000, None).unwrap();
+        assert!(!ok, "a row that was never claimed must not be reschedulable");
+        assert_eq!(status_of(&id), "pending", "untouched — still exactly as it was");
+    }
+
+    #[test]
+    fn reschedule_fails_on_a_row_that_was_already_cancelled() {
+        init_test_db("reschedule_cancelled");
+        let id = create_routine("cancelled", 0);
+        assert!(scheduled_intent_claim(id.clone()).unwrap());
+        // Simulate a user cancelling the routine mid-cycle via the OTHER path.
+        scheduled_intent_set_status(id.clone(), "cancelled".to_string()).unwrap();
+
+        let ok = scheduled_intent_reschedule(id.clone(), 1_000_000, None).unwrap();
+        assert!(!ok, "a cancelled routine must never be resurrected back to pending by a stale reschedule");
+        assert_eq!(status_of(&id), "cancelled");
+    }
+
+    #[test]
+    fn reschedule_on_a_genuinely_claimed_row_advances_fire_at_and_returns_to_pending() {
+        init_test_db("reschedule_ok");
+        let id = create_routine("ok", 0);
+        assert!(scheduled_intent_claim(id.clone()).unwrap());
+
+        let ok = scheduled_intent_reschedule(id.clone(), 999_999, Some("evaluated".into())).unwrap();
+        assert!(ok);
+        assert_eq!(status_of(&id), "pending", "back to pending — never a terminal status");
+        assert_eq!(fire_at_of(&id), 999_999);
+    }
+
+    #[test]
+    fn set_status_allows_only_the_three_user_initiated_states() {
+        init_test_db("set_status_validate");
+        let id = create_routine("validate", 0);
+        assert!(scheduled_intent_set_status(id.clone(), "paused".to_string()).is_ok());
+        assert!(scheduled_intent_set_status(id.clone(), "pending".to_string()).is_ok());
+        assert!(scheduled_intent_set_status(id.clone(), "cancelled".to_string()).is_ok());
+        // Runner-owned outcomes must never be reachable through the
+        // user-management command — that would let a UI action bypass
+        // resolve()/reschedule()'s own bookkeeping (fired_at/result_summary).
+        assert!(scheduled_intent_set_status(id.clone(), "fired".to_string()).is_err());
+        assert!(scheduled_intent_set_status(id.clone(), "claimed".to_string()).is_err());
+    }
+
+    #[test]
+    fn pause_then_resume_round_trips_without_disturbing_fire_at() {
+        init_test_db("pause_resume");
+        let id = create_routine("pr", 555_555);
+        scheduled_intent_set_status(id.clone(), "paused".to_string()).unwrap();
+        assert_eq!(status_of(&id), "paused");
+        assert_eq!(fire_at_of(&id), 555_555, "pausing must not touch fire_at");
+
+        scheduled_intent_set_status(id.clone(), "pending".to_string()).unwrap();
+        assert_eq!(status_of(&id), "pending");
+        assert_eq!(fire_at_of(&id), 555_555, "resuming must not touch fire_at either");
     }
 }

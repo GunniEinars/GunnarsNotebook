@@ -22,6 +22,17 @@ conditionTargetId: string,
  */
 action: string, actionPayload: string, 
 /**
- * `pending` | `fired` | `cancelled` | `expired`
+ * `pending` | `claimed` | `paused` | `fired` | `cancelled` | `expired`
  */
-status: string, firedAt: number | null, resultSummary: string, createdAt: number, updatedAt: number, };
+status: string, firedAt: number | null, resultSummary: string, createdAt: number, updatedAt: number, 
+/**
+ * Schema v31 — `deferred` (one-shot, the original and default shape) |
+ * `routine` (recurring — see `recurrence_rule`).
+ */
+commitmentKind: string, 
+/**
+ * Schema v31 — JSON-encoded `RoutineRecurrenceRule` (renderer-owned
+ * shape; this side treats it as an opaque string). `None` for every
+ * `deferred` row and for any `routine` row until the recurrence is set.
+ */
+recurrenceRule: string | null, };

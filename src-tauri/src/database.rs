@@ -2019,6 +2019,47 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
         println!("[Database] Schema v30 migration complete (events.outlook_entry_id)");
     }
 
+    // v31: scheduled_intents.commitment_kind + recurrence_rule — Atlas Routines.
+    // Additive-only, per the ATLAS_EVOLUTION_PLAN.md Delivery 2 architectural
+    // decision: extend the existing scheduled_intents primitive rather than
+    // build a second automation engine. Every existing row defaults to
+    // commitment_kind = 'deferred' (its current, unchanged, one-shot
+    // behaviour) with recurrence_rule left NULL — no existing row is ever
+    // reinterpreted as recurring by this migration.
+    if schema_version < 31 {
+        let add_col = |sql: &str| -> Result<(), String> {
+            match conn.execute_batch(sql) {
+                Ok(_) => Ok(()),
+                Err(e) => {
+                    let msg = e.to_string().to_lowercase();
+                    if msg.contains("duplicate column") { Ok(()) } else { Err(e.to_string()) }
+                }
+            }
+        };
+        // Same class as v15/v29/v30: a genuine ALTER failure here must not
+        // still stamp user_version = 31 — that would permanently break every
+        // scheduled_intent_create/map_intent read on this install with no
+        // retry, since both now read these two columns unconditionally.
+        if let Err(e) = add_col(
+            "ALTER TABLE scheduled_intents ADD COLUMN commitment_kind TEXT NOT NULL DEFAULT 'deferred'",
+        ) {
+            eprintln!(
+                "[Database] Schema v31 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                e
+            );
+            return Ok(());
+        }
+        if let Err(e) = add_col("ALTER TABLE scheduled_intents ADD COLUMN recurrence_rule TEXT") {
+            eprintln!(
+                "[Database] Schema v31 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                e
+            );
+            return Ok(());
+        }
+        let _ = conn.execute_batch("PRAGMA user_version = 31;");
+        println!("[Database] Schema v31 migration complete (scheduled_intents Routines: commitment_kind, recurrence_rule)");
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).
