@@ -5067,8 +5067,25 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (scopeBlocked) return scopeBlocked;
 
           const srArgs = toolCall.args as Record<string, any>;
+          // Absent vs failed reference — same rule as `run_skill`, and it
+          // matters more here: a commitment's project is trusted for however
+          // long it keeps firing, so a project the CALL named but that did not
+          // resolve must refuse outright rather than fall back to the open
+          // project (which would then be PERSISTED and reused on every
+          // recurrence). `resolveProjectRef` collapses `ambiguous`/
+          // `name-not-found`/lone-bad-id to `{ok:true, id:undefined}`, so the
+          // "was a reference actually supplied?" bit is captured here first.
+          const srRefGiven =
+            (typeof srArgs.projectId === 'string' && srArgs.projectId.trim().length > 0) ||
+            (typeof srArgs._projectName === 'string' && srArgs._projectName.trim().length > 0);
           const srProjectRes = await resolveProjectRef(srArgs.projectId, srArgs._projectName, context);
           if (!srProjectRes.ok) return { content: srProjectRes.message, metadata: { notApplied: true } };
+          if (srRefGiven && !srProjectRes.id) {
+            return {
+              content: 'The project named in this request could not be resolved — it is ambiguous or not found, so no reminder was set. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
           let srProject = srProjectRes.id;
 
           const recurrence = validateRecurrenceArgs(srArgs);
@@ -5116,12 +5133,15 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               };
             }
             // A skill-backed check NEEDS a project (both built-in Skills are
-            // project-scoped), and the model is not obliged to echo an id when
-            // the user is plainly on a project page — so fall back to the
-            // active route, the same tier every other project-scoped tool
-            // uses. `trustedProjectScope` refuses to offer a fallback for an
-            // AMBIGUOUS/UNRESOLVED turn scope, so this can only ever pick a
-            // project the app is genuinely certain of, never a guess.
+            // project-scoped), and when the call names NO project at all the
+            // model is not obliged to echo an id while the user is plainly on a
+            // project page — so adopt the active route. This branch is only
+            // reachable when no reference was supplied: a reference that was
+            // supplied and FAILED already refused above, so the active project
+            // can never stand in for a named-but-unresolved one.
+            // `trustedProjectScope` additionally withholds the fallback for an
+            // AMBIGUOUS/UNRESOLVED turn scope, so this only ever picks a
+            // project the app is genuinely certain of.
             if (skillDef.scope === 'project') {
               srProject = srProject ?? trustedProjectScope(context)?.id;
               if (!srProject) {
@@ -5251,30 +5271,50 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
         case 'run_skill': {
           // ATLAS_EVOLUTION_PLAN.md Delivery 3 — the one interactive entry
-          // point into a Skill. Project scope is resolved here, the SAME way
-          // every other project-scoped tool resolves it (honouring
-          // context.projectScope/namedProjectId via matchProjectIdentity
-          // upstream) — the Skill itself never sees a message, only the
-          // trusted id this call already resolved.
+          // point into a Skill. Project scope is resolved by the canonical
+          // four-state resolver (`resolveTargetProject`), never re-derived and
+          // never guessed — the Skill itself only ever receives a trusted id.
           const rsArgs = toolCall.args as Record<string, any>;
-          const rsProjectRes = await resolveProjectRef(rsArgs.projectId, rsArgs._projectName, context);
-          if (!rsProjectRes.ok) return { content: rsProjectRes.message, metadata: { notApplied: true } };
-          // `resolveProjectRef` treats "the caller named no project" as a safe,
-          // UNSCOPED outcome — correct for its `list_*` callers (they then read
-          // the whole workspace) but wrong here, because a project-scoped Skill
-          // cannot run without a project. Fall back to the project Atlas is
-          // actually running from, exactly as `resolveTargetProject` does for
-          // every other project-scoped tool: the model is not required to echo
-          // back an id it was never obliged to supply. `trustedProjectScope`
-          // returns undefined for an AMBIGUOUS/UNRESOLVED turn scope, so an
-          // ambiguous request still refuses via `missing_scope` rather than
-          // guessing a project.
-          const rsProjectId = rsProjectRes.id ?? trustedProjectScope(context)?.id;
+          // Absent vs failed reference. A reference the CALL supplied but which
+          // did not resolve is a FAILED reference, not an absent one — it must
+          // refuse. `resolveProjectRef` degrades `ambiguous`/`name-not-found`/
+          // lone-bad-id to `{ok:true, id:undefined}`, which is indistinguishable
+          // from "nothing was named" and would let the open project silently
+          // become the target of a Skill the user scoped elsewhere. The
+          // canonical resolver returns the four-state kind instead, so the
+          // distinction is available here.
+          const rsRefGiven =
+            (typeof rsArgs.projectId === 'string' && rsArgs.projectId.trim().length > 0) ||
+            (typeof rsArgs._projectName === 'string' && rsArgs._projectName.trim().length > 0);
+          const rsProjectRes = await resolveTargetProject(rsArgs, context);
+          // A reference the CALL supplied but which the resolver did NOT
+          // resolve EXPLICITLY is a FAILED reference, not an absent one, and
+          // must refuse. `resolveTargetProject`'s own `source` distinguishes
+          // them: `'explicit'` means the call's id/name resolved, while
+          // `'context'`/`'only-project'` mean the call's reference did not and
+          // a fallback tier was used — including the documented F-1c case of a
+          // lone non-existent id, which would otherwise quietly become the
+          // active project. Only "the call gave NOTHING" may inherit the
+          // active route.
+          const rsRefFailed =
+            rsProjectRes.kind === 'unresolved' ||
+            (rsProjectRes.kind === 'resolved' && rsProjectRes.source !== 'explicit');
+          if (rsRefGiven && rsRefFailed) {
+            return {
+              content: 'The project named in this request could not be resolved, so the Skill was not run. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          // Anything else that is not `resolved` — an ambiguous or unknown
+          // name, a conflicting id+name pair, an AMBIGUOUS/EXPLICIT_UNRESOLVED
+          // turn scope (R-1), or no project at all anywhere — refuses with the
+          // one shared message.
+          if (rsProjectRes.kind !== 'resolved') return projectResolutionError(rsProjectRes);
 
           const rsResult = await runSkill(
             String(rsArgs.skillId ?? ''),
             { lookaheadDays: rsArgs.lookaheadDays },
-            { projectId: rsProjectId, source: 'interactive', turnId: context?.turnId }
+            { projectId: rsProjectRes.id, source: 'interactive', turnId: context?.turnId }
           );
 
           if (!rsResult.ok) {

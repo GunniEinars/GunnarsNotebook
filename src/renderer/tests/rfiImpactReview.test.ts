@@ -46,18 +46,17 @@ vi.mock('../lib/ollamaService', () => ({
 
 vi.mock('../lib/models', () => ({ MODELS: { foreground: 'test-model' } }));
 
-import { rfiImpactReviewSkill } from '../lib/skills/rfiImpactReview';
+import { rfiImpactReviewSkill, renderRfiImpactReview } from '../lib/skills/rfiImpactReview';
 
 const ctx = (over: Record<string, unknown> = {}) => ({ projectId: 'p1', source: 'interactive' as const, ...over });
 const okRfi = { id: 'r1', rfiNo: 'RFI-001', status: 'submitted', responseDue: Date.now() + 3 * 86_400_000, subject: 'Loftræsing í varðveisluhúsi' };
 
 /**
- * The MODEL's reply shape — deliberately WITHOUT `label`, `reviewSummary` or
- * `truncated`. Those are derived by the Skill, never asked of the model; a
- * fixture that included them would pass while the real model path failed.
+ * The MODEL's reply shape — `findings` ONLY. The model is never asked for a
+ * label, a count or a summary; those are derived by the Skill. A fixture that
+ * carried them would pass while the real model contract failed.
  */
-const modelReply = (findings: any[], materialCount = findings.filter((f) => f.impact === 'material').length) =>
-  JSON.stringify({ findings, materialCount });
+const modelReply = (findings: any[]) => JSON.stringify({ findings });
 
 beforeEach(() => {
   rfis = [];
@@ -139,16 +138,19 @@ describe('rfi_impact_review — routing (brief §17: reuse aiRouting, never re-d
 });
 
 describe('rfi_impact_review — derived fields are the Skill’s, never the model’s', () => {
-  it('labels a finding from the real RFI row, and recomputes materialCount itself', async () => {
+  it('labels a finding from the real RFI row, and derives materialCount itself', async () => {
     rfis = [okRfi];
-    // The model supplies NO label, and LIES about materialCount (says 0 with a
-    // material finding present). Both must be corrected by the Skill.
+    // The model supplies NO label (derived), and emits a bogus `materialCount`
+    // — a field it is not even asked for. It must be ignored, never trusted.
     localChatImpl = async () => ({
-      content: modelReply([{ rfiId: 'r1', impact: 'material', reasons: ['blocks the pour'], affectedTaskIds: [] }], 0),
+      content: JSON.stringify({
+        findings: [{ rfiId: 'r1', impact: 'material', reasons: ['blocks the pour'], affectedTaskIds: [] }],
+        materialCount: 999,
+      }),
     });
     const out = await rfiImpactReviewSkill.execute({ lookaheadDays: 14 }, ctx());
     expect(out.findings[0].label).toBe('RFI-001 — Loftræsing í varðveisluhúsi');
-    expect(out.materialCount).toBe(1); // recomputed, not the model's 0
+    expect(out.materialCount).toBe(1); // derived from the findings, not the model's 999
     expect(out.reviewSummary).toEqual({ reviewedRfis: 1, totalUnresolved: 1, reviewedTasks: 0, totalRelevantTasks: 0 });
     expect(out.truncated).toBe(false);
   });
@@ -178,6 +180,110 @@ describe('rfi_impact_review — derived fields are the Skill’s, never the mode
     expect(out.reviewSummary.reviewedRfis).toBe(15);
     expect(out.reviewSummary.totalUnresolved).toBe(16);
     expect(out.truncated).toBe(true);
+  });
+});
+
+describe('rfi_impact_review — coverage: every supplied RFI must be reviewed', () => {
+  const rfi = (i: number) => ({
+    id: `r${i}`, rfiNo: `RFI-${i}`, status: 'submitted', responseDue: Date.now() + 86_400_000, subject: `Subject ${i}`,
+  });
+
+  it('rejects EMPTY findings when RFIs were supplied — a clean empty review is only for zero retrieved', async () => {
+    rfis = [rfi(0), rfi(1), rfi(2)];
+    localChatImpl = async () => ({ content: modelReply([]) });
+    await expect(rfiImpactReviewSkill.execute({ lookaheadDays: 14 }, ctx())).rejects.toThrow(/invalid_output/);
+  });
+
+  it('rejects PARTIAL coverage — 5 supplied, 4 returned', async () => {
+    rfis = [0, 1, 2, 3, 4].map(rfi);
+    localChatImpl = async () => ({
+      content: modelReply([0, 1, 2, 3].map((i) => ({ rfiId: `r${i}`, impact: 'none', reasons: [], affectedTaskIds: [] }))),
+    });
+    await expect(rfiImpactReviewSkill.execute({ lookaheadDays: 14 }, ctx())).rejects.toThrow(/invalid_output/);
+  });
+
+  it('rejects a DUPLICATE finding for the same RFI', async () => {
+    rfis = [rfi(0), rfi(1)];
+    localChatImpl = async () => ({
+      content: modelReply([
+        { rfiId: 'r0', impact: 'none', reasons: [], affectedTaskIds: [] },
+        { rfiId: 'r0', impact: 'material', reasons: [], affectedTaskIds: [] },
+      ]),
+    });
+    await expect(rfiImpactReviewSkill.execute({ lookaheadDays: 14 }, ctx())).rejects.toThrow(/invalid_output/);
+  });
+
+  it('accepts a COMPLETE review of several RFIs and derives the counts itself', async () => {
+    rfis = [rfi(0), rfi(1), rfi(2)];
+    localChatImpl = async () => ({
+      content: modelReply([
+        { rfiId: 'r0', impact: 'material', reasons: ['x'], affectedTaskIds: [] },
+        { rfiId: 'r1', impact: 'none', reasons: [], affectedTaskIds: [] },
+        { rfiId: 'r2', impact: 'watch', reasons: [], affectedTaskIds: [] },
+      ]),
+    });
+    const out = await rfiImpactReviewSkill.execute({ lookaheadDays: 14 }, ctx());
+    expect(out.findings).toHaveLength(3);
+    expect(out.materialCount).toBe(1);
+    expect(out.reviewSummary.reviewedRfis).toBe(3);
+  });
+
+  it('an empty result is legitimate ONLY when zero unresolved RFIs were retrieved — and then no model call happens', async () => {
+    rfis = [];
+    let called = false;
+    localChatImpl = async () => {
+      called = true;
+      return { content: modelReply([]) };
+    };
+    const out = await rfiImpactReviewSkill.execute({ lookaheadDays: 14 }, ctx());
+    expect(out.findings).toEqual([]);
+    expect(out.reviewSummary.reviewedRfis).toBe(0);
+    expect(called).toBe(false);
+    // The only path that can reach this message is the truthful "nothing to review".
+    expect(renderRfiImpactReview(out)).toMatch(/no unresolved RFIs/i);
+  });
+});
+
+describe('rfi_impact_review — only OPEN linked work is execution exposure', () => {
+  const linkedTask = (id: string, status: string, dueOffsetMs = 200 * 86_400_000) => ({
+    id, title: `Task ${id}`, status, dueDate: Date.now() + dueOffsetMs,
+  });
+
+  it('excludes DONE and ARCHIVED tasks linked to an RFI from the model dataset', async () => {
+    rfis = [okRfi];
+    tasks = [
+      linkedTask('t-open', 'todo'),
+      linkedTask('t-progress', 'in-progress'),
+      linkedTask('t-done', 'done'),
+      linkedTask('t-archived', 'archived'),
+    ];
+    links = tasks.map((t, i) => ({
+      id: `l${i}`, projectId: 'p1', fromType: 'rfi', fromId: 'r1', toType: 'task', toId: t.id,
+      relation: 'affects', note: '', createdAt: Date.now(),
+    }));
+    let seenPrompt = '';
+    localChatImpl = async (prompt: string) => {
+      seenPrompt = prompt;
+      return { content: modelReply([{ rfiId: 'r1', impact: 'none', reasons: [], affectedTaskIds: [] }]) };
+    };
+    await rfiImpactReviewSkill.execute({ lookaheadDays: 14 }, ctx());
+
+    expect(seenPrompt).toContain('t-open');
+    expect(seenPrompt).toContain('t-progress');
+    expect(seenPrompt).not.toContain('t-done');
+    expect(seenPrompt).not.toContain('t-archived');
+  });
+
+  it('a completed task inside the lookahead window is still not execution exposure', async () => {
+    rfis = [okRfi];
+    tasks = [linkedTask('t-near-done', 'done', 86_400_000)];
+    let seenPrompt = '';
+    localChatImpl = async (prompt: string) => {
+      seenPrompt = prompt;
+      return { content: modelReply([{ rfiId: 'r1', impact: 'none', reasons: [], affectedTaskIds: [] }]) };
+    };
+    await rfiImpactReviewSkill.execute({ lookaheadDays: 14 }, ctx());
+    expect(seenPrompt).not.toContain('t-near-done');
   });
 });
 

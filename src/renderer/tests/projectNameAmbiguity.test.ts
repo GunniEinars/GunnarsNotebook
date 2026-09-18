@@ -2054,34 +2054,69 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
     expect(res.content).toMatch(/could not run/i);
   });
 
-  // run_skill is read/analysis-only in v1 (neither built-in Skill writes
-  // anything), so — unlike schedule_reminder, which creates a PERSISTENT
-  // commitment and therefore hard-refuses via checkScopeBlocksWrite — it sits
-  // on the same softer tier as log_email/link_entities: resolveProjectRef's
-  // OWN matchProjectIdentity check still refuses to trust a lone id that
-  // disagrees with an ambiguous/unresolved scope, but falls through to its
-  // existing "file it unscoped" contract rather than a hard refusal (F-6).
-  // The safety property that actually matters — never running a Skill
-  // against the WRONG project — still holds by construction: both built-in
-  // Skills require a real, resolved project, so an unscoped call fails via
-  // missing_scope rather than silently guessing.
-  it('AMBIGUOUS scope with a disagreeing explicit id degrades to unscoped, and the project-scoped Skill then refuses via missing_scope — never runs against the wrong project', async () => {
+  // `run_skill` resolves via the CANONICAL four-state resolver
+  // (`resolveTargetProject`), so an AMBIGUOUS or EXPLICIT_UNRESOLVED turn
+  // scope refuses with the shared R-1 message — no id the model supplies can
+  // pick among candidates, and the active project must not stand in.
+  it('AMBIGUOUS turn scope refuses outright — the active project is not substituted', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
     const res = await toolExecutor.execute(
       { id: 'x', name: 'run_skill', args: { skillId: 'deadline_review', projectId: A } },
       { sessionId: 's', projectScope: ambiguousScope }
     );
-    expect(res.content).toMatch(/could not run/i);
-    expect(res.content).toMatch(/requires a project/i);
+    expect(res.content).toMatch(/more than one project/i);
+    expect(res.content).not.toMatch(/no overdue/i);
+    expect(res.metadata?.notApplied).toBe(true);
   });
 
-  it('AMBIGUOUS scope with no project reference at all reaches the same safe outcome', async () => {
+  it('AMBIGUOUS turn scope with no project reference at all refuses the same way', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
     const res = await toolExecutor.execute(
       { id: 'x', name: 'run_skill', args: { skillId: 'deadline_review' } },
       { sessionId: 's', projectScope: ambiguousScope }
     );
-    expect(res.content).toMatch(/requires a project/i);
+    expect(res.content).toMatch(/more than one project/i);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  // ── Absent vs FAILED reference (B2) ─────────────────────────────────────
+  // A reference the CALL supplied but that did not resolve is a FAILED
+  // reference, not an absent one. The active project must never silently
+  // become the target of a Skill the caller scoped elsewhere.
+  it('a call-level UNKNOWN _projectName refuses — the active project is NEVER substituted', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'run_skill', args: { skillId: 'deadline_review', _projectName: 'Nonexistent Projekt' } },
+      { sessionId: 's', projectId: A }
+    );
+    expect(res.content).not.toMatch(/no overdue/i);
+    expect(res.content).toMatch(/could not find a project matching/i);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('a call-level AMBIGUOUS _projectName refuses — the active project is NEVER substituted', async () => {
+    const D = 'dddddddd-4444-4444-8444-444444444444';
+    projects = [
+      { id: A, name: 'Hverfisgata 12 - viðbygging', updatedAt: 99, status: 'active', metadata: {} },
+      { id: D, name: 'Hverfisgata 9', updatedAt: 80, status: 'active', metadata: {} },
+    ] as any;
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'run_skill', args: { skillId: 'deadline_review', _projectName: 'Hverfisgata' } },
+      { sessionId: 's', projectId: A }
+    );
+    expect(res.content).not.toMatch(/no overdue/i);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('a call-level INVALID projectId refuses rather than inheriting the active project', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      { id: 'x', name: 'run_skill', args: { skillId: 'deadline_review', projectId: 'ffffffff-0000-4000-8000-000000000000' } },
+      { sessionId: 's', projectId: A }
+    );
+    expect(res.content).not.toMatch(/no overdue/i);
+    expect(res.metadata?.notApplied).toBe(true);
   });
 
   it('a skill-backed Routine created from a project page is SCOPED to the active project even when the model names none', async () => {
@@ -2137,5 +2172,63 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
     expect(created).toHaveLength(0);
     expect(res.metadata?.notApplied).toBe(true);
     expect(res.content).toMatch(/requires a project/i);
+  });
+
+  // ── Routine creation: absent vs FAILED reference (B3) ───────────────────
+  // A commitment's project is trusted for however long it keeps firing, so a
+  // failed explicit reference must create NOTHING rather than persist the
+  // active project and reuse it on every occurrence.
+  it('a Routine that explicitly names an UNKNOWN project creates NOTHING — never persists the active project', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x', name: 'schedule_reminder',
+        args: {
+          title: 'Weekly review', fireDate: 'ignored', recurrenceType: 'weekly', recurrenceWeekday: 1,
+          action: 'run_skill', skillId: 'rfi_impact_review', _projectName: 'Nonexistent Projekt',
+        },
+      },
+      { sessionId: 's', projectId: A }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('a Routine that explicitly names an AMBIGUOUS project creates NOTHING', async () => {
+    const D = 'dddddddd-4444-4444-8444-444444444444';
+    projects = [
+      { id: A, name: 'Hverfisgata 12 - viðbygging', updatedAt: 99, status: 'active', metadata: {} },
+      { id: D, name: 'Hverfisgata 9', updatedAt: 80, status: 'active', metadata: {} },
+    ] as any;
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x', name: 'schedule_reminder',
+        args: {
+          title: 'Weekly review', fireDate: 'ignored', recurrenceType: 'weekly', recurrenceWeekday: 1,
+          action: 'run_skill', skillId: 'rfi_impact_review', _projectName: 'Hverfisgata',
+        },
+      },
+      { sessionId: 's', projectId: A }
+    );
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('a Routine that explicitly names a VALID project stores that canonical id, not the active one', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const res = await toolExecutor.execute(
+      {
+        id: 'x', name: 'schedule_reminder',
+        args: {
+          title: 'Weekly review', fireDate: 'ignored', recurrenceType: 'weekly', recurrenceWeekday: 1,
+          action: 'run_skill', skillId: 'rfi_impact_review', _projectName: 'Skólphreinsistöð Klettagörðum',
+        },
+      },
+      { sessionId: 's', projectId: A }
+    );
+    expect(res.metadata?.notApplied).toBeUndefined();
+    expect(created).toHaveLength(1);
+    expect(created[0].data.projectId).toBe(C);
   });
 });

@@ -58,11 +58,12 @@ const modelFindingSchema = z.object({
 });
 const modelOutputSchema = z.object({
   findings: z.array(modelFindingSchema),
-  // The model self-reports this, but `execute()` RECOMPUTES it from the
-  // validated findings rather than trusting the number — a model's own count
-  // of its own output is not a fact a Skill may rely on.
-  materialCount: z.number().int().min(0),
 });
+// NOTE: the model is deliberately NOT asked for a `materialCount`, and none is
+// read even if one is emitted (zod strips unknown keys). Counting its own
+// output is arithmetic the app must own — `costEstimate/`/`scheduling.ts`'s
+// "computed, never chosen" applied here. A contradictory model summary field
+// can therefore never disagree with the deterministic count below.
 
 /** The shape `execute()` returns, and the executor validates. `label` IS
  *  required here: the enrichment step below always sets it from the RFI row. */
@@ -99,7 +100,7 @@ Rules, all mandatory:
 - "reasons" is a short list (at most 5) of concrete reasons grounded in the RFI's own subject/status below — never an invented fact.
 - Include exactly one finding for every RFI listed below, even when its impact is "none".
 - Return ONLY a single JSON object, no prose, no markdown code fences, matching exactly this shape:
-{"findings":[{"rfiId":"<id>","impact":"none|watch|material","reasons":["..."],"affectedTaskIds":["<id>"],"recommendedNextStep":"..."}],"materialCount":<count of findings with impact "material">}`;
+{"findings":[{"rfiId":"<id>","impact":"none|watch|material","reasons":["..."],"affectedTaskIds":["<id>"],"recommendedNextStep":"..."}]}`;
 
 function rfiLine(r: Rfi, now: number): string {
   const dueNote =
@@ -204,7 +205,11 @@ async function execute(input: RfiImpactReviewInput, context: SkillExecutionConte
       if (l.toType === 'task') linkedTaskIds.add(l.toId);
     }
   }
-  const linkedOnly = allTasks.filter((t) => linkedTaskIds.has(t.id) && !nearTermIds.has(t.id));
+  // A linked task is only relevant while it is still OPEN — `nearTerm` already
+  // asks `isOpenTask`, and without the same predicate here a completed or
+  // archived task linked to an RFI would be offered to the model as near-term
+  // work, letting a finished task drive a "material" impact.
+  const linkedOnly = allTasks.filter((t) => isOpenTask(t) && linkedTaskIds.has(t.id) && !nearTermIds.has(t.id));
   const candidateTasks = [...nearTerm, ...linkedOnly];
   const relevantTasks = candidateTasks.slice(0, MAX_TASKS);
 
@@ -227,19 +232,33 @@ async function execute(input: RfiImpactReviewInput, context: SkillExecutionConte
     throw new Error(`invalid_output: ${structural.error.message}`);
   }
 
-  // Reference validity — deterministic, and NEVER partially trusted. One
-  // invented id rejects the whole result rather than silently dropping the
-  // offending finding, which would be synthesizing a "cleaned" result the
-  // model never actually produced (brief §15).
+  // Reference validity AND coverage — deterministic, and NEVER partially
+  // trusted. The prompt requires exactly one finding per RFI supplied, so a
+  // reply that invents an id, repeats one, or OMITS an RFI is not a usable
+  // review: an omitted RFI is not evidence of "no impact", and silently
+  // treating it as such would convert a model failure into a substantive
+  // professional judgement on a contractual register. Any of the three
+  // rejects the whole result.
+  const seenRfiIds = new Set<string>();
   for (const f of structural.data.findings) {
     if (!validRfiIds.has(f.rfiId)) {
       throw new Error(`invalid_output: referenced unknown RFI id "${f.rfiId}"`);
     }
+    if (seenRfiIds.has(f.rfiId)) {
+      throw new Error('invalid_output: the model returned more than one finding for the same RFI');
+    }
+    seenRfiIds.add(f.rfiId);
     for (const taskId of f.affectedTaskIds) {
       if (!validTaskIds.has(taskId)) {
         throw new Error(`invalid_output: referenced unknown task id "${taskId}"`);
       }
     }
+  }
+  if (seenRfiIds.size !== validRfiIds.size) {
+    throw new Error(
+      `invalid_output: the model reviewed ${seenRfiIds.size} of ${validRfiIds.size} RFI(s) — ` +
+      'it must return exactly one finding for every RFI supplied'
+    );
   }
 
   // Enrich findings with a human-readable label the renderer can show directly
@@ -251,7 +270,8 @@ async function execute(input: RfiImpactReviewInput, context: SkillExecutionConte
     label: rfiLabelMap.get(f.rfiId) ?? f.rfiId,
   }));
 
-  // `materialCount` is RECOMPUTED here, never taken from the model's own count.
+  // `materialCount` is DERIVED here, never taken from the model (which is not
+  // even asked for it). Counting is the app's arithmetic.
   const materialCount = enrichedFindings.filter((f) => f.impact === 'material').length;
   // A bound is only a truncation when something was actually left out — an
   // input of exactly MAX_RFIS is complete, not truncated.
@@ -260,7 +280,8 @@ async function execute(input: RfiImpactReviewInput, context: SkillExecutionConte
     findings: enrichedFindings,
     materialCount,
     reviewSummary: {
-      reviewedRfis: unresolved.length,
+      // Coverage was validated above, so every supplied RFI was reviewed.
+      reviewedRfis: enrichedFindings.length,
       totalUnresolved: allUnresolved.length,
       reviewedTasks: relevantTasks.length,
       totalRelevantTasks: candidateTasks.length,
