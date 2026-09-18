@@ -460,7 +460,73 @@ async function main() {
     }
     console.log('[e2e] entity preflight reference columns ✓');
 
-    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts and the entity-preflight reference columns verified end-to-end.');
+    // ── Atlas Commitments UI (ATLAS_EVOLUTION_PLAN.md Delivery 1B) ──
+    //
+    // Read-only visibility over `scheduled_intents`. The point is not
+    // styling — it is proving the real vertical slice: a row seeded through
+    // the SAME canonical `scheduled_intent_create` command `intentRunner.ts`
+    // itself calls, read back through the live IPC bridge, rendered in the
+    // real AutonomousAgentPanel, and — the specific thing worth pinning —
+    // associated with the CORRECT project by name, never a raw id and never
+    // silently reattached to a different one.
+    console.log('[e2e] seeding a scheduled intent and asserting it renders under the correct project …');
+    const intent = await invoke(driver, 'scheduled_intent_create', {
+      data: {
+        projectId: project.id,
+        title: 'E2E — Fylgjast með steypuprófunum',
+        detail: 'Created by the smoke test to verify Atlas Commitments renders it.',
+        fireAt: Date.now(),
+      },
+    });
+    if (!intent?.id) throw new Error('scheduled_intent_create returned no id');
+    if (intent.status !== 'pending') {
+      throw new Error(`a freshly created intent must be pending, got "${intent.status}"`);
+    }
+
+    await driver.executeScript("window.location.hash = '#/';");
+    const header = await driver.wait(
+      until.elementLocated(By.xpath("//h3[contains(text(),'Autonomous Agent')]/ancestor::div[@role='button'][1]")),
+      20000,
+      'Autonomous Agent panel header not found on the dashboard',
+    );
+    // The Commitments section lives inside the panel's collapsible body —
+    // collapsed by default, so it is not merely absent from the DOM until
+    // opened; assert that explicitly before clicking, or a future default
+    // change (isExpanded starting true) would silently defeat this check.
+    const collapsedRows = await driver.findElements(By.css('[data-testid="atlas-commitment-row"]'));
+    if (collapsedRows.length !== 0) {
+      throw new Error('commitment rows are present before the panel is expanded — isExpanded default changed?');
+    }
+    await header.click();
+
+    // Locating the element is not enough — the panel's body animates in via
+    // Framer Motion (height 0 -> auto, 0.2s), and `getText()` on an element
+    // mid-transition can return "" even though the element already exists
+    // in the DOM with the right attributes. Poll for non-empty text rather
+    // than a fixed sleep tied to one hardcoded animation duration.
+    const rowSelector = By.css(`[data-testid="atlas-commitment-row"][data-intent-id="${intent.id}"]`);
+    let rowText = '';
+    await driver.wait(async () => {
+      const els = await driver.findElements(rowSelector);
+      if (els.length === 0) return false;
+      rowText = await els[0].getText();
+      return rowText.length > 0;
+    }, 20000, 'the seeded scheduled intent did not render (with text) in Atlas Commitments');
+    if (!rowText.includes('E2E — Fylgjast með steypuprófunum')) {
+      throw new Error(`commitment row rendered without its title: ${JSON.stringify(rowText)}`);
+    }
+    if (!rowText.includes('E2E Smoke Project')) {
+      throw new Error(
+        `commitment row did not show the correct project name — got: ${JSON.stringify(rowText)}. ` +
+        `Showing the wrong project (or a raw id) here is exactly the failure this scenario exists to catch.`,
+      );
+    }
+    if (rowText.includes(project.id) || rowText.includes(intent.id)) {
+      throw new Error(`a raw UUID leaked into the rendered row: ${JSON.stringify(rowText)}`);
+    }
+    console.log('[e2e]   Atlas Commitments ✓ (seeded intent rendered, correct project name, no raw ids)');
+
+    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns and the Atlas Commitments UI verified end-to-end.');
   } catch (err) {
     failed = true;
     console.error('\n[e2e] ❌ SMOKE TEST FAILED:', err?.message || err);

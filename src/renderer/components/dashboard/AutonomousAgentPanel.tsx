@@ -42,6 +42,7 @@ import { Switch } from '../ui/switch';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { AgentActionLog } from './AgentActionLog';
+import { AtlasCommitmentsSection } from './AtlasCommitmentsSection';
 import { ApprovalCard } from '../ai/ApprovalCard';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { executeApprovedAction } from '../../lib/autonomousAgent/executionLayer';
@@ -681,6 +682,13 @@ export function AutonomousAgentPanel() {
                 </p>
                 <AgentActionLog maxEntries={10} />
               </div>
+
+              {/* Atlas Commitments — what Atlas is watching, forward-looking
+                  counterpart to the action log above. Read-only; see
+                  AtlasCommitmentsSection.tsx. Rendered regardless of
+                  isEnabled — a commitment can exist independently of
+                  whether the loop is currently running. */}
+              <AtlasCommitmentsSection />
             </div>
           </motion.div>
         )}
