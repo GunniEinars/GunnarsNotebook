@@ -1291,6 +1291,22 @@ This is the "one executor" rule (`toolExecutor`, `rendererToolBridge`) applied t
   `skillId`, `skillLookaheadDays`; its input is validated at CREATION time against the same
   `inputSchema` the executor uses at FIRE time, so a Routine cannot be created with input
   guaranteed to fail on its first cycle.
+- **`rfi_impact_review` requires FULL coverage.** The prompt contract is exactly one finding per
+  RFI supplied, and the app now verifies it: an invented id, a duplicate finding, or an OMITTED RFI
+  each rejects the whole result as `invalid_output`. An omitted RFI is not evidence of "no impact",
+  so treating a partial reply as complete would convert a model failure into a substantive
+  professional judgement. `materialCount` is **derived** from the validated findings and is not even
+  asked of the model — counting is the app's arithmetic, so a model summary field can never
+  contradict it. The only path that renders "No unresolved RFIs found…" is genuinely zero
+  unresolved RFIs retrieved (which short-circuits before any model call).
+- **Absent ≠ failed project reference.** For both `run_skill` and a skill-backed Routine, a project
+  reference the CALL supplied but that did not resolve — ambiguous, unknown, or a lone bad id —
+  **refuses**; only "the call named no project at all" may inherit the active route. `run_skill`
+  uses the canonical `resolveTargetProject` and its own `source` (`'explicit'` vs a fallback tier)
+  to make that distinction, so no second resolver was created and `resolveProjectRef`'s
+  degrade-to-unscoped contract for its read callers is untouched. This closes the F-1 class hole
+  where a 4B's slightly-wrong `_projectName` silently retargeted a Skill — and, worse, was
+  **persisted** as a Routine's project and reused on every recurrence.
 - **A Routine tells the user only when the Skill found something.** A deadline review with nothing
   overdue, or an RFI review with nothing material, reschedules **silently** (§19/§22). A failed
   Skill on a Routine reschedules (transient, not a reason to stop watching); on a one-shot it
@@ -1301,23 +1317,33 @@ This is the "one executor" rule (`toolExecutor`, `rendererToolBridge`) applied t
   `action` parameter, so nothing could create either one, and the runner never implemented them
   (anything other than `notify` fell through and was reported as fired). Confirmed unused repo-wide
   and deleted.
-- **Project scope for `run_skill` (and a skill-backed Routine) falls back to the active project.**
-  `resolveProjectRef` deliberately treats "no project named" as a safe UNSCOPED outcome — right for
-  its `list_*` callers, wrong for a project-scoped Skill that cannot run without a project. Both
-  paths therefore fall back through `trustedProjectScope`, which itself withholds that fallback for
-  an AMBIGUOUS turn scope, so ambiguity still refuses rather than guessing.
 - **Audit findings (all fixed before commit).** A first pass had made the DERIVED fields required
   from the model's own reply (rejecting every real response; the tests hid it by putting them in
   the mock); `truncated` fired at exactly `MAX_RFIS` though nothing was dropped; a Routine did not
   thread its cycle clock into the Skill; and `run_skill` refused with "requires a project" when
   typed on a project page.
+- **Independent review blockers (all fixed).** The review that gated this delivery found four
+  defects, each now fixed with a non-vacuous witness: (1) an incomplete/empty model reply was
+  accepted as a clean "nothing found" review — now `invalid_output`; (2) `run_skill` could
+  substitute the active project after a failed call-level `_projectName` — now refuses; (3) the same
+  on Routine creation, where the wrong project would be **persisted** — now creates nothing; (4)
+  `linkedOnly` lacked `isOpenTask`, so a completed/archived task linked to an RFI reached the model
+  as near-term work — now excluded like `nearTerm`. Each was proven by reverting the fix and
+  watching the new test fail.
+- **Known non-blocking debt (deferred, recorded).** The review's non-blocking findings are tracked
+  for a Delivery 3 follow-up, not fixed here: the N+1 `entityLink.list` calls in `rfi_impact_review`,
+  unbounded `deadline_review` output, the duplicated `skillId → renderer` dispatch, the
+  bounded-model routing duplication vs `routedChat`, the unused `turnId` context field, the unread
+  `reviewSummary`/`dueAt` output fields, `telegram_failed` being counted as `fired`, and model
+  free-text rendered into alerts.
 - Guards: `skillExecutor.test.ts` (the executor contract against two fake Skills),
-  `skillRegistry.test.ts`, `deadlineReview.test.ts`, `rfiImpactReview.test.ts` (including the
-  model-vs-derived split and the truncation boundary), `intentRunner.test.ts`'s `run_skill` section,
-  `projectNameAmbiguity.test.ts` section W (the real executor end-to-end),
+  `skillRegistry.test.ts`, `deadlineReview.test.ts`, `rfiImpactReview.test.ts` (model-vs-derived
+  split, full-coverage contract, truncation boundary, open-work-only linkage),
+  `intentRunner.test.ts`'s `run_skill` section, `projectNameAmbiguity.test.ts` section W (the real
+  executor end-to-end, including absent-vs-failed for both `run_skill` and Routine creation),
   `atlasRuntime.test.ts` (both runtimes + the derived enum), and `atlas-e2e.mjs` Part 16 (real chat
-  turn → action parse → executor → real SQLite → rendered review). **Not yet measured:** the
-  local-4B end-to-end benchmark.
+  turn → action parse → executor → real SQLite → rendered review). **Still outstanding:** the native
+  Part 16 run and the local-4B end-to-end benchmark.
 
 
 ### The graph needs edges — `entity_links` (v25)

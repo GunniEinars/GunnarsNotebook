@@ -1128,7 +1128,8 @@ The delivery was audited end-to-end before commit, and the audit was **not** cos
 
 ### Test results
 
-`npx tsc --noEmit` — 0 errors. `npm run test` — full suite green (**1736 passed / 96 files**).
+`npx tsc --noEmit` — 0 errors. `npm run test` — full suite green (**1749 passed / 96 files** after
+the review-blocker remediation; 1736 at first Delivery 3 commit).
 `cargo test -- --skip export_bindings --test-threads=1` — **126 passed / 0 failed / 4 ignored**
 (the `operator.rs` change is a doc comment only; the count matches Delivery 2's baseline).
 
@@ -1139,8 +1140,9 @@ rendering), `rfiImpactReview.test.ts` (routing, JSON tolerance, reference validi
 non-vacuous model-vs-derived split, truncation boundary), `intentRunner.test.ts` (the run_skill
 dispatch matrix, the clock/scope passed into the Skill, the removed legacy actions),
 `projectNameAmbiguity.test.ts` section W (the real executor end-to-end: resolved project, name
-resolution, the active-project fallback, an unknown Skill), `atlasRuntime.test.ts` (run_skill
-advertised on both runtimes and every registered Skill reachable through the derived enum).
+resolution, the active-project fallback, absent-vs-failed references for both `run_skill` and
+Routine creation, an unknown Skill), `atlasRuntime.test.ts` (run_skill advertised on both runtimes
+and every registered Skill reachable through the derived enum).
 
 ### What native E2E does and does not prove
 
@@ -1153,6 +1155,56 @@ Routine evaluation cycle from native E2E (that needs a controlled clock; `intent
 proves the evaluation and dispatch deterministically). It has **not been run in this environment** —
 the native harness needs a fresh release build plus `tauri-driver`/`msedgedriver`; it is the next
 gate, not a passed one.
+
+### Remediation — the four review blockers (all fixed)
+
+An independent review gated this delivery at **FIX BEFORE GATES** and found four defects, each
+fixed with a non-vacuous witness (revert the fix, watch the new test fail, restore):
+
+1. **`rfi_impact_review` could report a false negative as a clean review.** The model-output schema
+   accepted `{"findings":[]}` even with 15 RFIs supplied; the final render then said *"No unresolved
+   RFIs found for this project."* and a Routine stayed silent — a model failure converted into a
+   substantive professional judgement. The contract now requires **exactly one finding per supplied
+   RFI**: an unknown id, a duplicate, or an OMITTED RFI each reject the whole result as
+   `invalid_output`. `materialCount` is **derived** from the validated findings and is no longer
+   even asked of the model (so no model summary field can contradict it), and
+   `reviewSummary.reviewedRfis` reflects what was actually reviewed. The only way to reach the
+   empty-review message is now genuinely zero unresolved RFIs retrieved, which short-circuits
+   before any model call.
+   *Pre-fix evidence:* with 3 RFIs supplied and zero findings, `execute()` **resolved** with
+   `{findings: []}` instead of throwing.
+2. **Interactive `run_skill` could substitute the active project after a failed call-level
+   `_projectName`.** `resolveProjectRef` degrades `ambiguous`/`name-not-found`/lone-bad-id to
+   `{ok:true, id:undefined}`, which was indistinguishable from "nothing was named". **Absent ≠
+   failed**: a reference the call supplied but that did not resolve now refuses. The handler uses
+   the canonical `resolveTargetProject` and its own `source` (`'explicit'` vs a fallback tier) to
+   make the distinction, so no second resolver was introduced and `resolveProjectRef`'s
+   degrade-to-unscoped contract for its read callers is untouched. An AMBIGUOUS/EXPLICIT_UNRESOLVED
+   turn scope refuses with the shared R-1 message.
+   *Pre-fix evidence:* active Project Y + `_projectName` unknown X ran the Skill against **Y**
+   ("No overdue or near-term obligations found…").
+3. **The same hole on Routine creation was worse — it persisted the wrong project.** A commitment's
+   `projectId` is trusted for every future occurrence, so a failed explicit reference now creates
+   **nothing** rather than storing the active project.
+   *Pre-fix evidence:* active Y + a Routine naming unknown X created **1 row** (persisted with Y).
+4. **Completed/archived tasks linked to an RFI reached the model as near-term work.** `nearTerm`
+   applied `isOpenTask` but `linkedOnly` did not, so a finished task could drive a `material`
+   verdict. `linkedOnly` now asks the same predicate.
+   *Pre-fix evidence:* the model prompt contained `- id: t-done | … | status: done …`.
+
+**Final contracts.** Model output = `{findings:[{rfiId, impact, reasons, affectedTaskIds,
+recommendedNextStep}]}` only; the app derives `label`, `materialCount`, `reviewSummary` and
+`truncated`. Coverage, reference validity and duplicate rejection are all-or-nothing. Project scope
+for a Skill is only ever inherited when the call named **no** project; any supplied-but-unresolved
+reference refuses.
+
+**Deferred non-blocking findings** (recorded for a Delivery 3 follow-up, deliberately not fixed in
+the blocker pass): the N+1 `entityLink.list` calls in `rfi_impact_review` (one per RFI, though
+`entity_link_list` has a project-wide arm); unbounded `deadline_review` output with no
+`truncated` flag; the duplicated `skillId → renderer` dispatch in `intentRunner` and
+`toolExecutor`; the bounded-model routing duplication vs `routedChat`; the unused
+`SkillExecutionContext.turnId`; the unread `reviewSummary`/`dueAt` output fields; `telegram_failed`
+counted as `fired`; and model free-text rendered into alerts.
 
 ### Honest remaining gaps
 
