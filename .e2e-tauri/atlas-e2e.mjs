@@ -1009,6 +1009,106 @@ async function scenarioRunSkillDeadlineReview(driver) {
     'both real task rows survived the Skill execution (the IPC/SQLite path ran for real, not mocked)');
 }
 
+// Part 16b — an EXPLICIT but unresolved project reference must REFUSE.
+// The B2 remediation, exercised through the live desktop path: with Project Y
+// open, a `run_skill` whose OWN `_projectName` does not resolve must never
+// silently run against Y. Two probes: an unknown name, and a genuinely
+// ambiguous one (a substring shared by two real projects).
+async function scenarioRunSkillExplicitRefusal(driver) {
+  const scenario = 'Part16b-run-skill-explicit-refusal';
+  const y = await invoke(driver, 'project_create', { data: { name: 'E2E Skill Refusal Y', status: 'active' } });
+  await invoke(driver, 'task_create', {
+    data: { title: 'E2E-REFUSAL — Óyfirstaðið verk', projectId: y.id, status: 'todo', dueDate: Date.now() - 86_400_000 },
+  });
+  // Two real projects sharing a substring, so 'E2E Alfa' is AMBIGUOUS rather
+  // than merely unknown.
+  await invoke(driver, 'project_create', { data: { name: 'E2E Alfa Hús', status: 'active' } });
+  await invoke(driver, 'project_create', { data: { name: 'E2E Alfa Hús 2', status: 'active' } });
+
+  await navigateToProject(driver, y.id, y.name);
+  await openAtlasPanel(driver);
+
+  // (1) UNKNOWN name, with Project Y wide open as the active route.
+  await fakeReset();
+  await fakeQueue(
+    'Running that now.\n```action\n' +
+      JSON.stringify({ name: 'run_skill', args: { skillId: 'deadline_review', _projectName: 'E2E Nonexistent Projekt XYZ' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'Run deadline review for E2E Nonexistent Projekt XYZ');
+  let reply = await lastAssistantMessageText(driver);
+  check(scenario, !reply.includes('Overdue'), 'an UNKNOWN project reference did NOT run the review against the open project');
+  check(scenario, !reply.includes('E2E-REFUSAL — Óyfirstaðið verk'), "the open project's own overdue work never entered the reply");
+  check(scenario, /nothing was changed/i.test(reply), `the unknown reference was refused, not guessed ("${reply.trim().slice(0, 90)}")`);
+
+  // (2) AMBIGUOUS name — 'E2E Alfa' resolves to more than one real project.
+  await fakeReset();
+  await fakeQueue(
+    'Running that now.\n```action\n' +
+      JSON.stringify({ name: 'run_skill', args: { skillId: 'deadline_review', _projectName: 'E2E Alfa' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'Run deadline review for E2E Alfa');
+  reply = await lastAssistantMessageText(driver);
+  check(scenario, !reply.includes('Overdue'), 'an AMBIGUOUS project reference did NOT run the review against the open project');
+  check(scenario, /nothing was changed/i.test(reply), 'the ambiguous reference was refused rather than resolved to a guess');
+}
+
+// Part 16c — RFI bounded-inference Skill, real executable path.
+// A scripted COMPLETE reply (one finding per supplied RFI) must be accepted,
+// deterministically enriched and rendered with human labels; a scripted
+// INCOMPLETE reply (fewer findings than RFIs) must FAIL the Skill, never render
+// as a clean "nothing found".
+async function scenarioRunSkillRfiImpactReview(driver) {
+  const scenario = 'Part16c-run-skill-rfi-impact';
+  const project = await invoke(driver, 'project_create', { data: { name: 'E2E RFI Impact Project', status: 'active' } });
+  const r1 = await invoke(driver, 'rfi_create', {
+    data: { projectId: project.id, rfiNo: 'RFI-9001', subject: 'Steypa í varðveisluhúsi', status: 'under_review' },
+  });
+  const r2 = await invoke(driver, 'rfi_create', {
+    data: { projectId: project.id, rfiNo: 'RFI-9002', subject: 'Lagnaleiðir í kjallara', status: 'under_review' },
+  });
+  const task = await invoke(driver, 'task_create', {
+    data: { title: 'E2E-RFI — Steypuvinna', projectId: project.id, status: 'todo', dueDate: Date.now() + 5 * 86_400_000 },
+  });
+
+  await navigateToProject(driver, project.id, project.name);
+  await openAtlasPanel(driver);
+
+  // (1) COMPLETE, valid model output — one finding per RFI supplied.
+  await fakeReset();
+  await fakeQueue(
+    'Reviewing the RFIs now.\n```action\n' +
+      JSON.stringify({ name: 'run_skill', args: { skillId: 'rfi_impact_review', lookaheadDays: 14 } }) +
+      '\n```',
+    JSON.stringify({
+      findings: [
+        { rfiId: r1.id, impact: 'material', reasons: ['blocks the pour'], affectedTaskIds: [task.id], recommendedNextStep: 'Answer before the pour' },
+        { rfiId: r2.id, impact: 'none', reasons: [], affectedTaskIds: [] },
+      ],
+    }),
+  );
+  await sendChatMessage(driver, 'Review the RFIs on this project for schedule impact');
+  let reply = await lastAssistantMessageText(driver);
+  check(scenario, /may materially affect/i.test(reply), 'a COMPLETE model reply was accepted and rendered as a material finding');
+  check(scenario, reply.includes('RFI-9001 — Steypa í varðveisluhúsi'), 'the derived human label (ref — subject) is rendered');
+  check(scenario, !reply.includes(r1.id), 'no raw RFI UUID leaked into the rendered review');
+
+  // (2) INCOMPLETE model output — one finding for two RFIs must fail.
+  await fakeReset();
+  await fakeQueue(
+    'Reviewing the RFIs now.\n```action\n' +
+      JSON.stringify({ name: 'run_skill', args: { skillId: 'rfi_impact_review', lookaheadDays: 14 } }) +
+      '\n```',
+    JSON.stringify({ findings: [{ rfiId: r1.id, impact: 'none', reasons: [], affectedTaskIds: [] }] }),
+  );
+  await sendChatMessage(driver, 'Review the RFIs once more for schedule impact');
+  reply = await lastAssistantMessageText(driver);
+  check(scenario, /could not run/i.test(reply), 'an INCOMPLETE model reply FAILED the Skill instead of rendering');
+  check(scenario, /reviewed 1 of 2/i.test(reply), 'the failure names the real coverage gap (1 of 2)');
+  check(scenario, !/may materially affect/i.test(reply), 'an incomplete reply was NOT rendered as a review');
+}
+
 // ════════════════════════════════════════════════════════════════════════
 
 async function main() {
@@ -1075,6 +1175,8 @@ async function main() {
       ['Part 14 — project identity conflict (F-1c, projectId vs _projectName)', scenarioProjectIdentityConflict],
       ['Part 15 — Round 4 (F-28 recovery deletion, F-29 preflight, F-30 trusted scope)', scenarioRound4ProjectScope],
       ['Part 16 — run_skill → deadline_review end-to-end through real IPC/SQLite', scenarioRunSkillDeadlineReview],
+      ['Part 16b — run_skill: an explicit but unresolved project reference refuses', scenarioRunSkillExplicitRefusal],
+      ['Part 16c — run_skill → rfi_impact_review: complete accepted, incomplete fails', scenarioRunSkillRfiImpactReview],
     ];
 
     for (const [label, fn] of scenarios) {

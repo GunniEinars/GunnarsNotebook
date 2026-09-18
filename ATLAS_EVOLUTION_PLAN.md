@@ -1217,3 +1217,126 @@ counted as `fired`; and model free-text rendered into alerts.
   named in the contract but nothing produces it, stated rather than faked). Both are deliberate
   bounds, not omissions.
 
+---
+
+## Delivery 3 — Gates A and B
+
+### Gate A — native Part 16: **PASSED**
+
+Fresh release build from **HEAD `0b3e9c8`** (v3.57.0) via `build.ps1` — frontend + Rust, not an
+older executable. All pre-existing native suites green on that binary: `smoke.mjs` (boot → IPC →
+five register vocabularies → multi-project isolation → document library → both search contracts →
+entity preflight → Commitments UI → Routine Pause/Resume/Cancel), `atlas-e2e.mjs`, and
+`atlas-e2e-failures.mjs`.
+
+Part 16 was extended from one case to three, all through the real desktop path (real chat panel,
+real action parsing, real executor, real IPC/SQLite):
+
+- **16a — interactive deterministic Skill, no model-supplied project.** A scripted `run_skill`
+  action block carrying **no `projectId`** while Project A is open → the trusted active project is
+  inherited, `deadline_review` runs against Project A's real row, and the rendered review reaches
+  the chat panel. Proves Atlas does not depend on the model echoing a UUID.
+- **16b — an explicit but unresolved project reference REFUSES.** With Project Y open, a
+  `_projectName` that is *unknown* → `Error: could not find a project matching "…". Nothing was
+  changed.`; a *genuinely ambiguous* name (a substring of two real projects) is likewise refused.
+  In both cases Y's own overdue work never entered the reply — the active project was **not**
+  substituted. This is the live-desktop proof of the B2 remediation.
+- **16c — RFI bounded Skill, complete accepted and incomplete refused.** A scripted COMPLETE reply
+  (one finding per supplied RFI) is accepted, deterministically enriched and rendered with the
+  derived human label (`RFI-9001 — Steypa í varðveisuhúsi`) and **no raw UUID**; a scripted
+  INCOMPLETE reply (1 finding for 2 RFIs) fails the Skill with *"Could not run … reviewed 1 of 2"*
+  instead of rendering as a clean "nothing found". This is the live-desktop proof of B1.
+
+**Routine → Skill** (`atlas-e2e-routine-skill.mjs`, new): `intentRunner` has no "run now" hook, so
+the harness seeds a DUE `run_skill(deadline_review)` Routine scoped to Project A, closes the app,
+and reboots — the loop's deterministic 15 s startup tick then evaluates it for real. 9/9 assertions:
+the row fired and **advanced exactly one occurrence** to the next daily slot, stayed `pending`
+(active), kept `commitment_kind=routine`, ran against the **stored canonical project A**, and its
+`resultSummary` was `Overdue (1):` — Project A's overdue work, not the empty sibling Project B,
+which was untouched and had no reattached row.
+
+No production defect was found by Gate A.
+
+### Gate B — real `qwen3.5:4b`: measured, and local interactive Skill use is NOT viable
+
+Run against the real model — `Qwen3.5-4B-Q4_K_M.gguf` loaded by the app's OWN `llama-server` with
+the production launch args (threads 8, ctx 16384, `--jinja --reasoning off --reasoning-budget 512`),
+`model_path` confirmed from `/props`. Nothing mocked.
+
+**The app's own watchdog aborted most turns first.** At the shipped TTF budget the local first-token
+(~100–140 s measured) sits at or beyond the deadline (`getLocalPolicy().ttfConfig`, EMA floor
+90–150 s), so turn after turn returned *"The local AI model did not respond in time"* before the
+model ever answered. That is a finding in itself — **on this CPU, interactive local turns abort at
+the shipped budget** — but it makes the benchmark invalid, so the watchdog was widened
+**temporarily** (a config value in `models.ts` only; reverted, never committed) and the gates
+re-run. The model, prompts and catalogue were untouched; only the abort threshold moved.
+
+**B1 — tool selection: 0/16.** Sixteen ordinary deadline/RFI requests (8 + 8, Icelandic and
+English, e.g. *"Review the deadlines on this project."* / *"Fara yfir fresti á þessu verkefni."* /
+*"Are any open RFIs a risk to upcoming work?"*). **Not one selected `run_skill`.** 14 were prose, 2
+were refusal-shaped; zero were aborted by TTF in the widened run.
+
+**B2 — `rfi_impact_review`: 0/4.** Four controlled datasets (simple / mixed-material with a DONE
+task linked / no-material / upper-bound 16 RFIs > the 15 cap). The Skill was **never selected**, so
+the bounded inference never ran and neither coverage nor enrichment could be observed through the
+app. The B1 coverage validator is irrelevant here — selection failed first.
+
+**Latency:** min 105 s, median 194 s, max 338 s per interactive turn.
+
+**Representative failure modes** (the model answered from prose/snapshot, and invented specifics):
+*"Done — fetched task list … I cannot see the specific deadline dates"*; *"found 3 open RFIs … RFI
+#124 'Styrklei…'"* and *"rfi-001, rfi-002, rfi-003 regarding concrete mix ratios, reinforcement
+spacing…"* — **none of those rows exist** (the seeded RFIs are `RFI-B01`, `RFI-B01`, `RFI-S01`,
+`RFI-C01…`); one malformed turn ended *"_(Action could not be completed…)_"*.
+
+**Honest caveat:** this measures the model *through the app's* production prompt; the TTF widening
+changes only the watchdog. B2's bounded-inference contract was not exercised on the 4B because the
+Skill was never reached.
+
+### Answers
+
+1. **Is `run_skill` reliable enough for local interactive Atlas?** **No — 0/16.**
+2. **Is bounded `rfi_impact_review` reliable on Qwen3.5-4B?** **Not reachable.** The model must
+   select the tool first and never did, so the Skill's own contract is unmeasured on the 4B through
+   the app.
+3. **Does local execution need a simpler contract?** The failure is **selection, not the Skill
+   contract**. A deterministic entry point (a UI action, or the Routine path — already proven to
+   work locally in Gate A) sidesteps it entirely.
+4. **Is cloud escalation warranted?** **Yes.** The app already routes interactive turns to cloud
+   when configured (v3.49.0); Skills should rely on that rather than on local tool choice.
+5. **Does the evidence support the bounded-worker hypothesis?** **In principle, but it is unproven
+   for inference.** The deterministic `deadline_review` Routine does run on the 4B locally (Gate A);
+   what remains unmeasured is the bounded *inference* Skill, and any worker benchmark must first be
+   reachable by a deterministic invocation path.
+
+### Delivery 3 decision
+
+**DELIVERY 3 NEEDS ONE MORE REMEDIATION.**
+
+The architecture is present and Gate A proves both the interactive and Routine Skill paths work end
+to end. The problem is the **local interactive contract**: `run_skill` is advertised on the local
+surface (`LOCAL_TOOL_NAMES`) yet **0/16** local turns reached it, and the shipped TTF aborts most
+local interactive turns before the first token anyway. Advertising a capability the local model
+cannot deliver is the same class of defect as a tool advertised to nobody. This is a scoping/
+hardening gap, not an architecture change — and it must not be fixed by loosening the coverage
+validator, retrying, or injecting project ids.
+
+### Delivery 4 recommendation
+
+**C — Skill hardening**, narrowly:
+
+- Stop advertising `run_skill` as a local *interactive* capability on this hardware — scope it to
+  cloud chat and the Routine path (which works), or
+- reconcile the local TTF budget with measured prefill so local interactive turns stop aborting
+  (the `MODELS.TTF`/`getLocalPolicy()` figures assume 30 tok/s; this machine measured ~27 unthrottled
+  and lower when hot), and
+- give Skills a **deterministic entry point** (the Routine path already is one; a UI action would
+  cover the interactive case) so invocation never depends on a 4B's tool choice.
+
+Not **A** (event triggers): triggering Skills reactively adds little while interactive invocation is
+unreliable and the Routine path already covers the scheduled case. Not **B** (bounded-worker
+benchmark): the bounded *inference* contract was not reached, and a worker benchmark needs a
+deterministic invocation path first — which is part of C.
+
+
+

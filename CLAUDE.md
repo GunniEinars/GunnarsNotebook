@@ -1336,6 +1336,18 @@ This is the "one executor" rule (`toolExecutor`, `rendererToolBridge`) applied t
   bounded-model routing duplication vs `routedChat`, the unused `turnId` context field, the unread
   `reviewSummary`/`dueAt` output fields, `telegram_failed` being counted as `fired`, and model
   free-text rendered into alerts.
+- **Gate A (native) is green; Gate B (real local 4B) says local interactive Skill use is NOT
+  viable.** On a fresh build, Part 16a/16b/16c and a Routine→Skill harness prove the interactive
+  and scheduled paths work end to end (active-project inheritance, explicit-unresolved refusal,
+  complete-vs-incomplete RFI review, occurrence advancing exactly once). But against the real
+  `qwen3.5:4b`, **0 of 16** ordinary deadline/RFI requests selected `run_skill` (14 prose, 2
+  refusal-shaped) and 0/4 RFI cases reached the bounded Skill at all; interactive turns took
+  105–338 s, and the app's own TTF budget (~90–150 s) aborts most of them before the first token.
+  **Do not treat `run_skill` as a working local interactive capability**: it is advertised in
+  `LOCAL_TOOL_NAMES` but is not reliably reachable. Cloud chat and the Routine path are where it
+  actually works. Fixing this is Delivery 3's remaining remediation — a scoping/TTF change, never
+  loosening the coverage validator or injecting project ids. (Gate B was run with the TTF watchdog
+  temporarily widened, reverted and never committed.)
 - Guards: `skillExecutor.test.ts` (the executor contract against two fake Skills),
   `skillRegistry.test.ts`, `deadlineReview.test.ts`, `rfiImpactReview.test.ts` (model-vs-derived
   split, full-coverage contract, truncation boundary, open-work-only linkage),
