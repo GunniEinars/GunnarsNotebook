@@ -1372,8 +1372,53 @@ This is the "one executor" rule (`toolExecutor`, `rendererToolBridge`) applied t
   `intentRunner.test.ts`'s `run_skill` section, `projectNameAmbiguity.test.ts` section W (the real
   executor end-to-end, including absent-vs-failed for both `run_skill` and Routine creation),
   `atlasRuntime.test.ts` (both runtimes + the derived enum), and `atlas-e2e.mjs` Part 16 (real chat
-  turn → action parse → executor → real SQLite → rendered review). **Still outstanding:** the native
-  Part 16 run and the local-4B end-to-end benchmark.
+  turn → action parse → executor → real SQLite → rendered review). **Both gates are closed:** the
+  native Part 16 run passed, and the local-4B worker benchmark is recorded separately in
+  `ATLAS_LOCAL_WORKER_BENCHMARK.md` (the bounded-worker hypothesis was rejected on evidence).
+
+### Atlas semantic event triggers — one commitment primitive, two activations (Delivery 5)
+
+A semantic event is a **deterministic fact emitted by application code**, not a model interpretation
+and not a second Atlas identity. It exists so Atlas does not have to rescan a project to rediscover
+what changed — the mutating code already knows.
+
+- **One origin.** `emitDataChanged()` is still the ONE write boundary; it gained an OPTIONAL `change`
+  argument (`previous`/`current`/`origin`/`correlationId`). Handlers that already hold real
+  before/after pass it and one semantic event is derived. A handler that cannot emits nothing — **a
+  precise event is never guessed from an id alone.** `DATA_CHANGED_EVENT` keeps its ~155 emit sites
+  and its broad-refresh role; this layer sits beside it.
+- **One vocabulary.** `lib/autonomousAgent/domainEvents.ts` owns the 10 event types and their
+  labels. Ten, deliberately: `task.created|completed|due_date_changed|updated`, `rfi.created|
+  status_changed|updated`, `risk.created|status_changed`, `deliverable.status_changed`. There is no
+  `risk.updated`/`deliverable.updated` — a non-status edit of either has no trigger anyone asked for.
+- **Exactly ONE event per logical mutation, most specific wins.** A task completed *and* re-dated in
+  one edit is `task.completed`, not two events. `*.updated` means "some other edit". Do not start
+  emitting both, or one user action fires two Routines.
+- **One evaluation owner.** `lib/autonomousAgent/eventTriggers.ts` matches; `intentRunner.ts`
+  evaluates. `evaluateEventTriggeredCommitment` reuses the SAME claim CAS, `conditionStillHolds`,
+  `performIntentAction` and project-lifecycle rule as a scheduled Routine. **Never add a second
+  action executor** for events.
+- **Armed, not scheduled.** An event watch is `commitment_kind='routine'` + `trigger_kind='event'`
+  and has NO cadence: a firing stamps `fired_at`/`result_summary` and **stays pending** with its
+  `fire_at` unchanged. Listed in the Commitments UI under **Watching**, never as "recurring/next".
+- **`scheduled_intent_due()` filters `trigger_kind='schedule'`.** That filter is as load-bearing as
+  the schema columns — without it the scheduled path picks up every event watch and releases it.
+- **Absent ≠ wildcard.** Every event carries the canonical `projectId` and `entityId` the mutation
+  owner resolved. A commitment with no `projectId` matches nothing. The model may only propose an
+  event type and a record NAME; `watch_for_event` resolves the name to a canonical id and **stores
+  only the id** — an ambiguous or unmatched name is refused, never guessed.
+- **Idempotency = `(commitmentId, eventId)`**, in memory, once per session. Ephemeral by design
+  (documented): no durable queue, and an event that happens while the app is closed does not fire
+  later — the scheduled/autonomous cycle is the safety net.
+- **Loop prevention is correlation, not hope.** An event caused by a commitment's own action carries
+  `correlationId = <that commitment>` and the dispatcher refuses to fire that same commitment on it.
+  `origin: 'atlas'` alone is deliberately NOT enough — Atlas completing a task *should* be able to
+  trigger a *different* watch.
+- **Lifecycle.** `startEventTriggers()`/`stopEventTriggers()` are owned by
+  `AutonomousAgent.start()`/`stop()`, so a disabled agent really is disabled.
+- Guards: `delivery5Events.test.ts` (derivation, matching, wrong-project, idempotency, loop
+  prevention — both directions), `commitmentsDisplay.test.ts`, and `atlas-e2e.mjs` **Part 18** (real
+  tool call → real mutation → one occurrence → sibling project untouched).
 
 
 ### The graph needs edges — `entity_links` (v25)

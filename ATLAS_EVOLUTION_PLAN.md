@@ -1490,5 +1490,177 @@ unreliable and the Routine path already covers the scheduled case. Not **B** (bo
 benchmark): the bounded *inference* contract was not reached, and a worker benchmark needs a
 deterministic invocation path first — which is part of C.
 
+---
+
+# Delivery 5 — Semantic Event Triggers
+
+**Objective:** let Atlas respond to meaningful application events instead of only schedules and broad
+`DATA_CHANGED_EVENT` wake-ups. No Missions, no workers, no replacement of the autonomous loop, no
+second execution engine.
+
+## Architecture — where events originate, and who owns them
+
+```text
+application mutation
+      ↓  emitDataChanged(detail, change?)          <- the ONE write boundary
+semantic event (derived, exactly one)              <- lib/autonomousAgent/domainEvents.ts
+      ↓  publishDomainEvent
+trigger matcher                                    <- lib/autonomousAgent/eventTriggers.ts
+      ↓  matchesDomainEvent
+commitment (scheduled_intents, trigger_kind='event')
+      ↓  evaluateEventTriggeredCommitment          <- intentRunner.ts (the ONE evaluation owner)
+condition (already existed) → action (already existed) → policy → wasApplied → delivery
+```
+
+- **Origin.** `emitDataChanged()` — already the app's single write boundary — gained an OPTIONAL
+  `change` argument. When a handler can supply the bounded before/after it already holds, the same
+  call derives exactly one semantic event. The call sites that cannot are untouched and emit nothing
+  semantic: **a precise event is never invented from an id alone.**
+- **`DATA_CHANGED_EVENT` is not replaced.** Its ~155 emit sites and its broad-refresh / legacy /
+  safety-net role are unchanged. The semantic layer sits beside it.
+- **Ownership.** Vocabulary + derivation in `domainEvents.ts`; matcher, idempotency and dispatch in
+  `eventTriggers.ts`; execution stays in `intentRunner.ts`. An emitter never decides who fires, and
+  there is no second action executor.
+- **Lifecycle.** `startEventTriggers()` / `stopEventTriggers()` are owned by
+  `AutonomousAgent.start()`/`stop()` — the commitment layer runs under the loop that evaluates
+  commitments, so a user who disabled Atlas has disabled this too.
+- **Persistence: ephemeral (Option A).** No durable queue, no replay log, no processed-state table.
+  The scheduled Routine / autonomous cycle remains the eventual-state safety net. A desktop PM app is
+  not a message broker, and a ledger would need retention and replay policy nothing here justifies.
+  **Documented limitation:** an event that occurs while the app is closed does not fire later.
+
+## Event vocabulary (the minimum that proves the architecture)
+
+| Event | Entity | Emitted when |
+|---|---|---|
+| `task.created` | task | a task is created |
+| `task.completed` | task | status transitions **to `done`** |
+| `task.due_date_changed` | task | `dueDate` changes |
+| `task.updated` | task | any other task edit |
+| `rfi.created` | rfi | an RFI is created |
+| `rfi.status_changed` | rfi | status changes |
+| `rfi.updated` | rfi | any other RFI edit |
+| `risk.created` | risk | a risk is created |
+| `risk.status_changed` | risk | status changes |
+| `deliverable.status_changed` | deliverable | status changes |
+
+**Exactly one event per logical mutation, most specific wins.** A task completed *and* re-dated in one
+edit is `task.completed`, not two events — the rule that stops one user action firing two Routines.
+`*.updated` therefore means "changed in some way other than the specific events above", and that is
+what its registry label says. `delete` produces nothing: no v1 trigger can act on a vanished row, and
+a watch whose row disappears is handled by the entity-existence check instead. `risk.updated` and
+`deliverable.updated` are deliberately absent — a non-status edit of either carries no trigger anyone
+asked for.
+
+## Data model — schema v32 (additive)
+
+`scheduled_intents` gains three columns, and **every existing row defaults to
+`trigger_kind = 'schedule'`** — its current, unchanged, `fire_at`-driven behaviour. No scheduled
+Routine is reinterpreted and no v31 row is rewritten.
+
+| Column | Notes |
+|---|---|
+| `trigger_kind` | `'schedule'` \| `'event'`; Rust refuses any other value at creation |
+| `event_type` | canonical event type; **required** when `trigger_kind = 'event'` |
+| `event_filter` | opaque JSON `{entityId, entityType}`; renderer-owned shape |
+
+The migration follows the v15/v29/v30/v31 contract: additive `ALTER`s, `duplicate column` tolerated,
+and **a genuine failure does not stamp `user_version = 32`**, so it retries rather than permanently
+breaking `map_intent` on that install.
+
+**One SQL change was load-bearing:** `scheduled_intent_due()` now filters `trigger_kind = 'schedule'`.
+An event-triggered row is *armed*, not scheduled — its `fire_at` is only a timestamp — so without
+that filter the scheduled path would try to reschedule a row with no recurrence rule.
+
+## Trigger matching
+
+`matchesDomainEvent(intent, event)` — one canonical matcher, all of: event-triggered, **status
+`pending`** (which covers paused/claimed/fired/cancelled/expired without a second vocabulary), same
+event type, **same canonical project**, and a filter that matches. Filters are bounded and
+deterministic — `entityId`, `entityType` — never an expression, never model-generated code. A blank
+`projectId` is **not** a wildcard; an unscoped commitment matches nothing.
+
+## Routine integration — one evaluation owner
+
+A watch is a `routine` **by kind** (a standing commitment) and `event` **by activation**. It is
+evaluated by `evaluateEventTriggeredCommitment`, which reuses the SAME claim (`status='pending'`
+CAS), the SAME `conditionStillHolds`, the SAME `performIntentAction`, and the SAME project-lifecycle
+rule as a scheduled Routine. The one difference is the tail: a scheduled Routine computes a next
+occurrence, while an event watch stamps its outcome and **stays armed** (`fire_at` unchanged).
+Pause / Resume / Cancel are the existing lifecycle actions and needed no new vocabulary.
+
+## Idempotency and loop prevention
+
+- **Occurrence identity** is `(commitmentId, eventId)`. The dispatcher acts on a pair at most once per
+  session, in memory (consistent with the ephemeral decision), so a duplicate delivery, a double
+  emit or a reload cannot apply the same occurrence twice. The claim CAS is a second guard against
+  overlapping dispatches.
+- **Loop prevention is correlation, not hope.** An event caused by a commitment's own action carries
+  `correlationId = <that commitment>`, and the dispatcher refuses to fire that same commitment on it.
+  It is deliberately precise: `origin: 'atlas'` alone is NOT enough, because Atlas completing a task
+  *should* be able to trigger a **different** watch. Proven both ways in tests.
+
+## Commitments UI
+
+An event watch renders in its own **Watching** group as `When task completed · notify you` — never
+`rfi.status_changed`, and never a phantom "recurring"/"next <date>" (which would misdescribe a
+commitment with no cadence). Grouping is `watching` / `routines` / `deferred` / `resolved`; the
+status badge, Pause/Resume/Cancel and the count all include watches. The planning prompt renders a
+watch as `WATCHING "…" — when <event>`.
+
+## Native E2E — Part 18
+
+`atlas-e2e.mjs`: create Project A plus a sibling Project B holding an **identically-titled** task;
+create the watch through the **real Atlas tool call** (`watch_for_event`, name-only — the app
+resolves the canonical id); fire it with a **real mutation through the canonical app path**
+(`update_task` → `done`); assert the notification names the event, the row is **still armed**, the
+occurrence is stamped **exactly once**, exactly one watch row exists, and the sibling project is
+untouched. **10/10 assertions pass.** No synthetic events are injected.
+
+## Non-vacuous evidence
+
+`delivery5Events.test.ts` (29 tests): one event per mutation; completion beats re-dating; non-status
+risk/deliverable edits emit nothing; no project → no event; **a matching event in another project
+does not match**; a sibling entity does not match an entity filter; a **paused** commitment does not
+match *and* the identical pending one does (so the guard is doing the work); a schedule commitment is
+untouched by events; the **same eventId applies once** while a different one applies again; **a
+commitment's own action cannot re-trigger it** while another commitment's can; every matching watch
+runs, not just the first.
+
+## Full gate results
+
+`tsc` 0 errors · Vitest **1778 passed / 1 skipped** (the Delivery 4 bench) · Cargo **126 passed /
+0 failed / 4 ignored** · fresh release build · native smoke ✓ · Atlas E2E **17 scenarios**
+(16a/16b/16c, 17, 18) ✓ · failure E2E ✓ · Routine→Skill 9/9 ✓.
+
+**One pre-existing harness race was found and fixed** while running these: the smoke Routine
+assertion waited only for `getText().length > 0`, so it could read a half-rendered row and go red at
+random (observed once). It now waits for the complete row.
+
+## New findings
+
+- **A migration alone is not enough when a new activation mode reuses an old scan.** The `due()`
+  filter was as load-bearing as the columns: without it every event watch would have been picked up
+  by the scheduled path and released. The same trap awaits any future activation mode.
+- **`emitDataChanged` now does two jobs.** It is still the one write boundary, but it carries an
+  optional semantic payload. That is deliberate — one boundary beats ~155 edited sites — and the
+  guard is that the payload is optional: a handler that cannot supply real before/after emits
+  nothing rather than something guessed.
+
+## Delivery 6 recommendation
+
+**Missions** — the foundation is stable enough to build on: one registry/executor for Skills, one
+commitment primitive that activates by schedule **or** event, one evaluation owner, deterministic
+project/entity identity, and a proven loop guard. A Mission would subscribe to this same canonical
+event stream (`event → Mission evaluator`) rather than a new event architecture — which is why events
+came first.
+
+Not **event hardening**: the concrete gaps are documented and bounded (ephemeral by design, no
+durable queue), not defects. Not **Atlas activity/inbox**: background activity is still low-volume —
+one notification per matching occurrence, deduped per `(commitment, event)` — and the existing chat +
+Commitments surfacing is sufficient. If Missions raise the volume, that becomes the next thing, not
+this one.
+
+
 
 
