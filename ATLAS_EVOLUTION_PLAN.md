@@ -1219,7 +1219,159 @@ counted as `fired`; and model free-text rendered into alerts.
 
 ---
 
-## Delivery 3 — Gates A and B
+## Delivery 3 — Remediation 2: capability-aware Skill invocation
+
+The native architecture passed Gate A; Gate B measured a real capability limit of the local 4B. This
+remediation makes the product tell the truth about it and gives Skills a deterministic way in.
+
+## The product contract (this is not a temporary hack)
+
+- **Local interactive Atlas does NOT advertise `run_skill`.** Gate B measured **0/16** ordinary
+  requests selecting it. Advertising a capability the model cannot deliver is the same defect class
+  as a tool advertised to nobody, so `run_skill` was removed from `LOCAL_TOOL_NAMES`.
+- **Cloud interactive Atlas still does.** The cloud catalogue advertises `run_skill` and may choose
+  it conversationally. Same registry, same executor, same scope and output validation — no separate
+  cloud Skill logic.
+- **Both deterministic paths remain, in every provider mode.** The application — never the model —
+  picks the Skill and supplies the trusted project id.
+- **Execution architecture is identical regardless of invocation source:** UI action / Routine /
+  cloud chat → `runSkill()` → registry → validation → Skill implementation. One executor, and one
+  `renderSkillResult` dispatch (now exported and shared instead of a third copy).
+
+## PART 1–2 — what changed
+
+| Surface | Before | After |
+|---|---|---|
+| Local tool catalogue | advertised `run_skill` | **does not** (guard: `atlasRuntime.test.ts`) |
+| Cloud tool catalogue | advertised `run_skill` | unchanged |
+| Project Brief tab | — | **Atlas Reviews** card: one registry-derived action per project-scoped Skill |
+| `renderSkillResult` | module-private in `intentRunner` | exported and reused by the UI (one dispatch) |
+| Skill executor / registry / validation | — | **unchanged** |
+
+The Atlas Reviews action is the smallest useful affordance — a card on the existing project surface,
+not a Skills page, manager, editor, marketplace or version UI. Its action list is **derived from the
+registry** (`listSkills().filter(scope === 'project')`), so a new Skill appears automatically and a
+removed one disappears; nothing is retyped. It passes the route's project id straight to
+`runSkill(..., { projectId, source: 'interactive' })` — the Skill never resolves identity, and there
+is no path by which the local model could choose a project.
+
+## PART 3 — the local latency finding, recorded separately
+
+The production first-token watchdog is **restored exactly** (`models.ts` diff is empty: 30 tok/s,
+15 s buffer, EMA floor). The Gate-B widening was a measurement-only change and was reverted before
+this remediation. The finding stands as an architectural measurement, not a bug:
+
+- measured local first-token on the full interactive prompt: **~100–140 s**; complete turns to
+  **338 s**;
+- the watchdog's own estimate (~90–150 s here) therefore aborts most local interactive turns before
+  the first token;
+- the full Atlas prompt + tool catalogue is the dominant prefill cost.
+
+This is a **separate local-performance item**, not something Delivery 3 solves. No attempt was made
+to normalise a multi-minute first-token wait.
+
+## PART 4 — direct bounded-inference benchmark (the missing experiment)
+
+`gate-b2-bounded-skill.mjs` + `llama-logging-proxy.mjs`. The application invoked
+`rfi_impact_review` deterministically (the Atlas Reviews action), through the real executor, with the
+real bounded prompt and the **real production validators unchanged**, against the real
+`qwen3.5:4b` (app-managed llama-server, production launch args). A logging proxy captured the exact
+prompt and reply. **No `run_skill` selection was involved.**
+
+**n = 14** across the five dataset classes.
+
+| Case | Samples | Structurally valid | Coverage on valid runs | Latency |
+|---|---|---|---|---|
+| simple (1 RFI) | 3 | 3/3 | 1/1 | 15–36 s |
+| mixed (2 RFIs, linked open + linked done) | 3 | 2/3 | 2/2 | 24–43 s |
+| material (clear near-term blocker) | 3 | 3/3 | 2/2 | 25–40 s |
+| no-material (RFIs, no near-term work) | 3 | 2/3 | 2/2 | 20–28 s |
+| upper-bound (16 RFIs → 15 sent) | 2 | 1/2 | 15/15 | 205–233 s |
+
+- **Structural: 11/14 valid** (79%). The 3 failures were `malformed_json` (truncated/unparseable
+  reply), each correctly **rejected and rendered as a truthful failure** — never shown as a result.
+- **Coverage: complete in every valid run** (one finding per supplied RFI, 15/15 at the cap).
+- **Reference validity: zero unknown ids and zero duplicate findings in every valid run.** An
+  `unknown_rfi_id` in an earlier pre-fix pass was rejected, not repaired.
+- **Impact enum / derived `materialCount`: valid** in every valid run.
+- **Prompt size: 1,364–3,198 chars**, versus the full Atlas directive ~10.5 KB — a ~3–7× reduction.
+- **Latency: median ~26 s** for the ordinary cases (vs 105–338 s for the full Atlas interactive
+  path), 205–233 s at the 15-RFI cap.
+
+**Professional usefulness is the weak axis.** On the same *material* dataset the 4B called a clearly
+blocking concrete RFI `none` in 2 of 3 runs (reasoning that it "not to foundation" — a misreading),
+while on the trivial *simple* dataset it called a fencing query `material` in 2 of 3. So the
+reasoning is not merely variable in latency — it is **variable in judgement**, over- and
+under-escalating on the same inputs.
+
+## PART 5 — capability classification: **CLOUD_PREFERRED**
+
+Local bounded inference **works structurally** (complete coverage, valid references, valid enums,
+fast) but **judgement varies materially** and the cap case is slow and marginal. That is exactly
+the `CLOUD_PREFERRED` definition:
+
+- Cloud / hybrid **prefer cloud** for the bounded inference when the user's provider mode allows it
+  — which `rfiImpactReview` **already** does via `aiRouting.cloudAvailable()` (cloud first, local
+  only when cloud is configured-but-fails or absent). **No code change was required**, and none was
+  made: no `localSupport` metadata was added because there is no gate to enforce and unused metadata
+  would be speculative.
+- An explicit local-only choice (`aiProvider === 'ollama'`) is **not** silently overridden: the
+  review still runs locally, at the quality recorded above. The user asked for offline; they get it.
+- `deadline_review` is deterministic — **fully available locally in every mode**, no model required.
+  Skills do not all have the same model requirements, and the UI reflects that by simply running
+  each one.
+
+## PART 6–8 — verification
+
+- **Part 17 (new, `atlas-e2e.mjs`):** with a project open, the deterministic action runs the Skill
+  and renders the real project's review, and the fake model server records **zero requests** — the
+  application chose the Skill, not the model.
+- **Catalogue guard (`atlasRuntime.test.ts`):** cloud contains `run_skill`, local does **not**, and
+  the `skillId` enum still equals the registry. Proved non-vacuous by re-adding `run_skill` to the
+  local list and watching it fail (`to not include 'run_skill'`).
+- **Routines unchanged** (PART 7): `atlas-e2e-routine-skill.mjs` remains 9/9.
+- Full native suite green on the fresh build: smoke, 16-scenario Atlas E2E (16a/16b/16c/17),
+  failure E2E, Routine→Skill.
+
+## PART 10 — deliberately not fixed
+
+The non-blocking Delivery 3 debt still stands, unfixed: N+1 `entityLink.list`, unbounded
+`deadline_review` output, bounded-model routing duplication, unused `turnId`, unread
+`reviewSummary`/`dueAt`, `telegram_failed` counted as `fired`, and model free-text in alert fields.
+
+## Delivery 3 decision
+
+**DELIVERY 3 COMPLETE.**
+
+- Local interactive capability advertisement is now **honest**: the local model is not offered a
+  tool it was measured at 0/16 on.
+- Deterministic interactive Skill invocation **works** (Part 17: real executor, real data, no model
+  request).
+- Cloud conversational Skill invocation **remains supported** — same registry and executor.
+- Routine → Skill **remains green** (9/9).
+- Direct local bounded-inference support is **explicitly classified from evidence**
+  (`CLOUD_PREFERRED`), not assumed.
+- No safety invariant regressed: coverage, reference validity, scope resolution, `wasApplied`,
+  `claimCheck` and the approval gate are untouched; the production TTF is byte-identical.
+
+Delivery 3 never required local full-Atlas Skill selection, and Gate B proved that is not a viable
+current capability.
+
+## Delivery 4 recommendation
+
+**B — Bounded-worker benchmark**, supported directly by this evidence rather than by hypothesis:
+shrinking responsibility changed the outcome from **0/16 usable selections** to **structurally valid
+bounded output in 11/14 runs with complete coverage**, at **median ~26 s** instead of 105–338 s. The
+remaining gap is judgement quality, which is precisely what a bounded-worker benchmark should
+measure and iterate on. Sophisticated, user-facing analysis should stay cloud-backed
+(`CLOUD_PREFERRED`), and `deadline_review`-class deterministic work stays local unconditionally.
+
+Not **A** (event triggers): triggering Skills reactively adds little while the bounded *inference*
+quality is the open question. Not **C**: no concrete Skill-execution defect remains — the executor,
+validators and scope handling all did their job.
+
+
+## Delivery 3 — Gates A and B (the evidence this remediation responds to)
 
 ### Gate A — native Part 16: **PASSED**
 
