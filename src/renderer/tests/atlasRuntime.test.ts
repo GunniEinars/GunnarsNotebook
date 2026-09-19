@@ -567,23 +567,32 @@ describe('tool selection — coverage, so nothing goes silently unreachable', ()
     expect(stillOrphan).toEqual(CROSS_CUTTING);
   });
 
-  it('run_skill is advertised on BOTH runtimes, and every registered Skill is reachable through its enum', () => {
-    // The Local catalogue is a 4B's entire tool knowledge; a Skill the local
-    // model is never told about is unreachable offline, not merely slower.
+  it('run_skill is advertised to CLOUD but DELIBERATELY NOT to the local interactive catalogue', () => {
+    // Gate B (ATLAS_EVOLUTION_PLAN.md) measured the real local qwen3.5:4b against
+    // the production prompt: 0/16 ordinary requests selected `run_skill`. The app
+    // must not advertise a capability the local model cannot deliver — so the
+    // local catalogue withholds it, while cloud chat keeps conversational
+    // selection. Both deterministic paths (Atlas Reviews actions, Routines) still
+    // reach the SAME `runSkill()` executor on local.
     const chatNames = getChatTools().map((t) => t.function.name);
     const localNames = getLocalChatTools().map((t) => t.function.name);
     expect(chatNames).toContain('run_skill');
-    expect(localNames).toContain('run_skill');
+    expect(localNames).not.toContain('run_skill');
 
     // The enum is DERIVED (`SKILL_IDS = listSkills().map(...)`), so it cannot
-    // drift — but it must actually resolve at module-eval time. An import
-    // cycle that left `SKILL_IDS` empty would advertise a parameter no value
-    // is legal for, and nothing else would notice.
+    // drift — but it must actually resolve at module-eval time. An import cycle
+    // that left `SKILL_IDS` empty would advertise a parameter no value is legal
+    // for, and nothing else would notice. Check it on the CLOUD tool, which is
+    // the surface that still carries the parameter.
     const registered = listSkills().map((s) => s.id).sort();
     expect(registered.length).toBeGreaterThan(0);
-    const runSkillTool = getLocalChatTools().find((t) => t.function.name === 'run_skill')!;
+    const runSkillTool = getChatTools().find((t) => t.function.name === 'run_skill')!;
     const enumValues = (runSkillTool.function.parameters as any).properties.skillId.enum as string[];
     expect([...enumValues].sort()).toEqual(registered);
+
+    // Removing a Skill from the registry must move BOTH surfaces together — the
+    // enum is the registry, not a second list.
+    expect(chatNames).toContain('run_skill');
   });
 });
 

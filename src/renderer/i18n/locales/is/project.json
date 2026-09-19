@@ -875,5 +875,9 @@
   "profileSaveFailedDescription": "Ekki tókst að vista verkefnasniðið.",
   "profileLastUpdated": "Síðast uppfært {{date}} · {{source}}",
   "profileSourceManual": "handvirkt",
-  "profileSourceAtlas": "sett af Atlas"
+  "profileSourceAtlas": "sett af Atlas",
+  "atlasReviewsTitle": "Yfirferðir Atlas",
+  "atlasReviewsHint": "Keyrðu skilgreinda yfirferð fyrir verkefnið beint. Forritið velur yfirferðina — engin þörf á að líkan velji tól.",
+  "atlasReviewRunning": "Keyrir...",
+  "atlasReviewFailed": "Mistókst að keyra yfirferðina."
 }

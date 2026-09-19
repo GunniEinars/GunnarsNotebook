@@ -875,5 +875,9 @@
   "profileSaveFailedDescription": "Could not save the project profile.",
   "profileLastUpdated": "Last updated {{date}} · {{source}}",
   "profileSourceManual": "manual",
-  "profileSourceAtlas": "set by Atlas"
+  "profileSourceAtlas": "set by Atlas",
+  "atlasReviewsTitle": "Atlas Reviews",
+  "atlasReviewsHint": "Run a reviewed project procedure directly. The app picks the procedure — no model has to choose a tool.",
+  "atlasReviewRunning": "Running...",
+  "atlasReviewFailed": "Could not run the review."
 }

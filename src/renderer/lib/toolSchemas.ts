@@ -2443,10 +2443,14 @@ const LOCAL_TOOL_NAMES = new Set([
   'summarize_project',
   'list_photos',
   'list_finance_rows',
-  // Both v1 Skills return a COMPUTED result the model only has to read out
-  // (deadline_review) or a small bounded classification (rfi_impact_review) —
-  // the local benchmark this delivery requires needs this reachable on local.
-  'run_skill',
+  // `run_skill` is DELIBERATELY absent. Gate B measured the local 4B against
+  // the real production prompt: 0/16 ordinary requests selected `run_skill`,
+  // and most interactive turns aborted at the first-token watchdog. Skills are
+  // therefore NOT a local model-selected capability. They remain fully
+  // reachable on local through the two DETERMINISTIC paths — the application's
+  // "Atlas Reviews" actions and Routines — both of which call the same
+  // `runSkill()` executor. Cloud chat keeps conversational selection.
+  // (ATLAS_EVOLUTION_PLAN.md, Delivery 3 — capability-aware orchestration.)
 ]);
 
 export function getLocalChatTools(): ToolSchema[] {

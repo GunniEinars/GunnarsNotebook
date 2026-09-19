@@ -44,6 +44,7 @@ import { formatDate } from '../../lib/dateFormat';
 import { isOpenTask, isCompletedTask } from '../../lib/taskStatus';
 import { isOpenRisk, isCriticalOpenRisk, isHighOpenRisk } from '../../lib/riskStatus';
 import { ProjectProfileCard } from './ProjectProfileCard';
+import { AtlasReviews } from './AtlasReviews';
 import { isOverdueRfi, isAwaitingResponse } from '../../lib/rfiStatus';
 import { isOverdueSubmittal } from '../../lib/registerStatus';
 
@@ -361,6 +362,8 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
     <div className="space-y-4">
 
       {project && <ProjectProfileCard project={project} />}
+
+      {project && <AtlasReviews projectId={project.id} />}
 
       {/* ── Attention Panel ──────────────────────────────────────────────────── */}
       <div className="rounded-xl border bg-card">

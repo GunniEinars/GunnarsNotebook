@@ -241,7 +241,12 @@ function parseSkillActionPayload(raw: string): SkillActionPayload | null {
  * overdue, or an RFI impact review with nothing material, completes the
  * cycle silently rather than nagging every occurrence.
  */
-function renderSkillResult(result: Extract<SkillExecutionResult<unknown>, { ok: true }>): { hasFindings: boolean; text: string } {
+/**
+ * The ONE Skill → human-readable render dispatch. Shared by Routine delivery and
+ * the application's deterministic "Atlas Reviews" actions, so adding a Skill's
+ * renderer never means editing two sites that can drift.
+ */
+export function renderSkillResult(result: Extract<SkillExecutionResult<unknown>, { ok: true }>): { hasFindings: boolean; text: string } {
   if (result.skillId === 'deadline_review') {
     const output = result.output as DeadlineReviewOutput;
     if (output.summary.overdueCount === 0) {

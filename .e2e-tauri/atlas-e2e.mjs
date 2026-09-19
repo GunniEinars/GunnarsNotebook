@@ -1109,6 +1109,48 @@ async function scenarioRunSkillRfiImpactReview(driver) {
   check(scenario, !/may materially affect/i.test(reply), 'an incomplete reply was NOT rendered as a review');
 }
 
+// Part 17 — deterministic Skill entry: the APPLICATION chooses the Skill.
+// Gate B showed the local 4B does not select `run_skill` (0/16), so Skills are
+// not a local model-selected capability. They remain reachable on local through
+// the "Atlas Reviews" actions, which call the same `runSkill()` executor with the
+// trusted project on screen. This proves that path needs NO conversation and NO
+// model call at all.
+async function scenarioDeterministicSkillEntry(driver) {
+  const scenario = 'Part17-deterministic-skill-entry';
+  const project = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Deterministic Reviews', status: 'active' } });
+  await invoke(driver, 'task_create', {
+    data: { title: 'E2E-DET — Yfirfara skýrslu', projectId: project.id, status: 'todo', dueDate: Date.now() - 2 * 86_400_000 },
+  });
+
+  // The project Brief tab is the default route, where the card lives.
+  await navigateToProject(driver, project.id, project.name);
+  const cardTitle = await driver.wait(
+    until.elementLocated(By.xpath("//*[contains(text(), 'Atlas Reviews')]")), 15000, 'Atlas Reviews card not found',
+  );
+  check(scenario, !!cardTitle, 'the deterministic "Atlas Reviews" surface renders on the project');
+
+  const cardInnerText = `
+    const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Deadline Review'));
+    let el = b; for (let i = 0; i < 6 && el; i++) el = el.parentElement;
+    return el ? el.innerText : '';
+  `;
+
+  await fakeReset();
+  const btn = await driver.wait(until.elementLocated(By.xpath("//button[contains(., 'Deadline Review')]")), 15000, 'Deadline Review action not found');
+  await btn.click();
+
+  await driver.wait(async () => (await driver.executeScript(cardInnerText)).includes('Overdue'), 20000,
+    'deterministic deadline review did not render');
+
+  const text = await driver.executeScript(cardInnerText);
+  check(scenario, text.includes('Overdue'), 'the deterministic action ran the Skill and rendered the review');
+  check(scenario, text.includes('E2E-DET — Yfirfara skýrslu'), 'the review used the real project data, not a model guess');
+
+  // The whole point: no chat turn, no tool-selection turn, no model request.
+  const reqs = await fakeRequests();
+  check(scenario, reqs.length === 0, 'NO model request was made — the application chose the Skill, not the model');
+}
+
 // ════════════════════════════════════════════════════════════════════════
 
 async function main() {
@@ -1177,6 +1219,7 @@ async function main() {
       ['Part 16 — run_skill → deadline_review end-to-end through real IPC/SQLite', scenarioRunSkillDeadlineReview],
       ['Part 16b — run_skill: an explicit but unresolved project reference refuses', scenarioRunSkillExplicitRefusal],
       ['Part 16c — run_skill → rfi_impact_review: complete accepted, incomplete fails', scenarioRunSkillRfiImpactReview],
+      ['Part 17 — deterministic Skill entry ("Atlas Reviews"), no model selection', scenarioDeterministicSkillEntry],
     ];
 
     for (const [label, fn] of scenarios) {
