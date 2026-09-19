@@ -1420,6 +1420,56 @@ what changed — the mutating code already knows.
   prevention — both directions), `commitmentsDisplay.test.ts`, and `atlas-e2e.mjs` **Part 18** (real
   tool call → real mutation → one occurrence → sibling project untouched).
 
+### Atlas Missions — persistent outcome ownership (Delivery 6)
+
+A Routine owns a **cadence**; a Mission owns a **result**. One Mission type ships: `rfi_resolution`
+(monitor one canonical RFI until answered/closed). No Mission DSL, no success expression, no custom
+prompt, no tool allowlist, no worker.
+
+- **Same commitment substrate.** `commitment_kind='mission'` + `trigger_kind='mission'` in
+  `scheduled_intents`; schema **v33** adds `mission_kind/status/objective/target_type/target_id/
+  deadline_at/last_status/last_impact/monitor_impact`, all defaulting to ''/0 so no Routine or watch
+  is reinterpreted. **Never a separate Missions execution engine.**
+- **`mission_status` is NOT `status`.** `status` stays the lifecycle (pending/paused/cancelled/
+  expired) so Pause/Resume/Cancel work unchanged; the OUTCOME is
+  `active | needs_attention | completed | blocked`. Terminal = completed|blocked.
+- **Completion is a fact, not a judgement.** `answered`/`closed` completes; `rejected`/`cancelled`
+  **BLOCKS** (the objective became unreachable — never call that "done"). No model is asked whether
+  the RFI is closed. Impact analysis may move a Mission to `needs_attention`; it can never decide
+  completion, target identity, or a destructive action.
+- **ONE evaluator, three activations.** `evaluateMission()` is the only completion rule, reached by a
+  semantic event, the `runDueMissions()` fallback sweep (autonomous tick), and startup recovery
+  through that same sweep. All share the claim CAS.
+- **A claim-guarded Mission update MUST re-arm `status='pending'`.** The first cut did not, and a
+  Mission fired exactly once before becoming invisible to both activation paths. Guard:
+  `update_mission_rearms_the_row_so_it_can_be_evaluated_again` in `operator.rs` — and the native
+  Part 19, which is what caught it. **Stub the boundary and the boundary's own contract goes
+  unproven.**
+- **Notifications only on meaningful transitions** — escalating to `needs_attention`, or a terminal
+  state. A neutral status edit is evaluated and stored but says nothing. The decision uses STRUCTURED
+  previous state (`mission_last_status`/`mission_last_impact`), never a fingerprint of generated
+  text, so it does not inherit `alertQuality`'s text-dedup limitation.
+- **A failed analytical substep never fails the Mission.** `rfi_impact_review` runs through the one
+  Skill executor under the existing `CLOUD_PREFERRED` routing; if it is unavailable or local-only-
+  unreliable, it is logged truthfully and the deterministic monitoring continues — the responsibility
+  does not depend on a 4B's judgement.
+- **Canonical scope only.** `projectId` + `rfiId` resolved at creation, ids persisted, ambiguous or
+  unknown names refused. Matching is `(projectId, canonical targetId)`: a same-reference RFI in
+  another project, or a sibling RFI in the same project, cannot wake it. A deleted target BLOCKS; it
+  never retargets a lookalike.
+- **No writes.** Missions monitor, evaluate, notify and analyse; they inherit approval policy for any
+  future action rather than proving themselves with powerful writes. No Mission-specific approval
+  bypass, ever.
+- **Commitments UI:** a **Missions** group showing the OUTCOME word (Monitoring / Needs your
+  attention / Completed / Blocked), not the lifecycle "Watching". Terminal Missions land under
+  Resolved. Objective/target editing is deliberately out of scope.
+- Guards: `delivery6Missions.test.ts` (completion, blocked-not-completed, terminal guard, deleted
+  target/project, activation matching incl. cross-project and sibling-RFI, escalation and silent
+  recovery, failed-substep isolation, deadline warning, fallback/restart recovery), the Rust
+  Mission tests, and `atlas-e2e.mjs` **Part 19** (real `create_mission` → event evaluation →
+  deterministic completion → one notification → terminal guard → sibling project untouched).
+
+
 
 ### The graph needs edges — `entity_links` (v25)
 

@@ -1661,6 +1661,165 @@ one notification per matching occurrence, deduped per `(commitment, event)` — 
 Commitments surfacing is sufficient. If Missions raise the volume, that becomes the next thing, not
 this one.
 
+---
+
+# Delivery 6 — Atlas Missions
+
+**Objective:** persistent, OUTCOME-driven responsibilities on the existing commitment, event,
+schedule, Skill, policy and execution architecture. A Routine says "do this repeatedly"; a **Mission**
+says "keep responsibility for this outcome until it is achieved, impossible, cancelled, or needs my
+decision". No second loop, no second event bus, no second executor, no separate assistant identity.
+
+## Mission definition and data model
+
+One Mission type ships: **`rfi_resolution`** — keep monitoring ONE canonical RFI until it is answered
+or closed, optionally warning when it starts affecting near-term work. Chosen because every
+ingredient already exists: canonical entity identity, RFI semantic events, a status the database
+owns, `rfi_impact_review`, and a scheduled fallback.
+
+**Schema v33, additive, same commitment substrate** (`scheduled_intents`): `mission_kind`,
+`mission_status`, `mission_objective`, `mission_target_type`, `mission_target_id`,
+`mission_deadline_at`, `mission_last_status`, `mission_last_impact`, `mission_monitor_impact`.
+Every pre-existing row defaults to `''`/`0` — "not a Mission" — so no Routine or event watch is
+reinterpreted. Deliberately NOT one opaque blob: the target, the outcome state and the last observed
+condition are each readable columns.
+
+**`mission_status` is separate from `status` on purpose.** `status` stays the existing lifecycle
+(`pending`/`paused`/`cancelled`/`expired`) so Pause/Resume/Cancel and every existing filter keep
+working untouched; the Mission's OUTCOME lives in `mission_status`
+(`active` | `needs_attention` | `completed` | `blocked`). `trigger_kind = 'mission'` keeps Missions
+out of the scheduled due-scan the same way `'event'` did.
+
+## Status model and transitions
+
+```text
+active ──(target resolved)──────────────────────────► completed   (terminal)
+active ──(target rejected/cancelled)────────────────► blocked     (terminal)
+active ──(target deleted / project deleted)─────────► blocked     (terminal)
+active ──(analysis turns material | deadline nears)─► needs_attention
+needs_attention ──(reason clears)───────────────────► active      (silent)
+needs_attention ──(target resolved)─────────────────► completed   (terminal)
+any ──(user)────────────────────────────────────────► cancelled   (existing lifecycle)
+```
+
+Terminal = `completed` | `blocked`. Too few states would be dishonest (`rejected` is not success);
+more would be a workflow engine. **A rejected RFI BLOCKS rather than completes** — the objective is
+unreachable by waiting, and telling a PM "done" there would be the exact silent failure this codebase
+keeps guarding against.
+
+## One evaluator, three activations
+
+`evaluateMission()` in `intentRunner.ts` is the ONLY completion rule. It is reached by:
+
+1. **Semantic event** — the Delivery 5 dispatcher: one event stream, two commitment semantics
+   (`matchesDomainEvent` routes a Mission to `evaluateMission`, a Routine to its action cycle).
+2. **Fallback sweep** — `runDueMissions()`, called from the autonomous tick beside `runDueIntents()`,
+   because an ephemeral event may be missed.
+3. **Startup recovery** — the same sweep, so a Mission whose RFI changed while the app was closed is
+   evaluated from canonical database state instead of replayed events.
+
+All three share the same claim CAS (`status='pending'`), so an event and the sweep landing together
+cannot both apply.
+
+## Success semantics, needs-attention, and notification discipline
+
+Completion is read from **structured register state**: `answered` / `closed`. No model is asked
+whether the RFI is done. Impact analysis can move a Mission to `needs_attention`; it can never decide
+completion, target identity, or any destructive action.
+
+Notifications fire only on **meaningful transitions** — escalating to `needs_attention`, or reaching a
+terminal state. A neutral status edit (draft → under_review) is evaluated and stored but says nothing,
+and because the decision uses STRUCTURED previous state (`mission_last_status`/`mission_last_impact`)
+rather than a fingerprint of generated text, it does not inherit `alertQuality`'s text-dedup
+limitation. A clears-back-to-`active` transition is silent.
+
+## Skill integration and local/cloud behaviour
+
+Impact monitoring calls the existing `rfi_impact_review` through the ONE Skill executor, so it obeys
+the established `CLOUD_PREFERRED` routing and never overrides an explicit local-only choice.
+**A failure there never fails the Mission**: the analytical substep is isolated, logged truthfully,
+and the deterministic monitoring continues — the responsibility the user actually asked for does not
+depend on a 4B's judgement (Delivery 4's finding applied).
+
+## Scope, identity, idempotency, loop prevention
+
+Canonical `projectId` + canonical `rfiId` are resolved at creation by `resolveTargetProject` +
+`resolveWatchedEntity` and only the ids are persisted; an ambiguous or unknown name is refused. Scope
+follows every existing rule (`ambiguous` / `explicit_unresolved` refuse). Activation matching is
+`(projectId, canonical targetId)` — a same-reference RFI in another project, or a sibling RFI in the
+same project, cannot wake it. Event idempotency reuses Delivery 5's `(commitmentId, eventId)`;
+schedule idempotency reuses the claim CAS. Loop prevention reuses the correlation guard. Nothing
+writes: Delivery 6 Missions monitor, evaluate, notify and analyse — they inherit approval policy for
+any future action rather than proving themselves with powerful writes.
+
+## Commitments UI
+
+A **Missions** group above Watching/Routines/Deferred. A Mission shows its OUTCOME
+(`Monitoring` / `Needs your attention` / `Completed` / `Blocked`) rather than the lifecycle word
+"Watching", and a terminal Mission lands under Resolved — still one surface, no Missions page.
+Cancel works (the existing lifecycle action); objective/target editing is deliberately out of scope.
+
+## Native proof — Part 19
+
+`atlas-e2e.mjs`, **11/11 assertions**: create the Mission through the real `create_mission` tool call
+(model proposes the type, the name and the wording); assert canonical project + canonical RFI id +
+`Monitoring`; a non-resolving edit leaves it Monitoring and records the structured observed status;
+resolving the RFI completes it with **exactly one** "Mission completed" notification; the completed
+Mission is terminal in the lifecycle too; a later RFI change never wakes it again; and an
+identically-referenced RFI in the **sibling project** neither created a Mission nor received an action.
+
+## Restart recovery
+
+Proven by design and by unit test: the fallback sweep evaluates from current database state, so a
+Mission whose target resolved while no event was delivered (including while the app was closed) still
+completes on the next sweep. `delivery6Missions.test.ts` covers it directly.
+
+## Non-vacuous evidence
+
+`delivery6Missions.test.ts` (22): deterministic completion on `answered`/`closed`; `rejected` BLOCKS
+rather than completes; an open RFI leaves it Monitoring and silent; **terminal Missions are never
+evaluated again** (with the same row active proving the guard does the work); a lost claim does not
+act; a deleted target blocks with the truth and never retargets a lookalike; a deleted project ends it
+silently; matching rejects another project, another RFI, another event/entity type, a terminal state
+and a paused state — while the correct row matches; escalation to `needs_attention` notifies once and
+does not re-notify while the finding persists; a cleared finding returns it to Monitoring silently; a
+**failed analytical substep does not fail the Mission**; the deadline window warns once; and the
+fallback sweep completes a Mission whose event never arrived.
+
+**The native E2E caught a real defect the unit tests could not**: `scheduled_intent_update_mission`
+initially left the row in `claimed`, so after its FIRST evaluation a Mission was invisible to both
+activation paths. Fixed by re-arming to `pending`, with a Rust regression
+(`update_mission_rearms_the_row_so_it_can_be_evaluated_again`) that fails against the old SQL.
+
+## Full gates
+
+`tsc` 0 errors · Vitest **1800 passed / 1 skipped** · Cargo **128 passed / 0 failed / 4 ignored** ·
+fresh release build · native smoke ✓ · Atlas E2E **18 scenarios** (16a/b/c, 17, 18, 19) ✓ · failure
+E2E ✓ · Routine→Skill 9/9 ✓.
+
+## New findings
+
+- **A claim-guarded update must restore the lifecycle, not just the payload.** `reschedule()` already
+  set `status='pending'`; the new `update_mission` did not, and that single omission made Missions
+  fire exactly once. Only a real desktop run saw it — the unit tests stub the command, which is the
+  general lesson: **stub the boundary, and the boundary's own contract goes unproven.**
+- **`fireAt` had to become optional for the second armed trigger kind.** The first cut defaulted it
+  only for `triggerKind === 'event'`, so a Mission created without one was refused. Two activation
+  modes that are both "armed, not scheduled" must share the rule.
+
+## Delivery 7 recommendation
+
+**Atlas Activity / Inbox.** Delivery 6 adds the first background actor that keeps working without the
+user present, and the evidence for visibility is now concrete: a Mission can move to
+`needs_attention` or reach a terminal state at a moment nobody is looking at the Commitments panel,
+and the only surfacing today is a chat message plus a dashboard group. The volume is still low — one
+notification per meaningful transition, deduped per `(commitment, event)` — which is exactly why this
+is a *recommendation* and not a finding: if Mission volume stays this low, the current surfacing is
+sufficient. Not **Mission expansion**: one Mission type proves the architecture, and a second type
+should follow real demand rather than completeness. Not **approval/delegation UX**: Missions in
+Delivery 6 make no writes, so there is no persistent-permission need to design against yet.
+
+
 
 
 
