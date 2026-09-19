@@ -236,7 +236,17 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
         },
       });
 
-      emitDataChanged({ type: 'task', action: 'update', id: task.id });
+      // Delivery 5 — the dialog holds both sides of the edit (the `task` prop is
+      // the row as loaded, `status`/`dueDateTimestamp` are what was typed), so a
+      // UI edit emits the same semantic event a tool-driven edit does.
+      emitDataChanged(
+        { type: 'task', action: 'update', id: task.id, projectId: task.projectId },
+        {
+          origin: 'user',
+          previous: { status: task.status, dueDate: task.dueDate },
+          current: { status, dueDate: dueDateTimestamp },
+        }
+      );
       onOpenChange(false);
       onTaskUpdated?.();
       toast.success(t('tasks:taskUpdatedTitle'), t('tasks:taskUpdatedDetail'));

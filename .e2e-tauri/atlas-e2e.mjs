@@ -1151,6 +1151,89 @@ async function scenarioDeterministicSkillEntry(driver) {
   check(scenario, reqs.length === 0, 'NO model request was made — the application chose the Skill, not the model');
 }
 
+// Part 18 — semantic event trigger, end to end through the real desktop path.
+// Sets a watch through the REAL Atlas tool call, then fires it with a REAL task
+// mutation (no synthetic events), and proves the occurrence advanced exactly once
+// on the correct project.
+async function scenarioEventTriggerWatch(driver) {
+  const scenario = 'Part18-event-trigger-watch';
+  const project = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Event Watch', status: 'active' } });
+  const other = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Event Watch Sibling', status: 'active' } });
+  const task = await invoke(driver, 'task_create', {
+    data: { title: 'E2E-EVENT — Ljúka steypu', projectId: project.id, status: 'todo', dueDate: Date.now() + 5 * 86_400_000 },
+  });
+  const sibling = await invoke(driver, 'task_create', {
+    data: { title: 'E2E-EVENT — Ljúka steypu', projectId: other.id, status: 'todo', dueDate: Date.now() + 5 * 86_400_000 },
+  });
+
+  await navigateToProject(driver, project.id, project.name);
+  await openAtlasPanel(driver);
+
+  // 1. Create the watch through the real tool path — the model only PROPOSES the
+  //    event and the record NAME; the app resolves the canonical id.
+  await fakeReset();
+  await fakeQueue(
+    'Setting that up.\n```action\n' +
+      JSON.stringify({
+        name: 'watch_for_event',
+        args: {
+          title: 'Senda mér þegar steypunni er lokið',
+          eventType: 'task.completed',
+          entityName: 'E2E-EVENT — Ljúka steypu',
+          action: 'notify',
+        },
+      }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'Segðu mér þegar E2E-EVENT — Ljúka steypu er lokið');
+  const watchReply = await lastAssistantMessageText(driver);
+  check(scenario, /watching/i.test(watchReply), `the watch was created through the real tool path ("${watchReply.trim().slice(0, 80)}")`);
+
+  const rows = (await invoke(driver, 'scheduled_intent_list', { projectId: project.id })) || [];
+  const watchRow = rows.find((r) => r.eventType === 'task.completed');
+  check(scenario, !!watchRow, 'the watch row was persisted');
+  check(scenario, !!watchRow && watchRow.triggerKind === 'event', 'it is stored as an event trigger, not a schedule');
+  const filter = watchRow ? JSON.parse(watchRow.eventFilter || '{}') : {};
+  check(scenario, filter.entityId === task.id, 'the watch stores the CANONICAL id it resolved to, not the name');
+
+  // 2. Fire it with a REAL mutation through the canonical app path (Atlas
+  //    update_task), not a synthetic event.
+  await fakeReset();
+  await fakeQueue(
+    'Closing it.\n```action\n' +
+      JSON.stringify({ name: 'update_task', args: { title: 'E2E-EVENT — Ljúka steypu', projectId: project.id, status: 'done' } }) +
+      '\n```',
+    'Done.',
+  );
+  await sendChatMessage(driver, 'Lokaðu E2E-EVENT — Ljúka steypu');
+
+  // 3. The watch must deliver a notification naming the event. The dispatch is
+  //    asynchronous, so poll the chat rather than assume one render.
+  let sawNotification = false;
+  for (let i = 0; i < 25 && !sawNotification; i++) {
+    await sleep(1000);
+    sawNotification = await driver.executeScript(`
+      const ps = [...document.querySelectorAll("p.whitespace-pre-wrap")];
+      return ps.some((p) => /Task completed/i.test(p.innerText));
+    `);
+  }
+  check(scenario, sawNotification, 'the watch fired on the real mutation and delivered a notification naming the event');
+
+  // 4. The occurrence advanced exactly once and the watch stayed armed.
+  const after = (await invoke(driver, 'scheduled_intent_list', { projectId: project.id })) || [];
+  const afterRow = after.find((r) => r.eventType === 'task.completed');
+  check(scenario, !!afterRow && afterRow.status === 'pending', 'the watch is STILL ARMED after firing (an event watch has no schedule to exhaust)');
+  check(scenario, !!afterRow && typeof afterRow.firedAt === 'number', 'the occurrence was stamped exactly once (firedAt set)');
+  check(scenario, after.length === 1, `exactly ONE watch row exists (got ${after.length}) — the occurrence did not clone`);
+
+  // 5. The sibling project is untouched: same-title task, different project.
+  const siblingRows = (await invoke(driver, 'scheduled_intent_list', { projectId: other.id })) || [];
+  check(scenario, siblingRows.length === 0, "nothing fired or was created in the sibling project");
+  const siblingTasks = (await invoke(driver, 'task_list', { projectId: other.id })) || [];
+  const siblingAfter = siblingTasks.find((t) => t.id === sibling.id);
+  check(scenario, !!siblingAfter && siblingAfter.status !== 'done', "the sibling project's identically-titled task was NOT touched");
+}
+
 // ════════════════════════════════════════════════════════════════════════
 
 async function main() {
@@ -1220,6 +1303,7 @@ async function main() {
       ['Part 16b — run_skill: an explicit but unresolved project reference refuses', scenarioRunSkillExplicitRefusal],
       ['Part 16c — run_skill → rfi_impact_review: complete accepted, incomplete fails', scenarioRunSkillRfiImpactReview],
       ['Part 17 — deterministic Skill entry ("Atlas Reviews"), no model selection', scenarioDeterministicSkillEntry],
+      ['Part 18 — semantic event trigger: watch → real mutation → one occurrence', scenarioEventTriggerWatch],
     ];
 
     for (const [label, fn] of scenarios) {

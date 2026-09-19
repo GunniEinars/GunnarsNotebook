@@ -22,6 +22,7 @@ import { validateRecurrenceArgs, nextOccurrence, describeRecurrence } from './au
 import { recordAiCreation } from '../store/useAiAuditStore';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { deliverAtlasMessage } from './autonomousAgent/atlasMessenger';
+import { emitDomainEventForMutation, isDomainEventType, domainEventEntry } from './autonomousAgent/domainEvents';
 import { runSkill, getSkill } from './skills';
 import { renderDeadlineReview, type DeadlineReviewOutput } from './skills/deadlineReview';
 import { renderRfiImpactReview, type RfiImpactReviewOutput } from './skills/rfiImpactReview';
@@ -84,11 +85,69 @@ export interface DataChangedDetail {
   projectId?: string;
 }
 
-export function emitDataChanged(detail: DataChangedDetail) {
+export interface DataChangedChange {
+  /** Bounded before/after the mutation owner ALREADY has. Never a whole row. */
+  previous?: Record<string, unknown>;
+  current?: Record<string, unknown>;
+  origin?: 'user' | 'atlas' | 'import' | 'api';
+  /** Set when a commitment's own action caused this write (loop guard, Delivery 5 §39). */
+  correlationId?: string;
+}
+
+export function emitDataChanged(detail: DataChangedDetail, change?: DataChangedChange) {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(DATA_CHANGED_EVENT, { detail }));
     console.log('[ToolExecutor] Emitted data change event:', detail);
   }
+  // Delivery 5 — derive ONE semantic event from the SAME write boundary. Only
+  // handlers that can supply real before/after do; a precise event is never
+  // invented from an id alone, and a delete carries no event in this vocabulary.
+  if (change && detail.id) {
+    const entityType = detail.type;
+    if (entityType === 'task' || entityType === 'rfi' || entityType === 'risk' || entityType === 'deliverable') {
+      const event = emitDomainEventForMutation({
+        entityType,
+        action: detail.action,
+        entityId: detail.id,
+        projectId: detail.projectId,
+        ...change,
+      });
+      if (event) console.log('[ToolExecutor] Semantic event:', event.type, event.eventId);
+    }
+  }
+}
+
+/**
+ * Resolve the ONE record an event watch is about, by the reference or title a PM
+ * would actually type. Strict: exactly one row or a refusal — never a guess, and
+ * the persisted filter holds the canonical id, never the name (Delivery 5 §10).
+ */
+async function resolveWatchedEntity(
+  entityType: 'task' | 'rfi' | 'risk' | 'deliverable',
+  name: string,
+  projectId: string,
+): Promise<{ ok: true; id: string; label: string } | { ok: false; message: string }> {
+  if (!name.trim()) {
+    return { ok: false, message: 'Error: name the record to watch. Nothing was changed.' };
+  }
+  let rows: any[] = [];
+  try {
+    if (entityType === 'task') rows = (await ipc.task.list(projectId)) || [];
+    else if (entityType === 'rfi') rows = (await ipc.rfi.list(projectId)) || [];
+    else if (entityType === 'risk') rows = (await ipc.risk.list(projectId)) || [];
+    else rows = (await tauriAdapter.invoke<any[]>('deliverable_list', { projectId })) || [];
+  } catch {
+    return { ok: false, message: `Error: could not read ${entityType} records for this project. Nothing was changed.` };
+  }
+  const labelOf = (row: any) =>
+    entityType === 'rfi'
+      ? registerLabel(row?.rfiNo ?? row?.rfiNumber, row?.subject)
+      : String(row?.title ?? row?.name ?? '');
+  const resolved = resolveWriteTarget(rows, name, labelOf, entityType);
+  if (resolved.kind !== 'resolved') {
+    return { ok: false, message: resolved.message };
+  }
+  return { ok: true, id: resolved.entity.id, label: labelOf(resolved.entity) };
 }
 
 /**
@@ -1417,7 +1476,7 @@ export class ToolExecutor {
           if (!result) return { content: 'Error: Failed to create task.' };
 
           // Emit change event for UI refresh
-          emitDataChanged({ type: 'task', action: 'create', id: result.id, projectId: taskData.projectId });
+          emitDataChanged({ type: 'task', action: 'create', id: result.id, projectId: taskData.projectId }, { origin: 'atlas' });
           if (context?.aiSource) recordAiCreation('task', result.id, result.title, context.aiSource);
 
           // Emit to event bus for AI agents
@@ -2004,7 +2063,17 @@ export class ToolExecutor {
           result = await tauriAdapter.invoke<any>('task:update', { id: taskId, data: taskData });
           if (!result) return { content: `Error: Task with ID ${taskId} not found.` };
 
-          emitDataChanged({ type: 'task', action: 'update', id: taskId, projectId: toolCall.args.projectId as string | undefined });
+          // Delivery 5 — the bounded before/after this handler already holds
+          // (`prevTaskState` is the row read before the write, `result` the row
+          // written back) is exactly what the semantic-event derivation needs.
+          emitDataChanged(
+            { type: 'task', action: 'update', id: taskId, projectId: (result?.projectId as string) ?? (toolCall.args.projectId as string | undefined) },
+            {
+              origin: 'atlas',
+              previous: { status: (prevTaskState as any)?.status, dueDate: (prevTaskState as any)?.dueDate },
+              current: { status: result?.status, dueDate: result?.dueDate },
+            }
+          );
 
           // Describe what changed, reading back the row that was actually
           // written. The old message echoed the request, so a write to the wrong
@@ -4379,7 +4448,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (Object.keys(patch).length === 0)
             return { content: 'Nothing to change on that deliverable. Nothing was changed.', metadata: { notApplied: true } };
           const written = await tauriAdapter.invoke<any>('deliverable_update', { id: target.id, data: patch });
-          emitDataChanged({ type: 'deliverable', action: 'update', id: target.id });
+            emitDataChanged(
+              { type: 'deliverable', action: 'update', id: target.id, projectId: (written?.projectId as string) ?? (target.row?.projectId as string) },
+              { origin: 'atlas', previous: { status: target.row?.status }, current: { status: written?.status } }
+            );
           const bits: string[] = [];
           if (patch.status) bits.push(`status ${written?.status ?? patch.status}`);
           if (patch.plannedDue) bits.push(`due ${formatTimestampAsDate(written?.plannedDue ?? patch.plannedDue)}`);
@@ -4695,7 +4767,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             costImpact: costImpact || false, costNote: '', projectId: resolvedRfiProjectId,
           });
           if (rfi) {
-            emitDataChanged({ type: 'rfi', action: 'create', id: rfi.id });
+            emitDataChanged({ type: 'rfi', action: 'create', id: rfi.id, projectId: resolvedRfiProjectId }, { origin: 'atlas' });
             eventBus.emit('rfi:created', { rfi }, resolvedRfiProjectId);
             if (context?.aiSource) recordAiCreation('note', rfi.id, subject, context.aiSource);
           }
@@ -4733,7 +4805,14 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const noop = diffUpdate(rfiTarget.row, updates, registerLabel(rfiTarget.row?.rfiNo ?? rfiTarget.row?.rfiNumber, rfiTarget.row?.subject));
           if (noop.isNoOp) return { content: noop.message, metadata: { notApplied: true } };
           const rfiRes = await tauriAdapter.invoke<any>('rfi:update', { id: rfiId, data: updates });
-          emitDataChanged({ type: 'rfi', action: 'update', id: rfiId });
+          emitDataChanged(
+            { type: 'rfi', action: 'update', id: rfiId, projectId: (rfiRes?.projectId as string) ?? (rfiTarget.row?.projectId as string) },
+            {
+              origin: 'atlas',
+              previous: { status: rfiTarget.row?.status },
+              current: { status: rfiRes?.status },
+            }
+          );
           const parts: string[] = [];
           if (rfiStatus) parts.push(`status → ${rfiRes?.status ?? rfiStatus}`);
           if (rfiResponse) parts.push('response added');
@@ -4877,7 +4956,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               owner: riskOwner || '',
             },
           });
-          if (risk) emitDataChanged({ type: 'risk', action: 'create', id: risk.id });
+            if (risk) emitDataChanged({ type: 'risk', action: 'create', id: risk.id, projectId: risk?.projectId }, { origin: 'atlas' });
           return { content: `Created risk "${riskTitle}" (score ${lh * im}/25, status: ${riskStatus || 'open'}).` };
         }
 
@@ -4918,7 +4997,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const noop = diffUpdate(riskTarget.row, updates, String(riskTarget.row?.title ?? 'risk'));
           if (noop.isNoOp) return { content: noop.message, metadata: { notApplied: true } };
           const riskRes = await tauriAdapter.invoke<any>('risk:update', { id: rId, data: updates });
-          emitDataChanged({ type: 'risk', action: 'update', id: rId });
+            emitDataChanged(
+              { type: 'risk', action: 'update', id: rId, projectId: (riskRes?.projectId as string) ?? (riskTarget.row?.projectId as string) },
+              { origin: 'atlas', previous: { status: riskTarget.row?.status }, current: { status: riskRes?.status } }
+            );
           const riskScore = riskRes?.riskScore ?? riskRes?.risk_score;
           return {
             content:
@@ -5266,6 +5348,79 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               links
                 .map((l) => `• ${l.fromType} ${l.fromId.slice(0, 8)} —${l.relation}→ ${l.toType} ${l.toId.slice(0, 8)}${l.note ? ` (${l.note})` : ''}`)
                 .join('\n'),
+          };
+        }
+
+        case 'watch_for_event': {
+          // ATLAS_EVOLUTION_PLAN.md Delivery 5 — a standing watch on ONE record.
+          // The app matches the domain event deterministically; no model is in
+          // the trigger path, and no name is ever stored as authority (the row
+          // is resolved to a canonical id HERE and only that id is persisted).
+          const wArgs = toolCall.args as Record<string, any>;
+          const eventType = String(wArgs.eventType ?? '').trim();
+          if (!isDomainEventType(eventType)) {
+            return {
+              content: `Error: "${eventType}" is not a supported event type. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          const entry = domainEventEntry(eventType)!;
+
+          const wProjRes = await resolveTargetProject(wArgs, context);
+          if (wProjRes.kind !== 'resolved') return projectResolutionError(wProjRes);
+
+          const watched = await resolveWatchedEntity(entry.entityType, String(wArgs.entityName ?? ''), wProjRes.id);
+          if (!watched.ok) return { content: watched.message, metadata: { notApplied: true } };
+
+          const title = String(wArgs.title ?? '').trim();
+          if (!title) {
+            return { content: 'Error: a title is required. Nothing was changed.', metadata: { notApplied: true } };
+          }
+
+          const wAction = wArgs.action === 'run_skill' ? 'run_skill' : 'notify';
+          let wPayload = '{}';
+          if (wAction === 'run_skill') {
+            const wSkillId = String(wArgs.skillId ?? '').trim();
+            const wSkill = wSkillId ? getSkill(wSkillId) : undefined;
+            if (!wSkill) {
+              return {
+                content: 'Error: action=run_skill requires a known skillId. Nothing was changed.',
+                metadata: { notApplied: true },
+              };
+            }
+            // Same creation-time validation as `schedule_reminder`: an event
+            // commitment must not be born with input that can only fail later.
+            const wLook = Number(wArgs.skillLookaheadDays);
+            const wInput = { lookaheadDays: Number.isFinite(wLook) && wLook >= 1 && wLook <= 30 ? wLook : 14 };
+            const wParsed = wSkill.inputSchema.safeParse(wInput);
+            if (!wParsed.success) {
+              return { content: `Error: ${wParsed.error.message}. Nothing was changed.`, metadata: { notApplied: true } };
+            }
+            wPayload = JSON.stringify({ skillId: wSkill.id, skillVersion: wSkill.version, input: wParsed.data });
+          }
+
+          const intent = await ipc.scheduledIntent.create({
+            projectId: wProjRes.id,
+            kind: 'reminder',
+            title,
+            detail: `Watching ${entry.label.toLowerCase()}: ${watched.label}`,
+            // Armed, not scheduled — this value is only the row's timestamp.
+            fireAt: Date.now(),
+            conditionType: 'always',
+            action: wAction,
+            actionPayload: wPayload,
+            // A watch is a STANDING commitment, so it is a `routine` by kind; its
+            // activation is `event`, which is what keeps it out of the due-scan.
+            commitmentKind: 'routine',
+            triggerKind: 'event',
+            eventType,
+            eventFilter: JSON.stringify({ entityId: watched.id, entityType: entry.entityType }),
+          });
+          emitDataChanged({ type: 'event', action: 'create', id: intent.id, projectId: wProjRes.id });
+          return {
+            content: `Watching "${watched.label}". I'll ${
+              wAction === 'run_skill' ? `run ${wArgs.skillId}` : 'let you know'
+            } when that happens.`,
           };
         }
 

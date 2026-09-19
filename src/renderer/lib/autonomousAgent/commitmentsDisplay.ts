@@ -16,6 +16,7 @@
 
 import type { ScheduledIntent } from '../bindings';
 import { describeRecurrence, type RoutineRecurrenceRule } from './routineRecurrence';
+import { domainEventLabel } from './domainEvents';
 
 export interface CommitmentProjectInfo {
   id: string | null;
@@ -36,6 +37,12 @@ export interface DisplayCommitment {
   statusTone: CommitmentTone;
   /** ATLAS_EVOLUTION_PLAN.md Delivery 2 — null for a `deferred` (one-shot) commitment. */
   recurrenceLabel: string | null;
+  /**
+   * ATLAS_EVOLUTION_PLAN.md Delivery 5 — null for a scheduled commitment; a
+   * PM-facing sentence for an event watch ("When RFI status changed"). Never the
+   * raw `rfi.status_changed` string.
+   */
+  triggerLabel: string | null;
 }
 
 const CONDITION_LABELS: Record<string, string> = {
@@ -137,7 +144,8 @@ export function buildDisplayCommitments(
 ): DisplayCommitment[] {
   return intents.map((intent) => {
     const { label, tone } = humanizeStatus(intent.status);
-    const rule = intent.commitmentKind === 'routine' ? parseRecurrenceRule(intent.recurrenceRule) : null;
+    const isEvent = intent.triggerKind === 'event';
+    const rule = intent.commitmentKind === 'routine' && !isEvent ? parseRecurrenceRule(intent.recurrenceRule) : null;
     return {
       intent,
       project: resolveProjectDisplay(intent.projectId, projects),
@@ -146,8 +154,10 @@ export function buildDisplayCommitments(
       actionLabel: humanizeAction(intent.action),
       statusLabel: label,
       statusTone: tone,
+      // An event watch has no cadence — showing "recurring" for it would be a lie.
       recurrenceLabel:
-        intent.commitmentKind === 'routine' ? (rule ? describeRecurrence(rule) : 'recurring') : null,
+        intent.commitmentKind === 'routine' && !isEvent ? (rule ? describeRecurrence(rule) : 'recurring') : null,
+      triggerLabel: isEvent ? `When ${domainEventLabel(intent.eventType).toLowerCase()}` : null,
     };
   });
 }
@@ -164,17 +174,25 @@ export function buildDisplayCommitments(
  * even though it will not actually fire until resumed.
  */
 export function splitCommitments(items: DisplayCommitment[]): {
+  watching: DisplayCommitment[];
   routines: DisplayCommitment[];
   deferred: DisplayCommitment[];
   resolved: DisplayCommitment[];
 } {
   const activeStatus = (i: DisplayCommitment) => i.intent.status === 'pending' || i.intent.status === 'paused';
+  const byFireAt = (a: DisplayCommitment, b: DisplayCommitment) => a.intent.fireAt - b.intent.fireAt;
+  // Delivery 5 — an event watch is its own group. It is a `routine` by kind (a
+  // standing commitment) but it has no cadence, so listing it under "Routines"
+  // beside "Every Monday at 08:00" would misdescribe it.
+  const watching = items
+    .filter((i) => i.intent.triggerKind === 'event' && activeStatus(i))
+    .sort(byFireAt);
   const routines = items
-    .filter((i) => i.intent.commitmentKind === 'routine' && activeStatus(i))
-    .sort((a, b) => a.intent.fireAt - b.intent.fireAt);
+    .filter((i) => i.intent.commitmentKind === 'routine' && i.intent.triggerKind !== 'event' && activeStatus(i))
+    .sort(byFireAt);
   const deferred = items
     .filter((i) => i.intent.commitmentKind !== 'routine' && activeStatus(i))
-    .sort((a, b) => a.intent.fireAt - b.intent.fireAt);
+    .sort(byFireAt);
   const resolved = items.filter((i) => !activeStatus(i)).sort((a, b) => b.intent.fireAt - a.intent.fireAt);
-  return { routines, deferred, resolved };
+  return { watching, routines, deferred, resolved };
 }

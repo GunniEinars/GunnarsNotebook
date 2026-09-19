@@ -88,8 +88,8 @@ export function AtlasCommitmentsSection() {
     [load, toast]
   );
 
-  const { routines, deferred, resolved } = splitCommitments(items);
-  const activeCount = routines.length + deferred.length;
+  const { watching, routines, deferred, resolved } = splitCommitments(items);
+  const activeCount = routines.length + deferred.length + watching.length;
 
   return (
     <div data-testid="atlas-commitments-section">
@@ -115,6 +115,24 @@ export function AtlasCommitmentsSection() {
         <p className="text-xs text-muted-foreground/50 py-2">
           Atlas has nothing scheduled right now.
         </p>
+      )}
+
+      {state === 'ready' && watching.length > 0 && (
+        <div className="mb-2">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/40 mb-1">
+            Watching
+          </p>
+          <ul role="list" className="space-y-1.5" data-testid="atlas-commitments-watching">
+            {watching.map((c) => (
+              <CommitmentRow
+                key={c.intent.id}
+                commitment={c}
+                onSetStatus={handleSetStatus}
+                busy={pendingActionId === c.intent.id}
+              />
+            ))}
+          </ul>
+        </div>
       )}
 
       {state === 'ready' && routines.length > 0 && (
@@ -186,7 +204,7 @@ function CommitmentRow({
   onSetStatus: (id: string, status: 'pending' | 'paused' | 'cancelled', label: string) => void;
   busy: boolean;
 }) {
-  const { intent, project, conditionLabel, actionLabel, kindLabel, recurrenceLabel, statusLabel, statusTone } =
+  const { intent, project, conditionLabel, actionLabel, kindLabel, recurrenceLabel, triggerLabel, statusLabel, statusTone } =
     commitment;
   const isRoutine = intent.commitmentKind === 'routine';
   const isActive = intent.status === 'pending' || intent.status === 'paused';
@@ -218,7 +236,13 @@ function CommitmentRow({
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground/60">
         <span className={cn(project.missing && 'text-amber-400/80 italic')}>{project.name}</span>
         <span aria-hidden="true">·</span>
-        {recurrenceLabel ? (
+        {triggerLabel ? (
+          <>
+            <span>{triggerLabel}</span>
+            <span aria-hidden="true">·</span>
+            <span>{actionLabel.toLowerCase()}</span>
+          </>
+        ) : recurrenceLabel ? (
           <>
             <span>{recurrenceLabel}</span>
             <span aria-hidden="true">·</span>

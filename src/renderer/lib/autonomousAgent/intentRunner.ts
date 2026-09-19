@@ -30,6 +30,7 @@ import { runSkill } from '../skills';
 import type { SkillExecutionResult } from '../skills';
 import { renderDeadlineReview, type DeadlineReviewOutput } from '../skills/deadlineReview';
 import { renderRfiImpactReview, type RfiImpactReviewOutput } from '../skills/rfiImpactReview';
+import { domainEventLabel, domainEventEntry, parseEventFilter, type DomainEvent } from './domainEvents';
 
 /** Outcome of one evaluation pass, for logging and tests. */
 export interface IntentRunSummary {
@@ -165,17 +166,18 @@ function parseRecurrenceRule(raw: string | null): RoutineRecurrenceRule | null {
 }
 
 /** Compose the reminder text. Never a bare title — say why it is being raised. */
-function composeMessage(intent: ScheduledIntent, why: string): string {
-  const when = formatDate(intent.fireAt);
+function composeMessage(intent: ScheduledIntent, why: string, event?: DomainEvent): string {
   const head = intent.title?.trim() || 'Follow-up';
   const detail = intent.detail?.trim();
-  return [
-    `⏰ Reminder (${when}) — ${head}`,
-    detail || null,
-    `Still relevant because ${why}.`,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  // A semantic-event commitment is not a clock reminder — saying "(15.10.2026)"
+  // would be a lie about why it arrived. Name the event instead.
+  const opening = event
+    ? `🔔 ${domainEventLabel(event.type)} — ${head}`
+    : `⏰ Reminder (${formatDate(intent.fireAt)}) — ${head}`;
+  const reason = event
+    ? `Triggered by ${domainEventLabel(event.type).toLowerCase()}.`
+    : `Still relevant because ${why}.`;
+  return [opening, detail || null, reason].filter(Boolean).join('\n');
 }
 
 /** `ipc.scheduledIntent.reschedule()` is claim-guarded, same as `claim()` itself — a `false` return means something else already moved this row on. Logged, never swallowed silently, matching "a refused write must not be announced as a success". */
@@ -280,9 +282,9 @@ export function renderSkillResult(result: Extract<SkillExecutionResult<unknown>,
  * once. Callers own what happens to the ROW (resolve vs. reschedule); this
  * function only decides what happened this cycle.
  */
-async function performIntentAction(intent: ScheduledIntent, why: string, now: number): Promise<IntentActionOutcome> {
+async function performIntentAction(intent: ScheduledIntent, why: string, now: number, event?: DomainEvent): Promise<IntentActionOutcome> {
   if (intent.action === 'notify') {
-    const message = composeMessage(intent, why);
+    const message = composeMessage(intent, why, event);
     const result = await deliverAtlasMessage({ text: message });
     if (result.status === 'blocked' || result.status === 'duplicate') {
       const reason = result.status === 'blocked' ? result.reason : 'duplicate of a recent alert';
@@ -412,6 +414,99 @@ async function evaluateRoutineCycle(
   }
 }
 
+/** Does the entity an event commitment watches still exist? `null` = cannot tell. */
+async function entityStillExists(entityType: string, id: string): Promise<boolean | null> {
+  try {
+    if (entityType === 'task') {
+      const task = await tauriAdapter.invoke<any>('task:get', { id });
+      return !!task;
+    }
+    if (entityType === 'rfi') {
+      const rfis = (await tauriAdapter.invoke<any[]>('rfi:list', {})) || [];
+      return rfis.some((r) => r.id === id);
+    }
+    // risk / deliverable expose no `get`; listing every project's rows merely to
+    // prove absence is not worth it for v1, so this returns "cannot tell" and
+    // the commitment is NEVER expired on uncertainty — the same asymmetry
+    // `taskStatus.ts`/`riskStatus.ts` use ("losing a commitment is worse than
+    // keeping one that no longer matches").
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One evaluation for an EVENT-triggered commitment — the semantic-event
+ * counterpart to `evaluateRoutineCycle`. It reuses the SAME claim, the same
+ * `conditionStillHolds`, the same `performIntentAction`, and the same
+ * project-lifecycle rule; there is no second execution owner (brief §18). The
+ * one difference is the tail: a scheduled Routine computes a NEXT occurrence,
+ * while an event commitment has no schedule, so a firing stamps its outcome and
+ * LEAVES IT ARMED (`fire_at` unchanged).
+ */
+export async function evaluateEventTriggeredCommitment(
+  intent: ScheduledIntent,
+  now: number,
+  summary: IntentRunSummary,
+  event?: DomainEvent,
+): Promise<void> {
+  // Claim first — the same atomic compare-and-swap `runDueIntents` uses, so two
+  // dispatches of one event cannot both act (brief §20). Additionally
+  // `scheduled_intent_reschedule` only accepts a row in `claimed`.
+  const claimed = await ipc.scheduledIntent.claim(intent.id).catch(() => false);
+  if (!claimed) {
+    appLog('[IntentRunner]', 'Event commitment already claimed — skipped', { id: intent.id });
+    return;
+  }
+
+  try {
+    if (intent.projectId && !(await projectStillExists(intent.projectId))) {
+      await ipc.scheduledIntent.resolve(intent.id, 'expired', 'Expired — its project no longer exists.');
+      summary.expired += 1;
+      appLog('[IntentRunner]', 'Event commitment expired — project deleted', { id: intent.id });
+      return;
+    }
+
+    // §31: a watch is on a specific ROW. If that row is gone the commitment has
+    // nothing to watch — expire it rather than re-targeting by name/reference.
+    const entityType = domainEventEntry(intent.eventType)?.entityType;
+    const watchedEntityId = parseEventFilter(intent.eventFilter).entityId;
+    if (entityType && watchedEntityId) {
+      const exists = await entityStillExists(entityType, watchedEntityId);
+      if (exists === false) {
+        await ipc.scheduledIntent.resolve(intent.id, 'expired', 'Expired — the watched item no longer exists.');
+        summary.expired += 1;
+        appLog('[IntentRunner]', 'Event commitment expired — watched entity deleted', { id: intent.id });
+        return;
+      }
+    }
+
+    const { holds, why } = await conditionStillHolds(intent, now);
+    if (!holds) {
+      // Stay ARMED — release back to pending; there is no next occurrence.
+      await ipc.scheduledIntent.release(intent.id).catch(() => {});
+      appLog('[IntentRunner]', 'Event commitment evaluated — nothing to report', { id: intent.id, why });
+      return;
+    }
+
+    const outcome = await performIntentAction(intent, why, now, event);
+    await rescheduleOrWarn(intent.id, intent.fireAt, outcome.resultSummary);
+    if (outcome.ok) {
+      summary.fired += 1;
+      if (outcome.deliveredMessage) summary.messages.push(outcome.deliveredMessage);
+      appLog('[IntentRunner]', 'Event commitment fired (still armed)', { id: intent.id, type: intent.eventType });
+    } else {
+      summary.failed += 1;
+      appError('[IntentRunner]', 'Event commitment action failed — still armed', { id: intent.id, reason: outcome.resultSummary });
+    }
+  } catch (e) {
+    summary.failed += 1;
+    appError('[IntentRunner]', 'Event commitment evaluation failed', { id: intent.id, error: String(e) });
+    await ipc.scheduledIntent.release(intent.id).catch(() => {});
+  }
+}
+
 /**
  * Evaluate every intent whose time has come.
  *
@@ -527,6 +622,9 @@ export async function renderPendingIntentsForPrompt(projectId: string): Promise<
     .slice(0, 6)
     .map((i) => {
       const condition = i.conditionType !== 'always' ? ` (only if ${i.conditionType.replace(/_/g, ' ')})` : '';
+      if (i.triggerKind === 'event') {
+        return `  • WATCHING "${i.title}" — when ${domainEventLabel(i.eventType).toLowerCase()}${condition}`;
+      }
       if (i.commitmentKind === 'routine') {
         const rule = parseRecurrenceRule(i.recurrenceRule);
         const cadence = rule ? describeRecurrence(rule) : 'on a recurring basis';

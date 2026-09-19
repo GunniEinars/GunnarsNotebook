@@ -57,6 +57,18 @@ pub struct ScheduledIntent {
     /// shape; this side treats it as an opaque string). `None` for every
     /// `deferred` row and for any `routine` row until the recurrence is set.
     pub recurrence_rule: Option<String>,
+    /// Schema v32 — `schedule` (the default; activate by `fire_at`) or `event`
+    /// (activate when a matching semantic domain event arrives). Delivery 5:
+    /// the commitment primitive is EXTENDED, not duplicated — a Routine stays a
+    /// Routine whichever way it activates.
+    pub trigger_kind: String,
+    /// Schema v32 — the canonical domain-event type this row watches, e.g.
+    /// `task.completed`. Empty for `schedule` rows. Rust stores it opaquely; the
+    /// renderer's event registry is the one owner of the vocabulary.
+    pub event_type: String,
+    /// Schema v32 — opaque JSON filter for the event (e.g. `{entityId}`).
+    /// Same string-or-value acceptance as `action_payload`.
+    pub event_filter: String,
 }
 
 fn map_intent(row: &rusqlite::Row) -> rusqlite::Result<ScheduledIntent> {
@@ -78,6 +90,9 @@ fn map_intent(row: &rusqlite::Row) -> rusqlite::Result<ScheduledIntent> {
         updated_at: row.get("updated_at")?,
         commitment_kind: row.get("commitment_kind")?,
         recurrence_rule: row.get("recurrence_rule")?,
+        trigger_kind: row.get("trigger_kind")?,
+        event_type: row.get("event_type")?,
+        event_filter: row.get("event_filter")?,
     })
 }
 
@@ -96,10 +111,25 @@ fn str_field(data: &serde_json::Value, key: &str, default: &str) -> String {
 #[command]
 pub fn scheduled_intent_create(data: serde_json::Value) -> Result<ScheduledIntent, String> {
     let now = now_ms();
-    let fire_at = data
-        .get("fireAt")
-        .and_then(|v| v.as_i64())
-        .ok_or("fireAt (epoch ms) is required")?;
+
+    // Schema v32: same discipline as commitment_kind below — a real
+    // vocabulary, not a free-form label. Refusing an unknown value beats
+    // silently storing one the trigger matcher will never match.
+    let trigger_kind = str_field(&data, "triggerKind", "schedule");
+    if trigger_kind != "schedule" && trigger_kind != "event" {
+        return Err(format!(
+            "triggerKind must be \"schedule\" or \"event\", got \"{}\"",
+            trigger_kind
+        ));
+    }
+
+    // An event-triggered commitment is ARMED, not scheduled — it has no
+    // meaningful fire time, so it defaults to "now" instead of demanding one.
+    let fire_at = match data.get("fireAt").and_then(|v| v.as_i64()) {
+        Some(v) => v,
+        None if trigger_kind == "event" => now,
+        None => return Err("fireAt (epoch ms) is required".to_string()),
+    };
 
     // Schema v31: a real vocabulary, not a free-form label — the same
     // discipline every register status uses. Refusing an unknown value
@@ -111,6 +141,13 @@ pub fn scheduled_intent_create(data: serde_json::Value) -> Result<ScheduledInten
             "commitmentKind must be \"deferred\" or \"routine\", got \"{}\"",
             commitment_kind
         ));
+    }
+
+    // An event trigger with no event type matches nothing — refuse it here
+    // rather than storing a row that can never fire.
+    let event_type = str_field(&data, "eventType", "");
+    if trigger_kind == "event" && event_type.is_empty() {
+        return Err("eventType is required when triggerKind is \"event\"".to_string());
     }
 
     let intent = ScheduledIntent {
@@ -146,17 +183,25 @@ pub fn scheduled_intent_create(data: serde_json::Value) -> Result<ScheduledInten
             Some(v) if !v.is_null() => Some(v.to_string()),
             _ => None,
         },
+        trigger_kind,
+        event_type,
+        event_filter: match data.get("eventFilter") {
+            Some(v) if v.is_string() => v.as_str().unwrap_or("{}").to_string(),
+            Some(v) => v.to_string(),
+            None => "{}".to_string(),
+        },
     };
 
     database::execute(
-        "INSERT INTO scheduled_intents (id, project_id, kind, title, detail, fire_at, condition_type, condition_target_id, action, action_payload, status, fired_at, result_summary, created_at, updated_at, commitment_kind, recurrence_rule) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+        "INSERT INTO scheduled_intents (id, project_id, kind, title, detail, fire_at, condition_type, condition_target_id, action, action_payload, status, fired_at, result_summary, created_at, updated_at, commitment_kind, recurrence_rule, trigger_kind, event_type, event_filter) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         &[
             &intent.id, &intent.project_id, &intent.kind, &intent.title, &intent.detail,
             &intent.fire_at, &intent.condition_type, &intent.condition_target_id,
             &intent.action, &intent.action_payload, &intent.status,
             &intent.fired_at, &intent.result_summary, &intent.created_at, &intent.updated_at,
             &intent.commitment_kind, &intent.recurrence_rule,
+            &intent.trigger_kind, &intent.event_type, &intent.event_filter,
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -205,7 +250,12 @@ pub fn scheduled_intent_due(now: Option<i64>) -> Result<Vec<ScheduledIntent>, St
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
     let mut stmt = conn
-        .prepare("SELECT * FROM scheduled_intents WHERE status = 'pending' AND fire_at <= ?1 ORDER BY fire_at ASC")
+        // Schema v32: event-triggered commitments are ARMED, not scheduled.
+        // Their `fire_at` is only a creation/housekeeping timestamp, so the
+        // due-scan must never pick one up — otherwise the scheduled Routine
+        // path would try to reschedule a row with no recurrence rule. This is
+        // the one place that separation is enforced.
+        .prepare("SELECT * FROM scheduled_intents WHERE status = 'pending' AND trigger_kind = 'schedule' AND fire_at <= ?1 ORDER BY fire_at ASC")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([cutoff], map_intent)

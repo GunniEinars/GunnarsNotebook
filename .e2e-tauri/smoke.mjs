@@ -572,13 +572,17 @@ async function main() {
     await header.click(); // re-expand — remounts with a fresh load()
 
     const routineRowSelector = By.css(`[data-testid="atlas-commitment-row"][data-intent-id="${routineIntent.id}"]`);
-    let routineRowText = '';
-    await driver.wait(async () => {
-      const els = await driver.findElements(routineRowSelector);
-      if (els.length === 0) return false;
-      routineRowText = await els[0].getText();
-      return routineRowText.length > 0;
-    }, 20000, 'the seeded Routine did not render in Atlas Commitments');
+      let routineRowText = '';
+      await driver.wait(async () => {
+        const els = await driver.findElements(routineRowSelector);
+        if (els.length === 0) return false;
+        routineRowText = await els[0].getText();
+        // Wait for the COMPLETE row, not merely a non-empty one: `length > 0`
+        // returned true as soon as the title painted, so the recurrence assertion
+        // below could read a half-rendered row and go red at random. A guard that
+        // is intermittently red is one people learn to ignore.
+        return routineRowText.length > 0 && routineRowText.toLowerCase().includes('every day at 08:00');
+      }, 20000, 'the seeded Routine did not render in Atlas Commitments');
     if (!routineRowText.includes('E2E — Daglegt yfirlit')) {
       throw new Error(`Routine row rendered without its title: ${JSON.stringify(routineRowText)}`);
     }

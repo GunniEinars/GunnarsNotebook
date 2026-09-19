@@ -2060,6 +2060,53 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
         println!("[Database] Schema v31 migration complete (scheduled_intents Routines: commitment_kind, recurrence_rule)");
     }
 
+    // Schema v32 (ATLAS_EVOLUTION_PLAN.md Delivery 5): semantic event triggers.
+    // EXTENDS the commitment primitive rather than standing up a second
+    // automation engine — every existing row defaults to trigger_kind =
+    // 'schedule' (its current, unchanged, fire_at-driven behaviour), so no
+    // scheduled Routine is reinterpreted as event-driven by this migration.
+    // `event_type`/`event_filter` are renderer-owned shapes stored opaquely.
+    if schema_version < 32 {
+        let add_col = |sql: &str| -> Result<(), String> {
+            match conn.execute_batch(sql) {
+                Ok(_) => Ok(()),
+                Err(e) => {
+                    let msg = e.to_string().to_lowercase();
+                    if msg.contains("duplicate column") { Ok(()) } else { Err(e.to_string()) }
+                }
+            }
+        };
+        // Same class as v15/v29/v30/v31: a genuine ALTER failure here must not
+        // still stamp user_version = 32 — `map_intent` reads these columns
+        // unconditionally, so a half-applied migration would break every
+        // scheduled_intent read on this install with no retry.
+        if let Err(e) = add_col(
+            "ALTER TABLE scheduled_intents ADD COLUMN trigger_kind TEXT NOT NULL DEFAULT 'schedule'",
+        ) {
+            eprintln!(
+                "[Database] Schema v32 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                e
+            );
+            return Ok(());
+        }
+        if let Err(e) = add_col("ALTER TABLE scheduled_intents ADD COLUMN event_type TEXT NOT NULL DEFAULT ''") {
+            eprintln!(
+                "[Database] Schema v32 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                e
+            );
+            return Ok(());
+        }
+        if let Err(e) = add_col("ALTER TABLE scheduled_intents ADD COLUMN event_filter TEXT NOT NULL DEFAULT '{}'") {
+            eprintln!(
+                "[Database] Schema v32 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                e
+            );
+            return Ok(());
+        }
+        let _ = conn.execute_batch("PRAGMA user_version = 32;");
+        println!("[Database] Schema v32 migration complete (scheduled_intents event triggers: trigger_kind, event_type, event_filter)");
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).

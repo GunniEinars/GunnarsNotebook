@@ -540,6 +540,9 @@ describe('tool selection — coverage, so nothing goes silently unreachable', ()
     // tasks/RFIs/deliverables; rfi_impact_review: RFIs/tasks) — the tool itself
     // belongs to none of them specifically. ATLAS_EVOLUTION_PLAN.md Delivery 3.
     'run_skill',
+    // A watch can be on a task, an RFI, a risk or a deliverable, so it belongs
+    // to no single register. ATLAS_EVOLUTION_PLAN.md Delivery 5.
+    'watch_for_event',
   ];
 
   it('every advertised tool is claimed by a register, in the floor, or knowingly cross-cutting', () => {

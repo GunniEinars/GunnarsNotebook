@@ -36,6 +36,7 @@ import { EMAIL_STATUSES, EMAIL_URGENCIES } from './emailStatus';
 import { INTERFACE_STATUSES, MILESTONE_STATUSES } from './coordination/types';
 import { PACKAGE_STATUSES, BIDDER_STATUSES } from './procurement/types';
 import { listSkills } from './skills';
+import { DOMAIN_EVENT_TYPES } from './autonomousAgent/domainEvents';
 export interface ToolSchema {
   type: 'function';
   function: {
@@ -2042,6 +2043,49 @@ const CHAT_TOOLS: ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'watch_for_event',
+      description:
+        'Standing watch on ONE record: when it changes in the way named by eventType, tell the user (or run a Skill). This is how "when RFI-031 changes, check whether it affects upcoming work" gets set up — the app matches the domain event deterministically, with no periodic full-project scan and no model in the trigger path. The record is resolved here to a canonical id, so name it the way a PM would.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'What the user wants to know, in one line' },
+          eventType: {
+            type: 'string',
+            enum: DOMAIN_EVENT_TYPES,
+            description: 'Which change to watch for. Use the specific events (e.g. task.completed) rather than a broad one when the user named one.',
+          },
+          entityName: {
+            type: 'string',
+            description: 'The record to watch, by its reference or title (e.g. "RFI-031", "Steypuvinna í kjallara"). Resolves to exactly one row in this project, or the call is refused — never guessed.',
+          },
+          projectId: { type: 'string' },
+          _projectName: {
+            type: 'string',
+            description: 'Project name, used when the id is unknown. An ambiguous or unmatched name is refused, never guessed.',
+          },
+          action: {
+            type: 'string',
+            enum: ['notify', 'run_skill'],
+            description: 'What to do when the change happens. Omit or set "notify" to tell the user. Set "run_skill" to run a Skill instead — REQUIRES skillId, and you are only told anything if the Skill finds something worth reporting.',
+          },
+          skillId: {
+            type: 'string',
+            enum: SKILL_IDS,
+            description: 'REQUIRED when action=run_skill. Which Skill to run when the watched change happens.',
+          },
+          skillLookaheadDays: {
+            type: 'number',
+            description: 'Only for action=run_skill: how many days ahead counts as "near-term" (1-30). Defaults to 14.',
+          },
+        },
+        required: ['title', 'eventType', 'entityName'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'run_skill',
       description:
         'Run a bounded, code-defined professional procedure ("Skill") and return its validated result. deadline_review finds overdue and near-term tasks/RFIs/deliverables (deterministic, instant). rfi_impact_review assesses whether currently-unresolved RFIs may materially affect near-term work (bounded model analysis). Both are read-only — no Skill writes anything.',
@@ -2431,6 +2475,7 @@ const LOCAL_TOOL_NAMES = new Set([
   // visibly connected to the pour it blocks — the edge table exists precisely
   // so that is derived rather than inferred from prose.
   'schedule_reminder',
+  'watch_for_event',
   'list_reminders',
   'link_entities',
   'list_links',

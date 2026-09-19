@@ -44,6 +44,7 @@ import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { checkRepeat } from './repeatGuard';
 import { runDueIntents } from './intentRunner';
+import { startEventTriggers, stopEventTriggers } from './eventTriggers';
 import {
   pollInbox,
   renderInboxMatchesForPrompt,
@@ -144,6 +145,10 @@ class AutonomousAgent {
     resetSessionCount();
     this.subscribeToUserActivity();
     this.subscribeToDataChanges();
+    // ATLAS_EVOLUTION_PLAN.md Delivery 5 — semantic event triggers live under the
+    // SAME lifecycle as the loop that evaluates commitments. Started here (not at
+    // module load) so a disabled agent really is disabled, and stopped in `stop()`.
+    startEventTriggers();
 
     if (this.goals.filter((g) => g.status === 'active').length === 0) {
       this.addGoal('*', DEFAULT_GOAL_DESCRIPTION);
@@ -175,6 +180,7 @@ class AutonomousAgent {
 
     this.unsubscribeFromUserActivity();
     this.unsubscribeFromDataChanges();
+    stopEventTriggers();
 
     this.loopState = 'stopped';
     this.isPaused = false;

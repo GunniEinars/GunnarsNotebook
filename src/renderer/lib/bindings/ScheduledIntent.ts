@@ -38,4 +38,22 @@ commitmentKind: string,
  * shape; this side treats it as an opaque string). `None` for every
  * `deferred` row and for any `routine` row until the recurrence is set.
  */
-recurrenceRule: string | null, };
+recurrenceRule: string | null, 
+/**
+ * Schema v32 — `schedule` (the default; activate by `fire_at`) or `event`
+ * (activate when a matching semantic domain event arrives). Delivery 5:
+ * the commitment primitive is EXTENDED, not duplicated — a Routine stays a
+ * Routine whichever way it activates.
+ */
+triggerKind: string, 
+/**
+ * Schema v32 — the canonical domain-event type this row watches, e.g.
+ * `task.completed`. Empty for `schedule` rows. Rust stores it opaquely; the
+ * renderer's event registry is the one owner of the vocabulary.
+ */
+eventType: string, 
+/**
+ * Schema v32 — opaque JSON filter for the event (e.g. `{entityId}`).
+ * Same string-or-value acceptance as `action_payload`.
+ */
+eventFilter: string, };
