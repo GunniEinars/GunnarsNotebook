@@ -15,17 +15,34 @@ import { ipc } from '../ipc';
 import { appLog, appError } from '../../store/useLogStore';
 import type { ScheduledIntent } from '../bindings';
 import { subscribeToDomainEvents, parseEventFilter, type DomainEvent } from './domainEvents';
-import { evaluateEventTriggeredCommitment, type IntentRunSummary } from './intentRunner';
+import { evaluateEventTriggeredCommitment, evaluateMission, type IntentRunSummary } from './intentRunner';
+import { missionEntry, isTerminalMissionStatus } from './missions';
 
 /**
  * Does this commitment watch this event? All of: event-triggered, still active,
  * same event type, same canonical project, and a filter that matches. Paused /
  * claimed / fired / cancelled / expired rows are not `pending`, so the status
  * check covers every lifecycle state without a second vocabulary (brief §29).
+ *
+ * A MISSION matches on its registry's activation set rather than one stored type
+ * (a status change emits `rfi.status_changed`, not `rfi.updated`), and only for
+ * its own canonical target id — a Mission can never be woken by a lookalike.
  */
 export function matchesDomainEvent(intent: ScheduledIntent, event: DomainEvent): boolean {
-  if (intent.triggerKind !== 'event') return false;
   if (intent.status !== 'pending') return false;
+
+  if (intent.commitmentKind === 'mission') {
+    // A terminal Mission is never reevaluated (§37).
+    if (isTerminalMissionStatus(intent.missionStatus)) return false;
+    const entry = missionEntry(intent.missionKind);
+    if (!entry) return false;
+    if (!entry.activationEvents.includes(event.type)) return false;
+    if (!intent.projectId || intent.projectId !== event.projectId) return false;
+    if (event.entityType !== entry.targetType) return false;
+    return event.entityId === intent.missionTargetId;
+  }
+
+  if (intent.triggerKind !== 'event') return false;
   if (!intent.eventType || intent.eventType !== event.type) return false;
   // Canonical project identity, application-owned on both sides. A blank
   // projectId is never a wildcard — an unscoped commitment matches nothing.
@@ -111,7 +128,14 @@ export async function handleDomainEvent(event: DomainEvent, now: number = Date.n
     markHandled(intent.id, event.eventId);
 
     const inner: IntentRunSummary = { evaluated: 1, fired: 0, expired: 0, failed: 0, messages: [] };
-    await evaluateEventTriggeredCommitment(intent, now, inner, event);
+    // One event stream, two commitment semantics, ONE evaluator each: a Routine
+    // is dispatched to its action cycle, a Mission to the Mission evaluator.
+    // Neither path is reimplemented here (Delivery 5 §18 / Delivery 6 §45).
+    if (intent.commitmentKind === 'mission') {
+      await evaluateMission(intent, now, inner, event);
+    } else {
+      await evaluateEventTriggeredCommitment(intent, now, inner, event);
+    }
     summary.fired += inner.fired;
     summary.failed += inner.failed;
     summary.expired += inner.expired;

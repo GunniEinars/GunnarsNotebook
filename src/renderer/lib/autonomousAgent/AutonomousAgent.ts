@@ -43,7 +43,7 @@ import { tauriAdapter } from '../tauriAdapter';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { checkRepeat } from './repeatGuard';
-import { runDueIntents } from './intentRunner';
+import { runDueIntents, runDueMissions } from './intentRunner';
 import { startEventTriggers, stopEventTriggers } from './eventTriggers';
 import {
   pollInbox,
@@ -301,6 +301,27 @@ class AutonomousAgent {
       }
     } catch (e) {
       appError('[AutonomousAgent]', 'Intent runner failed', { error: String(e) });
+    }
+
+    // Delivery 6 — the Mission fallback sweep. A Mission is a persistent
+    // responsibility, so it must not depend on receiving every ephemeral event:
+    // this also serves STARTUP RECOVERY, evaluating any Mission whose target
+    // changed while the app was closed from canonical database state. Runs
+    // before the rate-limit gate for the same reason due reminders do — it costs
+    // no planning call and dropping it silently is what makes a commitment
+    // untrustworthy.
+    try {
+      const missions = await runDueMissions();
+      if (missions.evaluated > 0) {
+        appLog('[AutonomousAgent]', 'Missions evaluated (fallback sweep)', {
+          evaluated: missions.evaluated,
+          fired: missions.fired,
+          expired: missions.expired,
+          failed: missions.failed,
+        });
+      }
+    } catch (e) {
+      appError('[AutonomousAgent]', 'Mission fallback sweep failed', { error: String(e) });
     }
 
     // Look for new mail and upcoming meetings before planning, so anything

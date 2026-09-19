@@ -2107,6 +2107,50 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
         println!("[Database] Schema v32 migration complete (scheduled_intents event triggers: trigger_kind, event_type, event_filter)");
     }
 
+    // Schema v33 (ATLAS_EVOLUTION_PLAN.md Delivery 6): Missions — persistent,
+    // outcome-driven responsibilities on the SAME commitment substrate. Every
+    // existing row defaults to '' / 0, i.e. "not a Mission", so no scheduled
+    // Routine or event watch is reinterpreted. The Mission OUTCOME state is a
+    // separate column from `status` deliberately: `status` stays the existing
+    // lifecycle (pending/paused/cancelled/expired) that Pause/Resume/Cancel and
+    // every existing filter already use.
+    if schema_version < 33 {
+        let add_col = |sql: &str| -> Result<(), String> {
+            match conn.execute_batch(sql) {
+                Ok(_) => Ok(()),
+                Err(e) => {
+                    let msg = e.to_string().to_lowercase();
+                    if msg.contains("duplicate column") { Ok(()) } else { Err(e.to_string()) }
+                }
+            }
+        };
+        let columns = [
+            "ALTER TABLE scheduled_intents ADD COLUMN mission_kind TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE scheduled_intents ADD COLUMN mission_status TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE scheduled_intents ADD COLUMN mission_objective TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE scheduled_intents ADD COLUMN mission_target_type TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE scheduled_intents ADD COLUMN mission_target_id TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE scheduled_intents ADD COLUMN mission_deadline_at INTEGER",
+            "ALTER TABLE scheduled_intents ADD COLUMN mission_last_status TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE scheduled_intents ADD COLUMN mission_last_impact TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE scheduled_intents ADD COLUMN mission_monitor_impact INTEGER NOT NULL DEFAULT 0",
+        ];
+        // Same class as v15/v29/v30/v31/v32: `map_intent` reads these columns
+        // unconditionally, so a half-applied migration must NOT stamp v33 — it
+        // is retried on the next launch instead of permanently breaking reads.
+        for sql in columns {
+            if let Err(e) = add_col(sql) {
+                eprintln!(
+                    "[Database] Schema v33 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                    e
+                );
+                return Ok(());
+            }
+        }
+        let _ = conn.execute_batch("PRAGMA user_version = 33;");
+        println!("[Database] Schema v33 migration complete (scheduled_intents Missions: mission_kind/status/objective/target/deadline/last-status/last-impact/monitor-impact)");
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).

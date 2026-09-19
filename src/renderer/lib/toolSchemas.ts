@@ -37,6 +37,7 @@ import { INTERFACE_STATUSES, MILESTONE_STATUSES } from './coordination/types';
 import { PACKAGE_STATUSES, BIDDER_STATUSES } from './procurement/types';
 import { listSkills } from './skills';
 import { DOMAIN_EVENT_TYPES } from './autonomousAgent/domainEvents';
+import { MISSION_KINDS } from './autonomousAgent/missions';
 export interface ToolSchema {
   type: 'function';
   function: {
@@ -2086,6 +2087,43 @@ const CHAT_TOOLS: ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'create_mission',
+      description:
+        'Take PERSISTENT RESPONSIBILITY for one outcome until it is achieved, impossible, or needs the user\'s decision — not a repeated check. The app evaluates it from structured project data (an RFI that becomes answered/closed completes it), on relevant changes and on a daily safety check. Use this for "keep on X until…"; use schedule_reminder for "remind me every…".',
+      parameters: {
+        type: 'object',
+        properties: {
+          missionType: {
+            type: 'string',
+            enum: MISSION_KINDS,
+            description: 'Which responsibility to take. rfi_resolution: keep monitoring one RFI until it is answered or closed.',
+          },
+          objective: { type: 'string', description: "What the user wants owned, in one line (e.g. \"RFI-031 resolved before the pour\")." },
+          entityName: {
+            type: 'string',
+            description: 'The record to monitor, by its reference or subject (e.g. "RFI-031"). Resolves to exactly one row in this project, or the call is refused — never guessed.',
+          },
+          projectId: { type: 'string' },
+          _projectName: {
+            type: 'string',
+            description: 'Project name, used when the id is unknown. An ambiguous or unmatched name is refused, never guessed.',
+          },
+          deadlineAt: {
+            type: 'number',
+            description: 'Optional deadline as epoch milliseconds. OMIT unless the user gave an explicit date — never convert "before the pour" into a date yourself. An unresolved deadline is worse than none.',
+          },
+          monitorImpact: {
+            type: 'boolean',
+            description: 'Also run the RFI impact analysis when the watched record changes, to warn if it starts affecting near-term work. The deterministic monitoring continues either way, even if that analysis is unavailable.',
+          },
+        },
+        required: ['missionType', 'entityName', 'objective'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'run_skill',
       description:
         'Run a bounded, code-defined professional procedure ("Skill") and return its validated result. deadline_review finds overdue and near-term tasks/RFIs/deliverables (deterministic, instant). rfi_impact_review assesses whether currently-unresolved RFIs may materially affect near-term work (bounded model analysis). Both are read-only — no Skill writes anything.',
@@ -2476,6 +2514,7 @@ const LOCAL_TOOL_NAMES = new Set([
   // so that is derived rather than inferred from prose.
   'schedule_reminder',
   'watch_for_event',
+  'create_mission',
   'list_reminders',
   'link_entities',
   'list_links',

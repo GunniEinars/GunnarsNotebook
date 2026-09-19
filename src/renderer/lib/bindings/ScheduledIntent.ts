@@ -56,4 +56,46 @@ eventType: string,
  * Schema v32 — opaque JSON filter for the event (e.g. `{entityId}`).
  * Same string-or-value acceptance as `action_payload`.
  */
-eventFilter: string, };
+eventFilter: string, 
+/**
+ * Schema v33 — Delivery 6: `''` for every non-Mission row, else the
+ * code-owned Mission type (e.g. `rfi_resolution`). Rust treats it as an
+ * opaque label; the renderer's Mission registry is the one vocabulary.
+ */
+missionKind: string, 
+/**
+ * Schema v33 — the OUTCOME state of a Mission: `active` |
+ * `needs_attention` | `completed` | `blocked`. Empty for non-Missions.
+ * Deliberately separate from `status`, which stays the existing lifecycle
+ * (pending/paused/cancelled/expired) so Pause/Resume/Cancel and every
+ * existing filter keep working unchanged.
+ */
+missionStatus: string, 
+/**
+ * Schema v33 — the outcome the user asked Atlas to own, in their words.
+ */
+missionObjective: string, 
+/**
+ * Schema v33 — canonical target entity type (`rfi`) and id. Never a name.
+ */
+missionTargetType: string, missionTargetId: string, 
+/**
+ * Schema v33 — optional deadline (epoch ms). Nullable: no deadline is the
+ * normal, safe case.
+ */
+missionDeadlineAt: number | null, 
+/**
+ * Schema v33 — last OBSERVED target status, so a notification can be
+ * suppressed unless something meaningful actually changed. Structured
+ * state, never a fingerprint of generated message text (§39).
+ */
+missionLastStatus: string, 
+/**
+ * Schema v33 — last observed impact class (`none`|`watch`|`material`), or
+ * empty when impact monitoring is off / unavailable.
+ */
+missionLastImpact: string, 
+/**
+ * Schema v33 — whether this Mission may run the analytical Skill at all.
+ */
+missionMonitorImpact: boolean, };

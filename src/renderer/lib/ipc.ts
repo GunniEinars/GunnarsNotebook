@@ -206,6 +206,19 @@ export const ipc = {
     // returns false if the row was not this caller's claim to resolve.
     reschedule: (id: string, nextFireAt: number, resultSummary?: string) =>
       tauriAdapter.invoke<boolean>('scheduled_intent_reschedule', { id, nextFireAt, resultSummary }),
+    // Delivery 6 — stamp ONE Mission evaluation's outcome. Claim-guarded, so an
+    // event activation and the fallback sweep cannot both apply.
+    updateMission: (
+      id: string,
+      missionStatus: string,
+      lastStatus: string,
+      lastImpact: string,
+      nextFireAt: number,
+      resultSummary?: string,
+    ) =>
+      tauriAdapter.invoke<boolean>('scheduled_intent_update_mission', {
+        id, missionStatus, lastStatus, lastImpact, nextFireAt, resultSummary,
+      }),
     // User-initiated Pause/Resume/Cancel from the Commitments UI — never the
     // runner's own outcome recording, which stays resolve()/reschedule()'s job.
     setStatus: <T = ScheduledIntent>(id: string, status: 'pending' | 'paused' | 'cancelled') =>

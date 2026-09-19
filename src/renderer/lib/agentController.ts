@@ -4447,6 +4447,7 @@ User's original request: "${message}"`;
       'list_links',
       'run_skill',
       'watch_for_event',
+      'create_mission',
       'list_deliverables',
       'update_deliverable',
       'create_deliverable',

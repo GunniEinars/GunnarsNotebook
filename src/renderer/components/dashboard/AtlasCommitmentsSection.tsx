@@ -88,8 +88,8 @@ export function AtlasCommitmentsSection() {
     [load, toast]
   );
 
-  const { watching, routines, deferred, resolved } = splitCommitments(items);
-  const activeCount = routines.length + deferred.length + watching.length;
+  const { missions, watching, routines, deferred, resolved } = splitCommitments(items);
+  const activeCount = routines.length + deferred.length + watching.length + missions.length;
 
   return (
     <div data-testid="atlas-commitments-section">
@@ -115,6 +115,24 @@ export function AtlasCommitmentsSection() {
         <p className="text-xs text-muted-foreground/50 py-2">
           Atlas has nothing scheduled right now.
         </p>
+      )}
+
+      {state === 'ready' && missions.length > 0 && (
+        <div className="mb-2">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/40 mb-1">
+            Missions
+          </p>
+          <ul role="list" className="space-y-1.5" data-testid="atlas-commitments-missions">
+            {missions.map((c) => (
+              <CommitmentRow
+                key={c.intent.id}
+                commitment={c}
+                onSetStatus={handleSetStatus}
+                busy={pendingActionId === c.intent.id}
+              />
+            ))}
+          </ul>
+        </div>
       )}
 
       {state === 'ready' && watching.length > 0 && (

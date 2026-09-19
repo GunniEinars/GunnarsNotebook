@@ -543,6 +543,8 @@ describe('tool selection — coverage, so nothing goes silently unreachable', ()
     // A watch can be on a task, an RFI, a risk or a deliverable, so it belongs
     // to no single register. ATLAS_EVOLUTION_PLAN.md Delivery 5.
     'watch_for_event',
+    // A Mission targets whichever entity its registry entry names. Delivery 6.
+    'create_mission',
   ];
 
   it('every advertised tool is claimed by a register, in the floor, or knowingly cross-cutting', () => {

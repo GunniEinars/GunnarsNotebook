@@ -17,6 +17,7 @@
 import type { ScheduledIntent } from '../bindings';
 import { describeRecurrence, type RoutineRecurrenceRule } from './routineRecurrence';
 import { domainEventLabel } from './domainEvents';
+import { humanizeMissionStatus, isMission, isTerminalMissionStatus } from './missions';
 
 export interface CommitmentProjectInfo {
   id: string | null;
@@ -43,6 +44,11 @@ export interface DisplayCommitment {
    * raw `rfi.status_changed` string.
    */
   triggerLabel: string | null;
+  /**
+   * ATLAS_EVOLUTION_PLAN.md Delivery 6 — true when this row is a Mission, so the
+   * UI groups it as a persistent responsibility rather than a cadence.
+   */
+  isMission: boolean;
 }
 
 const CONDITION_LABELS: Record<string, string> = {
@@ -143,7 +149,22 @@ export function buildDisplayCommitments(
   projects: Array<{ id: string; name: string }>
 ): DisplayCommitment[] {
   return intents.map((intent) => {
-    const { label, tone } = humanizeStatus(intent.status);
+    const mission = isMission(intent);
+    // A Mission's visible state is its OUTCOME ("Monitoring" / "Needs your
+    // attention" / "Completed" / "Blocked"), never the lifecycle word "Watching"
+    // — the user asked Atlas to own a result, not to keep an eye on a row.
+    const { label, tone } = mission
+      ? {
+          label: humanizeMissionStatus(intent.missionStatus),
+          tone: (intent.missionStatus === 'completed'
+            ? 'done'
+            : intent.missionStatus === 'blocked'
+              ? 'cancelled'
+              : intent.missionStatus === 'needs_attention'
+                ? 'paused'
+                : 'active') as CommitmentTone,
+        }
+      : humanizeStatus(intent.status);
     const isEvent = intent.triggerKind === 'event';
     const rule = intent.commitmentKind === 'routine' && !isEvent ? parseRecurrenceRule(intent.recurrenceRule) : null;
     return {
@@ -158,6 +179,7 @@ export function buildDisplayCommitments(
       recurrenceLabel:
         intent.commitmentKind === 'routine' && !isEvent ? (rule ? describeRecurrence(rule) : 'recurring') : null,
       triggerLabel: isEvent ? `When ${domainEventLabel(intent.eventType).toLowerCase()}` : null,
+      isMission: mission,
     };
   });
 }
@@ -174,13 +196,22 @@ export function buildDisplayCommitments(
  * even though it will not actually fire until resumed.
  */
 export function splitCommitments(items: DisplayCommitment[]): {
+  missions: DisplayCommitment[];
   watching: DisplayCommitment[];
   routines: DisplayCommitment[];
   deferred: DisplayCommitment[];
   resolved: DisplayCommitment[];
 } {
-  const activeStatus = (i: DisplayCommitment) => i.intent.status === 'pending' || i.intent.status === 'paused';
+  // A Mission is "still owned" while its lifecycle is pending/paused AND its
+  // OUTCOME is not terminal. A completed/blocked Mission is RESOLVED — it is not
+  // still being monitored, and listing it as active would misrepresent the
+  // responsibility.
+  const activeStatus = (i: DisplayCommitment) =>
+    (i.intent.status === 'pending' || i.intent.status === 'paused') &&
+    !(i.isMission && isTerminalMissionStatus(i.intent.missionStatus));
   const byFireAt = (a: DisplayCommitment, b: DisplayCommitment) => a.intent.fireAt - b.intent.fireAt;
+
+  const missions = items.filter((i) => i.isMission && activeStatus(i)).sort(byFireAt);
   // Delivery 5 — an event watch is its own group. It is a `routine` by kind (a
   // standing commitment) but it has no cadence, so listing it under "Routines"
   // beside "Every Monday at 08:00" would misdescribe it.
@@ -188,11 +219,17 @@ export function splitCommitments(items: DisplayCommitment[]): {
     .filter((i) => i.intent.triggerKind === 'event' && activeStatus(i))
     .sort(byFireAt);
   const routines = items
-    .filter((i) => i.intent.commitmentKind === 'routine' && i.intent.triggerKind !== 'event' && activeStatus(i))
+    .filter(
+      (i) =>
+        i.intent.commitmentKind === 'routine' &&
+        !i.isMission &&
+        i.intent.triggerKind !== 'event' &&
+        activeStatus(i),
+    )
     .sort(byFireAt);
   const deferred = items
-    .filter((i) => i.intent.commitmentKind !== 'routine' && activeStatus(i))
+    .filter((i) => i.intent.commitmentKind !== 'routine' && !i.isMission && activeStatus(i))
     .sort(byFireAt);
   const resolved = items.filter((i) => !activeStatus(i)).sort((a, b) => b.intent.fireAt - a.intent.fireAt);
-  return { watching, routines, deferred, resolved };
+  return { missions, watching, routines, deferred, resolved };
 }

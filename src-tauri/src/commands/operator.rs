@@ -69,6 +69,33 @@ pub struct ScheduledIntent {
     /// Schema v32 — opaque JSON filter for the event (e.g. `{entityId}`).
     /// Same string-or-value acceptance as `action_payload`.
     pub event_filter: String,
+    /// Schema v33 — Delivery 6: `''` for every non-Mission row, else the
+    /// code-owned Mission type (e.g. `rfi_resolution`). Rust treats it as an
+    /// opaque label; the renderer's Mission registry is the one vocabulary.
+    pub mission_kind: String,
+    /// Schema v33 — the OUTCOME state of a Mission: `active` |
+    /// `needs_attention` | `completed` | `blocked`. Empty for non-Missions.
+    /// Deliberately separate from `status`, which stays the existing lifecycle
+    /// (pending/paused/cancelled/expired) so Pause/Resume/Cancel and every
+    /// existing filter keep working unchanged.
+    pub mission_status: String,
+    /// Schema v33 — the outcome the user asked Atlas to own, in their words.
+    pub mission_objective: String,
+    /// Schema v33 — canonical target entity type (`rfi`) and id. Never a name.
+    pub mission_target_type: String,
+    pub mission_target_id: String,
+    /// Schema v33 — optional deadline (epoch ms). Nullable: no deadline is the
+    /// normal, safe case.
+    pub mission_deadline_at: Option<i64>,
+    /// Schema v33 — last OBSERVED target status, so a notification can be
+    /// suppressed unless something meaningful actually changed. Structured
+    /// state, never a fingerprint of generated message text (§39).
+    pub mission_last_status: String,
+    /// Schema v33 — last observed impact class (`none`|`watch`|`material`), or
+    /// empty when impact monitoring is off / unavailable.
+    pub mission_last_impact: String,
+    /// Schema v33 — whether this Mission may run the analytical Skill at all.
+    pub mission_monitor_impact: bool,
 }
 
 fn map_intent(row: &rusqlite::Row) -> rusqlite::Result<ScheduledIntent> {
@@ -93,6 +120,15 @@ fn map_intent(row: &rusqlite::Row) -> rusqlite::Result<ScheduledIntent> {
         trigger_kind: row.get("trigger_kind")?,
         event_type: row.get("event_type")?,
         event_filter: row.get("event_filter")?,
+        mission_kind: row.get("mission_kind")?,
+        mission_status: row.get("mission_status")?,
+        mission_objective: row.get("mission_objective")?,
+        mission_target_type: row.get("mission_target_type")?,
+        mission_target_id: row.get("mission_target_id")?,
+        mission_deadline_at: row.get("mission_deadline_at")?,
+        mission_last_status: row.get("mission_last_status")?,
+        mission_last_impact: row.get("mission_last_impact")?,
+        mission_monitor_impact: row.get("mission_monitor_impact")?,
     })
 }
 
@@ -116,18 +152,20 @@ pub fn scheduled_intent_create(data: serde_json::Value) -> Result<ScheduledInten
     // vocabulary, not a free-form label. Refusing an unknown value beats
     // silently storing one the trigger matcher will never match.
     let trigger_kind = str_field(&data, "triggerKind", "schedule");
-    if trigger_kind != "schedule" && trigger_kind != "event" {
+    if trigger_kind != "schedule" && trigger_kind != "event" && trigger_kind != "mission" {
         return Err(format!(
-            "triggerKind must be \"schedule\" or \"event\", got \"{}\"",
+            "triggerKind must be \"schedule\", \"event\" or \"mission\", got \"{}\"",
             trigger_kind
         ));
     }
 
     // An event-triggered commitment is ARMED, not scheduled — it has no
     // meaningful fire time, so it defaults to "now" instead of demanding one.
+    // A Mission is armed the same way (its first fallback sweep evaluates it),
+    // so both accepted trigger kinds share this default.
     let fire_at = match data.get("fireAt").and_then(|v| v.as_i64()) {
         Some(v) => v,
-        None if trigger_kind == "event" => now,
+        None if trigger_kind == "event" || trigger_kind == "mission" => now,
         None => return Err("fireAt (epoch ms) is required".to_string()),
     };
 
@@ -136,11 +174,35 @@ pub fn scheduled_intent_create(data: serde_json::Value) -> Result<ScheduledInten
     // beats silently storing it: `intentRunner.ts` branches on this string,
     // and a typo here would silently behave as neither deferred nor routine.
     let commitment_kind = str_field(&data, "commitmentKind", "deferred");
-    if commitment_kind != "deferred" && commitment_kind != "routine" {
+    if commitment_kind != "deferred" && commitment_kind != "routine" && commitment_kind != "mission" {
         return Err(format!(
-            "commitmentKind must be \"deferred\" or \"routine\", got \"{}\"",
+            "commitmentKind must be \"deferred\", \"routine\" or \"mission\", got \"{}\"",
             commitment_kind
         ));
+    }
+
+    // Schema v33: a Mission carries an OUTCOME state separate from the lifecycle
+    // `status`, so Pause/Resume/Cancel and every existing filter keep working
+    // unchanged. Same refusal discipline as the other vocabularies — an unknown
+    // value would silently never match the evaluator's transitions.
+    let mission_kind = str_field(&data, "missionKind", "");
+    let mission_status = str_field(&data, "missionStatus", "");
+    if !mission_status.is_empty()
+        && mission_status != "active"
+        && mission_status != "needs_attention"
+        && mission_status != "completed"
+        && mission_status != "blocked"
+    {
+        return Err(format!(
+            "missionStatus must be active | needs_attention | completed | blocked, got \"{}\"",
+            mission_status
+        ));
+    }
+    // A Mission without a canonical target cannot be evaluated, and a row that
+    // claims to be a Mission but carries no status would never be monitored.
+    let mission_target_id = str_field(&data, "missionTargetId", "");
+    if !mission_kind.is_empty() && (mission_status.is_empty() || mission_target_id.is_empty()) {
+        return Err("a Mission requires missionStatus and missionTargetId".to_string());
     }
 
     // An event trigger with no event type matches nothing — refuse it here
@@ -190,11 +252,23 @@ pub fn scheduled_intent_create(data: serde_json::Value) -> Result<ScheduledInten
             Some(v) => v.to_string(),
             None => "{}".to_string(),
         },
+        mission_kind,
+        mission_status,
+        mission_objective: str_field(&data, "missionObjective", ""),
+        mission_target_type: str_field(&data, "missionTargetType", ""),
+        mission_target_id,
+        mission_deadline_at: data.get("missionDeadlineAt").and_then(|v| v.as_i64()),
+        mission_last_status: str_field(&data, "missionLastStatus", ""),
+        mission_last_impact: str_field(&data, "missionLastImpact", ""),
+        mission_monitor_impact: data
+            .get("missionMonitorImpact")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
     };
 
     database::execute(
-        "INSERT INTO scheduled_intents (id, project_id, kind, title, detail, fire_at, condition_type, condition_target_id, action, action_payload, status, fired_at, result_summary, created_at, updated_at, commitment_kind, recurrence_rule, trigger_kind, event_type, event_filter) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+        "INSERT INTO scheduled_intents (id, project_id, kind, title, detail, fire_at, condition_type, condition_target_id, action, action_payload, status, fired_at, result_summary, created_at, updated_at, commitment_kind, recurrence_rule, trigger_kind, event_type, event_filter, mission_kind, mission_status, mission_objective, mission_target_type, mission_target_id, mission_deadline_at, mission_last_status, mission_last_impact, mission_monitor_impact) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
         &[
             &intent.id, &intent.project_id, &intent.kind, &intent.title, &intent.detail,
             &intent.fire_at, &intent.condition_type, &intent.condition_target_id,
@@ -202,6 +276,9 @@ pub fn scheduled_intent_create(data: serde_json::Value) -> Result<ScheduledInten
             &intent.fired_at, &intent.result_summary, &intent.created_at, &intent.updated_at,
             &intent.commitment_kind, &intent.recurrence_rule,
             &intent.trigger_kind, &intent.event_type, &intent.event_filter,
+            &intent.mission_kind, &intent.mission_status, &intent.mission_objective,
+            &intent.mission_target_type, &intent.mission_target_id, &intent.mission_deadline_at,
+            &intent.mission_last_status, &intent.mission_last_impact, &intent.mission_monitor_impact,
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -382,6 +459,41 @@ pub fn scheduled_intent_reschedule(
         "UPDATE scheduled_intents SET status = 'pending', fire_at = ?1, fired_at = ?2, result_summary = ?3, updated_at = ?4 \
          WHERE id = ?5 AND status = 'claimed'",
         &[&next_fire_at, &now, &summary, &now, &id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(rows > 0)
+}
+
+/// Stamp the outcome of ONE Mission evaluation (ATLAS_EVOLUTION_PLAN.md
+/// Delivery 6). Same claim guard as `scheduled_intent_reschedule`: only the
+/// caller whose `claim()` won may write, so two activations (an event and the
+/// fallback sweep landing together) cannot both apply an evaluation.
+///
+/// Deliberately does NOT touch `status`: a Mission's lifecycle stays
+/// pending/paused/cancelled, and its outcome lives in `mission_status`. Rows
+/// whose Mission has reached a terminal outcome are excluded by the evaluator
+/// itself, not by a second status vocabulary here.
+#[command]
+pub fn scheduled_intent_update_mission(
+    id: String,
+    mission_status: String,
+    last_status: String,
+    last_impact: String,
+    next_fire_at: i64,
+    result_summary: Option<String>,
+) -> Result<bool, String> {
+    let now = now_ms();
+    let summary = result_summary.unwrap_or_default();
+    let rows = database::execute(
+        // `status = 'pending'` is load-bearing and was MISSING in the first cut:
+        // `claim()` moves the row to `claimed`, and without re-arming it here the
+        // Mission stayed `claimed` forever — invisible to BOTH activation paths
+        // (`list(...,'pending')` and the event matcher's pending check) after its
+        // very first evaluation. Caught by the native Mission E2E, which the unit
+        // tests could not see because they stub this command.
+        "UPDATE scheduled_intents SET status = 'pending', mission_status = ?1, mission_last_status = ?2, mission_last_impact = ?3, fire_at = ?4, fired_at = ?5, result_summary = ?6, updated_at = ?7 \
+         WHERE id = ?8 AND status = 'claimed'",
+        &[&mission_status, &last_status, &last_impact, &next_fire_at, &now, &summary, &now, &id],
     )
     .map_err(|e| e.to_string())?;
     Ok(rows > 0)
@@ -923,12 +1035,94 @@ mod routine_tests {
     #[test]
     fn create_rejects_an_unknown_commitment_kind_rather_than_storing_it() {
         init_test_db("create_reject");
+        // "mission" used to be the unknown value here. It is a REAL kind since
+        // schema v33 (Delivery 6), so the test now uses a value that will never
+        // be one — otherwise it would silently stop proving anything.
         let result = scheduled_intent_create(serde_json::json!({
             "title": "Bad kind",
             "fireAt": 0,
-            "commitmentKind": "mission",
+            "commitmentKind": "missionary",
         }));
         assert!(result.is_err(), "an unrecognised commitmentKind must be refused, not silently stored");
+        let err = result.unwrap_err();
+        assert!(
+            err.contains("mission"),
+            "the refusal must name the vocabulary it accepts, got: {}",
+            err
+        );
+    }
+
+    /// The re-arm rule: `claim()` moves a row to `claimed`, and a Mission
+    /// evaluation must put it BACK to `pending`. Without this the Mission is
+    /// invisible to BOTH activation paths after its first evaluation — the
+    /// defect the native Mission E2E caught. Unit tests could not see it: they
+    /// stub this command.
+    #[test]
+    fn update_mission_rearms_the_row_so_it_can_be_evaluated_again() {
+        init_test_db("mission_rearm");
+        let created = scheduled_intent_create(serde_json::json!({
+            "title": "Mission",
+            "commitmentKind": "mission",
+            "triggerKind": "mission",
+            "missionKind": "rfi_resolution",
+            "missionStatus": "active",
+            "missionTargetType": "rfi",
+            "missionTargetId": "rfi-1",
+        }))
+        .expect("create");
+        assert!(scheduled_intent_claim(created.id.clone()).expect("claim"));
+
+        let applied = scheduled_intent_update_mission(
+            created.id.clone(),
+            "needs_attention".into(),
+            "under_review".into(),
+            "watch".into(),
+            999,
+            Some("ok".into()),
+        )
+        .expect("update");
+        assert!(applied, "the claimed row must accept the outcome");
+
+        let rows = scheduled_intent_list(None, Some("pending".into())).expect("list");
+        let row = rows
+            .iter()
+            .find(|r| r.id == created.id)
+            .expect("the Mission must be PENDING again, or no activation path can ever see it");
+        assert_eq!(row.status, "pending");
+        assert_eq!(row.mission_status, "needs_attention");
+        assert_eq!(row.mission_last_status, "under_review");
+        assert_eq!(row.fire_at, 999);
+    }
+
+    /// Delivery 6: a Mission with no canonical target can never be evaluated, so
+    /// it must be refused at the boundary rather than stored as an inert row.
+    #[test]
+    fn create_rejects_a_mission_without_a_target_or_status() {
+        init_test_db("create_mission_reject");
+        let result = scheduled_intent_create(serde_json::json!({
+            "title": "Half a Mission",
+            "commitmentKind": "mission",
+            "triggerKind": "mission",
+            "missionKind": "rfi_resolution",
+        }));
+        assert!(result.is_err(), "a Mission with no target/status must be refused");
+
+        // …and the SAME shape with both present IS accepted, so the guard is
+        // doing the work rather than the whole path being broken.
+        let ok = scheduled_intent_create(serde_json::json!({
+            "title": "A real Mission",
+            "commitmentKind": "mission",
+            "triggerKind": "mission",
+            "missionKind": "rfi_resolution",
+            "missionStatus": "active",
+            "missionTargetType": "rfi",
+            "missionTargetId": "rfi-1",
+        }));
+        assert!(ok.is_ok(), "a complete Mission must be accepted: {:?}", ok.err());
+        let m = ok.unwrap();
+        assert_eq!(m.commitment_kind, "mission");
+        assert_eq!(m.mission_status, "active");
+        assert_eq!(m.mission_target_id, "rfi-1");
     }
 
     /// The core exactly-once proof for Routines, mirroring

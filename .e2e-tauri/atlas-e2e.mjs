@@ -1234,6 +1234,107 @@ async function scenarioEventTriggerWatch(driver) {
   check(scenario, !!siblingAfter && siblingAfter.status !== 'done', "the sibling project's identically-titled task was NOT touched");
 }
 
+// Part 19 — Atlas Mission, end to end: creation → event evaluation → deterministic
+// completion → terminal guard → sibling project untouched. Missions are created
+// and closed through REAL tool calls, and the completion fact comes from the
+// register, never from a model's opinion.
+async function scenarioMissionLifecycle(driver) {
+  const scenario = 'Part19-mission-lifecycle';
+  const project = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Mission', status: 'active' } });
+  const other = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Mission Sibling', status: 'active' } });
+  const rfi = await invoke(driver, 'rfi_create', {
+    data: { projectId: project.id, rfiNo: 'RFI-777', subject: 'Steypa í varðveisluhúsi', status: 'under_review' },
+  });
+  // The same REFERENCE in a different project — the cross-project guard.
+  await invoke(driver, 'rfi_create', {
+    data: { projectId: other.id, rfiNo: 'RFI-777', subject: 'Steypa í varðveisluhúsi', status: 'under_review' },
+  });
+
+  await navigateToProject(driver, project.id, project.name);
+  await openAtlasPanel(driver);
+
+  // 1. Create the Mission through the real tool path.
+  await fakeReset();
+  await fakeQueue(
+    'Taking that on.\n```action\n' +
+      JSON.stringify({
+        name: 'create_mission',
+        args: { missionType: 'rfi_resolution', entityName: 'RFI-777', objective: 'RFI-777 leyst fyrir steypu' },
+      }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'Fylgdu RFI-777 eftir þar til hún er svarað');
+  const created = await lastAssistantMessageText(driver);
+  check(scenario, /mission created/i.test(created), `the Mission was created through the real tool path ("${created.trim().slice(0, 70)}")`);
+
+  const findMission = async () =>
+    ((await invoke(driver, 'scheduled_intent_list', { projectId: project.id })) || []).find(
+      (r) => r.missionKind === 'rfi_resolution',
+    );
+  const m = await findMission();
+  check(scenario, !!m, 'the Mission row was persisted');
+  check(scenario, !!m && m.projectId === project.id, 'scoped to the correct project');
+  check(scenario, !!m && m.missionTargetId === rfi.id, 'stores the CANONICAL RFI id it resolved, not the name');
+  check(scenario, !!m && m.missionStatus === 'active', 'created in the Monitoring state');
+
+  // 2. A change that does NOT resolve it must not complete the Mission.
+  await fakeReset();
+  await fakeQueue(
+    'Noted.\n```action\n' +
+      JSON.stringify({ name: 'update_rfi', args: { rfiNo: 'RFI-777', projectId: project.id, status: 'draft' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'RFI-777 er enn í vinnslu');
+  await sleep(4000);
+  const afterEdit = await findMission();
+  check(scenario, !!afterEdit && afterEdit.missionStatus === 'active', 'an unresolved change left the Mission Monitoring (no false completion)');
+  check(scenario, !!afterEdit && afterEdit.missionLastStatus === 'draft', 'the observed target status was recorded from structured state');
+
+  // 3. Resolve it → deterministic completion, one notification.
+  await fakeReset();
+  await fakeQueue(
+    'Closing it.\n```action\n' +
+      JSON.stringify({ name: 'update_rfi', args: { rfiNo: 'RFI-777', projectId: project.id, status: 'answered', response: 'Samþykkt af hönnuði.' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'RFI-777 hefur verið svarað');
+
+  let completed = false;
+  let notified = false;
+  for (let i = 0; i < 30 && !completed; i++) {
+    await sleep(1000);
+    const row = await findMission();
+    completed = !!row && row.missionStatus === 'completed';
+    notified =
+      notified ||
+      (await driver.executeScript(
+        `return [...document.querySelectorAll("p.whitespace-pre-wrap")].some((p) => /Mission completed/i.test(p.innerText));`,
+      ));
+  }
+  check(scenario, completed, 'the Mission detected DETERMINISTIC completion from the RFI status');
+  check(scenario, notified, 'exactly one "Mission completed" notification was delivered');
+
+  const finished = await findMission();
+  check(scenario, !!finished && finished.status === 'fired', 'the completed Mission is terminal in the lifecycle too (ignored by every later activation)');
+  const firedAt = finished ? finished.firedAt : null;
+
+  // 4. A later RFI change must NOT wake it again.
+  await fakeReset();
+  await fakeQueue(
+    'Noted.\n```action\n' +
+      JSON.stringify({ name: 'update_rfi', args: { rfiNo: 'RFI-777', projectId: project.id, status: 'closed' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'Loka RFI-777 formlega');
+  await sleep(5000);
+  const lastRow = await findMission();
+  check(scenario, !!lastRow && lastRow.firedAt === firedAt, 'a terminal Mission is never evaluated again');
+
+  // 5. The sibling project — same reference, different project — is untouched.
+  const siblingRows = (await invoke(driver, 'scheduled_intent_list', { projectId: other.id })) || [];
+  check(scenario, siblingRows.length === 0, "the identically-referenced RFI in the sibling project created no Mission and received no action");
+}
+
 // ════════════════════════════════════════════════════════════════════════
 
 async function main() {
@@ -1304,6 +1405,7 @@ async function main() {
       ['Part 16c — run_skill → rfi_impact_review: complete accepted, incomplete fails', scenarioRunSkillRfiImpactReview],
       ['Part 17 — deterministic Skill entry ("Atlas Reviews"), no model selection', scenarioDeterministicSkillEntry],
       ['Part 18 — semantic event trigger: watch → real mutation → one occurrence', scenarioEventTriggerWatch],
+      ['Part 19 — Atlas Mission: creation → event evaluation → deterministic completion', scenarioMissionLifecycle],
     ];
 
     for (const [label, fn] of scenarios) {

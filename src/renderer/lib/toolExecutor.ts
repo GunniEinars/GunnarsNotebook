@@ -23,6 +23,7 @@ import { recordAiCreation } from '../store/useAiAuditStore';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { deliverAtlasMessage } from './autonomousAgent/atlasMessenger';
 import { emitDomainEventForMutation, isDomainEventType, domainEventEntry } from './autonomousAgent/domainEvents';
+import { isMissionKind, missionEntry } from './autonomousAgent/missions';
 import { runSkill, getSkill } from './skills';
 import { renderDeadlineReview, type DeadlineReviewOutput } from './skills/deadlineReview';
 import { renderRfiImpactReview, type RfiImpactReviewOutput } from './skills/rfiImpactReview';
@@ -5348,6 +5349,72 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               links
                 .map((l) => `• ${l.fromType} ${l.fromId.slice(0, 8)} —${l.relation}→ ${l.toType} ${l.toId.slice(0, 8)}${l.note ? ` (${l.note})` : ''}`)
                 .join('\n'),
+          };
+        }
+
+        case 'create_mission': {
+          // ATLAS_EVOLUTION_PLAN.md Delivery 6 — PERSISTENT RESPONSIBILITY for an
+          // outcome. The model proposes a Mission type, a record NAME and the
+          // objective wording; everything that establishes authority (project,
+          // target id, type, status) is resolved and validated HERE, and only
+          // canonical ids are persisted.
+          const mArgs = toolCall.args as Record<string, any>;
+          const missionKind = String(mArgs.missionType ?? '').trim();
+          if (!isMissionKind(missionKind)) {
+            return {
+              content: `Error: "${missionKind}" is not a supported Mission type. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          const missionDef = missionEntry(missionKind)!;
+
+          const mProjRes = await resolveTargetProject(mArgs, context);
+          if (mProjRes.kind !== 'resolved') return projectResolutionError(mProjRes);
+
+          const missionTarget = await resolveWatchedEntity(
+            missionDef.targetType,
+            String(mArgs.entityName ?? ''),
+            mProjRes.id,
+          );
+          if (!missionTarget.ok) return { content: missionTarget.message, metadata: { notApplied: true } };
+
+          const objective = String(mArgs.objective ?? '').trim();
+          if (!objective) {
+            return { content: 'Error: an objective is required. Nothing was changed.', metadata: { notApplied: true } };
+          }
+
+          // An unresolved deadline is worse than none: the model is told to omit
+          // it rather than translate "before the pour" into a date it invented.
+          const rawDeadline = Number(mArgs.deadlineAt);
+          const deadlineAt = Number.isFinite(rawDeadline) && rawDeadline > 0 ? rawDeadline : null;
+          const monitorImpact = mArgs.monitorImpact === true;
+
+          const mission = await ipc.scheduledIntent.create({
+            projectId: mProjRes.id,
+            kind: 'reminder',
+            title: objective,
+            detail: `Monitoring ${missionTarget.label}`,
+            // Armed and immediately due, so the first fallback sweep evaluates it
+            // (which is also the startup-recovery path).
+            fireAt: Date.now(),
+            conditionType: 'always',
+            action: 'notify',
+            actionPayload: '{}',
+            commitmentKind: 'mission',
+            triggerKind: 'mission',
+            missionKind,
+            missionStatus: 'active',
+            missionObjective: objective,
+            missionTargetType: missionDef.targetType,
+            missionTargetId: missionTarget.id,
+            missionDeadlineAt: deadlineAt,
+            missionMonitorImpact: monitorImpact,
+          });
+          emitDataChanged({ type: 'event', action: 'create', id: mission.id, projectId: mProjRes.id });
+          return {
+            content: `Mission created — I'll keep on ${missionTarget.label} until it's resolved${
+              monitorImpact ? ', and tell you if it starts affecting upcoming work' : ''
+            }.`,
           };
         }
 

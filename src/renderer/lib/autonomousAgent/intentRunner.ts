@@ -507,6 +507,225 @@ export async function evaluateEventTriggeredCommitment(
   }
 }
 
+import {
+  isMission,
+  isTerminalMissionStatus,
+  missionEntry,
+  missionLabel,
+  missionTargetLabel,
+  RFI_RESOLVED_STATUSES,
+  RFI_UNREACHABLE_STATUSES,
+  type MissionStatus,
+} from './missions';
+
+/** How often a Mission re-checks itself when no semantic event arrives. */
+const MISSION_FALLBACK_MS = 24 * 60 * 60 * 1000;
+/** Enter `needs_attention` this far before an optional deadline. */
+const MISSION_DEADLINE_WARN_MS = 3 * 24 * 60 * 60 * 1000;
+
+/**
+ * The analytical substep of a Mission, isolated on purpose: a Mission's
+ * RESPONSIBILITY must survive this failing. Under an explicit local-only setup
+ * the bounded Skill may be slow or unreliable (Delivery 3/4), and that is a
+ * reason to skip the analysis truthfully — never a reason to drop the
+ * deterministic monitoring the user actually asked for.
+ */
+async function reviewMissionImpact(
+  projectId: string,
+  rfiId: string,
+  now: number,
+): Promise<{ ok: true; impact: string } | { ok: false; reason: string }> {
+  if (!projectId) return { ok: false, reason: 'no project scope recorded' };
+  const result = await runSkill(
+    'rfi_impact_review',
+    { lookaheadDays: 14 },
+    { projectId, source: 'routine', now },
+  );
+  if (!result.ok) {
+    return { ok: false, reason: `${result.error}${result.detail ? `: ${result.detail}` : ''}` };
+  }
+  const output = result.output as RfiImpactReviewOutput | undefined;
+  const finding = output?.findings?.find((f) => f.rfiId === rfiId);
+  if (!finding) return { ok: false, reason: 'the review did not cover the watched RFI' };
+  return { ok: true, impact: finding.impact };
+}
+
+/**
+ * The ONE Mission evaluator (Delivery 6 §45). Every activation path — a semantic
+ * event, the periodic fallback sweep, or startup recovery through that same
+ * sweep — calls this. There is no second completion rule anywhere, and the
+ * Mission never asks a model whether it is done: the register's own status is
+ * the fact.
+ *
+ * `mission_status` is the outcome; `status` stays the existing lifecycle, so
+ * Pause/Resume/Cancel and every existing filter are untouched.
+ */
+export async function evaluateMission(
+  intent: ScheduledIntent,
+  now: number,
+  summary: IntentRunSummary,
+  event?: DomainEvent,
+): Promise<void> {
+  // Terminal Missions are never evaluated again. The matcher and the sweep both
+  // filter them out too — this is the authoritative guard, not a duplicate.
+  if (isTerminalMissionStatus(intent.missionStatus)) return;
+
+  // Same atomic claim as every other activation path, so an event and the
+  // fallback sweep landing together cannot both apply an evaluation.
+  const claimed = await ipc.scheduledIntent.claim(intent.id).catch(() => false);
+  if (!claimed) {
+    appLog('[Mission]', 'Mission already claimed — skipped', { id: intent.id });
+    return;
+  }
+
+  const stamp = async (
+    status: MissionStatus,
+    lastStatus: string,
+    lastImpact: string,
+    resultSummary: string,
+  ): Promise<void> => {
+    const ok = await ipc.scheduledIntent
+      .updateMission(intent.id, status, lastStatus, lastImpact, now + MISSION_FALLBACK_MS, resultSummary)
+      .catch(() => false);
+    if (!ok) appError('[Mission]', 'Mission outcome did not apply — claim was lost mid-cycle', { id: intent.id });
+  };
+
+  const end = async (status: MissionStatus, lastStatus: string, lastImpact: string, text: string, lifecycle: 'fired' | 'expired'): Promise<void> => {
+    await stamp(status, lastStatus, lastImpact, text);
+    await ipc.scheduledIntent.resolve(intent.id, lifecycle, text).catch(() => {});
+  };
+
+  try {
+    const entry = missionEntry(intent.missionKind);
+    if (!entry) {
+      await ipc.scheduledIntent.release(intent.id).catch(() => {});
+      appError('[Mission]', 'Unknown Mission kind — not evaluated', { id: intent.id, kind: intent.missionKind });
+      return;
+    }
+
+    // Project lifecycle — identical contract to a scheduled Routine. No
+    // reattachment, and no notification (there is no one to tell).
+    if (intent.projectId && !(await projectStillExists(intent.projectId))) {
+      await end('blocked', intent.missionLastStatus, intent.missionLastImpact, 'Ended — its project no longer exists.', 'expired');
+      summary.expired += 1;
+      return;
+    }
+
+    // Target existence. The Mission was created against a canonical id, so a
+    // missing row means the thing is GONE — never a cue to find a lookalike.
+    const rfis = (await tauriAdapter.invoke<any[]>('rfi:list', {}).catch(() => [])) || [];
+    const rfi = rfis.find((r) => r.id === intent.missionTargetId);
+    const heading = intent.title?.trim() || missionLabel(intent.missionKind);
+    if (!rfi) {
+      const text = 'The RFI this Mission was monitoring no longer exists.';
+      await end('blocked', intent.missionLastStatus, intent.missionLastImpact, text, 'expired');
+      summary.failed += 1;
+      await deliverAtlasMessage({ text: `⚠️ ${heading} — ${text}` });
+      return;
+    }
+
+    const currentStatus = String(rfi.status ?? '');
+    const target = missionTargetLabel(rfi);
+
+    // 1. DETERMINISTIC outcome. The database already knows; no model is asked.
+    if (RFI_RESOLVED_STATUSES.includes(currentStatus)) {
+      const text = `${target} is ${currentStatus}. Mission completed.`;
+      await end('completed', currentStatus, intent.missionLastImpact, text, 'fired');
+      summary.fired += 1;
+      const delivery = await deliverAtlasMessage({ text: `✅ ${heading} — ${text}` });
+      if (delivery.status !== 'blocked' && delivery.status !== 'duplicate') summary.messages.push(text);
+      return;
+    }
+    if (RFI_UNREACHABLE_STATUSES.includes(currentStatus)) {
+      const text = `${target} is ${currentStatus} — the objective can no longer be met by waiting.`;
+      await end('blocked', currentStatus, intent.missionLastImpact, text, 'expired');
+      summary.failed += 1;
+      await deliverAtlasMessage({ text: `⚠️ ${heading} — ${text}` });
+      return;
+    }
+
+    // 2. Optional analytical substep — a FAILURE here never fails the Mission.
+    let impact = intent.missionLastImpact;
+    if (intent.missionMonitorImpact && entry.supportsImpactMonitoring) {
+      const reviewed = await reviewMissionImpact(intent.projectId ?? '', intent.missionTargetId, now);
+      if (reviewed.ok) impact = reviewed.impact;
+      else {
+        appLog('[Mission]', 'Impact analysis unavailable — deterministic monitoring continues', {
+          id: intent.id,
+          reason: reviewed.reason,
+        });
+      }
+    }
+
+    // 3. Meaningful transitions only (§38/§39) — decided from STRUCTURED
+    //    previous state, never from a fingerprint of generated message text.
+    const deadline = typeof intent.missionDeadlineAt === 'number' ? intent.missionDeadlineAt : null;
+    const deadlineSoon = deadline !== null && deadline - now <= MISSION_DEADLINE_WARN_MS;
+    const impactEscalated = impact === 'material' && intent.missionLastImpact !== 'material';
+    const warn = impactEscalated || (deadlineSoon && intent.missionStatus !== 'needs_attention');
+    // Clearing requires the REASON to be gone: a Mission whose finding is still
+    // `material` must not drift back to `active` merely because this evaluation
+    // did not RE-escalate (the escalation already happened last cycle).
+    const clear = impact !== 'material' && !deadlineSoon && intent.missionStatus === 'needs_attention';
+    const nextStatus: MissionStatus = warn ? 'needs_attention' : clear ? 'active' : ((intent.missionStatus as MissionStatus) || 'active');
+
+    let resultSummary = `Monitoring ${target} (${currentStatus}).`;
+    if (warn) {
+      const reason = impactEscalated
+        ? `${target} now looks material to near-term work`
+        : `${target} is approaching its deadline`;
+      resultSummary = `Needs attention — ${reason}.`;
+      await deliverAtlasMessage({ text: `⚠️ ${heading} — ${reason}.` });
+      summary.fired += 1;
+    } else if (clear) {
+      resultSummary = `Back to monitoring — ${target} is no longer flagged.`;
+    }
+
+    await stamp(nextStatus, currentStatus, impact, resultSummary);
+    appLog('[Mission]', 'Mission evaluated', {
+      id: intent.id,
+      event: event?.type,
+      status: nextStatus,
+      targetStatus: currentStatus,
+      impact,
+    });
+  } catch (e) {
+    summary.failed += 1;
+    appError('[Mission]', 'Mission evaluation failed', { id: intent.id, error: String(e) });
+    await ipc.scheduledIntent.release(intent.id).catch(() => {});
+  }
+}
+
+/**
+ * The periodic fallback sweep — the reason a Mission does not depend on
+ * receiving every ephemeral semantic event (§42). Called from the autonomous
+ * tick, so it also serves STARTUP RECOVERY: a Mission whose RFI changed while
+ * the app was closed is evaluated from the canonical database state, not from
+ * replayed events.
+ */
+export async function runDueMissions(now: number = Date.now()): Promise<IntentRunSummary> {
+  const summary: IntentRunSummary = { evaluated: 0, fired: 0, expired: 0, failed: 0, messages: [] };
+
+  await ipc.scheduledIntent.releaseStaleClaims(STALE_CLAIM_MS).catch(() => 0);
+
+  let pending: ScheduledIntent[] = [];
+  try {
+    pending = (await ipc.scheduledIntent.list(undefined, 'pending')) || [];
+  } catch (e) {
+    appError('[Mission]', 'Could not read Missions for the fallback sweep', { error: String(e) });
+    return summary;
+  }
+
+  const due = pending.filter(
+    (i) => isMission(i) && !isTerminalMissionStatus(i.missionStatus) && i.fireAt <= now,
+  );
+  for (const mission of due) {
+    summary.evaluated += 1;
+    await evaluateMission(mission, now, summary);
+  }
+  return summary;
+}
+
 /**
  * Evaluate every intent whose time has come.
  *
