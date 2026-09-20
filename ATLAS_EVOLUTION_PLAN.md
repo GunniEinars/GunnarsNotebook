@@ -1976,6 +1976,141 @@ inventing one would be building for a requirement nobody has expressed. Not **op
 overview/dashboarding**: Activity volume is deliberately low (only meaningful transitions), so more
 surfaces would be a solution in search of a problem.
 
+---
+
+# Delivery 8 — Second Mission type (deliverable issuance)
+
+**Objective:** prove the Mission abstraction generalises, without a second Mission engine, a second
+event dispatcher, a second persistence model or copied type-specific orchestration.
+
+## Why this type
+`deliverable_issuance` — keep responsibility for one canonical deliverable until it reaches the state
+the app owns, while its deadline is tracked and intervention is surfaced only when warranted. It is
+the natural second type because every ingredient already exists: a canonical entity id, a structured
+status vocabulary, a real due-date field, and a Delivery 5 semantic event. It also makes the
+deliberate CONTRAST to `rfi_resolution`: fully deterministic, **zero model calls**.
+
+## Deliverable domain vocabulary (inspected, never guessed)
+From `src/shared/types` and `registerStatus.ts`: statuses are
+`planned · in_progress · internal_review · external_review · revision_required · approved · delivered ·
+cancelled`; the canonical terminal set is `DELIVERABLE_TERMINAL_STATUSES = {delivered, approved,
+cancelled}`; the canonical predicates are `isOpenDeliverable` / `isOverdueDeliverable`; the deadline
+field is **`plannedDue`**; identity is `code` + `title`.
+
+- **Success:** `delivered`, `approved`.
+- **Impossible:** `cancelled` (waiting can no longer achieve the objective → `blocked`, never
+  "completed").
+- A test asserts **success ∪ impossible === terminal**, exhaustively and disjointly, so a newly added
+  terminal status fails the suite until it is classified.
+
+## Mission architecture changes
+`missions.ts` became a small code-owned **type registry** with two entries. Each entry owns ONLY:
+`kind`, `label`, `targetType`, `activationEvents`, `supportsImpactMonitoring`, an optional
+`impactReview` declaration, and `evaluateTarget(target, intent, now) → { outcome, observedStatus,
+reason?, derivedDeadlineAt? }`.
+
+The SHARED engine (`evaluateMission`) still owns every responsibility that must not drift: claim /
+idempotency, project + target existence, deadline resolution, the transition decision, Activity,
+notification, persistence and the fallback sweep. **A type evaluator cannot write Mission state,
+record Activity, notify or claim** — it reports domain truth and nothing else. That is what stops a
+third type from becoming a second implementation.
+
+## Data model — v33 required NO change
+The second type fits the Delivery 6 schema exactly: `mission_kind`, `mission_target_type`,
+`mission_target_id`, `mission_deadline_at`, `mission_last_status/last_impact`. **No migration, no new
+columns, no Rust change at all.** That is itself part of the architectural result: the generic Mission
+state was general enough, and the fact that a second target type needed nothing new is evidence rather
+than an assumption.
+
+## Shared evaluator vs type-specific evaluator
+```text
+evaluateMission()
+  ├─ shared: claim / project exists / target exists (registry-driven lookup)
+  ├─ type:  entry.evaluateTarget(target, intent, now)      <- the ONLY type-specific code
+  ├─ shared: deterministic outcome → completed | blocked
+  ├─ shared: optional analytical substep DECLARED by the type, RUN by the engine
+  ├─ shared: deadline (explicit, else the type's derived value) → needs_attention
+  ├─ shared: transition + Activity + delivery + fallback rescheduling
+  └─ shared: persistence
+```
+
+## Completion, blocked and deadline semantics
+Completion is read from the register: `delivered` | `approved`. `cancelled` → `blocked` with the truth
+stated. The deadline is the Mission's explicit value if it has one, otherwise the type's derived
+`plannedDue`, otherwise none. A deadline inside the 3-day window → `needs_attention`; a deadline
+**already passed** → `needs_attention` too, with a distinct reason — lateness does not make issuance
+impossible, so it is deliberately NOT `blocked`.
+
+## Event activation, matching and fallback
+Activation is `deliverable.status_changed` — the existing Delivery 5 event, chosen because the
+fallback sweep already catches a `plannedDue` change. **No new event type was added**: a
+`deliverable.due_date_changed` event would be vocabulary growth without a proven need, and the
+limitation is recorded rather than papered over. Matching is `projectId` + canonical `deliverableId` +
+a supported type, with the activation set owned by the registry (so the RFI type's events cannot wake
+a deliverable Mission). The existing `runDueMissions()` sweep provides restart/missed-event recovery,
+evaluating current database state — proven by test and by the native scenario.
+
+## Activity / Inbox integration
+Unchanged vocabulary and pipeline: `mission.needs_attention`, `mission.completed`, `mission.blocked`.
+Completion auto-resolves any open attention item; the Inbox is the same projection; the Commitments
+Missions group renders either type from the same registry label.
+
+## Project and entity safety
+The target lookup is scoped to the Mission's own project and matched on the canonical id, so a
+sibling project's identically-coded deliverable cannot wake it — proven natively.
+
+## Native E2E — Part 21
+**17/17**, real SQLite/IPC/UI, **no model involved in the Mission's correctness**: create the Mission
+through the real `create_mission` tool path (the tool proposes, the app resolves the canonical
+deliverable id); a real deliverable status change wakes it; the derived `plannedDue` inside the window
+produces exactly ONE attention item reading *"AF-102 — Burðarþolshönnun is approaching its deadline"*;
+a real status change to the success state completes it; the attention item auto-resolves; the Inbox
+empties; the Mission is terminal and never woken again; and a sibling project's identically-coded
+deliverable produces no Mission and no Activity.
+
+## Non-vacuous architectural evidence
+`delivery8MissionTypes.test.ts` (24): the registry holds two unique types, each with a target type,
+activation events and an evaluator, and a type claiming impact monitoring must declare the substep;
+the deliverable vocabulary is exhaustively classified; `evaluateTarget` reports completed/blocked/
+active correctly and derives `plannedDue`; the SECOND type runs through the SHARED evaluator for
+completion, blocking, deadline escalation, past-deadline, explicit-deadline override, deleted target,
+terminal guard, lost claim and fallback recovery; matching refuses another deliverable, another
+project, another event type, another entity type, the RFI activation set and a terminal state; and the
+deliverable type makes **zero** model calls.
+
+## Full gates
+`tsc` 0 errors · Vitest **1839 passed / 1 skipped** · **no Rust change** (v33 sufficed, so no cargo
+run and no bindings regeneration) · fresh release build · smoke ✓ · Atlas E2E **20 scenarios**
+(16a/b/c, 17, 18, 19, 20, 21) ✓ · failure E2E ✓ · Routine→Skill **9/9** ✓.
+
+## New findings
+- **A mock more permissive than its command certifies bugs.** The Deliverable Mission blocked
+  immediately on a target it could never find, because `fetchMissionTargets` called
+  `deliverable_list` with no `projectId` — a REQUIRED Rust argument. The unit mock ignored arguments
+  and returned every deliverable, so it passed; only the native Part 21 failed. The mock now mirrors
+  the command (throwing without `projectId`), which is the difference between a fixture that tests
+  the code and one that tests the fixture.
+- **A deliverable has TWO identifying strings, exactly like a register row.** `resolveWatchedEntity`
+  labelled deliverables by title alone, so the reference a PM actually types (`AF-102`) resolved to
+  nothing. It now composes `code — title` the way `registerLabel` does for RFIs. Also caught by Part
+  21, not by any unit test.
+- **Schema v33 was general enough for a second target type** — recorded as a result, because "no
+  migration was needed" is the evidence that the abstraction holds.
+
+## Delivery 9 recommendation
+**Approval-gated Mission actions**, and specifically *not* a third Mission type yet. The evidence:
+Delivery 8 proved the Mission substrate generalises across two genuinely different types (one with
+optional cloud-preferred analysis, one fully deterministic) with **no schema change and no new engine**
+— so the remaining unproven capability is not "another target type" but "a Mission that DOES something".
+Every Mission so far monitors and notifies; the obvious next real product need is a responsibility
+whose fulfilment requires a controlled write (marking a deliverable issued, filing a register row),
+and that must land on the existing approval policy + `toolExecutor` + `wasApplied` path rather than a
+Mission-specific bypass. Not a third Mission type: no second outcome-driven use case has been
+requested, and inventing one would prove nothing new. Not an operational overview/dashboard: Activity
+volume remains deliberately low. Not Mission creation UX: conversational creation demonstrably works
+(both types were created through the real tool path in the native suites).
+
+
 
 
 

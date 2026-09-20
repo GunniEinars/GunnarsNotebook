@@ -1512,6 +1512,47 @@ INBOX        what needs the user             a QUERY: requiresAttention && resol
   (deterministic escalation → one attention row → UI render → ack leaves no project trace → RFI
   resolves → auto-resolved Inbox → both transitions in history → sibling project separate).
 
+### Mission types are registry entries, not branches (Delivery 8)
+
+Two types ship: `rfi_resolution` and `deliverable_issuance`. **Adding the second required no schema
+change, no new engine, no new event dispatcher and no new Activity pipeline** — that is the proof the
+abstraction holds.
+
+- **One type registry** in `missions.ts`: `kind`, `label`, `targetType`, `activationEvents`,
+  `supportsImpactMonitoring`, an optional `impactReview` declaration, and
+  `evaluateTarget(target, intent, now)`.
+- **`evaluateTarget` is the ONLY type-specific code, and it must stay reporting-only.** It may NOT
+  write Mission state, record Activity, notify or claim. The shared `evaluateMission` owns claim/
+  idempotency, project + target existence, deadline resolution, the transition decision, Activity,
+  notification, persistence and the fallback sweep. **Never branch on Mission kind inside the shared
+  evaluator** — add a registry entry instead.
+- **The registry owns the activation set.** Matching uses `entry.activationEvents` and
+  `entry.targetType`, so one type's events cannot wake another (an RFI event must not wake a
+  deliverable Mission).
+- **Target lookup is registry-driven AND project-scoped:** `fetchMissionTargets(targetType,
+  intent.projectId)`. `deliverable_list` REQUIRES a `projectId`; omitting it made every Deliverable
+  Mission block on a target it could never find. The unit mock now mirrors the command (throws without
+  it) — a mock more permissive than its command certifies bugs.
+- **A deliverable carries TWO identifying strings**, like a register row: label it
+  `code — title` (via `registerLabel`), never title alone, or the reference a PM actually types
+  (`AF-102`) will not resolve.
+- **Deliverable vocabulary is classified, exhaustively and disjointly:** success
+  `{delivered, approved}`, impossible `{cancelled}`, asserted to equal
+  `DELIVERABLE_TERMINAL_STATUSES` — so a new terminal status fails the suite until it is classified.
+  Never retype it; a deliverable's deadline field is `plannedDue`.
+- **A passed deadline is `needs_attention`, NOT `blocked`** — lateness does not make issuance
+  impossible. An explicit Mission deadline overrides the type's derived one.
+- **`deliverable_issuance` makes ZERO model calls.** Keep it that way: it is the deliberate contrast
+  that proves the Mission engine is not a model feature.
+- **No new event type was needed.** `deliverable.status_changed` already existed and the fallback
+  sweep covers a `plannedDue` change; adding `deliverable.due_date_changed` would be vocabulary
+  growth without a proven need.
+- Guards: `delivery8MissionTypes.test.ts` (registry consistency, vocabulary exhaustiveness,
+  `evaluateTarget` truth, the second type through the SHARED evaluator, matching isolation, zero model
+  calls) and `atlas-e2e.mjs` **Part 21** (real tool call → canonical id → derived-deadline attention →
+  real status change → completion → auto-resolved Inbox → terminal guard → sibling project separate).
+
+
 
 
 
