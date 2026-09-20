@@ -1469,6 +1469,50 @@ prompt, no tool allowlist, no worker.
   Mission tests, and `atlas-e2e.mjs` **Part 19** (real `create_mission` → event evaluation →
   deterministic completion → one notification → terminal guard → sibling project untouched).
 
+### Atlas Activity / Inbox — one ledger, three surfaces (Delivery 7)
+
+```text
+COMMITMENTS  what Atlas is responsible for   scheduled_intents
+ACTIVITY     what Atlas did or noticed       atlas_activity   (schema v34)
+INBOX        what needs the user             a QUERY: requiresAttention && resolvedAt IS NULL
+```
+
+- **Activity is structured application state, not assistant prose.** Every row is written from a
+  VERIFIED structural outcome — a Mission transition that committed, a validated material result, an
+  execution that failed. Never "the model said it did something".
+- **One writer:** `recordAtlasActivity()` in `lib/atlasActivity.ts`. Nothing inserts rows itself, and
+  the writer **cannot throw** — a recording side-effect must never break the execution that produced
+  it (the first cut did exactly that, synchronously, and broke Mission evaluation wherever the IPC
+  surface was incomplete).
+- **One label/classification owner:** `ATLAS_ACTIVITY_REGISTRY`. It owns category, severity, label
+  and `requiresAttention`. **Whether something needs attention is a property of the event type** —
+  never inferred from wording, never from a model, never from message text. An unknown event type is
+  REFUSED.
+- **Idempotency is structural and database-enforced:** `dedupeKey = eventType|sourceId|occurrenceId`
+  with a UNIQUE index. Never a fingerprint of generated text. Two rows with the same key and
+  completely different wording collapse to one.
+- **The Inbox is a projection**, never a copied table: `requiresAttention && resolvedAt IS NULL`.
+  Historical rows are never rewritten — `resolved_at` is a separate column from `acknowledged_at`,
+  which is separate again from `seen_at`. There is no single `read` boolean.
+- **Acknowledgement changes NO project state.** It does not resolve an RFI, complete a Mission or
+  close a task, and the row stays in history.
+- **Resolution is deterministic auto-resolution**, restricted to the source (and optionally the event
+  type) that raised it, so it can never clear unrelated attention.
+- **Noise is the failure mode that kills this feature.** Record NOTHING for: a Mission reevaluation
+  with no state change, a Routine cycle with no material finding, an unmatched semantic event, any
+  `DATA_CHANGED`, a Skill's internal start/success under a parent that already records the outcome,
+  or an ordinary chat answer. Covered by tests — keep it that way.
+- **The parent execution owns the user-facing record.** Routine → Skill → material finding is ONE
+  row, not one per step.
+- **Activity outlives delivery.** The row is written independently of any channel; a failed Telegram
+  push leaves something durable to come back to. This is not a notification framework — do not grow
+  it into one.
+- Guards: `delivery7Activity.test.ts` (recording, four noise cases, registry classification,
+  structural idempotency, ack-vs-resolve, auto-resolution scoping) and `atlas-e2e.mjs` **Part 20**
+  (deterministic escalation → one attention row → UI render → ack leaves no project trace → RFI
+  resolves → auto-resolved Inbox → both transitions in history → sibling project separate).
+
+
 
 
 ### The graph needs edges — `entity_links` (v25)

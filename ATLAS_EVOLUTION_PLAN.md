@@ -1819,6 +1819,164 @@ sufficient. Not **Mission expansion**: one Mission type proves the architecture,
 should follow real demand rather than completeness. Not **approval/delegation UX**: Missions in
 Delivery 6 make no writes, so there is no persistent-permission need to design against yet.
 
+---
+
+# Delivery 7 — Atlas Activity / Inbox
+
+**Objective:** one trustworthy place to see what Atlas has done, what changed, what needs the user,
+and what is merely informational — without turning chat history into the system of record.
+
+## Three surfaces, one source of truth
+
+```text
+COMMITMENTS  what Atlas is responsible for   scheduled_intents
+ACTIVITY     what Atlas did or noticed       atlas_activity  (the ledger)
+INBOX        what needs the user             a QUERY: requiresAttention && resolvedAt IS NULL
+```
+
+The Inbox is a projection, never a second table, and Activity is not assistant prose — every row is
+written from a verified structural outcome.
+
+## Persistence decision
+
+**A new table (`atlas_activity`, schema v34), and the existing logs were inspected first:**
+
+| Existing | Why it is not the Activity ledger |
+|---|---|
+| `reportingLayer` action log | in-memory, 1000-row cap, loop-scoped, cleared on restart — answers "what did this cycle do" |
+| `useAiAuditStore` | "what rows did Atlas create", with per-item undo — creation-only shape |
+| `useLogStore` (`appError`) | technical diagnostics, not a user ledger |
+| `scheduled_intents.result_summary` | the LAST outcome of ONE commitment; not append-oriented, not a timeline |
+
+None carries an attention lifecycle or durable project scope, so forcing Activity onto one would have
+meant a log whose semantics are wrong.
+
+**Append-oriented:** the EVENT is never rewritten. Only user state (`seen_at`, `acknowledged_at`) and
+deterministic auto-resolution (`resolved_at`) change afterwards, in their own columns.
+
+## Activity vocabulary (bounded, first cut)
+
+`mission.needs_attention` · `mission.completed` · `mission.blocked` ·
+`routine.result_material` · `routine.failed` · `routine.blocked` ·
+`watch.triggered` · `watch.failed` · `system.delivery_failed`
+
+The registry (`ATLAS_ACTIVITY_REGISTRY`) is the ONE owner of category, default severity, human label
+and — critically — **`requiresAttention`**. Classification is a property of the event type, decided in
+code. Nothing ever infers that something needs attention from its wording, and an unknown event type
+is **refused**, not silently stored.
+
+## Attention lifecycle, acknowledgement vs resolution
+
+- **acknowledged** = "I have seen this / I am taking responsibility". It changes **no project state**
+  — it does not resolve an RFI, complete a Mission or close a task — and the row remains in history.
+- **resolved** = the issue provably cleared. Set by **deterministic auto-resolution** restricted to
+  the source that raised it (and, optionally, the event type), so it can never clear unrelated
+  attention by accident.
+- `seen_at` is a third, separate concept: seen-but-still-unresolved is a real and expected state.
+  There is deliberately no single `read` boolean.
+
+## Mission integration (first, because its transitions are explicit)
+
+`active → needs_attention` records one row per **escalation occurrence**, keyed on the transition
+plus what was observed — so a reevaluation that stays in `needs_attention` records nothing further.
+`completed` and `blocked` each record once, and any open attention item for that Mission is
+**auto-resolved**. Returning to `active` after the reason clears resolves silently — no
+"everything is fine now" noise.
+
+## Routine and watch integration
+
+A Routine that produces a **material** result records one `routine.result_material`; one that could
+not execute records `routine.failed`. Occurrence identity is the Routine's own `fireAt` — the same
+logical occurrence the runner is evaluating — so a retried cycle cannot double-record. **The parent
+execution owns the user-facing record**: a Routine→Skill finding is ONE row, never one per Skill
+step. A cycle with no finding records nothing.
+
+## Noise suppression (the property that decides whether this is useful)
+
+NOTHING is recorded for: a Mission reevaluation with no state change, a Routine cycle with no material
+result, an unmatched semantic event, any generic `DATA_CHANGED`, a Skill's internal start/success
+under a parent that already records the outcome, or an ordinary chat answer. Covered by tests.
+
+## Delivery-failure behaviour
+
+Activity outlives delivery. The row is written from the outcome, before and independently of any
+channel; `delivery_state` records `delivered` / `delivery_failed` if the architecture supports it
+cleanly. A failed Telegram push therefore leaves the user something durable to come back to — which is
+the beginning of the fix for the pre-existing "material result reached nobody but execution counted as
+fired" problem. The messenger was NOT redesigned in this delivery.
+
+## Project and entity safety
+
+Every row stores the canonical `projectId` and — where applicable — the canonical `entityType` /
+`entityId` of the execution that produced it. Filtering is by canonical id, never by text. A deleted
+project's history stays truthful. Retention is deliberately NOT implemented: volume is low because
+only meaningful transitions are recorded.
+
+## Idempotency
+
+`dedupeKey = eventType|sourceId|occurrenceId`, enforced by a **UNIQUE index in the database**, so a
+duplicate event, a retried occurrence, a doubled transition or a UI refresh collapses onto one row.
+Never a fingerprint of generated text — a test inserts the same key with completely different wording
+and asserts one row survives.
+
+## UI
+
+One **Atlas** surface inside the existing Autonomous Agent panel: **Needs your attention** (the
+projection) above **Recent activity** (bounded to 10). Each attention row shows its structured type,
+project scope and a **Mark reviewed** action; acknowledgement leaves the row in history. Refresh rides
+the existing `DATA_CHANGED_EVENT`, so a write lands in the UI without polling. Commitments stays a
+separate section: *what Atlas owns* vs *what Atlas did* vs *what needs me*.
+
+## Native proof — Part 20
+
+`atlas-e2e.mjs`, **17/17 assertions**, real SQLite/IPC/UI: create a Mission through the real tool path
+with a deadline inside the warning window (so the escalation is **deterministic and model-free**);
+a real RFI status change wakes it → **exactly one** attention row, correctly typed, correctly scoped,
+carrying the canonical RFI id; a reevaluation records **no** second row; the item renders under "Needs
+your attention"; acknowledging it changes **no** project state and does **not** resolve it; resolving
+the RFI completes the Mission → the attention item **auto-resolves**, the Inbox empties, and BOTH
+transitions remain in history; and a sibling project's Activity is entirely separate.
+
+## Non-vacuous evidence
+
+`delivery7Activity.test.ts` (15): recording from verified outcomes (needs_attention, completed with
+auto-resolution, blocked); noise suppression in four distinct cases plus a terminal Mission and an
+unknown event type; the registry (not the wording) deciding attention; idempotency across a repeated
+transition, the same key with different wording, a different occurrence, and another project;
+acknowledgement changing no project state and not resolving; and auto-resolution touching only
+attention items of the named source.
+
+## Full gates
+
+`tsc` 0 errors · Vitest **1815 passed / 1 skipped** · Cargo **128 passed / 0 failed / 4 ignored** ·
+fresh release build · native smoke ✓ · Atlas E2E **19 scenarios** (16a/b/c, 17, 18, 19, 20) ✓ ·
+failure E2E ✓ · Routine→Skill **9/9** ✓.
+
+## New findings
+
+- **A fire-and-forget writer must not be able to throw.** The first cut accessed `ipc.atlasActivity`
+  outside its own try/catch, so on any surface where that IPC was unavailable it threw *synchronously*
+  into the Mission cycle and broke the evaluation. A recording side-effect that can fail the thing it
+  is recording is worse than no record at all; it is now wrapped so it degrades to a log line.
+- **An optimistic UI assertion can pass for the wrong reason.** The first Part 20 relied on the
+  Mission's IMPACT escalation, which needed a scripted model reply; it produced one attention row on
+  one run and none on the next. Driving the same escalation through the deterministic deadline path
+  made the gate real — the harness should not depend on a model reply when a structural path exists.
+
+## Delivery 8 recommendation
+
+**Mission expansion** — specifically, a SECOND Mission type, chosen by demand rather than by
+completeness. The evidence for this ordering: Delivery 7 makes a Mission's progress and its
+escalations visible and auditable for the first time, and the remaining risk in the Mission layer is
+that one Mission type only exercises one shape of "outcome". A second type (a deliverable-issuance
+Mission is the obvious candidate once someone asks for it) would test whether the substrate
+generalises — which is exactly what a single type cannot prove. Not **Approval/Delegation UX**:
+Mission v1 makes no writes, so there is still no persistent-permission problem to design against, and
+inventing one would be building for a requirement nobody has expressed. Not **operational
+overview/dashboarding**: Activity volume is deliberately low (only meaningful transitions), so more
+surfaces would be a solution in search of a problem.
+
+
 
 
 
