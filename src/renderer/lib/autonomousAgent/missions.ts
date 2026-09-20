@@ -77,10 +77,19 @@ export interface MissionTargetEvaluation {
   derivedDeadlineAt?: number | null;
 }
 
+/** A semantic capability a Mission type may DECLARE. Application policy maps it to a tool. */
+export type MissionSuggestedAction = 'create_follow_up_task';
+
 export interface MissionRegistryEntry {
   kind: MissionKind;
   label: string;
   targetType: 'rfi' | 'deliverable';
+  /**
+   * What this Mission type may PROPOSE when it escalates. A semantic capability,
+   * never a tool name: the shared action policy translates it, so a type can
+   * never reach a tool contract directly (Delivery 9 §62/§63).
+   */
+  suggestedActions: readonly MissionSuggestedAction[];
   /**
    * The canonical semantic events that make this Mission worth reevaluating.
    * Both RFI events are listed because the derivation emits
@@ -130,6 +139,7 @@ export const MISSION_REGISTRY: readonly MissionRegistryEntry[] = [
     activationEvents: ['rfi.updated', 'rfi.status_changed'],
     supportsImpactMonitoring: true,
     impactReview: { skillId: 'rfi_impact_review', lookaheadDays: 14 },
+    suggestedActions: ['create_follow_up_task'],
     evaluateTarget: (rfi) => {
       const status = String(rfi?.status ?? '');
       if (RFI_RESOLVED_STATUSES.includes(status)) {
@@ -157,6 +167,7 @@ export const MISSION_REGISTRY: readonly MissionRegistryEntry[] = [
     // Mission makes ZERO model calls — the useful contrast to the RFI Mission's
     // optional cloud-preferred impact analysis.
     supportsImpactMonitoring: false,
+    suggestedActions: ['create_follow_up_task'],
     evaluateTarget: (deliverable) => {
       const status = String(deliverable?.status ?? '');
       const plannedDue =

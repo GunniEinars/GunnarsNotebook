@@ -51,6 +51,11 @@ export const ATLAS_ACTIVITY_REGISTRY: readonly ActivityRegistryEntry[] = [
   { eventType: 'mission.needs_attention', category: 'mission', severity: 'attention', requiresAttention: true },
   { eventType: 'mission.completed', category: 'mission', severity: 'info', requiresAttention: false },
   { eventType: 'mission.blocked', category: 'mission', severity: 'warning', requiresAttention: true },
+  // Delivery 9 — the outcome of an APPROVED action proposal. Applied is
+  // informational (the attention item already told the user about it); a failure
+  // needs them, because a delegated action did not happen.
+  { eventType: 'mission.action_applied', category: 'mission', severity: 'info', requiresAttention: false },
+  { eventType: 'mission.action_failed', category: 'mission', severity: 'warning', requiresAttention: true },
   { eventType: 'routine.result_material', category: 'routine', severity: 'info', requiresAttention: true },
   { eventType: 'routine.failed', category: 'routine', severity: 'warning', requiresAttention: true },
   { eventType: 'routine.blocked', category: 'routine', severity: 'warning', requiresAttention: true },
@@ -79,6 +84,8 @@ export function activityEventLabel(eventType: string): string {
     'mission.needs_attention': 'Mission needs attention',
     'mission.completed': 'Mission completed',
     'mission.blocked': 'Mission blocked',
+    'mission.action_applied': 'Atlas applied an approved action',
+    'mission.action_failed': 'An approved action could not be applied',
     'routine.result_material': 'Routine found something',
     'routine.failed': 'Routine could not complete',
     'routine.blocked': 'Routine stopped',

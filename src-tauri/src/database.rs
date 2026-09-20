@@ -2199,6 +2199,52 @@ CREATE INDEX IF NOT EXISTS idx_activity_source ON atlas_activity(source_id);";
         println!("[Database] Schema v34 migration complete (atlas_activity ledger)");
     }
 
+    // Schema v35 (ATLAS_EVOLUTION_PLAN.md Delivery 9): durable Mission action
+    // proposals. The interactive approval system is an in-memory Zustand array —
+    // correct for pausing a cycle the user is watching, useless for a proposal
+    // raised while they are away. Additive: nothing existing is touched.
+    //
+    // `tool_args` is the EXACT frozen payload. Approval binds it, and nothing
+    // re-asks a model what it meant — the action that executes is the action that
+    // was approved.
+    if schema_version < 35 {
+        let sql = "CREATE TABLE IF NOT EXISTS atlas_action_proposals (
+  id TEXT PRIMARY KEY,
+  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  commitment_id TEXT NOT NULL,
+  mission_kind TEXT NOT NULL DEFAULT '',
+  source_activity_id TEXT NOT NULL DEFAULT '',
+  action_type TEXT NOT NULL,
+  tool_name TEXT NOT NULL,
+  tool_args TEXT NOT NULL DEFAULT '{}',
+  reason TEXT NOT NULL DEFAULT '',
+  target_type TEXT NOT NULL DEFAULT '',
+  target_id TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  dedupe_key TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  approved_at INTEGER,
+  applied_at INTEGER,
+  failed_at INTEGER,
+  failure_reason TEXT NOT NULL DEFAULT ''
+);
+-- One proposal per (actionType, commitmentId, occurrence): a Mission that keeps
+-- reevaluating while it stays in `needs_attention` cannot raise it again.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_proposal_dedupe ON atlas_action_proposals(dedupe_key);
+CREATE INDEX IF NOT EXISTS idx_proposal_status ON atlas_action_proposals(status);
+CREATE INDEX IF NOT EXISTS idx_proposal_commitment ON atlas_action_proposals(commitment_id);
+CREATE INDEX IF NOT EXISTS idx_proposal_project ON atlas_action_proposals(project_id, created_at);";
+        if let Err(e) = conn.execute_batch(sql) {
+            eprintln!(
+                "[Database] Schema v35 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                e
+            );
+            return Ok(());
+        }
+        let _ = conn.execute_batch("PRAGMA user_version = 35;");
+        println!("[Database] Schema v35 migration complete (atlas_action_proposals)");
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).

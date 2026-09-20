@@ -1552,6 +1552,44 @@ abstraction holds.
   calls) and `atlas-e2e.mjs` **Part 21** (real tool call → canonical id → derived-deadline attention →
   real status change → completion → auto-resolved Inbox → terminal guard → sibling project separate).
 
+### Missions may PROPOSE, never act (Delivery 9 — INCOMPLETE, see the blocker below)
+
+**A Mission does not take action.** It produces a proposal; the application decides whether it may
+execute: `Mission → proposal → USER APPROVES THE EXACT ACTION → revalidate → toolExecutor →
+wasApplied() → applied`.
+
+- **First capability is `create_follow_up_task` → `create_task` only.** No status mutation: marking a
+  deliverable `delivered` or an RFI `closed` asserts a fact about the project, and Atlas's wish for
+  the Mission to succeed is not evidence the fact became true.
+- **Capability is code-owned.** A Mission type declares a SEMANTIC capability
+  (`suggestedActions`) and `MISSION_ACTION_CAPABILITIES` is the only mapping to a tool. A model never
+  chooses the tool, and the task fields are deterministic (title `Follow up <label>`, due the day
+  before the deadline else tomorrow, priority `high`). Zero model calls.
+- **Proposing creates NOTHING.** Asserted in both the unit suite and the native scenario.
+- **Approval binds the FROZEN args** stored at proposal time and executed verbatim — nothing re-asks a
+  model what it meant, so approval cannot drift. Scope comes from `proposal.projectId`, never the open
+  page.
+- **Durable by necessity:** the interactive `pendingApprovals` array is in-memory, so a proposal raised
+  while the user is away needs schema **v35 `atlas_action_proposals`** (UNIQUE `dedupe_key` =
+  `actionType|commitmentId|occurrence`). The interactive approval path is deliberately UNTOUCHED.
+- **Revalidate before executing**, every time: project, Mission (live, `needs_attention`, non-terminal),
+  target existence, and the type's OWN evaluator says the outcome was not reached. A stale approval
+  EXPIRES, never applies. Expiry is state-based, never a timer.
+- **Exactly-once via `claim()` CAS** (`pending → approved`); application is only recorded after
+  **`wasApplied()`** proves the write. A success-shaped message is not proof.
+- **Applying an action does NOT complete a Mission** — the objective is a real-world fact. Asserted
+  natively.
+- **Acknowledgement ≠ approval.** "Mark reviewed" and "Approve the action" are separate controls and
+  separate states. Never merge them.
+
+**OPEN BLOCKER (do not treat Delivery 9 as complete):** the approved action fails inside
+`create_task` — `proposal.failureReason = "Failed to create task: t.includes is not a function"` — so
+no task is created. The authority machinery behaved correctly (no false success, no duplicate, Mission
+kept monitoring); the failure is in the tool path it reaches, with a minified variable name that
+cannot be read. A defensive guard was added to the fuzzy duplicate-title check and did not change the
+symptom. Next step: reproduce against a project WITH existing tasks (the failing DB had ~20 scenarios
+of tasks; an empty project was never tried) and/or fix the error to carry a source label.
+
 
 
 

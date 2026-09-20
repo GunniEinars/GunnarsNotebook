@@ -12,12 +12,22 @@
  */
 
 import React from 'react';
-import { Bell, ChevronRight, History } from 'lucide-react';
+import { Bell, ChevronRight, History, Play, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { loadAtlasActivity, acknowledgeActivity, activityEventLabel } from '../../lib/atlasActivity';
+import {
+  loadProposals,
+  approveAndApplyProposal,
+  denyProposal,
+  describeProposal,
+  proposalTaskTitle,
+  proposalTaskDue,
+} from '../../lib/actionProposals';
+import { useToast } from '../ui/toast';
 import { DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
 import { appError } from '../../store/useLogStore';
-import type { AtlasActivity } from '../../lib/bindings';
+import { formatDate } from '../../lib/dateFormat';
+import type { AtlasActivity, AtlasActionProposal } from '../../lib/bindings';
 
 function relativeTime(ms: number): string {
   const diff = Date.now() - ms;
@@ -31,12 +41,16 @@ function relativeTime(ms: number): string {
 
 export function AtlasActivitySection() {
   const [items, setItems] = React.useState<AtlasActivity[]>([]);
+  const [proposals, setProposals] = React.useState<AtlasActionProposal[]>([]);
   const [state, setState] = React.useState<'loading' | 'ready' | 'error'>('loading');
   const [busyId, setBusyId] = React.useState<string | null>(null);
+  const toast = useToast();
 
   const load = React.useCallback(async () => {
     try {
-      setItems(await loadAtlasActivity({ limit: 60 }));
+      const [activity, pendingProposals] = await Promise.all([loadAtlasActivity({ limit: 60 }), loadProposals()]);
+      setItems(activity);
+      setProposals(pendingProposals.filter((p) => p.status === 'pending'));
       setState('ready');
     } catch (e) {
       setState('error');
@@ -56,10 +70,37 @@ export function AtlasActivitySection() {
   const needsAttention = items.filter((i) => i.requiresAttention && i.resolvedAt === null);
   const recent = items.filter((i) => !(i.requiresAttention && i.resolvedAt === null)).slice(0, 10);
 
+  /** The proposal an attention item is offering, if any — matched on the Mission. */
+  const proposalFor = (item: AtlasActivity) =>
+    proposals.find((p) => p.commitmentId === item.sourceId && p.projectId === item.projectId);
+
   const acknowledge = async (id: string) => {
     setBusyId(id);
     try {
       await acknowledgeActivity(id);
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const approve = async (proposal: AtlasActionProposal) => {
+    setBusyId(proposal.id);
+    try {
+      const result = await approveAndApplyProposal(proposal.id);
+      if (result.ok) toast.success('Action applied', result.message);
+      else if (result.status === 'expired') toast.error('Not needed any more', result.message);
+      else toast.error('Action not applied', result.message);
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const decline = async (proposal: AtlasActionProposal) => {
+    setBusyId(proposal.id);
+    try {
+      await denyProposal(proposal.id);
       await load();
     } finally {
       setBusyId(null);
@@ -116,6 +157,52 @@ export function AtlasActivitySection() {
                   {item.acknowledgedAt !== null ? 'Reviewed' : 'Mark reviewed'}
                 </button>
               </div>
+
+              {(() => {
+                const proposal = proposalFor(item);
+                if (!proposal) return null;
+                const due = proposalTaskDue(proposal);
+                return (
+                  <div
+                    className="mt-2 rounded border border-sky-500/30 bg-sky-500/5 p-2"
+                    data-testid="atlas-proposal"
+                    data-proposal-id={proposal.id}
+                    data-action-type={proposal.actionType}
+                  >
+                    <p className="text-[11px] font-medium">Atlas suggests: {describeProposal(proposal)}</p>
+                    <p className="text-[11px] text-muted-foreground/80 mt-0.5">“{proposalTaskTitle(proposal)}”</p>
+                    <p className="text-[10px] text-muted-foreground/50 mt-0.5">
+                      {due ? `Due ${formatDate(due)} · ` : ''}high priority
+                    </p>
+                    <div className="flex gap-1 mt-1.5">
+                      <button
+                        type="button"
+                        data-testid="atlas-proposal-approve"
+                        disabled={busyId === proposal.id}
+                        onClick={() => void approve(proposal)}
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium',
+                          'hover:bg-sky-500/20 disabled:opacity-50',
+                        )}
+                      >
+                        <Play className="h-3 w-3" /> Approve
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="atlas-proposal-decline"
+                        disabled={busyId === proposal.id}
+                        onClick={() => void decline(proposal)}
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded border border-border/50 px-2 py-0.5 text-[10px] font-medium',
+                          'hover:bg-muted/40 disabled:opacity-50',
+                        )}
+                      >
+                        <X className="h-3 w-3" /> Decline
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
             </li>
           ))}
         </ul>

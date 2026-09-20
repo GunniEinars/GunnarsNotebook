@@ -541,6 +541,7 @@ import {
   type MissionStatus,
 } from './missions';
 import { recordAtlasActivity, resolveActivityForSource } from '../atlasActivity';
+import { proposeMissionAction, expireProposalsForCommitment } from '../actionProposals';
 
 /** How often a Mission re-checks itself when no semantic event arrives. */
 const MISSION_FALLBACK_MS = 24 * 60 * 60 * 1000;
@@ -619,6 +620,12 @@ export async function evaluateMission(
   // filter them out too — this is the authoritative guard, not a duplicate.
   if (isTerminalMissionStatus(intent.missionStatus)) return;
 
+  // Only a LIVE commitment is evaluated. Both activation paths already filter to
+  // `pending`, but the evaluator is the authoritative guard: a paused, cancelled
+  // or expired Mission must never raise an Activity item — or (Delivery 9) an
+  // action proposal that the user could then approve for a Mission they stopped.
+  if (intent.status !== 'pending') return;
+
   // Same atomic claim as every other activation path, so an event and the
   // fallback sweep landing together cannot both apply an evaluation.
   const claimed = await ipc.scheduledIntent.claim(intent.id).catch(() => false);
@@ -683,6 +690,11 @@ export async function evaluateMission(
         occurrenceId: 'blocked:target_missing',
       });
       void resolveActivityForSource(intent.id, 'mission.needs_attention');
+      // Delivery 9 §12/§36: the Mission stopped needing attention, so any
+      // still-actionable proposal for it is stale. State-based expiry, never a
+      // timer — and the user must never be able to approve a follow-up task for
+      // a Mission that already reached its outcome.
+      void expireProposalsForCommitment(intent.id);
       await deliverAtlasMessage({ text: `⚠️ ${heading} — ${text}` });
       return;
     }
@@ -712,6 +724,11 @@ export async function evaluateMission(
       // The responsibility is discharged, so any attention it raised is no
       // longer the user's problem. The historical row stays visible.
       void resolveActivityForSource(intent.id, 'mission.needs_attention');
+      // Delivery 9 §12/§36: the Mission stopped needing attention, so any
+      // still-actionable proposal for it is stale. State-based expiry, never a
+      // timer — and the user must never be able to approve a follow-up task for
+      // a Mission that already reached its outcome.
+      void expireProposalsForCommitment(intent.id);
       const delivery = await deliverAtlasMessage({ text: `✅ ${heading} — ${text}` });
       if (delivery.status !== 'blocked' && delivery.status !== 'duplicate') summary.messages.push(text);
       return;
@@ -732,6 +749,11 @@ export async function evaluateMission(
         occurrenceId: `blocked:${observed}`,
       });
       void resolveActivityForSource(intent.id, 'mission.needs_attention');
+      // Delivery 9 §12/§36: the Mission stopped needing attention, so any
+      // still-actionable proposal for it is stale. State-based expiry, never a
+      // timer — and the user must never be able to approve a follow-up task for
+      // a Mission that already reached its outcome.
+      void expireProposalsForCommitment(intent.id);
       await deliverAtlasMessage({ text: `⚠️ ${heading} — ${text}` });
       return;
     }
@@ -800,11 +822,36 @@ export async function evaluateMission(
       });
       await deliverAtlasMessage({ text: `⚠️ ${heading} — ${reason}.` });
       summary.fired += 1;
+
+      // Delivery 9 — the escalation may raise ONE bounded action proposal. The
+      // type DECLARES the capability; the shared policy turns it into a canonical
+      // tool call with deterministic arguments, and nothing executes until the
+      // user approves that exact frozen action.
+      if (entry.suggestedActions.includes('create_follow_up_task')) {
+        proposeMissionAction({
+          mission: intent,
+          targetType: entityType,
+          targetId: intent.missionTargetId,
+          targetLabel,
+          reason,
+          occurrence: `${intent.missionStatus || 'active'}->needs_attention:${impact || observed}`,
+          deadlineAt: deadline,
+          now,
+        });
+      }
     } else if (clear) {
       resultSummary = `Back to monitoring — ${targetLabel} is no longer flagged.`;
+      // The reason cleared, so any proposal raised for it is no longer warranted.
+      // New facts require a NEW proposal, never a mutated approved one (§13).
+      void expireProposalsForCommitment(intent.id);
       // Silent: the reason cleared, so the Inbox item is resolved automatically
       // rather than the user being told "everything is fine now".
       void resolveActivityForSource(intent.id, 'mission.needs_attention');
+      // Delivery 9 §12/§36: the Mission stopped needing attention, so any
+      // still-actionable proposal for it is stale. State-based expiry, never a
+      // timer — and the user must never be able to approve a follow-up task for
+      // a Mission that already reached its outcome.
+      void expireProposalsForCommitment(intent.id);
     }
 
     await stamp(nextStatus, observed, impact, resultSummary);

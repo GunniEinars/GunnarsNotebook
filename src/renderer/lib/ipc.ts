@@ -28,7 +28,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
-import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity } from './bindings';
+import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal } from './bindings';
 
 type Dict = Record<string, unknown>;
 
@@ -241,6 +241,22 @@ export const ipc = {
     acknowledge: <T = boolean>(id: string) => tauriAdapter.invoke<T>('atlas_activity_acknowledge', { id }),
     resolveBySource: <T = number>(sourceId: string, eventType?: string) =>
       tauriAdapter.invoke<T>('atlas_activity_resolve_by_source', { sourceId, eventType }),
+  },
+  // Delivery 9 — durable Mission action proposals. `claim` is the exactly-once
+  // gate: only the caller it returns true for may execute the action.
+  atlasProposal: {
+    create: <T = AtlasActionProposal>(data: Dict) => tauriAdapter.invoke<T>('atlas_proposal_create', { data }),
+    get: <T = AtlasActionProposal | null>(id: string) => tauriAdapter.invoke<T>('atlas_proposal_get', { id }),
+    list: <T = AtlasActionProposal[]>(projectId?: string, status?: string, limit?: number) =>
+      tauriAdapter.invoke<T>('atlas_proposal_list', { projectId, status, limit }),
+    claim: <T = boolean>(id: string) => tauriAdapter.invoke<T>('atlas_proposal_claim', { id }),
+    markApplied: <T = boolean>(id: string) => tauriAdapter.invoke<T>('atlas_proposal_mark_applied', { id }),
+    markFailed: <T = boolean>(id: string, reason: string) =>
+      tauriAdapter.invoke<T>('atlas_proposal_mark_failed', { id, reason }),
+    deny: <T = boolean>(id: string) => tauriAdapter.invoke<T>('atlas_proposal_deny', { id }),
+    expire: <T = boolean>(id: string, reason: string) => tauriAdapter.invoke<T>('atlas_proposal_expire', { id, reason }),
+    expireForCommitment: <T = number>(commitmentId: string) =>
+      tauriAdapter.invoke<T>('atlas_proposal_expire_for_commitment', { commitmentId }),
   },
 
   /**

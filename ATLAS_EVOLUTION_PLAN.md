@@ -2110,6 +2110,145 @@ requested, and inventing one would prove nothing new. Not an operational overvie
 volume remains deliberately low. Not Mission creation UX: conversational creation demonstrably works
 (both types were created through the real tool path in the native suites).
 
+---
+
+# Delivery 9 — Approval-gated Mission actions (PARTIALLY VERIFIED — see the open blocker)
+
+**Objective:** let a Mission propose a bounded internal action that helps its objective forward,
+while authorization, execution and truth stay entirely in the existing deterministic layers.
+
+> **Status: the architecture is implemented and unit-verified; the native approval→execution gate
+> FAILS on a defect outside this delivery. See "Open blocker" below. Delivery 9 is NOT complete.**
+
+## Proposal is not execution
+
+A Mission never acts. It produces a **proposal**, and the application decides:
+
+```text
+Mission evaluation → structured proposal → USER APPROVES THE EXACT ACTION
+  → revalidate scope + preconditions → toolExecutor → wasApplied() → applied
+```
+
+`proposeMissionAction()` persists a `pending` row and writes NOTHING else — proven by assertion
+(`NO task was created by the proposal alone`) in both the unit suite and the native scenario.
+
+## First action capability: `create_follow_up_task`
+
+Chosen because it is internal, explicit, attributable to Atlas, reversible, useful, independently
+verifiable, and — crucially — it does not pretend an external outcome already happened. **No status
+mutation is offered**: marking a deliverable `delivered` or an RFI `closed` asserts a fact about the
+project, and Atlas's wish for the Mission to succeed is not evidence that the fact became true.
+
+Capability is code-owned: a Mission type DECLARES a semantic capability
+(`suggestedActions: ['create_follow_up_task']`) and `MISSION_ACTION_CAPABILITIES` is the only place
+that maps it to a canonical tool (`create_task`). A model never chooses the tool, and the task fields
+are deterministic — title `Follow up <code> — <title>`, due the day BEFORE the deadline (else
+tomorrow), priority `high`. **Zero model calls.**
+
+## Existing approval infrastructure found
+
+`useAutonomousAgentStore.pendingApprovals` is an **in-memory Zustand array** of
+`AgentApprovalRequest`, which exists to pause an interactive cycle the user is watching. It cannot
+carry a proposal raised while they are away, and faking persistence through chat history would lose
+the frozen arguments that make approval binding. So the interactive path is left **untouched** and a
+durable store was added.
+
+## Persistence decision: schema v35, `atlas_action_proposals`
+
+Additive; v33/v34 untouched; a real failure does not stamp the version. Explicit columns for identity
+and lifecycle, JSON only for the exact `tool_args`. A **UNIQUE `dedupe_key`** —
+`actionType|commitmentId|occurrence` — is what actually prevents a repeated evaluation from raising
+the same proposal; UI disabling is not relied on.
+
+## Exact approval binding
+
+The `toolArgs` are frozen at proposal time and executed **verbatim**. Nothing re-asks a model what it
+meant, so approval cannot drift: a user who approved a task in Project A cannot later have Project B
+written. Scope comes from `proposal.projectId`, never from whichever page is open.
+
+## Revalidation, staleness and expiry
+
+Before executing, the actual proposal is re-fetched and revalidated: project exists, Mission exists,
+Mission is live and still `needs_attention` and non-terminal, target exists, and the type's OWN
+evaluator says the target has not already reached its outcome. A stale approval **expires** instead of
+applying — proven for "Mission completed before approval" and "target deleted". Expiry is
+state-based, never a timer: leaving `needs_attention`, completing, blocking, or the project/target
+disappearing expires every still-actionable proposal for that Mission.
+
+## Exactly-once and truth
+
+`claim()` (`pending → approved`) is the CAS gate, so a double-click, a reload or a retried callback
+executes once — proven by a concurrent-approval test and by a native retry check. Application is only
+recorded after **`wasApplied()`** proves the write landed; a success-shaped message is not proof, and
+a `wasApplied` false marks the proposal `failed` and records truthful `mission.action_failed` Activity.
+
+## Mission completion remains domain-driven
+
+Applying the action does NOT complete the Mission — asserted natively ("the Mission is STILL
+needs_attention — an action is not an outcome") and again when the deliverable is actually issued.
+
+## Activity / Inbox
+
+The existing `mission.needs_attention` item exposes its pending proposal (matched on the Mission), with
+**Approve** and **Decline** as separate controls from **Mark reviewed** — acknowledgement and
+authorization are deliberately different actions. Two event types were added:
+`mission.action_applied` (informational) and `mission.action_failed` (needs the user).
+
+## Native E2E — Part 22 (PASSING up to the execution step)
+
+`atlas-e2e.mjs` **Part 22** proves, on the real desktop: the Mission is created; exactly ONE pending
+proposal is raised; it is the bounded capability mapped to the canonical tool; bound to the canonical
+project and to the Mission that raised it; the frozen action names the target; **NO task was created by
+the proposal alone**; a retried approval creates no second task; and the Mission completes only from
+the DELIVERABLE status. The approve-button step reaches execution and **fails** — see below.
+
+## Open blocker (NOT fixed in this delivery)
+
+**The approved action fails when executed through `toolExecutor`:**
+
+```
+proposal.status = "failed"
+proposal.failureReason = "Failed to create task: t.includes is not a function"
+```
+
+The error is raised inside `create_task` while the proposal's frozen action runs, so **no task is
+created** and the proposal correctly records a failure (the authority path behaves correctly: it did
+not report success, it did not create a duplicate, and the Mission kept monitoring).
+
+What is known and what is not:
+
+- It is NOT a defect in the proposal/approval/execution machinery: the proposal was raised, bound,
+  approved exactly once, and reported the failure truthfully.
+- A defensive guard was added to `create_task`'s fuzzy duplicate-title check
+  (`normalizeTitle` may not return a string), and it did **not** change the symptom — so either there
+  is a second call site or the failing `.includes` is elsewhere. The runtime name is
+  `t.includes`, and the source contains no literal `t.includes(`; the production bundle is minified,
+  so the receiver is a mangled local. The next step is to reproduce the same create against a
+  populated database with source maps, or to bisect the create path against a project that has
+  existing tasks — the failing run's database has ~20 scenarios' worth of tasks in it, and an empty
+  project was never tried.
+
+**Do not treat Delivery 9 as complete.** The authority architecture is sound and unit-proven; the
+native end-to-end write is not.
+
+## Full gates
+
+`tsc` 0 errors · Vitest **1857 passed / 1 skipped** · Cargo **128 passed / 0 failed / 4 ignored** ·
+fresh release build · smoke ✓ · failure E2E ✓ · Routine→Skill 9/9 ✓ · Atlas E2E **20 of 21 scenarios
+pass** — Part 21 (second Mission type) ✓, Part 20 (Activity/Inbox) ✓, Part 22 (Mission action) ✗ at
+the execution step, as described above.
+
+## New findings
+
+- **A minified stack loses the variable that names the bug.** `t.includes is not a function` is
+  unusable as a diagnosis in a Vite production bundle, and paid for a build cycle. A production
+  error path should carry a source-labelled message (the codebase already does this in places, e.g.
+  `[ToolExecutor] …`); this one did not.
+- **The proposal path is a genuinely good integration test for the tools it reaches.** It exercised
+  `create_task` through the ONE executor with a large existing database, which no unit test does —
+  which is exactly why the defect surfaced here and not in the suite.
+
+
 
 
 

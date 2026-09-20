@@ -1600,6 +1600,139 @@ async function scenarioDeliverableMission(driver) {
   check(scenario, siblingActivity.length === 0, 'and received no Activity');
 }
 
+// Part 22 — Delivery 9: a Mission proposes ONE bounded action, the user approves
+// THE EXACT FROZEN ACTION, and only then does anything get written. The critical
+// assertion is that a proposal creates NOTHING.
+async function scenarioMissionActionProposal(driver) {
+  const scenario = 'Part22-mission-action-proposal';
+  const project = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Mission Action', status: 'active' } });
+  const dueSoon = Date.now() + 2 * 86_400_000;
+  const deliverable = await invoke(driver, 'deliverable_create', {
+    data: { projectId: project.id, title: 'Burðarþolshönnun', code: 'AF-202', status: 'planned', plannedDue: dueSoon },
+  });
+
+  await navigateToProject(driver, project.id, project.name);
+  await openAtlasPanel(driver);
+
+  // 1. Mission through the real tool path.
+  await fakeReset();
+  await fakeQueue(
+    'Taking that on.\n```action\n' +
+      JSON.stringify({ name: 'create_mission', args: { missionType: 'deliverable_issuance', entityName: 'AF-202', objective: 'AF-202 gefið út' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'Fylgdu AF-202 eftir');
+  const mission = ((await invoke(driver, 'scheduled_intent_list', { projectId: project.id })) || []).find(
+    (r) => r.missionKind === 'deliverable_issuance',
+  );
+  check(scenario, !!mission, 'the Mission was created');
+
+  const tasksBefore = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+
+  // 2. Drive the escalation with a REAL status change (planned -> in_progress).
+  await fakeReset();
+  await fakeQueue(
+    'Noted.\n```action\n' +
+      JSON.stringify({ name: 'update_deliverable', args: { title: 'Burðarþolshönnun', projectId: project.id, status: 'in_progress' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'AF-202 er í vinnslu');
+
+  let pending = [];
+  for (let i = 0; i < 40 && pending.length === 0; i++) {
+    await sleep(1000);
+    pending = ((await invoke(driver, 'atlas_proposal_list', { projectId: project.id, status: 'pending' })) || []);
+  }
+  check(scenario, pending.length === 1, `exactly ONE pending proposal was raised (got ${pending.length})`);
+  const proposal = pending[0] || {};
+  check(scenario, proposal.actionType === 'create_follow_up_task', 'it is the bounded follow-up-task capability');
+  check(scenario, proposal.toolName === 'create_task', 'application policy mapped it to the canonical tool');
+  check(scenario, proposal.projectId === project.id, 'bound to the canonical project');
+  check(scenario, proposal.commitmentId === (mission ? mission.id : ''), 'bound to the Mission that raised it');
+
+  const frozen = proposal.toolArgs ? JSON.parse(proposal.toolArgs) : {};
+  check(scenario, String(frozen.title || '').includes('AF-202'), `the frozen action names the target ("${frozen.title}")`);
+
+  // THE critical assertion: proposing is not executing.
+  const tasksAfterProposal = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+  check(scenario, tasksAfterProposal.length === tasksBefore.length, 'NO task was created by the proposal alone');
+
+  // 3. Approve through the REAL UI button — the dashboard panel.
+  await driver.executeScript("window.location.hash = '#/';");
+  const panelHeader = await driver.wait(
+    until.elementLocated(By.xpath("//h3[contains(text(),'Autonomous Agent')]/ancestor::div[@role='button'][1]")),
+    15000, 'Autonomous Agent panel header not found',
+  );
+  const alreadyOpen = await driver.executeScript(`return !!document.querySelector('[data-testid="atlas-proposal"]')`);
+  if (!alreadyOpen) await panelHeader.click().catch(() => {});
+
+  const approveBtn = await driver.wait(
+    until.elementLocated(By.css('[data-testid="atlas-proposal-approve"]')), 20000, 'Approve button not found',
+  );
+  // The dashboard panel is long and the button can sit outside the viewport, so
+  // scroll it in and fire the element's own click handler — the app's onClick
+  // runs either way, and this avoids a viewport-dependent "not interactable".
+  await driver.executeScript('arguments[0].scrollIntoView({ block: "center" });', approveBtn);
+  await sleep(400);
+  await driver.executeScript('arguments[0].click();', approveBtn);
+
+  let applied = null;
+  let lastRow = null;
+  for (let i = 0; i < 30 && !applied; i++) {
+    await sleep(1000);
+    const rows = (await invoke(driver, 'atlas_proposal_list', { projectId: project.id })) || [];
+    lastRow = rows.find((r) => r.id === proposal.id) ?? lastRow;
+    applied = rows.find((r) => r.id === proposal.id && r.status === 'applied');
+  }
+  check(scenario, !!applied, `the proposal was APPLIED after approval (status="${lastRow?.status}", reason="${lastRow?.failureReason}")`);
+
+  const tasksAfterApproval = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+  const created = tasksAfterApproval.filter((t) => !tasksBefore.some((b) => b.id === t.id));
+  check(scenario, created.length === 1, `exactly ONE task was created (got ${created.length})`);
+  check(scenario, created.length === 1 && created[0].projectId === project.id, 'created in the CANONICAL project');
+  check(scenario, created.length === 1 && String(created[0].title).includes('AF-202'), 'with the deterministic frozen title');
+  check(scenario, created.length === 1 && created[0].priority === 'high', 'with the bounded high priority');
+
+  // 4. Applying the action did NOT complete the Mission — the objective is a
+  //    real-world fact, not Atlas's internal progress.
+  const missionAfter = ((await invoke(driver, 'scheduled_intent_list', { projectId: project.id })) || []).find(
+    (r) => r.missionKind === 'deliverable_issuance',
+  );
+  check(scenario, !!missionAfter && missionAfter.missionStatus === 'needs_attention', 'the Mission is STILL needs_attention — an action is not an outcome');
+
+  // A second approval attempt (reload/retry) must not create a second task.
+  await driver.executeScript(`
+    const t = window.__TAURI__;
+    const inv = (t && t.core && t.core.invoke) || (t && t.invoke);
+    return inv ? inv('atlas_proposal_claim', { id: ${JSON.stringify(proposal.id)} }) : false;
+  `);
+  const tasksAfterRetry = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+  check(scenario, tasksAfterRetry.length === tasksAfterApproval.length, 'a retried approval created no second task');
+
+  // 5. The real outcome still has to happen: issue the deliverable.
+  await navigateToProject(driver, project.id, project.name);
+  await openAtlasPanel(driver);
+  await fakeReset();
+  await fakeQueue(
+    'Marking it issued.\n```action\n' +
+      JSON.stringify({ name: 'update_deliverable', args: { title: 'Burðarþolshönnun', projectId: project.id, status: 'delivered' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'AF-202 hefur verið gefin út');
+
+  let completed = false;
+  for (let i = 0; i < 40 && !completed; i++) {
+    await sleep(1000);
+    const row = ((await invoke(driver, 'scheduled_intent_list', { projectId: project.id })) || []).find(
+      (r) => r.missionKind === 'deliverable_issuance',
+    );
+    completed = !!row && row.missionStatus === 'completed';
+  }
+  check(scenario, completed, 'the Mission completed from the DELIVERABLE status — the real outcome, not the action');
+  const appliedActivity = (await invoke(driver, 'atlas_activity_list', { projectId: project.id })) || [];
+  check(scenario, appliedActivity.some((a) => a.eventType === 'mission.action_applied'), 'the applied action is recorded in Activity');
+}
+
 // ════════════════════════════════════════════════════════════════════════
 
 async function main() {
@@ -1673,6 +1806,7 @@ async function main() {
       ['Part 19 — Atlas Mission: creation → event evaluation → deterministic completion', scenarioMissionLifecycle],
       ['Part 20 — Atlas Activity / Inbox: durable ledger, ack vs auto-resolution', scenarioActivityInbox],
       ['Part 21 — second Mission type: deliverable issuance (shared engine, zero model)', scenarioDeliverableMission],
+      ['Part 22 — Mission action proposal: approve the exact frozen action, then apply', scenarioMissionActionProposal],
     ];
 
     for (const [label, fn] of scenarios) {

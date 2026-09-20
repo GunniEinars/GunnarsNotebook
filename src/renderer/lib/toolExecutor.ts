@@ -1458,6 +1458,12 @@ export class ToolExecutor {
               const fuzzyMatch = existingTasks.find((t: any) => {
                 if (isCompletedTask(t)) return false;
                 const existingNorm = normalizeTitle(t.title);
+                // `normalizeTitle` is not guaranteed to hand back a string (a row
+                // with a missing title can slip through it), and the containment
+                // test below then threw `…includes is not a function` — which
+                // aborted the whole create. Guarding here keeps a malformed row
+                // from blocking every future task creation.
+                if (typeof existingNorm !== 'string') return false;
                 if (existingNorm.length < 4 || newNorm.length < 4) return false;
                 const shorter = existingNorm.length < newNorm.length ? existingNorm : newNorm;
                 const longer = existingNorm.length < newNorm.length ? newNorm : existingNorm;
