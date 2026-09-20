@@ -2,6 +2,7 @@
 export type { AIModelPerformance } from './AIModelPerformance';
 export type { AppSettings } from './AppSettings';
 export type { Asset } from './Asset';
+export type { AtlasActivity } from './AtlasActivity';
 export type { AtlasMemory } from './AtlasMemory';
 export type { AtlasMemoryMeta } from './AtlasMemoryMeta';
 export type { AvailableModel } from './AvailableModel';

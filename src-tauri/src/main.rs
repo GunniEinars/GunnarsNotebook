@@ -506,6 +506,13 @@ fn main() {
             commands::scheduled_intent_resolve,
             commands::scheduled_intent_reschedule,
             commands::scheduled_intent_update_mission,
+            // Delivery 7 — the Atlas Activity ledger (one writer, append-oriented).
+            commands::atlas_activity_create,
+            commands::atlas_activity_list,
+            commands::atlas_activity_attention_count,
+            commands::atlas_activity_mark_seen,
+            commands::atlas_activity_acknowledge,
+            commands::atlas_activity_resolve_by_source,
             commands::scheduled_intent_set_status,
             commands::scheduled_intent_delete,
             commands::entity_link_create,

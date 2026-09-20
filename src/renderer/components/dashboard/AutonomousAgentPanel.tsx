@@ -43,6 +43,7 @@ import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { AgentActionLog } from './AgentActionLog';
 import { AtlasCommitmentsSection } from './AtlasCommitmentsSection';
+import { AtlasActivitySection } from './AtlasActivitySection';
 import { ApprovalCard } from '../ai/ApprovalCard';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { executeApprovedAction } from '../../lib/autonomousAgent/executionLayer';
@@ -689,6 +690,10 @@ export function AutonomousAgentPanel() {
                   isEnabled — a commitment can exist independently of
                   whether the loop is currently running. */}
               <AtlasCommitmentsSection />
+              {/* Delivery 7 — what Atlas has actually done/noticed, and what
+                  needs the user. Reads the same committed ledger; never a
+                  second source of truth. */}
+              <AtlasActivitySection />
             </div>
           </motion.div>
         )}

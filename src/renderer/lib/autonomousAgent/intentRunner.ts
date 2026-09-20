@@ -321,6 +321,18 @@ async function performIntentAction(intent: ScheduledIntent, why: string, now: nu
         error: result.error,
         detail: result.detail,
       });
+      // …but a delegated responsibility that could not execute IS the user's
+      // business, so it reaches Activity. Occurrence identity is the Routine's
+      // own `fireAt` — the same logical occurrence the runner is evaluating.
+      recordAtlasActivity({
+        eventType: 'routine.failed',
+        projectId: intent.projectId,
+        title: `"${intent.title?.trim() || 'A routine'}" could not complete`,
+        summary: `Skill "${payload.skillId}" could not run — ${result.detail || result.error}.`,
+        sourceType: 'routine',
+        sourceId: intent.id,
+        occurrenceId: String(intent.fireAt),
+      });
       return { ok: false, resultSummary: `Skill "${payload.skillId}" could not run — ${result.detail || result.error}.` };
     }
 
@@ -328,6 +340,19 @@ async function performIntentAction(intent: ScheduledIntent, why: string, now: nu
     if (!rendered.hasFindings) {
       return { ok: true, resultSummary: rendered.text }; // nothing worth telling the user — no deliveredMessage
     }
+
+    // A meaningful finding from a standing commitment is a durable outcome, not
+    // just this cycle's message: one Activity row for the Routine (the PARENT
+    // execution owns the user-facing record — never one row per Skill step).
+    recordAtlasActivity({
+      eventType: 'routine.result_material',
+      projectId: intent.projectId,
+      title: `"${intent.title?.trim() || 'A routine'}" found something`,
+      summary: rendered.text.split('\n')[0],
+      sourceType: 'routine',
+      sourceId: intent.id,
+      occurrenceId: String(intent.fireAt),
+    });
 
     const delivery = await deliverAtlasMessage({ text: rendered.text });
     if (delivery.status === 'blocked' || delivery.status === 'duplicate') {
@@ -517,6 +542,7 @@ import {
   RFI_UNREACHABLE_STATUSES,
   type MissionStatus,
 } from './missions';
+import { recordAtlasActivity, resolveActivityForSource } from '../atlasActivity';
 
 /** How often a Mission re-checks itself when no semantic event arrives. */
 const MISSION_FALLBACK_MS = 24 * 60 * 60 * 1000;
@@ -620,6 +646,17 @@ export async function evaluateMission(
       const text = 'The RFI this Mission was monitoring no longer exists.';
       await end('blocked', intent.missionLastStatus, intent.missionLastImpact, text, 'expired');
       summary.failed += 1;
+      recordAtlasActivity({
+        eventType: 'mission.blocked',
+        projectId: intent.projectId,
+        title: `${heading} — blocked. ${text}`,
+        sourceType: 'mission',
+        sourceId: intent.id,
+        entityType: 'rfi',
+        entityId: intent.missionTargetId,
+        occurrenceId: 'blocked:target_missing',
+      });
+      void resolveActivityForSource(intent.id, 'mission.needs_attention');
       await deliverAtlasMessage({ text: `⚠️ ${heading} — ${text}` });
       return;
     }
@@ -632,6 +669,20 @@ export async function evaluateMission(
       const text = `${target} is ${currentStatus}. Mission completed.`;
       await end('completed', currentStatus, intent.missionLastImpact, text, 'fired');
       summary.fired += 1;
+      recordAtlasActivity({
+        eventType: 'mission.completed',
+        projectId: intent.projectId,
+        title: `${heading} — completed`,
+        summary: text,
+        sourceType: 'mission',
+        sourceId: intent.id,
+        entityType: 'rfi',
+        entityId: intent.missionTargetId,
+        occurrenceId: `completed:${currentStatus}`,
+      });
+      // The responsibility is discharged, so any attention it raised is no
+      // longer the user's problem. The historical row stays visible.
+      void resolveActivityForSource(intent.id, 'mission.needs_attention');
       const delivery = await deliverAtlasMessage({ text: `✅ ${heading} — ${text}` });
       if (delivery.status !== 'blocked' && delivery.status !== 'duplicate') summary.messages.push(text);
       return;
@@ -640,6 +691,18 @@ export async function evaluateMission(
       const text = `${target} is ${currentStatus} — the objective can no longer be met by waiting.`;
       await end('blocked', currentStatus, intent.missionLastImpact, text, 'expired');
       summary.failed += 1;
+      recordAtlasActivity({
+        eventType: 'mission.blocked',
+        projectId: intent.projectId,
+        title: `${heading} — blocked`,
+        summary: text,
+        sourceType: 'mission',
+        sourceId: intent.id,
+        entityType: 'rfi',
+        entityId: intent.missionTargetId,
+        occurrenceId: `blocked:${currentStatus}`,
+      });
+      void resolveActivityForSource(intent.id, 'mission.needs_attention');
       await deliverAtlasMessage({ text: `⚠️ ${heading} — ${text}` });
       return;
     }
@@ -675,10 +738,29 @@ export async function evaluateMission(
         ? `${target} now looks material to near-term work`
         : `${target} is approaching its deadline`;
       resultSummary = `Needs attention — ${reason}.`;
+      // ONE Activity row per escalation occurrence. The occurrence id is the
+      // TRANSITION plus what was observed, so a reevaluation that stays in
+      // `needs_attention` records nothing further, while a genuinely new
+      // escalation after the target moved on is not silently swallowed.
+      recordAtlasActivity({
+        eventType: 'mission.needs_attention',
+        projectId: intent.projectId,
+        title: `${heading} — needs your attention`,
+        summary: reason,
+        sourceType: 'mission',
+        sourceId: intent.id,
+        entityType: 'rfi',
+        entityId: intent.missionTargetId,
+        occurrenceId: `${intent.missionStatus || 'active'}->needs_attention:${impact || currentStatus}`,
+        correlationId: event?.eventId,
+      });
       await deliverAtlasMessage({ text: `⚠️ ${heading} — ${reason}.` });
       summary.fired += 1;
     } else if (clear) {
       resultSummary = `Back to monitoring — ${target} is no longer flagged.`;
+      // Silent: the reason cleared, so the Inbox item is resolved automatically
+      // rather than the user being told "everything is fine now".
+      void resolveActivityForSource(intent.id, 'mission.needs_attention');
     }
 
     await stamp(nextStatus, currentStatus, impact, resultSummary);

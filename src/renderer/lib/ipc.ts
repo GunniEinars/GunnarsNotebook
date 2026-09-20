@@ -28,7 +28,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
-import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink } from './bindings';
+import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity } from './bindings';
 
 type Dict = Record<string, unknown>;
 
@@ -224,6 +224,23 @@ export const ipc = {
     setStatus: <T = ScheduledIntent>(id: string, status: 'pending' | 'paused' | 'cancelled') =>
       tauriAdapter.invoke<T>('scheduled_intent_set_status', { id, status }),
     delete: (id: string) => tauriAdapter.invoke<boolean>('scheduled_intent_delete', { id }),
+  },
+  // Delivery 7 — the Atlas Activity ledger. `list` with `onlyAttention` IS the
+  // Inbox: one source of truth, no copied table.
+  atlasActivity: {
+    create: <T = AtlasActivity>(data: Dict) => tauriAdapter.invoke<T>('atlas_activity_create', { data }),
+    list: <T = AtlasActivity[]>(
+      projectId?: string,
+      onlyAttention?: boolean,
+      includeResolved?: boolean,
+      limit?: number,
+    ) => tauriAdapter.invoke<T>('atlas_activity_list', { projectId, onlyAttention, includeResolved, limit }),
+    attentionCount: <T = number>(projectId?: string) =>
+      tauriAdapter.invoke<T>('atlas_activity_attention_count', { projectId }),
+    markSeen: <T = number>() => tauriAdapter.invoke<T>('atlas_activity_mark_seen', {}),
+    acknowledge: <T = boolean>(id: string) => tauriAdapter.invoke<T>('atlas_activity_acknowledge', { id }),
+    resolveBySource: <T = number>(sourceId: string, eventType?: string) =>
+      tauriAdapter.invoke<T>('atlas_activity_resolve_by_source', { sourceId, eventType }),
   },
 
   /**

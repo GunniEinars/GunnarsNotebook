@@ -2151,6 +2151,54 @@ PRAGMA user_version = 19;", EMAIL_INTEL_V19_MIGRATION));
         println!("[Database] Schema v33 migration complete (scheduled_intents Missions: mission_kind/status/objective/target/deadline/last-status/last-impact/monitor-impact)");
     }
 
+    // Schema v34 (ATLAS_EVOLUTION_PLAN.md Delivery 7): the Atlas Activity ledger.
+    // A durable, structured, append-oriented record of what Atlas actually did or
+    // observed in the background — the Inbox is a QUERY over it, never a second
+    // table. Additive: nothing existing is touched, and every other table keeps
+    // its current meaning.
+    if schema_version < 34 {
+        let sql = "CREATE TABLE IF NOT EXISTS atlas_activity (
+  id TEXT PRIMARY KEY,
+  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  category TEXT NOT NULL DEFAULT 'system',
+  event_type TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'info',
+  requires_attention INTEGER NOT NULL DEFAULT 0,
+  title TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  source_type TEXT NOT NULL DEFAULT '',
+  source_id TEXT NOT NULL DEFAULT '',
+  entity_type TEXT NOT NULL DEFAULT '',
+  entity_id TEXT NOT NULL DEFAULT '',
+  occurrence_id TEXT NOT NULL DEFAULT '',
+  correlation_id TEXT NOT NULL DEFAULT '',
+  dedupe_key TEXT NOT NULL,
+  metadata TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  seen_at INTEGER,
+  acknowledged_at INTEGER,
+  resolved_at INTEGER,
+  delivery_state TEXT NOT NULL DEFAULT ''
+);
+-- Structural idempotency: one row per (eventType, sourceId, occurrenceId),
+-- enforced by the database rather than by caller discipline.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_activity_dedupe ON atlas_activity(dedupe_key);
+-- The Inbox projection and the timeline, indexed for the queries that exist.
+CREATE INDEX IF NOT EXISTS idx_activity_attention ON atlas_activity(requires_attention, resolved_at);
+CREATE INDEX IF NOT EXISTS idx_activity_created ON atlas_activity(created_at);
+CREATE INDEX IF NOT EXISTS idx_activity_project ON atlas_activity(project_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_activity_source ON atlas_activity(source_id);";
+        if let Err(e) = conn.execute_batch(sql) {
+            eprintln!(
+                "[Database] Schema v34 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                e
+            );
+            return Ok(());
+        }
+        let _ = conn.execute_batch("PRAGMA user_version = 34;");
+        println!("[Database] Schema v34 migration complete (atlas_activity ledger)");
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).

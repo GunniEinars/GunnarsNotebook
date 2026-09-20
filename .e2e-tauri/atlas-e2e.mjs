@@ -1335,6 +1335,156 @@ async function scenarioMissionLifecycle(driver) {
   check(scenario, siblingRows.length === 0, "the identically-referenced RFI in the sibling project created no Mission and received no action");
 }
 
+// Part 20 — Atlas Activity / Inbox: a durable ledger written from verified
+// outcomes, with an Inbox that is a QUERY over it and history that is never
+// rewritten.
+async function scenarioActivityInbox(driver) {
+  const scenario = 'Part20-activity-inbox';
+  const project = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Activity', status: 'active' } });
+  const other = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Activity Sibling', status: 'active' } });
+  const rfi = await invoke(driver, 'rfi_create', {
+    data: { projectId: project.id, rfiNo: 'RFI-ASH', subject: 'Hurðir í varðveisluhúsi', status: 'under_review' },
+  });
+
+  // An attention item in the SIBLING project — proves project filtering is by
+  // canonical id, not by anything textual.
+  await invoke(driver, 'atlas_activity_create', {
+    data: {
+      projectId: other.id,
+      eventType: 'mission.blocked',
+      title: 'Sibling-only attention item',
+      sourceType: 'mission',
+      sourceId: 'si_sibling',
+      occurrenceId: 'blocked:test',
+    },
+  });
+
+  await navigateToProject(driver, project.id, project.name);
+  await openAtlasPanel(driver);
+
+  // 1. Create a Mission through the real tool path. It carries a deadline inside
+  //    the warning window and NO impact monitoring, so the escalation below is
+  //    fully DETERMINISTIC — it needs no model reply and cannot be flaky.
+  await fakeReset();
+  await fakeQueue(
+    'Taking that on.\n```action\n' +
+      JSON.stringify({
+        name: 'create_mission',
+        args: {
+          missionType: 'rfi_resolution',
+          entityName: 'RFI-ASH',
+          objective: 'RFI-ASH leyst',
+          deadlineAt: Date.now() + 2 * 86_400_000,
+        },
+      }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'Fylgdu RFI-ASH eftir');
+  const missionRows = (await invoke(driver, 'scheduled_intent_list', { projectId: project.id })) || [];
+  const mission = missionRows.find((r) => r.missionKind === 'rfi_resolution');
+  check(scenario, !!mission, 'the Mission was created for this project');
+
+  // 2. A REAL RFI status change wakes the Mission (semantic event, not a sweep),
+  //    which sees the approaching deadline and escalates. No model involved.
+  await fakeReset();
+  await fakeQueue(
+    'Noted.\n```action\n' +
+      JSON.stringify({ name: 'update_rfi', args: { rfiNo: 'RFI-ASH', projectId: project.id, status: 'draft' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'RFI-ASH er enn í vinnslu');
+
+  // 2. An attention Activity row appears, exactly once, scoped to this project.
+  let attention = [];
+  for (let i = 0; i < 30 && attention.length === 0; i++) {
+    await sleep(1000);
+    attention =
+      (await invoke(driver, 'atlas_activity_list', {
+        projectId: project.id,
+        onlyAttention: true,
+        includeResolved: false,
+      })) || [];
+  }
+  check(scenario, attention.length === 1, `exactly ONE open attention item was recorded (got ${attention.length})`);
+  const item = attention[0];
+  check(scenario, !!item && item.eventType === 'mission.needs_attention', 'it is the Mission escalation, classified structurally');
+  check(scenario, !!item && item.projectId === project.id, 'scoped to the correct project');
+  check(scenario, !!item && item.entityId === rfi.id, 'carries the canonical RFI id, not a name');
+
+  // A second evaluation must not duplicate it.
+  await fakeReset();
+  await fakeQueue('Noted.\n```action\n' + JSON.stringify({ name: 'update_rfi', args: { rfiNo: 'RFI-ASH', projectId: project.id, status: 'under_review' } }) + '\n```');
+  await sendChatMessage(driver, 'RFI-ASH í vinnslu');
+  await sleep(4000);
+  const stillOne = (await invoke(driver, 'atlas_activity_list', { projectId: project.id, onlyAttention: true, includeResolved: false })) || [];
+  check(scenario, stillOne.length === 1, 'a reevaluation does not record a second attention item');
+
+  // 3. The Inbox UI shows it. Both Atlas panels live on the DASHBOARD, inside
+  //    the collapsible Autonomous Agent panel — not on the project page.
+  await driver.executeScript("window.location.hash = '#/';");
+  const panelHeader = await driver.wait(
+    until.elementLocated(By.xpath("//h3[contains(text(),'Autonomous Agent')]/ancestor::div[@role='button'][1]")),
+    15000,
+    'Autonomous Agent panel header not found on the dashboard',
+  );
+  const alreadyOpen = await driver.executeScript(
+    `return !!document.querySelector('[data-testid="atlas-activity-section"]')`,
+  );
+  if (!alreadyOpen) await panelHeader.click().catch(() => {});
+
+  let shownInUi = false;
+  for (let i = 0; i < 24 && !shownInUi; i++) {
+    await sleep(500);
+    shownInUi = await driver.executeScript(`
+      const rows = [...document.querySelectorAll('[data-testid="atlas-activity-row"]')];
+      return rows.some((r) => /needs your attention/i.test(r.innerText));
+    `);
+  }
+  check(scenario, shownInUi, 'the item renders under "Needs your attention" in the Atlas panel');
+
+  // 4. Acknowledge it: it leaves the ACTIVE view but stays in HISTORY, and it
+  //    changes no project state.
+  await invoke(driver, 'atlas_activity_acknowledge', { id: item.id });
+  const rfiAfterAck = ((await invoke(driver, 'rfi_list', {})) || []).find((r) => r.id === rfi.id);
+  check(scenario, !!rfiAfterAck && rfiAfterAck.status === 'under_review', 'acknowledgement changed NO project state');
+  const historyAfterAck = (await invoke(driver, 'atlas_activity_list', { projectId: project.id })) || [];
+  const ackedRow = historyAfterAck.find((r) => r.id === item.id);
+  check(scenario, !!ackedRow && ackedRow.acknowledgedAt !== null, 'the acknowledged item records WHEN it was reviewed');
+  check(scenario, !!ackedRow && ackedRow.resolvedAt === null, 'acknowledgement is NOT resolution — the issue is still open');
+
+  // 5. Resolve the RFI → the Mission completes, and the attention item
+  //    auto-resolves while BOTH transitions stay in history.
+  await navigateToProject(driver, project.id, project.name);
+  await openAtlasPanel(driver);
+  await fakeReset();
+  await fakeQueue(
+    'Closing it.\n```action\n' +
+      JSON.stringify({ name: 'update_rfi', args: { rfiNo: 'RFI-ASH', projectId: project.id, status: 'answered', response: 'Samþykkt.' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'RFI-ASH er svarað');
+
+  let resolvedItem = null;
+  let completion = null;
+  for (let i = 0; i < 30 && !completion; i++) {
+    await sleep(1000);
+    const rows = (await invoke(driver, 'atlas_activity_list', { projectId: project.id })) || [];
+    resolvedItem = rows.find((r) => r.id === item.id);
+    completion = rows.find((r) => r.eventType === 'mission.completed');
+  }
+  check(scenario, !!completion, 'the Mission completion was recorded as Activity');
+  check(scenario, !!resolvedItem && resolvedItem.resolvedAt !== null, 'the earlier attention item AUTO-RESOLVED (no stale Inbox)');
+  const openNow = (await invoke(driver, 'atlas_activity_list', { projectId: project.id, onlyAttention: true, includeResolved: false })) || [];
+  check(scenario, openNow.length === 0, 'the Inbox is now empty — the issue provably cleared');
+  const history = (await invoke(driver, 'atlas_activity_list', { projectId: project.id })) || [];
+  check(scenario, history.length >= 2, 'BOTH transitions remain visible in history');
+
+  // 6. Project filtering is by canonical id: the sibling's item is not here.
+  const siblingHistory = (await invoke(driver, 'atlas_activity_list', { projectId: other.id })) || [];
+  check(scenario, siblingHistory.length === 1 && siblingHistory[0].projectId === other.id, "the sibling project's Activity is separate and correctly scoped");
+  check(scenario, !history.some((r) => r.projectId === other.id), "this project's history contains none of the sibling's items");
+}
+
 // ════════════════════════════════════════════════════════════════════════
 
 async function main() {
@@ -1406,6 +1556,7 @@ async function main() {
       ['Part 17 — deterministic Skill entry ("Atlas Reviews"), no model selection', scenarioDeterministicSkillEntry],
       ['Part 18 — semantic event trigger: watch → real mutation → one occurrence', scenarioEventTriggerWatch],
       ['Part 19 — Atlas Mission: creation → event evaluation → deterministic completion', scenarioMissionLifecycle],
+      ['Part 20 — Atlas Activity / Inbox: durable ledger, ack vs auto-resolution', scenarioActivityInbox],
     ];
 
     for (const [label, fn] of scenarios) {
