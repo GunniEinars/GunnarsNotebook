@@ -151,7 +151,14 @@ async function openAtlasPanel(driver) {
 async function sendChatMessage(driver, text, { timeoutMs = 30000 } = {}) {
   const textarea = await driver.findElement(By.css('textarea'));
   await driver.wait(until.elementIsVisible(textarea), 10000, 'chat textarea is not visible before send');
-  await textarea.click();
+  // A long conversation scrolls the panel and a message bubble can end up
+  // overlapping the textarea, so Selenium's coordinate click is intercepted
+  // ("Other element would receive the click"). Scroll it back into view and
+  // focus it directly — the app's own handlers still run, and this cannot be
+  // defeated by whatever happens to be painted on top.
+  await driver.executeScript('arguments[0].scrollIntoView({ block: "center" });', textarea);
+  await sleep(200);
+  await driver.executeScript('arguments[0].focus(); arguments[0].click();', textarea);
   // React-controlled input: clear via select-all + type, not textarea.clear()
   // (clear() can leave the underlying React state out of sync with the DOM).
   await textarea.sendKeys(Key.chord(Key.CONTROL, 'a'));

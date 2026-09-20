@@ -1552,7 +1552,7 @@ abstraction holds.
   calls) and `atlas-e2e.mjs` **Part 21** (real tool call → canonical id → derived-deadline attention →
   real status change → completion → auto-resolved Inbox → terminal guard → sibling project separate).
 
-### Missions may PROPOSE, never act (Delivery 9 — INCOMPLETE, see the blocker below)
+### Missions may PROPOSE, never act (Delivery 9 — COMPLETE)
 
 **A Mission does not take action.** It produces a proposal; the application decides whether it may
 execute: `Mission → proposal → USER APPROVES THE EXACT ACTION → revalidate → toolExecutor →
@@ -1582,13 +1582,25 @@ wasApplied() → applied`.
 - **Acknowledgement ≠ approval.** "Mark reviewed" and "Approve the action" are separate controls and
   separate states. Never merge them.
 
-**OPEN BLOCKER (do not treat Delivery 9 as complete):** the approved action fails inside
-`create_task` — `proposal.failureReason = "Failed to create task: t.includes is not a function"` — so
-no task is created. The authority machinery behaved correctly (no false success, no duplicate, Mission
-kept monitoring); the failure is in the tool path it reaches, with a minified variable name that
-cannot be read. A defensive guard was added to the fuzzy duplicate-title check and did not change the
-symptom. Next step: reproduce against a project WITH existing tasks (the failing DB had ~20 scenarios
-of tasks; an empty project was never tried) and/or fix the error to carry a source label.
+**RESOLVED (was the open blocker):** the approved action failed inside `create_task` with
+`"Failed to create task: t.includes is not a function"`. Root cause: **`parseNaturalLanguageDate` in
+`toolExecutor.ts` opened with `dateStr.includes('T')` on a string-only parameter**, and a Mission
+proposal freezes `dueDate` as **epoch ms** — the shape the Task column stores, and therefore valid. A
+number receiver has no `.includes`, so the create aborted. The proposal's args were never the defect;
+they exposed a latent intolerance in a shared date helper the interactive path never hit because the
+model sends natural-language strings.
+
+Fixed at the authoritative boundary, not by coercion: **`parseNaturalLanguageDate` now accepts
+`string | number | null | undefined`** — a finite positive number is already resolved and returned
+unchanged, a non-empty string parses as before, and anything else (object, array, boolean, 0, NaN) is
+treated as "no date". Deliberately NOT `String(value)`, which would store `[object Object]` as a due
+date. **Any future caller that already holds an epoch needs no stringify.**
+
+Regression: `createTaskRepro.test.ts` runs the **REAL** `toolExecutor.execute('create_task')` (real
+target resolution, normalization and duplicate scan) with the exact frozen proposal args across five
+data cases — all five failed before the fix and pass after. **Lesson: a Mission-proposal test mocks
+the executor on purpose, so it can never catch a defect in the tool it reaches — that needs a
+boundary test against the real executor.**
 
 
 

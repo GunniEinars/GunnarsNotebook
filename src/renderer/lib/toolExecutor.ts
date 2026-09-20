@@ -935,9 +935,24 @@ function normalizeDate(dateStr: string | undefined, endOfDay = true): number | u
  * Handles complex phrases like "next Tuesday", "in 3 weeks", "end of month"
  */
 async function parseNaturalLanguageDate(
-  dateStr: string | undefined,
+  dateStr: string | number | undefined | null,
   endOfDay = true
 ): Promise<number | undefined> {
+  // An epoch number IS already a resolved date. The Task and Event columns store
+  // epoch milliseconds, so a numeric date is a legitimate representation, not
+  // garbage — and this parameter used to be string-only, so a numeric `dueDate`
+  // threw `dateStr.includes is not a function` (minified to `t.includes`) and
+  // aborted the whole create. That was Delivery 9's native blocker: a Mission
+  // proposal freezes its `dueDate` as epoch ms — deterministic, and exactly the
+  // shape the database wants.
+  if (typeof dateStr === 'number') {
+    return Number.isFinite(dateStr) && dateStr > 0 ? dateStr : undefined;
+  }
+  // Anything that is neither a string nor a number is NOT a date. Returned as
+  // "no date" rather than coerced: `String({})` would quietly store
+  // `[object Object]` as a due date, which is the class of corruption a blind
+  // coercion would hide.
+  if (typeof dateStr !== 'string') return undefined;
   if (!dateStr) return undefined;
 
   // If input is already an ISO 8601 datetime with time component, preserve it

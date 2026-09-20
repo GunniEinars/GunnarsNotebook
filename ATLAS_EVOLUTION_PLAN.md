@@ -2117,8 +2117,8 @@ volume remains deliberately low. Not Mission creation UX: conversational creatio
 **Objective:** let a Mission propose a bounded internal action that helps its objective forward,
 while authorization, execution and truth stay entirely in the existing deterministic layers.
 
-> **Status: the architecture is implemented and unit-verified; the native approval→execution gate
-> FAILS on a defect outside this delivery. See "Open blocker" below. Delivery 9 is NOT complete.**
+> **Status: COMPLETE.** The native approval→execution→real-write path is proven (Part 22, 17/17).
+> The blocker that made this delivery incomplete is fixed and its root cause recorded below.
 
 ## Proposal is not execution
 
@@ -2202,7 +2202,62 @@ project and to the Mission that raised it; the frozen action names the target; *
 the proposal alone**; a retried approval creates no second task; and the Mission completes only from
 the DELIVERABLE status. The approve-button step reaches execution and **fails** — see below.
 
-## Open blocker (NOT fixed in this delivery)
+## Root cause and fix (the blocker, resolved)
+
+**Root cause.** `parseNaturalLanguageDate(dateStr: string)` in `toolExecutor.ts` opened with
+`dateStr.includes('T')` on a parameter typed as a string. `create_task` calls it on `taskData.dueDate`
+(the minified receiver is what surfaced as `t.includes`), and the Mission proposal freezes `dueDate` as
+**epoch milliseconds** — which is exactly the shape the Task column stores, and therefore a legitimate
+value. A number receiver has no `.includes`, so the function threw, `execute()`'s generic wrapper
+reported `Failed to create task: t.includes is not a function`, and the whole create aborted.
+
+**Why a populated database appeared to matter.** It didn't. The first reproduction attempt used a
+non-UUID project id, which the resolver correctly treated as a *name* and refused, masking the real
+failure; once a UUID was supplied the defect reproduced against an **empty** project. The lesson is the
+brief's own: capture the exact input and prove the decision tree rather than inferring from the
+symptom.
+
+**Mission proposal involvement.** The proposal's arguments were VALID — a numeric `dueDate` is what the
+database wants. The proposal did not contribute to the defect; it *exposed* a latent intolerance in a
+shared date helper that the interactive path never hit because the model supplies natural-language
+strings.
+
+**Fix, at the authoritative boundary (not a coercion).** `parseNaturalLanguageDate` now accepts
+`string | number | null | undefined`:
+
+- a finite positive number is ALREADY a resolved date → returned unchanged, no parsing;
+- a non-empty string → parsed exactly as before;
+- anything else (object, array, boolean, zero, NaN) → treated as "no date".
+
+Deliberately NOT `String(value)`: that would store `[object Object]` as a due date, hiding corrupt data
+rather than rejecting it — the class of silent corruption this codebase keeps writing guards against.
+`create_task` and `update_task` both benefit, and any future programmatic caller that already holds an
+epoch no longer has to stringify it first.
+
+## Real executor regression
+
+`createTaskRepro.test.ts` runs the REAL `toolExecutor.execute('create_task')` — real target resolution,
+real argument normalization, real duplicate-detection scan — against controlled project data, with the
+exact frozen proposal args, across five cases: empty project, one existing task, several plain-title
+tasks, rows whose `title` is `null`/absent, and legacy edge-shaped rows (array title, numeric status,
+string/object `tags`). **All five failed before the fix** with `dateStr.includes is not a function` and
+**all five pass after it**, so the test is a genuine non-vacuous regression rather than a stricter mock.
+The Mission proposal tests still mock the executor (they verify authority, not the tool), which is
+exactly why they could not catch this and why this boundary test was needed.
+
+## Part 22 result (17/17)
+
+On the real desktop: the Mission is created; **exactly ONE** pending proposal; correct capability, tool,
+canonical project and Mission binding; the frozen action names the target; **NO task was created by the
+proposal alone**; the user approves through the real UI; **the real `toolExecutor` executes**; the
+proposal becomes `applied` with an empty `failureReason`; **exactly ONE task row exists** in the
+canonical project with the deterministic frozen title and `high` priority; the Mission remains
+`needs_attention` (an action is not an outcome); a retried approval creates no second task; the
+applied action is recorded in Activity; and the Mission completes only when the DELIVERABLE reaches
+`delivered`.
+
+<!-- superseded by the fix above; kept so the sequence of evidence is visible
+## Open blocker (was NOT fixed in the first pass)
 
 **The approved action fails when executed through `toolExecutor`:**
 
@@ -2230,13 +2285,14 @@ What is known and what is not:
 
 **Do not treat Delivery 9 as complete.** The authority architecture is sound and unit-proven; the
 native end-to-end write is not.
+-->
 
 ## Full gates
 
-`tsc` 0 errors · Vitest **1857 passed / 1 skipped** · Cargo **128 passed / 0 failed / 4 ignored** ·
-fresh release build · smoke ✓ · failure E2E ✓ · Routine→Skill 9/9 ✓ · Atlas E2E **20 of 21 scenarios
-pass** — Part 21 (second Mission type) ✓, Part 20 (Activity/Inbox) ✓, Part 22 (Mission action) ✗ at
-the execution step, as described above.
+`tsc` 0 errors · Vitest **1862 passed / 1 skipped** · Cargo **128 passed / 0 failed / 4 ignored** ·
+fresh release build · smoke ✓ · failure E2E ✓ · Routine→Skill 9/9 ✓ · Atlas E2E **all 21 scenarios
+pass**, including Part 22 (Mission action: propose → approve → real write → applied), Part 21 (second
+Mission type), Part 20 (Activity/Inbox) and Part 19 (RFI Mission).
 
 ## New findings
 
