@@ -59,22 +59,68 @@ export const RFI_RESOLVED_STATUSES: readonly string[] = ['answered', 'closed'];
  */
 export const RFI_UNREACHABLE_STATUSES: readonly string[] = ['rejected', 'cancelled'];
 
-export type MissionKind = 'rfi_resolution';
+export type MissionKind = 'rfi_resolution' | 'deliverable_issuance';
+
+/** What a type-specific evaluator reports about ONE target observation. */
+export type MissionTargetOutcome = 'still_active' | 'needs_attention' | 'completed' | 'blocked';
+
+export interface MissionTargetEvaluation {
+  outcome: MissionTargetOutcome;
+  /** The observed domain status — persisted for structural change detection. */
+  observedStatus: string;
+  /** Human-readable reason for a non-active outcome. */
+  reason?: string;
+  /**
+   * A deadline the TYPE derives when the Mission carries none (a deliverable's
+   * `plannedDue`). Persisted by the engine; never re-derived from text.
+   */
+  derivedDeadlineAt?: number | null;
+}
 
 export interface MissionRegistryEntry {
   kind: MissionKind;
   label: string;
-  targetType: 'rfi';
+  targetType: 'rfi' | 'deliverable';
   /**
    * The canonical semantic events that make this Mission worth reevaluating.
-   * Both are listed because the derivation emits `rfi.status_changed` for a
-   * status change and `rfi.updated` for any other edit — a Mission that only
-   * watched `rfi.updated` would miss the one event that matters most.
+   * Both RFI events are listed because the derivation emits
+   * `rfi.status_changed` for a status change and `rfi.updated` for any other
+   * edit — a Mission that only watched `rfi.updated` would miss the one event
+   * that matters most.
    */
   activationEvents: readonly string[];
-  /** Does this Mission's objective depend on the analytical Skill at all? */
+  /** Does this Mission's objective benefit from the analytical Skill at all? */
   supportsImpactMonitoring: boolean;
+  /**
+   * Declares the analytical substep the SHARED engine should run. The type says
+   * WHAT is needed; the engine owns running it, so no type can grow its own
+   * execution path.
+   */
+  impactReview?: { skillId: string; lookaheadDays: number };
+  /**
+   * The ONLY type-specific code: observe a canonical target row and report
+   * domain truth. It must not write Mission state, record Activity, notify or
+   * claim — those stay with the shared engine, which is what stops a third type
+   * from becoming a second implementation.
+   */
+  evaluateTarget: (
+    target: Record<string, any>,
+    intent: { missionLastImpact?: string },
+    now: number,
+  ) => MissionTargetEvaluation;
 }
+
+/**
+ * The deliverable statuses that mean it reached the state the Mission owns. Read
+ * from the REAL vocabulary in `registerStatus.ts`: both are members of
+ * `DELIVERABLE_TERMINAL_STATUSES`, and the Mission test asserts
+ * success ∪ impossible === terminal, so a new terminal status cannot appear
+ * without being classified here.
+ */
+export const DELIVERABLE_SUCCESS_STATUSES: readonly string[] = ['delivered', 'approved'];
+
+/** Withdrawn work: waiting can no longer achieve the objective. */
+export const DELIVERABLE_IMPOSSIBLE_STATUSES: readonly string[] = ['cancelled'];
 
 export const MISSION_REGISTRY: readonly MissionRegistryEntry[] = [
   {
@@ -83,6 +129,52 @@ export const MISSION_REGISTRY: readonly MissionRegistryEntry[] = [
     targetType: 'rfi',
     activationEvents: ['rfi.updated', 'rfi.status_changed'],
     supportsImpactMonitoring: true,
+    impactReview: { skillId: 'rfi_impact_review', lookaheadDays: 14 },
+    evaluateTarget: (rfi) => {
+      const status = String(rfi?.status ?? '');
+      if (RFI_RESOLVED_STATUSES.includes(status)) {
+        return { outcome: 'completed', observedStatus: status, reason: `is ${status}` };
+      }
+      if (RFI_UNREACHABLE_STATUSES.includes(status)) {
+        return {
+          outcome: 'blocked',
+          observedStatus: status,
+          reason: `is ${status} — the objective can no longer be met by waiting`,
+        };
+      }
+      return { outcome: 'still_active', observedStatus: status };
+    },
+  },
+  {
+    kind: 'deliverable_issuance',
+    label: 'Deliverable issuance',
+    targetType: 'deliverable',
+    // Delivery 5's vocabulary already carries exactly this one event, and the
+    // periodic fallback covers a `plannedDue` change. No new event type was
+    // added: a due-date event would be vocabulary growth without a proven need.
+    activationEvents: ['deliverable.status_changed'],
+    // Deliberately NO analytical substep: issuance is a structured fact, so this
+    // Mission makes ZERO model calls — the useful contrast to the RFI Mission's
+    // optional cloud-preferred impact analysis.
+    supportsImpactMonitoring: false,
+    evaluateTarget: (deliverable) => {
+      const status = String(deliverable?.status ?? '');
+      const plannedDue =
+        typeof deliverable?.plannedDue === 'number' && deliverable.plannedDue > 0 ? deliverable.plannedDue : null;
+      if (DELIVERABLE_SUCCESS_STATUSES.includes(status)) {
+        return { outcome: 'completed', observedStatus: status, reason: `reached ${status}` };
+      }
+      if (DELIVERABLE_IMPOSSIBLE_STATUSES.includes(status)) {
+        return {
+          outcome: 'blocked',
+          observedStatus: status,
+          reason: `was ${status} — it will not reach the issued state`,
+        };
+      }
+      // Still open: the deadline is the deliverable's OWN planned due date unless
+      // the Mission was created with an explicit one.
+      return { outcome: 'still_active', observedStatus: status, derivedDeadlineAt: plannedDue };
+    },
   },
 ] as const;
 
@@ -98,6 +190,11 @@ export function missionEntry(kind: string): MissionRegistryEntry | undefined {
   return REGISTRY_BY_KIND.get(kind);
 }
 
+/** The entity type a Mission kind watches — ONE owner, used by matching and the UI. */
+export function missionTargetTypeOf(kind: string): string | undefined {
+  return REGISTRY_BY_KIND.get(kind)?.targetType;
+}
+
 /** Human label for the Commitments UI; falls back to the raw kind rather than hiding the row. */
 export function missionLabel(kind: string): string {
   return REGISTRY_BY_KIND.get(kind)?.label ?? kind.replace(/_/g, ' ');
@@ -108,19 +205,25 @@ export function isMission(intent: ScheduledIntent): boolean {
   return intent.commitmentKind === 'mission' && !!intent.missionKind;
 }
 
-interface RfiLike {
+/** The unified target shape both Mission types read — id plus the fields their evaluators use. */
+export interface MissionTargetLike {
   id: string;
+  status?: string | null;
+  // RFI
   rfiNo?: string | null;
   rfiNumber?: string | null;
   subject?: string | null;
-  status?: string | null;
+  // Deliverable
+  title?: string | null;
+  code?: string | null;
+  plannedDue?: number | null;
 }
 
-/** "RFI-031 — Steypa í varðveisluhúsi", never a bare UUID. */
-export function missionTargetLabel(rfi: RfiLike | null | undefined): string {
-  if (!rfi) return 'the watched RFI';
-  const ref = (rfi.rfiNo ?? rfi.rfiNumber ?? '').trim();
-  const subject = (rfi.subject ?? '').trim();
-  if (ref && subject) return `${ref} — ${subject}`;
-  return ref || subject || 'the watched RFI';
+/** "RFI-031 — Steypa", "AF-102 — Burðarþolshönnun", never a bare UUID. */
+export function missionTargetLabel(target: MissionTargetLike | null | undefined, targetType?: string): string {
+  if (!target) return targetType === 'deliverable' ? 'the watched deliverable' : 'the watched RFI';
+  const ref = (target.rfiNo ?? target.rfiNumber ?? target.code ?? '').trim();
+  const name = (target.subject ?? target.title ?? '').trim();
+  if (ref && name) return `${ref} — ${name}`;
+  return ref || name || (targetType === 'deliverable' ? 'the watched deliverable' : 'the watched RFI');
 }

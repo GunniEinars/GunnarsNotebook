@@ -143,7 +143,13 @@ async function resolveWatchedEntity(
   const labelOf = (row: any) =>
     entityType === 'rfi'
       ? registerLabel(row?.rfiNo ?? row?.rfiNumber, row?.subject)
-      : String(row?.title ?? row?.name ?? '');
+      : entityType === 'deliverable'
+        // A deliverable carries TWO identifying strings, exactly like a register
+        // row: a PM says "AF-102", the row also has a title. Labelling by title
+        // alone made the reference a PM actually types unresolvable — caught by
+        // the native Part 21, not by any unit test.
+        ? registerLabel(row?.code, row?.title)
+        : String(row?.title ?? row?.name ?? '');
   const resolved = resolveWriteTarget(rows, name, labelOf, entityType);
   if (resolved.kind !== 'resolved') {
     return { ok: false, message: resolved.message };

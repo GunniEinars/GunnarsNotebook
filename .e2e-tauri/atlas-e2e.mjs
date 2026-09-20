@@ -1485,6 +1485,121 @@ async function scenarioActivityInbox(driver) {
   check(scenario, !history.some((r) => r.projectId === other.id), "this project's history contains none of the sibling's items");
 }
 
+// Part 21 — SECOND Mission type, through the SAME engine: deliverable issuance.
+// Fully deterministic (zero model calls), deadline-driven attention from the
+// deliverable's own plannedDue, and completion from its canonical status.
+async function scenarioDeliverableMission(driver) {
+  const scenario = 'Part21-deliverable-mission';
+  const project = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Deliverable Mission', status: 'active' } });
+  const other = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Deliverable Sibling', status: 'active' } });
+  const dueSoon = Date.now() + 2 * 86_400_000; // inside the 3-day warning window
+  const target = await invoke(driver, 'deliverable_create', {
+    data: { projectId: project.id, title: 'Burðarþolshönnun', code: 'AF-102', status: 'planned', plannedDue: dueSoon },
+  });
+  // Same code + title in the sibling project: the canonical-id guard.
+  await invoke(driver, 'deliverable_create', {
+    data: { projectId: other.id, title: 'Burðarþolshönnun', code: 'AF-102', status: 'planned', plannedDue: dueSoon },
+  });
+
+  await navigateToProject(driver, project.id, project.name);
+  await openAtlasPanel(driver);
+
+  // 1. Create the Deliverable Mission through the real tool path. No model is
+  //    needed for its correctness — the tool only PROPOSES; the app resolves.
+  await fakeReset();
+  await fakeQueue(
+    'Taking that on.\n```action\n' +
+      JSON.stringify({
+        name: 'create_mission',
+        args: { missionType: 'deliverable_issuance', entityName: 'AF-102', objective: 'AF-102 gefið út' },
+      }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'Fylgdu AF-102 eftir þar til hún er gefin út');
+
+  const rows = (await invoke(driver, 'scheduled_intent_list', { projectId: project.id })) || [];
+  const mission = rows.find((r) => r.missionKind === 'deliverable_issuance');
+  check(scenario, !!mission, 'the Deliverable Mission was created through the real tool path');
+  check(scenario, !!mission && mission.projectId === project.id, 'scoped to the correct project');
+  check(scenario, !!mission && mission.missionTargetId === target.id, 'stores the CANONICAL deliverable id it resolved, not the name');
+  check(scenario, !!mission && mission.missionStatus === 'active', 'created in the Monitoring state');
+
+  // 2. Drive evaluation with a REAL deliverable mutation (no synthetic event).
+  //    The Mission has no explicit deadline, so it derives the deliverable's own
+  //    plannedDue — which is inside the warning window. Zero model calls.
+  await fakeReset();
+  await fakeQueue(
+    'Noted.\n```action\n' +
+      JSON.stringify({ name: 'update_deliverable', args: { title: 'Burðarþolshönnun', projectId: project.id, status: 'in_progress' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'AF-102 er í vinnslu');
+
+  // The first evaluation of a freshly created Mission may come from the fallback
+  // sweep rather than the event (its fireAt is "now"), so poll for either.
+  let attention = [];
+  for (let i = 0; i < 40 && attention.length === 0; i++) {
+    await sleep(1000);
+    attention =
+      (await invoke(driver, 'atlas_activity_list', { projectId: project.id, onlyAttention: true, includeResolved: false })) || [];
+  }
+  check(scenario, attention.length === 1, `exactly ONE attention item was recorded (got ${attention.length})`);
+  const item = attention[0];
+  check(scenario, !!item && item.eventType === 'mission.needs_attention', `it is the Mission escalation (got "${item?.eventType}")`);
+  check(scenario, !!item && item.projectId === project.id, 'scoped to the correct project');
+  check(scenario, !!item && /AF-102/.test(item.summary || '') && /deadline/i.test(item.summary || ''),
+    `the reason names the deliverable and its deadline (got "${item?.summary}")`);
+  check(scenario, !!item && item.entityId === target.id, 'carries the canonical deliverable id');
+
+  // 3. Completion from the CANONICAL status, through a real mutation.
+  await fakeReset();
+  await fakeQueue(
+    'Marking it issued.\n```action\n' +
+      JSON.stringify({ name: 'update_deliverable', args: { title: 'Burðarþolshönnun', projectId: project.id, status: 'delivered' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'AF-102 hefur verið gefin út');
+
+  let completed = false;
+  let resolved = false;
+  for (let i = 0; i < 40 && !completed; i++) {
+    await sleep(1000);
+    const all = (await invoke(driver, 'atlas_activity_list', { projectId: project.id })) || [];
+    completed = !!all.find((r) => r.eventType === 'mission.completed');
+    resolved = !!all.find((r) => r.id === item.id && r.resolvedAt !== null);
+  }
+  check(scenario, completed, 'the Mission completed from the deliverable’s canonical status');
+  check(scenario, resolved, 'the earlier attention item AUTO-RESOLVED');
+  const openNow = (await invoke(driver, 'atlas_activity_list', { projectId: project.id, onlyAttention: true, includeResolved: false })) || [];
+  check(scenario, openNow.length === 0, 'the Inbox is empty again');
+
+  const finished = ((await invoke(driver, 'scheduled_intent_list', { projectId: project.id })) || []).find(
+    (r) => r.missionKind === 'deliverable_issuance',
+  );
+  check(scenario, !!finished && finished.missionStatus === 'completed' && finished.status === 'fired', 'the Mission is terminal');
+
+  // 4. A later deliverable edit must not wake it again.
+  const firedAt = finished ? finished.firedAt : null;
+  await fakeReset();
+  await fakeQueue(
+    'Noted.\n```action\n' +
+      JSON.stringify({ name: 'update_deliverable', args: { title: 'Burðarþolshönnun', projectId: project.id, status: 'approved' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'AF-102 samþykkt');
+  await sleep(5000);
+  const after = ((await invoke(driver, 'scheduled_intent_list', { projectId: project.id })) || []).find(
+    (r) => r.missionKind === 'deliverable_issuance',
+  );
+  check(scenario, !!after && after.firedAt === firedAt, 'a terminal Mission is never evaluated again');
+
+  // 5. The sibling project's identically-coded deliverable produced no Mission.
+  const siblingRows = (await invoke(driver, 'scheduled_intent_list', { projectId: other.id })) || [];
+  check(scenario, siblingRows.length === 0, "the identically-coded deliverable in the sibling project created no Mission");
+  const siblingActivity = (await invoke(driver, 'atlas_activity_list', { projectId: other.id })) || [];
+  check(scenario, siblingActivity.length === 0, 'and received no Activity');
+}
+
 // ════════════════════════════════════════════════════════════════════════
 
 async function main() {
@@ -1557,6 +1672,7 @@ async function main() {
       ['Part 18 — semantic event trigger: watch → real mutation → one occurrence', scenarioEventTriggerWatch],
       ['Part 19 — Atlas Mission: creation → event evaluation → deterministic completion', scenarioMissionLifecycle],
       ['Part 20 — Atlas Activity / Inbox: durable ledger, ack vs auto-resolution', scenarioActivityInbox],
+      ['Part 21 — second Mission type: deliverable issuance (shared engine, zero model)', scenarioDeliverableMission],
     ];
 
     for (const [label, fn] of scenarios) {

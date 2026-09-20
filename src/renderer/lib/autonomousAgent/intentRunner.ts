@@ -538,8 +538,6 @@ import {
   missionEntry,
   missionLabel,
   missionTargetLabel,
-  RFI_RESOLVED_STATUSES,
-  RFI_UNREACHABLE_STATUSES,
   type MissionStatus,
 } from './missions';
 import { recordAtlasActivity, resolveActivityForSource } from '../atlasActivity';
@@ -557,14 +555,16 @@ const MISSION_DEADLINE_WARN_MS = 3 * 24 * 60 * 60 * 1000;
  * deterministic monitoring the user actually asked for.
  */
 async function reviewMissionImpact(
+  skillId: string,
+  lookaheadDays: number,
   projectId: string,
   rfiId: string,
   now: number,
 ): Promise<{ ok: true; impact: string } | { ok: false; reason: string }> {
   if (!projectId) return { ok: false, reason: 'no project scope recorded' };
   const result = await runSkill(
-    'rfi_impact_review',
-    { lookaheadDays: 14 },
+    skillId,
+    { lookaheadDays },
     { projectId, source: 'routine', now },
   );
   if (!result.ok) {
@@ -586,6 +586,29 @@ async function reviewMissionImpact(
  * `mission_status` is the outcome; `status` stays the existing lifecycle, so
  * Pause/Resume/Cancel and every existing filter are untouched.
  */
+/**
+ * Fetch the canonical rows a Mission type watches — ONE lookup, driven by the
+ * registry, scoped to the Mission's own project.
+ *
+ * `projectId` is not optional decoration: `deliverable_list` REQUIRES it, and an
+ * earlier version passed nothing, which made `invoke` throw, which this helper
+ * swallowed, which made every Deliverable Mission believe its target had been
+ * deleted and block immediately. The native Part 21 caught it. Scoping is also
+ * strictly better for RFIs: a Mission can only ever mean its own project's rows.
+ */
+async function fetchMissionTargets(targetType: string, projectId?: string | null): Promise<any[]> {
+  try {
+    if (targetType === 'rfi') return (await tauriAdapter.invoke<any[]>('rfi:list', { projectId })) || [];
+    if (targetType === 'deliverable') {
+      if (!projectId) return [];
+      return (await tauriAdapter.invoke<any[]>('deliverable_list', { projectId })) || [];
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
 export async function evaluateMission(
   intent: ScheduledIntent,
   now: number,
@@ -637,13 +660,16 @@ export async function evaluateMission(
       return;
     }
 
-    // Target existence. The Mission was created against a canonical id, so a
-    // missing row means the thing is GONE — never a cue to find a lookalike.
-    const rfis = (await tauriAdapter.invoke<any[]>('rfi:list', {}).catch(() => [])) || [];
-    const rfi = rfis.find((r) => r.id === intent.missionTargetId);
+    // Target existence, resolved from the TYPE's own entity type — one lookup for
+    // every Mission type, no per-type branch. The Mission was created against a
+    // canonical id, so a missing row means the thing is GONE, never a cue to find
+    // a lookalike.
     const heading = intent.title?.trim() || missionLabel(intent.missionKind);
-    if (!rfi) {
-      const text = 'The RFI this Mission was monitoring no longer exists.';
+    const targetRows = await fetchMissionTargets(entry.targetType, intent.projectId);
+    const targetRow = targetRows.find((r) => r.id === intent.missionTargetId);
+    const entityType = entry.targetType;
+    if (!targetRow) {
+      const text = `The ${entityType} this Mission was monitoring no longer exists.`;
       await end('blocked', intent.missionLastStatus, intent.missionLastImpact, text, 'expired');
       summary.failed += 1;
       recordAtlasActivity({
@@ -652,7 +678,7 @@ export async function evaluateMission(
         title: `${heading} — blocked. ${text}`,
         sourceType: 'mission',
         sourceId: intent.id,
-        entityType: 'rfi',
+        entityType,
         entityId: intent.missionTargetId,
         occurrenceId: 'blocked:target_missing',
       });
@@ -661,13 +687,16 @@ export async function evaluateMission(
       return;
     }
 
-    const currentStatus = String(rfi.status ?? '');
-    const target = missionTargetLabel(rfi);
+    // 1. DOMAIN observation. THIS is the only type-specific code: the type reads
+    //    its own canonical row and reports truth. The engine below owns every
+    //    transition, so a third Mission type cannot become a second engine.
+    const evaluation = entry.evaluateTarget(targetRow, intent, now);
+    const observed = evaluation.observedStatus;
+    const targetLabel = missionTargetLabel(targetRow, entityType);
 
-    // 1. DETERMINISTIC outcome. The database already knows; no model is asked.
-    if (RFI_RESOLVED_STATUSES.includes(currentStatus)) {
-      const text = `${target} is ${currentStatus}. Mission completed.`;
-      await end('completed', currentStatus, intent.missionLastImpact, text, 'fired');
+    if (evaluation.outcome === 'completed') {
+      const text = `${targetLabel} ${evaluation.reason ?? `reached ${observed}`}. Mission completed.`;
+      await end('completed', observed, intent.missionLastImpact, text, 'fired');
       summary.fired += 1;
       recordAtlasActivity({
         eventType: 'mission.completed',
@@ -676,9 +705,9 @@ export async function evaluateMission(
         summary: text,
         sourceType: 'mission',
         sourceId: intent.id,
-        entityType: 'rfi',
+        entityType,
         entityId: intent.missionTargetId,
-        occurrenceId: `completed:${currentStatus}`,
+        occurrenceId: `completed:${observed}`,
       });
       // The responsibility is discharged, so any attention it raised is no
       // longer the user's problem. The historical row stays visible.
@@ -687,9 +716,9 @@ export async function evaluateMission(
       if (delivery.status !== 'blocked' && delivery.status !== 'duplicate') summary.messages.push(text);
       return;
     }
-    if (RFI_UNREACHABLE_STATUSES.includes(currentStatus)) {
-      const text = `${target} is ${currentStatus} — the objective can no longer be met by waiting.`;
-      await end('blocked', currentStatus, intent.missionLastImpact, text, 'expired');
+    if (evaluation.outcome === 'blocked') {
+      const text = `${targetLabel} ${evaluation.reason ?? `is ${observed}`}.`;
+      await end('blocked', observed, intent.missionLastImpact, text, 'expired');
       summary.failed += 1;
       recordAtlasActivity({
         eventType: 'mission.blocked',
@@ -698,19 +727,26 @@ export async function evaluateMission(
         summary: text,
         sourceType: 'mission',
         sourceId: intent.id,
-        entityType: 'rfi',
+        entityType,
         entityId: intent.missionTargetId,
-        occurrenceId: `blocked:${currentStatus}`,
+        occurrenceId: `blocked:${observed}`,
       });
       void resolveActivityForSource(intent.id, 'mission.needs_attention');
       await deliverAtlasMessage({ text: `⚠️ ${heading} — ${text}` });
       return;
     }
 
-    // 2. Optional analytical substep — a FAILURE here never fails the Mission.
+    // 2. Optional analytical substep, DECLARED by the type and RUN by the engine.
+    //    A failure here never fails the Mission.
     let impact = intent.missionLastImpact;
-    if (intent.missionMonitorImpact && entry.supportsImpactMonitoring) {
-      const reviewed = await reviewMissionImpact(intent.projectId ?? '', intent.missionTargetId, now);
+    if (intent.missionMonitorImpact && entry.impactReview) {
+      const reviewed = await reviewMissionImpact(
+        entry.impactReview.skillId,
+        entry.impactReview.lookaheadDays,
+        intent.projectId ?? '',
+        intent.missionTargetId,
+        now,
+      );
       if (reviewed.ok) impact = reviewed.impact;
       else {
         appLog('[Mission]', 'Impact analysis unavailable — deterministic monitoring continues', {
@@ -722,8 +758,14 @@ export async function evaluateMission(
 
     // 3. Meaningful transitions only (§38/§39) — decided from STRUCTURED
     //    previous state, never from a fingerprint of generated message text.
-    const deadline = typeof intent.missionDeadlineAt === 'number' ? intent.missionDeadlineAt : null;
+    //    Deadline: explicit on the Mission, else the TYPE's derived value (a
+    //    deliverable's own planned due date), else none.
+    const deadline =
+      typeof intent.missionDeadlineAt === 'number'
+        ? intent.missionDeadlineAt
+        : evaluation.derivedDeadlineAt ?? null;
     const deadlineSoon = deadline !== null && deadline - now <= MISSION_DEADLINE_WARN_MS;
+    const deadlinePassed = deadline !== null && deadline < now;
     const impactEscalated = impact === 'material' && intent.missionLastImpact !== 'material';
     const warn = impactEscalated || (deadlineSoon && intent.missionStatus !== 'needs_attention');
     // Clearing requires the REASON to be gone: a Mission whose finding is still
@@ -732,11 +774,13 @@ export async function evaluateMission(
     const clear = impact !== 'material' && !deadlineSoon && intent.missionStatus === 'needs_attention';
     const nextStatus: MissionStatus = warn ? 'needs_attention' : clear ? 'active' : ((intent.missionStatus as MissionStatus) || 'active');
 
-    let resultSummary = `Monitoring ${target} (${currentStatus}).`;
+    let resultSummary = `Monitoring ${targetLabel} (${observed}).`;
     if (warn) {
       const reason = impactEscalated
-        ? `${target} now looks material to near-term work`
-        : `${target} is approaching its deadline`;
+        ? `${targetLabel} now looks material to near-term work`
+        : deadlinePassed
+          ? `${targetLabel} is past its deadline and not yet in its required state`
+          : `${targetLabel} is approaching its deadline`;
       resultSummary = `Needs attention — ${reason}.`;
       // ONE Activity row per escalation occurrence. The occurrence id is the
       // TRANSITION plus what was observed, so a reevaluation that stays in
@@ -749,26 +793,26 @@ export async function evaluateMission(
         summary: reason,
         sourceType: 'mission',
         sourceId: intent.id,
-        entityType: 'rfi',
+        entityType,
         entityId: intent.missionTargetId,
-        occurrenceId: `${intent.missionStatus || 'active'}->needs_attention:${impact || currentStatus}`,
+        occurrenceId: `${intent.missionStatus || 'active'}->needs_attention:${impact || observed}`,
         correlationId: event?.eventId,
       });
       await deliverAtlasMessage({ text: `⚠️ ${heading} — ${reason}.` });
       summary.fired += 1;
     } else if (clear) {
-      resultSummary = `Back to monitoring — ${target} is no longer flagged.`;
+      resultSummary = `Back to monitoring — ${targetLabel} is no longer flagged.`;
       // Silent: the reason cleared, so the Inbox item is resolved automatically
       // rather than the user being told "everything is fine now".
       void resolveActivityForSource(intent.id, 'mission.needs_attention');
     }
 
-    await stamp(nextStatus, currentStatus, impact, resultSummary);
+    await stamp(nextStatus, observed, impact, resultSummary);
     appLog('[Mission]', 'Mission evaluated', {
       id: intent.id,
       event: event?.type,
       status: nextStatus,
-      targetStatus: currentStatus,
+      targetStatus: observed,
       impact,
     });
   } catch (e) {
