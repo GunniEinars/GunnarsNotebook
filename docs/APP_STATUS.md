@@ -1,9 +1,25 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.59.0
+**Version:** 3.60.0
 **Last Updated:** 2026-09-21
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2004/2004 across 108 files (1 skipped) · `lint:ps1` clean · release build PASS via `build.ps1` · all four native harnesses PASS (incl. the new Deliverable Issuance Control scenario)
+**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2046/2046 across 109 files (1 skipped) · `lint:ps1` clean · release build PASS via `build.ps1` · all four native harnesses PASS (`atlas-e2e` 23 scenarios, incl. the new RFI Resolution Control)
+
+> **v3.60.0 (2026-09-21) — RFI Resolution Control, the second PM workflow on the frozen foundation.**
+> A PM clicks `Monitor` on an RFI row (project tab or the cross-project `/rfis` log) and Atlas takes
+> standing responsibility for its resolution: the register shows an Atlas monitoring badge in its own
+> cell (never as the RFI's status), Commitments shows the responsibility and the response date it
+> works to, and the Mission escalates when the response deadline enters the canonical 3-day window
+> **and/or** the bounded `rfi_impact_review` Skill finds a material impact — one combined Inbox
+> sentence naming the REAL affected tasks (resolved from validated output, never model prose), with a
+> bounded "create follow-up task" proposal. Approval creates exactly one task and leaves the RFI
+> untouched; the RFI's own `answered`/`closed` completes the Mission (`rejected`/`cancelled` blocks
+> it). If the analysis is unavailable the Mission survives and claims nothing. Setup is
+> deterministic — zero model calls. **No foundation architecture changed.** Catalogue:
+> [`ATLAS_PM_WORKFLOWS.md`](../ATLAS_PM_WORKFLOWS.md). Also fixed: neither RFI register derived
+> `rfi.status_changed` (a Mission could not complete from a register edit, and a bulk status change
+> emitted nothing at all), and a benign `ResizeObserver` browser warning no longer destroys the app
+> via `main.tsx`'s global error handler.
 
 > **v3.59.0 (2026-09-21) — Deliverable Issuance Control, the first PM workflow on the frozen
 > foundation.** A PM clicks `Monitor issuance` on a deliverable row and Atlas takes standing
@@ -14,7 +30,6 @@
 > responsible, and the deliverable's own `delivered`/`approved` completes the Mission (`cancelled`
 > blocks it, never "completed"). Setup and every transition are deterministic — zero model calls.
 > **No foundation architecture changed.** Catalogue: [`ATLAS_PM_WORKFLOWS.md`](../ATLAS_PM_WORKFLOWS.md).
-> Branch: `feature/atlas-pm-workflows`.
 
 > **v3.58.5 (2026-09-21) — Atlas Agentic Foundation v1 certified.** Local, Cloud and Hybrid are
 > certified and the architecture programme is closed. Cloud runs `Gemini 3.1 Flash-Lite` with

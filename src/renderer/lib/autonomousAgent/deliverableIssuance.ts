@@ -33,9 +33,15 @@
 
 import { ipc } from '../ipc';
 import { appError } from '../../store/useLogStore';
-import { isTerminalMissionStatus } from './missions';
 import { isOpenDeliverable } from '../registerStatus';
 import type { ScheduledIntent } from '../bindings';
+import {
+  findActiveMission,
+  isActiveMission,
+  missionMonitoringState,
+  pickMission,
+  type MissionMonitoringState,
+} from './missionMonitoring';
 
 /** The canonical Mission kind. One spelling, asserted equal to the registry's own. */
 export const DELIVERABLE_ISSUANCE_MISSION_KIND = 'deliverable_issuance';
@@ -50,7 +56,7 @@ export interface DeliverableIssuanceTarget {
 }
 
 /** Mission OUTCOME states, from the PM's point of view — never the lifecycle word. */
-export type DeliverableMonitoringState = 'monitoring' | 'needs_attention' | 'completed' | 'blocked';
+export type DeliverableMonitoringState = MissionMonitoringState;
 
 /** "AF-102 — Burðarþolshönnun", falling back to whichever half exists. */
 export function deliverableIssuanceLabel(target: DeliverableIssuanceTarget | null | undefined): string {
@@ -68,24 +74,18 @@ export function deliverableIssuanceLabel(target: DeliverableIssuanceTarget | nul
  * the responsibility is over, so a new one may be started.
  */
 export function isActiveDeliverableIssuance(intent: ScheduledIntent | null | undefined): boolean {
-  if (!intent) return false;
-  if (intent.commitmentKind !== 'mission') return false;
-  if (intent.missionKind !== DELIVERABLE_ISSUANCE_MISSION_KIND) return false;
-  if (intent.status !== 'pending' && intent.status !== 'paused') return false;
-  return !isTerminalMissionStatus(intent.missionStatus);
+  return isActiveMission(intent, DELIVERABLE_ISSUANCE_MISSION_KIND);
 }
 
 /**
- * The ONE duplicate check. Addressed by canonical id, so it cannot match a
- * same-coded deliverable in another project.
+ * The ONE duplicate check for this workflow. Addressed by canonical id, so it
+ * cannot match a same-coded deliverable in another project.
  */
 export function findActiveDeliverableIssuanceMission(
   intents: readonly ScheduledIntent[] | null | undefined,
   deliverableId: string | null | undefined,
 ): ScheduledIntent | null {
-  const id = String(deliverableId ?? '').trim();
-  if (!id) return null;
-  return (intents ?? []).find((i) => isActiveDeliverableIssuance(i) && i.missionTargetId === id) ?? null;
+  return findActiveMission(intents, DELIVERABLE_ISSUANCE_MISSION_KIND, deliverableId);
 }
 
 /**
@@ -97,53 +97,18 @@ export function findActiveDeliverableIssuanceMission(
 export function deliverableMonitoringState(
   intent: ScheduledIntent | null | undefined,
 ): DeliverableMonitoringState | null {
-  if (!intent || intent.missionKind !== DELIVERABLE_ISSUANCE_MISSION_KIND) return null;
-  if (intent.commitmentKind !== 'mission') return null;
-  if (intent.status !== 'pending' && intent.status !== 'paused') return null;
-  switch (intent.missionStatus) {
-    case 'active':
-      return 'monitoring';
-    case 'needs_attention':
-      return 'needs_attention';
-    case 'completed':
-      return 'completed';
-    case 'blocked':
-      return 'blocked';
-    default:
-      return null;
-  }
+  return missionMonitoringState(intent, DELIVERABLE_ISSUANCE_MISSION_KIND);
 }
 
-const STATE_PRIORITY: Record<DeliverableMonitoringState, number> = {
-  needs_attention: 0,
-  monitoring: 1,
-  blocked: 2,
-  completed: 3,
-};
-
 /**
- * The mission to DISPLAY for a deliverable. If duplicates somehow exist (a
- * pre-feature chat-created one plus a UI-created one, say), the one that needs
- * the PM's attention wins over one that is quietly monitoring, and a live one
- * wins over history — never an arbitrary `find()` result.
+ * The mission to DISPLAY for a deliverable — the one that needs the PM's
+ * attention wins over one quietly monitoring, and a live one wins over history.
  */
 export function pickDeliverableMission(
   intents: readonly ScheduledIntent[] | null | undefined,
   deliverableId: string | null | undefined,
 ): ScheduledIntent | null {
-  const id = String(deliverableId ?? '').trim();
-  if (!id) return null;
-  const scored: Array<{ intent: ScheduledIntent; state: DeliverableMonitoringState }> = [];
-  for (const intent of intents ?? []) {
-    if (intent.missionTargetId !== id) continue;
-    const state = deliverableMonitoringState(intent);
-    if (state) scored.push({ intent, state });
-  }
-  if (scored.length === 0) return null;
-  scored.sort(
-    (a, b) => STATE_PRIORITY[a.state] - STATE_PRIORITY[b.state] || b.intent.createdAt - a.intent.createdAt,
-  );
-  return scored[0].intent;
+  return pickMission(intents, DELIVERABLE_ISSUANCE_MISSION_KIND, deliverableId);
 }
 
 export interface StartDeliverableMonitoringInput {

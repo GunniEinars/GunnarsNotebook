@@ -1880,6 +1880,294 @@ async function scenarioApprovalScopeAuthority(driver) {
   check(scenario, tasksAfterStale.length === tasksBeforeStaleApproval.length, 'the stale proposal created NO task');
 }
 
+// Part 24 — RFI Resolution Control (ATLAS_PM_WORKFLOWS.md, workflow #2).
+//
+// The Mission type, evaluator, semantic events, deadline window, Activity, the
+// bounded follow-up-task proposal and the approval gate are all Foundation v1
+// and untouched. This proves the workflow built on them: one-click setup from
+// the RFI register with CANONICAL identity, one responsibility per RFI, impact
+// attention grounded in a VALIDATED finding (never model prose about work it was
+// not shown), the analysis failing WITHOUT taking the Mission down with it, no
+// alarm when there is no reason, approval that does not resolve the RFI, and
+// deterministic completion from the RFI's own status.
+//
+// It runs at the deterministic model boundary the suite already points both the
+// cloud and local seams at: a live-provider run would test the provider, not the
+// workflow, and would make this gate flaky.
+async function scenarioRfiResolutionControl(driver) {
+  const scenario = 'Part24-rfi-resolution-control';
+
+  // Radix renders its trigger inside a dialog and its options in a PORTAL, and
+  // the register's row actions are hover-revealed, so a coordinate click is not
+  // reliable. A DOM click runs the same React handler.
+  const clickOrDom = async (locator, what) => {
+    try {
+      await driver.findElement(locator).click();
+      return;
+    } catch (err) {
+      const msg = String(err && err.message);
+      if (!/intercepted|not clickable|not interactable|other element would receive|stale|not visible/i.test(msg)) throw err;
+      const fresh = await driver.findElement(locator);
+      await driver.executeScript('arguments[0].click();', fresh);
+      console.log(`[atlas-e2e]     (${what}: DOM click)`);
+    }
+  };
+
+  const NOW = Date.now();
+  const DUE_SOON = NOW + 2 * 86_400_000; // inside the canonical 3-day warning window
+  const DUE_FAR = NOW + 20 * 86_400_000; // far outside it
+
+  const project = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — RFI Resolution', status: 'active' } });
+  const decoy = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — RFI Resolution Sibling', status: 'active' } });
+
+  const rfiMain = await invoke(driver, 'rfi_create', {
+    data: {
+      projectId: project.id, rfiNo: 'RFI-031', subject: 'Foundation detail clarification',
+      status: 'submitted', priority: 'high', responseDue: DUE_SOON,
+    },
+  });
+  const rfiQuiet = await invoke(driver, 'rfi_create', {
+    data: {
+      projectId: project.id, rfiNo: 'RFI-032', subject: 'Far-off clarification',
+      status: 'under_review', priority: 'low', responseDue: DUE_FAR,
+    },
+  });
+  // The SAME reference in a sibling project: the register button must bind to the
+  // row the PM clicked, never to the reference.
+  await invoke(driver, 'rfi_create', {
+    data: {
+      projectId: decoy.id, rfiNo: 'RFI-031', subject: 'A different question',
+      status: 'submitted', responseDue: DUE_SOON,
+    },
+  });
+  // Real near-term work, so a material finding has a REAL row to be named by.
+  const task = await invoke(driver, 'task_create', {
+    data: { projectId: project.id, title: 'Steypuvinna á plötu 3', status: 'todo', dueDate: NOW + 5 * 86_400_000 },
+  });
+
+  const readRfiMissions = async (pid) =>
+    ((await invoke(driver, 'scheduled_intent_list', { projectId: pid })) || []).filter((m) => m.missionKind === 'rfi_resolution');
+  const openAttention = async () =>
+    (await invoke(driver, 'atlas_activity_list', { projectId: project.id, onlyAttention: true, includeResolved: false, limit: 60 })) || [];
+  const allActivity = async () =>
+    (await invoke(driver, 'atlas_activity_list', { projectId: project.id, includeResolved: true, limit: 60 })) || [];
+  const tasksOf = async () => (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+
+  // Enter the project's RFI tab and wait for the row. Retried with a diagnostic
+  // because a hash set to a URL the router is already on is a no-op, and a
+  // re-render from an in-flight register reload can briefly empty the list.
+  const openRfiTab = async (rfiId) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) {
+        // A hash set to the route the router is already on is a no-op, and the
+        // route subtree has been observed to come back empty (zero tabs, zero
+        // rows) after a burst of register reloads. A refresh re-mounts the route
+        // from the hash — the app is hash-routed, so this lands in the same place.
+        await driver.navigate().refresh();
+        await driver.wait(async () => {
+          try {
+            return await driver.executeScript('return !!document.getElementById("root")?.children.length;');
+          } catch { return false; }
+        }, 30000, 'app did not remount after a refresh');
+      }
+      await driver.executeScript(`window.location.hash = '#/projects/${project.id}?tab=rfi';`);
+      try {
+        await driver.wait(until.elementLocated(By.css(`[data-testid="rfi-row"][data-rfi-id="${rfiId}"]`)), 8000);
+        return;
+      } catch {
+        const info = await driver.executeScript(
+          "return { hash: window.location.hash, rfiRows: document.querySelectorAll('[data-testid=\"rfi-row\"]').length, tabTexts: [...document.querySelectorAll('[role=\"tab\"]')].map((t) => (t.textContent || '').trim()), body: (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 200) };",
+        );
+        console.log(`[atlas-e2e]     (RFI tab attempt ${attempt + 1} did not settle: ${JSON.stringify(info)})`);
+        await sleep(600);
+      }
+    }
+    throw new Error('the RFI register did not render after 3 attempts');
+  };
+
+  const clickMonitor = async (rfiId) => {
+    await openRfiTab(rfiId);
+    await clickOrDom(By.css(`[data-testid="rfi-row"][data-rfi-id="${rfiId}"] [data-testid="rfi-monitor"]`), 'Monitor resolution');
+  };
+
+  // Change status through the REAL register form — which is what derives the
+  // semantic `rfi.status_changed` the Mission is woken by.
+  const changeRfiStatus = async (rfiId, optionLabel) => {
+    await openRfiTab(rfiId);
+    await clickOrDom(By.css(`[data-testid="rfi-row"][data-rfi-id="${rfiId}"] [data-testid="rfi-edit"]`), 'RFI edit');
+    await driver.wait(until.elementLocated(By.css('[data-testid="rfi-status-select"]')), 10000, 'the RFI form did not open');
+    await clickOrDom(By.css('[data-testid="rfi-status-select"]'), 'RFI status trigger');
+    const option = await driver.wait(
+      until.elementLocated(By.xpath(`//*[@role="option"][contains(normalize-space(.), ${JSON.stringify(optionLabel)})]`)),
+      10000, `the "${optionLabel}" option did not appear`,
+    );
+    await option.click();
+    await clickOrDom(By.css('[data-testid="rfi-save"]'), 'RFI save');
+    await driver.wait(async () => (await driver.findElements(By.css('[data-testid="rfi-status-select"]'))).length === 0, 10000, 'the RFI form did not close');
+  };
+
+  const waitForMissionStatus = async (missionId, expected, timeoutMs = 30000) => {
+    const until2 = Date.now() + timeoutMs;
+    while (Date.now() < until2) {
+      const row = (await readRfiMissions(project.id)).find((m) => m.id === missionId);
+      if (row && row.missionStatus === expected) return true;
+      await sleep(500);
+    }
+    return false;
+  };
+
+  // Queue the SAME valid review several times: a reactive loop cycle triggered by
+  // the same status change can consume one before the Mission's own analysis
+  // does, and a stolen reply must not be able to make the workflow look broken.
+  const queueReview = async (findings) => {
+    const payload = JSON.stringify({ findings });
+    await fakeReset();
+    await fakeQueue(...Array(6).fill(payload));
+  };
+
+  // ── 1. SETUP through the real UI ──────────────────────────────────────
+  await clickMonitor(rfiMain.id);
+  let badge = false;
+  for (let i = 0; i < 30 && !badge; i++) {
+    badge = (await driver.findElements(By.css(`[data-testid="rfi-row"][data-rfi-id="${rfiMain.id}"] [data-testid="rfi-atlas"][data-atlas-state="monitoring"]`))).length > 0;
+    if (!badge) await sleep(500);
+  }
+  check(scenario, badge, 'the register shows Atlas Monitoring on the row');
+
+  const missionMain = (await readRfiMissions(project.id)).find((m) => m.missionTargetId === rfiMain.id);
+  check(scenario, !!missionMain, 'clicking Monitor resolution created the Mission');
+  check(scenario, !!missionMain && missionMain.missionTargetType === 'rfi', 'it targets an RFI');
+  check(scenario, !!missionMain && missionMain.projectId === project.id, 'scoped to the project the row belongs to');
+  check(scenario, !!missionMain && missionMain.missionDeadlineAt === null, "no deadline was frozen — the type derives the row's responseDue");
+  check(scenario, !!missionMain && missionMain.missionMonitorImpact === true, 'the declared impact substep is enabled');
+  check(scenario, (await readRfiMissions(decoy.id)).length === 0, 'the identically-referenced RFI in the sibling project received no Mission');
+
+  // A second, far-off RFI — monitored too, because the cases below need a
+  // responsibility with NO reason to escalate.
+  await clickMonitor(rfiQuiet.id);
+  let missionQuiet = null;
+  for (let i = 0; i < 30 && !missionQuiet; i++) {
+    missionQuiet = (await readRfiMissions(project.id)).find((m) => m.missionTargetId === rfiQuiet.id) || null;
+    if (!missionQuiet) await sleep(500);
+  }
+  check(scenario, !!missionQuiet, 'a second RFI was placed under monitoring');
+  if (!missionQuiet) return; // later steps would only cascade — the failure is already recorded
+
+  // ── 2. DUPLICATE PREVENTION ───────────────────────────────────────────
+  await driver.executeScript("window.location.hash = '#/projects';");
+  await openRfiTab(rfiMain.id);
+  check(scenario, (await driver.findElements(By.css(`[data-testid="rfi-row"][data-rfi-id="${rfiMain.id}"] [data-testid="rfi-monitor"]`))).length === 0,
+    'a monitored RFI no longer offers a second Monitor door');
+  const liveForMain = (await readRfiMissions(project.id)).filter((m) => m.missionTargetId === rfiMain.id && m.status === 'pending');
+  check(scenario, liveForMain.length === 1, `exactly ONE live Mission exists for that RFI (got ${liveForMain.length})`);
+
+  // ── 3. COMMITMENTS ────────────────────────────────────────────────────
+  await driver.executeScript("window.location.hash = '#/';");
+  const panelHeader = await driver.wait(
+    until.elementLocated(By.xpath("//h3[contains(text(),'Autonomous Agent')]/ancestor::div[@role='button'][1]")),
+    15000, 'the Autonomous Agent panel header was not found',
+  );
+  if ((await driver.findElements(By.css('[data-testid="atlas-commitments-section"]'))).length === 0) await panelHeader.click();
+  const commitSel = By.css(`[data-testid="atlas-commitment-row"][data-intent-id="${missionMain.id}"]`);
+  let commitText = '';
+  for (let i = 0; i < 24 && !commitText; i++) {
+    const els = await driver.findElements(commitSel);
+    if (els.length) commitText = await els[0].getText();
+    else await sleep(500);
+  }
+  check(scenario, /RFI-031/.test(commitText), `Commitments shows the RFI label ("${commitText.replace(/\s+/g, ' ').slice(0, 60)}")`);
+  check(scenario, /monitoring/i.test(commitText), 'Commitments shows the Monitoring outcome');
+  check(scenario, /due/i.test(commitText), 'Commitments shows the response date it works to');
+
+  // ── 4. ANALYSIS UNAVAILABLE (requirement 30) ──────────────────────────
+  // Nothing queued, so both bounded attempts fail validation: the analytical
+  // substep fails truthfully and the deterministic path carries on.
+  await fakeReset();
+  await changeRfiStatus(rfiQuiet.id, 'Draft');
+  await sleep(4000);
+  const quietAfterFailure = (await readRfiMissions(project.id)).find((m) => m.id === missionQuiet.id);
+  check(scenario, !!quietAfterFailure && quietAfterFailure.missionStatus === 'active',
+    'an unavailable analysis left the Mission Monitoring — no manufactured impact, no false completion');
+  check(scenario, !(await openAttention()).some((r) => r.entityId === rfiQuiet.id), 'no attention item was raised for it');
+  check(scenario, (await tasksOf()).length === 1, 'no follow-up task came from a failed analysis');
+
+  // ── 5. NONE-IMPACT (requirement 29) ───────────────────────────────────
+  await queueReview([
+    { rfiId: rfiMain.id, impact: 'none', reasons: [], affectedTaskIds: [] },
+    { rfiId: rfiQuiet.id, impact: 'none', reasons: ['informational'], affectedTaskIds: [] },
+  ]);
+  await changeRfiStatus(rfiQuiet.id, 'Under Review');
+  await sleep(4000);
+  const quietAfterNone = (await readRfiMissions(project.id)).find((m) => m.id === missionQuiet.id);
+  check(scenario, !!quietAfterNone && quietAfterNone.missionStatus === 'active',
+    'a "none" review left the far-off RFI silently Monitoring');
+  check(scenario, !(await openAttention()).some((r) => r.entityId === rfiQuiet.id),
+    'no Inbox item was raised for an RFI with no meaningful current impact');
+  check(scenario, (await tasksOf()).length === 1, 'and no follow-up task was proposed for it');
+
+  // ── 6. MATERIAL IMPACT + DEADLINE — one combined reason (§14) ─────────
+  const tasksBeforeApproval = await tasksOf();
+  await queueReview([
+    { rfiId: rfiMain.id, impact: 'material', reasons: ['the detail is needed before the slab is poured'], affectedTaskIds: [task.id] },
+    { rfiId: rfiQuiet.id, impact: 'none', reasons: [], affectedTaskIds: [] },
+  ]);
+  await changeRfiStatus(rfiMain.id, 'Under Review');
+  check(scenario, await waitForMissionStatus(missionMain.id, 'needs_attention'), 'a material finding escalated the Mission to Needs attention');
+
+  const mainAttention = (await openAttention()).filter((r) => r.entityId === rfiMain.id);
+  check(scenario, mainAttention.length === 1, `exactly ONE attention item exists for the RFI (got ${mainAttention.length})`);
+  const summary = mainAttention[0]?.summary || '';
+  check(scenario, /Steypuvinna/.test(summary), `the sentence names the REAL affected task ("${summary.replace(/\s+/g, ' ').slice(0, 96)}")`);
+  check(scenario, /response deadline/i.test(summary), 'and the response deadline — one responsibility, one sentence, never two notifications');
+  check(scenario, !summary.includes(task.id), 'no raw task id reaches the PM-facing sentence');
+  check(scenario, !summary.includes(rfiMain.id), 'no raw RFI id reaches the PM-facing sentence');
+
+  // ── 7. APPROVAL — exactly one task, and the RFI is NOT resolved ───────
+  await driver.executeScript("window.location.hash = '#/';");
+  const panelHeader2 = await driver.wait(
+    until.elementLocated(By.xpath("//h3[contains(text(),'Autonomous Agent')]/ancestor::div[@role='button'][1]")),
+    15000, 'the Autonomous Agent panel header was not found',
+  );
+  if ((await driver.findElements(By.css('[data-testid="atlas-commitments-section"]'))).length === 0) await panelHeader2.click();
+  await driver.wait(until.elementLocated(By.css('[data-testid="atlas-proposal-approve"]')), 20000, 'the proposal was not rendered with the attention item');
+  await clickOrDom(By.css('[data-testid="atlas-proposal-approve"]'), 'Approve');
+
+  let oneNewTask = false;
+  for (let i = 0; i < 30 && !oneNewTask; i++) {
+    oneNewTask = (await tasksOf()).length === tasksBeforeApproval.length + 1;
+    if (!oneNewTask) await sleep(500);
+  }
+  check(scenario, oneNewTask, 'approving created exactly ONE follow-up task');
+  const followUps = (await tasksOf()).filter((t) => String(t.title || '').includes('Follow up'));
+  check(scenario, followUps.length === 1, `exactly one follow-up task exists (got ${followUps.length})`);
+
+  const afterApproval = (await readRfiMissions(project.id)).find((m) => m.id === missionMain.id);
+  check(scenario, !!afterApproval && afterApproval.missionStatus === 'needs_attention',
+    'the Mission STILL needs attention — a created task is not the outcome');
+  const rfiAfterApproval = ((await invoke(driver, 'rfi_list', { projectId: project.id })) || []).find((r) => r.id === rfiMain.id);
+  check(scenario, rfiAfterApproval?.status === 'under_review', 'approving did NOT mutate the RFI status');
+  check(scenario, (await openAttention()).some((r) => r.entityId === rfiMain.id), 'the attention item is still open');
+
+  // ── 8. COMPLETION — the RFI's own status is the authority ─────────────
+  await queueReview([{ rfiId: rfiQuiet.id, impact: 'none', reasons: [], affectedTaskIds: [] }]);
+  await changeRfiStatus(rfiMain.id, 'Answered');
+  check(scenario, await waitForMissionStatus(missionMain.id, 'completed'), 'the RFI status completed the Mission — no model decides it');
+  const history = await allActivity();
+  const attentionHistory = history.find((r) => r.eventType === 'mission.needs_attention' && r.entityId === rfiMain.id);
+  check(scenario, !!attentionHistory && attentionHistory.resolvedAt !== null, 'the Inbox item auto-resolved');
+  check(scenario, (await openAttention()).every((r) => r.entityId !== rfiMain.id), 'and it left the open Inbox');
+  check(scenario, history.some((r) => r.eventType === 'mission.completed' && r.sourceId === missionMain.id), 'completion was recorded in Activity history');
+
+  // ── 9. TERMINAL — a later change never reactivates it ────────────────
+  const completedAt = (await readRfiMissions(project.id)).find((m) => m.id === missionMain.id)?.firedAt;
+  await fakeReset();
+  await changeRfiStatus(rfiMain.id, 'Closed');
+  await sleep(4000);
+  const stillDone = (await readRfiMissions(project.id)).find((m) => m.id === missionMain.id);
+  check(scenario, !!stillDone && stillDone.missionStatus === 'completed' && stillDone.firedAt === completedAt,
+    'a later RFI change never reactivates a terminal Mission');
+}
+
 // ════════════════════════════════════════════════════════════════════════
 
 async function main() {
@@ -1955,6 +2243,7 @@ async function main() {
       ['Part 21 — second Mission type: deliverable issuance (shared engine, zero model)', scenarioDeliverableMission],
       ['Part 22 — Mission action proposal: approve the exact frozen action, then apply', scenarioMissionActionProposal],
       ['Part 23 — approval scope authority: wrong open page never redirects; stale refuses', scenarioApprovalScopeAuthority],
+      ['Part 24 — RFI Resolution Control: setup, impact attention, bounded approval, completion', scenarioRfiResolutionControl],
     ];
 
     for (const [label, fn] of scenarios) {

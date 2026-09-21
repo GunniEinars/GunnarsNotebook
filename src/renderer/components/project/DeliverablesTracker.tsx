@@ -6,7 +6,6 @@
 
 import { useEffect, useState, useCallback, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Bot } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
@@ -32,6 +31,7 @@ import {
     type DeliverableMonitoringState,
 } from '../../lib/autonomousAgent/deliverableIssuance';
 import { isOpenDeliverable } from '../../lib/registerStatus';
+import { AtlasMonitoringCell } from '../registers/AtlasMonitoringCell';
 import type { ScheduledIntent } from '../../lib/bindings';
 
 // Status badge variants
@@ -101,24 +101,19 @@ const STATUS_LABEL_KEY: Record<DeliverableStatus, string> = {
 };
 
 /**
- * Atlas monitoring state → label + tone. This is DELIBERATELY separate from the
+ * Atlas monitoring state → label key. This is DELIBERATELY separate from the
  * Status column above: the deliverable's own status is authoritative and stays
  * exactly where it is. "Needs attention" here describes Atlas's responsibility,
  * never the deliverable's register status — presenting one as the other is the
  * confusion `riskStatus.ts`/`taskStatus.ts` exist to prevent.
+ *
+ * The cell itself is shared with every other register (`AtlasMonitoringCell`).
  */
 const ATLAS_STATE_LABEL_KEY: Record<DeliverableMonitoringState, string> = {
     monitoring: 'project:atlasStateMonitoring',
     needs_attention: 'project:atlasStateNeedsAttention',
     completed: 'project:atlasStateCompleted',
     blocked: 'project:atlasStateBlocked',
-};
-
-const ATLAS_STATE_CLASS: Record<DeliverableMonitoringState, string> = {
-    monitoring: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
-    needs_attention: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-    completed: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-    blocked: 'border-slate-400/40 bg-slate-400/10 text-slate-600 dark:text-slate-300',
 };
 
 // Dates come from lib/dateFormat — this file used to carry its own copy.
@@ -436,7 +431,7 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                                             {formatDate(item.plannedDue)}
                                         </TableCell>
                                         <TableCell>
-                                            <AtlasMonitorCell
+                                            <AtlasMonitoringCell
                                                 state={deliverableMonitoringState(pickDeliverableMission(missions, item.id))}
                                                 stateLabel={(state) => t(ATLAS_STATE_LABEL_KEY[state])}
                                                 monitorLabel={t('project:monitorIssuanceButton')}
@@ -444,6 +439,7 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                                                 busy={monitoringBusyId === item.id}
                                                 canMonitor={isOpenDeliverable(item)}
                                                 onMonitor={() => void handleMonitor(item)}
+                                                testIdPrefix="deliverable"
                                             />
                                         </TableCell>
                                         <TableCell>{item.ownerUserId || '-'}</TableCell>
@@ -633,63 +629,6 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                 </DialogContent>
             </Dialog>
         </div >
-    );
-}
-
-/**
- * The Atlas cell in the deliverables register: either Atlas's monitoring state,
- * or the one-click door that starts it. Deliberately its OWN column, never folded
- * into the Status badge — Mission state is secondary and presenting "Needs
- * attention" as the deliverable's register status is the confusion this whole
- * workflow is written to avoid.
- *
- * A terminal deliverable (delivered / approved / cancelled) offers no door: there
- * is no issuance left to watch, and a Mission for it would complete or block on
- * the very next evaluation.
- */
-function AtlasMonitorCell({
-    state,
-    stateLabel,
-    monitorLabel,
-    monitorTitle,
-    busy,
-    canMonitor,
-    onMonitor,
-}: {
-    state: DeliverableMonitoringState | null;
-    stateLabel: (state: DeliverableMonitoringState) => string;
-    monitorLabel: string;
-    monitorTitle: string;
-    busy: boolean;
-    canMonitor: boolean;
-    onMonitor: () => void;
-}) {
-    if (state) {
-        return (
-            <span
-                data-testid="deliverable-atlas"
-                data-atlas-state={state}
-                title={stateLabel(state)}
-                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${ATLAS_STATE_CLASS[state]}`}
-            >
-                <Bot className="h-3 w-3" />
-                {stateLabel(state)}
-            </span>
-        );
-    }
-    if (!canMonitor) return <span className="text-muted-foreground">—</span>;
-    return (
-        <Button
-            variant="ghost"
-            size="sm"
-            data-testid="deliverable-monitor"
-            disabled={busy}
-            title={monitorTitle}
-            onClick={onMonitor}
-        >
-            <Bot className="mr-1 h-3.5 w-3.5" />
-            {monitorLabel}
-        </Button>
     );
 }
 

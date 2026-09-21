@@ -2106,7 +2106,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           missionType: {
             type: 'string',
             enum: MISSION_KINDS,
-            description: 'Which responsibility to take. rfi_resolution: keep monitoring one RFI until it is answered or closed. deliverable_issuance: keep monitoring one deliverable until it is delivered or approved (blocks if cancelled) — use this for "monitor AF-102 until it is issued".',
+            description: 'Which responsibility to take. rfi_resolution: keep monitoring one RFI until it is answered or closed (blocks if rejected) — use this for "keep an eye on RFI-031 until it is resolved". deliverable_issuance: keep monitoring one deliverable until it is delivered or approved (blocks if cancelled) — use this for "monitor AF-102 until it is issued".',
           },
           objective: { type: 'string', description: "What the user wants owned, in one line (e.g. \"RFI-031 resolved before the pour\")." },
           entityName: {

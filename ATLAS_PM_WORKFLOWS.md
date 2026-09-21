@@ -18,7 +18,7 @@ approval gate, `toolExecutor`, and the existing register UI.
 | # | Workflow | Status | Version |
 |---|---|---|---|
 | 1 | [Deliverable Issuance Control](#1-deliverable-issuance-control) | ✅ Shipped | `3.59.0` |
-| 2 | RFI Resolution Control | Not started | — |
+| 2 | [RFI Resolution Control](#2-rfi-resolution-control) | ✅ Shipped | `3.60.0` |
 | 3 | Project Pulse / Weekly Register Review | Not started | — |
 
 ---
@@ -109,6 +109,105 @@ construction, completion, cancellation, Activity. The `deliverable_issuance` Mis
   existing `?tab=deliverables` deep link. No navigation architecture was invented.
 - **Configurable warning windows.** The 3-day window is canonical; a second threshold system would
   be one more thing that can disagree with the engine.
+
+---
+
+## 2. RFI Resolution Control
+
+> Atlas, keep an eye on this RFI until it is resolved.
+
+### PM problem
+
+RFIs stay open because somebody has to remember which are unanswered, which are becoming urgent,
+which affect upcoming work, and which can be left alone. A PM should be able to hand that over and
+stop carrying it mentally.
+
+### Trigger / setup
+
+`Monitor` on the RFI row — in the project's **Upplýsingabeiðni** tab and in the cross-project
+`/rfis` log. One click.
+
+- Deterministic, exactly like workflow #1: canonical project id, canonical RFI id, its
+  `rfiNo`/`subject` and its `responseDue` are read off the clicked row. No model, no name
+  resolution, no active-page ambiguity.
+- Natural language still works: *"Keep an eye on RFI-031 until it is resolved."* Both paths persist
+  the **same** `rfi_resolution` Mission, and neither can create a second live responsibility for the
+  same RFI (one shared lookup, `missionMonitoring.ts`).
+- No door for an RFI that is already `answered`, `closed`, `rejected` or `cancelled`: there is no
+  resolution work left to own. Unknown statuses stay monitorable — the evaluator would report them
+  `still_active`, so refusing would lose a real responsibility.
+
+### Atlas responsibility
+
+One `rfi_resolution` Mission targeting the RFI by **id**. It stores no deadline: the type reports
+the row's live `responseDue` as a derived deadline, so re-dating the RFI is followed automatically.
+It is evaluated on `rfi.status_changed` / `rfi.updated` and by the daily fallback sweep.
+
+This is the one Mission type that declares an analytical substep, so the Mission created here enables
+`missionMonitorImpact` — the workflow's whole difference from workflow #1.
+
+### Attention condition
+
+- **Deadline** — the same canonical 3-day warning window, with no second threshold system.
+- **Material impact** — the bounded, schema-validated `rfi_impact_review` Skill, run by the SHARED
+  engine on the Mission's own activation events (never on a render, never on a poll loop).
+- **Both at once produce ONE sentence and ONE Inbox item** — a single responsibility, never two
+  notifications.
+
+The sentence is deterministic and PM-worded: *"RFI-031 — Foundation detail clarification is still
+Under Review. The response deadline is in 2 days, and it may affect "Steypuvinna" (due 25.09.2026) —
+a likely material impact."* The RFI's status uses the register's own label; affected work is named
+from **canonical task rows the validated finding's ids resolved to**, so a raw UUID — or a task the
+model invented — can never reach the sentence.
+
+### Proposed action
+
+When the shared policy justifies it: ONE approval-gated `create_follow_up_task`
+(`Follow up RFI-031 — …`). Nothing is created until the PM approves the frozen action. No email, no
+Teams message, no Telegram to project parties, no automated RFI response, and **no RFI status
+mutation** — external chasing is a separate product decision, deliberately not built.
+
+### Completion condition
+
+The RFI's own domain status, never a model.
+
+| RFI status | Mission |
+|---|---|
+| `answered`, `closed` | `completed` — Inbox item auto-resolved, Activity records `mission.completed` |
+| `rejected`, `cancelled` | `blocked` — the objective can no longer be met by waiting |
+| anything else | still responsible |
+
+Creating the follow-up task does **not** resolve the RFI: the Mission stays `needs_attention` until
+the RFI itself is answered. Approval also leaves the RFI status untouched.
+
+### Cloud failure and cost
+
+If the analysis cannot be obtained or validated, the Mission **survives**: no impact is claimed, no
+completion is inferred, and no proposal is raised. The deterministic status/deadline path stays
+authoritative. One bounded retry for invalid output is reused unchanged; no workflow-specific retry
+exists.
+
+Provider order is the frozen foundation's: `OpenRouter → Gemini Direct`, `Gemini 3.1 Flash-Lite`,
+local Qwen as the limited fallback. No RFI-specific provider choice was built.
+
+### User authority
+
+The PM starts monitoring and approves or declines the proposed task. Pause / Cancel in Commitments
+are unchanged. No auto-approval.
+
+### Deliberately not built
+
+- **Bulk monitoring** (`Monitor all RFIs`) — most RFIs are trivial, and the point is to avoid noise.
+- **External chasing** — no automated email / Teams / Telegram to project parties.
+- **A configurable warning window** — the 3-day window is canonical.
+
+### Also fixed here
+
+Both RFI registers wrote through raw IPC without a before/after status, so `rfi.status_changed` was
+never derived from a register edit — a Mission watching an RFI could not complete until the fallback
+sweep, and a bulk "close these RFIs" emitted nothing at all. The project tab, the `/rfis` form and
+the bulk status action now derive the event per row, exactly as the `update_rfi` tool always has.
+Same wiring defect class as the deliverables register in workflow #1.
 
 ---
 

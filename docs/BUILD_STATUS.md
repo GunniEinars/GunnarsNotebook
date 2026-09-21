@@ -1,9 +1,94 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-21
-**Version:** 3.59.0
+**Version:** 3.60.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **2004/2004 across 108 files** (1 skipped) · `lint:ps1` clean (17 scripts) · release build via `build.ps1` (NSIS installer `Gunnars Notebook_3.59.0_x64-setup.exe` produced) · **all four native harnesses PASS against the built 3.59.0 binary** (`test:e2e:tauri`, incl. the new Deliverable Issuance Control scenario; `atlas-e2e` 22 scenarios; failure-injection; Routine→Skill) · **Rust source unchanged** — the release build compiled `gunnars-notebook v3.59.0` clean
+**Status:** ✅ TypeScript 0 errors · unit suite **2046/2046 across 109 files** (1 skipped) · `lint:ps1` clean (17 scripts) · release build via `build.ps1` (NSIS installer `Gunnars Notebook_3.60.0_x64-setup.exe` produced) · **all four native harnesses PASS against the built 3.60.0 binary** (`test:e2e:tauri`; `atlas-e2e` **23 scenarios**, incl. the new RFI Resolution Control; failure-injection; Routine→Skill) · **Rust source unchanged** — the release build compiled `gunnars-notebook v3.60.0` clean
+
+---
+
+## v3.60.0 (2026-09-21) — RFI Resolution Control: the second PM workflow on the frozen foundation
+
+**Branch:** `feature/atlas-pm-workflows`. Catalogue: [ATLAS_PM_WORKFLOWS.md](../ATLAS_PM_WORKFLOWS.md).
+
+**No foundation architecture changed.** No new Mission engine, evaluator, provider routing, Skill
+executor, semantic event, Activity writer, proposal policy or approval path. The `rfi_resolution`
+Mission type, its evaluator, `rfi_impact_review`, the 3-day warning window,
+`mission.needs_attention` / `.completed` / `.blocked`, auto-resolution, the bounded
+`create_follow_up_task` proposal and the approval gate with `wasApplied()` truth are all the
+certified v1 primitives, unchanged.
+
+**What this workflow added:**
+
+- **`Monitor` on the RFI row** — in the project's Uppf. tab and in the cross-project `/rfis` log
+  (`lib/autonomousAgent/rfiResolution.ts`). Deterministic: canonical project + RFI id + label read
+  off the clicked row. No model, no name resolution, no active-page ambiguity.
+- **ONE duplicate policy, two workflows.** `missionMonitoring.ts` now owns
+  `findActiveMission` / `missionMonitoringState` / `pickMission`, keyed by Mission kind;
+  `deliverableIssuance.ts` delegates to it and `rfiResolution.ts` uses it, so the second workflow
+  did not produce a second copy of an identity rule. The `create_mission` tool uses it too.
+- **The shared Atlas cell.** `components/registers/AtlasMonitoringCell.tsx`, extracted from the
+  deliverables register and used by RFI tracker + RFI log, with the status badge and the responsibility
+  indicator in separate cells in every register.
+- **The RFI type now derives its deadline.** The evaluator reports the row's live `responseDue` as
+  `derivedDeadlineAt` — an existing, documented field of `MissionTargetEvaluation` that only the
+  deliverable type used. Without it an RFI Mission could never deadline-escalate, only
+  impact-escalate. Nothing is frozen onto the Mission, so re-dating the RFI is followed.
+- **Impact attention names REAL work.** `intentRunner` keeps the validated finding's
+  `affectedTaskIds`, resolves them against the project's canonical task rows, and
+  `missionAttentionText.describeImpactDetail` composes the clause. A model never names a task, and a
+  raw UUID cannot reach the sentence.
+- **One combined reason.** Deadline and material impact now produce ONE sentence and ONE Inbox item:
+  *"RFI-031 — Foundation detail clarification is still Under Review. The response deadline is in 2
+  days, and it may affect "Steypuvinna" (due 25.09.2026) — a likely material impact."*
+- **The door is the evaluator's own classification.** `isResolvableRfi` refuses `answered` / `closed`
+  / `rejected` / `cancelled` (no resolution work left) and keeps UNKNOWN statuses monitorable, using
+  `isOpenRfi`/`isAnsweredRfi` rather than a second status list. `isAwaitingResponse` was deliberately
+  rejected: it is an allow-list, so it would refuse a row the evaluator would happily monitor.
+- **Commitments resolves deadlines for both Mission types** (the deliverable-only lookup left RFI
+  Missions showing no date).
+
+**Two wiring defects fixed (same class as the v3.59.0 deliverables gap, both evidenced):**
+
+1. **Neither RFI register derived the semantic event.** `RFITracker` and `RfiLog` wrote through raw
+   IPC with no before/after status, so `rfi.status_changed` was never emitted from a register edit —
+   a Mission watching the RFI could not complete until the fallback sweep. Both the project form and
+   the `/rfis` form now pass `projectId` + `previous/current status`, exactly as `update_rfi` always
+   has. The **bulk** status action emitted one identity-less `{ id: '' }` for the whole batch —
+   invisible to every watcher — and now emits one event per row that landed.
+2. **A benign browser warning destroyed the whole application.** `main.tsx`'s global `error` handler
+   replaced `#root` with a dead error page for ANY unhandled error, including the browser's
+   `ResizeObserver loop completed with undelivered notifications` layout warning — reproduced by the
+   native harness simply closing an ordinary dialog (`Application Error`, zero tabs, zero rows, hash
+   intact; refresh was the only recovery). Real render errors are already caught by App's
+   `<ErrorBoundary>`; that specific benign warning is now logged and ignored.
+
+**Native proof (Part 24 of `atlas-e2e.mjs`, 23 scenarios total).** Real desktop UI, real
+IPC/SQLite, deterministic model boundary: setup + badge + canonical id + no frozen deadline +
+impact substep enabled + sibling project untouched → duplicate prevention after remount →
+Commitments (label, Monitoring, response date) → **analysis unavailable** (both bounded attempts
+fail) leaves the Mission Monitoring with no attention and no task → **none-impact** leaves a far-off
+RFI silently Monitoring with no Inbox noise → **material impact + deadline** produces exactly ONE
+attention item naming the real task and the deadline, with no raw ids → **approval** creates exactly
+one follow-up task, leaves the Mission `needs_attention` and the RFI status untouched → the RFI's own
+`answered` completes the Mission, auto-resolves the Inbox item and records history → a later `closed`
+change never reactivates it.
+
+**Cost.** No live provider call was made in this run: the workflow was proven at the already-validated
+Skill boundary, per the brief's own instruction to keep the native gate non-flaky and keep any live
+cloud sanity separate. The last certified live measurement of a representative `rfi_impact_review`
+run remains **≈$0.00235** on `gemini-3.1-flash-lite` (Foundation v1 certification); it was **not**
+re-measured here and is quoted as a reference, not as new evidence. Observed in this run: one bounded
+review per evaluation, and exactly two attempts on invalid output when the analysis was unavailable.
+
+**Gates:** `npx tsc --noEmit` 0 errors · full Vitest **2046 passed** (109 files, +42) · `lint:ps1`
+clean · release build via `build.ps1` (3.60.0) · four native harnesses PASS. `eslint` reports no NEW
+errors; the 8 pre-existing `prefer-const` / `react/no-unescaped-entities` errors in
+`toolExecutor.ts` / `AtlasCommitmentsSection.tsx` are identical at the baseline.
+
+**Not built (deliberate):** bulk monitoring, external chasing (email/Teams/Telegram to project
+parties, automated RFI responses), a configurable warning window, and any RFI-specific provider
+choice.
 
 ---
 

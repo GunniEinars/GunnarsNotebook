@@ -78,6 +78,28 @@ export function AtlasCommitmentsSection() {
           }
         }),
       );
+      // An RFI Mission derives its deadline from the RFI's live `responseDue`, so
+      // the row is the only truthful source for the date too — and the same
+      // reason the deliverable lookup above exists.
+      const rfiProjectIds = [
+        ...new Set(
+          rows
+            .filter((i) => i.commitmentKind === 'mission' && i.missionTargetType === 'rfi' && !!i.projectId)
+            .map((i) => i.projectId as string),
+        ),
+      ];
+      await Promise.all(
+        rfiProjectIds.map(async (pid) => {
+          try {
+            const rfis = (await tauriAdapter.invoke<any[]>('rfi:list', { projectId: pid })) || [];
+            for (const r of rfis) {
+              if (typeof r?.responseDue === 'number' && r.responseDue > 0) targetDeadlines[r.id] = r.responseDue;
+            }
+          } catch (e) {
+            appLog('[AtlasCommitmentsSection]', 'Could not read RFI response dates', { projectId: pid, error: String(e) });
+          }
+        }),
+      );
       setItems(buildDisplayCommitments(rows, projects ?? [], targetDeadlines));
       setState('ready');
     } catch (err) {

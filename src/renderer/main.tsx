@@ -7,8 +7,25 @@ import { ToastProvider } from './components/ui/toast';
 
 console.log('[Main] Starting application...');
 
-// Global error handler for unhandled errors
+// Global error handler for unhandled errors.
+//
+// A ResizeObserver loop notification is a browser LAYOUT warning, not an
+// application error: the browser emits it on `window` when an observer's own
+// callback resizes something in the same frame, and Radix poppers, dialogs and
+// animated panels all do that legitimately. Because this handler replaces the
+// whole `#root` with a dead error page (there is no retry, and React's tree is
+// gone), treating it as fatal blanked the entire application — reproduced by the
+// native harness simply closing an ordinary dialog: "Application Error /
+// ResizeObserver loop completed with undelivered notifications", zero tabs, zero
+// rows, hash intact. Real render errors are already caught by App's
+// <ErrorBoundary>; this last resort must not fire on a layout warning.
+const isBenignBrowserWarning = (message?: string) => /ResizeObserver loop/i.test(message ?? '');
+
 window.addEventListener('error', (event) => {
+  if (isBenignBrowserWarning(event.message)) {
+    console.warn('[Main] Ignored benign browser warning:', event.message);
+    return;
+  }
   console.error('[Main] Unhandled error:', event.error);
   const rootElement = document.getElementById('root');
   if (rootElement) {

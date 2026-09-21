@@ -30,7 +30,7 @@ import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { deliverAtlasMessage } from './autonomousAgent/atlasMessenger';
 import { emitDomainEventForMutation, isDomainEventType, domainEventEntry } from './autonomousAgent/domainEvents';
 import { isMissionKind, missionEntry } from './autonomousAgent/missions';
-import { findActiveDeliverableIssuanceMission } from './autonomousAgent/deliverableIssuance';
+import { findActiveMission } from './autonomousAgent/missionMonitoring';
 import { runSkill, getSkill } from './skills';
 import { renderDeadlineReview, type DeadlineReviewOutput } from './skills/deadlineReview';
 import { renderRfiImpactReview, type RfiImpactReviewOutput } from './skills/rfiImpactReview';
@@ -5512,19 +5512,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           );
           if (!missionTarget.ok) return { content: missionTarget.message, metadata: { notApplied: true } };
 
-          // ATLAS_PM_WORKFLOWS.md — Deliverable Issuance Control. The register's
-          // "Monitor issuance" button and this tool must never leave a deliverable
-          // with TWO responsibilities. One canonical id, both paths; a live
-          // Mission means nothing is created and the caller is told so.
-          if (missionKind === 'deliverable_issuance') {
-            const existingIntents =
-              (await ipc.scheduledIntent.list(mProjRes.id).catch(() => [])) || [];
-            if (findActiveDeliverableIssuanceMission(existingIntents, missionTarget.id)) {
-              return {
-                content: `Already monitoring ${missionTarget.label} — no second responsibility was created.`,
-                metadata: { notApplied: true },
-              };
-            }
+          // ATLAS_PM_WORKFLOWS.md — one responsibility per target, on BOTH doors
+          // (the register buttons and this tool). Keyed by Mission kind and the
+          // canonical target id, so a same-coded row in another project cannot
+          // match and a second responsibility is never created silently.
+          const existingIntents = (await ipc.scheduledIntent.list(mProjRes.id).catch(() => [])) || [];
+          if (findActiveMission(existingIntents, missionKind, missionTarget.id)) {
+            return {
+              content: `Already monitoring ${missionTarget.label} — no second responsibility was created.`,
+              metadata: { notApplied: true },
+            };
           }
 
           const objective = String(mArgs.objective ?? '').trim();

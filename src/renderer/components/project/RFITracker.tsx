@@ -19,10 +19,32 @@ import {
 } from '../ui/select';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { emitDataChanged, DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
+import { ipc } from '../../lib/ipc';
+import { AtlasMonitoringCell } from '../registers/AtlasMonitoringCell';
 import type { Project } from '../../../shared/types';
 import type { Rfi, RfiStatus, RfiPriority } from '../../pages/RfiLog';
 import { formatDate } from '../../lib/dateFormat';
 import { isOverdueRfi } from '../../lib/rfiStatus';
+import {
+  isResolvableRfi,
+  pickRfiResolutionMission,
+  rfiResolutionMonitoringState,
+  startRfiResolutionMonitoring,
+} from '../../lib/autonomousAgent/rfiResolution';
+import type { MissionMonitoringState } from '../../lib/autonomousAgent/missionMonitoring';
+import type { ScheduledIntent } from '../../lib/bindings';
+
+/**
+ * Atlas monitoring state → label key. Deliberately separate from the status
+ * pill beside it: the RFI's own status is authoritative and "Needs attention"
+ * describes Atlas's responsibility, never the RFI's register status.
+ */
+const ATLAS_STATE_LABEL_KEY: Record<MissionMonitoringState, string> = {
+  monitoring: 'project:atlasStateMonitoring',
+  needs_attention: 'project:atlasStateNeedsAttention',
+  completed: 'project:atlasStateCompleted',
+  blocked: 'project:atlasStateBlocked',
+};
 
 const STATUS_CONFIG: Record<RfiStatus, { labelKey: string; color: string; icon: React.ComponentType<any> }> = {
   draft:        { labelKey: 'project:rfiStatusDraft',       color: 'bg-muted text-muted-foreground border-border',                         icon: MessageSquare },
@@ -114,12 +136,24 @@ function RfiForm({ open, onOpenChange, initial, projectId, onSaved }: RfiFormPro
         status, priority, costImpact, costNote, projectId,
       };
       if (initial) {
-        await tauriAdapter.invoke('rfi:update', { id: initial.id, data: payload });
-        emitDataChanged({ type: 'rfi', action: 'update', id: initial.id });
+        const updated = await tauriAdapter.invoke<any>('rfi:update', { id: initial.id, data: payload });
+        // This form writes straight through IPC, so it must also be the place the
+        // semantic event is derived. Without the before/after status, a change
+        // made here emitted only a generic refresh: a Mission watching this RFI
+        // never saw `rfi.status_changed` and could not complete until the next
+        // fallback sweep. The `update_rfi` tool path has always emitted it.
+        emitDataChanged(
+          { type: 'rfi', action: 'update', id: initial.id, projectId: initial.projectId || projectId },
+          {
+            origin: 'user',
+            previous: { status: initial.status },
+            current: { status: updated?.status ?? status },
+          },
+        );
         toast.success(t('project:rfiUpdated'));
       } else {
         const rfi = await tauriAdapter.invoke<any>('rfi:create', payload);
-        if (rfi) emitDataChanged({ type: 'rfi', action: 'create', id: rfi.id });
+        if (rfi) emitDataChanged({ type: 'rfi', action: 'create', id: rfi.id, projectId });
         toast.success(t('project:rfiCreated'));
       }
       onOpenChange(false);
@@ -169,7 +203,7 @@ function RfiForm({ open, onOpenChange, initial, projectId, onSaved }: RfiFormPro
             <div className="grid gap-1.5">
               <Label>{t('common:status')}</Label>
               <Select value={status} onValueChange={(v) => setStatus(v as RfiStatus)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger data-testid="rfi-status-select"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {Object.entries(STATUS_CONFIG).map(([k, v]) => <SelectItem key={k} value={k}>{t(v.labelKey)}</SelectItem>)}
                 </SelectContent>
@@ -218,7 +252,7 @@ function RfiForm({ open, onOpenChange, initial, projectId, onSaved }: RfiFormPro
           )}
           <DialogFooter className="mt-2">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t('common:cancel')}</Button>
-            <Button type="submit" disabled={loading || !subject.trim()}>
+            <Button type="submit" data-testid="rfi-save" disabled={loading || !subject.trim()}>
               {loading ? t('common:saving') : initial ? t('project:saveChanges') : t('project:createRfiButton')}
             </Button>
           </DialogFooter>
@@ -244,11 +278,19 @@ export function RFITracker({ project }: RFITrackerProps) {
   const [deleting, setDeleting] = useState<Rfi | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<RfiStatus | 'all'>('all');
+  const [missions, setMissions] = useState<ScheduledIntent[]>([]);
+  const [monitoringBusyId, setMonitoringBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const list = await tauriAdapter.invoke<any[]>('rfi:list', { projectId: project.id });
+      const [list, missionRows] = await Promise.all([
+        tauriAdapter.invoke<any[]>('rfi:list', { projectId: project.id }),
+        // A Mission read failure must NOT blank the tracker — the Atlas cell
+        // degrades to "not monitored", which is honest.
+        ipc.scheduledIntent.list(project.id).catch(() => [] as ScheduledIntent[]),
+      ]);
       setRfis((list || []).map(backendToRfi));
+      setMissions(missionRows || []);
     } catch (err) {
       console.error('[RFITracker] load failed:', err);
     } finally {
@@ -274,6 +316,47 @@ export function RFITracker({ project }: RFITrackerProps) {
       load();
     } catch {
       toast.error(t('project:deleteRfiFailed'));
+    }
+  };
+
+  /**
+   * "Monitor resolution" — the deterministic setup door (ATLAS_PM_WORKFLOWS.md
+   * workflow #2). Everything persisted is read off the clicked row: canonical
+   * project id, canonical RFI id, its `rfiNo`/`subject` and its response date.
+   * No model, no name resolution, no active-page guessing; an existing Mission
+   * is reported rather than duplicated.
+   */
+  const handleMonitor = async (r: Rfi) => {
+    if (pickRfiResolutionMission(missions, r.id)) {
+      toast.info(t('project:atlasAlreadyMonitoring', { label: r.rfiNo || r.subject }));
+      return;
+    }
+    setMonitoringBusyId(r.id);
+    try {
+      const result = await startRfiResolutionMonitoring({ projectId: project.id, rfi: r });
+      if (!result.ok) {
+        if (result.reason === 'not-awaiting-response') {
+          toast.error(t('project:atlasRfiMonitorNotPossible', { status: t(STATUS_CONFIG[r.status].labelKey) }));
+        } else {
+          toast.error(t('project:atlasMonitorFailed'));
+        }
+        return;
+      }
+      if (result.alreadyMonitoring) {
+        toast.info(t('project:atlasAlreadyMonitoring', { label: result.label }));
+      } else {
+        emitDataChanged({ type: 'event', action: 'create', id: result.mission.id, projectId: project.id });
+        toast.success(
+          t('project:atlasRfiMonitoringStarted', { label: result.label }),
+          r.responseDue ? t('project:atlasRfiMonitoringStartedDue', { date: formatDate(r.responseDue) }) : undefined,
+        );
+      }
+      await load();
+    } catch (error) {
+      console.error('[RFITracker] monitor failed:', error);
+      toast.error(t('project:atlasMonitorFailed'), String(error));
+    } finally {
+      setMonitoringBusyId(null);
     }
   };
 
@@ -341,7 +424,7 @@ export function RFITracker({ project }: RFITrackerProps) {
             const isOverdue = isOverdueRfi(r);
             const isExpanded = expanded === r.id;
             return (
-              <div key={r.id} className={`rounded-lg border bg-card overflow-hidden transition-all ${isOverdue ? 'border-red-300 dark:border-red-800' : ''}`}>
+              <div key={r.id} data-testid="rfi-row" data-rfi-id={r.id} className={`rounded-lg border bg-card overflow-hidden transition-all ${isOverdue ? 'border-red-300 dark:border-red-800' : ''}`}>
                 <div
                   className="flex items-start gap-3 p-3 cursor-pointer hover:bg-muted/30 group"
                   onClick={() => setExpanded(isExpanded ? null : r.id)}
@@ -354,6 +437,20 @@ export function RFITracker({ project }: RFITrackerProps) {
                       </span>
                       <span className={`text-xs font-medium ${PRIORITY_COLOR[r.priority]}`}>{t(PRIORITY_LABEL_KEY[r.priority])}</span>
                       {r.costImpact && <span className="text-xs text-orange-600" title={t('project:costImpactTooltip')}>💰</span>}
+                      {/* Atlas responsibility — its own indicator, never the RFI's own
+                          status. The wrapper stops the click from toggling the row. */}
+                      <span onClick={(e) => e.stopPropagation()} data-testid="rfi-atlas-cell">
+                        <AtlasMonitoringCell
+                          state={rfiResolutionMonitoringState(pickRfiResolutionMission(missions, r.id))}
+                          stateLabel={(state) => t(ATLAS_STATE_LABEL_KEY[state])}
+                          monitorLabel={t('project:monitorResolutionButton')}
+                          monitorTitle={t('project:monitorResolutionHint')}
+                          busy={monitoringBusyId === r.id}
+                          canMonitor={isResolvableRfi(r)}
+                          onMonitor={() => void handleMonitor(r)}
+                          testIdPrefix="rfi"
+                        />
+                      </span>
                     </div>
                     <div className="font-medium text-sm mt-0.5 truncate">{r.subject}</div>
                     <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground flex-wrap">
@@ -367,7 +464,7 @@ export function RFITracker({ project }: RFITrackerProps) {
                     </div>
                   </div>
                   <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                    <Button variant="ghost" size="icon" className="h-6 w-6" onClick={(e) => { e.stopPropagation(); setEditing(r); setFormOpen(true); }}>
+                    <Button variant="ghost" size="icon" className="h-6 w-6" data-testid="rfi-edit" onClick={(e) => { e.stopPropagation(); setEditing(r); setFormOpen(true); }}>
                       <Edit2 className="h-3.5 w-3.5" />
                     </Button>
                     <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive" onClick={(e) => { e.stopPropagation(); setDeleting(r); }}>

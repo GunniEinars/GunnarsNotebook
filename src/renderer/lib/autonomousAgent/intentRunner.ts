@@ -566,7 +566,7 @@ import {
 } from './missions';
 import { recordAtlasActivity, resolveActivityForSource } from '../atlasActivity';
 import { proposeMissionAction, expireProposalsForCommitment } from '../actionProposals';
-import { describeMissionDeadlineAttention } from './missionAttentionText';
+import { describeImpactDetail, describeMissionAttention } from './missionAttentionText';
 
 /** How often a Mission re-checks itself when no semantic event arrives. */
 const MISSION_FALLBACK_MS = 24 * 60 * 60 * 1000;
@@ -586,7 +586,9 @@ async function reviewMissionImpact(
   projectId: string,
   rfiId: string,
   now: number,
-): Promise<{ ok: true; impact: string } | { ok: false; reason: string }> {
+): Promise<
+  { ok: true; impact: string; finding: { affectedTaskIds: string[] } } | { ok: false; reason: string }
+> {
   if (!projectId) return { ok: false, reason: 'no project scope recorded' };
   const result = await runSkill(
     skillId,
@@ -599,7 +601,7 @@ async function reviewMissionImpact(
   const output = result.output as RfiImpactReviewOutput | undefined;
   const finding = output?.findings?.find((f) => f.rfiId === rfiId);
   if (!finding) return { ok: false, reason: 'the review did not cover the watched RFI' };
-  return { ok: true, impact: finding.impact };
+  return { ok: true, impact: finding.impact, finding: { affectedTaskIds: finding.affectedTaskIds ?? [] } };
 }
 
 /**
@@ -788,8 +790,11 @@ export async function evaluateMission(
     }
 
     // 2. Optional analytical substep, DECLARED by the type and RUN by the engine.
-    //    A failure here never fails the Mission.
+    //    A failure here never fails the Mission. The finding is kept, not just
+    //    its impact class, so the escalation sentence can name the REAL affected
+    //    work instead of saying "material" and stopping.
     let impact = intent.missionLastImpact;
+    let impactFinding: { affectedTaskIds: string[] } | null = null;
     if (intent.missionMonitorImpact && entry.impactReview) {
       const reviewed = await reviewMissionImpact(
         entry.impactReview.skillId,
@@ -798,8 +803,10 @@ export async function evaluateMission(
         intent.missionTargetId,
         now,
       );
-      if (reviewed.ok) impact = reviewed.impact;
-      else {
+      if (reviewed.ok) {
+        impact = reviewed.impact;
+        impactFinding = reviewed.finding;
+      } else {
         appLog('[Mission]', 'Impact analysis unavailable — deterministic monitoring continues', {
           id: intent.id,
           reason: reviewed.reason,
@@ -827,16 +834,32 @@ export async function evaluateMission(
 
     let resultSummary = `Monitoring ${targetLabel} (${observed}).`;
     if (warn) {
-      const reason = impactEscalated
-        ? `${targetLabel} now looks material to near-term work`
-        : describeMissionDeadlineAttention({
-            targetType: entityType,
-            targetLabel,
-            target: targetRow,
-            deadline,
-            deadlinePassed,
-            now,
-          });
+      // One sentence covering every reason for the escalation. The impact clause
+      // is built ONLY from the validated finding's own task ids, resolved against
+      // this project's real rows — a model never names a task, and an id the
+      // schema did not admit can never reach the sentence.
+      let impactDetail: string | null = null;
+      if (impact === 'material') {
+        const affectedIds = new Set(impactFinding?.affectedTaskIds ?? []);
+        const tasks =
+          affectedIds.size > 0 && intent.projectId
+            ? (await ipc.task.list(intent.projectId).catch(() => [])) || []
+            : [];
+        impactDetail = describeImpactDetail({
+          tasks: tasks
+            .filter((t) => affectedIds.has(t.id))
+            .map((t) => ({ title: t.title, dueDate: t.dueDate })),
+        });
+      }
+      const reason = describeMissionAttention({
+        targetType: entityType,
+        targetLabel,
+        target: targetRow,
+        deadline,
+        deadlinePassed,
+        now,
+        impactDetail,
+      });
       resultSummary = `Needs attention — ${reason}.`;
       // ONE Activity row per escalation occurrence. The occurrence id is the
       // TRANSITION plus what was observed, so a reevaluation that stays in

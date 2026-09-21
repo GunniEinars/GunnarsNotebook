@@ -71,8 +71,9 @@ export interface MissionTargetEvaluation {
   /** Human-readable reason for a non-active outcome. */
   reason?: string;
   /**
-   * A deadline the TYPE derives when the Mission carries none (a deliverable's
-   * `plannedDue`). Persisted by the engine; never re-derived from text.
+   * A deadline the TYPE derives when the Mission carries none (an RFI's
+   * `responseDue`, a deliverable's `plannedDue`). Persisted by the engine; never
+   * re-derived from text.
    */
   derivedDeadlineAt?: number | null;
 }
@@ -152,10 +153,16 @@ export const MISSION_REGISTRY: readonly MissionRegistryEntry[] = [
           reason: `is ${status} — the objective can no longer be met by waiting`,
         };
       }
-      return { outcome: 'still_active', observedStatus: status };
+      // Still open: the deadline is the RFI's OWN response date unless the
+      // Mission was created with an explicit one (the chat tool's `deadlineAt`),
+      // so re-dating the RFI is followed automatically — the same rule the
+      // deliverable type applies to `plannedDue`. Without this the RFI type
+      // never deadline-escalated at all.
+      const responseDue =
+        typeof rfi?.responseDue === 'number' && rfi.responseDue > 0 ? rfi.responseDue : null;
+      return { outcome: 'still_active', observedStatus: status, derivedDeadlineAt: responseDue };
     },
-  },
-  {
+  },  {
     kind: 'deliverable_issuance',
     label: 'Deliverable issuance',
     targetType: 'deliverable',
@@ -224,6 +231,7 @@ export interface MissionTargetLike {
   rfiNo?: string | null;
   rfiNumber?: string | null;
   subject?: string | null;
+  responseDue?: number | null;
   // Deliverable
   title?: string | null;
   code?: string | null;
