@@ -78,7 +78,56 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
         lastUpdated: '2024-12-26'
     },
 
+    // ── Gemini 3.x on OpenRouter — the models this app actually ships ────────
+    //
+    // These were ABSENT, so `getModelPricing('openrouter', 'google/gemini-3.1-
+    // flash-lite')` fell through to the provider-wide "cheapest option" fallback
+    // and priced the live Atlas model at google/gemini-flash-1.5's 2024 rate:
+    // $0.000075/1k in + $0.0003/1k out. The real Flash-Lite rate is 3.3x the
+    // input and 5x the output, so every reported cost was a large undercount and
+    // any Flash-Lite vs 3.8 comparison built on it was meaningless.
+    //
+    // Source: https://openrouter.ai/api/v1/models (public, no auth), read
+    // 2026-09-21. Rates are per 1k tokens and kept SEPARATE — a single blended
+    // rate cannot represent a model whose output is 6x its input.
+    'openrouter:google/gemini-3.1-flash-lite': {
+        inputPer1k: 0.00025,
+        outputPer1k: 0.0015,
+        currency: 'USD',
+        lastUpdated: '2026-09-21'
+    },
+    'openrouter:google/gemini-3.8-flash': {
+        inputPer1k: 0.00075,
+        outputPer1k: 0.00375,
+        currency: 'USD',
+        lastUpdated: '2026-09-21'
+    },
+    'openrouter:google/gemini-3.5-flash': {
+        inputPer1k: 0.0015,
+        outputPer1k: 0.009,
+        currency: 'USD',
+        lastUpdated: '2026-09-21'
+    },
+
     // Gemini Direct Models
+    'gemini:gemini-3.1-flash-lite': {
+        inputPer1k: 0.00025,
+        outputPer1k: 0.0015,
+        currency: 'USD',
+        lastUpdated: '2026-09-21'
+    },
+    'gemini:gemini-3.8-flash': {
+        inputPer1k: 0.00075,
+        outputPer1k: 0.00375,
+        currency: 'USD',
+        lastUpdated: '2026-09-21'
+    },
+    'gemini:gemini-3.5-flash': {
+        inputPer1k: 0.0015,
+        outputPer1k: 0.009,
+        currency: 'USD',
+        lastUpdated: '2026-09-21'
+    },
     'gemini:gemini-2.0-flash-exp': {
         inputPer1k: 0.0001,
         outputPer1k: 0.0004,

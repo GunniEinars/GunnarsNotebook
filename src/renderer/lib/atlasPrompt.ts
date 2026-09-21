@@ -33,6 +33,9 @@ import surfaceCloud from '@renderer/directives/surface_cloud.md?raw';
 import surfaceNotebook from '@renderer/directives/surface_notebook.md?raw';
 import appGuide from '@renderer/directives/atlas_app.md?raw';
 import { renderToolCatalog } from './toolCatalog';
+// Importing the barrel is what REGISTERS the built-in Skills, so the routing
+// guidance below is rendered from a populated registry rather than an empty one.
+import { renderSkillRouting } from './skills';
 
 export type AtlasMode = 'local' | 'cloud';
 
@@ -168,9 +171,15 @@ export function atlasPromptSections(
   // constraint actually removed something), so cloud must read this
   // parameter exactly like local does; only the BUDGET reasoning differs,
   // never whether a caller-supplied subset is honoured.
+  // The catalogue says what exists; the Skill routing says what to CALL for the
+  // two professional procedures the app ships. Rendered from the Skill registry
+  // (each Skill declares its own `routingHints`) so it cannot drift from the
+  // executor, and appended INSIDE the same static section so the cache
+  // ordering above is unchanged.
+  const skillRouting = renderSkillRouting();
   sections.push({
     name: 'tools',
-    text: `# Tools\n\n${renderToolCatalog(mode, options.toolSubset)}`,
+    text: `# Tools\n\n${renderToolCatalog(mode, options.toolSubset)}${skillRouting ? `\n\n${skillRouting}` : ''}`,
   });
 
   // Volatile — always last.

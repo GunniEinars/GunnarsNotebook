@@ -31,7 +31,10 @@ import {
   calculateOpenRouterCost,
   calculateGeminiTokens,
   calculateGeminiCost,
+  openRouterUsage,
+  geminiUsage,
   recordStreamPerformance,
+  type ProviderUsage,
 } from './aiPerformanceTracker';
 import { isRetryableCloudFailure } from './cloudErrors';
 
@@ -147,6 +150,12 @@ export interface CloudChatOptions {
    * OpenRouter and Gemini support this; OllamaAdapter silently ignores it.
    */
   images?: string[];
+  /**
+   * Provider-reported token usage from a STREAM, delivered as the transport
+   * reports it. A generator cannot return a value, so the adapter collects this
+   * and the accounting uses it instead of estimating from output length.
+   */
+  onUsage?: (usage: { inputTokens: number; outputTokens: number }) => void;
 }
 
 export interface CloudResponse {
@@ -536,7 +545,8 @@ class OpenRouterAdapter implements CloudService {
       () => openRouterService.chat(prompt, systemPrompt, options as OpenRouterChatOptions),
       (response) => calculateOpenRouterTokens(response) || 0,
       (response) =>
-        calculateOpenRouterCost(response, options?.model || openRouterService.getModel()) || 0
+        calculateOpenRouterCost(response, options?.model || openRouterService.getModel()) || 0,
+      (response) => (openRouterUsage(response).reported ? openRouterUsage(response).inputTokens : undefined)
     );
   }
 
@@ -552,12 +562,17 @@ class OpenRouterAdapter implements CloudService {
     const startedAt = Date.now();
     let responseText = '';
     let failure: unknown;
+    // Provider-reported split, when the transport supplies it. Absent → the
+    // accounting falls back to an output-only estimate and says so.
+    let reported: ProviderUsage | undefined;
 
     try {
-      for await (const chunk of openRouterService.streamChat(
-        messages,
-        options as OpenRouterChatOptions
-      )) {
+      for await (const chunk of openRouterService.streamChat(messages, {
+        ...(options as OpenRouterChatOptions),
+        onUsage: (u) => {
+          reported = { ...u, reported: true };
+        },
+      })) {
         responseText += chunk;
         yield chunk;
       }
@@ -565,14 +580,12 @@ class OpenRouterAdapter implements CloudService {
       failure = error;
       throw error;
     } finally {
-      const usage = { usage: { total_tokens: Math.ceil(responseText.length / 4) } };
       void recordStreamPerformance({
         provider: 'openrouter',
         model,
         responseTimeMs: Date.now() - startedAt,
         responseText,
-        tokens: calculateOpenRouterTokens(usage) || 0,
-        costUsd: calculateOpenRouterCost(usage, model) || 0,
+        usage: reported,
         error: failure,
       }).catch(console.warn); // never throw from a finally
     }
@@ -626,7 +639,8 @@ class GeminiAdapter implements CloudService {
       'chat',
       () => geminiService.chat(prompt, systemPrompt, options as GeminiChatOptions),
       (response) => calculateGeminiTokens(response) || 0,
-      (response) => calculateGeminiCost(response, options?.model || geminiService.getModel()) || 0
+      (response) => calculateGeminiCost(response, options?.model || geminiService.getModel()) || 0,
+      (response) => (geminiUsage(response).reported ? geminiUsage(response).inputTokens : undefined)
     );
   }
 
@@ -639,12 +653,15 @@ class GeminiAdapter implements CloudService {
     const startedAt = Date.now();
     let responseText = '';
     let failure: unknown;
+    let reported: ProviderUsage | undefined;
 
     try {
-      for await (const chunk of geminiService.streamChat(
-        messages,
-        options as GeminiChatOptions
-      )) {
+      for await (const chunk of geminiService.streamChat(messages, {
+        ...(options as GeminiChatOptions),
+        onUsage: (u) => {
+          reported = { ...u, reported: true };
+        },
+      })) {
         responseText += chunk;
         yield chunk;
       }
@@ -652,14 +669,12 @@ class GeminiAdapter implements CloudService {
       failure = error;
       throw error;
     } finally {
-      const usage = { usage: { totalTokenCount: Math.ceil(responseText.length / 4) } };
       void recordStreamPerformance({
         provider: 'gemini',
         model,
         responseTimeMs: Date.now() - startedAt,
         responseText,
-        tokens: calculateGeminiTokens(usage) || 0,
-        costUsd: calculateGeminiCost(usage, model) || 0,
+        usage: reported,
         error: failure,
       }).catch(console.warn); // never throw from a finally
     }

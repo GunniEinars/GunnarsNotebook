@@ -25,6 +25,8 @@ export {
   extractReferences,
   detectLanguage,
   groupKeysFor,
+  hasExplicitWriteRequest,
+  isReviewOnlyTurn,
   REGISTERS,
   CLAIMED_GROUP_KEYS,
 } from './intent';
@@ -45,6 +47,13 @@ export { selectTools, applyWriteKindConstraint, FLOOR_TOOLS, MIN_TOOLS } from '.
 export type { ToolSelection, SelectionOptions } from './toolSelection';
 
 export { preflightEntities, renderPreflight, preflightProject, renderProjectPreflight } from './entityPreflight';
+
+export {
+  deriveTurnMutationPolicy,
+  isProjectScopedTool,
+  reviewTurnRefusal,
+} from './turnPolicy';
+export type { TurnMutationPolicy } from './turnPolicy';
 
 export {
   checkTurnClaim,

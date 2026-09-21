@@ -1746,17 +1746,22 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
       expect(rows.task[0].startDate).toBe(past);
     });
 
-    it('log_email (a resolveProjectRef WRITE tool) DEGRADES to unscoped rather than hard-refusing — deliberate, matches its existing F-6 contract', async () => {
-      // Unlike the hard-refuse tools above, log_email/schedule_reminder/
-      // link_entities already treat "cannot be certain" as "file it
-      // unscoped, don't block the write" (F-6) — proven for a disagreeing
-      // TRUSTED id in section T. Ambiguous/unresolved SCOPE is the same
-      // kind of uncertainty, so the existing degrade-on-uncertainty
-      // fallthrough in `resolveProjectRef` is left to handle it unchanged:
-      // the lone id is no longer wrongly "resolved" (matchProjectIdentity's
-      // scope check fires first), so it falls through to `{ok:true,
-      // id:undefined}` — the email is logged, just with no project tag,
-      // never attached to the wrong one.
+    it('log_email is REFUSED on an ambiguous turn too — the turn-level veto is stronger than the old degrade', async () => {
+      // CHANGED DELIBERATELY. `log_email` / `schedule_reminder` /
+      // `link_entities` are the three `resolveProjectRef` writers that
+      // DEGRADE on uncertainty rather than refuse (F-6): a lone disagreeing
+      // id or name files the row unscoped instead of blocking it. That
+      // contract still holds for the uncertainty those three were designed
+      // for, and `resolveProjectRef` is untouched.
+      //
+      // What changed is that AMBIGUOUS TURN SCOPE is a different, stronger
+      // signal: the app has deterministically established that the request
+      // names more than one real project. A rule under which the same turn
+      // may file an email but may not create a note has no coherent story,
+      // and "file it unscoped, don't block the write" hands the user a row
+      // they must later find and re-file — the same class of junk the
+      // create_task defect produced. So the turn-level veto sits ABOVE that
+      // degradation and refuses.
       const { toolExecutor } = await import('../lib/toolExecutor');
       const res = await toolExecutor.execute(
         {
@@ -1766,10 +1771,9 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
         },
         { sessionId: 's', projectScope: ambiguousScope }
       );
-      expect(res.metadata?.notApplied).toBeUndefined();
-      const write = created.find((c) => c.channel === 'emailIntel:create');
-      expect(write).toBeDefined();
-      expect(write?.data.projectId).toBeUndefined();
+      expect(res.metadata?.notApplied).toBe(true);
+      expect(res.content).toMatch(/more than one project/i);
+      expect(created.find((c) => c.channel === 'emailIntel:create')).toBeUndefined();
     });
   });
 

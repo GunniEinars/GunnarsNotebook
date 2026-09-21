@@ -28,7 +28,7 @@ import { explainCloudFailure } from './cloudErrors';
 import { appError } from '../store/useLogStore';
 import { renderWorkingSet, clearWorkingSet, WORKING_SET_CAP } from './workingSet';
 import { appLog, appWarn } from '../store/useLogStore';
-import type { TurnIntent, ProjectScopeState } from './atlasRuntime';
+import type { TurnIntent, ProjectScopeState, TurnMutationPolicy } from './atlasRuntime';
 import {
   checkTurnClaim,
   fabricationNotice,
@@ -36,6 +36,7 @@ import {
   unattemptedWriteNotice,
   shouldEscalateAfterLocal,
   classifyTurn,
+  deriveTurnMutationPolicy,
   routeTurn,
   selectTools,
   preflightEntities,
@@ -1194,6 +1195,18 @@ export class AgentController {
     // `turnIntent` is computed once here and reused for tool selection and
     // entity preflight, so the classification cost is paid a single time.
     const turnIntent = classifyTurn(cleanMessage);
+
+    // What this turn may change, derived from the user's own message — never
+    // from the model. Threaded into every tool call the turn makes so a
+    // review/analysis request cannot silently mutate the project.
+    const turnMutationPolicy = deriveTurnMutationPolicy(cleanMessage, turnIntent);
+    if (!turnMutationPolicy.projectWritesAllowed) {
+      appLog(
+        '[Atlas]',
+        'Turn is read/review only — project-scoped writes are blocked for this turn'
+      );
+    }
+
     const routing = routeTurn({
       aiProvider,
       cloudConfigured: getCloudServiceWithFallback().isConfigured(),
@@ -1242,6 +1255,7 @@ export class AgentController {
       documentMode: hasInlineDocContext,
       userMessage: cleanMessage,
       intent: turnIntent,
+      mutationPolicy: turnMutationPolicy,
     });
 
     // Optionally add RAG context for document queries
@@ -2098,6 +2112,11 @@ export class AgentController {
             sessionId: convId,
             turnId,
             projectId: context.projectId,
+            // The LLM-failure fallback is still this turn's write authority.
+            projectScope: namedProject,
+            mutationPolicy: turnMutationPolicy,
+            namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
+            namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
           });
           executedToolCalls.push({ name: toolName, args: toolArgs, resultMetadata: toolResult.metadata });
 
@@ -2265,6 +2284,7 @@ export class AgentController {
             namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
             namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
             projectScope: namedProject,
+            mutationPolicy: turnMutationPolicy,
           });
           executedToolCalls.push({
             name: toolCall.name,
@@ -2465,6 +2485,7 @@ User's original request: "${message}"`;
                 namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
                 namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
                 projectScope: namedProject,
+                mutationPolicy: turnMutationPolicy,
               });
               executedToolCalls.push({
                 name: toolCall.name,
@@ -2657,6 +2678,39 @@ User's original request: "${message}"`;
   /**
    * Helper to execute action (refactored from processRequest)
    */
+  /**
+   * This turn's project scope and write permission, from the user's message.
+   *
+   * The SAME two inputs the streaming LLM path threads into every tool call.
+   * The deterministic paths (regex `checkDirectCRUD` / `checkDirectTool` /
+   * proactive matches, which never reach the model) call this so they cannot be
+   * a way around the turn-level veto.
+   *
+   * This is the actual root cause of the ambiguous-project defect: the fast path
+   * ran `create_task` with the whole sentence as the title and the ACTIVE project
+   * as the scope, in under 100 ms, with no model involved at all. Nothing
+   * prompt-level could have caught it, and the earlier reading of the symptom as
+   * "the model ignores the ambiguity hint" was wrong about the mechanism while
+   * accidentally correct about the guarantee.
+   */
+  private async deriveTurnWriteAuthority(userInput: string): Promise<{
+    projectScope: ProjectScopeState;
+    mutationPolicy: TurnMutationPolicy;
+    namedProjectId?: string;
+    namedProjectName?: string;
+  }> {
+    const intent = classifyTurn(userInput);
+    const projectScope = await preflightProject(userInput, intent).catch(
+      () => ({ kind: 'none' }) as ProjectScopeState
+    );
+    return {
+      projectScope,
+      mutationPolicy: deriveTurnMutationPolicy(userInput, intent),
+      namedProjectId: projectScope.kind === 'trusted' ? projectScope.projectId : undefined,
+      namedProjectName: projectScope.kind === 'trusted' ? projectScope.projectName : undefined,
+    };
+  }
+
   private async executeAction(
     action: string,
     parameters: any,
@@ -2842,8 +2896,26 @@ User's original request: "${message}"`;
       args: parameters || {},
     };
 
+    // A deterministic write obeys the same turn authority as a model-issued one.
+    // Reads skip the extra `project:list` — nothing about them can be mis-scoped.
+    const authority = isWriteOperationName(toolCall.name)
+      ? await this.deriveTurnWriteAuthority(userInput)
+      : null;
+
     try {
-      const toolResult = await toolExecutor.execute(toolCall, { sessionId: sessionId || 'system', turnId, projectId: context.projectId });
+      const toolResult = await toolExecutor.execute(toolCall, {
+        sessionId: sessionId || 'system',
+        turnId,
+        projectId: context.projectId,
+        ...(authority
+          ? {
+              projectScope: authority.projectScope,
+              mutationPolicy: authority.mutationPolicy,
+              namedProjectId: authority.namedProjectId,
+              namedProjectName: authority.namedProjectName,
+            }
+          : {}),
+      });
       this.logToolOperation(
         sessionId || 'system',
         toolName || 'unknown',
@@ -3059,10 +3131,23 @@ User's original request: "${message}"`;
         args: proactiveMatch.args || {},
       };
 
+      // A deterministic write obeys the same turn authority as a model-issued one.
+      const proactiveAuthority = isWriteOperationName(toolCall.name)
+        ? await this.deriveTurnWriteAuthority(userInput)
+        : null;
+
       try {
         const toolResult = await toolExecutor.execute(toolCall, {
           sessionId: sessionId || 'system',
           projectId: context.projectId,
+          ...(proactiveAuthority
+            ? {
+                projectScope: proactiveAuthority.projectScope,
+                mutationPolicy: proactiveAuthority.mutationPolicy,
+                namedProjectId: proactiveAuthority.namedProjectId,
+                namedProjectName: proactiveAuthority.namedProjectName,
+              }
+            : {}),
         });
         this.logToolOperation(
           sessionId || 'system',
@@ -3096,10 +3181,23 @@ User's original request: "${message}"`;
         args: directToolMatch.args,
       };
 
+      // A deterministic write obeys the same turn authority as a model-issued one.
+      const directAuthority = isWriteOperationName(toolCall.name)
+        ? await this.deriveTurnWriteAuthority(userInput)
+        : null;
+
       try {
         const toolResult = await toolExecutor.execute(toolCall, {
           sessionId: sessionId || 'system',
           projectId: context.projectId,
+          ...(directAuthority
+            ? {
+                projectScope: directAuthority.projectScope,
+                mutationPolicy: directAuthority.mutationPolicy,
+                namedProjectId: directAuthority.namedProjectId,
+                namedProjectName: directAuthority.namedProjectName,
+              }
+            : {}),
         });
         this.logToolOperation(
           sessionId || 'system',
@@ -4581,7 +4679,13 @@ DO NOT respond in English or any other language under any circumstances.`;
   private async buildAssistantPrompt(
     routingContext: RoutingContext,
     policy?: ModePolicy,
-    opts?: { documentMode?: boolean; userMessage?: string; intent?: TurnIntent }
+    opts?: {
+      documentMode?: boolean;
+      userMessage?: string;
+      intent?: TurnIntent;
+      /** What this turn may change — see `atlasRuntime/turnPolicy.ts`. */
+      mutationPolicy?: TurnMutationPolicy;
+    }
   ): Promise<string> {
     const { date, time, tomorrow, dayOfWeek, nextDays } = getCurrentDateTime();
     const languageRule = this.buildLanguageRule();
@@ -4665,6 +4769,10 @@ DO NOT respond in English or any other language under any circumstances.`;
         target: mode,
         intent: opts.intent,
         available: mode === 'local' ? getLocalChatTools() : getChatTools(),
+        // The review-turn constraint rides the same channel as the write-kind
+        // one, and for the same reason: a turn that did not ask for a change
+        // must not be offered a project-scoped write to reach for.
+        mutationPolicy: opts.mutationPolicy,
       });
       if (!selection.full) {
         toolSubset = new Set(selection.tools.map((t) => t.function.name));

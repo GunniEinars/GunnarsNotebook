@@ -1,0 +1,157 @@
+/**
+ * What this TURN is allowed to change — derived from the user's own message and
+ * the app's own project preflight, never from the model's output.
+ *
+ * Two live defects, one missing concept. Both are the same shape: the model was
+ * offered a project-scoped write on a turn where the app already knew the write
+ * had no legitimate target or had not been asked for.
+ *
+ *   1. The message named two real projects, `preflightProject` returned
+ *      `ambiguous`, the prompt told the model to ask which one — and the model
+ *      called `create_task` with no project on it. The call carried no project
+ *      reference, so the active route became the scope and a spurious task
+ *      landed in the project the user was merely looking at. R-1 already
+ *      threads that `ProjectScopeState` into every tool call; nothing vetoed
+ *      the write with it.
+ *
+ *   2. Asked to REVIEW deadlines or RFI impact, the model sometimes logged an
+ *      unrequested `create_risk` and skipped the requested analysis entirely.
+ *      "Review these records" is not "mutate the project".
+ *
+ * The invariant, stated once:
+ *
+ *   > A read/review/analysis turn is non-mutating unless the user's message
+ *   > itself asks for a change.
+ *
+ * Deliberately NOT a new policy engine. `ProjectScopeState` was already the
+ * turn's message-derived scope, `checkScopeBlocksWrite` was already its refusal,
+ * `isWriteOperationName` was already the write predicate, and `REGISTERS` was
+ * already the register vocabulary. This module adds only the missing half:
+ * which of those writes are PROJECT-scoped, and whether this turn may do them.
+ *
+ * Pure: no IPC, no store reads.
+ */
+
+import { toolGroupKey } from '../toolCatalog';
+import { isWriteOperationName } from '../writePredicate';
+import { REGISTERS, isReviewOnlyTurn, type RegisterId, type TurnIntent } from './intent';
+
+/**
+ * Registers whose rows always belong to exactly one project.
+ *
+ * Derived, not hand-listed: `REGISTERS` owns the register→group-key vocabulary
+ * (`toolGroupKey` groups a tool the same way `toolCatalog` does), so adding a
+ * tool to a register puts it under this rule with no second edit.
+ *
+ * Deliberately EXCLUDED, because a row here is not a project's row:
+ * `project` itself (a project is the container, and `update_project` is already
+ * gated by its own unconditional `checkScopeBlocksWrite`), `contact` (rows carry
+ * a `projects` array and may be portfolio-wide), `notebook` (a knowledge base,
+ * not a register row), `reminder` and `link` (schedule intents and graph edges).
+ * Blocking those on a review turn would be over-reach with no defect behind it.
+ */
+const PROJECT_SCOPED_REGISTERS: ReadonlySet<RegisterId> = new Set<RegisterId>([
+  'task',
+  'calendar',
+  'note',
+  'rfi',
+  'risk',
+  'changeOrder',
+  'submittal',
+  'transmittal',
+  'procurement',
+  'coordination',
+  'deliverable',
+  'meeting',
+  'email',
+  'finance',
+  'costEstimate',
+  'photo',
+  'schedule',
+]);
+
+/** Every group key that belongs to a project-scoped register. */
+const PROJECT_SCOPED_GROUP_KEYS: ReadonlySet<string> = new Set(
+  REGISTERS.filter((r) => PROJECT_SCOPED_REGISTERS.has(r.id)).flatMap((r) => r.groupKeys)
+);
+
+/**
+ * Project-scoped writes whose NAME carries no write prefix, so
+ * `isWriteOperationName` does not see them: `reschedule_project` moves task
+ * dates across the dependency graph and is a write, and the schedule register
+ * already claims its group key explicitly. Kept tiny and named, because the
+ * alternative — a hand-kept list of every write — is the drift this repo keeps
+ * deleting.
+ */
+const PREFIXLESS_PROJECT_WRITES: ReadonlySet<string> = new Set(['reschedule_project']);
+
+/**
+ * Is this tool an effect on ONE project's rows?
+ *
+ * Both halves are required. Group membership alone is not enough: `list_tasks`
+ * and `get_project_context` group with the task register but are reads, and
+ * `toolGroupKey` strips a `list_` verb exactly like a `create_` one — so a
+ * group-only test claimed every read too (caught by
+ * `turnMutationPolicy.test.ts`, which asserts reads are never vetoed).
+ *
+ * `update_tasks` groups with `task` (the group key singularises a trailing `s`),
+ * so the batch update is covered by the same rule as the single one — which is
+ * the point of deriving it rather than listing tool names.
+ */
+export function isProjectScopedTool(name: string): boolean {
+  if (!name) return false;
+  if (!isWriteOperationName(name) && !PREFIXLESS_PROJECT_WRITES.has(name)) return false;
+  return PROJECT_SCOPED_GROUP_KEYS.has(toolGroupKey(name));
+}
+
+export interface TurnMutationPolicy {
+  /** May this turn perform project-scoped writes at all? */
+  projectWritesAllowed: boolean;
+  /** Why not, when it may not. */
+  reason?: 'review-turn';
+  /** One truthful sentence for the refusal, naming what to do instead. */
+  detail?: string;
+}
+
+/**
+ * Derive the turn's permission from the user's message.
+ *
+ * `intent` is accepted so the caller's already-computed classification is
+ * reused rather than re-derived, but the decision itself turns on
+ * `hasExplicitWriteRequest` — which is intentionally broader than
+ * `intent.verb === 'write'` (see that function) and is the only test that
+ * distinguishes "review these registers" from "review and create a follow-up".
+ */
+/**
+ * One message, used whether the refusal comes from the derived policy or from a
+ * policy constructed without one — so a review turn can never produce a
+ * contentless "Nothing was changed." with no explanation.
+ */
+export const REVIEW_TURN_DETAIL =
+  'This was a read/review request and did not ask for a change, so no project data was written. ' +
+  'Atlas can propose the change instead of making it — ask for it explicitly (for example ' +
+  '"create a task …" or "log this as a risk") and it will be applied on the next turn. ' +
+  'Nothing was changed.';
+
+export function deriveTurnMutationPolicy(message: string, _intent: TurnIntent): TurnMutationPolicy {
+  // DEFAULT ALLOW; refuse only when the message names a review.
+  //
+  // The inverse — deny whenever no write verb is present — was tried and the
+  // full end-to-end suite broke on it: `RFI-ASH er enn í vinnslu` reports a
+  // status change without an imperative, and it was refused along with
+  // `AF-102 er í vinnslu` and `AF-102 samþykkt`. A rule that turns a legitimate
+  // status update into "nothing was changed" is worse than the unsolicited
+  // write it was meant to prevent, and this language pair reports state far
+  // more often than it issues commands.
+  if (!isReviewOnlyTurn(message)) return { projectWritesAllowed: true };
+  return {
+    projectWritesAllowed: false,
+    reason: 'review-turn',
+    detail: REVIEW_TURN_DETAIL,
+  };
+}
+
+/** The refusal returned when a review-only turn nevertheless attempts a write. */
+export function reviewTurnRefusal(policy: TurnMutationPolicy): string {
+  return policy.detail ?? REVIEW_TURN_DETAIL;
+}

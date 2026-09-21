@@ -120,6 +120,18 @@ const hybrid = (message: string, extra: Partial<Parameters<typeof routeTurn>[0]>
     ...extra,
   });
 
+/**
+ * Hybrid with a USABLE local measurement (local measured fast).
+ *
+ * The shape rules below only decide anything once there is something to decide
+ * WITH — with no latency history at all, hybrid now bootstraps to cloud (see
+ * the bootstrap describe block). Supplying a fast measurement is what puts
+ * these tests in steady state, which is the state they are about: does the
+ * SHAPE of the work escalate?
+ */
+const hybridSteady = (message: string, extra: Partial<Parameters<typeof routeTurn>[0]> = {}) =>
+  hybrid(message, { localTtf: { ema: 900, sampleCount: 12 }, ...extra });
+
 describe('routing — a fixed provider is not a suggestion', () => {
   it('local-only stays local even for work local will struggle with', () => {
     // The user chose offline. Spending their cloud credit behind their back is
@@ -146,34 +158,34 @@ describe('routing — a fixed provider is not a suggestion', () => {
 
 describe('routing — hybrid decides on the SHAPE of the work', () => {
   it('keeps a single-step write local', () => {
-    const d = hybrid('lokaðu RFI-004');
+    const d = hybridSteady('lokaðu RFI-004');
     expect(d.target).toBe('local');
     expect(d.wasJudgement).toBe(true);
   });
 
   it('escalates a batch write to cloud — the case that used to go local and fail', () => {
-    const d = hybrid('lokaðu öllum svöruðum fyrirspurnum');
+    const d = hybridSteady('lokaðu öllum svöruðum fyrirspurnum');
     expect(d.target).toBe('cloud');
     expect(d.reason).toMatch(/multi-step/);
   });
 
   it('escalates a comparison', () => {
-    expect(hybrid('berðu saman áætlanirnar tvær').target).toBe('cloud');
+    expect(hybridSteady('berðu saman áætlanirnar tvær').target).toBe('cloud');
   });
 
   it('escalates a document question', () => {
-    expect(hybrid('hvað segir útboðsskjalið um steypu?').target).toBe('cloud');
+    expect(hybridSteady('hvað segir útboðsskjalið um steypu?').target).toBe('cloud');
   });
 
   it('escalates a long briefing', () => {
     const long = 'ég var að koma af fundi og '.repeat(12);
-    expect(hybrid(long).score).toBeGreaterThanOrEqual(1);
+    expect(hybridSteady(long).score).toBeGreaterThanOrEqual(1);
   });
 
   it('does NOT escalate merely because a document is attached to a trivial question', () => {
     // The old rule routed on exactly this and nothing else. Attaching a file to
     // "takk" is not a reason to spend a cloud call... but a real doc question is.
-    const trivial = hybrid('takk', { hasInlineDocContext: false });
+    const trivial = hybridSteady('takk', { hasInlineDocContext: false });
     expect(trivial.target).toBe('local');
   });
 
@@ -214,14 +226,19 @@ describe('routing — local must answer fast enough to be worth choosing', () =>
     expect(hybrid('lokaðu RFI-004', { localTtf: FAST }).target).toBe('local');
   });
 
-  it('ignores a measurement taken from too few samples', () => {
+  it('does not trust a measurement taken from too few samples — and bootstraps', () => {
+    // One sample is not evidence. The measurement is ignored, so this is the
+    // bootstrap case, not the steady state — see the block below.
     const d = hybrid('lokaðu RFI-004', { localTtf: { ema: 90_000, sampleCount: 1 } });
-    expect(d.target).toBe('local');
+    expect(d.target).toBe('cloud');
+    expect(d.reason).toMatch(/bootstrap|no usable local latency/i);
   });
 
-  it('falls back to shape-only scoring when there is no measurement yet', () => {
-    expect(hybrid('lokaðu RFI-004', { localTtf: null }).target).toBe('local');
-    expect(hybrid('lokaðu RFI-004').target).toBe('local');
+  it('keeps a single-step write local once local has been MEASURED fast', () => {
+    // Steady state is unchanged: with enough fast samples the shape rule owns
+    // the decision again, which is the whole point of measuring rather than
+    // assuming.
+    expect(hybrid('lokaðu RFI-004', { localTtf: FAST }).target).toBe('local');
   });
 
   it('never overrides an explicit local-only choice, however slow', () => {
@@ -243,6 +260,50 @@ describe('routing — local must answer fast enough to be worth choosing', () =>
 
   it('names the measured latency in the reason, so the decision is inspectable', () => {
     expect(hybrid('lokaðu RFI-004', { localTtf: SLOW }).reason).toMatch(/90s/);
+  });
+});
+
+/**
+ * HYBRID BOOTSTRAP — absence of latency evidence is not evidence of speed.
+ *
+ * Certified live before this: with no latency history at all, a one-line
+ * "reply with exactly X" scored 0, went to the CPU 4B, and took **128 seconds**
+ * — twice. Correct by the shape rule and, as a first interaction, impossible to
+ * tell apart from a broken app. The measured local baseline on this machine is
+ * 100–140 s first token, so the conservative prior is cloud until the local
+ * model has actually been measured.
+ */
+describe('routing — hybrid bootstrap', () => {
+  it('sends a trivial interactive turn to cloud while there is no latency history', () => {
+    const d = hybrid('Reply with exactly: OK');
+    expect(d.target).toBe('cloud');
+    expect(d.reason).toMatch(/bootstrap|no usable local latency/i);
+    expect(d.wasJudgement).toBe(true);
+  });
+
+  it('treats an explicit null measurement the same way', () => {
+    expect(hybrid('takk', { localTtf: null }).target).toBe('cloud');
+  });
+
+  it('still stays local when cloud is not configured — the prior never invents a provider', () => {
+    const d = hybrid('takk', { cloudConfigured: false });
+    expect(d.target).toBe('local');
+    expect(d.reason).toMatch(/no cloud credentials/i);
+  });
+
+  it('never overrides an explicit local-only choice during bootstrap', () => {
+    const d = routeTurn({
+      aiProvider: 'ollama',
+      cloudConfigured: true,
+      intent: classifyTurn('takk'),
+    });
+    expect(d.target).toBe('local');
+    expect(d.reason).toMatch(/local-only/i);
+  });
+
+  it('leaves the shape rule able to escalate on its own once measured', () => {
+    const fast = { ema: 900, sampleCount: 12 };
+    expect(hybrid('lokaðu öllum svöruðum fyrirspurnum', { localTtf: fast }).target).toBe('cloud');
   });
 });
 
@@ -660,10 +721,21 @@ describe('agentController wires the runtime, and gates tools on the EXECUTION ta
     expect(src).toContain("const useCloud = routing.target === 'cloud'");
   });
 
-  it('classifies the turn once and reuses it', () => {
+  it('classifies the turn once per path and reuses it', () => {
     // Classification is cheap but not free, and three consumers need the same
-    // answer — a second classifyTurn call would risk them disagreeing.
-    expect(src.split('classifyTurn(').length - 1).toBe(1);
+    // answer — a second classifyTurn call WITHIN one path would risk them
+    // disagreeing with each other.
+    //
+    // The LLM path classifies once into `turnIntent` and reuses it for routing,
+    // tool selection, the row preflight and the claim check. The deterministic
+    // fast paths (`deriveTurnWriteAuthority`) classify the same text with the
+    // same PURE function, because they run BEFORE `turnIntent` exists and return
+    // before it would ever be used — two consumers that never coexist in one
+    // turn, over an identical input, so they cannot disagree. The count is
+    // pinned so a third call site still has to justify itself.
+    expect(src.split('classifyTurn(').length - 1).toBe(2);
+    expect(src).toContain('const turnIntent = classifyTurn(');
+    expect(src).toContain('const intent = classifyTurn(userInput);');
   });
 
   it('actually CALLS every decision the runtime exports — not just exports it', () => {

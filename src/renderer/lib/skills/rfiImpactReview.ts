@@ -159,20 +159,79 @@ function extractJsonObject(text: string): unknown | null {
  * available, else local, with fallback) via `aiRouting.cloudAvailable()` —
  * never re-deriving that decision by hand (brief §17).
  */
-async function callBoundedModel(userPrompt: string): Promise<string> {
+async function callBoundedModel(
+  userPrompt: string,
+  maxTokens = 1800,
+  strictJsonOnly = false
+): Promise<string> {
+  const prompt = strictJsonOnly
+    ? `${userPrompt}\n\nIMPORTANT: your previous reply was not valid JSON. Reply with the JSON object and NOTHING else — no prose, no code fence, no trailing commentary.`
+    : userPrompt;
   if (cloudAvailable()) {
     try {
-      const res = await getCloudServiceWithFallback().chat(userPrompt, SYSTEM_PROMPT, {
+      const res = await getCloudServiceWithFallback().chat(prompt, SYSTEM_PROMPT, {
         temperature: 0.1,
-        maxTokens: 1800,
+        maxTokens,
       });
       return res.response ?? '';
     } catch (e) {
       appWarn('[Skill:rfi_impact_review]', 'Cloud inference failed — falling back to local', { error: String(e) });
     }
   }
-  const res = await ollamaService.executeChatRequest(userPrompt, SYSTEM_PROMPT, undefined, MODELS.foreground);
+  const res = await ollamaService.executeChatRequest(prompt, SYSTEM_PROMPT, undefined, MODELS.foreground);
   return res.content ?? '';
+}
+
+/**
+ * Parse and fully validate one model reply, or throw an `invalid_output` error.
+ *
+ * Extracted so the retry below re-runs EXACTLY the same deterministic checks.
+ * Every one of them is a reason to reject, never a partial trust: a reply that
+ * invents an id, repeats one, or omits an RFI is not a usable review, and an
+ * omitted RFI is not evidence of "no impact".
+ */
+type ModelFindings = z.infer<typeof modelOutputSchema>['findings'];
+
+function validateModelOutput(
+  raw: string,
+  validRfiIds: Set<string>,
+  validTaskIds: Set<string>
+): { findings: ModelFindings } {
+  const candidate = extractJsonObject(raw);
+  if (candidate === null) {
+    throw new Error(`invalid_output: model did not return parseable JSON (got: ${raw.slice(0, 160)})`);
+  }
+
+  // Validated against the MODEL's own shape — not the final output shape. The
+  // derived fields (`label`, `reviewSummary`, `truncated`) do not exist yet and
+  // are never asked of the model.
+  const structural = modelOutputSchema.safeParse(candidate);
+  if (!structural.success) {
+    throw new Error(`invalid_output: ${structural.error.message}`);
+  }
+
+  const seenRfiIds = new Set<string>();
+  for (const f of structural.data.findings) {
+    if (!validRfiIds.has(f.rfiId)) {
+      throw new Error(`invalid_output: referenced unknown RFI id "${f.rfiId}"`);
+    }
+    if (seenRfiIds.has(f.rfiId)) {
+      throw new Error('invalid_output: the model returned more than one finding for the same RFI');
+    }
+    seenRfiIds.add(f.rfiId);
+    for (const taskId of f.affectedTaskIds) {
+      if (!validTaskIds.has(taskId)) {
+        throw new Error(`invalid_output: referenced unknown task id "${taskId}"`);
+      }
+    }
+  }
+  if (seenRfiIds.size !== validRfiIds.size) {
+    throw new Error(
+      `invalid_output: the model reviewed ${seenRfiIds.size} of ${validRfiIds.size} RFI(s) — ` +
+      'it must return exactly one finding for every RFI supplied'
+    );
+  }
+  return { findings: structural.data.findings };
 }
 
 async function execute(input: RfiImpactReviewInput, context: SkillExecutionContext): Promise<RfiImpactReviewOutput> {
@@ -217,47 +276,41 @@ async function execute(input: RfiImpactReviewInput, context: SkillExecutionConte
   const validTaskIds = new Set(relevantTasks.map((t) => t.id));
 
   const userPrompt = buildUserPrompt(unresolved, relevantTasks, input.lookaheadDays, now);
-  const raw = await callBoundedModel(userPrompt);
 
-  const candidate = extractJsonObject(raw);
-  if (candidate === null) {
-    throw new Error(`invalid_output: model did not return parseable JSON (got: ${raw.slice(0, 160)})`);
-  }
-
-  // Validated against the MODEL's own shape — not the final output shape. The
-  // derived fields (`label`, `reviewSummary`, `truncated`) do not exist yet and
-  // are never asked of the model.
-  const structural = modelOutputSchema.safeParse(candidate);
-  if (!structural.success) {
-    throw new Error(`invalid_output: ${structural.error.message}`);
-  }
-
-  // Reference validity AND coverage — deterministic, and NEVER partially
-  // trusted. The prompt requires exactly one finding per RFI supplied, so a
-  // reply that invents an id, repeats one, or OMITS an RFI is not a usable
-  // review: an omitted RFI is not evidence of "no impact", and silently
-  // treating it as such would convert a model failure into a substantive
-  // professional judgement on a contractual register. Any of the three
-  // rejects the whole result.
-  const seenRfiIds = new Set<string>();
-  for (const f of structural.data.findings) {
-    if (!validRfiIds.has(f.rfiId)) {
-      throw new Error(`invalid_output: referenced unknown RFI id "${f.rfiId}"`);
-    }
-    if (seenRfiIds.has(f.rfiId)) {
-      throw new Error('invalid_output: the model returned more than one finding for the same RFI');
-    }
-    seenRfiIds.add(f.rfiId);
-    for (const taskId of f.affectedTaskIds) {
-      if (!validTaskIds.has(taskId)) {
-        throw new Error(`invalid_output: referenced unknown task id "${taskId}"`);
-      }
+  // One bounded retry, and only for `invalid_output`.
+  //
+  // Certified live on 3.1 Flash-Lite: 18 of 20 RFI reviews produced a valid
+  // structured result and 2 failed with `invalid_output` whose raw text BEGAN
+  // correctly (`{"findings":[{"rfiId":"…`) and then stopped — a truncated
+  // object, i.e. a verbosity/budget problem rather than a comprehension one.
+  // The retry asks for the same thing with more room and an explicit JSON-only
+  // instruction, and the SECOND answer goes through exactly the same
+  // deterministic validation as the first: a retry can rescue a truncated
+  // reply, and can never launder an invalid one.
+  let structural: { findings: ModelFindings } | null = null;
+  // EVERY attempt's reason is kept and reported, not just the last one. The two
+  // failure modes are different (a truncated reply parses to nothing; a short
+  // reply parses fine and omits an RFI), and which one came second is an
+  // accident of sampling — reporting only it would hide the more actionable of
+  // the two as often as not.
+  const rejectionReasons: string[] = [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const raw = await callBoundedModel(userPrompt, attempt === 0 ? 1800 : 3000, attempt > 0);
+    try {
+      structural = validateModelOutput(raw, validRfiIds, validTaskIds);
+      break;
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      rejectionReasons.push(reason);
+      appWarn('[Skill:rfi_impact_review]', `Bounded inference rejected (attempt ${attempt + 1}/2)`, {
+        error: reason,
+      });
     }
   }
-  if (seenRfiIds.size !== validRfiIds.size) {
+  if (!structural) {
     throw new Error(
-      `invalid_output: the model reviewed ${seenRfiIds.size} of ${validRfiIds.size} RFI(s) — ` +
-      'it must return exactly one finding for every RFI supplied'
+      `invalid_output: no usable review after ${rejectionReasons.length} attempt(s) — ` +
+        rejectionReasons.map((r, i) => `(${i + 1}) ${r}`).join(' ')
     );
   }
 
@@ -265,7 +318,7 @@ async function execute(input: RfiImpactReviewInput, context: SkillExecutionConte
   // — never surface a raw UUID to the user (same discipline as
   // `commitmentsDisplay.ts`'s `projectRef()` and the hand-over's `rowRef()`).
   const rfiLabelMap = new Map(unresolved.map((r) => [r.id, rfiLabel(r)]));
-  const enrichedFindings = structural.data.findings.map((f) => ({
+  const enrichedFindings = structural.findings.map((f) => ({
     ...f,
     label: rfiLabelMap.get(f.rfiId) ?? f.rfiId,
   }));
@@ -298,6 +351,14 @@ export const rfiImpactReviewSkill: SkillDefinition<RfiImpactReviewInput, RfiImpa
     'Review currently unresolved RFIs against near-term project work and identify the ones that may materially affect execution. Bounded model inference — zero tools, ids restricted to a pre-resolved dataset.',
   scope: 'project',
   execution: 'bounded_inference',
+  routingHints: [
+    'RFI impact review',
+    'review the unresolved RFIs',
+    'which RFIs could affect upcoming work',
+    'assess RFI impact',
+    'áhrif fyrirspurna',
+    'yfirferð á óafgreiddum fyrirspurnum',
+  ],
   inputSchema,
   outputSchema,
   execute,

@@ -35,6 +35,15 @@ export interface ChatOptions {
   temperature?: number;
   maxTokens?: number;
   tools?: GeminiTool[];
+  /**
+   * Gemini's OWN `usageMetadata`, as soon as a chunk carries it.
+   *
+   * A stream cannot return a value, so the accounting previously estimated
+   * tokens from the output text alone — blind to the prompt, which is the part
+   * that dominates a chat turn. Gemini reports `promptTokenCount` and
+   * `candidatesTokenCount` on every chunk (cumulative), so the last call wins.
+   */
+  onUsage?: (usage: { inputTokens: number; outputTokens: number }) => void;
 }
 
 /**
@@ -514,6 +523,16 @@ class GeminiService {
 
             if (json.promptFeedback?.blockReason) {
               blockReason = String(json.promptFeedback.blockReason);
+            }
+
+            // usageMetadata is cumulative per chunk, so reporting each one and
+            // keeping the last is correct. Read before the parts branch: a
+            // final chunk can carry usage with no candidates.
+            if (json.usageMetadata && options?.onUsage) {
+              options.onUsage({
+                inputTokens: Number(json.usageMetadata.promptTokenCount) || 0,
+                outputTokens: Number(json.usageMetadata.candidatesTokenCount) || 0,
+              });
             }
 
             // Loop over all parts — could be text or functionCall

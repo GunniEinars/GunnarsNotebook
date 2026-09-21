@@ -676,7 +676,7 @@ export function checkDirectCRUD(input: string): DirectCRUDMatch | null {
   //   "create a task called [title]"
   //   "create a task for project [name] called [title] [, priority] [deadline ...]"
   const taskForProjectMatch = raw.match(
-    /^(?:create|add|make)\s+(?:a\s+)?(?:(urgent|high|medium|low)\s+priority\s+)?task\s+for\s+project\s+(.{1,80}?)\s+called\s+["']?(.{1,200}?)["']?\s*(?:[,.]?\s*(urgent|high|medium|low)\s+priority)?\s*$/i
+    /^(?:create|add|make)\s+(?:a\s+)?(?:(urgent|high|medium|low)\s+priority\s+)?task\s+for\s+project\s+(.{1,80}?)\s+called\s+["']?([^"']{1,200}?)["']?\s*(?:[,.]?\s*(urgent|high|medium|low)\s+priority)?\s*$/i
   );
   if (taskForProjectMatch) {
     const priorityPrefix = (taskForProjectMatch[1] || '').toLowerCase();
@@ -702,8 +702,22 @@ export function checkDirectCRUD(input: string): DirectCRUDMatch | null {
   // "create/add (a) ([priority]) task called/named/titled [name] (, [priority] priority)"
   // e.g. "Create a task called Inspect foundation"
   //      "Add a high priority task called Review permit"
+  //
+  // The title capture EXCLUDES quote characters, so a quoted title ends at its
+  // closing quote and the pattern then has to match the rest of the sentence.
+  // It previously used `(.{1,200}?)`, whose lazy capture plus a trailing
+  // `["']?` made the whole remainder the title:
+  //
+  //   "Create a task titled 'Should not exist' in either the Cloud Cert B
+  //    project or the Cloud Cert C project — I have not decided which."
+  //     → title: "Should not exist' in either the Cloud Cert B project or …"
+  //
+  // That is a junk row in the live register, created with NO model involved —
+  // the 335 ms fast path, not the LLM. With the capture bounded, a sentence
+  // this fast path cannot parse simply falls through to the model, where the
+  // project preflight and the turn-level veto live.
   const taskMatch = raw.match(
-    /^(?:create|add|make)\s+(?:a\s+)?(?:(urgent|high|medium|low)\s+priority\s+)?task\s+(?:called|named|titled)\s+["']?(.{1,200}?)["']?\s*(?:[,.]?\s*(urgent|high|medium|low)\s+priority)?\s*$/i
+    /^(?:create|add|make)\s+(?:a\s+)?(?:(urgent|high|medium|low)\s+priority\s+)?task\s+(?:called|named|titled)\s+["']?([^"']{1,200}?)["']?\s*(?:[,.]?\s*(urgent|high|medium|low)\s+priority)?\s*$/i
   );
   if (taskMatch) {
     const priorityPrefix = (taskMatch[1] || '').toLowerCase();

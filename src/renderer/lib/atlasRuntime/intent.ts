@@ -346,6 +346,65 @@ export function detectLanguage(text: string): 'is' | 'en' | 'unknown' {
   return 'unknown';
 }
 
+/**
+ * Write-shaped work that `classifyTurn` labels `read`/multi-step on purpose.
+ *
+ * A re-baseline IS a write, but its routing signal is multi-step, so labelling
+ * it `write` would cost it the two analysis points that correctly send it to
+ * cloud. These are therefore kept OUT of `WRITE_PATTERNS` (routing must not
+ * change) and added here, where the only question is "did the user ask for a
+ * change?". The stems are exactly the write-shaped half of
+ * `MULTI_STEP_PATTERNS` — `compare`/`reconcile`/`stemma` are analysis and are
+ * deliberately absent.
+ */
+const COMPOUND_WRITE_PATTERNS: RegExp[] = [
+  /(?<!\p{L})(?:endurskipulegg|endurraða|endurmet)\p{L}*/iu,
+  /\b(?:re-?baseline|re-?sequence|reschedule|roll\s*up)\b/i,
+];
+
+/**
+ * Did the user's OWN message ask for a change?
+ *
+ * This is the permission a review turn lacks. It is deliberately BROADER than
+ * `classifyTurn`'s `verb === 'write'` — see `COMPOUND_WRITE_PATTERNS` — so that
+ * "endurskipuleggðu verkefnið" (a real write the classifier calls multi-step)
+ * is not mistaken for a read-only review and refused.
+ *
+ * Erring toward `true` matters in the other direction too: a false negative
+ * turns a legitimate instruction into a refusal, so any doubt is resolved in
+ * favour of allowing the write, where the existing per-call guards
+ * (`resolveWriteTarget`, `wasApplied`, project scope) still apply.
+ */
+export function hasExplicitWriteRequest(message: string): boolean {
+  const text = String(message ?? '');
+  return anyMatch(WRITE_PATTERNS, text) || anyMatch(COMPOUND_WRITE_PATTERNS, text);
+}
+
+/**
+ * Phrasings that ASK FOR an analysis.
+ *
+ * Deliberately the OPT-IN side of the review-turn rule, and the reason that
+ * rule is not "no write verb means no writes": English and Icelandic both
+ * report a state change without an imperative. `RFI-ASH er enn í vinnslu`
+ * ("RFI-ASH is still in progress") is a request to record that status, and the
+ * full end-to-end suite caught it being refused — along with `AF-102 er í
+ * vinnslu`, `AF-102 hefur verið gefin út` and `AF-102 samþykkt`. A default-deny
+ * keyed on absent write verbs is simply wrong for this language pair.
+ *
+ * So a turn is a review turn only when it names a review, and even then an
+ * explicit write request on top of it wins (handled by the caller).
+ */
+const ANALYSIS_REQUEST_PATTERNS: RegExp[] = [
+  /\b(?:review|assess|analyse|analyze|evaluate|audit|summari[sz]e|show me|tell me|walk me through|which|what|how many|overdue)\b/i,
+  /(?<!\p{L})(?:yfirfer|endurskoð|grein|taktu saman|sýndu|hvað|hver|hverjir|hvaða|hvernig|hversu|frest)\p{L}*/iu,
+];
+
+export function isReviewOnlyTurn(message: string): boolean {
+  if (hasExplicitWriteRequest(message)) return false;
+  const text = String(message ?? '');
+  return ANALYSIS_REQUEST_PATTERNS.some((p) => p.test(text));
+}
+
 export function classifyTurn(message: string): TurnIntent {
   const text = String(message ?? '').trim();
   const registers = new Set<RegisterId>();

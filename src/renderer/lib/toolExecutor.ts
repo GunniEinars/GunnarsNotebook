@@ -18,6 +18,12 @@ import {
   resolveWriteTarget,
 } from './targetResolution';
 import type { ProjectScopeState } from './atlasRuntime';
+import {
+  isProjectScopedTool,
+  reviewTurnRefusal,
+  type TurnMutationPolicy,
+} from './atlasRuntime/turnPolicy';
+import { isWriteOperationName } from './writePredicate';
 import { validateRecurrenceArgs, nextOccurrence, describeRecurrence } from './autonomousAgent/routineRecurrence';
 import { recordAiCreation } from '../store/useAiAuditStore';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
@@ -177,21 +183,10 @@ async function resolveWatchedEntity(
  * what makes this a boundary, not a courtesy check. It belongs on the ONE
  * function every path already funnels through, not duplicated a 43rd time.
  */
-export function isWriteOperationName(name: string): boolean {
-  const n = name.toLowerCase();
-  return (
-    n.startsWith('create_') ||
-    n.startsWith('update_') ||
-    n.startsWith('delete_') ||
-    n.startsWith('rename_') ||
-    n.startsWith('link_') ||
-    n.startsWith('unlink_') ||
-    n.startsWith('send_') || // e.g. send_telegram_message
-    n === 'folder_write_file' ||
-    n === 'folder_create_directory' ||
-    n === 'folder_delete'
-  );
-}
+// Defined in `writePredicate.ts` (a leaf module) so `atlasRuntime/turnPolicy`
+// can share it without an import cycle, and re-exported here so every existing
+// caller keeps importing it from the same place.
+export { isWriteOperationName } from './writePredicate';
 
 /** Normalize any LLM-generated status string to a valid TaskStatus enum value. */
 
@@ -1102,6 +1097,12 @@ export interface ExecutionContext {
    * preserve all the way to the write boundary.
    */
   projectScope?: ProjectScopeState;
+  /**
+   * What this turn is allowed to change, derived by the interactive chat turn
+   * from the user's own message (`deriveTurnMutationPolicy`). Absent everywhere
+   * else — see the veto in `execute()` for why that must stay true.
+   */
+  mutationPolicy?: TurnMutationPolicy;
 }
 
 /**
@@ -1251,6 +1252,34 @@ export class ToolExecutor {
           `Nothing was changed.`,
         metadata: { notApplied: true },
       };
+    }
+
+    // The turn's own permission, below the model and above every handler.
+    //
+    // This is the one place every project-scoped write passes through, so the
+    // rule lives here rather than in `create_task` — a different model must not
+    // be able to reproduce the defect through `update_risk`, `create_submittal`
+    // or any other register write.
+    //
+    // ABSENT `mutationPolicy` means today's behaviour, unchanged: only the
+    // interactive chat turn computes one. The autonomous loop, the Telegram
+    // bridge, Routines and the scaffold services all build their own contexts
+    // and must not be silently constrained by a policy about a user message
+    // they never had.
+    if (isProjectScopedTool(toolCall.name)) {
+      const scopeBlock = checkScopeBlocksWrite(context);
+      if (scopeBlock) {
+        console.log(
+          `[ToolExecutor] BLOCKED project-scoped write "${toolCall.name}": the turn named a project it could not resolve`
+        );
+        return scopeBlock;
+      }
+      if (context?.mutationPolicy && !context.mutationPolicy.projectWritesAllowed) {
+        console.log(
+          `[ToolExecutor] BLOCKED project-scoped write "${toolCall.name}": ${context.mutationPolicy.reason}`
+        );
+        return { content: reviewTurnRefusal(context.mutationPolicy), metadata: { notApplied: true } };
+      }
     }
 
     try {

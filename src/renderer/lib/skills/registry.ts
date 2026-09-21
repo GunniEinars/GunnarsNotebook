@@ -56,6 +56,8 @@ export interface SkillMetadata {
   description: string;
   scope: SkillDefinition['scope'];
   execution: SkillDefinition['execution'];
+  /** Natural-language requests this Skill answers — see `SkillDefinition`. */
+  routingHints: string[];
 }
 
 /** Safe, read-only metadata for every registered Skill (latest version of each id). */
@@ -71,6 +73,7 @@ export function listSkills(): SkillMetadata[] {
       description: def.description,
       scope: def.scope,
       execution: def.execution,
+      routingHints: def.routingHints,
     });
   }
   return out;

@@ -16,11 +16,36 @@ export interface AiPerformanceData {
     model_name: string;
     provider: string;
     response_time_ms: number;
+    /** TOTAL tokens (input + output). */
     tokens_used?: number;
+    /**
+     * INPUT tokens, stored in the table's pre-existing, previously-unused
+     * `token_count` column (no migration — the column has existed since the
+     * table was created and nothing has ever read or written it).
+     *
+     * Kept because a single total cannot be priced: this model's output rate is
+     * 6x its input rate, so `tokens_used` alone can only ever produce a blended
+     * guess. With the split, cost comes from the provider's real input/output
+     * rates and the two are reported separately.
+     */
+    prompt_tokens?: number;
     cost_usd?: number;
     success: boolean;
     error_message?: string;
     request_type: string;
+}
+
+/**
+ * Real usage, when the provider reported it.
+ *
+ * `reported: false` means the numbers were ESTIMATED from text length, which
+ * cannot see the prompt at all and therefore undercounts a chat turn by an
+ * order of magnitude. Callers must not present the two as equivalent.
+ */
+export interface ProviderUsage {
+    inputTokens: number;
+    outputTokens: number;
+    reported: boolean;
 }
 
 /**
@@ -32,7 +57,16 @@ export async function trackAiPerformance<T>(
     requestType: string,
     operation: () => Promise<T>,
     calculateTokens?: (result: T) => number,
-    calculateCost?: (result: T) => number
+    calculateCost?: (result: T) => number,
+    /**
+     * INPUT tokens. A non-streaming provider response carries the split
+     * (`prompt_tokens` / `promptTokenCount`); persisting only the total left
+     * every `chat()` row — including the bounded Skill inference — unable to
+     * report input and output separately, while the stream path stored both.
+     * Omit when the provider reported no split; the column then stays NULL,
+     * which is honest: an unknown split is not zero.
+     */
+    calculateInputTokens?: (result: T) => number | undefined
 ): Promise<T> {
     const startTime = Date.now();
 
@@ -43,6 +77,7 @@ export async function trackAiPerformance<T>(
         // Calculate metrics
         const tokensUsed = calculateTokens ? calculateTokens(result) : undefined;
         const cost = calculateCost ? calculateCost(result) : undefined;
+        const inputTokens = calculateInputTokens ? calculateInputTokens(result) : undefined;
 
         // Record successful performance
         await recordPerformance({
@@ -50,6 +85,7 @@ export async function trackAiPerformance<T>(
             provider,
             response_time_ms: responseTime,
             tokens_used: tokensUsed,
+            prompt_tokens: inputTokens,
             cost_usd: cost,
             success: true,
             request_type: requestType
@@ -95,20 +131,43 @@ export async function recordStreamPerformance(input: {
     model: string;
     responseTimeMs: number;
     responseText: string;
-    tokens: number;
-    costUsd: number;
+    /** Provider-reported usage when the transport supplied it; else undefined. */
+    usage?: ProviderUsage;
     error?: unknown;
 }): Promise<void> {
+    if (input.error) {
+        await recordPerformance({
+            model_name: input.model,
+            provider: input.provider,
+            response_time_ms: input.responseTimeMs,
+            success: false,
+            error_message:
+                input.error instanceof Error ? input.error.message : String(input.error),
+            request_type: 'stream_chat',
+        });
+        return;
+    }
+
+    const usage =
+        input.usage ??
+        // Nothing was reported: fall back to a text-length estimate, which sees
+        // the OUTPUT only. Marked as estimated by construction — the caller
+        // cannot mistake it for provider usage because `reported` is false.
+        {
+            inputTokens: 0,
+            outputTokens: Math.ceil(input.responseText.length / 4),
+            reported: false,
+        };
+
+    const tokens = usage.inputTokens + usage.outputTokens;
     await recordPerformance({
         model_name: input.model,
         provider: input.provider,
         response_time_ms: input.responseTimeMs,
-        tokens_used: input.error ? undefined : input.tokens,
-        cost_usd: input.error ? undefined : input.costUsd,
-        success: !input.error,
-        error_message: input.error
-            ? (input.error instanceof Error ? input.error.message : String(input.error))
-            : undefined,
+        tokens_used: tokens || undefined,
+        prompt_tokens: usage.reported ? usage.inputTokens : undefined,
+        cost_usd: costForUsage(input.provider, input.model, usage) || undefined,
+        success: true,
         request_type: 'stream_chat',
     });
 }
@@ -129,73 +188,68 @@ async function recordPerformance(data: AiPerformanceData): Promise<void> {
 import { getModelPricing, calculateCost } from './pricingConfig';
 
 /**
- * Calculate token usage from OpenRouter response
+ * OpenRouter usage → a split, without inventing one where the provider gave
+ * exact numbers.
+ *
+ * The previous code took `total_tokens` and then ASSUMED 20% input / 80% output.
+ * For a chat turn that is backwards — the prompt dominates (a tool follow-up
+ * measured ~8.2k input against ~200 output) — and it silently mispriced every
+ * call. `prompt_tokens`/`completion_tokens` are present on OpenRouter
+ * responses and were being read past.
  */
+export function openRouterUsage(response: any): ProviderUsage {
+    const u = response?.usage;
+    const input = Number(u?.prompt_tokens) || 0;
+    const output = Number(u?.completion_tokens) || 0;
+    if (input + output > 0) return { inputTokens: input, outputTokens: output, reported: true };
+
+    // Only a total was reported. Keep the real total and estimate the output
+    // side; the remainder is input. Better than discarding a real number.
+    const total = Number(u?.total_tokens) || 0;
+    const estOutput = response?.response ? Math.ceil(String(response.response).length / 4) : 0;
+    if (total > 0) {
+        return { inputTokens: Math.max(0, total - estOutput), outputTokens: estOutput, reported: true };
+    }
+    return { inputTokens: 0, outputTokens: estOutput, reported: false };
+}
+
+/** Gemini `usageMetadata` → a split. Gemini reports input and output separately. */
+export function geminiUsage(response: any): ProviderUsage {
+    const u = response?.usage;
+    const input = Number(u?.promptTokenCount) || 0;
+    const output = Number(u?.candidatesTokenCount) || 0;
+    if (input + output > 0) return { inputTokens: input, outputTokens: output, reported: true };
+    const estOutput = response?.response ? Math.ceil(String(response.response).length / 4) : 0;
+    return { inputTokens: 0, outputTokens: estOutput, reported: false };
+}
+
+/** Price a split against the provider's own input/output rates. */
+export function costForUsage(provider: string, model: string, usage: ProviderUsage): number {
+    const pricing = getModelPricing(provider, model);
+    if (!pricing) return 0;
+    return calculateCost(pricing, usage.inputTokens, usage.outputTokens);
+}
+
+/** Total tokens (input + output) for a response. */
 export function calculateOpenRouterTokens(response: any): number {
-    if (response.usage?.total_tokens) {
-        return response.usage.total_tokens;
-    }
-    // Estimate based on text length if no usage data
-    if (response.response) {
-        return Math.ceil(response.response.length / 4); // Rough estimate
-    }
-    return 0;
+    const u = openRouterUsage(response);
+    return u.inputTokens + u.outputTokens;
 }
 
-/**
- * Calculate cost from OpenRouter response
- */
+/** Cost from OpenRouter response, priced with the real input/output split. */
 export function calculateOpenRouterCost(response: any, model: string): number {
-    const tokens = calculateOpenRouterTokens(response);
-    if (tokens === 0) return 0;
-
-    // Try exact model match first, then provider fallback
-    const pricing = getModelPricing('openrouter', model);
-    if (pricing) {
-        // OpenRouter provides total tokens, assume 20% input / 80% output split
-        const inputTokens = Math.round(tokens * 0.2);
-        const outputTokens = tokens - inputTokens;
-        return calculateCost(pricing, inputTokens, outputTokens);
-    }
-
-    return 0;
+    return costForUsage('openrouter', model, openRouterUsage(response));
 }
 
-/**
- * Calculate token usage from Gemini response
- */
+/** Total tokens (input + output) for a Gemini response. */
 export function calculateGeminiTokens(response: any): number {
-    if (response.usage?.totalTokenCount) {
-        return response.usage.totalTokenCount;
-    }
-    // Estimate based on text length if no usage data
-    if (response.response) {
-        return Math.ceil(response.response.length / 4); // Rough estimate
-    }
-    return 0;
+    const u = geminiUsage(response);
+    return u.inputTokens + u.outputTokens;
 }
 
-/**
- * Calculate cost from Gemini response
- */
+/** Cost from Gemini response, priced with the real input/output split. */
 export function calculateGeminiCost(response: any, model: string): number {
-    const tokens = calculateGeminiTokens(response);
-    if (tokens === 0) return 0;
-
-    const pricing = getModelPricing('gemini', model);
-    if (pricing && response.usage) {
-        // Gemini provides separate input/output token counts
-        const inputTokens = response.usage.promptTokenCount || 0;
-        const outputTokens = response.usage.candidatesTokenCount || 0;
-        return calculateCost(pricing, inputTokens, outputTokens);
-    } else if (pricing) {
-        // Fallback: assume 20% input / 80% output split
-        const inputTokens = Math.round(tokens * 0.2);
-        const outputTokens = tokens - inputTokens;
-        return calculateCost(pricing, inputTokens, outputTokens);
-    }
-
-    return 0;
+    return costForUsage('gemini', model, geminiUsage(response));
 }
 
 /**

@@ -164,6 +164,37 @@ export function routeTurn(input: RoutingInput): RoutingDecision {
   // On a GPU box the same check keeps work local automatically; nothing here is
   // hard-coded to a verdict.
   const ttf = input.localTtf;
+
+  // ── Bootstrap: absence of evidence is not evidence that local is fast ─────
+  //
+  // Below `MIN_LATENCY_SAMPLES` the measurement is not trusted, so this used to
+  // fall through to shape-only scoring — and a trivial interactive turn scores
+  // 0, so it went to the CPU 4B. Certified live: a one-line "reply with exactly
+  // X" took **128 seconds**, twice, on this machine. Technically correct by the
+  // shape rule and, as a first interaction, indistinguishable from broken.
+  //
+  // Someone who selected Hybrid asked for local efficiency AND cloud speed.
+  // Until there is anything to be efficient about, the measured local baseline
+  // (100–140 s first token here) is the conservative prior, and the safe side
+  // of it is cloud. Steady state is untouched: once samples exist, the
+  // latency rule below and the shape rules after it decide exactly as before.
+  //
+  // An explicit local choice never reaches here (`aiProvider === 'ollama'`
+  // returns above), and neither does deterministic or background work — this
+  // function only ever decides an interactive chat turn.
+  const hasLatencyEvidence = !!ttf && ttf.sampleCount >= MIN_LATENCY_SAMPLES;
+  if (!hasLatencyEvidence) {
+    return {
+      target: 'cloud',
+      reason:
+        `hybrid bootstrap: no usable local latency history yet ` +
+        `(${ttf?.sampleCount ?? 0}/${MIN_LATENCY_SAMPLES} samples) — ` +
+        'cloud answers until the local model has been measured',
+      wasJudgement: true,
+      score,
+    };
+  }
+
   if (ttf && ttf.sampleCount >= MIN_LATENCY_SAMPLES && ttf.ema > INTERACTIVE_TTF_BUDGET_MS) {
     return {
       target: 'cloud',

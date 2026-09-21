@@ -37,6 +37,17 @@ export interface ChatOptions {
   temperature?: number;
   maxTokens?: number;
   tools?: OpenRouterTool[];
+  /**
+   * The provider's OWN token usage, as soon as the transport reports it.
+   *
+   * A streamed response cannot return a value, so the accounting had no way to
+   * learn the prompt size and fell back to `responseText.length / 4` — counting
+   * the output only. On a real Atlas turn the prompt is ~8k tokens against
+   * ~200 output, so every streamed turn was undercounted by an order of
+   * magnitude. OpenRouter reports usage on a final frame once
+   * `stream_options.include_usage` is set; this carries it out.
+   */
+  onUsage?: (usage: { inputTokens: number; outputTokens: number }) => void;
 }
 
 /**
@@ -343,6 +354,10 @@ class OpenRouterService {
       model,
       messages,
       stream: true,
+      // Ask for the final usage frame. Without it a streamed request reports no
+      // token usage at all, which is why streamed turns could only ever be
+      // estimated from output length. Widely supported; harmless when ignored.
+      stream_options: { include_usage: true },
     };
     if (options?.maxTokens) requestBody.max_tokens = options.maxTokens;
     requestBody.temperature = options?.temperature ?? MODELS.CLOUD_SAMPLING.temperature;
@@ -438,6 +453,16 @@ class OpenRouterService {
 
           if (json.error) {
             throw new Error(`OpenRouter API error: ${JSON.stringify(json.error)}`);
+          }
+          // Reported BEFORE the choices are read: the usage frame that
+          // `include_usage` produces carries `usage` with an EMPTY `choices`
+          // array, so anything gated on a delta would skip the one frame that
+          // has the numbers.
+          if (json.usage && options?.onUsage) {
+            options.onUsage({
+              inputTokens: Number(json.usage.prompt_tokens) || 0,
+              outputTokens: Number(json.usage.completion_tokens) || 0,
+            });
           }
           const delta = json.choices?.[0]?.delta;
           const finishReason = json.choices?.[0]?.finish_reason;

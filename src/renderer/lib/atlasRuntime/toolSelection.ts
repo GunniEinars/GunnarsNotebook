@@ -33,6 +33,7 @@
 import { toolGroupKey } from '../toolCatalog';
 import type { ToolSchema } from '../toolSchemas';
 import { CLAIMED_GROUP_KEYS as CLAIMED, groupKeysFor, type TurnIntent, type WriteKind } from './intent';
+import { isProjectScopedTool, type TurnMutationPolicy } from './turnPolicy';
 
 /**
  * Tools that go on every turn regardless of intent.
@@ -79,6 +80,12 @@ export interface SelectionOptions {
   intent: TurnIntent;
   /** Tools already advertised for this surface — the pool to select from. */
   available: ToolSchema[];
+  /**
+   * What this turn may change (`deriveTurnMutationPolicy`). Omit to advertise
+   * normally — the autonomous loop and the Telegram bridge have no user message
+   * to derive a policy from and must not be narrowed by one.
+   */
+  mutationPolicy?: TurnMutationPolicy;
 }
 
 /**
@@ -128,28 +135,70 @@ export function applyWriteKindConstraint(
   return { tools: kept, removed };
 }
 
+/**
+ * Remove project-scoped writes from a turn that did not ask for a change.
+ *
+ * Same reasoning as the write-kind constraint above: a review request is
+ * analytical, and the model turning "review these records" into a `create_risk`
+ * is the defect this closes. The refusal in `toolExecutor.execute()` is the
+ * authoritative guard — this only stops the turn being OFFERED a write it
+ * cannot use, which is what turns "the write was blocked" into "the analysis
+ * was actually produced".
+ *
+ * Applied to CLOUD as well as local, for the same reason: this is a correctness
+ * constraint, not a budget one. A turn that did not ask for a change has no
+ * legitimate use for any of these tools.
+ */
+export function applyProjectWriteConstraint(
+  tools: ToolSchema[],
+  policy?: TurnMutationPolicy
+): { tools: ToolSchema[]; removed: string[] } {
+  if (!policy || policy.projectWritesAllowed) return { tools, removed: [] };
+  const removed: string[] = [];
+  const kept = tools.filter((t) => {
+    if (!isProjectScopedTool(t.function.name)) return true;
+    removed.push(t.function.name);
+    return false;
+  });
+  return { tools: kept, removed };
+}
+
 export function selectTools(opts: SelectionOptions): ToolSelection {
   const chosen = selectByRegister(opts);
-  // Applied LAST and unconditionally, so the full-catalogue fallbacks above
-  // cannot quietly re-offer the verb this turn must not use.
-  const { tools, removed } = applyWriteKindConstraint(chosen.tools, opts.intent.writeKind);
-  if (removed.length === 0) return chosen;
+  // Both constraints are applied LAST and unconditionally, so the
+  // full-catalogue fallbacks above cannot quietly re-offer a tool this turn
+  // must not use.
+  const writeKind = applyWriteKindConstraint(chosen.tools, opts.intent.writeKind);
+  const projectWrite = applyProjectWriteConstraint(writeKind.tools, opts.mutationPolicy);
+  const removed = writeKind.removed.length + projectWrite.removed.length;
+  if (removed === 0) return chosen;
+
+  const reasons: string[] = [];
+  if (writeKind.removed.length > 0) {
+    reasons.push(
+      `${writeKind.removed.length} ${opts.intent.writeKind === 'update' ? 'create_*' : 'update_*'} tool(s) the turn cannot need`
+    );
+  }
+  if (projectWrite.removed.length > 0) {
+    reasons.push(`${projectWrite.removed.length} project-write tool(s) on a review-only turn`);
+  }
+
   return {
     ...chosen,
-    tools,
+    tools: projectWrite.tools,
     // `chosen.full` must NOT survive this spread. `selectByRegister` returns
     // `full: true` for cloud (and for local's "too small"/"saved nothing"
     // fallbacks) — every one of those paths means "chosen.tools IS the
-    // catalogue callers should treat as complete." Write-kind removal just
-    // made that false: `tools` is now genuinely narrower than `chosen.tools`.
+    // catalogue callers should treat as complete." A constraint just made that
+    // false: `tools` is now genuinely narrower than `chosen.tools`.
     // Proven live: on a CREATE turn, cloud's `full` stayed `true` after 19
     // update_* tools were dropped, so `buildAssistantPrompt`'s
     // `selection.full ? undefined : new Set(...)` treated a real, correct
     // narrowing as "nothing to apply" and rendered the unfiltered catalogue
     // — silently discarding exactly the removal this function just computed.
     full: false,
-    reason: `${chosen.reason}; dropped ${removed.length} ${opts.intent.writeKind === 'update' ? 'create_*' : 'update_*'} tool(s) the turn cannot need`,
-    dropped: chosen.dropped + removed.length,
+    reason: `${chosen.reason}; dropped ${reasons.join('; ')}`,
+    dropped: chosen.dropped + removed,
   };
 }
 

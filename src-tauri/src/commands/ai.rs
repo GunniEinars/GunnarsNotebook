@@ -1254,7 +1254,18 @@ pub struct AIModelPerformance {
     pub model_name: String,
     pub provider: String,
     pub response_time_ms: i64,
+    /// TOTAL tokens (input + output).
     pub tokens_used: Option<i32>,
+    /// INPUT tokens, persisted in the table's pre-existing `token_count` column
+    /// — the column has existed since the table was created and has never been
+    /// read or written, so this needs no migration. Without a split a model
+    /// whose output rate is 6x its input rate cannot be priced from a total.
+    ///
+    /// Named after the domain concept, not the legacy column: the renderer
+    /// sends `prompt_tokens`, and a wire field whose name silently disagrees
+    /// with the sender's is dropped by serde without complaint.
+    #[serde(default)]
+    pub prompt_tokens: Option<i32>,
     pub cost_usd: Option<f64>,
     pub success: bool,
     pub error_message: Option<String>,
@@ -1303,14 +1314,15 @@ pub fn ai_performance_create(data: serde_json::Value) -> Result<String, String> 
 
     conn.execute(
         "INSERT INTO ai_model_performance (
-            model_name, provider, response_time_ms, tokens_used, cost_usd,
+            model_name, provider, response_time_ms, tokens_used, token_count, cost_usd,
             success, error_message, timestamp, request_type
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         rusqlite::params![
             performance.model_name,
             performance.provider,
             performance.response_time_ms,
             performance.tokens_used.unwrap_or(0),
+            performance.prompt_tokens,
             performance.cost_usd.unwrap_or(0.0),
             success_int,
             performance.error_message.as_deref().unwrap_or(""),
@@ -1334,7 +1346,7 @@ pub fn ai_performance_list(hours_back: Option<i32>) -> Result<Vec<AIModelPerform
     let mut stmt = conn
         .prepare(
             "SELECT id, model_name, provider, response_time_ms, tokens_used, cost_usd,
-                    success, error_message, timestamp, request_type
+                    success, error_message, timestamp, request_type, token_count
              FROM ai_model_performance
              WHERE timestamp >= ?1
              ORDER BY timestamp DESC",
@@ -1354,6 +1366,10 @@ pub fn ai_performance_list(hours_back: Option<i32>) -> Result<Vec<AIModelPerform
                 error_message: row.get(7)?,
                 timestamp: row.get(8)?,
                 request_type: row.get(9)?,
+                // Populated by the split-aware accounting; may be NULL for rows
+                // written before it existed, and for estimated (non-reported)
+                // totals, which have no input figure to offer.
+                prompt_tokens: row.get(10)?,
             })
         })
         .map_err(|e| format!("Query error: {}", e))?;

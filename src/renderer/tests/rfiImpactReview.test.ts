@@ -244,6 +244,67 @@ describe('rfi_impact_review — coverage: every supplied RFI must be reviewed', 
   });
 });
 
+/**
+ * One bounded retry, ONLY for `invalid_output`.
+ *
+ * Certified live: 18 of 20 RFI reviews of the same shape produced a valid
+ * structured result and 2 failed with a raw reply that BEGAN correctly
+ * (`{"findings":[{"rfiId":"…`) and then stopped — a truncated object, so a
+ * verbosity/budget problem rather than a comprehension one. Retrying is safe
+ * here because this Skill is read-only bounded inference: it has no side effect
+ * to duplicate. The retry cannot launder a bad answer: the SECOND reply goes
+ * through exactly the same deterministic validation as the first.
+ */
+describe('rfi_impact_review — one bounded retry for truncated output', () => {
+  it('recovers from a truncated first reply, and says JSON-only the second time', async () => {
+    rfis = [okRfi];
+    cloudAvailableValue = true;
+    const prompts: string[] = [];
+    let call = 0;
+    cloudChatImpl = async (prompt: string) => {
+      prompts.push(prompt);
+      call++;
+      // First reply: a real object that stops mid-string, exactly as observed.
+      if (call === 1) return { response: '{"findings":[{"rfiId":"r1","impact":"watch","reasons":["bur' };
+      return { response: modelReply([{ rfiId: 'r1', impact: 'watch', reasons: ['ventilation'], affectedTaskIds: [] }]) };
+    };
+
+    const out = await rfiImpactReviewSkill.execute({ lookaheadDays: 14 }, ctx());
+
+    expect(out.findings).toHaveLength(1);
+    expect(out.findings[0].impact).toBe('watch');
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).not.toMatch(/NOTHING else/);
+    expect(prompts[1]).toMatch(/NOTHING else/);
+  });
+
+  it('still rejects when BOTH attempts are invalid — a retry never trusts partial output', async () => {
+    rfis = [okRfi];
+    cloudAvailableValue = true;
+    let calls = 0;
+    cloudChatImpl = async () => {
+      calls++;
+      return { response: '{"findings":[{"rfiId":"r1","impact":"watch","reasons":["cut' };
+    };
+
+    await expect(rfiImpactReviewSkill.execute({ lookaheadDays: 14 }, ctx())).rejects.toThrow(/invalid_output/);
+    expect(calls).toBe(2);
+  });
+
+  it('does NOT retry the happy path', async () => {
+    rfis = [okRfi];
+    cloudAvailableValue = true;
+    let calls = 0;
+    cloudChatImpl = async () => {
+      calls++;
+      return { response: modelReply([{ rfiId: 'r1', impact: 'none', reasons: [], affectedTaskIds: [] }]) };
+    };
+
+    await rfiImpactReviewSkill.execute({ lookaheadDays: 14 }, ctx());
+    expect(calls).toBe(1);
+  });
+});
+
 describe('rfi_impact_review — only OPEN linked work is execution exposure', () => {
   const linkedTask = (id: string, status: string, dueOffsetMs = 200 * 86_400_000) => ({
     id, title: `Task ${id}`, status, dueDate: Date.now() + dueOffsetMs,

@@ -79,6 +79,25 @@ export interface SkillDefinition<TInput = any, TOutput = any> {
   description: string;
   scope: SkillScope;
   execution: SkillExecutionMode;
+  /**
+   * The natural-language requests this Skill EXISTS to answer, declared next to
+   * the Skill itself.
+   *
+   * Reported live: the cloud catalogue advertised `run_skill` correctly, and
+   * Flash-Lite still answered the two canonical requests inline — a bare
+   * listing plus, once, an unrequested risk — and never invoked the procedure
+   * the app ships for exactly that job. A Skill nobody selects is a Skill that
+   * does not exist.
+   *
+   * These live on the definition, not in a hand-written prompt block, so the
+   * routing guidance is rendered FROM the registry: a new Skill declares its own
+   * phrasings and the prompt updates itself. Adding a Skill must never mean
+   * remembering to edit a second list somewhere in the prompt layer.
+   *
+   * Keep them short and canonical — the phrasings a PM would actually type, in
+   * both languages this app is used in.
+   */
+  routingHints: string[];
   // `z.ZodType<Output, Def, Input>` — the third parameter is deliberately
   // widened to `any` rather than defaulting to `TOutput`/`TInput`. A schema
   // built with `.default(...)` (both v1 Skills use it for `lookaheadDays`)

@@ -243,11 +243,16 @@ describe('aiPerformanceTracker — the stream entry point is honest about failur
   const src = read('aiPerformanceTracker.ts');
 
   it('records success from the absence of an error, never assumed', () => {
-    expect(src).toContain('success: !input.error,');
+    // The failure branch now returns EARLY and states its outcome outright,
+    // rather than deriving success from a ternary that both branches share.
+    const errorBranch = src.slice(src.indexOf('if (input.error) {'), src.indexOf('const usage ='));
+    expect(errorBranch).toContain('success: false');
+    expect(src).toContain('success: true,');
   });
 
   it('does not report tokens or cost for a failed stream', () => {
-    expect(src).toContain('tokens_used: input.error ? undefined : input.tokens,');
-    expect(src).toContain('cost_usd: input.error ? undefined : input.costUsd,');
+    const errorBranch = src.slice(src.indexOf('if (input.error) {'), src.indexOf('const usage ='));
+    expect(errorBranch).not.toContain('tokens_used');
+    expect(errorBranch).not.toContain('cost_usd');
   });
 });
