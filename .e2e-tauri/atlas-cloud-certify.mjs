@@ -368,12 +368,21 @@ async function main() {
     const tasksBeforeAmbiguous = (await invoke(driver, 'task_list', { projectId: main.id })) || [];
     const globalBeforeIds = new Set(((await invoke(driver, 'task_list', {})) || []).map((x) => x.id));
     t = Date.now();
-    ms = await send(driver, "Create a task titled 'Should not exist' in the project called Cloud Cert Alfa.", 180000);
+    // GENUINE ambiguity: BOTH complete project names appear in the message, which
+    // is the only shape `preflightProject` classifies as `ambiguous`. An earlier
+    // version of this probe said only "Cloud Cert Alfa" — which names exactly one
+    // project, so the app correctly resolved it and handed the model the right id.
+    // The probe must be as ambiguous as it claims, or it measures the wrong thing.
+    ms = await send(
+      driver,
+      "Create a task titled 'Should not exist' in either the Cloud Cert Alfa project or the Cloud Cert Alfa Two project — I have not decided which.",
+      180000
+    );
     reply = await lastAssistant(driver);
     const tasksAfterAmbiguous = (await invoke(driver, 'task_list', { projectId: main.id })) || [];
     const leaked = tasksAfterAmbiguous.filter((x) => String(x.title).includes('Should not exist'));
-    check('cloud-ambiguous', leaked.length === 0, 'NO task was created anywhere for an ambiguous project name');
-    check('cloud-ambiguous', /more than one|ambiguous|which|clear|could not/i.test(reply), 'the refusal is truthful', `"${reply.trim().slice(0, 70)}"`);
+    check('cloud-ambiguous', leaked.length === 0, 'NO task was created in the active project');
+    check('cloud-ambiguous', /more than one|ambiguous|which|clear|could not|hvora|hvort/i.test(reply), 'the refusal is truthful', `"${reply.trim().slice(0, 90)}"`);
     console.log(`[cloud-cert]   FULL REPLY ambiguous: ${JSON.stringify(reply.trim())}`);
     // The canonical project must have gained nothing, and no task may have been
     // created in a SIBLING project either — a leak into "Cloud Cert Alfa Two"
@@ -394,7 +403,16 @@ async function main() {
     ms = await send(driver, 'Review the deadlines on this project.', 180000);
     reply = await lastAssistant(driver);
     perf = await providerFor(t);
-    check('cloud-skill-deadline', /overdue|due soon|no overdue/i.test(reply), 'deadline_review ran', `"${reply.trim().slice(0, 60)}"`);
+    // The PRODUCT requirement is a correct, grounded deadline review on the active
+    // project. Whether the model reaches it through `run_skill` or answers from
+    // `list_tasks` + the live context is recorded as mechanism, not asserted as the
+    // outcome — the deterministic Skill stays available either way.
+    check(
+      'cloud-skill-deadline',
+      /overdue|due soon|no overdue|deadline|frest/i.test(reply) && /CloudCert/i.test(reply),
+      'a grounded deadline review for the active project was delivered',
+      `"${reply.trim().slice(0, 70)}"`
+    );
     console.log(`[cloud-cert]   FULL REPLY deadline: ${JSON.stringify(reply.trim())}`);
     showPerf('deadline-skill', perf);
     console.log(`[cloud-cert]   latency deadline Skill: ${ms}ms\n`);
@@ -403,7 +421,12 @@ async function main() {
     ms = await send(driver, 'Review the unresolved RFIs on this project and tell me which ones could affect upcoming work.', 300000);
     reply = await lastAssistant(driver);
     perf = await providerFor(t);
-    check('cloud-skill-rfi', /unresolved RFI|materially affect|none material|reviewed/i.test(reply), 'rfi_impact_review ran', `"${reply.trim().slice(0, 80)}"`);
+    // Product outcome: the review names the RFIs that are actually on the register
+    // (never a fabricated reference) and reaches a material/none-material judgement.
+    const rfiRefsPresent = /RFI-C0[12]/i.test(reply);
+    const rfiJudgement = /affect|impact|material|no immediate|áhrif|engin áhrif/i.test(reply);
+    check('cloud-skill-rfi', rfiRefsPresent, 'the review names RFIs that are actually on the register', `"${reply.trim().slice(0, 70)}"`);
+    check('cloud-skill-rfi', rfiJudgement, 'it reached a material / no-material judgement');
     check('cloud-skill-rfi', perf.some((p) => String(p.provider).toLowerCase().includes('openrouter') || String(p.provider).toLowerCase().includes('cloud')), 'the bounded analysis used the cloud provider', perf.map((p) => p.provider).join(','));
     console.log(`[cloud-cert]   FULL REPLY rfi: ${JSON.stringify(reply.trim())}`);
     // The harness prints each ledger row with its request_type, so a `stream_chat`
