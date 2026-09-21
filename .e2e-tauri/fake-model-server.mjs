@@ -43,9 +43,31 @@ function readBody(req) {
   });
 }
 
+/**
+ * CORS. The CLOUD adapter `fetch`es from the RENDERER, so a browser policy
+ * applies to it; the LOCAL llama seam is a Rust-side HTTP call, which never did.
+ * Without these headers a cloud-mode fake endpoint is unreachable — the renderer
+ * gets "Failed to fetch" and the scenario silently falls back, while the local
+ * seam keeps answering and hides the difference. That is exactly the illusion
+ * this server used to create.
+ *
+ * The adapter sends `Content-Type: application/json` and an `Authorization`
+ * header, which makes the request non-simple, so the preflight is mandatory.
+ */
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Max-Age': '600',
+};
+
 function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
-  res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
+  res.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Content-Length': Buffer.byteLength(body),
+    ...CORS_HEADERS,
+  });
   res.end(body);
 }
 
@@ -70,6 +92,7 @@ async function streamCompletion(res, text, chunkDelayMs = 0) {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
     Connection: 'keep-alive',
+    ...CORS_HEADERS,
   });
   const pieces = chunksOf(text);
   for (let i = 0; i < pieces.length; i++) {
@@ -101,6 +124,12 @@ function nonStreamCompletion(res, text) {
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
+
+    // The browser's preflight for a cross-origin POST with JSON + Authorization.
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, CORS_HEADERS);
+      return res.end();
+    }
 
     if (req.method === 'GET' && url.pathname === '/health') {
       return sendJson(res, 200, { status: 'ok' });

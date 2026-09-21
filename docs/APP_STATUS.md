@@ -1,9 +1,23 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.61.0
+**Version:** 3.62.0
 **Last Updated:** 2026-09-21
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2,069/2,069 across 110 files (1 skipped) · `lint:ps1` clean · release build PASS via `build.ps1` · all four native harnesses PASS (`atlas-e2e` 24 scenarios, incl. Project Pulse) · one live-cloud Project Pulse run measured (2,135 in / 362 out tokens, $0.00108, 2.1 s provider latency)
+**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2,087/2,087 across 111 files (1 skipped) · `lint:ps1` clean · release build PASS via `build.ps1` · all FIVE native harnesses PASS (`atlas-e2e` 24 scenarios incl. Project Pulse; `cloud-seam-regression` proves a claimed cloud path really is cloud)
+
+> **v3.62.0 (2026-09-21) — Atlas Project Onboarding, and the cloud test seam corrected.** A new
+> **Set up Atlas — what should Atlas monitor?** card on the project's Brief tab gathers the project's
+> own open deliverables and unresolved RFIs, groups them into *Recommended now* (overdue or due within
+> the same 7-day window Project Pulse uses) and *Other items*, states each candidate's reason as a
+> FACT (never a score), marks what Atlas already owns, and hands over only what the PM ticks — through
+> the exact functions the row-level Monitor buttons use, so duplicates are refused at write time and
+> refusals are reported honestly. Nothing is created until the button is pressed; Project Pulse links
+> to it when Atlas owns nothing. Separately, the native harnesses' fake-cloud switch was broken in two
+> independent ways (it wrote the renderer cache instead of the SQLite owner, and the fake server had
+> no CORS headers, so the renderer-side cloud `fetch` failed before sending anything) — every
+> "cloud" scenario had in fact been exercising the LOCAL seam. Both are fixed, the switch is now
+> verified from inside the running app, and a new `cloud-seam-regression` gate proves it.
+> **No foundation architecture changed.** Catalogue: [`ATLAS_PM_WORKFLOWS.md`](../ATLAS_PM_WORKFLOWS.md).
 
 > **v3.61.0 (2026-09-21) — Project Pulse, the read-only cross-register review.** A new card on the
 > project's Brief tab runs a deterministic snapshot across tasks, RFIs, deliverables, risks,

@@ -1003,7 +1003,200 @@ async function main() {
     if (!/tab=(tasks|rfi|deliverables|risks|events)/.test(pulseHash)) throw new Error(`the open action did not use an existing route: ${pulseHash}`);
     console.log('[e2e]   open record ✓ (reuses the project tab routes)');
 
-    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns, the Atlas Commitments UI and Routine creation + Pause/Resume/Cancel, Deliverable Issuance Control (monitor → attention → approve → complete) and Project Pulse (read-only cross-register review) verified end-to-end.');
+    // ── Atlas Project Onboarding (ATLAS_PM_WORKFLOWS.md, workflow #4) ──
+    //
+    // "What should Atlas monitor?" — a deterministic gathering of the project's
+    // own eligible rows, a human selection, and then the SAME creation functions
+    // the row-level Monitor buttons use. No model is involved anywhere, which is
+    // why this harness (no model seam at all) is the right place for it.
+    console.log('[e2e] Atlas Project Onboarding — candidates, selection, hand-over …');
+
+    const ONB_NOW = Date.now();
+    const ODAY = 86_400_000;
+    const onbProject = await invoke(driver, 'project_create', { data: { name: 'E2E Onboarding Project', status: 'active' } });
+    const onbDecoy = await invoke(driver, 'project_create', { data: { name: 'E2E Onboarding Decoy', status: 'active' } });
+
+    // Deliverables: overdue, due soon, far-off, terminal.
+    const onbDelOverdue = await invoke(driver, 'deliverable_create', {
+      data: { projectId: onbProject.id, code: 'AF-301', title: 'E2E-ONB — Burðarþolshönnun', type: 'report', status: 'internal_review', plannedDue: ONB_NOW - 2 * ODAY },
+    });
+    const onbDelSoon = await invoke(driver, 'deliverable_create', {
+      data: { projectId: onbProject.id, code: 'AF-302', title: 'E2E-ONB — Lagnateikningar', type: 'report', status: 'in_progress', plannedDue: ONB_NOW + 3 * ODAY },
+    });
+    const onbDelFar = await invoke(driver, 'deliverable_create', {
+      data: { projectId: onbProject.id, code: 'AF-303', title: 'E2E-ONB — Útboðsgögn', type: 'report', status: 'planned', plannedDue: ONB_NOW + 40 * ODAY },
+    });
+    await invoke(driver, 'deliverable_create', {
+      data: { projectId: onbProject.id, code: 'AF-304', title: 'E2E-ONB — Gefin út', type: 'report', status: 'delivered', plannedDue: ONB_NOW - 20 * ODAY, actualCompletedAt: ONB_NOW - 2 * ODAY },
+    });
+
+    // RFIs: overdue, due soon, ordinary unresolved, terminal.
+    const onbRfiOverdue = await invoke(driver, 'rfi_create', {
+      data: { projectId: onbProject.id, rfiNo: 'RFI-301', subject: 'E2E-ONB — Foundation detail', status: 'under_review', responseDue: ONB_NOW - 3 * ODAY },
+    });
+    const onbRfiSoon = await invoke(driver, 'rfi_create', {
+      data: { projectId: onbProject.id, rfiNo: 'RFI-302', subject: 'E2E-ONB — Door specification', status: 'submitted', responseDue: ONB_NOW + 2 * ODAY },
+    });
+    const onbRfiOpen = await invoke(driver, 'rfi_create', {
+      data: { projectId: onbProject.id, rfiNo: 'RFI-303', subject: 'E2E-ONB — Far-off question', status: 'under_review', responseDue: null },
+    });
+    await invoke(driver, 'rfi_create', {
+      data: { projectId: onbProject.id, rfiNo: 'RFI-304', subject: 'E2E-ONB — Already answered', status: 'answered', responseDue: ONB_NOW - 5 * ODAY },
+    });
+
+    // Decoys: identical codes and numbers, in a DIFFERENT project. Their ids must
+    // never appear on Project A's setup card.
+    const onbDecoyDel = await invoke(driver, 'deliverable_create', {
+      data: { projectId: onbDecoy.id, code: 'AF-301', title: 'E2E-ONB — Burðarþolshönnun', type: 'report', status: 'internal_review', plannedDue: ONB_NOW - 30 * ODAY },
+    });
+    const onbDecoyRfi = await invoke(driver, 'rfi_create', {
+      data: { projectId: onbDecoy.id, rfiNo: 'RFI-301', subject: 'E2E-ONB — Foundation detail', status: 'under_review', responseDue: ONB_NOW - 30 * ODAY },
+    });
+    const decoyIds = [onbDecoyDel.id, onbDecoyRfi.id];
+
+    const onboardingMissions = async () =>
+      ((await invoke(driver, 'scheduled_intent_list', { projectId: onbProject.id })) || []).filter((m) => m.commitmentKind === 'mission');
+
+    await driver.executeScript(`window.location.hash = '#/projects/${onbProject.id}?tab=brief';`);
+    await driver.wait(until.elementLocated(By.css('[data-testid="atlas-monitoring-setup"]')), 20000, 'the Set up Atlas card did not render');
+
+    const candidateIds = async () =>
+      (await driver.findElements(By.css('[data-testid="setup-candidate"]'))).reduce(async (accP, el) => {
+        const acc = await accP;
+        acc.push({ id: await el.getAttribute('data-entity-id'), monitored: await el.getAttribute('data-monitored') });
+        return acc;
+      }, Promise.resolve([]));
+    // Six eligible rows: three deliverables and three RFIs. AF-304 and RFI-304 are
+    // terminal and must never be offered.
+    await driver.wait(async () => (await candidateIds()).length >= 6, 20000, 'the setup card listed fewer candidates than the project has open rows');
+
+    const onbListed = await candidateIds();
+    const listedIds = onbListed.map((c) => c.id);
+    for (const [name, row] of [['deliverable', onbDelOverdue], ['deliverable', onbDelSoon], ['deliverable', onbDelFar], ['rfi', onbRfiOverdue], ['rfi', onbRfiSoon], ['rfi', onbRfiOpen]]) {
+      if (!listedIds.includes(row.id)) throw new Error(`the ${name} ${row.code || row.rfiNo} was not offered as a candidate`);
+    }
+    if (decoyIds.some((id) => listedIds.includes(id))) {
+      throw new Error('a decoy project row was offered — identical codes must not leak across projects');
+    }
+    // Terminal rows are structurally absent — not merely unchecked.
+    const allText = await driver.findElement(By.css('[data-testid="atlas-monitoring-setup"]')).getText();
+    if (/AF-304/.test(allText)) throw new Error('a delivered deliverable was offered for monitoring');
+    if (/RFI-304/.test(allText)) throw new Error('an answered RFI was offered for monitoring');
+    if ((await onboardingMissions()).length !== 0) throw new Error('opening the setup card created a Mission — it must be read-only');
+    console.log('[e2e]   candidates ✓ (this project only; terminal rows excluded; nothing created by looking)');
+
+    // Ordering: the overdue rows come before the due-soon ones.
+    const recommendedIds = await driver.findElements(By.css('[data-testid="setup-recommended"] [data-testid="setup-candidate"]'));
+    const recommendedOrder = [];
+    for (const el of recommendedIds) recommendedOrder.push(await el.getAttribute('data-entity-id'));
+    if (recommendedOrder.indexOf(onbDelOverdue.id) > recommendedOrder.indexOf(onbDelSoon.id)) {
+      throw new Error(`overdue work was not ordered before due-soon work (${recommendedOrder.join(', ')})`);
+    }
+    if (!/passed 2 days ago/i.test(allText)) throw new Error('the overdue candidate does not state its reason as a fact');
+    console.log('[e2e]   ordering + reasons ✓ (overdue first; the reason is a fact, not a score)');
+
+    // Select everything recommended — scoped to the rows actually shown.
+    await clickWithFallback(By.css('[data-testid="setup-select-recommended"]'), 'Select recommended');
+    const checkedCount = async () =>
+      (await driver.findElements(By.css('[data-testid="setup-candidate-checkbox"]:checked'))).length;
+    await driver.wait(async () => (await checkedCount()) > 0, 5000, 'selecting the recommended rows ticked nothing');
+    const selectedCount = await checkedCount();
+    if ((await onboardingMissions()).length !== 0) throw new Error('ticking checkboxes created a Mission');
+    console.log(`[e2e]   selection ✓ (${selectedCount} ticked; still zero Missions)`);
+
+    await dismissToasts();
+    await clickWithFallback(By.css('[data-testid="atlas-monitoring-apply"]'), 'Monitor selected');
+    await driver.wait(async () => (await onboardingMissions()).length === selectedCount, 25000,
+      'the number of Missions does not match the number of selected candidates');
+
+    const createdMissions = await onboardingMissions();
+    const createdTargets = createdMissions.map((m) => m.missionTargetId).sort();
+    // "Select recommended" is scoped to the recommended group: the four rows that
+    // are overdue or due inside the window. The two far-off rows live under
+    // "Other items" and must NOT have been swept in.
+    const expectedTargets = [onbDelOverdue.id, onbDelSoon.id, onbRfiOverdue.id, onbRfiSoon.id].sort();
+    if (JSON.stringify(createdTargets) !== JSON.stringify(expectedTargets)) {
+      throw new Error(`Missions were created for unexpected targets: ${createdTargets.join(', ')}`);
+    }
+    if (createdTargets.includes(onbDelFar.id) || createdTargets.includes(onbRfiOpen.id)) {
+      throw new Error('a row from the OTHER group was monitored — Select all must stay scoped to what is shown');
+    }
+    if (createdMissions.some((m) => m.projectId !== onbProject.id)) throw new Error('a Mission was created in the wrong project');
+    if (createdMissions.some((m) => m.missionDeadlineAt !== null)) throw new Error('a Mission froze a deadline');
+    if ((await invoke(driver, 'scheduled_intent_list', { projectId: onbDecoy.id })) || [].length) {
+      const decoyMissions = ((await invoke(driver, 'scheduled_intent_list', { projectId: onbDecoy.id })) || []).filter((m) => m.commitmentKind === 'mission');
+      if (decoyMissions.length > 0) throw new Error('the decoy project received a Mission');
+    }
+    console.log(`[e2e]   hand-over ✓ (${createdMissions.length} canonical Missions, correct project, no frozen deadlines, decoy untouched)`);
+
+    // The card refreshes itself and now teaches what Atlas owns.
+    await driver.wait(async () => (await candidateIds()).some((c) => c.monitored === 'true'), 20000,
+      'the applied rows were not shown as Already monitoring after the hand-over');
+    const afterText = await driver.findElement(By.css('[data-testid="atlas-monitoring-setup"]')).getText();
+    if (!/Already monitoring/i.test(afterText)) throw new Error('the applied rows are not marked as already monitored');
+    const monitoredCheckboxes = await driver.findElements(By.css('[data-testid="setup-already"] [data-testid="setup-candidate-checkbox"]'));
+    if (monitoredCheckboxes.length > 0) throw new Error('an already-monitored row still offers a checkbox — a duplicate is one click away');
+    const cardAfterText = await driver.findElement(By.css('[data-testid="atlas-monitoring-setup"]')).getText();
+    if ((await driver.findElements(By.css('[data-testid="atlas-monitoring-outcome"]'))).length === 0) {
+      throw new Error(`no truthful per-item outcome was reported. Card text: ${JSON.stringify(cardAfterText.replace(/\s+/g, ' ').slice(0, 240))}`);
+    }
+    console.log('[e2e]   already monitoring ✓ (no checkbox on owned rows; truthful outcome shown)');
+
+    // A row that gained a Mission between listing and applying is SKIPPED.
+    const raceDeliverable = await invoke(driver, 'deliverable_create', {
+      data: { projectId: onbProject.id, code: 'AF-305', title: 'E2E-ONB — Race candidate', type: 'report', status: 'planned', plannedDue: ONB_NOW + ODAY },
+    });
+    // The fixture wrote through the raw IPC channel, which emits no data-change
+    // event (the register UI is what dispatches one), so remount the card.
+    await driver.executeScript("window.location.hash = '#/projects';");
+    await driver.executeScript(`window.location.hash = '#/projects/${onbProject.id}?tab=brief';`);
+    await driver.wait(until.elementLocated(By.css('[data-testid="atlas-monitoring-setup"]')), 20000, 'the setup card did not re-render');
+    await driver.wait(async () => (await candidateIds()).some((c) => c.id === raceDeliverable.id), 20000, 'the race candidate never appeared');
+    await invoke(driver, 'scheduled_intent_create', {
+      data: {
+        projectId: onbProject.id, kind: 'reminder', title: 'E2E-ONB — Race candidate',
+        detail: 'Monitoring issuance until it is issued.', fireAt: Date.now(), conditionType: 'always',
+        action: 'notify', actionPayload: '{}', commitmentKind: 'mission', triggerKind: 'mission',
+        missionKind: 'deliverable_issuance', missionStatus: 'active', missionObjective: 'Issue E2E-ONB — Race candidate',
+        missionTargetType: 'deliverable', missionTargetId: raceDeliverable.id, missionDeadlineAt: null, missionMonitorImpact: false,
+      },
+    });
+    await clickWithFallback(
+      By.css(`[data-testid="setup-candidate"][data-entity-id="${raceDeliverable.id}"] [data-testid="setup-candidate-checkbox"]`),
+      'Race candidate',
+    );
+    await dismissToasts();
+    await clickWithFallback(By.css('[data-testid="atlas-monitoring-apply"]'), 'Monitor selected (race)');
+    await sleep(2500);
+    const raceMissions = (await onboardingMissions()).filter((m) => m.missionTargetId === raceDeliverable.id);
+    if (raceMissions.length !== 1) throw new Error(`the duplicate race produced ${raceMissions.length} Missions for one deliverable`);
+    console.log('[e2e]   duplicate race ✓ (one live Mission; the write-time check refused the duplicate)');
+
+    // An empty project says so, and offers no button.
+    const emptyProject = await invoke(driver, 'project_create', { data: { name: 'E2E Onboarding Empty', status: 'active' } });
+    await driver.executeScript(`window.location.hash = '#/projects/${emptyProject.id}?tab=brief';`);
+    await driver.wait(until.elementLocated(By.css('[data-testid="atlas-monitoring-empty"]')), 20000, 'an empty project did not show a positive empty state');
+    if ((await driver.findElements(By.css('[data-testid="atlas-monitoring-apply"]'))).length !== 0) {
+      throw new Error('an empty project still offered a Monitor selected button');
+    }
+    if (((await invoke(driver, 'scheduled_intent_list', { projectId: emptyProject.id })) || []).length !== 0) {
+      throw new Error('an empty project gained a Mission');
+    }
+    console.log('[e2e]   empty project ✓ (positive empty state, no button, nothing created)');
+
+    // Project Pulse hands off to the same surface without creating anything.
+    await driver.executeScript(`window.location.hash = '#/projects/${emptyProject.id}?tab=brief';`);
+    await clickWithFallback(By.css('[data-testid="project-pulse-run"]'), 'Run Pulse (empty project)');
+    await driver.wait(until.elementLocated(By.css('[data-testid="project-pulse-result"]')), 30000, 'the Pulse produced no result');
+    const setupLink = await driver.findElements(By.css('[data-testid="project-pulse-setup-link"]'));
+    if (setupLink.length === 0) throw new Error('a project with no Atlas responsibilities offered no way to set them up');
+    await clickWithFallback(By.css('[data-testid="project-pulse-setup-link"]'), 'Set up monitoring');
+    if ((await driver.findElements(By.css('[data-testid="atlas-monitoring-setup"]'))).length === 0) {
+      throw new Error('the hand-off did not land on the setup surface');
+    }
+    console.log('[e2e]   Pulse hand-off ✓ (0 responsibilities offers Set up monitoring, on the same project, creating nothing)');
+
+    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns, the Atlas Commitments UI and Routine creation + Pause/Resume/Cancel, Deliverable Issuance Control (monitor → attention → approve → complete), Project Pulse (read-only cross-register review) and Atlas Project Onboarding (candidates → selection → hand-over) verified end-to-end.');
   } catch (err) {
     failed = true;
     console.error('\n[e2e] ❌ SMOKE TEST FAILED:', err?.message || err);

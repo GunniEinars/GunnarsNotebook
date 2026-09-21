@@ -311,7 +311,11 @@ describe('cloud synthesis is bounded and reference-validated', () => {
     });
     const out = await projectPulseSkill.execute({ lookaheadDays: 7 }, { projectId: PROJECT_A, source: 'interactive', now: NOW });
     expect(out.synthesis).toBe('deterministic');
-    expect(JSON.stringify(out)).not.toContain('task-from-project-b');
+    // The fallback note names its cause, and that cause legitimately quotes the
+    // rejected key. What must never happen is the foreign id becoming an ITEM.
+    expect(JSON.stringify([...out.priorities, ...out.watchItems, ...out.progress]))
+      .not.toContain('task-from-project-b');
+    expect(out.priorities.every((p) => p.entityId !== 'task-from-project-b')).toBe(true);
   });
 
   it('never calls the model when there is nothing to review', async () => {

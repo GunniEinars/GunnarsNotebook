@@ -744,14 +744,19 @@ async function execute(input: ProjectPulseInput, context: SkillExecutionContext)
       progress = reviewed.progress;
       synthesis = 'model';
     } catch (e) {
+      const cause = e instanceof Error ? e.message : String(e);
       appLog('[Skill:project_pulse]', 'Cloud review unavailable — showing the deterministic review', {
-        error: String(e),
+        error: cause,
       });
       headline = deterministicHeadline(deterministic.priorities);
       ({ priorities, watchItems, progress } = deterministic);
       synthesis = 'deterministic';
+      // A failure names its own cause. "A written review is not available" is the
+      // same sentence a provider outage and an unconfigured install would produce,
+      // and the two need different actions from the PM.
       synthesisNote =
-        'The written review could not be produced this time, so this is the application’s own summary of the project.';
+        `The written review could not be produced this time (${cause.slice(0, 140)}), ` +
+        'so this is the application\u2019s own summary of the project.';
     }
   } else {
     headline = deterministicHeadline(deterministic.priorities);

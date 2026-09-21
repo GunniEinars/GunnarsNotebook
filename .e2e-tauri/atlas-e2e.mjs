@@ -192,15 +192,50 @@ async function lastAssistantMessageText(driver) {
 // the real Settings page, without driving Radix Select internals through
 // WebDriver. Reads the CURRENT persisted blob first so its `version` and
 // every untouched field survive unchanged.
-async function switchToCloudFake(driver) {
+/**
+ * Point the application at a provider mode through the SAME mechanism the
+ * Settings UI uses, and PROVE the switch took.
+ *
+ * `aiProvider`/`cloudProvider` have exactly one durable owner: the SQLite
+ * `settings` row (`settings_update`). The renderer's Zustand store is a cache,
+ * and `ChatInterface` re-syncs it FROM SQLite on every boot:
+ *
+ *     settings:get → useAiSettingsStore.updateSettings({ aiProvider, cloudProvider })
+ *
+ * So writing localStorage (what this helper used to do) was overwritten on the
+ * next boot, and `cloudAvailable()` stayed false — every scenario that claimed a
+ * fake-cloud path was in fact exercising the LOCAL seam (`GNN_LLAMA_BASE_URL`),
+ * which points at the same fake server and therefore always answered. Measured:
+ * `aiProvider` reverted to `ollama` after the refresh.
+ *
+ * The custom-endpoint fields are the one exception: they live ONLY in the
+ * renderer store, so they are written there, and nothing overwrites them.
+ *
+ * The switch is verified from inside the running application, because a helper
+ * that can silently fail to switch is worse than no helper: a scenario would
+ * report on a provider it never entered.
+ */
+async function applyProviderMode(driver, mode) {
+  // BOTH owners, deliberately. SQLite is the durable one (`settings_update`, what
+  // the Settings UI calls), and the renderer store is where the app reads it
+  // from — normally synced from SQLite by `ChatInterface` on boot. That sync only
+  // runs where a chat surface is mounted, so switching to cloud while sitting on
+  // the project Brief tab used to leave the store on its old value. Configuring
+  // both is not a second mechanism: it is the same two places the app itself
+  // reads, written to agree.
+  const provider = mode === 'cloud'
+    ? { aiProvider: 'openrouter', cloudProvider: 'openai-compatible' }
+    : { aiProvider: 'ollama' };
+  await invoke(driver, 'settings_update', { data: provider });
   await driver.executeScript(`
     const raw = localStorage.getItem('gunnars-ai-settings');
-    const parsed = raw ? JSON.parse(raw) : { state: {}, version: 0 };
-    parsed.state.aiProvider = 'openrouter';
-    parsed.state.cloudProvider = 'openai-compatible';
-    parsed.state.customEndpointUrl = ${JSON.stringify(FAKE_MODEL_BASE + '/v1')};
-    parsed.state.customEndpointApiKey = 'e2e-fake-key';
-    parsed.state.customEndpointModel = 'fake-deterministic-model';
+    const parsed = raw ? JSON.parse(raw) : { state: {}, version: 29 };
+    Object.assign(parsed.state, ${JSON.stringify(provider)});
+    ${mode === 'cloud'
+      ? `parsed.state.customEndpointUrl = ${JSON.stringify(FAKE_MODEL_BASE + '/v1')};
+         parsed.state.customEndpointApiKey = 'e2e-fake-key';
+         parsed.state.customEndpointModel = 'fake-deterministic-model';`
+      : ''}
     localStorage.setItem('gunnars-ai-settings', JSON.stringify(parsed));
   `);
   await driver.navigate().refresh();
@@ -210,7 +245,34 @@ async function switchToCloudFake(driver) {
         "const r = document.getElementById('root'); return !!r && r.innerText.trim().length > 0;",
       );
     } catch { return false; }
-  }, 60000, 'app UI did not remount after cloud switch');
+  }, 60000, `app UI did not remount after switching to ${mode}`);
+
+  // Read the state the app itself is now running on. `updateSettings` persists
+  // as it applies, so this is the live store's own value, not the bytes we wrote.
+  const effective = await driver.executeScript(`
+    const raw = localStorage.getItem('gunnars-ai-settings');
+    const s = raw ? (JSON.parse(raw).state || {}) : {};
+    return { aiProvider: s.aiProvider, cloudProvider: s.cloudProvider, hasEndpoint: !!s.customEndpointUrl };
+  `);
+  const expected = mode === 'cloud' ? 'openrouter' : 'ollama';
+  if (effective.aiProvider !== expected) {
+    throw new Error(
+      `provider switch to "${mode}" did not take: the running app is on aiProvider="${effective.aiProvider}" ` +
+      `(expected "${expected}"). A scenario must never report on a provider it did not enter.`,
+    );
+  }
+  if (mode === 'cloud' && (!effective.hasEndpoint || effective.cloudProvider !== 'openai-compatible')) {
+    throw new Error(`cloud switch is incomplete: ${JSON.stringify(effective)}`);
+  }
+  return effective;
+}
+
+async function switchToCloudFake(driver) {
+  return applyProviderMode(driver, 'cloud');
+}
+
+async function switchToLocalFake(driver) {
+  return applyProviderMode(driver, 'local');
 }
 
 async function navigateToProject(driver, projectId, projectName) {
@@ -948,7 +1010,11 @@ async function scenarioCloudToolPolicy(driver) {
   );
   await sendChatMessage(driver, 'Lokaðu RFI — E2E-POLICY — Breytingar á samningi');
 
-  const lastReq = await fakeLastRequest();
+  // The CHAT TURN, not "the newest request": the app emits traffic of its own
+  // (the header status dot's health check), and on the CLOUD path that can land
+  // after the turn and be the newest. Identify it by the message the user sent.
+  const policyReqs = (await fakeRequests()).filter((r) => JSON.stringify(r.body || {}).includes('E2E-POLICY'));
+  const lastReq = policyReqs[0] || (await fakeLastRequest());
   const sysMsg = (lastReq.body.messages || []).find((m) => m.role === 'system')?.content || '';
   // A real tool ENTRY renders as `- name(args...)` (toolCatalog.ts renderTool);
   // a bare `.includes('create_rfi')` also matches PROSE that mentions the tool
@@ -956,15 +1022,38 @@ async function scenarioCloudToolPolicy(driver) {
   // create_task) rather than just summarising it." as usage guidance. Match
   // the signature shape so a prose mention of the forbidden tool in a
   // DIFFERENT tool's description can't masquerade as it being advertised.
-  const hasToolEntry = (name) => new RegExp(`(?:^|\\n)- ${name}\\(`).test(sysMsg);
+  // How tools are advertised depends on WHICH runtime is answering: cloud CAN
+  // send native tool schemas (`body.tools`) and local never sends them, while the
+  // generated markdown catalogue may be present on either. This assertion used to
+  // read only the markdown catalogue while claiming the cloud path — and it only
+  // ever saw a local prompt. Read BOTH surfaces, so it measures what the model was
+  // actually told rather than which prompt shape happened to be in use.
+  const nativeToolNames = (lastReq.body.tools || [])
+    .map((t) => t?.function?.name || t?.name)
+    .filter(Boolean);
+  const hasToolEntry = (name) =>
+    nativeToolNames.includes(name) || new RegExp(`(?:^|\\n)- ${name}\\(`).test(sysMsg);
+  const toolSurface = nativeToolNames.length > 0 ? `${nativeToolNames.length} native schema(s)` : 'the markdown catalogue';
+  console.log(`[atlas-e2e]     (tools advertised via ${toolSurface})`);
+  check(scenario, nativeToolNames.length > 0 || /(?:^|\n)- \w+\(/.test(sysMsg),
+    'this turn advertised its tools through a surface the scenario can actually read');
 
-  check(scenario, hasToolEntry('update_rfi'), 'the cloud model WAS advertised update_rfi as an actual tool entry for this update-shaped request');
+  check(scenario, hasToolEntry('update_rfi'), 'the cloud model WAS advertised update_rfi for this update-shaped request');
   check(scenario, !hasToolEntry('create_rfi'),
     'the cloud model was NOT advertised create_rfi as an actual tool entry — the write-kind constraint (v3.50.0) applies to cloud, not just local, closing the exact gap that produced the live incident');
 
   const refreshed = await invoke(driver, 'rfi_list', { projectId: project.id });
   const row = (refreshed || []).find((r) => r.id === rfi.id);
   check(scenario, row?.status === 'closed', 'the real RFI row was actually closed end-to-end on the cloud path');
+
+  // Restore the suite's default provider. Every scenario BEFORE this one ran
+  // local (a fresh database defaults to `aiProvider: 'ollama'`), and the ones
+  // after it were written and asserted against that same LOCAL boundary
+  // (`GNN_LLAMA_BASE_URL` → the fake server). Switching them to cloud just
+  // because this one needs it would silently change what twenty scenarios are
+  // actually testing — so the cloud claim is made where it is wanted, and
+  // handed back afterwards. Scenarios that want cloud ask for it and verify it.
+  await switchToLocalFake(driver);
 }
 
 // Part 16 — run_skill → deadline_review end-to-end through real IPC/SQLite.
@@ -2293,57 +2382,97 @@ async function scenarioProjectPulse(driver) {
     until.elementLocated(By.css('[data-testid="project-pulse-card"]')),
     20000, 'the Project Pulse card did not render on the project',
   );
-  const before = await signature();
+  // Project Pulse's synthesis is CLOUD-ONLY by design: the local 4B is never
+  // asked for a broad cross-register judgement. That makes this the scenario
+  // that needs the cloud seam, and the switch is now VERIFIED (it throws if the
+  // running app is not actually on cloud), so "the fake cloud answered" is
+  // evidence rather than an assumption.
+  await switchToCloudFake(driver);
 
-  // ── 1. RUN through the real UI ────────────────────────────────────────
-  //
-  // NOTE ON PROVIDER (measured, not assumed): this app instance runs the
-  // fully-local provider — `switchToCloudFake`'s write is reverted on boot by the
-  // settings store's own persist/migration, so `aiProvider` is `ollama` here and
-  // `cloudAvailable()` is false. That makes this the CLOUD-UNAVAILABLE case, which
-  // the brief requires to degrade honestly rather than stall: the review must show
-  // the deterministic summary and must NOT quietly ask the local 4B for a
-  // cross-register judgement (§30). Both are asserted below, and the fake model
-  // server is the witness: its request count must not move.
+  const before = await signature();
   await driver.executeScript(`window.location.hash = '#/projects/${project.id}?tab=brief';`);
   await driver.wait(
     until.elementLocated(By.css('[data-testid="project-pulse-card"]')),
     20000, 'the Project Pulse card did not render on the project',
   );
 
-  const requestsBefore = (await fakeRequests()).length;
+  // ── 1. A GROUNDED SYNTHESIS REACHES THE SCREEN ────────────────────────
+  await fakeReset();
+  await fakeQueue(...Array(8).fill(JSON.stringify({
+    headline: 'E2E-GROUNDED-HEADLINE',
+    priorities: [{ key: `task:${overdueTask.id}`, reason: 'E2E-GROUNDED-OVERDUE' }],
+    watch: [{ key: `rfi:${rfiFar.id}`, reason: 'E2E-GROUNDED-WATCH' }],
+    progress: [],
+  })));
   await clickOrDom(By.css('[data-testid="project-pulse-run"]'), 'Run Pulse');
   await driver.wait(
     until.elementLocated(By.css('[data-testid="project-pulse-result"]')),
     30000, 'the Pulse did not produce a result',
   );
-  await sleep(1500);
-  // Assert on the CONTENT of what was asked, not a request count: the app emits
-  // ambient traffic of its own (the header status dot polls a health check), so a
-  // count would measure the app rather than the review. The evidence packet has a
-  // distinctive header, and it must never appear in any request.
-  const pulseAsks = (await fakeRequests()).filter((r) =>
-    JSON.stringify(r.body || {}).includes('CANDIDATES (reference ONLY these keys)'));
-  check(scenario, pulseAsks.length === 0,
-    'the review never sent its evidence to a model — the local 4B is not asked for cross-register judgement (§30)');
-  void requestsBefore;
-
+  let synthesized = '';
+  for (let i = 0; i < 40; i++) {
+    const el = await driver.findElements(By.css('[data-testid="project-pulse-headline"]'));
+    if (el.length > 0) {
+      synthesized = await el[0].getText();
+      if (/E2E-GROUNDED-HEADLINE/.test(synthesized)) break;
+    }
+    await sleep(500);
+  }
+  check(scenario, /E2E-GROUNDED-HEADLINE/.test(synthesized),
+    `the written review reaches the screen ("${synthesized.slice(0, 80)}")`);
   const rendered = await driver.findElement(By.css('[data-testid="project-pulse-result"]')).getText();
-  check(scenario, !!rendered && rendered.length > 40, 'the Pulse rendered a review');
+  check(scenario, /E2E-GROUNDED-OVERDUE/.test(rendered),
+    "the model's own reason is rendered against the record");
   check(scenario, /E2E-PULSE/.test(rendered),
-    `it names THIS project's work ("${rendered.replace(/\s+/g, ' ').slice(0, 90)}")`);
+    `and the record is named by the SNAPSHOT's label — the model never supplies identity ("${rendered.replace(/\s+/g, ' ').slice(0, 80)}")`);
+  check(scenario, (await driver.findElements(By.css('[data-testid="project-pulse-deterministic"]'))).length === 0,
+    'a successful synthesis is not presented as the fallback');
   check(scenario, !/\b[0-9a-f]{8}-[0-9a-f]{4}/i.test(rendered), 'no raw UUID appears anywhere in the review');
-  check(scenario, (await driver.findElements(By.css('[data-testid="project-pulse-priorities"]'))).length > 0,
-    'the review has a Top priorities section');
-  check(scenario, (await driver.findElements(By.css('[data-testid="project-pulse-counts"]'))).length > 0,
-    'and the deterministic register summary is always present');
 
-  // ── 2. CLOUD UNAVAILABLE — deterministic summary, never an empty page ──
-  const noteText = await driver.findElement(By.css('[data-testid="project-pulse-deterministic"]')).getText();
-  check(scenario, /not (enabled|available)|could not be produced/i.test(noteText),
-    `the review discloses WHY there is no written summary ("${noteText.slice(0, 80)}")`);
+  // Which SEAM served that call? In this suite the cloud adapter and the local
+  // llama seam point at the same fake server, so the discriminator is the model
+  // NAME the request carried: the cloud adapter sends the configured
+  // `customEndpointModel`, the local seam sends the foreground GGUF's id.
+  const pulseReq = (await fakeRequests()).find((r) =>
+    JSON.stringify(r.body || {}).includes('CANDIDATES (reference ONLY these keys)'));
+  check(scenario, !!pulseReq, 'the review sent its evidence packet to a model');
+  check(scenario, pulseReq?.body?.model === 'fake-deterministic-model',
+    `it went through the CLOUD adapter (model="${pulseReq?.body?.model}"), not the local seam`);
+
+  // ── 2. AN INVENTED REFERENCE IS REJECTED, AND THE REVIEW FALLS BACK ────
+  await fakeReset();
+  await fakeQueue(...Array(4).fill(JSON.stringify({
+    headline: 'Made up.',
+    priorities: [{ key: 'task:not-in-this-project', reason: 'invented' }],
+    watch: [],
+    progress: [],
+  })));
+  await clickOrDom(By.css('[data-testid="project-pulse-run"]'), 'Run Pulse (bogus reply)');
+  await driver.wait(
+    until.elementLocated(By.css('[data-testid="project-pulse-deterministic"]')),
+    40000, 'an invalid review did not fall back to the deterministic one',
+  );
+  const fallbackText = await driver.findElement(By.css('[data-testid="project-pulse-result"]')).getText();
+  // Assert on the REVIEW ITEMS, not the whole card: the fallback note now names
+  // its own cause, and that cause legitimately quotes the rejected key
+  // ("invalid_output: the review referenced \"task:not-in-this-project\"...").
+  // What must never happen is the invented reference becoming an ITEM.
+  const priorityText = (await driver.findElements(By.css('[data-testid="project-pulse-priorities"]'))).length
+    ? await driver.findElement(By.css('[data-testid="project-pulse-priorities"]')).getText()
+    : '';
+  check(scenario, !/not-in-this-project/.test(priorityText), 'the invented reference never becomes a review item');
+  check(scenario, /E2E-PULSE/.test(fallbackText), 'the fallback still shows the project\'s real work');
   check(scenario, (await driver.findElements(By.css('[data-testid="project-pulse-counts"]'))).length > 0,
-    'the register summary still renders — a failed review is never an empty page (§29)');
+    'and still shows the register counts — a failed review is never an empty page (§29)');
+  const noteText = await driver.findElement(By.css('[data-testid="project-pulse-deterministic"]')).getText();
+  check(scenario, /could not be produced/i.test(noteText),
+    `the fallback says WHY — a provider failure, not an offline install ("${noteText.slice(0, 70)}")`);
+
+  // ── 3. TRUE COUNTS — the whole project, not just the candidates ────────
+  check(scenario, /3 item/i.test(rendered) || /need attention/i.test(rendered),
+    'the review states how many items need attention');
+  check(scenario, (await driver.findElements(By.css('[data-testid="project-pulse-counts"]'))).length > 0,
+    'the deterministic register summary is always present');
 
   // ── 3. ISOLATION — nothing from the decoy project ─────────────────────
   const decoyLeak = await driver.executeScript(`

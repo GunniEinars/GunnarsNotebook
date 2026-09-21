@@ -20,6 +20,7 @@ approval gate, `toolExecutor`, and the existing register UI.
 | 1 | [Deliverable Issuance Control](#1-deliverable-issuance-control) | ✅ Shipped | **READY FOR DAILY USE** | `3.59.0` |
 | 2 | [RFI Resolution Control](#2-rfi-resolution-control) | ✅ Shipped | **READY FOR DAILY USE** | `3.60.0` |
 | 3 | [Project Pulse](#3-project-pulse) | ✅ Shipped | **READY FOR DAILY USE** | `3.61.0` |
+| 4 | [Atlas Project Onboarding](#4-atlas-project-onboarding) | ✅ Shipped | **READY FOR DAILY USE** | `3.62.0` |
 
 Verdicts are product judgements, each backed by a native end-to-end run against the shipped desktop
 app (real IPC, real SQLite, real UI) — see `docs/BUILD_STATUS.md` for the gate evidence.
@@ -320,6 +321,74 @@ Menningarhús í Skagafirði project.
 - No persistence of the last Pulse: the card shows the run you just made, and the weekly path leaves
   its result on the existing Activity ledger. (No second notification store.)
 - No bulk "review everything", no per-project review settings.
+
+---
+
+## 4. Atlas Project Onboarding
+
+> What should Atlas monitor?
+
+### PM problem
+
+The three workflows above all start from a per-row button, so on a fresh or newly taken-over project
+the PM has to discover the door one register row at a time — and until they do, Atlas owns nothing
+and Project Pulse can only report facts. "Set up Atlas" answers the question directly.
+
+### Trigger / setup
+
+A **Set up Atlas — what should Atlas monitor?** card on the project's Brief tab, beside Project Pulse
+and Atlas Reviews. Project Pulse links to it when Atlas owns nothing, and never creates anything
+itself.
+
+### Candidate generation — deterministic, explainable, bounded
+
+Built in code from the project's own registers; no model is involved at any point.
+
+| Register | Offered when | Ordered by |
+|---|---|---|
+| Deliverables | still-open issuance work (`isOpenDeliverable`) | overdue → due inside the window → dated → undated |
+| RFIs | still awaiting a response (`isResolvableRfi`: open, and not answered) | same |
+
+- **Terminal rows are never offered**: delivered/approved/cancelled deliverables, and
+  answered/closed/rejected/cancelled RFIs — through the SAME predicates the workflow doors use, so
+  the two can never disagree.
+- **Recommended now** = overdue, or due inside **7 days** — deliberately the same window Project
+  Pulse uses, so there is no third deadline system.
+- **Other items you can monitor** holds everything else that is open.
+- Every candidate states its reason as a **fact**: *"Issue date passed 2 days ago · Still in Internal
+  review"*, *"Response due in 2 days · Still Under review"*. There is no score, no percentage and no
+  importance rating, because the app has no validated metric for one.
+- Bounded to 8 per group, with the **true totals** always shown (*"Recommended now (5 of 12)"*), and
+  `truncated` when a group was cut.
+- Rows Atlas already owns appear under **Already monitoring**, with no checkbox — which teaches that
+  monitoring exists without offering a duplicate.
+- Isolation: both reads carry the trusted `projectId` and every row is filtered to it, so a decoy
+  project's identically-coded rows cannot appear.
+
+### Selection and hand-over
+
+- Per-row checkboxes, plus **Select all** scoped to the group actually on screen — never hidden
+  records, and never a blanket "monitor everything".
+- **Nothing is created until `Monitor selected` is pressed.** Opening the card and ticking boxes write
+  nothing (asserted natively).
+- Each selected row goes through the SAME function its row-level `Monitor` button calls
+  (`startDeliverableIssuanceMonitoring` / `startRfiResolutionMonitoring`), which share
+  `missionMonitoring.ts`. Canonical ids, no frozen deadlines, the RFI impact substep enabled — all by
+  construction, not by a second implementation.
+- **Truthful per-item outcome**: applied, *already being monitored* (a duplicate re-checked at WRITE
+  time — the checkbox state is presentation, never authority), and refusals. A row whose target went
+  terminal between listing and applying is reported as failed, and the successes are **not** rolled
+  back.
+- The row badges, Commitments and the Pulse counts refresh from the one change boundary; no manual
+  reload. The confirmation outlives the Brief's remount, so it does not vanish as it renders.
+
+### Deliberately not built
+
+- No task/risk/whole-project Missions: only the two proven responsibility types.
+- No questionnaire and no project-setup rebuild — this hands over responsibilities, nothing else.
+- No auto-scheduling of Project Pulse; it is offered as its own explicit action on the Pulse card.
+- No recommendation score, and no cloud call: ranking a list that dates and statuses already rank
+  would be cost without information.
 
 ---
 

@@ -286,6 +286,20 @@ export const ProjectPulseCard: React.FC<ProjectPulseCardProps> = ({ projectId })
                 attention: c!.atlas.missionsNeedingAttention,
                 monitoring: c!.atlas.missionsMonitoring,
               })}</p>
+              {/* A project where Atlas owns nothing is the one place the review
+                  has an obvious next action. It links to the setup card on this
+                  same tab — no routing, and nothing is created by following it. */}
+              {c!.atlas.missionsMonitoring === 0 && c!.atlas.missionsNeedingAttention === 0 && (
+                <button
+                  type="button"
+                  data-testid="project-pulse-setup-link"
+                  onClick={() => document.getElementById('atlas-monitoring-setup')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                  className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-500 hover:text-sky-400"
+                >
+                  <ExternalLink className="h-2.5 w-2.5" />
+                  {t('project:setupOpenFromPulse')}
+                </button>
+              )}
               {overdueTotal > 0 ? (
                 <p className="text-muted-foreground">
                   {t('project:pulseOverdueLine', {

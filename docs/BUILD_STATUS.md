@@ -1,9 +1,82 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-21
-**Version:** 3.61.0
+**Version:** 3.62.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **2,069/2,069 across 110 files** (1 skipped) · `lint:ps1` clean (17 scripts) · release build via `build.ps1` (NSIS installer `Gunnars Notebook_3.61.0_x64-setup.exe` produced) · **all four native harnesses PASS against the built 3.61.0 binary** (`test:e2e:tauri`; `atlas-e2e` **24 scenarios**, incl. the new Project Pulse part; failure-injection; Routine→Skill **incl. a weekly Project Pulse Routine**) · **one live-cloud Project Pulse run measured** (see below) · **Rust source unchanged** — the release build compiled `gunnars-notebook v3.61.0` clean
+**Status:** ✅ TypeScript 0 errors · unit suite **2,087/2,087 across 111 files** (1 skipped) · `lint:ps1` clean (17 scripts) · release build via `build.ps1` (NSIS installer `Gunnars Notebook_3.62.0_x64-setup.exe` produced) · **all FIVE native harnesses PASS against the built 3.62.0 binary** (`test:e2e:tauri`; `cloud-seam-regression` — new; `atlas-e2e` 24 scenarios; failure-injection; Routine→Skill incl. a weekly Project Pulse Routine) · **Rust source unchanged** — the release build compiled `gunnars-notebook v3.62.0` clean
+
+---
+
+## v3.62.0 (2026-09-21) — Project Onboarding, and the cloud test seam corrected
+
+**Branch:** `feature/atlas-pm-workflows`. Catalogue: [ATLAS_PM_WORKFLOWS.md](../ATLAS_PM_WORKFLOWS.md).
+
+### Part A — the cloud test seam (test infrastructure; no production routing change)
+
+The v3.61.0 finding "the certification harnesses have never exercised a CLOUD provider" is now
+**fixed and proven**. Two independent defects, both invisible because the local seam kept answering:
+
+1. **The switch wrote the wrong owner.** `aiProvider`/`cloudProvider` have exactly one durable owner —
+   the SQLite `settings` row (`settings_update`, what the Settings UI calls). The renderer store is a
+   cache, re-synced FROM SQLite by `ChatInterface` on every boot, so the old localStorage write was
+   reverted and `cloudAvailable()` stayed `false`. Measured: `aiProvider` came back `ollama` after the
+   refresh, while the endpoint field (which exists only in the store) survived — the exact signature.
+2. **The fake server had no CORS headers.** The cloud adapter `fetch`es from the RENDERER, so browser
+   policy applies; the local seam is a Rust-side HTTP call, which never needed CORS. Without the
+   headers the cloud attempt failed as `Failed to fetch` **before any request was sent** — while the
+   local seam kept returning the queued replies, hiding it completely.
+
+`switchToCloudFake` now writes both owners (they are the same two places the app reads, agreeing),
+handles the JSON + `Authorization` preflight, and **verifies the switch from inside the running app**,
+throwing if the provider did not actually change. `switchToLocalFake` restores the suite's default, so
+the twenty scenarios written against the local boundary keep testing what they were written for.
+
+**Non-vacuous proof** — `.e2e-tauri/cloud-seam-regression.mjs`, with BOTH seams on separate ports
+(cloud = `customEndpointUrl`, local = `GNN_LLAMA_BASE_URL`): a fresh install is not on cloud; after the
+switch the running app IS on cloud; a cloud-only Skill reaches the CLOUD seam carrying the cloud
+adapter's model id; the LOCAL seam receives zero of the review; switched back to local the same Skill
+makes no provider call at all and says so. It fails against the previous behaviour.
+
+**A false assertion the fix exposed.** Part 10 claimed the cloud path while reading only the markdown
+tool catalogue in the system prompt — so it had been passing on the LOCAL prompt. It now reads the
+native `tools` array *and* the catalogue, and identifies the chat turn by the user's own message
+rather than "the newest request" (the app emits health-check traffic of its own). Part 25 now runs on
+the real cloud path and asserts the CLOUD adapter's model id on the request.
+
+### Part B — Atlas Project Onboarding ("What should Atlas monitor?")
+
+A fourth PM workflow, and the deterministic front door the other three lacked.
+
+- **Deterministic candidates** (`lib/onboarding/monitoringCandidates.ts`): open deliverables and
+  unresolved RFIs, through the SAME predicates the workflow doors use, so terminal rows can never be
+  offered by one and hidden by the other. Ordered overdue → due inside the window → dated → undated,
+  with a stable tiebreak. **Recommended now** uses the same 7-day window Project Pulse uses (no third
+  deadline system); everything else open is offered under **Other items**. Bounded to 8 per group with
+  the TRUE totals always shown and `truncated` when cut.
+- **Facts, never a score**: *"Issue date passed 2 days ago · Still in Internal review"*.
+- **Already monitoring** rows are shown without a checkbox, via the shared `findActiveMission`.
+- **`AtlasMonitoringSetup` card** on the Brief tab: per-row selection, `Select all` scoped to the
+  group actually shown, `Monitor selected (n)`, and a truthful per-item outcome.
+- **One creation path**: every row goes through `startDeliverableIssuanceMonitoring` /
+  `startRfiResolutionMonitoring` — the very functions the row buttons call — so duplicates are
+  re-checked at WRITE time and refusals are reported, never narrated as success. No rollback of
+  successes.
+- **Read-only until the button** (asserted natively). Pulse hands off with a `Set up monitoring` link
+  when Atlas owns nothing, creating nothing itself.
+- **A one-shot confirmation that vanished as it rendered** — measured: the data-change refresh
+  remounts the Brief subtree, so the per-item outcome was wiped instantly. It now outlives the
+  remount (a session-scoped memo); the durable evidence was never at risk.
+
+**Native proof** (`smoke.mjs`, no model seam — onboarding is entirely deterministic): candidates are
+this project's only (a decoy project holds the identical codes and numbers), terminal rows are
+excluded, overdue ordered before due-soon and the reason is a stated fact, ticking boxes creates
+nothing, `Monitor selected` creates exactly the recommended four with canonical ids and no frozen
+deadlines, the card then shows them as Already monitoring with no checkbox, a row that gained a Mission
+between listing and applying is refused as a duplicate (one live Mission), an empty project shows a
+positive empty state with no button, and the Pulse hand-off lands on the same project creating nothing.
+
+**Gates:** `npx tsc --noEmit` 0 errors · full Vitest **2,087 passed** (111 files, +18) · `lint:ps1`
+clean · release build via `build.ps1` (3.62.0) · **five** native harnesses PASS. No NEW eslint errors.
 
 ---
 
@@ -94,6 +167,11 @@ deliberately has no local branch — was the first Skill to expose it. The suite
 coverage is unaffected; its *cloud-branch* coverage was illusory. Recorded rather than fixed (the
 harness switch is not this workflow's product code), and the cloud branch is now covered by the
 unit tests plus the live run above.
+
+> **CORRECTED in v3.62.0:** this was fixed, not just recorded — the seam had a second cause (the fake
+> server sent no CORS headers, so the renderer-side cloud `fetch` failed before any request) and the
+> switch is now authoritative and verified. See the v3.62.0 entry, and
+> `.e2e-tauri/cloud-seam-regression.mjs`. The statement above describes the state as at v3.61.0.
 
 ---
 
