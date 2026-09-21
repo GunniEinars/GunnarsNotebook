@@ -17,6 +17,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   recordListing,
+  recordCreated,
   renderWorkingSet,
   clearWorkingSet,
   getWorkingSet,
@@ -123,5 +124,45 @@ describe('renderWorkingSet', () => {
     recordListing('task', OLGERDIN_TASKS);
     clearWorkingSet();
     expect(renderWorkingSet(WORKING_SET_CAP.cloud)).toBe('');
+  });
+});
+
+/**
+ * A row Atlas just CREATED is addressable on the very next turn.
+ *
+ * Live: the model created a task, then — asked one turn later to mark it in
+ * progress — had no id anywhere (history keeps prose, the live-context snapshot
+ * is cached for 30 s) and invented one. `No task with id a3f8c850-… exists
+ * here. Nothing was changed.` Safe and useless.
+ */
+describe('recordCreated', () => {
+  it('makes a just-created row addressable next turn', () => {
+    recordCreated('task', 'ba5e0f11-1111-4111-8111-111111111111', 'Ladder tool');
+    const out = renderWorkingSet(WORKING_SET_CAP.cloud);
+    expect(out).toContain('ba5e0f11-1111-4111-8111-111111111111');
+    expect(out).toContain('Ladder tool');
+  });
+
+  it('prepends without wiping the listing the user is still reasoning about', () => {
+    recordListing('task', OLGERDIN_TASKS);
+    recordCreated('task', 'ba5e0f11-1111-4111-8111-111111111111', 'Nýtt verk');
+    const entries = getWorkingSet('task');
+    expect(entries).toHaveLength(4);
+    expect(entries[0].id).toBe('ba5e0f11-1111-4111-8111-111111111111');
+    // The three listed rows survive.
+    expect(entries.slice(1).map((e) => e.id)).toEqual(OLGERDIN_TASKS.map((t) => t.id));
+  });
+
+  it('ignores a row with no id', () => {
+    recordCreated('task', undefined, 'Nafnlaust');
+    expect(getWorkingSet('task')).toHaveLength(0);
+  });
+
+  it('deduplicates by id so re-creating cannot crowd out other rows', () => {
+    recordCreated('task', 'ba5e0f11-1111-4111-8111-111111111111', 'Fyrra nafn');
+    recordCreated('task', 'ba5e0f11-1111-4111-8111-111111111111', 'Nýja nafn');
+    const entries = getWorkingSet('task');
+    expect(entries).toHaveLength(1);
+    expect(entries[0].label).toBe('Nýja nafn');
   });
 });

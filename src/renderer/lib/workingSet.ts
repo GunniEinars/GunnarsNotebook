@@ -24,6 +24,8 @@
 export type WorkingSetKind =
   | 'task'
   | 'project'
+  | 'note'
+  | 'event'
   | 'rfi'
   | 'risk'
   | 'change order'
@@ -44,6 +46,8 @@ export interface WorkingSetEntry {
 const HEADING: Record<WorkingSetKind, string> = {
   task: 'Tasks',
   project: 'Projects',
+  note: 'Notes',
+  event: 'Events',
   rfi: 'RFIs',
   risk: 'Risks',
   'change order': 'Change orders',
@@ -94,6 +98,32 @@ export function recordListing(
   else listings.set(kind, entries);
 }
 
+/** Hard cap on what one kind retains, so repeated creates cannot grow unbounded. */
+const MAX_CREATED_KEPT = 60;
+
+/**
+ * Record a row Atlas just CREATED.
+ *
+ * `recordListing` only covered `list_*`, so the id of a row Atlas had just made
+ * existed nowhere the next turn could see: history keeps prose, not tool
+ * results, and the live-context snapshot is cached for 30 s. Asked to "mark the
+ * task 'X' as in progress" seconds after creating it, the model had no id and
+ * invented one — `No task with id a3f8c850-… exists here. Nothing was changed.`
+ * Safe (the resolver refused) and useless.
+ *
+ * Prepended, not replacing: a create must not wipe the listing the user is
+ * still reasoning about. Deduplicated by id so re-creating the same row cannot
+ * push a real listing out.
+ */
+export function recordCreated(kind: WorkingSetKind, id: unknown, label: unknown): void {
+  if (typeof id !== 'string' || !id.trim()) return;
+  const cleanId = id.trim();
+  const existing = listings.get(kind) ?? [];
+  const withoutDupe = existing.filter((e) => e.id !== cleanId);
+  const next = [{ id: cleanId, label: truncate(String(label ?? '')) }, ...withoutDupe];
+  listings.set(kind, next.slice(0, MAX_CREATED_KEPT));
+}
+
 /** Drop everything — a new conversation must not inherit another one's ids. */
 export function clearWorkingSet(): void {
   listings.clear();
@@ -140,6 +170,8 @@ function kindSlug(kind: WorkingSetKind): string {
   switch (kind) {
     case 'task': return 'tasks';
     case 'project': return 'projects';
+    case 'note': return 'notes';
+    case 'event': return 'events';
     case 'rfi': return 'rfis';
     case 'risk': return 'risks';
     case 'change order': return 'change_orders';

@@ -590,8 +590,18 @@ const CHAT_TOOLS: ToolSchema[] = [
       parameters: {
         type: 'object',
         properties: {
-          startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
-          endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
+          projectId: {
+            type: 'string',
+            description: 'Only events for this project. Omit for a portfolio-wide list.',
+          },
+          startDate: {
+            type: 'string',
+            description: 'Start of the window, YYYY-MM-DD. Omit for no lower bound.',
+          },
+          endDate: {
+            type: 'string',
+            description: 'End of the window, YYYY-MM-DD. Omit for no upper bound.',
+          },
         },
       },
     },

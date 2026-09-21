@@ -88,3 +88,45 @@ export function explainCloudFailure(err: unknown, model?: string): string {
   const f = classifyCloudFailure(err, model);
   return f.fix ? `${f.reason} ${f.fix}` : f.reason;
 }
+
+/**
+ * Is this failure worth ONE bounded retry?
+ *
+ * Reported live, twice in one session: a turn failed on the PRIMARY provider and
+ * then on the other provider with `finish_reason=error` / `MALFORMED_FUNCTION_CALL`
+ * — a transient upstream fault that the identical request did not reproduce
+ * moments later on either provider. The provider ladder already tries the other
+ * provider; when BOTH fail having emitted nothing at all, giving up turns a blip
+ * into "Atlas refused to answer".
+ *
+ * Deliberately narrow. A 401/402/403/404 is deterministic: retrying only doubles
+ * the wait before the same error, so those are excluded by name. Broadening this
+ * to "retry everything" is how a transient-fault guard becomes a latency bug.
+ */
+export function isRetryableCloudFailure(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+  if (!msg) return false;
+
+  // Deterministic — never retried.
+  if (/\b(401|402|403|404)\b/.test(msg)) return false;
+  if (msg.includes('not configured')) return false;
+  if (msg.includes('invalid_api_key') || msg.includes('unauthorized')) return false;
+  if (msg.includes('insufficient') || msg.includes('credit')) return false;
+  if (msg.includes('model not found') || msg.includes('no endpoints found')) return false;
+
+  // Transient — worth one more attempt.
+  return (
+    /finish_reason=error/.test(msg) ||
+    msg.includes('malformed_function_call') ||
+    msg.includes('no content for model') ||
+    msg.includes('rate_limit') ||
+    msg.includes('too many requests') ||
+    /\b(429|500|502|503|504)\b/.test(msg) ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('no response body') ||
+    msg.includes('empty response')
+  );
+}

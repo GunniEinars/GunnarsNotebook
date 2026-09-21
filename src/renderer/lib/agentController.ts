@@ -558,6 +558,32 @@ function getCurrentDateTime(): {
 /** The one Atlas main-chat conversation — the header panel's `ChatInterface` reads this same id. */
 export const MAIN_CHAT_CONVERSATION_ID = 'default-main-chat';
 
+/**
+ * One unambiguous line naming the project the user currently has open.
+ *
+ * Both live-context builders listed every project side by side with no marker
+ * for which one was active, so a question about "the project I am looking at"
+ * had no referent in the prompt. Atlas answered it by picking a sibling name
+ * out of the snapshot. Deterministic write-time scope protection stopped the
+ * suggested mutation being misdirected — it did not stop the answer being
+ * wrong, and a PM told the wrong project name cannot trust the rest of the
+ * turn. Stating the ACTIVE project explicitly, first, is the grounding half;
+ * it weakens no scope check, which still resolves independently.
+ */
+export function activeProjectLine(
+  projects: Array<{ id?: string; name?: string }>,
+  activeProjectId?: string
+): string {
+  if (!activeProjectId) {
+    return 'ACTIVE PROJECT: none — no project is open, so do not assume one; ask if the request needs a project.\n';
+  }
+  const match = projects.find((p) => p.id === activeProjectId);
+  if (!match) {
+    return `ACTIVE PROJECT: id ${activeProjectId} (not present in the list below).\n`;
+  }
+  return `ACTIVE PROJECT — "this project", "here", "the project I am looking at" means THIS one: "${match.name}" (id:${match.id}).\n`;
+}
+
 export class AgentController {
   private static readonly MAX_CONTENT_SIZE = 100 * 1024; // 100KB
   private static readonly CONTENT_TRUNCATE_TO = 50 * 1024; // Keep last 50KB when truncating
@@ -3910,9 +3936,13 @@ User's original request: "${message}"`;
    * the assistant's context so it can respond intelligently without being blind.
    * Cached for 30s to avoid hammering the DB on every message.
    */
-  private _contextSnapshotCache: { text: string; ts: number } | null = null;
+  // Keyed by the active project, because the snapshot now NAMES it. A 30 s
+  // cache that ignored the project would keep serving the previous project's
+  // name after the user navigates — the exact sibling-project grounding bug
+  // this line exists to stop, reintroduced by caching.
+  private _contextSnapshotCache: { text: string; ts: number; projectId?: string } | null = null;
 
-  private async getContextSnapshot(): Promise<string> {
+  private async getContextSnapshot(activeProjectId?: string): Promise<string> {
     const now = Date.now();
 
     // Check if we should use minimal context (for local CPU model)
@@ -3921,10 +3951,14 @@ User's original request: "${message}"`;
 
     if (isLocalMode && this._contextSnapshotCache && now - this._contextSnapshotCache.ts < 30000) {
       // For local mode, use cached but still return minimal version
-      return this._getMinimalContext();
+      return this._getMinimalContext(activeProjectId);
     }
 
-    if (this._contextSnapshotCache && now - this._contextSnapshotCache.ts < 30000) {
+    if (
+      this._contextSnapshotCache &&
+      now - this._contextSnapshotCache.ts < 30000 &&
+      this._contextSnapshotCache.projectId === activeProjectId
+    ) {
       return this._contextSnapshotCache.text;
     }
     try {
@@ -3937,10 +3971,13 @@ User's original request: "${message}"`;
       const [projects, tasks, events] = await Promise.all([
         tauriAdapter.invoke<any[]>('project:list', undefined).catch(() => []),
         tauriAdapter.invoke<any[]>('task:list', {}).catch(() => []),
+        // Tauri command args are camelCase by default (`ArgumentCase::Camel` in
+        // tauri-macros); `start_date`/`end_date` are not matched and were
+        // silently ignored, so "Today's events" came back as EVERY event.
         tauriAdapter
           .invoke<any[]>('event:list', {
-            start_date: todayStart,
-            end_date: todayEnd,
+            startDate: todayStart,
+            endDate: todayEnd,
           })
           .catch(() => []),
       ]);
@@ -3953,12 +3990,18 @@ User's original request: "${message}"`;
 
       let snapshot = '';
 
+      // The active project goes FIRST and by name. Without it the cloud path
+      // had no way to answer "which project am I looking at" — see
+      // `activeProjectLine`.
+      snapshot += activeProjectLine(projectList, activeProjectId);
+
       // Projects — show name + ID + status for up to 8 (ID required for create_task/create_event)
       if (projectList.length > 0) {
         const shown = projectList
           .slice(0, 8)
           .map((p: any) => {
             let entry = `"${p.name}" (id:${p.id}) [${p.status}]`;
+            if (p.id === activeProjectId) entry += ' [ACTIVE]';
             // Include attached folder path if present
             const attachedFolder = p.metadata?.attachedFolder;
             if (attachedFolder) {
@@ -4041,7 +4084,7 @@ User's original request: "${message}"`;
         snapshot += 'No events today.\n';
       }
 
-      this._contextSnapshotCache = { text: snapshot.trim(), ts: now };
+      this._contextSnapshotCache = { text: snapshot.trim(), ts: now, projectId: activeProjectId };
       return snapshot.trim();
     } catch {
       return 'Context unavailable.';
@@ -4065,8 +4108,8 @@ User's original request: "${message}"`;
         tauriAdapter.invoke<any[]>('task:list', {}).catch(() => []),
         tauriAdapter
           .invoke<any[]>('event:list', {
-            start_date: todayStart,
-            end_date: todayEnd,
+            startDate: todayStart,
+            endDate: todayEnd,
           })
           .catch(() => []),
       ]);
@@ -4077,12 +4120,19 @@ User's original request: "${message}"`;
 
       let snapshot = '';
 
+      // The active project, stated explicitly and FIRST. The list below names
+      // every project, and a bare list is what let Atlas answer "the project I
+      // am looking at" with a sibling project's name — a grounding failure that
+      // is safe (scope protection refuses the write) but wrong in conversation.
+      snapshot += activeProjectLine(projectList, projectId);
+
       // Projects — IDs are required for create_task/create_event linking
       if (projectList.length > 0) {
         snapshot += `Projects(${projectList.length}): ${projectList
           .slice(0, 5)
           .map((p: any) => {
             let entry = `"${p.name}"(id:${p.id})`;
+            if (p.id === projectId) entry += '[ACTIVE]';
             const af = p.metadata?.attachedFolder;
             if (af) entry += `📁${af}`;
             return entry;
@@ -4538,11 +4588,13 @@ DO NOT respond in English or any other language under any circumstances.`;
 
     const isLocalMode = policy?.mode === 'local';
     const mode: AtlasMode = isLocalMode ? 'local' : 'cloud';
-    // Pass the current projectId so the context snapshot can include project-specific tasks
+    // Pass the current projectId to BOTH builders. The cloud path used to call
+    // `getContextSnapshot()` with no argument, so the active project was known,
+    // fetched, and then discarded before it reached the prompt.
     const activeProjectId = routingContext.lastEntityId;
     const rawContext = isLocalMode
       ? await this._getMinimalContext(activeProjectId)
-      : await this.getContextSnapshot();
+      : await this.getContextSnapshot(activeProjectId);
 
     // TokenJuice: compress context before sending to LLM
     const { compressed: liveData } = compressContext(rawContext, isLocalMode ? 80 : 120);

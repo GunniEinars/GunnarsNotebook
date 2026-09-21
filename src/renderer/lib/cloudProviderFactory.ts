@@ -33,6 +33,7 @@ import {
   calculateGeminiCost,
   recordStreamPerformance,
 } from './aiPerformanceTracker';
+import { isRetryableCloudFailure } from './cloudErrors';
 
 // ── Cloud Test Result Cache ───────────────────────────────────────────────────
 // Written by Settings.tsx when testCloudModel() completes.
@@ -156,6 +157,12 @@ export interface CloudResponse {
     name: string;
     args: Record<string, any>;
   }>;
+  /**
+   * Why a 200 carried nothing usable (safety block, MAX_TOKENS truncation, no
+   * candidates). Optional — a provider that cannot explain itself simply omits
+   * it, and the caller falls back to its generic "empty reply" copy.
+   */
+  diagnostic?: string;
   usage?: {
     prompt_tokens: number;
     completion_tokens: number;
@@ -219,6 +226,22 @@ export function getCloudServiceWithFallback(): CloudService {
   return new FallbackCloudService(services);
 }
 
+/**
+ * One extra pass over the provider ladder, and only when the previous pass
+ * produced nothing at all.
+ *
+ * `MALFORMED_FUNCTION_CALL` / `finish_reason=error` are intermittent upstream
+ * faults, not request defects — the identical turn succeeded and failed on
+ * separate attempts in the same session. A retry is safe precisely because
+ * nothing reached the caller: no text was yielded and no tool call was parsed,
+ * so there is no partial answer to duplicate and no write to repeat. A failure
+ * AFTER the first chunk is never retried here (see `streamChat`), which is what
+ * keeps exactly-once intact.
+ */
+const CLOUD_RETRY_ATTEMPTS = 2;
+const CLOUD_RETRY_DELAY_MS = 500;
+const retryDelay = () => new Promise((r) => setTimeout(r, CLOUD_RETRY_DELAY_MS));
+
 class FallbackCloudService implements CloudService {
   constructor(private readonly services: CloudService[]) {}
 
@@ -246,13 +269,23 @@ class FallbackCloudService implements CloudService {
 
   async chat(prompt: string, systemPrompt?: string, options?: CloudChatOptions): Promise<CloudResponse> {
     let lastError: unknown;
-    for (const svc of this.services) {
-      try {
-        return await svc.chat(prompt, systemPrompt, options);
-      } catch (e) {
-        lastError = e;
-        console.warn(`[CloudFallback] ${svc.getProviderName()} chat failed — trying next candidate`, e);
+    for (let attempt = 1; attempt <= CLOUD_RETRY_ATTEMPTS; attempt++) {
+      for (const svc of this.services) {
+        try {
+          return await svc.chat(prompt, systemPrompt, options);
+        } catch (e) {
+          lastError = e;
+          console.warn(`[CloudFallback] ${svc.getProviderName()} chat failed — trying next candidate`, e);
+        }
       }
+      // Every configured provider failed. A completion call has no side effect
+      // to repeat, so one more pass is safe when the cause looks transient.
+      if (attempt < CLOUD_RETRY_ATTEMPTS && isRetryableCloudFailure(lastError)) {
+        console.warn('[CloudFallback] all chat candidates failed — one bounded retry', lastError);
+        await retryDelay();
+        continue;
+      }
+      break;
     }
     throw lastError ?? new Error('No cloud provider configured');
   }
@@ -262,23 +295,35 @@ class FallbackCloudService implements CloudService {
     options?: CloudChatOptions
   ): AsyncGenerator<string, void, unknown> {
     let lastError: unknown;
-    for (const svc of this.services) {
-      let startedYielding = false;
-      try {
-        for await (const chunk of svc.streamChat(messages, options)) {
-          startedYielding = true;
-          yield chunk;
+    for (let attempt = 1; attempt <= CLOUD_RETRY_ATTEMPTS; attempt++) {
+      for (const svc of this.services) {
+        let startedYielding = false;
+        try {
+          for await (const chunk of svc.streamChat(messages, options)) {
+            startedYielding = true;
+            yield chunk;
+          }
+          return;
+        } catch (e) {
+          lastError = e;
+          // Once any output has reached the caller, splicing in a second
+          // provider's continuation would produce a garbled, duplicated
+          // answer — a mid-stream failure propagates exactly as it did before
+          // this wrapper existed, letting the caller's own local fallback run.
+          // Throwing here also means the outer retry NEVER runs after output:
+          // exactly-once is preserved by construction, not by a check.
+          if (startedYielding) throw e;
+          console.warn(`[CloudFallback] ${svc.getProviderName()} stream failed before any output — trying next candidate`, e);
         }
-        return;
-      } catch (e) {
-        lastError = e;
-        // Once any output has reached the caller, splicing in a second
-        // provider's continuation would produce a garbled, duplicated
-        // answer — a mid-stream failure propagates exactly as it did before
-        // this wrapper existed, letting the caller's own local fallback run.
-        if (startedYielding) throw e;
-        console.warn(`[CloudFallback] ${svc.getProviderName()} stream failed before any output — trying next candidate`, e);
       }
+      // All candidates failed with nothing emitted — no text yielded, so no
+      // tool call could have been parsed and no write begun. One bounded retry.
+      if (attempt < CLOUD_RETRY_ATTEMPTS && isRetryableCloudFailure(lastError)) {
+        console.warn('[CloudFallback] all stream candidates failed before any output — one bounded retry', lastError);
+        await retryDelay();
+        continue;
+      }
+      break;
     }
     throw lastError ?? new Error('No cloud provider configured');
   }

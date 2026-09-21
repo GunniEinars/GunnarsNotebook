@@ -321,7 +321,11 @@ export function Settings() {
       });
       const ok = !!reply?.response?.trim();
       setModelTestResult(ok ? 'ok' : 'fail');
-      if (!ok) setModelTestDetail(t('settings:emptyReplyDetail'));
+      // Show the provider's actual reason when it returned nothing usable — a
+      // safety block, a MAX_TOKENS truncation and an unreachable model used to
+      // be the same sentence, so the only advice on offer was "try another
+      // model" even when the model was fine.
+      if (!ok) setModelTestDetail(reply?.diagnostic || t('settings:emptyReplyDetail'));
       setCachedCloudTestResult(ok ? 'ok' : 'fail');
     } catch (e: any) {
       // The reason MUST reach the user. This catch used to be bare `catch {}`,

@@ -185,3 +185,115 @@ describe('getCloudServiceWithFallback — isConfigured()', () => {
     expect(getCloudServiceWithFallback().isConfigured()).toBe(false);
   });
 });
+
+/**
+ * One bounded retry for a TRANSIENT provider fault.
+ *
+ * Reported live: a turn failed on the primary with `finish_reason=error` and on
+ * the secondary with `MALFORMED_FUNCTION_CALL`, while the same request succeeded
+ * moments later. With nothing emitted, retrying is safe — no text was yielded
+ * and no tool call was parsed, so there is nothing to duplicate.
+ */
+describe('getCloudServiceWithFallback — one bounded retry for transient faults', () => {
+  // `vi.clearAllMocks()` clears recorded calls, not queued `mockResolvedValueOnce`
+  // entries — an unconsumed queue from one test would silently feed the next and
+  // make a rejecting call resolve. Re-prime from scratch in this block.
+  beforeEach(() => {
+    openRouter.chat.mockReset();
+    openRouter.streamChat.mockReset();
+    gemini.chat.mockReset();
+    gemini.streamChat.mockReset();
+    openRouter.chat.mockImplementation(async () => ({ response: 'from openrouter', model: 'openrouter-model' }));
+    gemini.chat.mockImplementation(async () => ({ response: 'from gemini', model: 'gemini-model' }));
+    openRouter.streamChat.mockImplementation(async function* () {
+      yield 'or-chunk-1';
+      yield 'or-chunk-2';
+    });
+    gemini.streamChat.mockImplementation(async function* () {
+      yield 'gem-chunk-1';
+      yield 'gem-chunk-2';
+    });
+  });
+
+  async function collect(gen: AsyncGenerator<string, void, unknown>): Promise<string[]> {
+    const chunks: string[] = [];
+    for await (const c of gen) chunks.push(c);
+    return chunks;
+  }
+
+  it('classifies transient upstream faults as retryable and deterministic ones as not', async () => {
+    const { isRetryableCloudFailure } = await import('../lib/cloudErrors');
+    // The two live failures.
+    expect(isRetryableCloudFailure(new Error('OpenRouter model error (finish_reason=error): "x"'))).toBe(true);
+    expect(isRetryableCloudFailure(new Error('Gemini returned no content … finishReason=MALFORMED_FUNCTION_CALL'))).toBe(true);
+    expect(isRetryableCloudFailure(new Error('OpenRouter API error: 429 - rate limited'))).toBe(true);
+    expect(isRetryableCloudFailure(new Error('Failed to fetch'))).toBe(true);
+    // Deterministic — retrying only doubles the wait.
+    expect(isRetryableCloudFailure(new Error('Gemini API error: 404 - model not found'))).toBe(false);
+    expect(isRetryableCloudFailure(new Error('OpenRouter API error: 401 - invalid_api_key'))).toBe(false);
+    expect(isRetryableCloudFailure(new Error('Gemini API key not configured'))).toBe(false);
+  });
+
+  it('retries a transient failure and answers, without a second logical answer', async () => {
+    gemini.isConfigured.mockReturnValue(true);
+    openRouter.isConfigured.mockReturnValue(true);
+    // The primary keeps failing transiently; the secondary fails once, then works.
+    gemini.chat.mockRejectedValue(new Error('Gemini returned no content … MALFORMED_FUNCTION_CALL'));
+    openRouter.chat.mockRejectedValueOnce(new Error('OpenRouter model error (finish_reason=error): "unknown"'));
+    openRouter.chat.mockResolvedValueOnce({ response: 'from openrouter', model: 'openrouter-model' });
+
+    const res = await getCloudServiceWithFallback().chat('hi', 'sys');
+    expect(res.response).toBe('from openrouter');
+    // Attempt 1: both providers failed. Attempt 2: the secondary answered and the
+    // ladder stopped — exactly one ANSWER, never two.
+    expect(gemini.chat).toHaveBeenCalledTimes(2);
+    expect(openRouter.chat).toHaveBeenCalledTimes(2);
+  });
+
+  it('does NOT retry a deterministic failure', async () => {
+    gemini.isConfigured.mockReturnValue(true);
+    openRouter.isConfigured.mockReturnValue(true);
+    gemini.chat.mockRejectedValue(new Error('Gemini API error: 404 - model not found'));
+    openRouter.chat.mockRejectedValue(new Error('OpenRouter API error: 404 - no endpoints found'));
+
+    await expect(getCloudServiceWithFallback().chat('hi', 'sys')).rejects.toThrow();
+    expect(gemini.chat).toHaveBeenCalledTimes(1);
+    expect(openRouter.chat).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a stream that failed before yielding, and never duplicates output', async () => {
+    gemini.isConfigured.mockReturnValue(true);
+    openRouter.isConfigured.mockReturnValue(true);
+    let attempt = 0;
+    gemini.streamChat.mockImplementation(async function* () {
+      attempt++;
+      if (attempt === 1) throw new Error('Gemini returned no content … MALFORMED_FUNCTION_CALL');
+      yield 'gem-chunk-1';
+      yield 'gem-chunk-2';
+    });
+    openRouter.streamChat.mockImplementation(async function* () {
+      throw new Error('OpenRouter model error (finish_reason=error): "unknown"');
+    });
+
+    const chunks = await collect(getCloudServiceWithFallback().streamChat([{ role: 'user', content: 'hi' }]));
+    expect(chunks).toEqual(['gem-chunk-1', 'gem-chunk-2']);
+    // The transient stream was retried exactly once.
+    expect(gemini.streamChat).toHaveBeenCalledTimes(2);
+  });
+
+  it('never retries the stream after output has been delivered', async () => {
+    gemini.isConfigured.mockReturnValue(true);
+    openRouter.isConfigured.mockReturnValue(true);
+    gemini.streamChat.mockImplementation(async function* () {
+      yield 'gem-chunk-1';
+      throw new Error('OpenRouter model error (finish_reason=error): "mid"');
+    });
+
+    await expect(
+      collect(getCloudServiceWithFallback().streamChat([{ role: 'user', content: 'hi' }]))
+    ).rejects.toThrow();
+    // Exactly one attempt: a partial answer plus a retry would duplicate output.
+    expect(gemini.streamChat).toHaveBeenCalledTimes(1);
+    expect(openRouter.streamChat).not.toHaveBeenCalled();
+  });
+});

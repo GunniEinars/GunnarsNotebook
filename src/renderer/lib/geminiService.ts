@@ -20,6 +20,8 @@ export interface GeminiResponse {
   response: string;
   model: string;
   toolCalls?: ToolCall[];
+  /** Why an otherwise-successful call produced nothing usable. See `explainGeminiEmpty`. */
+  diagnostic?: string;
   usage?: {
     prompt_tokens: number;
     completion_tokens: number;
@@ -33,6 +35,40 @@ export interface ChatOptions {
   temperature?: number;
   maxTokens?: number;
   tools?: GeminiTool[];
+}
+
+/**
+ * Wrap up the ways Gemini can return a well-formed HTTP 200 with nothing in it.
+ *
+ * "Gemini returned no content" is a symptom, not a cause: the same sentence
+ * covered a safety block, a truncated candidate, a response whose `content` was
+ * present but had no parts, and a genuinely empty stream. All four are visible
+ * in the response we already parse and were being thrown away — so a user was
+ * told to "try a different model" when the request had simply been blocked by
+ * a safety filter, or the output had hit its token ceiling.
+ *
+ * The leading phrase is kept byte-identical to the old message so existing
+ * classification and tests still recognise it; the reason is appended.
+ */
+export interface GeminiEmptyReason {
+  model: string;
+  blockReason?: string;
+  finishReason?: string;
+  candidateCount: number;
+  hadParts: boolean;
+}
+
+export function explainGeminiEmpty(reason: GeminiEmptyReason): string {
+  const bits: string[] = [];
+  if (reason.blockReason) bits.push(`promptFeedback.blockReason=${reason.blockReason}`);
+  if (reason.finishReason) bits.push(`finishReason=${reason.finishReason}`);
+  if (reason.candidateCount === 0) {
+    bits.push('no candidates returned');
+  } else if (!reason.hadParts) {
+    bits.push(`${reason.candidateCount} candidate(s) returned with no content parts`);
+  }
+  const suffix = bits.length ? ` Reason: ${bits.join('; ')}.` : '';
+  return `Gemini returned no content for model "${reason.model}".${suffix}`;
 }
 
 /**
@@ -263,34 +299,43 @@ class GeminiService {
 
       const data = await response.json();
 
-      if (!data.candidates || data.candidates.length === 0) {
-        // Check for safety or other blocking
-        if (data.promptFeedback?.blockReason) {
-          throw new Error(`Gemini blocked request: ${data.promptFeedback.blockReason}`);
-        }
-        throw new Error('No response from Gemini');
-      }
-
-      const candidate = data.candidates[0];
-      const content = candidate.content;
+      const blockReason: string | undefined = data.promptFeedback?.blockReason;
+      const candidateCount: number = Array.isArray(data.candidates) ? data.candidates.length : 0;
+      const candidate = candidateCount > 0 ? data.candidates[0] : undefined;
+      const finishReason: string | undefined = candidate?.finishReason;
+      // `content` is genuinely absent on a blocked or truncated candidate, and
+      // the old `content.parts` dereference threw a TypeError there instead of
+      // reporting the block.
+      const parts: Array<{ functionCall?: any; text?: string }> = Array.isArray(candidate?.content?.parts)
+        ? candidate.content.parts
+        : [];
 
       // Extract text response
       let responseText = '';
-      if (content.parts) {
-        for (const part of content.parts) {
-          if (part.text) {
-            responseText += part.text;
-          }
+      for (const part of parts) {
+        if (part.text) {
+          responseText += part.text;
         }
       }
 
       // Parse function calls if present
-      const toolCalls = this.parseFunctionCalls(content.parts);
+      const toolCalls = this.parseFunctionCalls(parts);
+
+      // A 200 that carries nothing usable stays a well-formed empty response —
+      // `chat()` is a completion primitive and its ~18 callers each decide what
+      // an empty completion means. What they could not do before is say WHY,
+      // because the reason (safety block / MAX_TOKENS / no candidates) was
+      // discarded here. It rides along instead of being thrown away.
+      const empty = !responseText.trim() && !toolCalls?.length;
+      const diagnostic = empty
+        ? explainGeminiEmpty({ model, blockReason, finishReason, candidateCount, hadParts: parts.length > 0 })
+        : undefined;
 
       return {
         response: responseText,
         model: model,
         toolCalls,
+        diagnostic,
         usage: data.usageMetadata
           ? {
               prompt_tokens: data.usageMetadata.promptTokenCount || 0,
@@ -432,6 +477,12 @@ class GeminiService {
       let buffer = '';
       let textYielded = false;
       const functionCallAccumulator: Array<{ name: string; args: any }> = [];
+      // Diagnostics for the empty-stream case — the response itself carries the
+      // real reason and the previous code discarded it. See `explainGeminiEmpty`.
+      let blockReason: string | undefined;
+      let finishReason: string | undefined;
+      let candidateCount = 0;
+      let sawParts = false;
 
       try {
         while (true) {
@@ -461,9 +512,18 @@ class GeminiService {
               );
             }
 
+            if (json.promptFeedback?.blockReason) {
+              blockReason = String(json.promptFeedback.blockReason);
+            }
+
             // Loop over all parts — could be text or functionCall
-            const parts = json.candidates?.[0]?.content?.parts;
+            const candidates = Array.isArray(json.candidates) ? json.candidates : [];
+            if (candidates.length > candidateCount) candidateCount = candidates.length;
+            const fr = candidates[0]?.finishReason;
+            if (typeof fr === 'string' && fr) finishReason = fr;
+            const parts = candidates[0]?.content?.parts;
             if (parts && Array.isArray(parts)) {
+              if (parts.length > 0) sawParts = true;
               for (const part of parts) {
                 if (part.text) {
                   textYielded = true;
@@ -494,10 +554,11 @@ class GeminiService {
         yield encodeNativeToolCalls(nativeToolCalls);
       }
 
-      // Only throw if no text AND no function calls at all
+      // Only throw if no text AND no function calls at all. Name the cause we
+      // actually observed rather than assuming "model unavailable".
       if (!textYielded && functionCallAccumulator.length === 0) {
         throw new Error(
-          `Gemini returned no content for model "${model}". The model may be unavailable or your request was blocked. Try a different model in Settings → AI.`
+          explainGeminiEmpty({ model, blockReason, finishReason, candidateCount, hadParts: sawParts })
         );
       }
     } catch (error) {

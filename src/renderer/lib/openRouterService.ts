@@ -445,10 +445,23 @@ class OpenRouterService {
           if (delta && (delta.tool_calls || finishReason)) {
             console.log('[OpenRouterService] SSE delta:', JSON.stringify({ delta, finishReason }));
           }
-          // OpenRouter signals in-stream model errors via finish_reason: "error"
+          // OpenRouter signals in-stream model errors via finish_reason: "error".
+          //
+          // `unknown` was the fallback and it discarded the one field that names
+          // the real cause — `native_finish_reason`, which is where OpenRouter
+          // carries the upstream provider's reason (e.g.
+          // `MALFORMED_FUNCTION_CALL` from the Google backend). Reported live as
+          // `finish_reason=error: "unknown"` while the sibling provider was
+          // saying exactly what had gone wrong; the difference was our parser,
+          // not the provider.
           if (finishReason === 'error') {
+            const choice = json.choices?.[0];
+            const native = choice?.native_finish_reason;
             const errDetail =
-              json.choices?.[0]?.message?.content || json.choices?.[0]?.error || 'unknown';
+              choice?.message?.content ??
+              choice?.error ??
+              json.error ??
+              (native ? { native_finish_reason: native } : 'unknown');
             throw new Error(
               `OpenRouter model error (finish_reason=error): ${JSON.stringify(errDetail)}`
             );

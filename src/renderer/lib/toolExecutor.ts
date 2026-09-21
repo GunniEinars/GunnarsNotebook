@@ -31,7 +31,7 @@ import { renderRfiImpactReview, type RfiImpactReviewOutput } from './skills/rfiI
 // Custom event to signal data changes for UI refresh
 import { DATA_CHANGED_EVENT } from './constants';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
-import { recordListing } from './workingSet';
+import { recordListing, recordCreated } from './workingSet';
 import { normalizeTaskStatus } from './taskStatus';
 import { normalizeRfiStatus, RFI_STATUSES, isOverdueRfi } from './rfiStatus';
 import { RISK_STATUSES, isOpenRisk, riskScoreOf } from './riskStatus';
@@ -931,6 +931,39 @@ function normalizeDate(dateStr: string | undefined, endOfDay = true): number | u
 }
 
 /**
+ * Convert a model-supplied date bound into the epoch-ms integer a Rust command
+ * expects — deliberately WITHOUT a model call, because this is a read-tool
+ * boundary and a date parser round-trip to answer "what is due" would be absurd.
+ *
+ * `list_events` advertises `startDate`/`endDate` as `YYYY-MM-DD` strings (the
+ * form a model reliably emits and the form the user types), while the Rust
+ * `event_list` command takes `i64` epoch milliseconds. Forwarding the string
+ * unchanged is the live `Failed to list events: invalid args \`startDate\``
+ * defect: Tauri's deserializer rejects the entire call, so a natural "review
+ * the deadlines" turn ends in a tool error the model then narrates back to the
+ * user as if the deadline review had run.
+ *
+ * Returns `undefined` for "not supplied" (a legitimate unbounded side),
+ * a finite epoch-ms number for anything parseable, or the literal `'invalid'`
+ * for a value that WAS supplied but is not a date. The caller refuses on
+ * `'invalid'` rather than forwarding it or silently dropping the bound — a
+ * read that quietly ignores half the range it was given is a wrong answer, and
+ * `String(unknown)` is exactly the generic coercion that hides corruption.
+ */
+function coerceDateBoundToEpoch(
+  value: unknown,
+  endOfDay: boolean
+): number | undefined | 'invalid' {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 'invalid';
+  if (typeof value !== 'string') return 'invalid';
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const parsed = normalizeDate(trimmed, endOfDay);
+  return parsed === undefined ? 'invalid' : parsed;
+}
+
+/**
  * AI-powered natural language date parser
  * Handles complex phrases like "next Tuesday", "in 3 weeks", "end of month"
  */
@@ -1322,6 +1355,7 @@ export class ToolExecutor {
           result = await tauriAdapter.invoke<any>('project:create', projectData);
           if (!result) return { content: 'Error: Failed to create project.' };
           emitDataChanged({ type: 'project', action: 'create', id: result.id });
+          recordCreated('project', result.id, result.name);
           eventBus.emit('project:created', { project: result }, result.id);
           if (context?.aiSource) recordAiCreation('project', result.id, result.name, context.aiSource);
 
@@ -1505,6 +1539,8 @@ export class ToolExecutor {
 
           // Emit change event for UI refresh
           emitDataChanged({ type: 'task', action: 'create', id: result.id, projectId: taskData.projectId }, { origin: 'atlas' });
+          // The next turn must be able to address the row it just made.
+          recordCreated('task', result.id, result.title);
           if (context?.aiSource) recordAiCreation('task', result.id, result.title, context.aiSource);
 
           // Emit to event bus for AI agents
@@ -1666,6 +1702,7 @@ export class ToolExecutor {
           if (!result) return { content: 'Error: Failed to create note.' };
 
           emitDataChanged({ type: 'note', action: 'create', id: result.id, projectId: noteData.projectId as string });
+          recordCreated('note', result.id, result.title);
           if (context?.aiSource) recordAiCreation('note', result.id, result.title, context.aiSource);
 
           // Phase 6B: Fire-and-forget embedding update for the new note
@@ -1920,6 +1957,7 @@ export class ToolExecutor {
           result = await tauriAdapter.invoke<CalendarEvent>('event_create', eventData);
           if (!result) return { content: 'Error: Failed to schedule event.' };
           emitDataChanged({ type: 'event', action: 'create', id: result.id, projectId: eventData.projectId as string });
+          recordCreated('event', result.id, result.title);
           if (context?.aiSource) recordAiCreation('event', result.id, result.title, context.aiSource);
           const startMins = result.startTime;
           const startTimeStr = `${String(Math.floor(startMins / 60)).padStart(2, '0')}:${String(startMins % 60).padStart(2, '0')}`;
@@ -2339,8 +2377,29 @@ export class ToolExecutor {
               result.map((n: any) => `- ${n.title} (ID: ${n.id})`).join('\n'),
           };
 
-        case 'list_events':
-          result = await tauriAdapter.invoke<CalendarEvent[]>('event:list', toolCall.args);
+        case 'list_events': {
+          // The schema advertises YYYY-MM-DD strings; `event_list` takes epoch
+          // milliseconds. This conversion is the authoritative boundary — see
+          // `coerceDateBoundToEpoch`. The date window is also what makes the
+          // result a *range* rather than the whole register, so a bound that
+          // came back unparseable is refused, never dropped.
+          const leArgs = (toolCall.args ?? {}) as Record<string, any>;
+          const leStart = coerceDateBoundToEpoch(leArgs.startDate, false);
+          const leEnd = coerceDateBoundToEpoch(leArgs.endDate, true);
+          if (leStart === 'invalid' || leEnd === 'invalid') {
+            const bad = leStart === 'invalid' ? leArgs.startDate : leArgs.endDate;
+            return {
+              content: `"${String(bad)}" is not a valid date, so the events were not listed. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          const lePayload: Record<string, any> = {};
+          if (typeof leArgs.projectId === 'string' && leArgs.projectId.trim()) {
+            lePayload.projectId = leArgs.projectId;
+          }
+          if (leStart !== undefined) lePayload.startDate = leStart;
+          if (leEnd !== undefined) lePayload.endDate = leEnd;
+          result = await tauriAdapter.invoke<CalendarEvent[]>('event:list', lePayload);
           if (!result || result.length === 0) return { content: 'No upcoming events found.' };
           return {
             content:
@@ -2349,6 +2408,7 @@ export class ToolExecutor {
                 .map((e: any) => `- ${e.title} (${formatDate(e.startDate)})`)
                 .join('\n'),
           };
+        }
 
         case 'delete_project': {
           // Confirmation is handled upstream by agentController pendingProposal — execute directly.
@@ -3573,10 +3633,17 @@ export class ToolExecutor {
             if (!found) eventId = undefined;
           }
           if (!eventId && eventTitle) {
+            // `event_list` names its window bounds `startDate`/`endDate` — Tauri
+            // maps camelCase to the Rust `start_date`/`end_date` params and
+            // IGNORES any other key, so the previous `{ from, to }` silently
+            // listed the entire event table instead of the intended window.
             const now = new Date();
-            const from = new Date(now.getFullYear() - 2, 0, 1).toISOString();
-            const to = new Date(now.getFullYear() + 2, 11, 31).toISOString();
-            const all = (await tauriAdapter.invoke<any>('event:list', { from, to })) as any[];
+            const from = new Date(now.getFullYear() - 2, 0, 1).getTime();
+            const to = new Date(now.getFullYear() + 2, 11, 31).getTime();
+            const all = (await tauriAdapter.invoke<any>('event:list', {
+              startDate: from,
+              endDate: to,
+            })) as any[];
             // Space-normalized title match to handle model concatenation (e.g. "Testingtheapp")
             const match = all?.find(
               (e: any) =>
@@ -4331,6 +4398,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           });
           if (!created) return { content: 'Error: could not create the contact.', metadata: { isError: true } };
           emitDataChanged({ type: 'contact', action: 'create', id: created.id });
+          recordCreated('contact', created.id, created.name);
           return {
             content: `Added contact "${created.name}"${created.company ? ` — ${created.company}` : ''}${created.role ? ` (${created.role})` : ''}.`,
           };
@@ -4450,6 +4518,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           });
           if (!created) return { content: 'Error: could not create the deliverable.', metadata: { isError: true } };
           emitDataChanged({ type: 'deliverable', action: 'create', id: created.id, projectId: delProjectId });
+          recordCreated('deliverable', created.id, created.title);
           return {
             content: `Added deliverable "${created.title}" [${created.status}]${created.plannedDue ? ` — due ${formatTimestampAsDate(created.plannedDue)}` : ''}.`,
           };
@@ -4796,6 +4865,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           });
           if (rfi) {
             emitDataChanged({ type: 'rfi', action: 'create', id: rfi.id, projectId: resolvedRfiProjectId }, { origin: 'atlas' });
+            recordCreated('rfi', rfi.id, subject);
             eventBus.emit('rfi:created', { rfi }, resolvedRfiProjectId);
             if (context?.aiSource) recordAiCreation('note', rfi.id, subject, context.aiSource);
           }
@@ -4916,6 +4986,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           });
           if (co) {
             emitDataChanged({ type: 'change_order', action: 'create', id: co.id });
+            recordCreated('change order', co.id, title);
             if (context?.aiSource) recordAiCreation('note', co.id, title, context.aiSource);
           }
           return { content: `Created change order "${title}"${coNumber ? ` (${coNumber})` : ''}${coCostImpact ? ` — cost impact: ${coCostImpact}` : ''}.` };
@@ -4984,7 +5055,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               owner: riskOwner || '',
             },
           });
-            if (risk) emitDataChanged({ type: 'risk', action: 'create', id: risk.id, projectId: risk?.projectId }, { origin: 'atlas' });
+            if (risk) {
+              emitDataChanged({ type: 'risk', action: 'create', id: risk.id, projectId: risk?.projectId }, { origin: 'atlas' });
+              recordCreated('risk', risk.id, riskTitle);
+            }
           return { content: `Created risk "${riskTitle}" (score ${lh * im}/25, status: ${riskStatus || 'open'}).` };
         }
 
@@ -5078,7 +5152,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               reviewComments: reviewComments || '',
             },
           });
-          if (sub) emitDataChanged({ type: 'submittal', action: 'create', id: sub.id });
+          if (sub) {
+            emitDataChanged({ type: 'submittal', action: 'create', id: sub.id });
+            recordCreated('submittal', sub.id, subTitle);
+          }
           return { content: `Created submittal "${subTitle}"${submittalNumber ? ` (#${submittalNumber})` : ''}, type: ${submittalType || 'shop_drawing'}.` };
         }
 
@@ -5816,7 +5893,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             neededBy: ciNeeded ? new Date(ciNeeded).getTime() : null,
             owner: ciOwner || '', notes: ciNotes || '',
           });
-          if (iface) emitDataChanged({ type: 'coordination', action: 'create', id: iface.id, projectId: resolvedCiProjId });
+          if (iface) {
+            emitDataChanged({ type: 'coordination', action: 'create', id: iface.id, projectId: resolvedCiProjId });
+            recordCreated('coordination interface', iface.id, ciTitle);
+          }
           return { content: `Created coordination interface "${providerLabel} → ${consumerLabel}: ${ciTitle}".` };
         }
 
@@ -6044,6 +6124,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             return { content: `Error: Failed to save transmittal "${title}" — transmittal:create returned null.` };
           }
           emitDataChanged({ type: 'transmittal', action: 'create', id: tx.id });
+          recordCreated('transmittal', tx.id, title);
           if (context?.aiSource) recordAiCreation('transmittal', tx.id, title, context.aiSource);
           const drawingCount = drawingsArr.length;
           return { content: `Created transmittal "${title}" (${refNo || 'no ref'}, ${status || 'draft'})${drawingCount > 0 ? ` with ${drawingCount} drawing(s)` : ''}.` };
