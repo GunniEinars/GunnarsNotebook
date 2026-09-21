@@ -28,7 +28,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
-import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal } from './bindings';
+import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance } from './bindings';
 
 type Dict = Record<string, unknown>;
 
@@ -70,6 +70,22 @@ export const ipc = {
   emailIntel: crud<EmailIntel>('emailIntel'),
   atlasMemory: crud<AtlasMemory>('atlasMemory'),
   meetingMinutes: crud<MeetingMinutes>('meetingMinutes'),
+
+  /**
+   * AI request telemetry.
+   *
+   * The Rust command's parameter is `hours_back`, which Tauri maps from the JS key
+   * `hoursBack`. Anything else — `hours_back`, `limit`, a typo — is SILENTLY
+   * ignored and the command returns its 24-hour default, so a wrong argument name
+   * looks exactly like success. That is the third time this class has cost real
+   * time in this codebase (`start_date`/`startDate`, `from`/`to`, and this one),
+   * and a typed wrapper is the cheap way to end it for THIS call: there is exactly
+   * one place to pass the window, and its name is fixed by the type.
+   */
+  aiPerformance: {
+    list: (hoursBack?: number) =>
+      tauriAdapter.invoke<AIModelPerformance[]>('ai:performanceList', { hoursBack }),
+  },
 
   // Procurement (tendering) register (schema v22). Packages use the standard CRUD
   // (list by projectId); bidders filter by packageId (or projectId) so they get a

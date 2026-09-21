@@ -700,11 +700,14 @@ async function main() {
     /** Close any visible toasts — exactly what a user does before clicking a control behind one. */
     const dismissToasts = async () => {
       for (let i = 0; i < 6; i++) {
-        const closers = await driver.findElements(By.css('div.fixed.bottom-4.right-4.z-50 > * button'));
+        // Bottom-LEFT: the toast viewport moved off the register action column, and
+        // the bottom-right corner now belongs to the AI audit panel.
+        const closers = await driver.findElements(By.css('[data-testid="toast"] button'));
         if (closers.length === 0) return;
         await driver.executeScript('arguments[0].click();', closers[0]).catch(() => {});
       }
     };
+    const visibleToasts = async () => (await driver.findElements(By.css('[data-testid="toast"]'))).length;
 
     // Open the project's Deliverables tab (the existing ?tab= deep link).
     await driver.executeScript(`window.location.hash = '#/projects/${project.id}?tab=deliverables';`);
@@ -840,6 +843,24 @@ async function main() {
 
     // Approve → exactly ONE task, through the canonical executor.
     const tasksBefore = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+    /**
+     * The Atlas panel's OWN expansion state, located through its header rather than
+     * a bare `[aria-expanded]` — the document has other collapsibles, and reading
+     * the first one measured the wrong control.
+     */
+    const panelState = async () => {
+      const headers = await driver.findElements(
+        By.xpath("//h3[contains(text(),'Autonomous Agent')]/ancestor::div[@role='button'][1]"),
+      );
+      const section = (await driver.findElements(By.css('[data-testid="atlas-activity-section"]'))).length > 0;
+      return { expanded: headers.length ? await headers[0].getAttribute('aria-expanded') : null, section };
+    };
+    // The panel is open where the PM left it: this is the state that used to be
+    // destroyed by the approval's own data refresh (§2/§19).
+    const panelBeforeApprove = await panelState();
+    if (panelBeforeApprove.expanded !== 'true' || !panelBeforeApprove.section) {
+      throw new Error(`the panel was not expanded before approving: ${JSON.stringify(panelBeforeApprove)}`);
+    }
     await clickWithFallback(By.css('[data-testid="atlas-proposal-approve"]'), 'Approve');
     await driver.wait(async () => {
       const rows = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
@@ -851,17 +872,20 @@ async function main() {
 
     // A created task is NOT the outcome — the Mission is still responsible.
     await waitForMissionStatus('needs_attention');
-    // The approval re-renders the dashboard and the Atlas panel's expanded state
-    // does NOT survive it (verified natively: `aria-expanded` flips true → false
-    // while the ledger is untouched). That is view state, so the harness re-opens
-    // the panel rather than assuming it stayed put.
-    await openDashboardPanel();
+    // §19 — the panel must STILL be expanded after the approval's real data
+    // refresh. This is the assertion that fails against the old behaviour: the
+    // dashboard rendered a full-page spinner on DATA_CHANGED, which remounted the
+    // panel and reset its expansion state.
+    const panelAfterApprove = await panelState();
+    if (panelAfterApprove.expanded !== 'true' || !panelAfterApprove.section) {
+      throw new Error(`the Atlas panel collapsed after approving: ${JSON.stringify(panelAfterApprove)} — the user lost their place`);
+    }
     await driver.wait(
       async () => (await driver.findElements(attentionSel)).length > 0,
       10000,
       'the Mission left the Inbox after a follow-up task was created — task created is not problem solved',
     );
-    console.log('[e2e]   approval ✓ (exactly one follow-up task; Mission still needs attention)');
+    console.log('[e2e]   approval ✓ (exactly one follow-up task; panel still expanded; Mission still needs attention)');
 
     // The deliverable's own status is the completion authority.
     await changeDeliverableStatus('delivered');
@@ -1142,6 +1166,21 @@ async function main() {
     }
     console.log('[e2e]   already monitoring ✓ (no checkbox on owned rows; truthful outcome shown)');
 
+    // §17 steps 16–17 — navigate away and back: durable state must survive and the
+    // ephemeral state must degrade SENSIBLY rather than lie.
+    await driver.executeScript(`window.location.hash = '#/projects/${onbProject.id}?tab=deliverables';`);
+    await driver.wait(until.elementLocated(By.css(`[data-testid="deliverable-row"][data-deliverable-id="${onbDelOverdue.id}"]`)), 20000, 'the deliverables register did not render');
+    await driver.executeScript(`window.location.hash = '#/projects/${onbProject.id}?tab=brief';`);
+    await driver.wait(until.elementLocated(By.css('[data-testid="atlas-monitoring-setup"]')), 20000, 'the setup card did not re-render after navigating back');
+    const afterReturn = await candidateIds();
+    if (!afterReturn.some((c) => c.id === onbDelOverdue.id && c.monitored === 'true')) {
+      throw new Error('the durable monitoring state did not survive navigating away and back');
+    }
+    if ((await driver.findElements(By.css('[data-testid="atlas-monitoring-outcome"]'))).length !== 0) {
+      throw new Error('a one-shot confirmation was still shown after leaving and returning — it should be cleared, not stale');
+    }
+    console.log('[e2e]   navigate away/back ✓ (monitoring persisted; the one-shot confirmation correctly cleared)');
+
     // A row that gained a Mission between listing and applying is SKIPPED.
     const raceDeliverable = await invoke(driver, 'deliverable_create', {
       data: { projectId: onbProject.id, code: 'AF-305', title: 'E2E-ONB — Race candidate', type: 'report', status: 'planned', plannedDue: ONB_NOW + ODAY },
@@ -1184,8 +1223,30 @@ async function main() {
     }
     console.log('[e2e]   empty project ✓ (positive empty state, no button, nothing created)');
 
+    // ── Toast vs action column ────────────────────────────────────────────
+    // The register's row actions sit in the right-hand column — exactly where the
+    // toast viewport used to be. A save fires a success toast; the very next click
+    // is a REAL WebDriver click on the row action, with no DOM fallback, while that
+    // toast is on screen.
+    await driver.executeScript(`window.location.hash = '#/projects/${onbProject.id}?tab=deliverables';`);
+    const onbRowSel = By.css(`[data-testid="deliverable-row"][data-deliverable-id="${onbDelOverdue.id}"]`);
+    await driver.wait(until.elementLocated(onbRowSel), 20000, 'the deliverables register did not render');
+    await driver.findElement(By.css(`[data-testid="deliverable-row"][data-deliverable-id="${onbDelOverdue.id}"] [data-testid="deliverable-edit"]`)).click();
+    await driver.wait(until.elementLocated(By.css('[data-testid="deliverable-save"]')), 10000, 'the edit dialog did not open');
+    await driver.findElement(By.css('[data-testid="deliverable-save"]')).click();
+    await driver.wait(async () => (await visibleToasts()) > 0, 10000, 'saving produced no toast — this check would prove nothing');
+    const toastBeforeClick = await visibleToasts();
+    // The real click, no fallback: it must land on the row action under the toast.
+    await driver.findElement(By.css(`[data-testid="deliverable-row"][data-deliverable-id="${onbDelOverdue.id}"] [data-testid="deliverable-edit"]`)).click();
+    await driver.wait(until.elementLocated(By.css('[data-testid="deliverable-status-select"]')), 10000,
+      'a real click on the row action was intercepted while a toast was visible');
+    console.log(`[e2e]   toast/action ✓ (${toastBeforeClick} toast(s) visible; a REAL click on the register action column landed)`);
+    await driver.executeScript("const d = document.querySelector('[data-testid=\"deliverable-status-select\"]'); if (d) { const dlg = d.closest('[role=\"dialog\"]'); const btns = dlg ? [...dlg.querySelectorAll('button')] : []; const cancel = btns.find((b) => /cancel|close/i.test(b.textContent || '')); if (cancel) cancel.click(); }");
+    await sleep(600);
+
     // Project Pulse hands off to the same surface without creating anything.
     await driver.executeScript(`window.location.hash = '#/projects/${emptyProject.id}?tab=brief';`);
+    await driver.wait(until.elementLocated(By.css('[data-testid="project-pulse-run"]')), 20000, 'the Pulse card did not render on the empty project');
     await clickWithFallback(By.css('[data-testid="project-pulse-run"]'), 'Run Pulse (empty project)');
     await driver.wait(until.elementLocated(By.css('[data-testid="project-pulse-result"]')), 30000, 'the Pulse produced no result');
     const setupLink = await driver.findElements(By.css('[data-testid="project-pulse-setup-link"]'));
@@ -1196,7 +1257,50 @@ async function main() {
     }
     console.log('[e2e]   Pulse hand-off ✓ (0 responsibilities offers Set up monitoring, on the same project, creating nothing)');
 
-    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns, the Atlas Commitments UI and Routine creation + Pause/Resume/Cancel, Deliverable Issuance Control (monitor → attention → approve → complete), Project Pulse (read-only cross-register review) and Atlas Project Onboarding (candidates → selection → hand-over) verified end-to-end.');
+    // ── Continuity, recovery and one IPC contract (§19/§21/§22) ───────────
+    console.log('[e2e] Continuity and recovery checks …');
+
+    // §21 — a UI exception must not kill a working app, and must not replay a write.
+    const missionsBeforeError = ((await invoke(driver, 'scheduled_intent_list', { projectId: onbProject.id })) || []).length;
+    await driver.executeScript("window.dispatchEvent(new ErrorEvent('error', { message: 'E2E forced unhandled error', error: new Error('E2E forced unhandled error') }));");
+    await sleep(800);
+    const afterError = await driver.executeScript(`
+      return {
+        fatalScreen: !!document.getElementById('gn-fatal-reload'),
+        rootHasContent: (document.getElementById('root')?.childElementCount || 0) > 0,
+        hash: window.location.hash,
+      };
+    `);
+    if (afterError.fatalScreen) throw new Error('one unhandled error replaced the whole app with a fatal screen');
+    if (!afterError.rootHasContent) throw new Error('the app tree was destroyed by an unhandled error');
+    // Still usable, and nothing replayed.
+    await driver.executeScript(`window.location.hash = '#/projects/${onbProject.id}?tab=deliverables';`);
+    await driver.wait(until.elementLocated(By.css('[data-testid="deliverable-row"]')), 20000,
+      'the app was not usable after an unhandled error');
+    const missionsAfterError = ((await invoke(driver, 'scheduled_intent_list', { projectId: onbProject.id })) || []).length;
+    if (missionsAfterError !== missionsBeforeError) {
+      throw new Error(`an unhandled error replayed a write: ${missionsBeforeError} → ${missionsAfterError}`);
+    }
+    console.log('[e2e]   error recovery ✓ (no fatal screen, app still usable, no write replayed)');
+
+    // §22 — the telemetry window must actually reach the command. `hours_back` or
+    // `limit` here is silently ignored and returns the 24-hour default, which is
+    // how this contract defect hid: `hoursBack: 0` must return nothing while
+    // `hoursBack: 24` returns the row just written.
+    await invoke(driver, 'ai_performance_create', {
+      data: {
+        id: 'e2e-telemetry', model_name: 'e2e-model', provider: 'e2e', response_time_ms: 5,
+        tokens_used: 2, prompt_tokens: 1, cost_usd: 0, success: true, error_message: null,
+        timestamp: 0, request_type: 'chat',
+      },
+    });
+    const in24h = (await invoke(driver, 'ai_performance_list', { hoursBack: 24 })) || [];
+    const in0h = (await invoke(driver, 'ai_performance_list', { hoursBack: 0 })) || [];
+    if (in24h.length === 0) throw new Error('the 24-hour window returned nothing — the argument never reached the command');
+    if (in0h.length !== 0) throw new Error(`hoursBack: 0 returned ${in0h.length} row(s): the window argument is being ignored`);
+    console.log('[e2e]   telemetry contract ✓ (hoursBack:24 → ' + in24h.length + ' row(s); hoursBack:0 → 0 — the window is real)');
+
+    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns, the Atlas Commitments UI and Routine creation + Pause/Resume/Cancel, Deliverable Issuance Control (monitor → attention → approve → complete, panel state preserved), Project Pulse (read-only cross-register review), Atlas Project Onboarding (candidates → selection → hand-over), plus UX-continuity, error-recovery and IPC-contract checks, verified end-to-end.');
   } catch (err) {
     failed = true;
     console.error('\n[e2e] ❌ SMOKE TEST FAILED:', err?.message || err);

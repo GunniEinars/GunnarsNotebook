@@ -1,9 +1,94 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-21
-**Version:** 3.62.0
+**Version:** 3.62.1
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **2,087/2,087 across 111 files** (1 skipped) · `lint:ps1` clean (17 scripts) · release build via `build.ps1` (NSIS installer `Gunnars Notebook_3.62.0_x64-setup.exe` produced) · **all FIVE native harnesses PASS against the built 3.62.0 binary** (`test:e2e:tauri`; `cloud-seam-regression` — new; `atlas-e2e` 24 scenarios; failure-injection; Routine→Skill incl. a weekly Project Pulse Routine) · **Rust source unchanged** — the release build compiled `gunnars-notebook v3.62.0` clean
+**Status:** ✅ TypeScript 0 errors · unit suite **2,100/2,100 across 112 files** (1 skipped) · `lint:ps1` clean (17 scripts) · release build via `build.ps1` (NSIS installer `Gunnars Notebook_3.62.1_x64-setup.exe` produced) · **all FIVE native harnesses PASS against the built 3.62.1 binary** (`test:e2e:tauri`; `cloud-seam-regression`; `atlas-e2e` 24 scenarios; failure-injection; Routine→Skill) · **Rust source unchanged** — the release build compiled `gunnars-notebook v3.62.1` clean
+
+---
+
+## v3.62.1 (2026-09-21) — product polish: the user does not lose their place
+
+Patch release. No new workflow, no new agent capability, no model/provider change. Every item below
+came from friction actually observed while building and testing the four PM workflows.
+
+### One root cause behind three symptoms: a refresh must not tear the page down
+
+`Dashboard`, `ProjectDetail` and `DeliverablesTracker` each set `loading` on EVERY load and gated
+their entire content behind it — and each of them reloads on `DATA_CHANGED_EVENT`. So every write
+replaced the page with a spinner and unmounted everything beneath it.
+
+Instrumented, not inferred: a DOM property stamped on the Project Pulse card and the onboarding card
+was gone after a single synthetic data-change event (the nodes were recreated), while a header on the
+dashboard survived. The three consequences were all one bug:
+
+- **the Atlas panel collapsed after a proposal approval** — the dashboard re-mounted, resetting its
+  `isExpanded` state;
+- **the onboarding confirmation disappeared as it rendered** — the Brief subtree was rebuilt (the
+  `3.62.0` session-scoped memo that worked around this is now DELETED, because the cause is fixed);
+- a register flashed to "Loading…" on every write, discarding row state mid-interaction.
+
+The loading state is now a **first-paint gate per entity** (`loadedIdRef` / `hasLoadedRef`): a refresh
+still fetches and still updates every value; it simply no longer destroys the page to do it. Navigating
+to a different project still gets the loading state, because the id it tracks changes.
+
+### Toast overlay
+
+A bottom-right toast sat exactly where the registers keep their row-action column, so a success message
+physically covered the next control (the native harness had to dismiss it before it could click — a
+user should not have to). Repositioning alone only moved the problem: bottom-left covered the Atlas
+panel's full-width header row, and the top-right is a project page's action buttons. The fix has two
+parts:
+
+1. **the viewport now lives in the app header band, top-centre** — the one region of this UI with
+   nothing in it (the nav rail is on the left, the status controls on the right), and it sits outside
+   the scrolling content, so it cannot cover a workflow control at all;
+2. **the toast card is hit-test-neutral** (`pointer-events-none`, with `pointer-events-auto` only on
+   its dismiss button), so a click anywhere over a toast reaches whatever is underneath. Stable
+   `data-testid="toast"` / `toast-viewport` hooks were added, because the harnesses were selecting the
+   viewport by Tailwind class.
+
+Proven with a REAL WebDriver click on the register action column while a toast is on screen — no DOM
+fallback, which is exactly the assertion that used to require a workaround.
+
+### Fatal-error recovery
+
+`main.tsx` replaced `#root` with a dead page for ANY unhandled error — including one thrown from a
+click handler or a timer, which React survives completely. A working application was destroyed and the
+user had to restart, with no button to press.
+
+- It now **keeps a mounted app alive**: the error is logged (console + log viewer) and the user stays
+  where they were. React render errors were already handled by App's `<ErrorBoundary>`, which offers
+  Reload and Try again.
+- When nothing is mounted (a boot failure, or a tree React has already unmounted) it renders a real
+  recovery screen: a concise cause, "Your work is saved — nothing was lost", and **Reload
+  application**. Both the render-failure and initialization-failure paths now use it instead of a raw
+  stack dump.
+- The message is **sanitized**: absolute paths, bearer tokens, provider key shapes and opaque tokens
+  are redacted; the full diagnostic stays in the console.
+- `unhandledrejection` is now recorded rather than silently dropped.
+
+### `ai_performance_list` contract
+
+The Rust parameter is `hours_back`, which Tauri maps from the JS key **`hoursBack`**. Anything else —
+`hours_back`, `limit`, a typo — is silently ignored and the command returns its 24-hour default, so a
+wrong argument name looks exactly like success. The production caller was correct; the harnesses were
+not (this finding's own first report named the wrong side). Fixed at the boundary that cannot drift:
+`ipc.aiPerformance.list(hoursBack)` is now the one way to call it, `PerformanceMonitor` uses it, and a
+native check proves the window is real — `hoursBack: 0` returns nothing while `hoursBack: 24` returns
+the row just written.
+
+**Gates:** `npx tsc --noEmit` 0 errors · full Vitest **2,100 passed** (112 files) · `lint:ps1` clean ·
+release build via `build.ps1` (3.62.1) · **five** native harnesses PASS, including new continuity,
+recovery and contract checks. No NEW eslint errors.
+
+### Backlog items closed by this release
+
+- Atlas panel collapsing after approval — **fixed** (root cause, not symptom).
+- Toast overlaying the row action column — **fixed** (position + hit-test neutrality).
+- Generic global fatal-error UX with no recovery — **fixed**.
+- `ai_performance_list` argument mismatch — **fixed** and now guarded.
+- Onboarding confirmation lost to its own refresh — **fixed at the cause**; the workaround removed.
 
 ---
 

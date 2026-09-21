@@ -26,6 +26,7 @@ import {
     Zap
 } from 'lucide-react';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { ipc } from '../../lib/ipc';
 // ts-rs–generated wire types (Rust = source of truth). Structurally identical to the
 // former hand-written interfaces, which are now retired.
 import type { AIModelPerformance, AvailableModel, ModelHealth } from '../../lib/bindings';
@@ -73,10 +74,11 @@ export function PerformanceMonitor() {
         setError(null);
 
         try {
-            // Load AI performance data
-            const performanceData = await tauriAdapter.invoke<any>('ai:performanceList', {
-                hoursBack: timeRange
-            }) || [];
+      // Through the typed wrapper: the Rust parameter is `hours_back`, which Tauri
+      // maps from `hoursBack`. A hand-written `{ hours_back: … }` or `{ limit: … }`
+      // is silently ignored and returns the 24-hour default while looking like it
+      // worked, which is exactly what happened in this feature's own harnesses.
+      const performanceData = await ipc.aiPerformance.list(timeRange) || [];
 
             setPerformanceData((performanceData as AIModelPerformance[]) || []);
 

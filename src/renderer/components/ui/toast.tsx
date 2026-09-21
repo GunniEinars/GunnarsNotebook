@@ -114,7 +114,22 @@ function ToastContainer({
     <div
       role="region"
       aria-label={t('common:notificationsAriaLabel')}
-      className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-md"
+      data-testid="toast-viewport"
+      /**
+       * Anchored INSIDE the app header band, top-centre.
+       *
+       * Every content-space corner collides with a real control in this app: the
+       * bottom-right is the registers' action column, the bottom-left is the Atlas
+       * panel's full-width header row (a full-width row cannot be dodged
+       * horizontally), and the top-right is a project page's action buttons. The
+       * header's middle is the one region with nothing in it — the nav rail is on
+       * the left and the status controls on the right — and it sits outside the
+       * scrolling content, so a toast here cannot cover a workflow control at all.
+       *
+       * The stack is also hit-test-neutral apart from its own dismiss button (see
+       * `ToastItem`), so even an unforeseen overlap cannot swallow a click.
+       */
+      className="fixed top-3 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 max-w-md pointer-events-none"
     >
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} onClose={() => removeToast(toast.id)} />
@@ -157,8 +172,20 @@ function ToastItem({ toast, onClose }: { toast: Toast; onClose: () => void }) {
     <div
       role={ariaRole}
       aria-live={ariaLive}
+      data-testid="toast"
       className={cn(
-        'flex items-start gap-3 p-4 rounded-lg border shadow-lg animate-in slide-in-from-right-full',
+        /**
+         * `pointer-events-none` on the CARD, not just the viewport.
+         *
+         * A toast is an overlay, and a success message must never be the reason a
+         * PM cannot press the next control — the native harness had to work around
+         * a toast sitting on top of a register's row actions, and that is a real
+         * defect, not a test artefact. Repositioning alone only moved the problem,
+         * so the card is transparent to hit-testing: a click anywhere over it
+         * reaches whatever is underneath, while the toast stays fully visible and
+         * its own dismiss button keeps `pointer-events-auto`.
+         */
+        'pointer-events-none flex items-start gap-3 p-4 rounded-lg border shadow-lg animate-in fade-in slide-in-from-top-4',
         'bg-white dark:bg-gray-900',
         styles[toast.type]
       )}
@@ -175,7 +202,8 @@ function ToastItem({ toast, onClose }: { toast: Toast; onClose: () => void }) {
       <button
         onClick={onClose}
         aria-label={t('common:dismissNotificationAriaLabel')}
-        className="flex-shrink-0 p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
+        // The ONE interactive part of a toast, so the only part that takes clicks.
+        className="pointer-events-auto flex-shrink-0 p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
       >
         <X className="h-4 w-4" aria-hidden="true" />
       </button>

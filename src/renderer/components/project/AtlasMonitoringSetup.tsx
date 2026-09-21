@@ -31,21 +31,6 @@ interface AtlasMonitoringSetupProps {
   projectId: string;
 }
 
-/**
- * The per-item outcome survives this card remounting.
- *
- * Applying a hand-over dispatches a data-change refresh, which remounts the Brief
- * subtree — so the confirmation the PM had just earned was wiped the instant it
- * rendered (measured: the card re-rendered showing the remaining candidates and no
- * outcome at all). The DURABLE evidence was never at risk (the rows move to
- * "Already monitoring" because that comes from the data), but a one-shot
- * confirmation that disappears before it can be read is not a confirmation.
- *
- * A session-scoped memo, keyed by project: no storage, no new state system, and it
- * is replaced the next time the PM applies a selection.
- */
-const lastOutcomeByProject = new Map<string, string[]>();
-
 export const AtlasMonitoringSetup: React.FC<AtlasMonitoringSetupProps> = ({ projectId }) => {
   const { t } = useTranslation(['project', 'common']);
   const toast = useToast();
@@ -54,7 +39,17 @@ export const AtlasMonitoringSetup: React.FC<AtlasMonitoringSetupProps> = ({ proj
   const [loading, setLoading] = React.useState(true);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [applying, setApplying] = React.useState(false);
-  const [outcome, setOutcome] = React.useState<string[] | null>(() => lastOutcomeByProject.get(projectId) ?? null);
+  /**
+   * The per-item outcome is deliberately ORDINARY component state.
+   *
+   * It used to disappear the instant it rendered, because applying dispatches a
+   * data-change refresh and the Brief subtree was remounted by ProjectDetail's
+   * loading gate. That was a bug in the PAGE, not here, and it is fixed at the
+   * page — so this needs no session-scoped memo and no shared confirmation
+   * mechanism. Navigating away and back clears it, which is the correct behaviour
+   * for a one-shot confirmation.
+   */
+  const [outcome, setOutcome] = React.useState<string[] | null>(null);
 
   const keyOf = (c: MonitoringCandidate) => `${c.entityType}:${c.entityId}`;
 
@@ -124,7 +119,6 @@ export const AtlasMonitoringSetup: React.FC<AtlasMonitoringSetupProps> = ({ proj
         lines.push(...result.failed.map((f) => `• ${f.label}`));
       }
       setOutcome(lines);
-      lastOutcomeByProject.set(projectId, lines);
       setSelected(new Set());
 
       if (result.applied.length > 0) {

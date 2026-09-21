@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, lazy, Suspense } from 'react';
+import { useEffect, useState, useCallback, useRef, lazy, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 // Lazy-load chart components so recharts stays out of the initial bundle
 const TasksByStatusChart = lazy(() =>
@@ -89,7 +89,18 @@ export function Dashboard() {
   const [allProjects, setAllProjects] = useState<Project[]>([]);
   const [upcomingTasks, setUpcomingTasks] = useState<Task[]>([]);
   const [allTasks, setAllTasks] = useState<Task[]>([]);
-  const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(true);
+    /**
+     * First-paint gate only — see ProjectDetail's equivalent comment.
+     *
+     * The dashboard reloads on every `DATA_CHANGED_EVENT`, and it used to render a
+     * full-page spinner each time, which unmounted `AutonomousAgentPanel` and
+     * reset its expansion state. That is why approving a proposal collapsed the
+     * Atlas panel: the approval succeeded, the refresh arrived, and the panel was
+     * recreated collapsed. Refreshing still updates every value; it no longer
+     * destroys the page to do it.
+     */
+    const hasLoadedRef = useRef(false);
   const [filters, setFilters] = useState<DashboardFilters>(DEFAULT_FILTERS);
   const [handoverOpen, setHandoverOpen] = useState(false);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
@@ -98,7 +109,6 @@ export function Dashboard() {
   const loadDashboardData = async () => {
     try {
       setLoading(true);
-
       const [projects, tasksList, rfis] = await Promise.all([
         tauriAdapter.invoke<Project[]>('project:list', undefined),
         tauriAdapter.invoke<Task[]>('task:list', {}),
@@ -140,6 +150,7 @@ export function Dashboard() {
       console.error('Failed to load dashboard data:', error);
       toasts.error(t('dashboard:loadDashboardDataFailed'));
     } finally {
+      hasLoadedRef.current = true;
       setLoading(false);
     }
   };
@@ -154,7 +165,7 @@ export function Dashboard() {
     return () => window.removeEventListener(DATA_CHANGED_EVENT, handleDataChange as EventListener);
   }, [handleDataChange]);
 
-  if (loading) {
+  if (loading && !hasLoadedRef.current) {
     return (
       <div role="status" aria-live="polite" className="flex items-center justify-center p-12">
         <div className="text-center">

@@ -4,21 +4,27 @@ import App from './App';
 import './styles/globals.css';
 import './i18n';
 import { ToastProvider } from './components/ui/toast';
+import { renderFatalErrorScreen } from './lib/fatalError';
 
 console.log('[Main] Starting application...');
 
-// Global error handler for unhandled errors.
-//
-// A ResizeObserver loop notification is a browser LAYOUT warning, not an
-// application error: the browser emits it on `window` when an observer's own
-// callback resizes something in the same frame, and Radix poppers, dialogs and
-// animated panels all do that legitimately. Because this handler replaces the
-// whole `#root` with a dead error page (there is no retry, and React's tree is
-// gone), treating it as fatal blanked the entire application — reproduced by the
-// native harness simply closing an ordinary dialog: "Application Error /
-// ResizeObserver loop completed with undelivered notifications", zero tabs, zero
-// rows, hash intact. Real render errors are already caught by App's
-// <ErrorBoundary>; this last resort must not fire on a layout warning.
+/**
+ * Global handler for errors that reached `window`.
+ *
+ * A ResizeObserver loop notification is a browser LAYOUT warning, not an
+ * application error: the browser emits it on `window` when an observer's own
+ * callback resizes something in the same frame, and Radix poppers, dialogs and
+ * animated panels all do that legitimately. Treating it as fatal blanked the
+ * application — reproduced by the native harness closing an ordinary dialog.
+ *
+ * It ALSO no longer destroys a live tree. An error thrown from a click handler or
+ * a timer reaches `window` without touching React, so the app was still perfectly
+ * usable — and the old handler replaced it with a dead page anyway, forcing a
+ * restart and losing the user's place. React's own render errors are caught by
+ * App's `<ErrorBoundary>`, which offers Reload and Try again; this last resort is
+ * for the case where nothing is mounted at all, and only then does it take over
+ * the root.
+ */
 const isBenignBrowserWarning = (message?: string) => /ResizeObserver loop/i.test(message ?? '');
 
 window.addEventListener('error', (event) => {
@@ -26,17 +32,24 @@ window.addEventListener('error', (event) => {
     console.warn('[Main] Ignored benign browser warning:', event.message);
     return;
   }
-  console.error('[Main] Unhandled error:', event.error);
+  // Full diagnostics stay in the console and the log viewer; the user-facing
+  // screen is sanitized.
+  console.error('[Main] Unhandled error:', event.error || event.message);
   const rootElement = document.getElementById('root');
-  if (rootElement) {
-    rootElement.innerHTML = `
-      <div style="color: red; padding: 20px; font-family: monospace; background: white; height: 100vh;">
-        <h1>Application Error</h1>
-        <p>${event.message}</p>
-        <pre>${event.error?.stack || ''}</pre>
-      </div>
-    `;
+  if (rootElement && rootElement.childElementCount > 0) {
+    console.warn('[Main] App is still mounted — keeping the user where they were.');
+    return;
   }
+  renderFatalErrorScreen({ message: event.message, error: event.error });
+});
+
+// An unhandled promise rejection used to leave NO trace anywhere: no screen, no
+// log. Recorded rather than shown — the app is intact and the user has nothing to
+// act on, but a silent failure is the thing that makes the next report unusable.
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = (event as PromiseRejectionEvent).reason;
+  if (isBenignBrowserWarning(reason instanceof Error ? reason.message : String(reason))) return;
+  console.error('[Main] Unhandled promise rejection:', reason);
 });
 
 // Render function
@@ -58,16 +71,9 @@ const renderApp = () => {
     console.log('[Main] App rendered successfully');
   } catch (error) {
     console.error('[Main] Render failed:', error);
-    // Show error in the root element
-    const rootElement = document.getElementById('root');
-    if (rootElement) {
-      rootElement.innerHTML = `
-        <div style="color: red; padding: 20px; font-family: monospace;">
-          <h1>Render Failed</h1>
-          <pre>${error instanceof Error ? error.stack : String(error)}</pre>
-        </div>
-      `;
-    }
+    // The root is empty here (render never produced a tree), so the recovery
+    // screen is the right surface — not a raw stack dump.
+    renderFatalErrorScreen({ error });
   }
 };
 
@@ -115,16 +121,9 @@ const initializeApp = async () => {
     renderApp();
   } catch (error) {
     console.error('[Main] Critical initialization failure:', error);
-    const rootElement = document.getElementById('root');
-    if (rootElement) {
-      rootElement.innerHTML = `
-        <div style="color: red; padding: 20px; font-family: monospace; background: white; height: 100vh;">
-          <h1>Critical Initialization Error</h1>
-          <pre>${error instanceof Error ? error.stack : String(error)}</pre>
-          <button onclick="window.location.reload()" style="margin-top: 20px; padding: 8px 16px;">Retry</button>
-        </div>
-      `;
-    }
+    // Boot failed: nothing is mounted, so this is exactly the case the recovery
+    // screen exists for. It sanitizes the message and offers a reload.
+    renderFatalErrorScreen({ error });
   }
 };
 

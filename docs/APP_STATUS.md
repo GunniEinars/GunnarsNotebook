@@ -1,9 +1,22 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.62.0
+**Version:** 3.62.1
 **Last Updated:** 2026-09-21
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2,087/2,087 across 111 files (1 skipped) · `lint:ps1` clean · release build PASS via `build.ps1` · all FIVE native harnesses PASS (`atlas-e2e` 24 scenarios incl. Project Pulse; `cloud-seam-regression` proves a claimed cloud path really is cloud)
+**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2,100/2,100 across 112 files (1 skipped) · `lint:ps1` clean · release build PASS via `build.ps1` · all FIVE native harnesses PASS (`atlas-e2e` 24 scenarios; `cloud-seam-regression`; plus continuity, recovery and IPC-contract checks in the smoke gate)
+
+> **v3.62.1 (2026-09-21) — product polish: the user does not lose their place.** A patch release fixing
+> one root cause behind three symptoms. The Dashboard, the project page and the deliverables register
+> each rendered a full-page loading state on EVERY data change, so every write unmounted whatever the
+> PM was looking at — which is why the Atlas panel collapsed after approving a proposal, why a Project
+> Pulse result or an onboarding confirmation was discarded as it rendered, and why a register flashed
+> on every save. The loading state is now a first-paint gate, so refreshes still update without tearing
+> the page down. The toast overlay moved into the empty app-header band and became hit-test-neutral,
+> so a success message can no longer cover the next control, and the last-resort error handler no
+> longer destroys a *working* app: it keeps it alive for errors React survives and shows a sanitized
+> recovery screen with a Reload action when nothing is mounted. `ai_performance_list`'s silently
+> ignored argument name is fixed behind a typed wrapper. No new workflow, no new agent capability, no
+> model/provider change.
 
 > **v3.62.0 (2026-09-21) — Atlas Project Onboarding, and the cloud test seam corrected.** A new
 > **Set up Atlas — what should Atlas monitor?** card on the project's Brief tab gathers the project's

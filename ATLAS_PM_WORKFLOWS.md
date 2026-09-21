@@ -25,6 +25,17 @@ approval gate, `toolExecutor`, and the existing register UI.
 Verdicts are product judgements, each backed by a native end-to-end run against the shipped desktop
 app (real IPC, real SQLite, real UI) — see `docs/BUILD_STATUS.md` for the gate evidence.
 
+**Operational polish (3.62.1)** — after the four workflows shipped, one family of friction showed up
+in every one of them, so it was fixed at the source rather than per workflow: **a data refresh must
+not take the user's place away.** The Dashboard, the project page and the deliverables register each
+rendered a full-page loading state on *every* change event, which unmounted whatever the PM was
+looking at (the Atlas panel collapsed after an approval; a Pulse result or a hand-over confirmation
+was discarded as it rendered). The loading state is now a first-paint gate, so refreshes still fetch
+and still update without tearing the page down. The toast overlay was moved into the empty header band
+and made hit-test-neutral, so a success message can no longer sit on top of the next control. And the
+last-resort error handler no longer destroys a *working* application: it keeps the app alive for an
+error React survives, and shows a sanitized recovery screen with a reload when nothing is mounted.
+
 ---
 
 ## 1. Deliverable Issuance Control

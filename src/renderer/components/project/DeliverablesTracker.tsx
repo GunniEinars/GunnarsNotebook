@@ -4,7 +4,7 @@
  * UI for managing project deliverables / afurðir.
  */
 
-import { useEffect, useState, useCallback, type ChangeEvent } from 'react';
+import { useEffect, useState, useCallback, useRef, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
@@ -153,6 +153,15 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
     const [selectedDeliverable, setSelectedDeliverable] = useState<ProjectDeliverable | null>(null);
     const [editForm, setEditForm] = useState<Partial<ProjectDeliverableCreate>>({});
     const [isCreating, setIsCreating] = useState(false);
+    /**
+     * First-paint gate only — see ProjectDetail's equivalent comment. This register
+     * reloads on `DATA_CHANGED_EVENT` (a Mission evaluation or any other write), and
+     * replacing the table with "Loading…" each time unmounted every row — which
+     * also invalidated element handles mid-interaction. Rows now stay mounted while
+     * the data refreshes, and the id it tracks means a project switch still gets
+     * the loading state.
+     */
+    const loadedIdRef = useRef<string | null>(null);
     const [missions, setMissions] = useState<ScheduledIntent[]>([]);
     const [monitoringBusyId, setMonitoringBusyId] = useState<string | null>(null);
 
@@ -175,6 +184,7 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
             console.error('Failed to load deliverables:', error);
             toast.error(t('project:loadDeliverablesFailed'));
         } finally {
+            loadedIdRef.current = projectId;
             setLoading(false);
         }
     }, [projectId, toast, t]);
@@ -326,7 +336,7 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
         }
     };
 
-    if (loading) {
+    if (loading && loadedIdRef.current !== projectId) {
         return (
             <Card>
                 <CardContent className="p-8 text-center text-muted-foreground">

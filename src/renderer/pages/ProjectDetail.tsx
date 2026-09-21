@@ -1,4 +1,4 @@
-﻿import { useEffect, useState, useCallback } from 'react';
+﻿import { useEffect, useState, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
@@ -118,6 +118,21 @@ export function ProjectDetail() {
   const [linkedKnowledgeBases, setLinkedKnowledgeBases] = useState<KnowledgeBase[]>([]);
   const [allKnowledgeBases, setAllKnowledgeBases] = useState<KnowledgeBase[]>([]);
   const [loading, setLoading] = useState(true);
+  /**
+   * The loading state is a FIRST-PAINT gate, not a refresh gate.
+   *
+   * This page reloads on every `DATA_CHANGED_EVENT`, and it used to set `loading`
+   * and render a spinner instead of the whole page each time — so every Atlas
+   * write unmounted the tab content and remounted it (measured: a data-change
+   * event replaced the Project Pulse card's and the onboarding card's DOM nodes).
+   * That is what discarded the Pulse result and the onboarding confirmation, and
+   * what flashed the page on every write.
+   *
+   * Refreshing still fetches and still updates state — it simply stops tearing the
+   * page down while it does. Navigation between projects still gets the spinner,
+   * because the id it tracks changes.
+   */
+  const loadedIdRef = useRef<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [ganttEditTask, setGanttEditTask] = useState<Task | null>(null);
@@ -189,6 +204,7 @@ export function ProjectDetail() {
     } catch (error) {
       console.error('Failed to load project data:', error);
     } finally {
+      loadedIdRef.current = id ?? null;
       setLoading(false);
     }
   }, [id]);
@@ -381,7 +397,9 @@ export function ProjectDetail() {
     }
   };
 
-  if (loading) {
+  const showBlockingLoading = loading && loadedIdRef.current !== (id ?? null);
+
+  if (showBlockingLoading) {
     return (
       <div className="flex items-center justify-center p-12">
         <p className="text-muted-foreground">{t('project:pdLoadingProject')}</p>
