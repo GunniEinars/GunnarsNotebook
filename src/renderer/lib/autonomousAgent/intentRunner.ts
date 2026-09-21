@@ -290,8 +290,14 @@ async function performIntentAction(intent: ScheduledIntent, why: string, now: nu
       const reason = result.status === 'blocked' ? result.reason : 'duplicate of a recent alert';
       return { ok: true, resultSummary: `Raised in-app only — ${reason}.`, deliveredMessage: message };
     }
-    // A failed Telegram push is swallowed the same way it always was — the
-    // intent still resolves/reschedules as fired below.
+    if (result.status === 'telegram_failed') {
+      // The OUTCOME is fine and stays visible (the Activity row and the intent
+      // still resolve/reschedule below) — but an external push that failed is NOT
+      // a delivery. `deliveredMessage` is exactly what the caller counts as one,
+      // so it is withheld deliberately: reporting a failed push as delivered is
+      // how a material finding reaches nobody while the log still says success.
+      return { ok: true, resultSummary: `Produced, but the external push failed — ${message.split('\n')[0]}` };
+    }
     return { ok: true, resultSummary: message.split('\n')[0], deliveredMessage: message };
   }
 
@@ -520,6 +526,24 @@ export async function evaluateEventTriggeredCommitment(
     if (outcome.ok) {
       summary.fired += 1;
       if (outcome.deliveredMessage) summary.messages.push(outcome.deliveredMessage);
+      // Closure pass (Foundation v1) — the durable trace for a WATCH occurrence.
+      // Written from the OUTCOME, before and independently of delivery, so a
+      // fire whose external push fails is still visible when the user returns.
+      // Occurrence identity is the event id, so a duplicate delivery of the same
+      // event collapses onto one row (the dispatcher's own guard is the first
+      // line of defence; this is the structural one).
+      recordAtlasActivity({
+        eventType: 'watch.triggered',
+        projectId: intent.projectId,
+        title: `${intent.title?.trim() || 'A watch'} triggered`,
+        summary: outcome.resultSummary,
+        sourceType: 'watch',
+        sourceId: intent.id,
+        entityType: event?.entityType ?? '',
+        entityId: event?.entityId ?? intent.missionTargetId,
+        occurrenceId: event?.eventId ?? String(intent.fireAt),
+        correlationId: event?.eventId,
+      });
       appLog('[IntentRunner]', 'Event commitment fired (still armed)', { id: intent.id, type: intent.eventType });
     } else {
       summary.failed += 1;
@@ -730,7 +754,11 @@ export async function evaluateMission(
       // a Mission that already reached its outcome.
       void expireProposalsForCommitment(intent.id);
       const delivery = await deliverAtlasMessage({ text: `✅ ${heading} — ${text}` });
-      if (delivery.status !== 'blocked' && delivery.status !== 'duplicate') summary.messages.push(text);
+      // Only a CONFIRMED send counts as delivered. A failed Telegram push leaves
+      // the Activity row and the in-app message in place, but must not be
+      // reported as delivery.
+      if (delivery.status === 'sent') summary.messages.push(text);
+      else appLog('[Mission]', 'Completion notice not confirmed as delivered', { id: intent.id, status: delivery.status });
       return;
     }
     if (evaluation.outcome === 'blocked') {

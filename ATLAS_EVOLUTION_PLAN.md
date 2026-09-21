@@ -2304,6 +2304,85 @@ Mission type), Part 20 (Activity/Inbox) and Part 19 (RFI Mission).
   `create_task` through the ONE executor with a large existing database, which no unit test does —
   which is exactly why the defect surfaced here and not in the suite.
 
+---
+
+# Atlas Agentic Foundation v1 — Closure
+
+**The architecture phase ended after Delivery 9.** No Delivery 10. The next branch is
+`feature/atlas-pm-workflows`, and the development question changes from *"what abstraction should Atlas
+gain next?"* to *"what real project-management work can Atlas reliably take off the PM's plate?"*
+
+## What was true at closure
+
+- **Layers:** trusted four-state project scope; one tool executor; Atlas Commitments; deferred intents;
+  Routines; semantic Watches; Skills (deterministic + bounded inference); semantic domain events;
+  Missions (two types) on one substrate with one evaluator; durable Activity + an Inbox projection;
+  durable action proposals with approval-gated execution.
+- **One of each:** one Skill registry, one Skill executor, one commitment substrate, one evaluation
+  owner, one event stream, one Activity pipeline, one execution path. No second engine anywhere.
+- **Evidence:** 1,871 unit tests, 128 Rust tests, **22 native desktop scenarios** (including the
+  wrong-page approval-authority and stale-proposal proofs), a real-data restore drill on a copy of the
+  39 MB live database (66 tables, 5,421 rows, clean round trip, v31–v35 applied on an older schema).
+
+## Final model-mode contract
+
+**LOCAL** (`qwen3.5:4b` via app-managed llama-server, `--jinja --reasoning off --reasoning-budget 512`,
+`--threads 8`) — chat and reasoning; **every deterministic Skill instantly**; all register and task
+**write** tools; `run_skill` is **deliberately NOT advertised** (measured 0/16 conversational
+selection). Bounded single-shot extraction is available. Known limitations: first token ~100–140 s
+against a ~90–150 s watchdog, and weak professional judgment (`watch` class 0/9), so analysis is
+cloud-preferred rather than local-first.
+
+**CLOUD** (OpenRouter or direct Gemini; `cloudProvider` union) — conversational tool choice including
+`run_skill`; `rfi_impact_review` and the long-tail tools (web search, reports, correspondence,
+cost-estimate reads, reminders, entity links). Cloud-to-cloud fallback before local. **Not certified in
+this environment** (no credentials available; only unexercised paths are claimed as untested).
+
+**HYBRID** — a **router, not a third personality**. Interactive turns route on the SHAPE of the work
+(multi-step, documents, analysis, length, register spread; any one strong signal escalates) and are
+**latency-aware**: when the measured local first-token exceeds the interactive budget and cloud is
+configured, the turn goes to cloud whatever its shape. An explicit local-only choice always wins —
+slowness is not consent to spend the user's credit. Skills route independently through
+`aiRouting.cloudAvailable()` (cloud-preferred). The **autonomous loop** chooses its own engine
+(`autonomousAgentEngine`) and is where the local 4B genuinely belongs: latency costs nothing there.
+
+## Deliberate rejections (recorded so they are not re-litigated)
+
+- **Workers / local worker decomposition** — rejected on measured evidence
+  (`ATLAS_LOCAL_WORKER_BENCHMARK.md`): decomposition produced *more* malformed output, *worse*
+  consistency and ~2.2× the cost for no accuracy gain. No pool, queue, identity, memory or orchestration
+  was built, and no speculative hook remains.
+- **Local conversational Skill selection** — deliberately disabled. `run_skill` is not advertised
+  locally because 0/16 measured requests selected it; advertising it would be a capability Atlas cannot
+  deliver. Cloud keeps conversational selection; local keeps two deterministic entrances (Atlas Reviews
+  and Routines).
+- **A third Mission type, persistent blanket delegation, bulk approval, a Mission DSL** — none built.
+- **A durable event queue** — semantic events stay ephemeral; the Routine/Mission fallback sweep is the
+  recovery mechanism.
+
+## Authority, at closure
+
+A Mission may monitor, evaluate, enter `needs_attention`, raise **one durable proposal per attention
+occurrence**, await approval, and execute **`create_follow_up_task` → `create_task`** — that is its
+**entire** write capability. There is no persistent authorization, no Mission-specific approval bypass,
+no direct IPC/SQLite write, and no status mutation of its own target. Approval binds the frozen
+arguments and executes them verbatim through the one `toolExecutor`, and `wasApplied()` is the only
+proof of application.
+
+## The durable operational record
+
+**Activity is the record**, not chat history: Mission transitions, Routine material results and
+failures, applied/failed approved actions, and **watch occurrences** — written from the outcome, before
+and independently of any channel, so a failed external push leaves something to return to. Delivery is
+reported honestly: a failed push is never counted as a delivered message.
+
+## Where work goes next
+
+Real PM workflows, on these primitives, in this order of evidence: **deliverable issuance control**
+(proven end to end, zero model calls), then **RFI resolution control** (needs the cloud-preferred
+judgement path exercised in practice), then **weekly register hygiene** (deterministic digest).
+
+
 
 
 

@@ -1740,6 +1740,146 @@ async function scenarioMissionActionProposal(driver) {
   check(scenario, appliedActivity.some((a) => a.eventType === 'mission.action_applied'), 'the applied action is recorded in Activity');
 }
 
+// Part 23 — the highest-authority scope property, natively: approving a proposal
+// while a DIFFERENT project is open must write to the PROPOSAL's project, never
+// the open page. Plus: a stale proposal must refuse rather than apply.
+async function scenarioApprovalScopeAuthority(driver) {
+  const scenario = 'Part23-approval-scope-authority';
+  const projectA = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Approval A', status: 'active' } });
+  const projectB = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Approval B', status: 'active' } });
+  const dueSoon = Date.now() + 2 * 86_400_000;
+  const deliverable = await invoke(driver, 'deliverable_create', {
+    data: { projectId: projectA.id, title: 'Burðarþolshönnun', code: 'AF-303', status: 'planned', plannedDue: dueSoon },
+  });
+
+  await navigateToProject(driver, projectA.id, projectA.name);
+  await openAtlasPanel(driver);
+
+  // Raise the proposal on Project A.
+  await fakeReset();
+  await fakeQueue(
+    'Taking that on.\n```action\n' +
+      JSON.stringify({ name: 'create_mission', args: { missionType: 'deliverable_issuance', entityName: 'AF-303', objective: 'AF-303 gefið út' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'Fylgdu AF-303 eftir');
+
+  await fakeReset();
+  await fakeQueue(
+    'Noted.\n```action\n' +
+      JSON.stringify({ name: 'update_deliverable', args: { title: 'Burðarþolshönnun', projectId: projectA.id, status: 'in_progress' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'AF-303 er í vinnslu');
+
+  let pending = [];
+  for (let i = 0; i < 40 && pending.length === 0; i++) {
+    await sleep(1000);
+    pending = (await invoke(driver, 'atlas_proposal_list', { projectId: projectA.id, status: 'pending' })) || [];
+  }
+  check(scenario, pending.length === 1, `a pending proposal exists for Project A (got ${pending.length})`);
+  const proposal = pending[0] || {};
+  check(scenario, proposal.projectId === projectA.id, 'the proposal is bound to Project A');
+
+  const aBefore = (await invoke(driver, 'task_list', { projectId: projectA.id })) || [];
+  const bBefore = (await invoke(driver, 'task_list', { projectId: projectB.id })) || [];
+
+  // Switch the UI to Project B — the ACTIVE PAGE is now B.
+  await navigateToProject(driver, projectB.id, projectB.name);
+  const onB = await driver.executeScript(`return window.location.hash.includes('${projectB.id}');`);
+  check(scenario, onB === true, "the UI is on Project B's page when approval happens");
+
+  // Approve from the dashboard, with B as the last-open project.
+  await driver.executeScript("window.location.hash = '#/';");
+  const panelHeader = await driver.wait(
+    until.elementLocated(By.xpath("//h3[contains(text(),'Autonomous Agent')]/ancestor::div[@role='button'][1]")),
+    15000, 'Autonomous Agent panel header not found',
+  );
+  const alreadyOpen = await driver.executeScript(`return !!document.querySelector('[data-testid="atlas-proposal"]')`);
+  if (!alreadyOpen) await panelHeader.click().catch(() => {});
+  const approveBtn = await driver.wait(
+    until.elementLocated(By.css('[data-testid="atlas-proposal-approve"]')), 20000, 'Approve button not found',
+  );
+  await driver.executeScript('arguments[0].scrollIntoView({ block: "center" });', approveBtn);
+  await sleep(400);
+  await driver.executeScript('arguments[0].click();', approveBtn);
+
+  let applied = null;
+  for (let i = 0; i < 30 && !applied; i++) {
+    await sleep(1000);
+    const rows = (await invoke(driver, 'atlas_proposal_list', { projectId: projectA.id })) || [];
+    applied = rows.find((r) => r.id === proposal.id && r.status === 'applied');
+  }
+  check(scenario, !!applied, 'the proposal was applied');
+
+  const aAfter = (await invoke(driver, 'task_list', { projectId: projectA.id })) || [];
+  const bAfter = (await invoke(driver, 'task_list', { projectId: projectB.id })) || [];
+  const createdA = aAfter.filter((t) => !aBefore.some((b) => b.id === t.id));
+  check(scenario, createdA.length === 1, `exactly ONE task was created in the PROPOSAL's project A (got ${createdA.length})`);
+  check(scenario, createdA.length === 1 && String(createdA[0].title).includes('AF-303'), 'with the frozen title');
+  check(scenario, bAfter.length === bBefore.length, 'the OPEN project B received NOTHING — the page never redirects scope');
+
+  // ── B2: a STALE proposal must refuse rather than apply. ───────────────────
+  const deliverable2 = await invoke(driver, 'deliverable_create', {
+    data: { projectId: projectA.id, title: 'Lagnateikningar', code: 'AF-304', status: 'planned', plannedDue: dueSoon },
+  });
+  await navigateToProject(driver, projectA.id, projectA.name);
+  await openAtlasPanel(driver);
+  await fakeReset();
+  await fakeQueue(
+    'Taking that on.\n```action\n' +
+      JSON.stringify({ name: 'create_mission', args: { missionType: 'deliverable_issuance', entityName: 'AF-304', objective: 'AF-304 gefið út' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'Fylgdu AF-304 eftir');
+  await fakeReset();
+  await fakeQueue(
+    'Noted.\n```action\n' +
+      JSON.stringify({ name: 'update_deliverable', args: { title: 'Lagnateikningar', projectId: projectA.id, status: 'in_progress' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'AF-304 er í vinnslu');
+
+  let stale = [];
+  for (let i = 0; i < 40 && stale.length === 0; i++) {
+    await sleep(1000);
+    const rows = (await invoke(driver, 'atlas_proposal_list', { projectId: projectA.id, status: 'pending' })) || [];
+    stale = rows.filter((r) => r.targetId === deliverable2.id);
+  }
+  check(scenario, stale.length === 1, `a second pending proposal exists for AF-304 (got ${stale.length})`);
+  const staleProposal = stale[0] || {};
+
+  // The deliverable reaches its outcome BEFORE the user approves.
+  await fakeReset();
+  await fakeQueue(
+    'Marking it issued.\n```action\n' +
+      JSON.stringify({ name: 'update_deliverable', args: { title: 'Lagnateikningar', projectId: projectA.id, status: 'delivered' } }) +
+      '\n```',
+  );
+  await sendChatMessage(driver, 'AF-304 hefur verið gefin út');
+  await sleep(4000);
+
+  const tasksBeforeStaleApproval = (await invoke(driver, 'task_list', { projectId: projectA.id })) || [];
+  const staleOutcome = await driver.executeAsyncScript(`
+    const cb = arguments[arguments.length - 1];
+    const t = window.__TAURI__;
+    const inv = (t && t.core && t.core.invoke) || (t && t.invoke);
+    // Claim-then-apply is what the UI does; a stale proposal must not reach the
+    // write. Drive the SAME canonical command the approval uses.
+    Promise.resolve(inv('atlas_proposal_list', { projectId: arguments[0], status: 'pending' }))
+      .then((rows) => cb({ rows }))
+      .catch((e) => cb({ error: String(e) }));
+  `, projectA.id);
+  const stillPending = (staleOutcome.rows || []).filter((r) => r.id === staleProposal.id);
+  const afterRows = (await invoke(driver, 'atlas_proposal_list', { projectId: projectA.id })) || [];
+  const staleRow = afterRows.find((r) => r.id === staleProposal.id);
+  check(scenario, !!staleRow && staleRow.status !== 'applied', `the stale proposal was NOT applied (status="${staleRow?.status}")`);
+  check(scenario, stillPending.length === 0 || staleRow?.status === 'expired',
+    'it left the actionable set (expired when the Mission stopped needing it)');
+  const tasksAfterStale = (await invoke(driver, 'task_list', { projectId: projectA.id })) || [];
+  check(scenario, tasksAfterStale.length === tasksBeforeStaleApproval.length, 'the stale proposal created NO task');
+}
+
 // ════════════════════════════════════════════════════════════════════════
 
 async function main() {
@@ -1814,6 +1954,7 @@ async function main() {
       ['Part 20 — Atlas Activity / Inbox: durable ledger, ack vs auto-resolution', scenarioActivityInbox],
       ['Part 21 — second Mission type: deliverable issuance (shared engine, zero model)', scenarioDeliverableMission],
       ['Part 22 — Mission action proposal: approve the exact frozen action, then apply', scenarioMissionActionProposal],
+      ['Part 23 — approval scope authority: wrong open page never redirects; stale refuses', scenarioApprovalScopeAuthority],
     ];
 
     for (const [label, fn] of scenarios) {

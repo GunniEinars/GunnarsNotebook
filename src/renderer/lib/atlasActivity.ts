@@ -58,10 +58,12 @@ export const ATLAS_ACTIVITY_REGISTRY: readonly ActivityRegistryEntry[] = [
   { eventType: 'mission.action_failed', category: 'mission', severity: 'warning', requiresAttention: true },
   { eventType: 'routine.result_material', category: 'routine', severity: 'info', requiresAttention: true },
   { eventType: 'routine.failed', category: 'routine', severity: 'warning', requiresAttention: true },
-  { eventType: 'routine.blocked', category: 'routine', severity: 'warning', requiresAttention: true },
+  // Closure pass (Foundation v1) — the ONE watch-visible outcome. A notify-only
+  // watch that fires while the user is away and whose external push fails used to
+  // leave NO durable trace at all, which contradicts the whole point of Activity.
+  // Emitted once per fire occurrence, before/independently of delivery, so the
+  // occurrence survives a failed Telegram push.
   { eventType: 'watch.triggered', category: 'watch', severity: 'info', requiresAttention: false },
-  { eventType: 'watch.failed', category: 'watch', severity: 'warning', requiresAttention: true },
-  { eventType: 'system.delivery_failed', category: 'system', severity: 'warning', requiresAttention: true },
 ] as const;
 
 const REGISTRY_BY_TYPE = new Map<string, ActivityRegistryEntry>(
@@ -88,10 +90,7 @@ export function activityEventLabel(eventType: string): string {
     'mission.action_failed': 'An approved action could not be applied',
     'routine.result_material': 'Routine found something',
     'routine.failed': 'Routine could not complete',
-    'routine.blocked': 'Routine stopped',
     'watch.triggered': 'Watch triggered',
-    'watch.failed': 'Watch failed',
-    'system.delivery_failed': 'Could not deliver a message',
   };
   return map[eventType] ?? eventType.replace(/[._]/g, ' ');
 }
