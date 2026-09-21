@@ -49,6 +49,15 @@ export interface DisplayCommitment {
    * UI groups it as a persistent responsibility rather than a cadence.
    */
   isMission: boolean;
+  /**
+   * ATLAS_PM_WORKFLOWS.md (Deliverable Issuance Control) — the date a Mission is
+   * working to, or null when it has none. For a deliverable Mission the Mission
+   * row deliberately stores NO deadline: the engine keeps deriving it from the
+   * deliverable's live `plannedDue`, so a re-dated deliverable is followed
+   * automatically. The caller therefore passes the current target deadlines in,
+   * rather than this module freezing a value the Mission itself refuses to freeze.
+   */
+  missionDeadlineAt: number | null;
 }
 
 const CONDITION_LABELS: Record<string, string> = {
@@ -146,7 +155,13 @@ function parseRecurrenceRule(raw: string | null): RoutineRecurrenceRule | null {
 
 export function buildDisplayCommitments(
   intents: ScheduledIntent[],
-  projects: Array<{ id: string; name: string }>
+  projects: Array<{ id: string; name: string }>,
+  /**
+   * Current deadline per Mission target id, for Missions that carry no explicit
+   * `missionDeadlineAt` (deliverable Missions derive theirs from `plannedDue`).
+   * Optional so every existing caller and test is unaffected.
+   */
+  targetDeadlines?: Record<string, number>,
 ): DisplayCommitment[] {
   return intents.map((intent) => {
     const mission = isMission(intent);
@@ -167,6 +182,14 @@ export function buildDisplayCommitments(
       : humanizeStatus(intent.status);
     const isEvent = intent.triggerKind === 'event';
     const rule = intent.commitmentKind === 'routine' && !isEvent ? parseRecurrenceRule(intent.recurrenceRule) : null;
+    // An explicit Mission deadline wins; otherwise the caller's view of the live
+    // target (a deliverable's `plannedDue`) — never the row's `fireAt`, which is
+    // merely the next evaluation and would read as a due date that is not one.
+    const missionDeadlineAt = mission
+      ? (typeof intent.missionDeadlineAt === 'number' && intent.missionDeadlineAt > 0
+          ? intent.missionDeadlineAt
+          : targetDeadlines?.[intent.missionTargetId] ?? null)
+      : null;
     return {
       intent,
       project: resolveProjectDisplay(intent.projectId, projects),
@@ -180,6 +203,7 @@ export function buildDisplayCommitments(
         intent.commitmentKind === 'routine' && !isEvent ? (rule ? describeRecurrence(rule) : 'recurring') : null,
       triggerLabel: isEvent ? `When ${domainEventLabel(intent.eventType).toLowerCase()}` : null,
       isMission: mission,
+      missionDeadlineAt,
     };
   });
 }

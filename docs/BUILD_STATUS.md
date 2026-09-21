@@ -1,9 +1,74 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-21
-**Version:** 3.58.5
+**Version:** 3.59.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **1962/1962 across 106 files** · Rust **128 pass / 0 fail** (`--test-threads=1`) · `lint:ps1` clean · release build via `build.ps1` (NSIS installer produced) · **all four native harnesses PASS against the built 3.58.5 binary** (`test:e2e:tauri`, failure-injection, Routine→Skill, Atlas E2E — 22 scenarios)
+**Status:** ✅ TypeScript 0 errors · unit suite **2004/2004 across 108 files** (1 skipped) · `lint:ps1` clean (17 scripts) · release build via `build.ps1` (NSIS installer `Gunnars Notebook_3.59.0_x64-setup.exe` produced) · **all four native harnesses PASS against the built 3.59.0 binary** (`test:e2e:tauri`, incl. the new Deliverable Issuance Control scenario; `atlas-e2e` 22 scenarios; failure-injection; Routine→Skill) · **Rust source unchanged** — the release build compiled `gunnars-notebook v3.59.0` clean
+
+---
+
+## v3.59.0 (2026-09-21) — Deliverable Issuance Control: the first PM workflow on the frozen foundation
+
+**Branch:** `feature/atlas-pm-workflows`, cut from `atlas-agentic-foundation-v1-2026-09-21` (3.58.5).
+Workflow catalogue: [ATLAS_PM_WORKFLOWS.md](../ATLAS_PM_WORKFLOWS.md).
+
+**No foundation architecture changed.** No new Mission engine, evaluator, provider routing, Skill,
+semantic event, Activity writer, proposal policy or approval path. The `deliverable_issuance`
+Mission type, the 3-day warning window, `mission.needs_attention` / `mission.completed` /
+`mission.blocked`, auto-resolution, the bounded `create_follow_up_task` proposal, the approval gate
+with `wasApplied()` truth and the Inbox projection over `atlas_activity` are all the certified v1
+primitives, unchanged.
+
+**What was missing was setup, display and one wiring link:**
+
+- **`Monitor issuance`** on the deliverable row (new Atlas column in `DeliverablesTracker`) starts
+  the Mission deterministically — canonical project + deliverable id + label read off the clicked
+  row. No model, no name resolution, no active-page ambiguity (`lib/autonomousAgent/deliverableIssuance.ts`).
+- **One responsibility per deliverable.** An existing live (pending/paused, non-terminal) Mission
+  is reported instead of duplicated; the row shows an Atlas badge (`Monitoring` / `Needs attention`
+  / `Completed` / `Blocked`) in its OWN cell, never in the Status column. The same guard was added
+  to the `create_mission` tool path, so chat and UI cannot produce two responsibilities.
+- **The deadline is derived, never frozen.** The Mission stores no `missionDeadlineAt`; the engine
+  keeps reading the deliverable's live `plannedDue`, so re-dating is followed automatically.
+  Commitments now shows that date (previously it showed `fireAt`, the next evaluation — which reads
+  as a due date and is not one).
+- **PM-facing attention wording** (`lib/autonomousAgent/missionAttentionText.ts`): *"AF-102 —
+  Burðarþolshönnun: due in 2 days and still in Internal review — issuance deadline approaching."*
+  The old sentence named neither the date, the distance nor the state. `deliverable_issuance` gets
+  the richer form; every other Mission type keeps its exact previous sentence.
+- **Navigation reuse, not new routing.** Inbox attention rows, the proposal block and Commitments
+  Mission rows open the deliverable through the existing `/projects/:id?tab=deliverables` deep link
+  (`entityType`/`entityId` were already persisted by the engine and never read).
+- **The register now derives the semantic event.** `DeliverablesTracker` wrote straight through
+  IPC, so a status change made there emitted no `deliverable.status_changed` — completion waited
+  for the fallback sweep. It now emits through `emitDataChanged` with before/after status, exactly
+  as the `update_deliverable` tool path always has. Same event, both writers.
+
+**Deliberately not built:** bulk monitoring (no established "which deliverables qualify" concept),
+a View-Mission route (Commitments is a panel; the register shows the state), configurable warning
+windows.
+
+**Native proof.** `.e2e-tauri/smoke.mjs` gained a Deliverable Issuance Control scenario driving the
+real desktop UI: monitor → Mission exists (canonical id, no frozen deadline, decoy project in the
+same code untouched) → duplicate prevention after remount → Commitments shows label + Monitoring +
+due date → status change escalates via the real semantic event → Inbox item is dated and
+status-aware with a proposal → Approve creates exactly ONE task and the Mission stays
+`needs_attention` → `delivered` completes it and the Inbox item auto-resolves with history retained.
+
+**Gates:** `npx tsc --noEmit` 0 errors · full Vitest **2004 passed** (108 files, +42 tests) ·
+`lint:ps1` clean · release build via `build.ps1` · four native harnesses PASS. `eslint` reports no
+NEW errors; the 8 `prefer-const` / `react/no-unescaped-entities` errors present in the tree are
+identical at the baseline (verified by linting the `HEAD` copies) and were left alone.
+
+**Findings (evidence-backed):**
+
+- **Approving a proposal does not preserve the Atlas panel's expanded state.** Verified natively:
+  the panel's `aria-expanded` flips `true → false` across the approve while the Activity ledger is
+  untouched (`mission.needs_attention` still `requiresAttention=true, resolvedAt=null`). Pre-existing
+  dashboard re-render behaviour, not introduced here; the harness re-opens the panel.
+- A transient toast (bottom-right, `z-50`) genuinely overlays the deliverables action column; the
+  harness dismisses toasts before clicking, and falls back to a DOM click only when a real click is
+  intercepted (logged when it happens).
 
 ---
 

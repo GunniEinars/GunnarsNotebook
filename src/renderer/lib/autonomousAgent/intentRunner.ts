@@ -566,6 +566,7 @@ import {
 } from './missions';
 import { recordAtlasActivity, resolveActivityForSource } from '../atlasActivity';
 import { proposeMissionAction, expireProposalsForCommitment } from '../actionProposals';
+import { describeMissionDeadlineAttention } from './missionAttentionText';
 
 /** How often a Mission re-checks itself when no semantic event arrives. */
 const MISSION_FALLBACK_MS = 24 * 60 * 60 * 1000;
@@ -828,9 +829,14 @@ export async function evaluateMission(
     if (warn) {
       const reason = impactEscalated
         ? `${targetLabel} now looks material to near-term work`
-        : deadlinePassed
-          ? `${targetLabel} is past its deadline and not yet in its required state`
-          : `${targetLabel} is approaching its deadline`;
+        : describeMissionDeadlineAttention({
+            targetType: entityType,
+            targetLabel,
+            target: targetRow,
+            deadline,
+            deadlinePassed,
+            now,
+          });
       resultSummary = `Needs attention — ${reason}.`;
       // ONE Activity row per escalation occurrence. The occurrence id is the
       // TRANSITION plus what was observed, so a reevaluation that stays in

@@ -11,7 +11,8 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import { CalendarClock, AlertCircle, Pause, Play, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { CalendarClock, AlertCircle, ExternalLink, Pause, Play, X } from 'lucide-react';
 import { ipc } from '../../lib/ipc';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import {
@@ -21,7 +22,7 @@ import {
 } from '../../lib/autonomousAgent/commitmentsDisplay';
 import { formatDate } from '../../lib/dateFormat';
 import { useToast } from '../ui/toast';
-import { appError } from '../../store/useLogStore';
+import { appError, appLog } from '../../store/useLogStore';
 import { cn } from '@/shared/utils/cn';
 
 const TONE_CLASSES: Record<string, string> = {
@@ -49,7 +50,35 @@ export function AtlasCommitmentsSection() {
         ipc.scheduledIntent.list(),
         tauriAdapter.invoke<Array<{ id: string; name: string }>>('project:list', undefined),
       ]);
-      setItems(buildDisplayCommitments(intents ?? [], projects ?? []));
+      const rows = intents ?? [];
+      // A deliverable Mission stores NO deadline on the row — the engine derives it
+      // from the deliverable's live `plannedDue`, so re-dating the deliverable is
+      // followed automatically. Read the live dates for exactly the projects that
+      // need them; a failure here costs a due date in the UI, never the panel.
+      const deliverableProjectIds = [
+        ...new Set(
+          rows
+            .filter(
+              (i) => i.commitmentKind === 'mission' && i.missionTargetType === 'deliverable' && !!i.projectId,
+            )
+            .map((i) => i.projectId as string),
+        ),
+      ];
+      const targetDeadlines: Record<string, number> = {};
+      await Promise.all(
+        deliverableProjectIds.map(async (pid) => {
+          try {
+            const deliverables = (await tauriAdapter.invoke<any[]>('deliverable_list', { projectId: pid })) || [];
+            for (const d of deliverables) {
+              if (typeof d?.plannedDue === 'number' && d.plannedDue > 0) targetDeadlines[d.id] = d.plannedDue;
+            }
+          } catch (e) {
+            // Display-only enrichment — the monitoring state itself is unaffected.
+            appLog('[AtlasCommitmentsSection]', 'Could not read deliverable due dates', { projectId: pid, error: String(e) });
+          }
+        }),
+      );
+      setItems(buildDisplayCommitments(rows, projects ?? [], targetDeadlines));
       setState('ready');
     } catch (err) {
       // A load failure must be visible, not indistinguishable from "nothing
@@ -222,10 +251,15 @@ function CommitmentRow({
   onSetStatus: (id: string, status: 'pending' | 'paused' | 'cancelled', label: string) => void;
   busy: boolean;
 }) {
-  const { intent, project, conditionLabel, actionLabel, kindLabel, recurrenceLabel, triggerLabel, statusLabel, statusTone } =
+  const { intent, project, conditionLabel, actionLabel, kindLabel, recurrenceLabel, triggerLabel, statusLabel, statusTone, isMission, missionDeadlineAt } =
     commitment;
+  const navigate = useNavigate();
   const isRoutine = intent.commitmentKind === 'routine';
   const isActive = intent.status === 'pending' || intent.status === 'paused';
+  // A Mission is addressed by canonical id and its project; the register is the
+  // only place a deliverable can be opened, and `?tab=deliverables` is the
+  // existing deep-link mechanism — no new routing is invented here.
+  const canOpenDeliverable = isMission && intent.missionTargetType === 'deliverable' && !!intent.projectId;
 
   return (
     <li
@@ -251,37 +285,61 @@ function CommitmentRow({
           {statusLabel}
         </span>
       </div>
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground/60">
-        <span className={cn(project.missing && 'text-amber-400/80 italic')}>{project.name}</span>
-        <span aria-hidden="true">·</span>
-        {triggerLabel ? (
-          <>
-            <span>{triggerLabel}</span>
-            <span aria-hidden="true">·</span>
-            <span>{actionLabel.toLowerCase()}</span>
-          </>
-        ) : recurrenceLabel ? (
-          <>
-            <span>{recurrenceLabel}</span>
-            <span aria-hidden="true">·</span>
-            <span>next {formatDate(intent.fireAt)}</span>
-          </>
-        ) : (
-          <span>{formatDate(intent.fireAt)}</span>
-        )}
-        <span aria-hidden="true">·</span>
-        <span>{conditionLabel}</span>
-      </div>
-      {intent.status === 'pending' || intent.status === 'paused' ? (
-        <p className="text-[10px] text-muted-foreground/40 mt-0.5">Action: {actionLabel}</p>
+      {isMission ? (
+        // A Mission is a responsibility, not a cadence: the PM needs the project
+        // and the DATE it is working to — not "No condition — fires as scheduled"
+        // and "Notify you", which describe the mechanism rather than the promise.
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground/60">
+          <span className={cn(project.missing && 'text-amber-400/80 italic')}>{project.name}</span>
+          <span aria-hidden="true">·</span>
+          <span>{missionDeadlineAt ? `Due ${formatDate(missionDeadlineAt)}` : 'No due date'}</span>
+        </div>
       ) : (
-        intent.resultSummary?.trim() && (
-          <p className="text-[10px] text-muted-foreground/50 mt-0.5 italic">{intent.resultSummary}</p>
-        )
+        <>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground/60">
+            <span className={cn(project.missing && 'text-amber-400/80 italic')}>{project.name}</span>
+            <span aria-hidden="true">·</span>
+            {triggerLabel ? (
+              <>
+                <span>{triggerLabel}</span>
+                <span aria-hidden="true">·</span>
+                <span>{actionLabel.toLowerCase()}</span>
+              </>
+            ) : recurrenceLabel ? (
+              <>
+                <span>{recurrenceLabel}</span>
+                <span aria-hidden="true">·</span>
+                <span>next {formatDate(intent.fireAt)}</span>
+              </>
+            ) : (
+              <span>{formatDate(intent.fireAt)}</span>
+            )}
+            <span aria-hidden="true">·</span>
+            <span>{conditionLabel}</span>
+          </div>
+          {intent.status === 'pending' || intent.status === 'paused' ? (
+            <p className="text-[10px] text-muted-foreground/40 mt-0.5">Action: {actionLabel}</p>
+          ) : (
+            intent.resultSummary?.trim() && (
+              <p className="text-[10px] text-muted-foreground/50 mt-0.5 italic">{intent.resultSummary}</p>
+            )
+          )}
+        </>
       )}
 
       {isActive && (
         <div className="flex gap-1 mt-1.5">
+          {canOpenDeliverable && (
+            <button
+              type="button"
+              data-testid="atlas-commitment-open"
+              onClick={() => navigate(`/projects/${intent.projectId}?tab=deliverables`)}
+              className="flex items-center gap-1 text-[10px] text-sky-400/80 hover:text-sky-300 transition-colors"
+              title="Open the deliverable this Mission is responsible for"
+            >
+              <ExternalLink className="h-2.5 w-2.5" /> Open deliverable
+            </button>
+          )}
           {isRoutine && intent.status === 'pending' && (
             <button
               type="button"

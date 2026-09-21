@@ -6,6 +6,7 @@
 
 import { useEffect, useState, useCallback, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Bot } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
@@ -21,7 +22,17 @@ import type {
     ProjectDeliverable, DeliverableSummary, ProjectDeliverableCreate, DeliverableStatus, DeliverableType, DeliverablePriority
 } from '@/shared/types';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { ipc } from '../../lib/ipc';
+import { emitDataChanged, DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
 import { formatDate } from '../../lib/dateFormat';
+import {
+    startDeliverableIssuanceMonitoring,
+    pickDeliverableMission,
+    deliverableMonitoringState,
+    type DeliverableMonitoringState,
+} from '../../lib/autonomousAgent/deliverableIssuance';
+import { isOpenDeliverable } from '../../lib/registerStatus';
+import type { ScheduledIntent } from '../../lib/bindings';
 
 // Status badge variants
 function getStatusBadgeVariant(status: DeliverableStatus): 'default' | 'secondary' | 'destructive' | 'outline' {
@@ -89,6 +100,27 @@ const STATUS_LABEL_KEY: Record<DeliverableStatus, string> = {
     cancelled: 'project:deliverableStatusCancelled',
 };
 
+/**
+ * Atlas monitoring state → label + tone. This is DELIBERATELY separate from the
+ * Status column above: the deliverable's own status is authoritative and stays
+ * exactly where it is. "Needs attention" here describes Atlas's responsibility,
+ * never the deliverable's register status — presenting one as the other is the
+ * confusion `riskStatus.ts`/`taskStatus.ts` exist to prevent.
+ */
+const ATLAS_STATE_LABEL_KEY: Record<DeliverableMonitoringState, string> = {
+    monitoring: 'project:atlasStateMonitoring',
+    needs_attention: 'project:atlasStateNeedsAttention',
+    completed: 'project:atlasStateCompleted',
+    blocked: 'project:atlasStateBlocked',
+};
+
+const ATLAS_STATE_CLASS: Record<DeliverableMonitoringState, string> = {
+    monitoring: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+    needs_attention: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+    completed: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+    blocked: 'border-slate-400/40 bg-slate-400/10 text-slate-600 dark:text-slate-300',
+};
+
 // Dates come from lib/dateFormat — this file used to carry its own copy.
 
 // Convert timestamp to YYYY-MM-DD for date input (local time)
@@ -126,21 +158,24 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
     const [selectedDeliverable, setSelectedDeliverable] = useState<ProjectDeliverable | null>(null);
     const [editForm, setEditForm] = useState<Partial<ProjectDeliverableCreate>>({});
     const [isCreating, setIsCreating] = useState(false);
+    const [missions, setMissions] = useState<ScheduledIntent[]>([]);
+    const [monitoringBusyId, setMonitoringBusyId] = useState<string | null>(null);
 
     // Load data
     const loadData = useCallback(async () => {
         try {
             setLoading(true);
-            const [data, summaryData] = await Promise.all([
+            const [data, summaryData, missionRows] = await Promise.all([
                 tauriAdapter.invoke<any[]>('deliverable_list', { projectId }),
                 tauriAdapter.invoke<any>('deliverable_get_summary', { projectId }),
+                // A Mission read failure must NOT blank the register — the Atlas
+                // column degrades to "not monitored", which is honest, where a
+                // failed Promise.all would hide every deliverable.
+                ipc.scheduledIntent.list(projectId).catch(() => [] as ScheduledIntent[]),
             ]);
-            console.log('[Deliverables] Loaded rows:', data?.length);
-            if (data?.length > 0) {
-                console.log('[Deliverables] First row plannedDue:', data[0].plannedDue);
-            }
             setDeliverables(data || []);
             setSummary(summaryData);
+            setMissions(missionRows || []);
         } catch (error) {
             console.error('Failed to load deliverables:', error);
             toast.error(t('project:loadDeliverablesFailed'));
@@ -151,6 +186,11 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
 
     useEffect(() => {
         loadData();
+        // A Mission evaluation (needs_attention / completed) records Activity and
+        // emits DATA_CHANGED, so the Atlas badge updates without a manual reload.
+        const handler = () => void loadData();
+        window.addEventListener(DATA_CHANGED_EVENT, handler);
+        return () => window.removeEventListener(DATA_CHANGED_EVENT, handler);
     }, [loadData]);
 
     // Open create dialog
@@ -193,19 +233,35 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
     // Save (create or update)
     const handleSave = async () => {
         try {
-            console.log('[Deliverables] Saving with editForm:', editForm);
             if (isCreating) {
-                await tauriAdapter.invoke<any>('deliverable_create', {
+                const created = await tauriAdapter.invoke<any>('deliverable_create', {
                     projectId,
                     ...editForm,
                 });
                 toast.success(t('project:deliverableCreated'));
+                if (created?.id) {
+                    emitDataChanged({ type: 'deliverable', action: 'create', id: created.id, projectId });
+                }
             } else if (selectedDeliverable) {
-                await tauriAdapter.invoke<any>('deliverable_update', {
+                const written = await tauriAdapter.invoke<any>('deliverable_update', {
                     id: selectedDeliverable.id,
                     data: editForm
                 });
                 toast.success(t('project:deliverableUpdated'));
+                // This register writes straight through IPC, so it must also be the
+                // place the semantic event is derived. Without it, a status change
+                // made here is invisible to a Mission watching this deliverable:
+                // setting it to `delivered` would NOT complete the monitoring until
+                // the next fallback sweep. The tool path has always done this; the
+                // register never did.
+                emitDataChanged(
+                    { type: 'deliverable', action: 'update', id: selectedDeliverable.id, projectId },
+                    {
+                        origin: 'user',
+                        previous: { status: selectedDeliverable.status },
+                        current: { status: written?.status ?? editForm.status },
+                    },
+                );
             }
             setEditDialogOpen(false);
             loadData();
@@ -222,10 +278,56 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
             await tauriAdapter.invoke<any>('deliverable_delete', { id: selectedDeliverable.id });
             toast.success(t('project:deliverableDeleted'));
             setDeleteDialogOpen(false);
+            emitDataChanged({ type: 'deliverable', action: 'delete', id: selectedDeliverable.id, projectId });
             loadData();
         } catch (error) {
             console.error('Failed to delete deliverable:', error);
             toast.error(t('project:deleteDeliverableFailed'));
+        }
+    };
+
+    /**
+     * "Monitor issuance" — the deterministic setup door. Everything persisted is
+     * read off the clicked row (canonical id + label + plannedDue); no model, no
+     * name resolution, no active-page guessing. An existing Mission is reported
+     * rather than duplicated.
+     */
+    const handleMonitor = async (item: ProjectDeliverable) => {
+        if (pickDeliverableMission(missions, item.id)) {
+            toast.info(t('project:atlasAlreadyMonitoring', { label: item.code || item.title }));
+            return;
+        }
+        setMonitoringBusyId(item.id);
+        try {
+            const result = await startDeliverableIssuanceMonitoring({ projectId, deliverable: item });
+            if (!result.ok) {
+                if (result.reason === 'terminal-deliverable') {
+                    toast.error(
+                        t('project:atlasMonitorNotPossible', { status: t(STATUS_LABEL_KEY[item.status]) }),
+                    );
+                } else {
+                    toast.error(t('project:atlasMonitorFailed'));
+                }
+                return;
+            }
+            if (result.alreadyMonitoring) {
+                toast.info(t('project:atlasAlreadyMonitoring', { label: result.label }));
+            } else {
+                // The Mutation owner emits the change boundary (the helper module
+                // stays IPC-only and free of the tool executor, so no import cycle).
+                emitDataChanged({ type: 'event', action: 'create', id: result.mission.id, projectId });
+                const due = item.plannedDue && item.plannedDue > 0 ? item.plannedDue : null;
+                toast.success(
+                    t('project:atlasMonitoringStarted', { label: result.label }),
+                    due ? t('project:atlasMonitoringStartedDue', { date: formatDate(due) }) : undefined,
+                );
+            }
+            await loadData();
+        } catch (error) {
+            console.error('Failed to start Atlas monitoring:', error);
+            toast.error(t('project:atlasMonitorFailed'), String(error));
+        } finally {
+            setMonitoringBusyId(null);
         }
     };
 
@@ -305,13 +407,14 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                                     <TableHead>{t('common:status')}</TableHead>
                                     <TableHead>{t('common:priority')}</TableHead>
                                     <TableHead>{t('project:dueDateColumn')}</TableHead>
+                                    <TableHead>{t('project:atlasColumn')}</TableHead>
                                     <TableHead>{t('common:owner')}</TableHead>
                                     <TableHead></TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
                                 {deliverables.map((item) => (
-                                    <TableRow key={item.id}>
+                                    <TableRow key={item.id} data-testid="deliverable-row" data-deliverable-id={item.id}>
                                         <TableCell className="font-mono text-sm">{item.code || '-'}</TableCell>
                                         <TableCell className="font-medium">{item.title}</TableCell>
                                         <TableCell>
@@ -332,10 +435,21 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                                         <TableCell>
                                             {formatDate(item.plannedDue)}
                                         </TableCell>
+                                        <TableCell>
+                                            <AtlasMonitorCell
+                                                state={deliverableMonitoringState(pickDeliverableMission(missions, item.id))}
+                                                stateLabel={(state) => t(ATLAS_STATE_LABEL_KEY[state])}
+                                                monitorLabel={t('project:monitorIssuanceButton')}
+                                                monitorTitle={t('project:monitorIssuanceHint')}
+                                                busy={monitoringBusyId === item.id}
+                                                canMonitor={isOpenDeliverable(item)}
+                                                onMonitor={() => void handleMonitor(item)}
+                                            />
+                                        </TableCell>
                                         <TableCell>{item.ownerUserId || '-'}</TableCell>
                                         <TableCell>
                                             <div className="flex gap-1">
-                                                <Button variant="ghost" size="sm" onClick={() => handleEdit(item)}>
+                                                <Button variant="ghost" size="sm" data-testid="deliverable-edit" onClick={() => handleEdit(item)}>
                                                     {t('common:edit')}
                                                 </Button>
                                                 <Button
@@ -403,6 +517,7 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                             <div>
                                 <label className="text-sm font-medium">{t('common:status')}</label>
                                 <select
+                                    data-testid="deliverable-status-select"
                                     className="w-full border rounded px-3 py-2"
                                     value={editForm.status || 'planned'}
                                     onChange={(e: ChangeEvent<HTMLSelectElement>) => setEditForm({ ...editForm, status: e.target.value as DeliverableStatus })}
@@ -494,7 +609,7 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                     </div>
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setEditDialogOpen(false)}>{t('common:cancel')}</Button>
-                        <Button onClick={handleSave}>
+                        <Button data-testid="deliverable-save" onClick={handleSave}>
                             {isCreating ? t('common:create') : t('common:save')}
                         </Button>
                     </DialogFooter>
@@ -518,6 +633,63 @@ export function DeliverablesTracker({ projectId }: DeliverablesTrackerProps) {
                 </DialogContent>
             </Dialog>
         </div >
+    );
+}
+
+/**
+ * The Atlas cell in the deliverables register: either Atlas's monitoring state,
+ * or the one-click door that starts it. Deliberately its OWN column, never folded
+ * into the Status badge — Mission state is secondary and presenting "Needs
+ * attention" as the deliverable's register status is the confusion this whole
+ * workflow is written to avoid.
+ *
+ * A terminal deliverable (delivered / approved / cancelled) offers no door: there
+ * is no issuance left to watch, and a Mission for it would complete or block on
+ * the very next evaluation.
+ */
+function AtlasMonitorCell({
+    state,
+    stateLabel,
+    monitorLabel,
+    monitorTitle,
+    busy,
+    canMonitor,
+    onMonitor,
+}: {
+    state: DeliverableMonitoringState | null;
+    stateLabel: (state: DeliverableMonitoringState) => string;
+    monitorLabel: string;
+    monitorTitle: string;
+    busy: boolean;
+    canMonitor: boolean;
+    onMonitor: () => void;
+}) {
+    if (state) {
+        return (
+            <span
+                data-testid="deliverable-atlas"
+                data-atlas-state={state}
+                title={stateLabel(state)}
+                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${ATLAS_STATE_CLASS[state]}`}
+            >
+                <Bot className="h-3 w-3" />
+                {stateLabel(state)}
+            </span>
+        );
+    }
+    if (!canMonitor) return <span className="text-muted-foreground">—</span>;
+    return (
+        <Button
+            variant="ghost"
+            size="sm"
+            data-testid="deliverable-monitor"
+            disabled={busy}
+            title={monitorTitle}
+            onClick={onMonitor}
+        >
+            <Bot className="mr-1 h-3.5 w-3.5" />
+            {monitorLabel}
+        </Button>
     );
 }
 

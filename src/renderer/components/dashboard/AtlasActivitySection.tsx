@@ -12,7 +12,8 @@
  */
 
 import React from 'react';
-import { Bell, ChevronRight, History, Play, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Bell, ChevronRight, ExternalLink, History, Play, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { loadAtlasActivity, acknowledgeActivity, activityEventLabel } from '../../lib/atlasActivity';
 import {
@@ -45,6 +46,12 @@ export function AtlasActivitySection() {
   const [state, setState] = React.useState<'loading' | 'ready' | 'error'>('loading');
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const toast = useToast();
+  const navigate = useNavigate();
+  // The Inbox row already carries the canonical entity + project the Mission is
+  // about (written by the engine), so "open the record" needs no new routing —
+  // `?tab=deliverables` is the existing deep link.
+  const canOpenEntity = (item: AtlasActivity) => item.entityType === 'deliverable' && !!item.projectId;
+  const openEntity = (item: AtlasActivity) => navigate(`/projects/${item.projectId}?tab=deliverables`);
 
   const load = React.useCallback(async () => {
     try {
@@ -144,6 +151,16 @@ export function AtlasActivitySection() {
                     {activityEventLabel(item.eventType)} · {relativeTime(item.createdAt)}
                     {item.acknowledgedAt !== null ? ' · reviewed' : ''}
                   </p>
+                  {canOpenEntity(item) && (
+                    <button
+                      type="button"
+                      data-testid="atlas-activity-open"
+                      onClick={() => openEntity(item)}
+                      className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-sky-400/80 hover:text-sky-300"
+                    >
+                      <ExternalLink className="h-2.5 w-2.5" /> Open deliverable
+                    </button>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -199,6 +216,19 @@ export function AtlasActivitySection() {
                       >
                         <X className="h-3 w-3" /> Decline
                       </button>
+                      {canOpenEntity(item) && (
+                        <button
+                          type="button"
+                          data-testid="atlas-proposal-open"
+                          onClick={() => openEntity(item)}
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded border border-border/50 px-2 py-0.5 text-[10px] font-medium',
+                            'hover:bg-muted/40',
+                          )}
+                        >
+                          <ExternalLink className="h-3 w-3" /> Open deliverable
+                        </button>
+                      )}
                     </div>
                   </div>
                 );

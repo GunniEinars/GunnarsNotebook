@@ -244,7 +244,11 @@ describe('deliverable_issuance — through the SHARED Mission evaluator', () => 
     await evaluateMission(mission() as any, NOW, s);
     await new Promise((r) => setTimeout(r, 0));
     expect(ledger[0].eventType).toBe('mission.needs_attention');
-    expect(ledger[0].summary).toMatch(/approaching its deadline/i);
+    // ATLAS_PM_WORKFLOWS.md — the Inbox sentence must name the date, how close it
+    // is, and the deliverable's real state (a raw "approaching its deadline" was
+    // a dead end). Stricter than before, not looser.
+    expect(ledger[0].summary).toMatch(/due tomorrow/i);
+    expect(ledger[0].summary).toMatch(/still in in progress/i);
     expect(ledger[0].projectId).toBe(PROJECT_A);
     expect(ledger[0].entityId).toBe(DELIVERABLE_A);
   });
@@ -254,7 +258,8 @@ describe('deliverable_issuance — through the SHARED Mission evaluator', () => 
     await evaluateMission(mission() as any, NOW, summary());
     await new Promise((r) => setTimeout(r, 0));
     expect(ledger[0].eventType).toBe('mission.needs_attention');
-    expect(ledger[0].summary).toMatch(/past its deadline/i);
+    expect(ledger[0].summary).toMatch(/passed 2 days ago/i);
+    expect(ledger[0].summary).toMatch(/not yet issued/i);
     expect(ledger.find((r) => r.eventType === 'mission.blocked')).toBeFalsy();
   });
 

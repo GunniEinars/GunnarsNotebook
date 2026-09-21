@@ -2099,19 +2099,19 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'create_mission',
       description:
-        'Take PERSISTENT RESPONSIBILITY for one outcome until it is achieved, impossible, or needs the user\'s decision — not a repeated check. The app evaluates it from structured project data (an RFI that becomes answered/closed completes it), on relevant changes and on a daily safety check. Use this for "keep on X until…"; use schedule_reminder for "remind me every…".',
+        'Take PERSISTENT RESPONSIBILITY for one outcome until it is achieved, impossible, or needs the user\'s decision — not a repeated check. The app evaluates it from structured project data (an RFI that becomes answered/closed completes it; a deliverable that becomes delivered/approved completes it), on relevant changes and on a daily safety check. Use this for "keep on X until…" / "monitor X until it is issued"; use schedule_reminder for "remind me every…".',
       parameters: {
         type: 'object',
         properties: {
           missionType: {
             type: 'string',
             enum: MISSION_KINDS,
-            description: 'Which responsibility to take. rfi_resolution: keep monitoring one RFI until it is answered or closed.',
+            description: 'Which responsibility to take. rfi_resolution: keep monitoring one RFI until it is answered or closed. deliverable_issuance: keep monitoring one deliverable until it is delivered or approved (blocks if cancelled) — use this for "monitor AF-102 until it is issued".',
           },
           objective: { type: 'string', description: "What the user wants owned, in one line (e.g. \"RFI-031 resolved before the pour\")." },
           entityName: {
             type: 'string',
-            description: 'The record to monitor, by its reference or subject (e.g. "RFI-031"). Resolves to exactly one row in this project, or the call is refused — never guessed.',
+            description: 'The record to monitor, by its reference or subject (e.g. "RFI-031", or a deliverable\'s code "AF-102"). Resolves to exactly one row in this project, or the call is refused — never guessed.',
           },
           projectId: { type: 'string' },
           _projectName: {

@@ -237,3 +237,52 @@ describe('splitCommitments', () => {
     expect(resolved.map((i) => i.intent.id)).toEqual(['cancelled-routine']);
   });
 });
+
+/**
+ * Deliverable Issuance Control (ATLAS_PM_WORKFLOWS.md) — a Mission must show the
+ * date it is working to, which for a deliverable is DERIVED from the live
+ * `plannedDue` (the Mission row deliberately stores none). Without this the row
+ * showed `fireAt` — the next evaluation time — which reads as a due date and is
+ * not one.
+ */
+describe('buildDisplayCommitments — Mission deadline', () => {
+  const projects = [{ id: 'proj-a', name: 'Menningarhúsið' }];
+  const missionIntent = (over: Record<string, unknown> = {}) =>
+    makeIntent({
+      id: 'm1',
+      commitmentKind: 'mission',
+      triggerKind: 'mission',
+      missionKind: 'deliverable_issuance',
+      missionStatus: 'active',
+      missionTargetType: 'deliverable',
+      missionTargetId: 'del-1',
+      missionDeadlineAt: null,
+      ...over,
+    });
+
+  it('uses the live target deadline when the Mission carries none', () => {
+    const out = buildDisplayCommitments([missionIntent()], projects, { 'del-1': 5_000 });
+    expect(out[0].isMission).toBe(true);
+    expect(out[0].missionDeadlineAt).toBe(5_000);
+  });
+
+  it('an explicit Mission deadline wins over the target lookup', () => {
+    const out = buildDisplayCommitments([missionIntent({ missionDeadlineAt: 9_000 })], projects, { 'del-1': 5_000 });
+    expect(out[0].missionDeadlineAt).toBe(9_000);
+  });
+
+  it('is null when no date is known — never the next evaluation time', () => {
+    const out = buildDisplayCommitments([missionIntent({ fireAt: 1_234 })], projects);
+    expect(out[0].missionDeadlineAt).toBeNull();
+  });
+
+  it('a non-Mission never picks up a deadline', () => {
+    const out = buildDisplayCommitments([makeIntent({ id: 'x' })], projects, { 'del-1': 5_000 });
+    expect(out[0].missionDeadlineAt).toBeNull();
+  });
+
+  it('shows the Mission OUTCOME, not the lifecycle word', () => {
+    const out = buildDisplayCommitments([missionIntent({ missionStatus: 'needs_attention' })], projects);
+    expect(out[0].statusLabel).toBe('Needs your attention');
+  });
+});

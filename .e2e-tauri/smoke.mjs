@@ -641,7 +641,246 @@ async function main() {
     }
     console.log('[e2e]   Cancel ✓ (real IPC write; removed from the active Routines group)');
 
-    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns, the Atlas Commitments UI and Routine creation + Pause/Resume/Cancel verified end-to-end.');
+    // ── Deliverable Issuance Control (ATLAS_PM_WORKFLOWS.md, workflow #1) ──
+    //
+    // The first PM workflow built on the frozen Atlas foundation. The engine
+    // (Mission evaluation, the 3-day warning window, Activity, proposal,
+    // approval, completion) shipped and was certified with Foundation v1; what
+    // did not exist was any way for a PM to START it. This drives the real UI:
+    // click Monitor → the Mission exists → Commitments shows it → a status change
+    // escalates it into the Inbox with a proposal → approve creates exactly ONE
+    // task → `delivered` completes it and clears the Inbox. No model is involved
+    // on any of these paths.
+    console.log('[e2e] Deliverable Issuance Control — monitor → attention → approve → complete …');
+
+    const AF_DUE = Date.now() + 2 * 86_400_000; // inside the canonical 3-day warning window
+    const afRow = await invoke(driver, 'deliverable_create', {
+      data: {
+        projectId: project.id, code: 'AF-102', title: 'Burðarþolshönnun',
+        type: 'report', status: 'planned', priority: 'high', plannedDue: AF_DUE,
+      },
+    });
+    if (!afRow?.id) throw new Error('deliverable_create returned no row');
+
+    // The SAME code in a second project. The action must follow the clicked row's
+    // canonical id — no name resolution, no active-page ambiguity.
+    const projectC = await invoke(driver, 'project_create', {
+      data: { name: 'E2E AF-102 Decoy Project', status: 'active' },
+    });
+    const decoy = await invoke(driver, 'deliverable_create', {
+      data: {
+        projectId: projectC.id, code: 'AF-102', title: 'Burðarþolshönnun (decoy)',
+        type: 'report', status: 'planned', priority: 'high', plannedDue: AF_DUE,
+      },
+    });
+    if (!decoy?.id) throw new Error('decoy deliverable_create failed');
+
+    const readMissions = async (pid) => (await invoke(driver, 'scheduled_intent_list', { projectId: pid })) || [];
+    const afMissions = async () =>
+      (await readMissions(project.id)).filter(
+        (m) => m.missionKind === 'deliverable_issuance' && m.missionTargetId === afRow.id,
+      );
+
+    // A transient toast (bottom-right, z-50) can genuinely overlay a control — it
+    // intercepted the first run of this scenario. Try the REAL click first (that
+    // is the point of a native harness) and fall back to a DOM click, which still
+    // runs the real React handler, only when something actually intercepts it.
+    const clickWithFallback = async (locator, what) => {
+      try {
+        await driver.findElement(locator).click();
+        return;
+      } catch (err) {
+        if (!/intercepted|not clickable|other element would receive|stale/i.test(String(err && err.message))) throw err;
+        const fresh = await driver.findElement(locator);
+        await driver.executeScript('arguments[0].click();', fresh);
+        console.log(`[e2e]     (${what}: DOM click — a transient overlay intercepted the real click)`);
+      }
+    };
+
+    /** Close any visible toasts — exactly what a user does before clicking a control behind one. */
+    const dismissToasts = async () => {
+      for (let i = 0; i < 6; i++) {
+        const closers = await driver.findElements(By.css('div.fixed.bottom-4.right-4.z-50 > * button'));
+        if (closers.length === 0) return;
+        await driver.executeScript('arguments[0].click();', closers[0]).catch(() => {});
+      }
+    };
+
+    // Open the project's Deliverables tab (the existing ?tab= deep link).
+    await driver.executeScript(`window.location.hash = '#/projects/${project.id}?tab=deliverables';`);
+    const afRowSel = By.css(`[data-testid="deliverable-row"][data-deliverable-id="${afRow.id}"]`);
+    await driver.wait(until.elementLocated(afRowSel), 20000, 'the deliverable row did not render');
+
+    // Click "Monitor issuance".
+    await clickWithFallback(
+      By.css(`[data-testid="deliverable-row"][data-deliverable-id="${afRow.id}"] [data-testid="deliverable-monitor"]`),
+      'Monitor',
+    );
+
+    // The register shows Atlas as responsible — in its OWN cell, never as the
+    // deliverable's status.
+    await driver.wait(async () => {
+      const els = await driver.findElements(
+        By.css(`[data-testid="deliverable-row"][data-deliverable-id="${afRow.id}"] [data-testid="deliverable-atlas"][data-atlas-state="monitoring"]`),
+      );
+      return els.length > 0;
+    }, 20000, 'the Atlas monitoring badge did not appear on the deliverable row');
+
+    let mission = (await afMissions())[0];
+    if (!mission) throw new Error('clicking Monitor created no Mission');
+    if (mission.missionTargetType !== 'deliverable') throw new Error(`wrong Mission target type: ${mission.missionTargetType}`);
+    if (mission.projectId !== project.id) throw new Error('the Mission was created in the wrong project');
+    if (mission.missionDeadlineAt !== null) {
+      throw new Error('the Mission froze a deadline — it must derive plannedDue so re-dating is followed automatically');
+    }
+    if ((await readMissions(projectC.id)).some((m) => m.missionTargetId === afRow.id)) {
+      throw new Error('the Mission was attached to the wrong project');
+    }
+    console.log('[e2e]   Monitor ✓ (Mission created for the clicked row; canonical id; no frozen deadline)');
+
+    // Duplicate prevention: remount the register and assert the row no longer
+    // offers a second door, with exactly one live Mission on the row.
+    await driver.executeScript("window.location.hash = '#/projects';");
+    await driver.executeScript(`window.location.hash = '#/projects/${project.id}?tab=deliverables';`);
+    await driver.wait(until.elementLocated(afRowSel), 20000, 'the deliverable row did not render after remount');
+    if ((await driver.findElements(By.css(`[data-testid="deliverable-row"][data-deliverable-id="${afRow.id}"] [data-testid="deliverable-monitor"]`))).length !== 0) {
+      throw new Error('a monitored deliverable still offers "Monitor issuance" — a duplicate responsibility is one click away');
+    }
+    const liveMissions = (await afMissions()).filter((m) => m.status === 'pending');
+    if (liveMissions.length !== 1) {
+      throw new Error(`expected exactly ONE live Mission for the deliverable, found ${liveMissions.length}`);
+    }
+    console.log('[e2e]   duplicate prevention ✓ (badge replaces the button; exactly one live Mission)');
+
+    // The dashboard's Atlas panel is collapsed by default and lives on `#/` only,
+    // so every Inbox/Commitments assertion re-opens it explicitly.
+    const openDashboardPanel = async () => {
+      await driver.executeScript("window.location.hash = '#/';");
+      const header = await driver.wait(
+        until.elementLocated(By.xpath("//h3[contains(text(),'Autonomous Agent')]/ancestor::div[@role='button'][1]")),
+        20000,
+        'Autonomous Agent panel header not found',
+      );
+      if ((await driver.findElements(By.css('[data-testid="atlas-commitments-section"]'))).length === 0) {
+        await header.click();
+        await driver.wait(
+          until.elementLocated(By.css('[data-testid="atlas-commitments-section"]')),
+          10000,
+          'the Autonomous Agent panel did not expand',
+        );
+      }
+    };
+
+    // Commitments shows the responsibility, its outcome state, and the date it
+    // works to (derived from plannedDue, never `fireAt`).
+    await openDashboardPanel();
+    const commitSel = By.css(`[data-testid="atlas-commitment-row"][data-intent-id="${mission.id}"]`);
+    let commitText = '';
+    await driver.wait(async () => {
+      const els = await driver.findElements(commitSel);
+      if (els.length === 0) return false;
+      commitText = await els[0].getText();
+      return commitText.length > 0;
+    }, 20000, 'the Mission did not render in Atlas Commitments');
+    if (!commitText.includes('AF-102')) throw new Error(`commitment row missing the deliverable: ${JSON.stringify(commitText)}`);
+    if (!/monitoring/i.test(commitText)) throw new Error(`commitment row missing the outcome state: ${JSON.stringify(commitText)}`);
+    if (!/due/i.test(commitText)) throw new Error(`commitment row missing the date it works to: ${JSON.stringify(commitText)}`);
+    console.log('[e2e]   Commitments ✓ (deliverable label, Monitoring, due date)');
+
+    // Escalate through the NORMAL activation path: the register's status write
+    // emits `deliverable.status_changed`, which wakes this Mission. No test hook,
+    // no wait for a timed sweep.
+    const changeDeliverableStatus = async (value) => {
+      await driver.executeScript(`window.location.hash = '#/projects/${project.id}?tab=deliverables';`);
+      const editSel = By.css(`[data-testid="deliverable-row"][data-deliverable-id="${afRow.id}"] [data-testid="deliverable-edit"]`);
+      await driver.wait(until.elementLocated(editSel), 20000, 'the deliverable Edit button did not render');
+      await dismissToasts();
+      await clickWithFallback(editSel, 'Edit');
+      const selectEl = await driver.wait(
+        until.elementLocated(By.css('[data-testid="deliverable-status-select"]')),
+        10000,
+        'the deliverable edit dialog did not open',
+      );
+      await new seleniumPkg.Select(selectEl).selectByValue(value);
+      await clickWithFallback(By.css('[data-testid="deliverable-save"]'), 'Save');
+      await driver.wait(async () => (await driver.findElements(By.css('[data-testid="deliverable-status-select"]'))).length === 0, 10000, 'the edit dialog did not close');
+    };
+
+    const waitForMissionStatus = async (expected) => {
+      await driver.wait(async () => {
+        const row = (await afMissions()).find((m) => m.id === mission.id);
+        return row?.missionStatus === expected;
+      }, 30000, `the Mission never reached "${expected}"`);
+    };
+
+    await changeDeliverableStatus('internal_review');
+    await waitForMissionStatus('needs_attention');
+
+    // The Inbox is a query over the Activity ledger; the sentence must name how
+    // close the date is and the deliverable's REAL state, and carry a proposal.
+    await openDashboardPanel();
+    const attentionSel = By.css(`[data-testid="atlas-activity-row"][data-event-type="mission.needs_attention"][data-project-id="${project.id}"]`);
+    let attentionText = '';
+    await driver.wait(async () => {
+      const els = await driver.findElements(attentionSel);
+      if (els.length === 0) return false;
+      attentionText = await els[0].getText();
+      return attentionText.length > 0;
+    }, 20000, 'the deliverable never appeared in the Inbox');
+    if (!/due (in|tomorrow|today)|passed/i.test(attentionText)) {
+      throw new Error(`the Inbox sentence does not say how close the date is: ${JSON.stringify(attentionText)}`);
+    }
+    if (!/internal review/i.test(attentionText)) {
+      throw new Error(`the Inbox sentence does not name the deliverable's real state: ${JSON.stringify(attentionText)}`);
+    }
+    if ((await driver.findElements(By.css('[data-testid="atlas-proposal"]'))).length === 0) {
+      throw new Error('no action proposal was offered with the attention item');
+    }
+    console.log('[e2e]   Inbox attention ✓ (dated, status-aware, proposal attached)');
+
+    // Approve → exactly ONE task, through the canonical executor.
+    const tasksBefore = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+    await clickWithFallback(By.css('[data-testid="atlas-proposal-approve"]'), 'Approve');
+    await driver.wait(async () => {
+      const rows = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+      return rows.length === tasksBefore.length + 1;
+    }, 20000, 'approving the proposal did not create exactly one task');
+    const tasksAfter = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+    const followUps = tasksAfter.filter((t) => String(t.title || '').includes('Follow up'));
+    if (followUps.length !== 1) throw new Error(`expected exactly ONE follow-up task, found ${followUps.length}`);
+
+    // A created task is NOT the outcome — the Mission is still responsible.
+    await waitForMissionStatus('needs_attention');
+    // The approval re-renders the dashboard and the Atlas panel's expanded state
+    // does NOT survive it (verified natively: `aria-expanded` flips true → false
+    // while the ledger is untouched). That is view state, so the harness re-opens
+    // the panel rather than assuming it stayed put.
+    await openDashboardPanel();
+    await driver.wait(
+      async () => (await driver.findElements(attentionSel)).length > 0,
+      10000,
+      'the Mission left the Inbox after a follow-up task was created — task created is not problem solved',
+    );
+    console.log('[e2e]   approval ✓ (exactly one follow-up task; Mission still needs attention)');
+
+    // The deliverable's own status is the completion authority.
+    await changeDeliverableStatus('delivered');
+    await waitForMissionStatus('completed');
+    await driver.wait(async () => {
+      const rows = (await invoke(driver, 'atlas_activity_list', { projectId: project.id, includeResolved: true, limit: 60 })) || [];
+      const attention = rows.find((r) => r.eventType === 'mission.needs_attention' && r.sourceId === mission.id);
+      return !!attention && attention.resolvedAt !== null;
+    }, 20000, 'the Inbox attention item was not resolved when the deliverable was delivered');
+    const activity = (await invoke(driver, 'atlas_activity_list', { projectId: project.id, includeResolved: true, limit: 60 })) || [];
+    if (!activity.some((r) => r.eventType === 'mission.completed' && r.sourceId === mission.id)) {
+      throw new Error('completion was not recorded in Activity');
+    }
+    if (!activity.some((r) => r.eventType === 'mission.action_applied')) {
+      throw new Error('the applied approval was not retained in Activity history');
+    }
+    console.log('[e2e]   completion ✓ (delivered → Mission completed; Inbox cleared; history retained)');
+
+    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns, the Atlas Commitments UI and Routine creation + Pause/Resume/Cancel, and Deliverable Issuance Control (monitor → attention → approve → complete) verified end-to-end.');
   } catch (err) {
     failed = true;
     console.error('\n[e2e] ❌ SMOKE TEST FAILED:', err?.message || err);

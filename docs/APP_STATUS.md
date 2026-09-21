@@ -1,9 +1,20 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.58.5
+**Version:** 3.59.0
 **Last Updated:** 2026-09-21
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · unit suite 1962/1962 across 106 files · Rust 128 pass / 0 fail (`--test-threads=1`) · release build PASS via `build.ps1` · all four native harnesses PASS
+**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2004/2004 across 108 files (1 skipped) · `lint:ps1` clean · release build PASS via `build.ps1` · all four native harnesses PASS (incl. the new Deliverable Issuance Control scenario)
+
+> **v3.59.0 (2026-09-21) — Deliverable Issuance Control, the first PM workflow on the frozen
+> foundation.** A PM clicks `Monitor issuance` on a deliverable row and Atlas takes standing
+> responsibility for its issue date: the register shows an Atlas monitoring badge (in its own
+> column — never as the deliverable's status), Commitments shows the responsibility and the date it
+> works to, an approaching or overdue date raises a dated Inbox item carrying a bounded
+> "create follow-up task" proposal, approving it creates exactly one task while the Mission stays
+> responsible, and the deliverable's own `delivered`/`approved` completes the Mission (`cancelled`
+> blocks it, never "completed"). Setup and every transition are deterministic — zero model calls.
+> **No foundation architecture changed.** Catalogue: [`ATLAS_PM_WORKFLOWS.md`](../ATLAS_PM_WORKFLOWS.md).
+> Branch: `feature/atlas-pm-workflows`.
 
 > **v3.58.5 (2026-09-21) — Atlas Agentic Foundation v1 certified.** Local, Cloud and Hybrid are
 > certified and the architecture programme is closed. Cloud runs `Gemini 3.1 Flash-Lite` with
