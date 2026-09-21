@@ -93,5 +93,12 @@
   "today": "Í dag",
   "yesterday": "Í gær",
   "tomorrow": "Á morgun",
-  "working": "Vinnur…"
+  "working": "Vinnur…",
+  "weekday0": "Sunnudagur",
+  "weekday1": "Mánudagur",
+  "weekday2": "Þriðjudagur",
+  "weekday3": "Miðvikudagur",
+  "weekday4": "Fimmtudagur",
+  "weekday5": "Föstudagur",
+  "weekday6": "Laugardagur"
 }

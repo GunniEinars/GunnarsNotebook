@@ -1,9 +1,19 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.60.0
+**Version:** 3.61.0
 **Last Updated:** 2026-09-21
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2046/2046 across 109 files (1 skipped) · `lint:ps1` clean · release build PASS via `build.ps1` · all four native harnesses PASS (`atlas-e2e` 23 scenarios, incl. the new RFI Resolution Control)
+**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2,069/2,069 across 110 files (1 skipped) · `lint:ps1` clean · release build PASS via `build.ps1` · all four native harnesses PASS (`atlas-e2e` 24 scenarios, incl. Project Pulse) · one live-cloud Project Pulse run measured (2,135 in / 362 out tokens, $0.00108, 2.1 s provider latency)
+
+> **v3.61.0 (2026-09-21) — Project Pulse, the read-only cross-register review.** A new card on the
+> project's Brief tab runs a deterministic snapshot across tasks, RFIs, deliverables, risks,
+> calendar and Atlas's own responsibilities, then (when cloud is available) a bounded, referenced-
+> validated written review: **Top priorities / Watch / Progress** plus an always-present register
+> summary with the true counts. It mutates nothing; on the fully-local stack it shows the
+> deterministic review and makes zero model calls rather than asking the 4B for a cross-register
+> judgement. `Schedule weekly` reuses the existing Routine contract, so the scheduled run is the SAME
+> Skill through the SAME executor. **No foundation architecture changed** — it is a third ordinary
+> code-defined Skill. Catalogue: [`ATLAS_PM_WORKFLOWS.md`](../ATLAS_PM_WORKFLOWS.md).
 
 > **v3.60.0 (2026-09-21) — RFI Resolution Control, the second PM workflow on the frozen foundation.**
 > A PM clicks `Monitor` on an RFI row (project tab or the cross-project `/rfis` log) and Atlas takes

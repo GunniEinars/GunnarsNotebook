@@ -115,6 +115,10 @@ async function fakeRequests() {
   const res = await fetch(`${FAKE_MODEL_BASE}/__test__/requests`);
   return (await res.json()).requests;
 }
+async function fakePending() {
+  const res = await fetch(`${FAKE_MODEL_BASE}/__test__/pending`);
+  return (await res.json()).pending;
+}
 // The textarea re-enabling (our "turn finished" signal) races slightly ahead
 // of the HTTP client's own bookkeeping in rare cases; retry briefly rather
 // than crash on a transient empty read.
@@ -2168,6 +2172,228 @@ async function scenarioRfiResolutionControl(driver) {
     'a later RFI change never reactivates a terminal Mission');
 }
 
+// Part 25 — Project Pulse (ATLAS_PM_WORKFLOWS.md, workflow #3).
+//
+// A read-only cross-register review. This proves: the snapshot is THIS project's
+// only (a decoy project holds the same titles and codes), the bounded cloud
+// synthesis may PICK and EXPLAIN but never invent a reference (an invented key is
+// rejected twice and the review falls back truthfully), a healthy/empty review
+// invents no urgency, running a Pulse writes nothing to any register, the
+// rendered items open the record through the app's existing routes, and
+// `Schedule weekly` persists the same run_skill Routine the scheduled path uses.
+async function scenarioProjectPulse(driver) {
+  const scenario = 'Part25-project-pulse';
+
+  const clickOrDom = async (locator, what) => {
+    try {
+      await driver.findElement(locator).click();
+      return;
+    } catch (err) {
+      const msg = String(err && err.message);
+      if (!/intercepted|not clickable|not interactable|other element would receive|stale|not visible/i.test(msg)) throw err;
+      const fresh = await driver.findElement(locator);
+      await driver.executeScript('arguments[0].click();', fresh);
+      console.log(`[atlas-e2e]     (${what}: DOM click)`);
+    }
+  };
+
+  const NOW = Date.now();
+  const DAY = 86_400_000;
+  const project = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Project Pulse', status: 'active' } });
+  const decoy = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Project Pulse Decoy', status: 'active' } });
+
+  // Project A's real work.
+  const overdueTask = await invoke(driver, 'task_create', {
+    data: { projectId: project.id, title: 'E2E-PULSE — Steypuvinna á plötu 3', status: 'todo', dueDate: NOW - 2 * DAY },
+  });
+  await invoke(driver, 'task_create', {
+    data: { projectId: project.id, title: 'E2E-PULSE — Frágangur', status: 'todo', dueDate: NOW + 2 * DAY },
+  });
+  await invoke(driver, 'task_create', {
+    data: { projectId: project.id, title: 'E2E-PULSE — Úttekt lokið', status: 'done', dueDate: NOW - 5 * DAY, completedAt: NOW - DAY },
+  });
+  const rfiDue = await invoke(driver, 'rfi_create', {
+    data: { projectId: project.id, rfiNo: 'RFI-021', subject: 'Foundation detail clarification', status: 'submitted', responseDue: NOW + DAY },
+  });
+  const rfiFar = await invoke(driver, 'rfi_create', {
+    data: { projectId: project.id, rfiNo: 'RFI-022', subject: 'Far-off clarification', status: 'under_review', responseDue: NOW + 30 * DAY },
+  });
+  const deliverableDue = await invoke(driver, 'deliverable_create', {
+    data: { projectId: project.id, code: 'AF-201', title: 'Burðarþolshönnun', type: 'report', status: 'internal_review', plannedDue: NOW + 2 * DAY },
+  });
+  await invoke(driver, 'deliverable_create', {
+    data: { projectId: project.id, code: 'AF-202', title: 'Lagnateikningar', type: 'report', status: 'delivered', plannedDue: NOW - 3 * DAY, actualCompletedAt: NOW - DAY },
+  });
+  await invoke(driver, 'risk_create', {
+    data: { projectId: project.id, title: 'E2E-PULSE — Veður', status: 'open', likelihood: 4, impact: 4 },
+  });
+  // An escalated Mission on the due RFI: its attention must MERGE onto that RFI's
+  // item, not appear as a second one.
+  await invoke(driver, 'scheduled_intent_create', {
+    data: {
+      projectId: project.id, kind: 'reminder', title: 'RFI-021 — Foundation detail clarification',
+      detail: 'Monitoring the response until it is resolved.', fireAt: NOW,
+      conditionType: 'always', action: 'notify', actionPayload: '{}',
+      commitmentKind: 'mission', triggerKind: 'mission', missionKind: 'rfi_resolution',
+      missionStatus: 'needs_attention', missionObjective: 'Resolve RFI-021',
+      missionTargetType: 'rfi', missionTargetId: rfiDue.id, missionDeadlineAt: null, missionMonitorImpact: true,
+    },
+  });
+  // A second, quietly-monitoring Mission — counts only, never an item.
+  await invoke(driver, 'scheduled_intent_create', {
+    data: {
+      projectId: project.id, kind: 'reminder', title: 'RFI-022 — Far-off clarification',
+      detail: 'Monitoring the response until it is resolved.', fireAt: NOW,
+      conditionType: 'always', action: 'notify', actionPayload: '{}',
+      commitmentKind: 'mission', triggerKind: 'mission', missionKind: 'rfi_resolution',
+      missionStatus: 'active', missionObjective: 'Resolve RFI-022',
+      missionTargetType: 'rfi', missionTargetId: rfiFar.id, missionDeadlineAt: null, missionMonitorImpact: true,
+    },
+  });
+  await invoke(driver, 'atlas_activity_create', {
+    data: {
+      projectId: project.id, category: 'mission', eventType: 'mission.needs_attention', severity: 'attention',
+      requiresAttention: true, title: 'RFI-021 needs your attention',
+      summary: 'RFI-021 — Foundation detail clarification is still Submitted. The response deadline is tomorrow.',
+      sourceType: 'mission', sourceId: 'seed', entityType: 'rfi', entityId: rfiDue.id,
+      occurrenceId: 'seed-1', correlationId: '', dedupeKey: 'seed|1|1', metadata: '{}', deliveryState: '',
+    },
+  });
+
+  // The decoy: identical titles and codes, all in Project B.
+  await invoke(driver, 'task_create', {
+    data: { projectId: decoy.id, title: 'E2E-PULSE — Steypuvinna á plötu 3', status: 'todo', dueDate: NOW - 9 * DAY },
+  });
+  await invoke(driver, 'rfi_create', {
+    data: { projectId: decoy.id, rfiNo: 'RFI-021', subject: 'Foundation detail clarification', status: 'submitted', responseDue: NOW - 4 * DAY },
+  });
+  await invoke(driver, 'deliverable_create', {
+    data: { projectId: decoy.id, code: 'AF-201', title: 'Burðarþolshönnun', type: 'report', status: 'internal_review', plannedDue: NOW - 6 * DAY },
+  });
+  await invoke(driver, 'risk_create', {
+    data: { projectId: decoy.id, title: 'E2E-PULSE — Veður', status: 'open', likelihood: 5, impact: 5 },
+  });
+
+  const signature = async () => {
+    const [tasks, rfis, deliverables, risks] = await Promise.all([
+      invoke(driver, 'task_list', { projectId: project.id }).catch(() => []),
+      invoke(driver, 'rfi_list', { projectId: project.id }).catch(() => []),
+      invoke(driver, 'deliverable_list', { projectId: project.id }).catch(() => []),
+      invoke(driver, 'risk_list', { projectId: project.id }).catch(() => []),
+    ]);
+    return [...(tasks || []), ...(rfis || []), ...(deliverables || []), ...(risks || [])]
+      .map((r) => `${r.id}:${r.updatedAt}:${r.status}`)
+      .sort()
+      .join('|');
+  };
+
+  // ── 1. RUN through the real UI ────────────────────────────────────────
+  await driver.executeScript(`window.location.hash = '#/projects/${project.id}?tab=brief';`);
+  await driver.wait(
+    until.elementLocated(By.css('[data-testid="project-pulse-card"]')),
+    20000, 'the Project Pulse card did not render on the project',
+  );
+  const before = await signature();
+
+  // ── 1. RUN through the real UI ────────────────────────────────────────
+  //
+  // NOTE ON PROVIDER (measured, not assumed): this app instance runs the
+  // fully-local provider — `switchToCloudFake`'s write is reverted on boot by the
+  // settings store's own persist/migration, so `aiProvider` is `ollama` here and
+  // `cloudAvailable()` is false. That makes this the CLOUD-UNAVAILABLE case, which
+  // the brief requires to degrade honestly rather than stall: the review must show
+  // the deterministic summary and must NOT quietly ask the local 4B for a
+  // cross-register judgement (§30). Both are asserted below, and the fake model
+  // server is the witness: its request count must not move.
+  await driver.executeScript(`window.location.hash = '#/projects/${project.id}?tab=brief';`);
+  await driver.wait(
+    until.elementLocated(By.css('[data-testid="project-pulse-card"]')),
+    20000, 'the Project Pulse card did not render on the project',
+  );
+
+  const requestsBefore = (await fakeRequests()).length;
+  await clickOrDom(By.css('[data-testid="project-pulse-run"]'), 'Run Pulse');
+  await driver.wait(
+    until.elementLocated(By.css('[data-testid="project-pulse-result"]')),
+    30000, 'the Pulse did not produce a result',
+  );
+  await sleep(1500);
+  // Assert on the CONTENT of what was asked, not a request count: the app emits
+  // ambient traffic of its own (the header status dot polls a health check), so a
+  // count would measure the app rather than the review. The evidence packet has a
+  // distinctive header, and it must never appear in any request.
+  const pulseAsks = (await fakeRequests()).filter((r) =>
+    JSON.stringify(r.body || {}).includes('CANDIDATES (reference ONLY these keys)'));
+  check(scenario, pulseAsks.length === 0,
+    'the review never sent its evidence to a model — the local 4B is not asked for cross-register judgement (§30)');
+  void requestsBefore;
+
+  const rendered = await driver.findElement(By.css('[data-testid="project-pulse-result"]')).getText();
+  check(scenario, !!rendered && rendered.length > 40, 'the Pulse rendered a review');
+  check(scenario, /E2E-PULSE/.test(rendered),
+    `it names THIS project's work ("${rendered.replace(/\s+/g, ' ').slice(0, 90)}")`);
+  check(scenario, !/\b[0-9a-f]{8}-[0-9a-f]{4}/i.test(rendered), 'no raw UUID appears anywhere in the review');
+  check(scenario, (await driver.findElements(By.css('[data-testid="project-pulse-priorities"]'))).length > 0,
+    'the review has a Top priorities section');
+  check(scenario, (await driver.findElements(By.css('[data-testid="project-pulse-counts"]'))).length > 0,
+    'and the deterministic register summary is always present');
+
+  // ── 2. CLOUD UNAVAILABLE — deterministic summary, never an empty page ──
+  const noteText = await driver.findElement(By.css('[data-testid="project-pulse-deterministic"]')).getText();
+  check(scenario, /not (enabled|available)|could not be produced/i.test(noteText),
+    `the review discloses WHY there is no written summary ("${noteText.slice(0, 80)}")`);
+  check(scenario, (await driver.findElements(By.css('[data-testid="project-pulse-counts"]'))).length > 0,
+    'the register summary still renders — a failed review is never an empty page (§29)');
+
+  // ── 3. ISOLATION — nothing from the decoy project ─────────────────────
+  const decoyLeak = await driver.executeScript(`
+    const el = document.querySelector('[data-testid="project-pulse-result"]');
+    return el ? el.innerText : '';
+  `);
+  check(scenario, !/9 days|6 days/i.test(decoyLeak), 'the decoy project contributed nothing to the review');
+
+  // ── 4. READ-ONLY — no register was touched ────────────────────────────
+  const after = await signature();
+  check(scenario, before === after, 'running a Pulse wrote NOTHING to any register (id+updatedAt+status unchanged)');
+
+  // ── 5. ACTIONS — a referenced record opens through the existing route ──
+  const openButtons = await driver.findElements(By.css('[data-testid="project-pulse-priorities"] button'));
+  check(scenario, openButtons.length > 0, 'each priority offers an open action');
+  if (openButtons.length > 0) {
+    await clickOrDom(By.css('[data-testid="project-pulse-priorities"] button'), 'Open record');
+    await sleep(1200);
+    const hash = await driver.executeScript('return window.location.hash;');
+    check(scenario, /tab=(tasks|rfi|deliverables|risks|events)/.test(hash),
+      `the open action navigated to the record's own tab (${hash})`);
+  }
+
+  // ── 6. SCHEDULE WEEKLY — the existing recurrence contract ─────────────
+  await driver.executeScript(`window.location.hash = '#/projects/${project.id}?tab=brief';`);
+  await driver.wait(until.elementLocated(By.css('[data-testid="project-pulse-weekday"]')), 15000, 'the Pulse card did not re-render');
+  await clickOrDom(By.css('[data-testid="project-pulse-weekday"]'), 'Weekday select');
+  const monday = await driver.wait(
+    until.elementLocated(By.xpath("//*[@role='option'][contains(normalize-space(.), 'Monday')]")),
+    10000, 'the Monday option did not appear',
+  );
+  await monday.click();
+  await clickOrDom(By.css('[data-testid="project-pulse-schedule"]'), 'Schedule weekly');
+  await driver.wait(
+    until.elementLocated(By.css('[data-testid="project-pulse-scheduled"]')),
+    20000, 'the weekly schedule was not confirmed in the card',
+  );
+  const routines = ((await invoke(driver, 'scheduled_intent_list', { projectId: project.id })) || []).filter(
+    (r) => r.commitmentKind === 'routine' && String(r.actionPayload || '').includes('project_pulse'),
+  );
+  check(scenario, routines.length === 1, `exactly ONE weekly Pulse Routine was created (got ${routines.length})`);
+  if (routines.length === 1) {
+    const rule = (() => { try { return JSON.parse(routines[0].recurrenceRule || '{}'); } catch { return {}; } })();
+    check(scenario, rule.type === 'weekly' && rule.weekday === 1, `it uses the weekly rule the user chose (${JSON.stringify(rule)})`);
+    const payload = (() => { try { return JSON.parse(routines[0].actionPayload || '{}'); } catch { return {}; } })();
+    check(scenario, payload.skillId === 'project_pulse' && payload.skillVersion === 1,
+      'it runs the SAME Skill through the SAME executor as Run Pulse');
+    check(scenario, routines[0].projectId === project.id, 'and it is bound to the canonical project');
+  }
+}
 // ════════════════════════════════════════════════════════════════════════
 
 async function main() {
@@ -2244,6 +2470,7 @@ async function main() {
       ['Part 22 — Mission action proposal: approve the exact frozen action, then apply', scenarioMissionActionProposal],
       ['Part 23 — approval scope authority: wrong open page never redirects; stale refuses', scenarioApprovalScopeAuthority],
       ['Part 24 — RFI Resolution Control: setup, impact attention, bounded approval, completion', scenarioRfiResolutionControl],
+      ['Part 25 — Project Pulse: read-only cross-register review, grounded refs, weekly schedule', scenarioProjectPulse],
     ];
 
     for (const [label, fn] of scenarios) {

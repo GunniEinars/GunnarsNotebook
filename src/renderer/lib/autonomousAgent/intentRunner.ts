@@ -28,8 +28,8 @@ import { isOpenDeliverable } from '../registerStatus';
 import { nextOccurrence, describeRecurrence, type RoutineRecurrenceRule } from './routineRecurrence';
 import { runSkill } from '../skills';
 import type { SkillExecutionResult } from '../skills';
-import { renderDeadlineReview, type DeadlineReviewOutput } from '../skills/deadlineReview';
-import { renderRfiImpactReview, type RfiImpactReviewOutput } from '../skills/rfiImpactReview';
+import { renderSkillResult as renderSkillOutput } from '../skills';
+import type { RfiImpactReviewOutput } from '../skills/rfiImpactReview';
 import { domainEventLabel, domainEventEntry, parseEventFilter, type DomainEvent } from './domainEvents';
 
 /** Outcome of one evaluation pass, for logging and tests. */
@@ -238,41 +238,20 @@ function parseSkillActionPayload(raw: string): SkillActionPayload | null {
 
 /**
  * Turn a successful Skill result into delivery text, and — deterministically,
- * never inferred from prose (§20) — decide whether it is worth telling the
- * user at all. Mirrors §19's example exactly: a deadline review with nothing
- * overdue, or an RFI impact review with nothing material, completes the
- * cycle silently rather than nagging every occurrence.
+ * never inferred from prose (§20) — decide whether it is worth telling the user
+ * at all. Mirrors §19's example exactly: a deadline review with nothing overdue,
+ * or an RFI impact review with nothing material, completes the cycle silently
+ * rather than nagging every occurrence.
+ *
+ * Kept as a thin wrapper over `skills/index.ts`'s derivation so this module's
+ * existing callers (Routine delivery and `AtlasReviews`) keep their signature
+ * while there is exactly one place a new Skill's renderer has to be added.
  */
-/**
- * The ONE Skill → human-readable render dispatch. Shared by Routine delivery and
- * the application's deterministic "Atlas Reviews" actions, so adding a Skill's
- * renderer never means editing two sites that can drift.
- */
-export function renderSkillResult(result: Extract<SkillExecutionResult<unknown>, { ok: true }>): { hasFindings: boolean; text: string } {
-  if (result.skillId === 'deadline_review') {
-    const output = result.output as DeadlineReviewOutput;
-    if (output.summary.overdueCount === 0) {
-      return {
-        hasFindings: false,
-        text: `Deadline review — nothing overdue (${output.summary.upcomingCount} item(s) due within the window).`,
-      };
-    }
-    return { hasFindings: true, text: renderDeadlineReview(output) };
-  }
-  if (result.skillId === 'rfi_impact_review') {
-    const output = result.output as RfiImpactReviewOutput;
-    if (output.materialCount === 0) {
-      return {
-        hasFindings: false,
-        text: `RFI impact review — ${output.findings.length} unresolved RFI(s) reviewed, none material.`,
-      };
-    }
-    return { hasFindings: true, text: renderRfiImpactReview(output) };
-  }
-  // Unknown Skill id — cannot happen from a payload this module itself wrote,
-  // but a foreign/future payload shape must still render something rather
-  // than throw.
-  return { hasFindings: true, text: JSON.stringify(result.output) };
+export function renderSkillResult(
+  result: Extract<SkillExecutionResult<unknown>, { ok: true }>,
+  opts: { quietWhenEmpty?: boolean } = {},
+): { hasFindings: boolean; text: string } {
+  return renderSkillOutput(result.skillId, result.output, opts);
 }
 
 /**
@@ -342,7 +321,10 @@ async function performIntentAction(intent: ScheduledIntent, why: string, now: nu
       return { ok: false, resultSummary: `Skill "${payload.skillId}" could not run — ${result.detail || result.error}.` };
     }
 
-    const rendered = renderSkillResult(result);
+    // A standing commitment goes quiet when its Skill finds nothing material —
+    // `quietWhenEmpty` is that behaviour, and it is deliberately NOT what an
+    // explicitly-requested review gets (see `skills/index.ts`).
+    const rendered = renderSkillResult(result, { quietWhenEmpty: true });
     if (!rendered.hasFindings) {
       return { ok: true, resultSummary: rendered.text }; // nothing worth telling the user — no deliveredMessage
     }

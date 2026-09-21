@@ -137,10 +137,18 @@ async function main() {
 
     const projectA = await invoke(driver, 'project_create', { data: { name: 'E2E RoutineSkill A', status: 'active' } });
     const projectB = await invoke(driver, 'project_create', { data: { name: 'E2E RoutineSkill B (no work)', status: 'active' } });
-    const taskA = await invoke(driver, 'task_create', {
-      data: { title: 'E2E-ROUTINE — Yfirfara steypuprófanir', projectId: projectA.id, status: 'todo', dueDate: Date.now() - 3 * 86_400_000 },
+    // Project C carries the Project Pulse routine, in its OWN project so the
+    // existing Project A assertions stay exactly as they were. One overdue task,
+    // so the deterministic review has a priority to name — which is also what
+    // proves the pulse read C's registers and nobody else's.
+    const projectC = await invoke(driver, 'project_create', { data: { name: 'E2E RoutineSkill C (pulse)', status: 'active' } });
+    const taskC = await invoke(driver, 'task_create', {
+      data: { title: 'E2E-PULSE — Steypuvinna á plötu 3', projectId: projectC.id, status: 'todo', dueDate: Date.now() - 2 * 86_400_000 },
     });
-    console.log(`[routine-skill] A=${projectA.id.slice(0, 8)} B=${projectB.id.slice(0, 8)} task=${taskA.id.slice(0, 8)}`);
+    const taskA = await invoke(driver, 'task_create', {
+      data: { title: 'E2E-ROUTINE â€” Yfirfara steypuprÃ³fanir', projectId: projectA.id, status: 'todo', dueDate: Date.now() - 3 * 86_400_000 },
+    });
+    console.log(`[routine-skill] A=${projectA.id.slice(0, 8)} B=${projectB.id.slice(0, 8)} C=${projectC.id.slice(0, 8)} taskC=${taskC.id.slice(0, 8)}`);
 
     const seededFireAt = Date.now() - 60_000; // due now
     const intent = await invoke(driver, 'scheduled_intent_create', {
@@ -161,6 +169,28 @@ async function main() {
     check('seed', intent.status === 'pending', 'seeded Routine starts pending');
     check('seed', intent.commitmentKind === 'routine', 'seeded row is commitment_kind=routine');
     check('seed', intent.projectId === projectA.id, 'seeded row stores Project A as its canonical project');
+
+    // The SAME shape a weekly Project Pulse Routine is persisted as — by the
+    // Pulse card, or by chat ("run a project pulse every Monday"). If this fires
+    // correctly, the scheduled path and `Run Pulse` are the same implementation:
+    // same Skill, same executor, same snapshot, same validation, same renderer.
+    const pulseIntent = await invoke(driver, 'scheduled_intent_create', {
+      data: {
+        projectId: projectC.id,
+        kind: 'reminder',
+        title: 'E2E weekly project pulse',
+        detail: 'Seeded by the Routine->Skill gate harness.',
+        fireAt: Date.now() - 60_000,
+        conditionType: 'always',
+        action: 'run_skill',
+        actionPayload: JSON.stringify({ skillId: 'project_pulse', skillVersion: 1, input: { lookaheadDays: 7 } }),
+        commitmentKind: 'routine',
+        recurrenceRule: JSON.stringify({ type: 'weekly', weekday: 1, hour: 8, minute: 0 }),
+      },
+    });
+    if (!pulseIntent?.id) throw new Error('scheduled_intent_create (project_pulse) returned no id');
+    check('seed', pulseIntent.commitmentKind === 'routine', 'the Project Pulse Routine is commitment_kind=routine');
+    check('seed', pulseIntent.projectId === projectC.id, 'the Project Pulse Routine stores Project C as its canonical project');
 
     await driver.quit();
     driver = null;
@@ -199,6 +229,46 @@ async function main() {
     const bRows = (await invoke(driver, 'scheduled_intent_list', { projectId: projectB.id })) || [];
     check('run', aRows.length === 1, `exactly ONE intent row exists for Project A (got ${aRows.length}) - the occurrence did not clone`);
     check('run', bRows.length === 0, 'The sibling Project B is still untouched (no routine reattached to it)');
+
+    // ── Project Pulse through the SAME routine path ──────────────────────────
+    // The weekly review is not a second implementation: the scheduled occurrence
+    // runs `run_skill(project_pulse)` through the one executor, builds the
+    // deterministic snapshot from the STORED project, and delivers through the
+    // same renderer. Cloud is not configured in this harness, so this is the
+    // deterministic review — the honest offline/local behaviour.
+    let pulseRow = null;
+    const pulseDeadline = Date.now() + 150_000;
+    while (Date.now() < pulseDeadline) {
+      const rows = await invoke(driver, 'scheduled_intent_list', { projectId: projectC.id, status: 'pending' });
+      const candidate = (rows || []).find((r) => String(r.actionPayload || '').includes('project_pulse'));
+      if (candidate && candidate.firedAt != null && candidate.fireAt > Date.now() - 60_000) { pulseRow = candidate; break; }
+      await sleep(2000);
+    }
+    check('pulse', !!pulseRow, 'the weekly Project Pulse Routine was evaluated by the real startup tick');
+    if (pulseRow) {
+      check('pulse', pulseRow.projectId === projectC.id, 'it ran against the STORED canonical project (C)');
+      check('pulse', pulseRow.status === 'pending', 'the weekly Routine is still active after firing');
+      const rule = (() => { try { return JSON.parse(pulseRow.recurrenceRule || '{}'); } catch { return {}; } })();
+      check('pulse', rule.type === 'weekly' && rule.weekday === 1 && rule.hour === 8,
+        `the weekly occurrence advanced from the SAME weekly rule (${JSON.stringify(rule)})`);
+      // Project C's only overdue task is its top priority, so the headline names
+      // it. A summary naming Project A's task — or nothing at all — would mean the
+      // pulse read the wrong project or skipped the register.
+      check('pulse', /E2E-PULSE/.test(String(pulseRow.resultSummary || '')),
+        `resultSummary carries the pulse render naming Project C's own work ("${String(pulseRow.resultSummary).slice(0, 70)}")`);
+      check('pulse', !/E2E-ROUTINE/.test(String(pulseRow.resultSummary || '')),
+        'the pulse never saw the sibling project\'s work');
+    }
+
+    // A weekly review that found something is a durable outcome, not just this
+    // cycle's message — one Activity row for the Routine, exactly like every
+    // other Skill-backed commitment (§21: existing surfaces, no second store).
+    const cActivity = (await invoke(driver, 'atlas_activity_list', { projectId: projectC.id, includeResolved: true, limit: 20 })) || [];
+    check('pulse', cActivity.some((r) => r.sourceId === pulseIntent.id && r.eventType === 'routine.result_material'),
+      'the finding was recorded on the existing Atlas Activity ledger');
+
+    const cRows = (await invoke(driver, 'scheduled_intent_list', { projectId: projectC.id })) || [];
+    check('pulse', cRows.length === 1, `exactly ONE intent row exists for Project C (got ${cRows.length})`);
 
     if (failures.length > 0) {
       throw new Error(`${failures.length} assertion(s) failed:\n  - ${failures.join('\n  - ')}`);

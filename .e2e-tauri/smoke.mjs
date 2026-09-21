@@ -880,7 +880,130 @@ async function main() {
     }
     console.log('[e2e]   completion ✓ (delivered → Mission completed; Inbox cleared; history retained)');
 
-    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns, the Atlas Commitments UI and Routine creation + Pause/Resume/Cancel, and Deliverable Issuance Control (monitor → attention → approve → complete) verified end-to-end.');
+    // ── Project Pulse (ATLAS_PM_WORKFLOWS.md, workflow #3) ──
+    //
+    // A READ-ONLY cross-register review. This harness has no model seam at all,
+    // so this is the honest offline/local case: the deterministic snapshot and
+    // the application's own summary — no provider call is even attempted.
+    console.log('[e2e] Project Pulse — read-only cross-register review …');
+
+    const PULSE_NOW = Date.now();
+    const PDAY = 86_400_000;
+    const pulseProject = await invoke(driver, 'project_create', { data: { name: 'E2E Pulse Project', status: 'active' } });
+    const pulseDecoy = await invoke(driver, 'project_create', { data: { name: 'E2E Pulse Decoy', status: 'active' } });
+
+    const pulseTask = await invoke(driver, 'task_create', {
+      data: { projectId: pulseProject.id, title: 'E2E-PULSE — Steypuvinna', status: 'todo', dueDate: PULSE_NOW - 2 * PDAY },
+    });
+    await invoke(driver, 'task_create', {
+      data: { projectId: pulseProject.id, title: 'E2E-PULSE — Frágangur', status: 'todo', dueDate: PULSE_NOW + 2 * PDAY },
+    });
+    await invoke(driver, 'task_create', {
+      data: { projectId: pulseProject.id, title: 'E2E-PULSE — Úttekt', status: 'done', dueDate: PULSE_NOW - 6 * PDAY, completedAt: PULSE_NOW - PDAY },
+    });
+    const pulseRfi = await invoke(driver, 'rfi_create', {
+      data: { projectId: pulseProject.id, rfiNo: 'RFI-021', subject: 'E2E-PULSE — Foundation detail', status: 'submitted', responseDue: PULSE_NOW + PDAY },
+    });
+    const pulseRfiFar = await invoke(driver, 'rfi_create', {
+      data: { projectId: pulseProject.id, rfiNo: 'RFI-022', subject: 'E2E-PULSE — Far-off question', status: 'under_review', responseDue: PULSE_NOW + 30 * PDAY },
+    });
+    const pulseDeliverable = await invoke(driver, 'deliverable_create', {
+      data: { projectId: pulseProject.id, code: 'AF-901', title: 'E2E-PULSE — Hönnun', type: 'report', status: 'internal_review', plannedDue: PULSE_NOW + 2 * PDAY },
+    });
+    await invoke(driver, 'deliverable_create', {
+      data: { projectId: pulseProject.id, code: 'AF-902', title: 'E2E-PULSE — Útboð', type: 'report', status: 'delivered', plannedDue: PULSE_NOW - 4 * PDAY, actualCompletedAt: PULSE_NOW - PDAY },
+    });
+    await invoke(driver, 'risk_create', {
+      data: { projectId: pulseProject.id, title: 'E2E-PULSE — Veður', status: 'open', likelihood: 4, impact: 4 },
+    });
+    // An escalated Mission on the due RFI, plus its unresolved attention row.
+    await invoke(driver, 'scheduled_intent_create', {
+      data: {
+        projectId: pulseProject.id, kind: 'reminder', title: 'RFI-021 — E2E-PULSE — Foundation detail',
+        detail: 'Monitoring the response until it is resolved.', fireAt: PULSE_NOW,
+        conditionType: 'always', action: 'notify', actionPayload: '{}',
+        commitmentKind: 'mission', triggerKind: 'mission', missionKind: 'rfi_resolution',
+        missionStatus: 'needs_attention', missionObjective: 'Resolve RFI-021',
+        missionTargetType: 'rfi', missionTargetId: pulseRfi.id, missionDeadlineAt: null, missionMonitorImpact: true,
+      },
+    });
+    await invoke(driver, 'scheduled_intent_create', {
+      data: {
+        projectId: pulseProject.id, kind: 'reminder', title: 'RFI-022 — E2E-PULSE — Far-off question',
+        detail: 'Monitoring the response until it is resolved.', fireAt: PULSE_NOW,
+        conditionType: 'always', action: 'notify', actionPayload: '{}',
+        commitmentKind: 'mission', triggerKind: 'mission', missionKind: 'rfi_resolution',
+        missionStatus: 'active', missionObjective: 'Resolve RFI-022',
+        missionTargetType: 'rfi', missionTargetId: pulseRfiFar.id, missionDeadlineAt: null, missionMonitorImpact: true,
+      },
+    });
+    await invoke(driver, 'atlas_activity_create', {
+      data: {
+        projectId: pulseProject.id, category: 'mission', eventType: 'mission.needs_attention', severity: 'attention',
+        requiresAttention: true, title: 'RFI-021 needs your attention',
+        summary: 'RFI-021 — E2E-PULSE — Foundation detail is still Submitted. The response deadline is tomorrow.',
+        sourceType: 'mission', sourceId: 'seed', entityType: 'rfi', entityId: pulseRfi.id,
+        occurrenceId: 'seed-1', correlationId: '', dedupeKey: 'pulse-seed|1|1', metadata: '{}', deliveryState: '',
+      },
+    });
+    // The decoy holds the same titles and codes, in a different project.
+    await invoke(driver, 'task_create', {
+      data: { projectId: pulseDecoy.id, title: 'E2E-PULSE — Steypuvinna', status: 'todo', dueDate: PULSE_NOW - 10 * PDAY },
+    });
+    await invoke(driver, 'rfi_create', {
+      data: { projectId: pulseDecoy.id, rfiNo: 'RFI-021', subject: 'E2E-PULSE — Foundation detail', status: 'submitted', responseDue: PULSE_NOW - 5 * PDAY },
+    });
+    await invoke(driver, 'deliverable_create', {
+      data: { projectId: pulseDecoy.id, code: 'AF-901', title: 'E2E-PULSE — Hönnun', type: 'report', status: 'internal_review', plannedDue: PULSE_NOW - 7 * PDAY },
+    });
+
+    const pulseSignature = async () => {
+      const [tasks, rfis, deliverables, risks] = await Promise.all([
+        invoke(driver, 'task_list', { projectId: pulseProject.id }).catch(() => []),
+        invoke(driver, 'rfi_list', { projectId: pulseProject.id }).catch(() => []),
+        invoke(driver, 'deliverable_list', { projectId: pulseProject.id }).catch(() => []),
+        invoke(driver, 'risk_list', { projectId: pulseProject.id }).catch(() => []),
+      ]);
+      return [...(tasks || []), ...(rfis || []), ...(deliverables || []), ...(risks || [])]
+        .map((r) => `${r.id}:${r.updatedAt}:${r.status}`)
+        .sort()
+        .join('|');
+    };
+
+    await driver.executeScript(`window.location.hash = '#/projects/${pulseProject.id}?tab=brief';`);
+    await driver.wait(until.elementLocated(By.css('[data-testid="project-pulse-card"]')), 20000, 'the Project Pulse card did not render');
+
+    const pulseBefore = await pulseSignature();
+    await clickWithFallback(By.css('[data-testid="project-pulse-run"]'), 'Run Pulse');
+    await driver.wait(until.elementLocated(By.css('[data-testid="project-pulse-result"]')), 30000, 'the Pulse produced no result');
+
+    const pulseText = await driver.findElement(By.css('[data-testid="project-pulse-result"]')).getText();
+    if (!/E2E-PULSE/.test(pulseText)) throw new Error(`the review does not name the project's own work: ${JSON.stringify(pulseText.slice(0, 120))}`);
+    if (/\b[0-9a-f]{8}-[0-9a-f]{4}/i.test(pulseText)) throw new Error('a raw UUID reached the review');
+    if (pulseText.includes('10 days') || pulseText.includes('7 days')) throw new Error('the decoy project contributed a fact to the review');
+    if ((await driver.findElements(By.css('[data-testid="project-pulse-priorities"]'))).length === 0) throw new Error('no Top priorities section');
+    if ((await driver.findElements(By.css('[data-testid="project-pulse-counts"]'))).length === 0) throw new Error('no deterministic register summary');
+    console.log('[e2e]   Pulse ✓ (this project only; priorities + register summary rendered; no raw ids)');
+
+    if ((await pulseSignature()) !== pulseBefore) throw new Error('running a Pulse wrote to a register — the review must be read-only');
+    console.log('[e2e]   read-only ✓ (no task, RFI, deliverable or risk row was touched)');
+
+    // The deterministic summary IS the degraded path: with no cloud synthesis
+    // available this is what the PM sees, and it is never an empty page. Asserted
+    // BEFORE the open-record step, which navigates away and unmounts this card.
+    if ((await driver.findElements(By.css('[data-testid="project-pulse-deterministic"]'))).length === 0) {
+      throw new Error('the offline review did not disclose that a written review was unavailable');
+    }
+    console.log('[e2e]   offline ✓ (deterministic summary disclosed, never an empty page, no provider call attempted)');
+
+    const pulseOpen = await driver.findElements(By.css('[data-testid="project-pulse-priorities"] button'));
+    if (pulseOpen.length === 0) throw new Error('no open action on the review items');
+    await clickWithFallback(By.css('[data-testid="project-pulse-priorities"] button'), 'Open record');
+    const pulseHash = await driver.executeScript('return window.location.hash;');
+    if (!/tab=(tasks|rfi|deliverables|risks|events)/.test(pulseHash)) throw new Error(`the open action did not use an existing route: ${pulseHash}`);
+    console.log('[e2e]   open record ✓ (reuses the project tab routes)');
+
+    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns, the Atlas Commitments UI and Routine creation + Pause/Resume/Cancel, Deliverable Issuance Control (monitor → attention → approve → complete) and Project Pulse (read-only cross-register review) verified end-to-end.');
   } catch (err) {
     failed = true;
     console.error('\n[e2e] ❌ SMOKE TEST FAILED:', err?.message || err);

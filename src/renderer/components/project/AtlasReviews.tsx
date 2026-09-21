@@ -18,7 +18,7 @@ import { useTranslation } from 'react-i18next';
 import { ListChecks, Loader2 } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardContent } from '../ui/card';
 import { Button } from '../ui/button';
-import { runSkill, listSkills } from '../../lib/skills';
+import { runSkill, listSkills, PROJECT_PULSE_SKILL_ID } from '../../lib/skills';
 import { renderSkillResult } from '../../lib/autonomousAgent/intentRunner';
 import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
 import { agentController } from '../../lib/agentController';
@@ -40,7 +40,12 @@ export const AtlasReviews: React.FC<AtlasReviewsProps> = ({ projectId }) => {
 
   // Derived from the ONE registry. `scope === 'project'` is the contract that
   // this surface can satisfy — it always has the project on screen.
-  const actions = listSkills().filter((s) => s.scope === 'project');
+  //
+  // Project Pulse is the one exception, and the only one: it has its OWN surface
+  // (`ProjectPulseCard`), which renders the structured review with its sections,
+  // counts and "open this record" actions rather than a block of text. Listing it
+  // here as well would put two identical "Project Pulse" buttons on the same tab.
+  const actions = listSkills().filter((s) => s.scope === 'project' && s.id !== PROJECT_PULSE_SKILL_ID);
 
   if (actions.length === 0) return null;
 

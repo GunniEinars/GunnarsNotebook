@@ -15,11 +15,14 @@ approval gate, `toolExecutor`, and the existing register UI.
 
 ## Workflow catalogue
 
-| # | Workflow | Status | Version |
-|---|---|---|---|
-| 1 | [Deliverable Issuance Control](#1-deliverable-issuance-control) | ✅ Shipped | `3.59.0` |
-| 2 | [RFI Resolution Control](#2-rfi-resolution-control) | ✅ Shipped | `3.60.0` |
-| 3 | Project Pulse / Weekly Register Review | Not started | — |
+| # | Workflow | Status | Verdict | Version |
+|---|---|---|---|---|
+| 1 | [Deliverable Issuance Control](#1-deliverable-issuance-control) | ✅ Shipped | **READY FOR DAILY USE** | `3.59.0` |
+| 2 | [RFI Resolution Control](#2-rfi-resolution-control) | ✅ Shipped | **READY FOR DAILY USE** | `3.60.0` |
+| 3 | [Project Pulse](#3-project-pulse) | ✅ Shipped | **READY FOR DAILY USE** | `3.61.0` |
+
+Verdicts are product judgements, each backed by a native end-to-end run against the shipped desktop
+app (real IPC, real SQLite, real UI) — see `docs/BUILD_STATUS.md` for the gate evidence.
 
 ---
 
@@ -208,6 +211,115 @@ never derived from a register edit — a Mission watching an RFI could not compl
 sweep, and a bulk "close these RFIs" emitted nothing at all. The project tab, the `/rfis` form and
 the bulk status action now derive the event per row, exactly as the `update_rfi` tool always has.
 Same wiring defect class as the deliverables register in workflow #1.
+
+---
+
+## 3. Project Pulse
+
+> Atlas, what matters in this project right now?
+
+### PM problem
+
+Every register can be individually correct while the PM still lacks the overall picture — overdue
+work, unanswered RFIs, approaching deliverables, live risks, Atlas's own responsibilities and what
+actually progressed. Project Pulse answers that in one review instead of six tabs.
+
+### Architecture decision — why a Skill
+
+Project Pulse is a third **code-defined Skill** (`project_pulse`, `bounded_inference`), registered in
+the existing registry and run by the existing `runSkill()` executor. That is not new architecture:
+the registry, executor, validator, renderer convention, `run_skill` tool, Routine→Skill path and the
+`AtlasReviews` entry surface all already existed and picked the Skill up by derivation.
+
+The alternative — reusing `observeProject()` from the autonomous loop's observation layer — was
+rejected on evidence: it is the LOOP's collector (it reads emails, meetings, change orders,
+submittals, procurement and coordination, most of which the Pulse does not review), it computes a
+`healthScore`/`urgencyScore` this procedure must not surface, it carries no Mission / Inbox /
+"completed this window" data, and its lists report no totals. A Skill reading the six registers it
+actually reviews, through the same shared status predicates `deadline_review` already uses, is the
+smallest coherent design.
+
+`docs/` and the Foundation are otherwise untouched; no provider routing, Mission lifecycle, Activity
+storage, semantic-event or approval code changed.
+
+### Trigger / setup
+
+- **`Run Pulse`** on the project's Brief tab, in a dedicated card. The project id is a prop from the
+  page, never a name resolved from text — no active-page ambiguity.
+- **`Schedule weekly`** in the same card. This uses the EXISTING write path (`schedule_reminder`
+  with `action: run_skill`) and the EXISTING recurrence contract, letting the PM pick the weekday;
+  the time (08:00) is the recurrence validator's own default, not a hidden product rule.
+
+### Atlas responsibility
+
+None created. Pulse creates no Mission and no follow-up task; it REPORTS what Atlas is already
+responsible for (`N monitoring, M needing attention`).
+
+### The review
+
+| Section | What it holds |
+|---|---|
+| **Top priorities** | Up to 3 candidates that need the PM now |
+| **Watch** | Up to 3 that could matter but need no action yet |
+| **Progress** | Up to 3 real gains in the window (tasks completed, deliverables issued, RFIs answered) |
+| Register summary | Always present: overdue counts, due-inside-window counts, open high/critical risks, unresolved Inbox items, Atlas responsibility counts |
+
+One window covers both directions (default 7 days; progress = previous N, upcoming = next N). Overdue
+items are always included regardless of when they began.
+
+### Deterministic snapshot first
+
+Every fact is derived in code from the canonical project's own rows, through the shared predicates
+(`isOpenTask`/`isOverdueTask`/`isCompletedTask`, `isAwaitingResponse`/`isOverdueRfi`, `isOpenDeliverable`/
+`isOverdueDeliverable`, `isOpenRisk`/`riskLevel`/`riskScoreOf`), `ipc.scheduledIntent.list` and
+`unresolved atlas_activity`. The model may prioritise, connect and explain. It may not invent a
+record, a date, a score or a percentage.
+
+- **Bounded packet:** at most 18 candidates, each carrying its own key; the whole-project COUNTS are
+  always included, so "14 overdue tasks" stays 14 even when only some become candidates
+  (`truncated` says so on screen).
+- **One problem is one item.** An overdue RFI that also has an escalated Mission, and an unresolved
+  attention row about the same row, are MERGED onto one canonical key — never three sections telling
+  the PM the same thing.
+- **Project isolation is asserted twice:** the queries are project-scoped, and the snapshot filters
+  every read to the requested `projectId`, so a row from another project cannot contribute a count,
+  a fact or a reference whatever the transport does.
+
+### Cloud synthesis — and when it does not happen
+
+- Cloud only (`cloudAvailable()`): `OpenRouter → Gemini Direct`, `Gemini 3.1 Flash-Lite`. Provider
+  order is the frozen foundation's; no RFI- or Pulse-specific provider choice exists.
+- **Structured, reference-validated output:** the model returns `{headline, priorities[], watch[],
+  progress[]}` where each entry is a KEY + a reason. Every key must exist in the snapshot's candidate
+  set; an unknown key, another project's id, a repeat or an over-long list is rejected, retried once,
+  and then abandoned. The label rendered is always the snapshot's.
+- **No local (4B) synthesis, by design.** A broad cross-register professional judgement is exactly
+  what the Foundation's own measurements say the CPU model cannot deliver before a user gives up, so
+  on the fully-local stack the Pulse shows the deterministic review plus a truthful note, and makes
+  **zero** model calls. The native gate asserts exactly that.
+- **A failed synthesis is never an empty page:** the register summary and the deterministic sections
+  always render.
+
+### Read-only
+
+The review performs no write of any kind: no task, RFI, deliverable, risk, Mission or status change.
+Native proof captures every row's `id:updatedAt:status` before and after a run. The only write in the
+feature is `Schedule weekly`, which is a separate, explicit user action that creates the Routine.
+
+### Measured (live cloud, one representative run)
+
+`openrouter` → `google/gemini-3.1-flash-lite` · input **2,135** tokens · output **362** tokens ·
+provider latency **2,100 ms** · end-to-end wall clock **4,323 ms** · cost **$0.00108** on the real
+Menningarhús í Skagafirði project.
+
+### Deliberately not built
+
+- No project health score, percentage or risk score — the app has no validated metric, and inventing
+  one would be false precision.
+- No automatic task or Mission creation from the review, no scheduled writes.
+- No persistence of the last Pulse: the card shows the run you just made, and the weekly path leaves
+  its result on the existing Activity ledger. (No second notification store.)
+- No bulk "review everything", no per-project review settings.
 
 ---
 

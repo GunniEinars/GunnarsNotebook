@@ -1,9 +1,99 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-21
-**Version:** 3.60.0
+**Version:** 3.61.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **2046/2046 across 109 files** (1 skipped) · `lint:ps1` clean (17 scripts) · release build via `build.ps1` (NSIS installer `Gunnars Notebook_3.60.0_x64-setup.exe` produced) · **all four native harnesses PASS against the built 3.60.0 binary** (`test:e2e:tauri`; `atlas-e2e` **23 scenarios**, incl. the new RFI Resolution Control; failure-injection; Routine→Skill) · **Rust source unchanged** — the release build compiled `gunnars-notebook v3.60.0` clean
+**Status:** ✅ TypeScript 0 errors · unit suite **2,069/2,069 across 110 files** (1 skipped) · `lint:ps1` clean (17 scripts) · release build via `build.ps1` (NSIS installer `Gunnars Notebook_3.61.0_x64-setup.exe` produced) · **all four native harnesses PASS against the built 3.61.0 binary** (`test:e2e:tauri`; `atlas-e2e` **24 scenarios**, incl. the new Project Pulse part; failure-injection; Routine→Skill **incl. a weekly Project Pulse Routine**) · **one live-cloud Project Pulse run measured** (see below) · **Rust source unchanged** — the release build compiled `gunnars-notebook v3.61.0` clean
+
+---
+
+## v3.61.0 (2026-09-21) — Project Pulse: the read-only cross-register review
+
+**Branch:** `feature/atlas-pm-workflows`. Catalogue: [ATLAS_PM_WORKFLOWS.md](../ATLAS_PM_WORKFLOWS.md).
+
+**Architecture decision.** Project Pulse is a third **ordinary code-defined Skill**
+(`src/renderer/lib/skills/projectPulse.ts`, `bounded_inference`), registered in the existing registry
+and run by the existing `runSkill()` executor. The registry, executor, validator, renderer
+convention, `run_skill` tool, Routine→Skill path and the registry-derived `AtlasReviews` surface all
+already existed. **No foundation architecture changed** — no provider routing, Skill executor,
+Mission lifecycle, Activity storage, semantic events, approval path or scope code.
+
+Reusing the loop's `observeProject()` as the snapshot source was considered and rejected on
+evidence: it is the LOOP's collector (reads emails, meetings, COs, submittals, procurement,
+coordination), computes a `healthScore`/`urgencyScore` this procedure must not surface, has no
+Mission/Inbox/"completed this window" data, and reports no totals — so 14 overdue tasks would read
+as the 5 shown.
+
+**What shipped**
+
+- **Deterministic snapshot** (`buildPulseSnapshot`) built from the project's own rows through the
+  shared status predicates, the Mission list and unresolved `atlas_activity`. Bounded to 18
+  candidates with the whole-project counts always carried (`truncated` on screen); "one problem is
+  one item" via canonical-key merging of Mission attention, Inbox attention and register facts.
+- **Project isolation asserted twice** — project-scoped queries AND an `inProject` filter on every
+  read, so no other project's row can contribute a count, fact or reference.
+- **Cloud-only, reference-validated synthesis** (`OpenRouter → Gemini Direct`,
+  `Gemini 3.1 Flash-Lite`): the model returns keys + reasons, every key must exist in the snapshot,
+  one bounded retry for invalid output, then a truthful deterministic fallback.
+- **No local (4B) synthesis by design**; on the fully-local stack the review is deterministic and
+  makes **zero** model calls — asserted natively by inspecting the captured request bodies for the
+  evidence packet.
+- **Read-only**: native proof captures every row's `id:updatedAt:status` before and after a run.
+- **`ProjectPulseCard`** on the project Brief tab: `Run Pulse`, the structured review with
+  open-record actions using existing project-tab routes, and `Schedule weekly` built on the EXISTING
+  `schedule_reminder` + `recurrenceType: weekly` contract (no scheduler built).
+- **One render dispatch.** `skills/index.ts` now owns `renderSkillResult(skillId, output, {quietWhenEmpty})`.
+  It previously existed twice (an inline ternary in `toolExecutor.ts` whose own comment claimed there
+  was only one) — adding a third Skill would have rendered `project_pulse` as raw JSON on the
+  interactive path. `quietWhenEmpty` preserves BOTH legitimate behaviours: a standing commitment goes
+  quiet when it finds nothing, an explicitly-requested review always renders in full. (Caught by the
+  existing `projectNameAmbiguity` test, which is exactly what it is for.)
+- **Local budget raised 16500→17000 with `DEFAULT_LOCAL_CONTEXT_CHARS` 18500→19000** — in lockstep, so
+  the 2,000-char slack that IS the RAG budget is unchanged. The guard said so by name, as designed: the
+  third Skill's routing block took the local directive to 16,751.
+
+**Native proof**
+
+- `smoke.mjs`: Project Pulse on a project with an overdue task, due/overdue RFIs, a due and a
+  delivered deliverable, a high risk and two Missions — this project's work only (a decoy project
+  holds the same titles and codes), priorities + register summary rendered, no raw UUIDs, **no
+  register written**, an item opens through the existing tab route, and the offline review discloses
+  its limitation rather than showing an empty page.
+- `atlas-e2e.mjs` Part 25 (suite now **24 scenarios**): the same, plus the proof that the review
+  never sends its evidence packet to a model (§30), and `Schedule weekly` persisting exactly one
+  weekly Routine bound to the canonical project with `skillId: project_pulse`.
+- `atlas-e2e-routine-skill.mjs` extended with a third project: the real **startup tick** evaluates a
+  due weekly `project_pulse` Routine through the one executor, names that project's own work (and
+  not the sibling's), records the finding on the existing Activity ledger, and advances the occurrence
+  from the same weekly rule.
+
+**Live-cloud sanity (one representative run, copy of the real database, no fake seam)**
+
+| metric | value |
+|---|---|
+| provider → model | `openrouter` → `google/gemini-3.1-flash-lite` |
+| input tokens | **2,135** |
+| output tokens | **362** (total 2,497) |
+| provider latency | **2,100 ms** |
+| end-to-end wall clock | **4,323 ms** |
+| cost | **$0.00108** |
+| result | a real synthesis naming the project's own live pressure (unanswered RFIs + a high risk) |
+
+Script: `.e2e-tauri/pulse-live-sanity.mjs` (opt-in; never part of the deterministic suite).
+
+**Gates:** `npx tsc --noEmit` 0 errors · full Vitest **2,069 passed** (110 files, +23) · `lint:ps1`
+clean · release build via `build.ps1` (3.61.0) · four native harnesses PASS · one live-cloud run. No
+NEW eslint errors (the 7 `prefer-const` errors in `toolExecutor.ts` are identical at the baseline).
+
+**New finding — the certification harnesses have never exercised a CLOUD provider.**
+`switchToCloudFake` writes `aiProvider: 'openrouter'` into localStorage, but the settings store
+reverts it on boot (`aiProvider` measured as `ollama` immediately afterwards), so
+`cloudAvailable()` is false for the whole suite. Every Skill "cloud" reply in Parts 10–24 has in fact
+travelled the LOCAL seam (`GNN_LLAMA_BASE_URL` → fake server), and `project_pulse` — which
+deliberately has no local branch — was the first Skill to expose it. The suite's deterministic
+coverage is unaffected; its *cloud-branch* coverage was illusory. Recorded rather than fixed (the
+harness switch is not this workflow's product code), and the cloud branch is now covered by the
+unit tests plus the live run above.
 
 ---
 

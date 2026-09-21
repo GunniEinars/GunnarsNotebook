@@ -31,9 +31,7 @@ import { deliverAtlasMessage } from './autonomousAgent/atlasMessenger';
 import { emitDomainEventForMutation, isDomainEventType, domainEventEntry } from './autonomousAgent/domainEvents';
 import { isMissionKind, missionEntry } from './autonomousAgent/missions';
 import { findActiveMission } from './autonomousAgent/missionMonitoring';
-import { runSkill, getSkill } from './skills';
-import { renderDeadlineReview, type DeadlineReviewOutput } from './skills/deadlineReview';
-import { renderRfiImpactReview, type RfiImpactReviewOutput } from './skills/rfiImpactReview';
+import { runSkill, getSkill, renderSkillResult } from './skills';
 
 // Custom event to signal data changes for UI refresh
 import { DATA_CHANGED_EVENT } from './constants';
@@ -5690,13 +5688,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           }
 
           // Template-rendered, never a second model call to "write up" the
-          // findings — brief §20: Skill output is not assistant prose.
-          const rsRendered =
-            rsResult.skillId === 'deadline_review'
-              ? renderDeadlineReview(rsResult.output as DeadlineReviewOutput)
-              : rsResult.skillId === 'rfi_impact_review'
-                ? renderRfiImpactReview(rsResult.output as RfiImpactReviewOutput)
-                : JSON.stringify(rsResult.output);
+          // findings — brief §20: Skill output is not assistant prose. One
+          // shared dispatch (`skills/index.ts`), so a third Skill cannot end up
+          // rendering as raw JSON here while the Routine path renders it properly.
+          const rsRendered = renderSkillResult(rsResult.skillId, rsResult.output).text;
           return { content: rsRendered };
         }
 

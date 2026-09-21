@@ -268,8 +268,14 @@ export interface ModePolicy {
  * realistic PM requests 17 of 20 send 620-1,900 chars rather than the full set.
  * The reserve now bounds the FALLBACK — a broad "hver er staðan?" with no
  * register named — not the common case.
+ *
+ * Raised 16500 -> 17000 when `project_pulse` registered as the third Skill and
+ * its routing block pushed the assembled directive to 16,751. Same rule as
+ * before, and the guard again said so by name: the reserve moved WITH
+ * DEFAULT_LOCAL_CONTEXT_CHARS, so the 2,000-char slack above it — the
+ * RAG/summary budget — is unchanged.
  */
-export const LOCAL_DIRECTIVE_RESERVE_CHARS = 16500;
+export const LOCAL_DIRECTIVE_RESERVE_CHARS = 17000;
 
 /**
  * Default local conversation budget. Must leave room for the directive above
@@ -280,7 +286,7 @@ export const LOCAL_DIRECTIVE_RESERVE_CHARS = 16500;
  * RAG/summary budget, and letting the catalogue eat it would trade the user's
  * documents for tool signatures.
  */
-export const DEFAULT_LOCAL_CONTEXT_CHARS = 18500;
+export const DEFAULT_LOCAL_CONTEXT_CHARS = 19000;
 
 /** Slider bounds in Settings -> AI. Below MIN the directive cannot fit. */
 export const LOCAL_CONTEXT_CHARS_MIN = 14000;

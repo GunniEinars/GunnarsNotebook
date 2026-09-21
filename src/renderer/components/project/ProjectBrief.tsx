@@ -45,6 +45,7 @@ import { isOpenTask, isCompletedTask } from '../../lib/taskStatus';
 import { isOpenRisk, isCriticalOpenRisk, isHighOpenRisk } from '../../lib/riskStatus';
 import { ProjectProfileCard } from './ProjectProfileCard';
 import { AtlasReviews } from './AtlasReviews';
+import { ProjectPulseCard } from './ProjectPulseCard';
 import { isOverdueRfi, isAwaitingResponse } from '../../lib/rfiStatus';
 import { isOverdueSubmittal } from '../../lib/registerStatus';
 
@@ -364,6 +365,7 @@ export function ProjectBrief({ projectId, projectName, project, onTabChange }: P
       {project && <ProjectProfileCard project={project} />}
 
       {project && <AtlasReviews projectId={project.id} />}
+      {project && <ProjectPulseCard projectId={project.id} />}
 
       {/* ── Attention Panel ──────────────────────────────────────────────────── */}
       <div className="rounded-xl border bg-card">
