@@ -1,9 +1,18 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.52.0
-**Last Updated:** 2026-09-11
+**Version:** 3.58.5
+**Last Updated:** 2026-09-21
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1273/1273 across 78 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · release build PASS via `build.ps1`
+**Build Readiness:** ✅ TypeScript 0 errors · unit suite 1962/1962 across 106 files · Rust 128 pass / 0 fail (`--test-threads=1`) · release build PASS via `build.ps1` · all four native harnesses PASS
+
+> **v3.58.5 (2026-09-21) — Atlas Agentic Foundation v1 certified.** Local, Cloud and Hybrid are
+> certified and the architecture programme is closed. Cloud runs `Gemini 3.1 Flash-Lite` with
+> `OpenRouter → Gemini Direct`; Hybrid no longer stalls ~128 s on a cold start; Atlas states the
+> project you actually have open; an ambiguous project reference can no longer write to the active
+> project; a review turn cannot mutate the project; the two professional Skills are invoked
+> reliably; and Gemini token/cost accounting is now correct (separate input/output rates from
+> provider-reported usage). Baseline: [`ATLAS_FOUNDATION_V1.md`](../ATLAS_FOUNDATION_V1.md).
+> Next phase: **PM workflow / product work** — no further architecture.
 
 > **v3.52.0 (2026-09-11) — a failed request recorded as a success.** Asked four times to
 > close an RFI, Atlas produced four completely empty chat bubbles while the AI requests

@@ -1,8 +1,12 @@
-# Post-Ready Backlog — refreshed at Atlas Agentic Foundation v1
+# Post-Ready Backlog — Atlas Agentic Foundation v1
 
-Rewritten against HEAD `atlas-agentic-foundation-v1`. The previous version predated
-Routines, semantic events, Missions, Activity and action proposals, and described a
-system that no longer exists. This file is the **only** backlog for Atlas work.
+Refreshed at closure: app version **`3.58.5`**, tag **`atlas-agentic-foundation-v1-2026-09-21`**,
+branch `feature/atlas-evolution` (complete/frozen). The previous version predated Routines, semantic
+events, Missions, Activity and action proposals, and described a system that no longer exists. This
+file is the **only** backlog for Atlas work — the architecture roadmap
+([`ATLAS_EVOLUTION_PLAN.md`](ATLAS_EVOLUTION_PLAN.md)) is closed history, and no Delivery 10 is planned.
+
+Everything below is **P2/P3 and non-blocking**. There is no open Foundation work.
 
 Legend: **FIXED** · **DEFER** (real, not urgent) · **HISTORICAL** (kept for context) ·
 **NOT APPLICABLE**.
@@ -28,13 +32,15 @@ Legend: **FIXED** · **DEFER** (real, not urgent) · **HISTORICAL** (kept for co
 | `entityLink.list` called once per unresolved RFI in `rfiImpactReview` | P3 | **DEFER** | ≤15 sequential IPC reads before one bounded model call. Bounded by `MAX_RFIS`; only matters if the cap rises. |
 | `deadlineReview` output has no cap or `truncated` flag | P3 | **DEFER** | A very large project renders a long message. No correctness impact (deterministic, no model). |
 | Bounded-model routing duplicated between `rfiImpactReview` and `routedChat` | P3 | **DEFER** | Two copies of "cloud if configured, else local"; the skill's copy is comment-justified (it must not run `claimCheck` over JSON). Drift risk only. |
-| `SkillExecutionContext.turnId` is write-only | P3 | **DEFER** | `executor.ts` logs `source`/`commitmentId`, never `turnId`. Harmless dead context. |
+| Turn-correlation cleanup: `SkillExecutionContext.turnId` is write-only | P3 | **DEFER** | `executor.ts` logs `source`/`commitmentId`, never `turnId`. Harmless dead context; remove or wire it, but do not grow a tracing framework for it. |
 | `reviewSummary` / `dueAt` have no production reader | P3 | **DEFER** | Skill output surface nothing consumes. Re-verify by name before removing. |
 | Semantic events are **ephemeral** | — | **BY DESIGN** | An event while the app is closed does not fire later; the Routine/Mission fallback sweep recovers from current DB state. Documented, not a defect. |
 | `AUTONOMOUS_TOOL_WHITELIST` is a second tool list beside the generated catalogue | — | **BY DESIGN** | The loop's catalogue is deliberately separate; a cloud-only chat tool is callable by a local autonomous cycle. Documented to stop it looking like drift. |
 | Interactive `pendingApprovals` is in-memory while Mission proposals are durable | — | **BY DESIGN** | The interactive path pauses a cycle the user is watching; Mission proposals must survive absence (schema v35). Two surfaces, one approval policy. |
 | Local 4B professional judgment is weak (`watch` class 0/9; material misses 4–5 of 18) | — | **BY DESIGN / CLOUD-PREFERRED** | Analysis is cloud-preferred; the local model keeps deterministic work and bounded single-shot extraction. |
 | Local interactive first token ~100–140 s vs a ~90–150 s watchdog budget | — | **DEFER (product)** | Most local interactive turns abort at the watchdog. Hybrid routes to cloud when configured; local-only users get the documented behaviour. |
+| An **implicitly phrased review** does not always choose a deterministic Skill | P3 | **DEFER (product polish)** | Measured in Cloud certification: the analysis is still delivered and **no wrong write occurs** — the model answered inline instead of calling `run_skill`. **SAFE · NON-BLOCKING.** Not Foundation work; do not reopen the architecture over it. |
+| **Over-caution on the turn immediately after an ambiguity refusal** | P3 | **DEFER (product polish)** | Observed once on `3.58.3`: one turn after the ambiguity veto, a plain `Create a task titled …` was refused with "you haven't specified which project". **Zero mutation**, and the active-project default is proven intact in isolation and when probed before the refusal. **SAFE · NON-BLOCKING.** |
 | `rulesEngine` / `PlaybookEngine` / `snoozeService` predate Skills/Missions/events | P3 | **DEFER (review)** | Live and reachable; not superseded in function, but they overlap conceptually with Routines/Missions and should be reviewed before new automation is added. |
 
 ## Historical

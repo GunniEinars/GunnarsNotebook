@@ -6,6 +6,62 @@
 
 ---
 
+## 0. ATLAS AGENTIC FOUNDATION v1 — FROZEN
+
+**Status:** certified and closed, 2026-09-21, app version `3.58.5`, tag
+`atlas-agentic-foundation-v1-2026-09-21`. High-level baseline:
+[ATLAS_FOUNDATION_V1.md](ATLAS_FOUNDATION_V1.md). Delivery history:
+[ATLAS_EVOLUTION_PLAN.md](ATLAS_EVOLUTION_PLAN.md). Live backlog: [POST_READY_BACKLOG.md](POST_READY_BACKLOG.md).
+
+**Do not reopen the architecture.** No new router, no new assistant, no new executor, no
+intelligence tiers, no workers, no Mission engine rewrite. The next phase is **PM workflow /
+product work** on a new branch (`feature/atlas-pm-workflows`) built *on* these primitives.
+
+### The invariants. Do not accidentally undo one.
+
+1. **One Atlas identity.** Every surface composes from `src/renderer/directives/` via
+   `buildAtlasChatPrompt` / `buildAtlasLoopPrompt` / `buildAtlasAgentPrompt`. Never write a new
+   `You are a …` system prompt; new tools come from `toolSchemas.ts`, never prose.
+2. **One tool executor** — `toolExecutor.ts`. Every mutation, from every surface (chat, autonomous
+   loop, Telegram/API bridge, Routines, approved Mission actions), goes through it. A second
+   executor is how the guards drift apart.
+3. **One Skill executor** — `runSkill()`. One registry, one validator, one renderer. A Skill
+   declares its own `routingHints`; the prompt's routing guidance is rendered from the registry.
+4. **One Mission evaluator**, and **one Activity writer**.
+5. **Canonical project/entity identity.** The application resolves the target; the model never
+   supplies the authoritative id. `ProjectScopeState` is the turn's message-derived scope:
+   `trusted` · `ambiguous` · `explicit_unresolved` · `none`.
+6. **An explicit ambiguous or unresolved project reference vetoes project-scoped writes** for the
+   whole turn. The active project is a legitimate scope **only** when the message carries no
+   conflicting explicit reference. This veto sits *below* the model, in `toolExecutor`, and the
+   deterministic regex fast paths carry the same scope and permission the LLM path does.
+7. **A review/analysis turn cannot mutate the project.** `TurnMutationPolicy` is derived from the
+   user's own message and enforced below the model; project-write tools are not even offered. An
+   explicit write request always wins — do **not** invert this to "no write verb means no writes":
+   Icelandic reports a state change without an imperative (`RFI-ASH er enn í vinnslu`), and that
+   inversion was caught refusing legitimate updates by the native E2E.
+8. **No provider-owned authority.** The provider is a transport. Cloud, Hybrid and Local execute
+   through the same executor with the same guards; routing never changes what a write may touch.
+9. **`wasApplied()` is mutation truth.** A refused write must never be announced as a success, and
+   the refusal sentence "Nothing was changed." is a contract read by `toolExecutor`, `claimCheck`,
+   the action log and the Telegram bridge.
+10. **No model-derived Mission completion.** Completion is deterministic from domain state.
+11. **Provider order is `OpenRouter → Gemini Direct`**, one logical model, **`Gemini 3.1 Flash-Lite`**.
+    Model selection is closed. Cloud chat uses **textual action blocks, never native provider
+    tools** — the surfaces say so explicitly, and bounded retry applies only *before* output begins.
+12. **Local `run_skill` is deliberately not advertised.** The deterministic "Atlas Reviews" surface
+    reaches the same executor with no model call.
+13. **No workers. No blanket Mission permissions.** The only Mission write is an approval-gated
+    `create_follow_up_task`, executed verbatim through `toolExecutor`; approval is per action and
+    never persistent.
+14. **Semantic events are intentionally ephemeral.** An event while the app is closed does not fire
+    later; the Routine/Mission fallback sweep recovers from current database state.
+15. **Authority chain, in order:**
+    `model proposes → application resolves → application authorizes → toolExecutor executes →
+    wasApplied verifies → Activity records truth.`
+
+---
+
 ## 1. HOW TO WORK HERE
 
 - Execute the request. Zero fluff, no unsolicited lectures, code before prose.

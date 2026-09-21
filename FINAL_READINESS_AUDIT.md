@@ -1,5 +1,12 @@
 # FINAL_READINESS_AUDIT
 
+> **HISTORICAL.** This is an independent readiness audit of `v3.53.0`, preserved as evidence.
+> It is **superseded** by Atlas Agentic Foundation v1 certification on 2026-09-21 (`3.58.5`, tag
+> `atlas-agentic-foundation-v1-2026-09-21`). Do not read it as the current state — the findings it
+> records were remediated, and the architecture programme it fed into is closed. Current baseline:
+> [`ATLAS_FOUNDATION_V1.md`](ATLAS_FOUNDATION_V1.md). Do not rewrite this document; its value is that
+> it records what was true at `v3.53.0`.
+
 **Repository:** Gunnars Notebook — v3.53.0
 **Branch:** `audit/stage1-critical-invariants`
 **Head audited:** `f419305` (original pass); **re-audited at `d6452c6`** for P1 closure;

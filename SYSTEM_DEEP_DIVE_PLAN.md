@@ -1,5 +1,11 @@
 # SYSTEM_DEEP_DIVE_PLAN
 
+> **HISTORICAL.** The reconnaissance and remediation record of the deep-dive that led to Atlas
+> Agentic Foundation v1. All stages it describes were implemented and verified; the programme is
+> **superseded** by Foundation v1 certification on 2026-09-21 (`3.58.5`). Preserved as evidence of
+> how the current invariants were derived — do not read it as the current state and do not rewrite
+> it. Current baseline: [`ATLAS_FOUNDATION_V1.md`](ATLAS_FOUNDATION_V1.md).
+
 **Repository:** Gunnars Notebook — v3.53.0 (`32465d2`, 2026-09-11)
 **Pass 1:** reconnaissance, 2026-09-14
 **Pass 2:** adversarial re-verification, 2026-09-14

@@ -1,5 +1,12 @@
 # Atlas Local Worker Benchmark — Delivery 4
 
+> **HISTORICAL — and the rejection still stands.** Superseded by Atlas Agentic Foundation v1
+> certification on 2026-09-21 (`3.58.5`). This benchmark is the evidence for the **"no workers"**
+> invariant: local worker decomposition was measured, rejected, and never built. **Preserve the
+> results** — do not rewrite this document, and do not re-propose a worker pool without new evidence
+> that contradicts them. See [`ATLAS_FOUNDATION_V1.md`](ATLAS_FOUNDATION_V1.md) §4 and the
+> "Deliberately rejected" list in [`ATLAS_EVOLUTION_PLAN.md`](ATLAS_EVOLUTION_PLAN.md).
+
 **Question.** Does decomposing a bounded professional analysis into even smaller,
 application-prepared reasoning jobs materially improve `qwen3.5:4b` judgment, reliability
 and latency?

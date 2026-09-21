@@ -1,9 +1,25 @@
 # Gunnar's Notebook - Architecture Guide
 
+> **Partly historical.** The document-library sections (chunking, RAG, Catch-Up, app-layer
+> preprocessing) remain accurate. **The model and routing sections are superseded** — the tiered
+> model system described below (`phi4-mini` router, `qwen2.5:7b` heavy, `qwen3:4b` worker) and the
+> idle-gated background agents **do not exist** in the shipped application, and the "Fallback Chain"
+> is no longer "local → cloud".
+>
+> The final system is: **one Atlas identity**, **one local text model** (`qwen3.5:4b` on
+> **llama.cpp**, not Ollama), **one cloud model** (`Gemini 3.1 Flash-Lite`, OpenRouter primary →
+> Gemini Direct fallback), and **Local / Cloud / Hybrid** as the three modes — where Hybrid is a
+> router, not a third personality.
+>
+> Authoritative sources: [`ATLAS_FOUNDATION_V1.md`](../ATLAS_FOUNDATION_V1.md) (baseline),
+> [`CLAUDE.md`](../CLAUDE.md) §0 (invariants), [STACK in `AGENTS.md`](../AGENTS.md) (model/provider
+> configuration), [LOCAL_MODE_GUIDE.md](LOCAL_MODE_GUIDE.md) (offline mode).
+
 ## Table of Contents
 1. [Notebook Sources: Chunking & RAG](#notebook-sources-chunking--rag)
 2. [Catch-Up Page Processing](#catch-up-page-processing)
-3. [Application Preprocessing vs AI Load](#application-preprocessing-vs-ai-load)
+3. [Application Preprocessing vs AI Load](#application-preprocessing-vs-ai-load) *(model/routing
+   parts superseded — see the banner above)*
 
 ---
 
@@ -140,49 +156,52 @@ You're right to ask about this. The architecture IS designed to minimize AI mode
 
 ### What the AI Handles (Only When Needed)
 
+There is **no tiered model system**. There is one text model per mode, and the routing decision is
+made in software before inference:
+
 | Task | Model | Why AI Needed |
 |------|-------|---------------|
-| **Intent Classification** | phi4-mini | Understanding user intent |
-| **Document Synthesis** | qwen3:4b / qwen2.5:7b | Reasoning across chunks |
-| **Creative Generation** | qwen2.5:7b-instruct | Writing, formatting |
-| **Vision/OCR** | qwen3-vl:4b | Image understanding |
-| **Complex Reasoning** | qwen2.5:7b-instruct | Multi-step analysis |
+| **Chat / tool use / summaries (local)** | `qwen3.5:4b` on **llama.cpp** | Language and judgement |
+| **The same, on Cloud / Hybrid** | `Gemini 3.1 Flash-Lite` (OpenRouter → Gemini Direct) | Language and judgement, far faster |
+| **Vision / OCR** | `qwen3-vl:4b` · `LightOnOCR-2:1b` on Ollama | Image understanding |
+| **Embeddings** | `nomic-embed-text` on Ollama | Fixed cost, no API calls |
 
-### The Tiered Model System
+The tiered diagram that used to live here (`phi4-mini` router, `qwen3:4b` worker, `qwen2.5:7b`
+heavy) described a system that no longer exists. The current decision is **which runtime**, not
+which tier — and it is made in software, in this order:
 
 ```
-┌─────────────────────────────────────────────────────┐
-│  ULTRA-FAST (0ms)                                   │
-│  Pattern matching, cache hits, rule-based          │
-│  Examples: Help keywords, command parsing          │
-├─────────────────────────────────────────────────────┤
-│  FAST (<1s)                                         │
-│  phi4-mini - Router/Classifier                     │
-│  Examples: Intent classification, routing          │
-├─────────────────────────────────────────────────────┤
-│  MEDIUM (2-3s warm)                                 │
-│  qwen3:4b - Worker (default for most tasks)        │
-│  Examples: Chat, summaries, simple analysis        │
-├─────────────────────────────────────────────────────┤
-│  HEAVY (5-8s warm)                                  │
-│  qwen2.5:7b-instruct - Deep work                   │
-│  Examples: Notebook, CatchUp, document analysis    │
-├─────────────────────────────────────────────────────┤
-│  VISION (on-demand)                                 │
-│  qwen3-vl:4b - Photos, OCR, diagrams               │
-│  Examples: Safety photo analysis, diagram parsing  │
-└─────────────────────────────────────────────────────┘
+1. DETERMINISTIC           (0 ms, no model)
+     regex fast paths · identity/scope preflight · pricing · scheduling
+     · cost arithmetic · the Skills marked `deterministic`
+
+2. ROUTER                  (microseconds, pure)
+     routeTurn — Local / Cloud / Hybrid, from the SHAPE of the work
+     plus the measured local first-token latency
+
+3. LOCAL                   qwen3.5:4b on llama.cpp
+     interactive first token ~100-140 s on CPU
+     Hybrid uses cloud for interactive turns until local is measured
+
+4. CLOUD                   Gemini 3.1 Flash-Lite
+     OpenRouter primary -> Gemini Direct fallback
 ```
+
+The local limits are documented in [`ATLAS_FOUNDATION_V1.md`](../ATLAS_FOUNDATION_V1.md) §4 and the
+Hybrid cold-start rule in §5.
 
 ### Memory Management for AI
 
 The system actively manages AI load:
 
-1. **Context Compression**: Old messages summarized by heavy model, only recent kept verbatim
-2. **Idle Gate**: Background agents only run after 2 minutes of user inactivity
-3. **Token Budgeting**: Strict limits per tier (800 ctx for worker, 8192 for heavy)
-4. **Warmup Strategy**: Models pre-loaded based on predicted need
-5. **Fallback Chain**: Local → Cloud (OpenRouter) with graceful degradation
+1. **Context Compression**: Old messages summarised, only recent kept verbatim
+2. **Urgency-gated loop cadence**: The autonomous loop runs 3 h–35 min apart by urgency, with
+   watcher intervals clamped so a quiet project is still looked at
+3. **Token Budgeting**: One local char budget (`DEFAULT_LOCAL_CONTEXT_CHARS`) with a reserved
+   directive; the slack above the reserve *is* the RAG/summary budget
+4. **Warmup Strategy**: llama.cpp keeps the local model resident; Ollama keep-alive per role
+5. **Fallback Chain**: `OpenRouter → Gemini Direct` (cloud backs up cloud); local is the last resort,
+   and never silently substituted for an explicit cloud choice without saying so
 
 ### Example: Document Analysis Flow
 
@@ -197,9 +216,10 @@ App Layer (No AI):
   5. Search for relevant chunks (hybrid search)
      → Returns 5 most relevant chunks
 
-AI Layer (Heavy model, minimal context):
+AI Layer (one model, minimal context):
   6. Send only 5 relevant chunks (~2000 tokens)
-  7. qwen2.5:7b synthesizes summary
+  7. The configured text model (`qwen3.5:4b` locally, `Gemini 3.1 Flash-Lite` on Cloud/Hybrid)
+     synthesises the summary
   8. show_result tool stores formatted output
 
 Result: Full analysis with only ~20% of content touching the AI
@@ -217,10 +237,11 @@ Result: Full analysis with only ~20% of content touching the AI
 
 With your 32GB RAM setup:
 - **Embeddings**: Cached in SQLite, loaded on demand
-- **Models**: 4B parameter default (qwen3:4b) = ~2.5GB RAM
-- **Heavy model**: 7B (qwen2.5:7b) = ~4.5GB RAM, loaded only when needed
-- **Context**: Compressed automatically to stay within CPU-friendly limits
-- **Agents**: Throttled to never exceed idle CPU thresholds
+- **Text model**: one 4B (`qwen3.5:4b`) served by llama.cpp — there is no second, larger local model
+- **Vision / OCR**: `qwen3-vl:4b` and `LightOnOCR-2:1b`, loaded on demand via Ollama
+- **Context**: Budgeted in characters, with the assembled directive reserved before anything else
+- **Threads**: `--threads` is tuned to ⅔ of physical cores, not `get_physical()`; re-measure with
+  `llama-bench` before changing it
 
 ---
 

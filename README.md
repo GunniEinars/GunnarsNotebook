@@ -35,16 +35,23 @@ rustc --version
 cargo --version
 ```
 
-### Ollama (AI Engine)
+### Local AI
+
+The local **text** model runs on **llama.cpp** (`llama-server`), not Ollama. Ollama serves only
+vision, OCR and embeddings — see [`AGENTS.md`](AGENTS.md) §3 for the full configuration.
 
 ```bash
-# Install from https://ollama.com
-# Pull required models:
-ollama pull qwen3.5:9b             # Primary chat/reasoning (optimized for CPU)
-ollama pull qwen3-vl:4b            # Vision and OCR
+# llama.cpp: download the Qwen3.5-4B Q4_K_M GGUF, then run llama-server on :8080
+# (the app starts and manages llama-server itself; see llama_server_manager.rs)
+
+# Ollama — vision, OCR and embeddings only:
+ollama pull qwen3-vl:4b               # Vision
 ollama pull maternon/LightOnOCR-2:1b  # Document OCR
-ollama pull nomic-embed-text       # Embeddings
+ollama pull nomic-embed-text          # Embeddings
 ```
+
+Cloud is the recommended interactive configuration: `Gemini 3.1 Flash-Lite` via OpenRouter, with
+Gemini Direct as the fallback. See [`ATLAS_FOUNDATION_V1.md`](ATLAS_FOUNDATION_V1.md).
 
 ## Installation
 
@@ -81,26 +88,42 @@ Uses mock IPC for development without Rust backend. **AI models and local file s
 npm run build:tauri
 ```
 
+## Where to start (Atlas)
+
+Atlas is the assistant, and its architecture is **closed and frozen** at *Atlas Agentic Foundation
+v1* (app `3.58.5`, certified 2026-09-21). Read in this order:
+
+1. [`ATLAS_FOUNDATION_V1.md`](ATLAS_FOUNDATION_V1.md) — one page: what is certified, the model and
+   provider configuration, and the safety invariants.
+2. [`CLAUDE.md`](CLAUDE.md) §0 — the invariants a change must not accidentally undo.
+3. [`ATLAS_EVOLUTION_PLAN.md`](ATLAS_EVOLUTION_PLAN.md) — delivery history (closed).
+4. [`POST_READY_BACKLOG.md`](POST_READY_BACKLOG.md) — the only live backlog.
+
+The next phase is **PM workflow / product work**, not architecture.
+
 ## Project Structure
 
 ```
 src/
 ├── renderer/          # React frontend
 │   ├── lib/
-│   │   ├── agentController.ts   # Agent orchestration
-│   │   ├── toolExecutor.ts      # Tool execution
-│   │   ├── ollamaService.ts     # Ollama API client
+│   │   ├── agentController.ts   # Turn orchestration (routing, tools, claims)
+│   │   ├── toolExecutor.ts      # THE tool executor and every write guard
+│   │   ├── atlasRuntime/        # Intent, routing, tool subsetting, turn policy
+│   │   ├── skills/              # Professional procedures (one registry, one executor)
+│   │   ├── autonomousAgent/     # Observation → plan → execute → report
 │   │   ├── models.ts            # Model configuration
 │   │   └── tauriAdapter.ts      # IPC bridge (Tauri)
-│   └── directives/              # Agent prompts
+│   └── directives/              # Atlas's layered prompt directives (identity lives here)
 ├── shared/            # Shared types
 
 src-tauri/
 ├── src/
-│   ├── main.rs          # Tauri entry point
-│   ├── commands.rs      # IPC command handlers
-│   ├── database.rs      # SQLite database
-│   └── ollama_client.rs # Ollama HTTP client
+│   ├── main.rs               # Tauri entry point + generate_handler![]
+│   ├── commands/             # IPC command modules (8 domains)
+│   ├── database.rs           # SQLite schema + migrations
+│   ├── llama_server_manager.rs  # llama.cpp lifecycle
+│   └── ollama_client.rs      # Ollama HTTP client (vision/OCR/embeddings)
 ├── Cargo.toml           # Rust dependencies
 └── tauri.conf.json      # Tauri configuration
 ```

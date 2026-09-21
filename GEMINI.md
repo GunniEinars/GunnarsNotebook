@@ -6,6 +6,27 @@
 
 ---
 
+## 0. ATLAS AGENTIC FOUNDATION v1 — FROZEN
+
+**Status:** certified and closed, 2026-09-21, app version `3.58.5`, tag
+`atlas-agentic-foundation-v1-2026-09-21`. High-level baseline:
+[ATLAS_FOUNDATION_V1.md](ATLAS_FOUNDATION_V1.md). Delivery history:
+[ATLAS_EVOLUTION_PLAN.md](ATLAS_EVOLUTION_PLAN.md). Live backlog: [POST_READY_BACKLOG.md](POST_READY_BACKLOG.md).
+
+**Architecture development is closed.** Do not add a router, an assistant, an executor, a Skill
+engine, intelligence tiers, or a worker pool. The next phase is **PM workflow / product work** on a
+new branch (`feature/atlas-pm-workflows`), built *on* the existing primitives.
+
+**Read [CLAUDE.md](CLAUDE.md) §0 before changing anything in the Atlas layer** — it lists the 15
+invariants that must not be accidentally undone (one identity, one tool executor, one Skill
+executor, one Mission evaluator, one Activity writer, canonical identity, the ambiguous/unresolved
+scope veto, the review-turn write restriction, no provider-owned authority, `wasApplied()` as
+mutation truth, no model-derived Mission completion, `OpenRouter → Gemini Direct` on
+`Gemini 3.1 Flash-Lite`, the local `run_skill` restriction, no workers, no blanket Mission
+permissions, ephemeral semantic events). The Atlas sections below remain accurate and in force.
+
+---
+
 ## 1. HOW TO WORK HERE
 
 - Execute the request. Zero fluff, no unsolicited lectures, code before prose.

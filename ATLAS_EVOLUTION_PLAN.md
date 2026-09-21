@@ -1,12 +1,22 @@
 # Atlas Evolution Plan
 
-**Status:** Delivery 1 (R-1 fix + read-only Atlas Commitments UI) implemented — see "Delivery 1 —
-Results" at the end of this file. Everything past Delivery 1 in the phased sequence (§16, steps D
-onward) is still a plan, not implemented.
-**Branch:** `feature/atlas-evolution`, branched from tag `atlas-verified-ready-2026-09-17`
-(commit `8a8f08f`)
-**Date:** 2026-09-17
-**Author role:** planning pass following the independent round-4 readiness audit
+**Status: COMPLETE — historical document.** Deliveries 1–9 are implemented and the final
+behaviour-hardening / certification pass is closed. **Atlas Agentic Foundation v1 is certified and
+frozen** (2026-09-21, app version `3.58.5`) — see "Atlas Agentic Foundation v1 — COMPLETE" at the end
+of this file. **No Delivery 10 is planned.** The phased sequence in §16 is history, not a backlog:
+the only live backlog is [`POST_READY_BACKLOG.md`](POST_READY_BACKLOG.md), and the high-level baseline
+is [`ATLAS_FOUNDATION_V1.md`](ATLAS_FOUNDATION_V1.md).
+
+Future development is **PM workflow / product work**, which belongs on
+`feature/atlas-pm-workflows`, not on this roadmap. The primitives built here (Skills, Routines,
+semantic events, Missions, Activity/Inbox, approval-gated actions) are what that work is built on.
+
+**Branch:** `feature/atlas-evolution` — complete/frozen. Branched from tag
+`atlas-verified-ready-2026-09-17` (commit `8a8f08f`); tagged
+`atlas-agentic-foundation-v1-2026-09-21` at closure.
+**Date:** 2026-09-17 · closure 2026-09-21
+**Author role:** planning pass following the independent round-4 readiness audit; closed by the
+behaviour-hardening / certification pass.
 **Supersedes:** any earlier "Atlas Improvement Plan" referenced in prior sessions — this document
 replaces it. Do not implement that one; it was written before the readiness audit and does not
 reflect what the audit proved about the 4B's real failure modes or the trusted-project-scope
@@ -2381,6 +2391,108 @@ reported honestly: a failed push is never counted as a delivered message.
 Real PM workflows, on these primitives, in this order of evidence: **deliverable issuance control**
 (proven end to end, zero model calls), then **RFI resolution control** (needs the cloud-preferred
 judgement path exercised in practice), then **weekly register hygiene** (deterministic digest).
+
+---
+
+# Atlas Agentic Foundation v1 — COMPLETE
+
+**Closed:** 2026-09-21 · **Application version:** `3.58.5` · **Baseline tag:**
+`atlas-agentic-foundation-v1-2026-09-21`
+
+This section is the terminal record of the architecture programme. Everything above it is history;
+everything below it is a statement of what was certified, by what evidence, and what was deliberately
+rejected. A one-page summary for a new engineer is
+[`ATLAS_FOUNDATION_V1.md`](ATLAS_FOUNDATION_V1.md).
+
+## Deliveries
+
+**Deliveries 1–9 are complete.** The phased sequence in §16 was executed to its end; the
+readiness-audit remediations it was built on are closed and proven. The **final
+behaviour-hardening / certification pass** — turn authority, Skill routing, Hybrid bootstrap and
+provider token/cost accounting — is complete.
+
+**Architecture development is closed.** No layer is planned, sketched or half-built.
+
+> **No Delivery 10 is planned.**
+
+## Certification
+
+| Surface | Verdict | Notes |
+|---|---|---|
+| **Local** | **CERTIFIED WITH DOCUMENTED LIMITATIONS** | `qwen3.5:4b` on llama.cpp, fully offline. Slow CPU interactive inference (~100–140 s first token); `run_skill` deliberately not advertised (0/16 measured selection); professional analytical judgement limited. Every deterministic app layer stays authoritative, so the failure mode is *nothing*, not silent corruption. |
+| **Cloud** | **CERTIFIED** | Zero provider failures across the certification runs; correct grounding, correct tool use (create, update-by-reference, `list_events`), Skills 10/10 and 10/10, zero unsolicited writes on review turns. |
+| **Hybrid** | **CERTIFIED** | Cold start 1,139 ms (was ~128 s); cloud-worthy work reaches Flash-Lite; deterministic/local paths and explicit Local mode unchanged. |
+
+## Final cloud contract
+
+```text
+Cloud model:
+    Gemini 3.1 Flash-Lite
+
+Primary provider:
+    OpenRouter            google/gemini-3.1-flash-lite
+
+Fallback:
+    Gemini Direct         gemini-3.1-flash-lite
+```
+
+One selected cloud model, no intelligence-tier split. `Gemini 3.8 Flash` was evaluated and **not
+selected** — same pass profile, 2.5–5× slower on action turns, ~2.9× the cost, plus an availability
+failure Flash-Lite did not produce. Model selection is **not** to be reopened.
+
+## What the final pass fixed
+
+- **Active-project grounding.** The cloud live-context builder took no active-project argument at all,
+  so "the project I am looking at" had no referent and Atlas named a sibling project. The assembled
+  context now states the ACTIVE project by name and id, both builders tag the row, and the snapshot
+  cache is keyed on it.
+- **Ambiguous explicit project → write veto.** The real mechanism was *not* a model ignoring an
+  instruction: `checkDirectCRUD`'s regex fast path matched the request, captured the whole remainder
+  of the sentence as a task title, and wrote it to the active project in under 100 ms with **no model
+  involved**. Fixed at both layers — the capture can no longer swallow a trailing clause, and
+  `toolExecutor` refuses any project-scoped write when the turn's `ProjectScopeState` is `ambiguous`
+  or `explicit_unresolved`. The deterministic paths now carry the **same** scope and permission the
+  LLM path does.
+- **Review-turn mutation policy.** A turn that names a review cannot perform project-scoped writes;
+  the policy is derived from the user's own message, enforced below the model, and the write tools are
+  not offered. An explicit write request always wins. (The first, inverted design — "no write verb
+  means no writes" — was caught by the native E2E refusing legitimate Icelandic status reports such
+  as `RFI-ASH er enn í vinnslu`, and corrected.)
+- **Skill routing reliability.** `routingHints` are declared on each Skill definition and rendered
+  into the prompt **from the registry**, so guidance cannot drift from the executor. Measured after:
+  `deadline_review` 10/10, `rfi_impact_review` 10/10, zero unsolicited writes.
+- **Hybrid cold-start behaviour.** Absence of latency evidence is not evidence that local is fast.
+  Interactive Hybrid turns use cloud until the local model has actually been measured.
+- **Provider token/cost accounting.** Three independent defects: no Gemini 3.x pricing existed at all
+  (so every turn was priced at a stale 2024 fallback row — 3.3× low on input, 5× low on output);
+  streamed turns estimated tokens from output length alone; and no input/output split was stored.
+  Fixed with separate input/output rates, provider-reported usage, and the pre-existing `token_count`
+  column. Measured cost now prices at exactly **1.000×** the Flash-Lite rate card.
+- **Provider fallback and exactly-once.** Proven with a controlled provider-level failure seam:
+  primary fails, fallback answers, **one** logical turn produces **one** tool execution and **one**
+  database write. A mid-stream failure is never blindly retried.
+
+## Deliberately rejected
+
+Recorded so they are not re-proposed as gaps:
+
+- **A local worker pool / decomposition.** Benchmark rejected it
+  ([`ATLAS_LOCAL_WORKER_BENCHMARK.md`](ATLAS_LOCAL_WORKER_BENCHMARK.md)): it redistributed failures
+  rather than reducing them, and roughly doubled cost. No worker framework was built.
+- **Local conversational Skill selection.** `run_skill` stays unadvertised locally; the
+  deterministic **Atlas Reviews** surface reaches the same executor with no model call.
+- **A third Mission type, persistent blanket delegation, bulk approval, a Mission DSL.**
+- **A durable event queue.** Semantic events are intentionally ephemeral; the Routine/Mission
+  fallback sweep is the recovery mechanism.
+- **A second executor or a second assistant.** There is exactly one of each, and the Telegram/API
+  path routes into the same renderer executor rather than reimplementing its guards.
+- **Intelligence tiers.** One cloud model, chosen once.
+
+## Where future work goes
+
+**Future work is PM workflow / product development** — new registers, new Skills, new Mission types,
+new UI — not architecture. It belongs on `feature/atlas-pm-workflows`, and every addition must respect
+the invariants in [`ATLAS_FOUNDATION_V1.md`](ATLAS_FOUNDATION_V1.md) §8 and [`CLAUDE.md`](CLAUDE.md).
 
 
 

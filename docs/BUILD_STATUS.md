@@ -1,9 +1,57 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-09-11
-**Version:** 3.52.0
+**Build Date:** 2026-09-21
+**Version:** 3.58.5
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · ESLint 0 errors · unit suite 1273/1273 across 78 files · Rust 72 pass / 4 ignored (`--test-threads=1`) · `lint:ps1` clean · release build via `build.ps1` (NSIS installer produced) · **native harness `test:e2e:tauri` PASS against the built 3.52.0 binary**
+**Status:** ✅ TypeScript 0 errors · unit suite **1962/1962 across 106 files** · Rust **128 pass / 0 fail** (`--test-threads=1`) · `lint:ps1` clean · release build via `build.ps1` (NSIS installer produced) · **all four native harnesses PASS against the built 3.58.5 binary** (`test:e2e:tauri`, failure-injection, Routine→Skill, Atlas E2E — 22 scenarios)
+
+---
+
+## v3.58.5 (2026-09-21) — Atlas Agentic Foundation v1 certified
+
+The architecture programme closes. Local, Cloud and Hybrid are certified, and the behaviour-hardening
+pass that closed the remaining Cloud/Hybrid limitations is in this build. Baseline:
+[ATLAS_FOUNDATION_V1.md](../ATLAS_FOUNDATION_V1.md); history:
+[ATLAS_EVOLUTION_PLAN.md](../ATLAS_EVOLUTION_PLAN.md).
+
+**What a user gets**
+
+- **A reliable, project-aware Atlas.** The assembled context now names the project you actually have
+  open, so "this project" means *this* project — and it no longer answers with a sibling's name.
+- **Local, Cloud and Hybrid modes.** One local model on llama.cpp, one cloud model
+  (`Gemini 3.1 Flash-Lite`), and a Hybrid router that decides per turn.
+- **Hybrid no longer stalls on first use.** An interactive turn with no local latency history used to
+  spend ~128 seconds on the CPU model; it now answers in about a second and switches to local once
+  the local model has been measured.
+- **Background commitments and Routines** — recurring work that runs on its own cadence.
+- **Semantic watches** — a commitment that reacts to what actually happened in the project, with a
+  durable trace even when the external push fails.
+- **Missions** — `rfi_resolution` and `deliverable_issuance`; completion is decided by project state,
+  never by the model.
+- **Activity and Inbox** — what Atlas did and noticed, with acknowledgment kept distinct from
+  resolution.
+- **Approval-gated follow-up actions** — a Mission can propose exactly one `create_follow_up_task`,
+  with the exact arguments frozen and revalidated at approval; nothing is blanket-authorised.
+- **Provider fallback** — `OpenRouter → Gemini Direct` for provider-level failure, proven not to
+  duplicate an executed mutation.
+- **Improved Cloud grounding and Skill execution** — the two professional procedures
+  (`deadline_review`, `rfi_impact_review`) are now invoked reliably, and a review request can no
+  longer turn into an unrequested write.
+
+**Notable fixes in this build**
+
+- Native function-call failures (`MALFORMED_FUNCTION_CALL` / `finish_reason=error`) that failed
+  roughly one in three action-shaped turns on **both** providers: the surfaces now state that native
+  function calling is invalid, and a bounded retry covers only failures *before* any output.
+- `list_events` sent `YYYY-MM-DD` strings to a command that takes epoch milliseconds.
+- An ambiguous project reference could still write to the active project — the culprit was the
+  no-model regex fast path, not the model.
+- A review-only turn could create an unrequested risk.
+- Gemini cost accounting was materially wrong (no Gemini 3.x pricing existed, streams counted output
+  only, and no input/output split was stored).
+
+Full detail: the `v3.58.5` entry in the project's git history and
+[`ATLAS_EVOLUTION_PLAN.md`](../ATLAS_EVOLUTION_PLAN.md) → "Atlas Agentic Foundation v1 — COMPLETE".
 
 ---
 
