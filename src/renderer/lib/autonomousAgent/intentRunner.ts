@@ -83,8 +83,14 @@ async function conditionStillHolds(
 
     case 'deliverable_not_issued': {
       if (!target) return { holds: true, why: 'no target recorded — treated as unconditional' };
-      const dels = (await tauriAdapter.invoke<any[]>('deliverable_list', {}).catch(() => [])) || [];
-      const del = dels.find((d) => d.id === target);
+      // `deliverable_get`, not `deliverable_list {}` — `deliverable_list`
+      // REQUIRES projectId (its Rust signature has no "all projects" mode), so
+      // the old call threw, was caught into an empty array, and every deferred
+      // reminder read as "the deliverable no longer exists" and expired
+      // silently: a commitment the user asked for, dropped with no notice.
+      const del = await tauriAdapter
+        .invoke<any>('deliverable_get', { id: target })
+        .catch(() => null);
       if (!del) return { holds: false, why: 'the deliverable no longer exists' };
       // The old set looked for 'issued', which is not a deliverable status at
       // all, and omitted 'delivered', which is — so a DELIVERED deliverable never

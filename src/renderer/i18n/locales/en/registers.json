@@ -523,6 +523,8 @@
   "noRfisMatchFilters": "No RFIs match your filters.",
   "noRfisYet": "No RFIs yet. Create your first one.",
   "loadFailed": "Could not load this register.",
+  "riskProjectRequiredTitle": "Choose a project first",
+  "riskProjectRequiredDetail": "A risk belongs to one project. Pick a project in the filter (or open the project's Risks tab) before adding one.",
   "selectedCount": "{{n}} selected",
   "deselectAll": "Deselect all",
   "selectAll": "Select all",

@@ -270,3 +270,16 @@ export function normalizeProjectStatus(raw: string | null | undefined): ProjectS
     ongoing: 'active',
   });
 }
+
+/**
+ * PRIORITIES — the same lesson as statuses, one rank up.
+ *
+ * The tool schema advertised `urgent` for RFIs and deliverables while every UI
+ * renders `critical`, so an Atlas-created RFI landed in a priority its own
+ * register could not label or filter (and the task schema omitted `critical`,
+ * which the task dialog has always offered). A vocabulary belongs beside the
+ * register's own values; these are the values each surface can actually render.
+ */
+export const TASK_PRIORITIES = ['urgent', 'critical', 'high', 'medium', 'low'] as const;
+export const RFI_PRIORITIES = ['low', 'medium', 'high', 'critical'] as const;
+export const DELIVERABLE_PRIORITIES = ['low', 'medium', 'high', 'critical'] as const;

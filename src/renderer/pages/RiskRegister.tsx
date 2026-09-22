@@ -386,6 +386,15 @@ export function RiskRegister({ projectId }: Props) {
         emitDataChanged({ type: 'risk', action: 'update', id: editingRisk.id, projectId: editingRisk.projectId });
         toastSuccess(t('registers:riskUpdated'));
       } else {
+        // A risk created while the filter says "All projects" has no project to
+        // belong to. Writing `projectId: ''` produced a row that no project
+        // register, no Pulse and no hand-over could ever show — invisible, and
+        // therefore effectively lost. Refuse instead of inventing an owner.
+        const targetProjectId = (data.projectId || '').trim();
+        if (!targetProjectId) {
+          toastError(t('registers:riskProjectRequiredTitle'), t('registers:riskProjectRequiredDetail'));
+          return;
+        }
         const created = await tauriAdapter.invoke<any>('risk:create', { data });
         emitDataChanged({ type: 'risk', action: 'create', id: created?.id || '', projectId: data.projectId });
         toastSuccess(t('registers:riskAdded'));
@@ -437,7 +446,18 @@ export function RiskRegister({ projectId }: Props) {
       const outcome = await applyToSelection(selectedIds, (id) =>
         tauriAdapter.invoke('risk:update', { id, data: { status } })
       );
-      emitDataChanged({ type: 'risk', action: 'update', id: '' });
+      // Per-row events with the real id and the before/after status, so a
+      // Mission watching one of these risks sees the transition. A single
+      // `id: ''` update told every listener nothing.
+      const attempted = [...selectedIds];
+      const succeededIds = attempted.filter((id) => !outcome.failedIds.includes(id));
+      for (const id of succeededIds) {
+        const before = risks.find((r) => r.id === id);
+        emitDataChanged(
+          { type: 'risk', action: 'update', id, projectId: before?.projectId },
+          { previous: { status: before?.status }, current: { status } }
+        );
+      }
 
       const partial = describePartialFailure(outcome);
       if (partial) {

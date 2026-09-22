@@ -42,6 +42,9 @@ import {
   normalizeProjectStatus,
   SUBMITTAL_TERMINAL_STATUSES,
   DELIVERABLE_TERMINAL_STATUSES,
+  TASK_PRIORITIES,
+  RFI_PRIORITIES,
+  DELIVERABLE_PRIORITIES,
 } from '../lib/registerStatus';
 import { TASK_STATUSES } from '../lib/taskStatus';
 import { EMAIL_STATUSES, EMAIL_URGENCIES } from '../lib/emailStatus';
@@ -60,6 +63,9 @@ const EXPECTED: Record<string, readonly string[]> = {
   create_deliverable: DELIVERABLE_STATUSES,
   update_deliverable: DELIVERABLE_STATUSES,
   update_rfi: RFI_STATUSES,
+  // The read tool now advertises the register's own vocabulary — it used to
+  // describe `open`, which no RFI has ever held.
+  list_rfis: RFI_STATUSES,
   create_risk: RISK_STATUSES,
   update_risk: RISK_STATUSES,
   create_transmittal: TRANSMITTAL_STATUSES,
@@ -302,5 +308,72 @@ describe('the shared type describes every status a row can hold', () => {
     }
     // 'archived' is what lets work be shelved without counting as completed.
     expect(declared).toContain('archived');
+  });
+});
+
+/**
+ * PRIORITIES — the same fracture as statuses, one rank up, found by the
+ * 3.64.0 audit: the schemas advertised `urgent` for RFIs and deliverables
+ * while every UI renders `critical` (so an Atlas-created row landed in a
+ * priority its own register could not label or filter), and the task schema
+ * omitted `critical`, which the task dialog has always offered.
+ */
+describe('every register advertises exactly the priorities it can render', () => {
+  const tools = getChatTools() as any[];
+  /**
+   * `update_tasks` carries its priorities inside the batch item schema
+   * (`updates.items.properties.priority`), so the path is part of the case.
+   */
+  const enumAt = (tool: string, path: string): string[] => {
+    const t = tools.find((x) => x.function.name === tool);
+    expect(t, `${tool} not advertised`).toBeTruthy();
+    let node: any = t.function.parameters.properties;
+    for (const step of path.split('.')) node = node?.[step];
+    expect(Array.isArray(node), `${tool}.${path} has no enum`).toBe(true);
+    return node;
+  };
+
+  const cases: Array<[string, string, string[]]> = [
+    ['create_task', 'priority.enum', [...TASK_PRIORITIES]],
+    ['update_task', 'priority.enum', [...TASK_PRIORITIES]],
+    ['update_tasks', 'updates.items.properties.priority.enum', [...TASK_PRIORITIES]],
+    ['create_rfi', 'priority.enum', [...RFI_PRIORITIES]],
+    ['create_deliverable', 'priority.enum', [...DELIVERABLE_PRIORITIES]],
+    ['update_deliverable', 'priority.enum', [...DELIVERABLE_PRIORITIES]],
+  ];
+
+  for (const [tool, path, expected] of cases) {
+    it(`${tool} advertises the register's own priorities`, () => {
+      expect(enumAt(tool, path).slice().sort()).toEqual(expected.slice().sort());
+    });
+  }
+
+  it('no priority enum in the schema file is a literal list', () => {
+    // The derivation must be real, not pasted back as values — the same rule
+    // the status enums follow.
+    const src = fs.readFileSync(path.resolve(__dirname, '..', 'lib', 'toolSchemas.ts'), 'utf8');
+    const literalPriority = /priority:\s*\{[^}]*enum:\s*\[\s*'[a-z]+'/g;
+    expect(src.match(literalPriority) || []).toEqual([]);
+  });
+});
+
+describe('the shared type describes every priority a row can hold', () => {
+  const SRC_SHARED = fs.readFileSync(
+    path.resolve(__dirname, '..', '..', 'shared', 'types', 'index.ts'),
+    'utf8'
+  );
+  const unionOf = (name: string) => {
+    const m = SRC_SHARED.match(new RegExp('export type ' + name + '\\s*=([^;]*);'));
+    expect(m, name + ' not found').toBeTruthy();
+    return (m![1].match(/'[^']+'/g) || []).map((s) => s.slice(1, -1));
+  };
+
+  it('DeliverablePriority covers every value DELIVERABLE_PRIORITIES holds', () => {
+    const declared = unionOf('DeliverablePriority');
+    for (const p of DELIVERABLE_PRIORITIES) {
+      expect(declared, `DeliverablePriority is missing '${p}'`).toContain(p);
+    }
+    // `urgent` is NOT a deliverable priority; advertising it was the defect.
+    expect(declared).not.toContain('urgent');
   });
 });

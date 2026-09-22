@@ -57,6 +57,11 @@ vi.mock('../lib/tauriAdapter', () => ({
       if (cmd === 'task:get') return tasks[args.id] ?? null;
       if (cmd === 'rfi:list') return rfis;
       if (cmd === 'deliverable_list') return deliverables;
+      // The condition reads ONE row by id: `deliverable_list` REQUIRES
+      // projectId (no "all projects" mode), so the old `{}` call threw, was
+      // caught into an empty array, and every reminder about a live deliverable
+      // expired as "no longer exists".
+      if (cmd === 'deliverable_get') return deliverables.find((d) => d.id === args.id) ?? null;
       if (cmd === 'event:get') return events[args.id] ?? null;
       if (cmd === 'project:get') return projects[args.id] ?? null;
       if (cmd === 'telegram:sendPush') { pushed.push(args.text); return true; }

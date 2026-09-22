@@ -1417,9 +1417,18 @@ pub fn deliverable_get_summary(project_id: String) -> Result<DeliverableSummary,
             _ => {}
         }
 
-        // Overdue check
+        // Overdue check.
+        //
+        // The terminal set is `registerStatus.ts`'s — delivered | approved |
+        // cancelled — which is the ONE definition the loop's urgency score, the
+        // hand-over PDF, `isOverdueDeliverable` and the reminder condition all
+        // read. This summary left `approved` out, so the dashboard counted
+        // approved-and-past-due work as overdue on the same page that the
+        // register's own badge called finished. Compared lowercased because the
+        // column is free text (`Approved` is a value a model can write).
         if let Some(due) = planned_due {
-            if due < now && status != "delivered" && status != "cancelled" {
+            let terminal = matches!(status.to_lowercase().as_str(), "delivered" | "approved" | "cancelled");
+            if due < now && !terminal {
                 summary.overdue += 1;
             }
         }

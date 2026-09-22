@@ -538,6 +538,76 @@ pub fn contact_extract_from_registers() -> Result<usize, String> {
 }
 
 #[cfg(test)]
+mod rfi_create_tests {
+    //! A response carried INTO creation must survive.
+    //!
+    //! The register's own form offers "response" at create time (and the CSV
+    //! import maps an answer column), while `rfi_create` hardcoded an empty
+    //! answer — the text vanished and the write reported success. The INSERT
+    //! also carries 21 placeholders against a 21-column list, which is the
+    //! second half of the bug this test pins: the first fix shipped with 22
+    //! parameters and only the native working-day harness caught it.
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_response_given_at_creation_is_stored_and_timestamps_the_answer() {
+        let path_buf = std::env::temp_dir().join(format!("gn_rfi_create_{}.db", std::process::id()));
+        let path = path_buf.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        database::init_database(path).unwrap_or_else(|e| panic!("init db: {}", e));
+        {
+            // rfis.project_id is a real FK — the row has to exist.
+            let guard = database::get_connection();
+            let conn = guard.as_ref().unwrap();
+            conn.execute(
+                "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES ('p1','Menningarhús','active',0,0)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let created = rfi_create(json!({
+            "projectId": "p1",
+            "rfiNo": "RFI-031",
+            "subject": "Ítrekun: Breytingar á samningi",
+            "status": "answered",
+            "response": "Samningurinn er endurskoðaður."
+        }))
+        .expect("rfi_create succeeds");
+
+        assert_eq!(created.response, "Samningurinn er endurskoðaður.");
+        assert!(created.answered_at.is_some(), "an answered RFI records when it was answered");
+
+        let read_back = rfi_get(created.id.clone()).expect("read back").expect("row exists");
+        assert_eq!(read_back.response, created.response);
+        assert_eq!(read_back.answered_at, created.answered_at);
+    }
+
+    #[test]
+    fn an_rfi_created_without_a_response_has_no_answer_timestamp() {
+        let path_buf = std::env::temp_dir().join(format!("gn_rfi_create_none_{}.db", std::process::id()));
+        let path = path_buf.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        database::init_database(path).unwrap_or_else(|e| panic!("init db: {}", e));
+        {
+            let guard = database::get_connection();
+            let conn = guard.as_ref().unwrap();
+            conn.execute(
+                "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES ('p1','Menningarhús','active',0,0)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let created = rfi_create(json!({ "projectId": "p1", "rfiNo": "RFI-004", "subject": "Opinn" }))
+            .expect("rfi_create succeeds");
+        assert_eq!(created.response, "");
+        assert!(created.answered_at.is_none());
+    }
+}
+
+#[cfg(test)]
 mod contact_extraction_tests {
     use super::*;
     use crate::database;
@@ -692,13 +762,20 @@ pub fn rfi_create(data: serde_json::Value) -> Result<Rfi, String> {
     let now = chrono::Utc::now().timestamp_millis();
     let id = Uuid::new_v4().to_string();
 
+    // A response typed at creation is the ordinary case when an answered RFI is
+    // being recorded (or imported from CSV): the form offers the field, the
+    // spreadsheet has the column, and this command used to hardcode an empty
+    // answer — the text disappeared while the write reported success. The
+    // timestamp is stamped under the same rule `rfi_update` uses.
+    let response = data.get("response").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
     let rfi = Rfi {
         id: id.clone(),
         project_id: data.get("projectId").and_then(|v| v.as_str()).map(|s| s.to_string()),
         rfi_number: data.get("rfiNo").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         subject: data.get("subject").and_then(|v| v.as_str()).unwrap_or("Untitled RFI").to_string(),
         question: data.get("question").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        response: String::new(),
+        response: response.clone(),
         spec_ref: data.get("specRef").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         category: data.get("category").and_then(|v| v.as_str()).unwrap_or("other").to_string(),
         status: data.get("status").and_then(|v| v.as_str()).unwrap_or("draft").to_string(),
@@ -708,7 +785,7 @@ pub fn rfi_create(data: serde_json::Value) -> Result<Rfi, String> {
         assigned_to: data.get("assignedTo").and_then(|v| v.as_str()).map(|s| s.to_string()),
         date_raised: data.get("dateRaised").and_then(|v| v.as_i64()),
         due_date: data.get("responseDue").and_then(|v| v.as_i64()),
-        answered_at: None,
+        answered_at: if response.trim().is_empty() { None } else { Some(now) },
         cost_impact: data.get("costImpact").and_then(|v| v.as_bool()).unwrap_or(false),
         cost_note: data.get("costNote").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         tags: vec![],
@@ -736,7 +813,7 @@ pub fn rfi_create(data: serde_json::Value) -> Result<Rfi, String> {
             &rfi.date_raised,
             &rfi.due_date,
             &rfi.answered_at,
-            &"",
+            &response,
             &cost_impact_int,
             &rfi.cost_note,
             &"[]",
@@ -828,8 +905,12 @@ pub fn rfi_update(id: String, data: serde_json::Value) -> Result<Rfi, String> {
             data.get("raisedBy").and_then(|v| v.as_str()).unwrap_or(&current.raised_by),
             data.get("sentTo").and_then(|v| v.as_str()).unwrap_or(&current.sent_to),
             data.get("assignedTo").and_then(|v| v.as_str()).map(|s| s.to_string()).or(current.assigned_to),
-            data.get("dateRaised").and_then(|v| v.as_i64()).or(current.date_raised),
-            data.get("responseDue").and_then(|v| v.as_i64()).or(current.due_date),
+            // Same three-state rule as task dates (`update_date_field`): absent
+            // keeps, explicit null/empty clears, a number or ISO date sets. The
+            // old `.or(current)` meant emptying the response-date picker in the
+            // RFI form silently kept the old deadline.
+            super::entities::update_date_field(&data, "dateRaised", current.date_raised, false)?,
+            super::entities::update_date_field(&data, "responseDue", current.due_date, true)?,
             answered_at,
             response,
             cost_impact_int,

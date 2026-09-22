@@ -31,6 +31,9 @@ import {
   TRANSMITTAL_STATUSES,
   SUBMITTAL_STATUSES,
   CHANGE_ORDER_STATUSES,
+  TASK_PRIORITIES,
+  RFI_PRIORITIES,
+  DELIVERABLE_PRIORITIES,
 } from './registerStatus';
 import { EMAIL_STATUSES, EMAIL_URGENCIES } from './emailStatus';
 import { INTERFACE_STATUSES, MILESTONE_STATUSES } from './coordination/types';
@@ -237,7 +240,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           description: { type: 'string', description: 'Task description' },
           priority: {
             type: 'string',
-            enum: ['urgent', 'high', 'medium', 'low'],
+            enum: [...TASK_PRIORITIES],
             description: 'Task priority',
           },
           status: {
@@ -309,7 +312,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           description: { type: 'string', description: 'New description' },
           priority: {
             type: 'string',
-            enum: ['urgent', 'high', 'medium', 'low'],
+            enum: [...TASK_PRIORITIES],
           },
           status: {
             type: 'string',
@@ -448,7 +451,7 @@ const CHAT_TOOLS: ToolSchema[] = [
                   type: 'string',
                   enum: [...TASK_STATUSES],
                 },
-                priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
+                priority: { type: 'string', enum: [...TASK_PRIORITIES] },
                 dueDate: { type: 'string', description: 'New due date, YYYY-MM-DD' },
                 startDate: { type: 'string', description: 'New start date, YYYY-MM-DD' },
                 assignee: { type: 'string' },
@@ -481,7 +484,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           priority: {
             type: 'string',
-            enum: ['urgent', 'high', 'medium', 'low'],
+            enum: [...TASK_PRIORITIES],
           },
         },
       },
@@ -1292,7 +1295,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           raisedBy: { type: 'string', description: 'Person raising the RFI' },
           sentTo: { type: 'string', description: 'Recipient (architect, engineer, client)' },
           responseDue: { type: 'string', description: 'Response due date (YYYY-MM-DD)' },
-          priority: { type: 'string', enum: ['low', 'medium', 'high', 'urgent'], description: 'Priority level' },
+          priority: { type: 'string', enum: [...RFI_PRIORITIES], description: 'Priority level' },
           costImpact: { type: 'boolean', description: 'Whether there is a potential cost impact' },
           projectId: { type: 'string', description: 'Project ID (use if known)' },
           _projectName: {
@@ -1329,6 +1332,11 @@ const CHAT_TOOLS: ToolSchema[] = [
           // `submitted`, `under_review` and `rejected`, which it does use.
           status: { type: 'string', enum: [...RFI_STATUSES] },
           response: { type: 'string', description: 'Written response received' },
+          // Writable, because the ÍST 35 response deadline is the number the
+          // whole RFI workflow turns on and correcting it was impossible:
+          // `responseDue` could be set at creation and never fixed.
+          responseDue: { type: 'string', description: 'Response deadline as YYYY-MM-DD' },
+          priority: { type: 'string', enum: [...RFI_PRIORITIES], description: 'Priority level' },
           costImpact: { type: 'boolean' },
           costNote: { type: 'string', description: 'Cost impact notes' },
         },
@@ -1344,7 +1352,14 @@ const CHAT_TOOLS: ToolSchema[] = [
         type: 'object',
         properties: {
           projectId: { type: 'string', description: 'Project ID to filter by' },
-          status: { type: 'string', description: 'Filter by status (open, answered, closed)' },
+          // The register's own vocabulary. This said `open`, which no RFI has
+          // ever held (the RFI register writes draft/submitted/under_review/
+          // answered/closed/rejected), so a filtered read returned nothing.
+          status: {
+            type: 'string',
+            enum: [...RFI_STATUSES],
+            description: 'Filter by status',
+          },
         },
       },
     },
@@ -1799,7 +1814,7 @@ const CHAT_TOOLS: ToolSchema[] = [
             type: 'string',
             enum: [...DELIVERABLE_STATUSES],
           },
-          priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
+          priority: { type: 'string', enum: [...DELIVERABLE_PRIORITIES] },
           plannedDue: { type: 'string', description: 'Planned delivery date, YYYY-MM-DD' },
           plannedStart: { type: 'string', description: 'Planned start date, YYYY-MM-DD' },
           division: { type: 'string', description: 'Discipline, e.g. BUR, LAG, RAF, ARK' },
@@ -1832,7 +1847,7 @@ const CHAT_TOOLS: ToolSchema[] = [
             type: 'string',
             enum: [...DELIVERABLE_STATUSES],
           },
-          priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
+          priority: { type: 'string', enum: [...DELIVERABLE_PRIORITIES] },
           plannedDue: { type: 'string', description: 'New planned delivery date, YYYY-MM-DD' },
           plannedStart: { type: 'string', description: 'New planned start date, YYYY-MM-DD' },
           notes: { type: 'string' },

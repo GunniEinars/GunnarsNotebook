@@ -909,7 +909,7 @@ pub fn task_get(id: String) -> Result<Option<Task>, String> {
 ///
 /// An unparseable value is an ERROR, not a silent keep: a write that refuses is
 /// recoverable, a write that quietly discards the user's edit is not.
-fn update_date_field(
+pub(crate) fn update_date_field(
     data: &serde_json::Value,
     key: &str,
     current: Option<i64>,

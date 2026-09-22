@@ -53,6 +53,7 @@ import {
   normalizeSubmittalStatus,
   normalizeChangeOrderStatus,
   isPendingChangeOrder,
+  RFI_PRIORITIES,
 } from './registerStatus';
 import {
   EMAIL_STATUSES,
@@ -4923,7 +4924,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         case 'update_rfi': {
-          const { status: rfiStatus, response: rfiResponse, costImpact: rfiCostImpact, costNote: rfiCostNote } = toolCall.args;
+          const { status: rfiStatus, response: rfiResponse, costImpact: rfiCostImpact, costNote: rfiCostNote, responseDue: rfiResponseDue, priority: rfiPriority } = toolCall.args;
           const rfiTarget = await resolveRegisterTarget({
             channel: 'rfi:list',
             entityLabel: 'RFI',
@@ -4949,6 +4950,36 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (rfiResponse) updates.response = rfiResponse;
           if (rfiCostImpact !== undefined) updates.costImpact = rfiCostImpact;
           if (rfiCostNote) updates.costNote = rfiCostNote;
+          // The ÍST 35 response deadline was write-once: it could be set at
+          // creation and never corrected, so "fresturinn er 12. október, ekki
+          // 5." had no route through Atlas at all. The date goes through
+          // `normalizeDate` and the Rust side validates it (ISO or epoch, and
+          // an unparseable value is refused rather than silently kept).
+          if (rfiResponseDue !== undefined) {
+            const normalizedDue = normalizeDate(rfiResponseDue);
+            if (normalizedDue === undefined) {
+              return {
+                content: `Date "${rfiResponseDue}" is not a date I can write. Nothing was changed.`,
+                metadata: { notApplied: true },
+              };
+            }
+            updates.responseDue = normalizedDue;
+          }
+          // Priority is a real register value, so it resolves against the same
+          // vocabulary the form renders — an unknown one is refused, never
+          // written into a chip no page can label.
+          if (rfiPriority) {
+            const resolvedPriority = RFI_PRIORITIES.includes(String(rfiPriority).toLowerCase() as any)
+              ? String(rfiPriority).toLowerCase()
+              : null;
+            if (!resolvedPriority) {
+              return {
+                content: `"${rfiPriority}" is not an RFI priority. Valid values: ${RFI_PRIORITIES.join(', ')}. Nothing was changed.`,
+                metadata: { notApplied: true },
+              };
+            }
+            updates.priority = resolvedPriority;
+          }
           // An update that changes nothing is not an action — same rule as
           // update_task. The resolved row is already in hand, so this costs
           // nothing and stops a pointless write, a spurious data-changed event
