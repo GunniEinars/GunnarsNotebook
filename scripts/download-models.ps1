@@ -1,5 +1,10 @@
 # Model Download Script for Verkis Project Management
 # Downloads Phi-3.5-mini, Qwen2.5-14B, and Qwen2.5-7B GGUF models from Hugging Face
+#
+# LEGACY (pre-3.44 model names). The supported local main model today is
+# Qwen3.5-4B-Q4_K_M.gguf from unsloth/Qwen3.5-4B-GGUF -- see MODELS_README.md
+# section 1. Verify any downloaded model against the trusted hash with:
+#   node scripts/verify-model.mjs
 
 param(
     [string]$OutputDir = "./models",

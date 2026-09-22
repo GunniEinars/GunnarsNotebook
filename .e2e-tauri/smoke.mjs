@@ -618,16 +618,19 @@ async function main() {
     // Locating the element is not enough — the panel's body animates in via
     // Framer Motion (height 0 -> auto, 0.2s), and `getText()` on an element
     // mid-transition can return "" even though the element already exists
-    // in the DOM with the right attributes. Poll for non-empty text rather
-    // than a fixed sleep tied to one hardcoded animation duration.
+    // in the DOM with the right attributes. Poll for the COMPLETE row rather
+    // than merely a non-empty one — `length > 0` is satisfied as soon as the
+    // title paints, so the project-name assertion below could read a
+    // half-rendered row and go red at random (the same fix the Routine poll
+    // below already carries).
     const rowSelector = By.css(`[data-testid="atlas-commitment-row"][data-intent-id="${intent.id}"]`);
     let rowText = '';
     await driver.wait(async () => {
       const els = await driver.findElements(rowSelector);
       if (els.length === 0) return false;
       rowText = await els[0].getText();
-      return rowText.length > 0;
-    }, 20000, 'the seeded scheduled intent did not render (with text) in Atlas Commitments');
+      return rowText.includes('E2E — Fylgjast með steypuprófunum') && rowText.includes('E2E Smoke Project');
+    }, 20000, 'the seeded scheduled intent did not render (title and project) in Atlas Commitments');
     if (!rowText.includes('E2E — Fylgjast með steypuprófunum')) {
       throw new Error(`commitment row rendered without its title: ${JSON.stringify(rowText)}`);
     }

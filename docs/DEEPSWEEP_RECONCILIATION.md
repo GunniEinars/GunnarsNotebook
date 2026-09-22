@@ -365,12 +365,37 @@ repository.
 Targeted security regressions re-run: `domSinks`, `continuityAndRecovery`,
 `exportSecurity`, `noSelfRecursiveHelpers` — 28 tests, all passing.
 
-## 13. Release facts
+## 13. Release facts (at reconciliation)
 
-* Version: **3.64.2**
+* Version: **3.64.2** — the reconciliation release; the production freeze is
+  **3.64.3** (see the final handoff addendum)
 * Commit: *(set by the release commit that carries this document, branch
   `feature/atlas-pm-workflows`; the repository's post-commit hook pushes it)*
 * Branch: `feature/atlas-pm-workflows`
 * Release artifact: `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.64.2_x64-setup.exe`
 * Ledger: `docs/deepsweep-ledger-2026-09-22.csv` (480 rows)
 * DeepSweep auto-fix: not used. Telemetry: disabled.
+
+---
+
+## 14. Final handoff addendum — 2026-09-22, release 3.64.3
+
+The stale Agent Manager worktree `.kilo/worktrees/dear-mango` (a second full
+checkout, detached at an ancestor of HEAD, zero unique commits, clean, and used
+by no session) was removed with `git worktree remove` + `git worktree prune`
+before the freeze. That removed every duplicate finding the scanner reported
+from it, and the 200-file review cap now covers canonical files only.
+
+A full union rescan of the frozen source with the same engine and rules reports
+**204 findings** — the identical rule set dispositioned above, with **no new root
+cause**: 43 http-to-https, 41 zip-slip, 40 sql-injection-raw, 36 insecure-random,
+27 DS-PI-006, 4 eval-usage, 4 sql-injection-string-concat, 3 xss-innerhtml (test
+scaffolding only), and one each of DS-EXFIL-002, insecure-cors, DS-PI-007,
+function-constructor, DS-SEC-007 and ssrf-fetch. The difference from the tables
+above is the removed worktree duplicates plus the two test-fixture strings in
+`domSinks.test.ts`, which now assemble the sink text instead of spelling it out;
+production code has carried zero DOM string sinks since 3.64.2.
+
+Every file added in 3.64.3 (`scripts/models.manifest.json`,
+`scripts/verify-model.mjs`, `src/renderer/tests/modelIntegrity.test.ts`,
+`MODELS_README.md`) scans at zero findings, as does this document.

@@ -41,7 +41,21 @@ You do not start it by hand.
    (or set `GNN_LLAMA_SERVER_EXE`). Build **b10453 or newer is required** — Qwen3.5 uses
    Gated-DeltaNet operators that older builds cannot load.
 2. Put the GGUF in `%USERPROFILE%\Llama.cpp\models\Qwen3.5-4B-Q4_K_M.gguf`
-   (or set `GNN_GGUF_MODEL_PATH`).
+   (or set `GNN_GGUF_MODEL_PATH`). Download it from the publisher,
+   [`unsloth/Qwen3.5-4B-GGUF`](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF).
+3. **Verify the GGUF before first use.** Model weights are code as far as this app is
+   concerned — llama-server loads them straight into the process:
+
+   ```powershell
+   node scripts/verify-model.mjs
+   ```
+
+   The trusted SHA-256 lives in `scripts/models.manifest.json` — the publisher's own
+   Hugging Face LFS hash, recorded with the date it was fetched. The script finds the
+   model the app would actually load, hashes it, and on any mismatch **renames the file
+   to `<name>.corrupt-<timestamp>`** so llama-server cannot load unverified weights.
+   Never restore a quarantined file: delete it and re-download. `--list` shows the
+   pinned values and `--keep` reports a mismatch without renaming.
 
 `constants::default_gguf_model_path()` searches newest-first and falls back to the previous
 Qwen3-4B / Qwen2.5-7B GGUFs, so a missing new model degrades to a working app rather than a

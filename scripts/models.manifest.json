@@ -1,0 +1,23 @@
+{
+  "_comment": "Trusted SHA-256 values for the supported local main models. Each sha256 is the publisher's own Hugging Face LFS object id (the SHA-256 of the file bytes), fetched from the Hugging Face API for the publisher repo below. NEVER invent, guess or hand-edit a hash: if the model repo or file changes, re-fetch the hash from the publisher and record it here with the date. Verify a downloaded model with: node scripts/verify-model.mjs",
+  "_fetched": "2026-09-22",
+  "publisher": "unsloth/Qwen3.5-4B-GGUF",
+  "models": [
+    {
+      "name": "Qwen3.5-4B-Q4_K_M.gguf",
+      "supported": true,
+      "preferred": true,
+      "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf",
+      "size": 2740937888,
+      "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
+    },
+    {
+      "name": "Qwen3.5-4B-Q5_K_M.gguf",
+      "supported": true,
+      "preferred": false,
+      "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q5_K_M.gguf",
+      "size": 3143656608,
+      "sha256": "8814232b85594dcd46c50e5b8b29324a7efe9e746edbe8a3d1df3d3fce7aad39"
+    }
+  ]
+}
