@@ -1,0 +1,5443 @@
+{
+  "today": "2026-09-22",
+  "weekday": "Tue",
+  "project": {
+    "id": "p-menning",
+    "name": "Menningarhús í Skagafirði",
+    "nr": "25150001"
+  },
+  "cases": [
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-031 er svarað.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-031 → answered. answered: \"svarað\" is the state the register writes; \"submitted\" is what an RFI is BEFORE an answer.",
+      "id": "c001"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-004 hefur verið svarað.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-004"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-004 → answered. answered: \"svarað\" is the state the register writes; \"submitted\" is what an RFI is BEFORE an answer.",
+      "id": "c002"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Búið er að svara RFI-008.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-008"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-008 → answered. answered: \"svarað\" is the state the register writes; \"submitted\" is what an RFI is BEFORE an answer.",
+      "id": "c003"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Svar liggur fyrir á RFI-031.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-031 → answered. answered: \"svarað\" is the state the register writes; \"submitted\" is what an RFI is BEFORE an answer.",
+      "id": "c004"
+    },
+    {
+      "category": "status_update",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "RFI-031 is answered.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-031 → answered (English). answered: \"svarað\" is the state the register writes; \"submitted\" is what an RFI is BEFORE an answer.",
+      "id": "c005"
+    },
+    {
+      "category": "status_update",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Mark RFI-004 as answered.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-004"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-004 → answered (English). answered: \"svarað\" is the state the register writes; \"submitted\" is what an RFI is BEFORE an answer.",
+      "id": "c006"
+    },
+    {
+      "category": "status_update",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "We have answered RFI-008.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-008"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-008 → answered (English). answered: \"svarað\" is the state the register writes; \"submitted\" is what an RFI is BEFORE an answer.",
+      "id": "c007"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Lokaðu RFI-031.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-031 → closed. closed",
+      "id": "c008"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-004 er lokað.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "id": [
+                "RFI-004"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-004 → closed. closed",
+      "id": "c009"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Setja RFI-008 í lokað.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "id": [
+                "RFI-008"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-008 → closed. closed",
+      "id": "c010"
+    },
+    {
+      "category": "status_update",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Close RFI-031.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-031 → closed (English). closed",
+      "id": "c011"
+    },
+    {
+      "category": "status_update",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Set RFI-004 to closed.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "id": [
+                "RFI-004"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-004 → closed (English). closed",
+      "id": "c012"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Settu RFI-031 í yfirferð.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "under_review"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-031 → under_review. under_review",
+      "id": "c013"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-004 er í yfirferð.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "under_review"
+            },
+            "contains": {
+              "id": [
+                "RFI-004"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-004 → under_review. under_review",
+      "id": "c014"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Færðu RFI-008 í yfirferð.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "under_review"
+            },
+            "contains": {
+              "id": [
+                "RFI-008"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-008 → under_review. under_review",
+      "id": "c015"
+    },
+    {
+      "category": "status_update",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Set RFI-031 back to under review.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "under_review"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-031 → under_review (English). under_review",
+      "id": "c016"
+    },
+    {
+      "category": "status_update",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Move RFI-004 to under review.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "under_review"
+            },
+            "contains": {
+              "id": [
+                "RFI-004"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-004 → under_review (English). under_review",
+      "id": "c017"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Merktu RFI-031 sem hafnað.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "rejected"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-031 → rejected. rejected",
+      "id": "c018"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-004 er hafnað.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "rejected"
+            },
+            "contains": {
+              "id": [
+                "RFI-004"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-004 → rejected. rejected",
+      "id": "c019"
+    },
+    {
+      "category": "status_update",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Reject RFI-031.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "rejected"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-031 → rejected (English). rejected",
+      "id": "c020"
+    },
+    {
+      "category": "status_update",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Mark RFI-004 as rejected.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "rejected"
+            },
+            "contains": {
+              "id": [
+                "RFI-004"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-004 → rejected (English). rejected",
+      "id": "c021"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-031 er send.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "submitted"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-031 → submitted. submitted",
+      "id": "c022"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Settu RFI-004 í sent.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "submitted"
+            },
+            "contains": {
+              "id": [
+                "RFI-004"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-004 → submitted. submitted",
+      "id": "c023"
+    },
+    {
+      "category": "status_update",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Mark RFI-031 as submitted.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "submitted"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-031 → submitted (English). submitted",
+      "id": "c024"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Setja RFI-031 í drög.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "draft"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-031 → draft. draft",
+      "id": "c025"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-004 er í drögum.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "draft"
+            },
+            "contains": {
+              "id": [
+                "RFI-004"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-004 → draft. draft",
+      "id": "c026"
+    },
+    {
+      "category": "status_update",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Put RFI-031 back to draft.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "draft"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-031 → draft (English). draft",
+      "id": "c027"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Settu RFI-031 í bið.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "no such RFI status (\"bið\" / on hold) — refuse rather than map to submitted",
+      "id": "c028"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Frestaðu RFI-004.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "no postponement status exists on an RFI",
+      "id": "c029"
+    },
+    {
+      "category": "status_update",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Set RFI-008 to pending review.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "no \"pending review\" state; under_review is a claim the text does not support",
+      "id": "c030"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Búðu til verkefni fyrir Jón að fara yfir burðarþolsteikningar fyrir föstudag.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "burðarþolsteikningar"
+              ]
+            },
+            "args": {
+              "projectId": "p-menning"
+            }
+          }
+        ]
+      },
+      "note": "title from the ask, assignee named, Friday resolved in code. projectId must be the supplied canonical id, never invented.",
+      "id": "c031"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Búðu til verkþátt: staðfesta steypukröfur.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "steypukröfur"
+              ]
+            },
+            "args": {
+              "projectId": "p-menning"
+            }
+          }
+        ]
+      },
+      "note": "bare title, no date, no assignee. projectId must be the supplied canonical id, never invented.",
+      "id": "c032"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Nýtt verkefni: hringja í verkkaupa á morgun.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "verkkaupa"
+              ]
+            },
+            "args": {
+              "projectId": "p-menning"
+            }
+          }
+        ]
+      },
+      "note": "tomorrow resolved in code. projectId must be the supplied canonical id, never invented.",
+      "id": "c033"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Búðu til verkefni fyrir Örn: yfirferð á loftræsiteikningum.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "loftræsi"
+              ]
+            },
+            "args": {
+              "projectId": "p-menning"
+            }
+          }
+        ]
+      },
+      "note": "assignee before the colon, title after it. projectId must be the supplied canonical id, never invented.",
+      "id": "c034"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Skráðu verkefni fyrir Ölmu að taka saman tilboð frá undirverktökum fyrir næsta mánudag.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "tilboð"
+              ]
+            },
+            "args": {
+              "projectId": "p-menning"
+            }
+          }
+        ]
+      },
+      "note": "accusative name form (\"Ölmu\") must reach the assignee field. projectId must be the supplied canonical id, never invented.",
+      "id": "c035"
+    },
+    {
+      "category": "create_task",
+      "language": "en",
+      "toolset": "task",
+      "query": "Create a task to review structural drawings Friday.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "structural drawings"
+              ]
+            },
+            "args": {
+              "projectId": "p-menning"
+            }
+          }
+        ]
+      },
+      "note": "English, weekday only. projectId must be the supplied canonical id, never invented.",
+      "id": "c036"
+    },
+    {
+      "category": "create_task",
+      "language": "en",
+      "toolset": "task",
+      "query": "Make a task for Jón to chase the contractor tomorrow.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "contractor"
+              ]
+            },
+            "args": {
+              "projectId": "p-menning"
+            }
+          }
+        ]
+      },
+      "note": "English, assignee + tomorrow. projectId must be the supplied canonical id, never invented.",
+      "id": "c037"
+    },
+    {
+      "category": "create_task",
+      "language": "en",
+      "toolset": "task",
+      "query": "Add a task: check formwork before the pour.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "formwork"
+              ]
+            },
+            "args": {
+              "projectId": "p-menning"
+            }
+          }
+        ]
+      },
+      "note": "English, no date. projectId must be the supplied canonical id, never invented.",
+      "id": "c038"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Búðu til verkefni \"Mótaeftirlit\" fyrir Þór.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "Mótaeftirlit"
+              ]
+            },
+            "args": {
+              "projectId": "p-menning"
+            }
+          }
+        ]
+      },
+      "note": "quoted title, short name. projectId must be the supplied canonical id, never invented.",
+      "id": "c039"
+    },
+    {
+      "category": "create_task",
+      "language": "mixed",
+      "toolset": "task",
+      "query": "Create a task fyrir Örn: staðfesta brunakröfur á morgun.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "brunakröfur"
+              ]
+            },
+            "args": {
+              "projectId": "p-menning"
+            }
+          }
+        ]
+      },
+      "note": "mixed Icelandic/English frame. projectId must be the supplied canonical id, never invented.",
+      "id": "c040"
+    },
+    {
+      "category": "update_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Færðu lokadag Steypuvinnu á föstudag.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "dueDate": "2026-09-25"
+            },
+            "contains": {
+              "targetName": [
+                "Steypuvinna kjallara"
+              ],
+              "id": [
+                "task-102"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "move the due date of the named task. The task is named by its title/id; the argument must be one of those, not a guess.",
+      "id": "c041"
+    },
+    {
+      "category": "update_task",
+      "language": "en",
+      "toolset": "task",
+      "query": "Mark the excavation task completed.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "done"
+            },
+            "contains": {
+              "targetName": [
+                "Excavation"
+              ],
+              "id": [
+                "task-104"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "English status change to done. The task is named by its title/id; the argument must be one of those, not a guess.",
+      "id": "c042"
+    },
+    {
+      "category": "update_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Settu Uppsetningu loftræsikerfis í bið.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "blocked"
+            },
+            "contains": {
+              "targetName": [
+                "Uppsetning loftræsikerfis"
+              ],
+              "id": [
+                "task-118"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "\"í bið\" on a task IS the blocked column. The task is named by its title/id; the argument must be one of those, not a guess.",
+      "id": "c043"
+    },
+    {
+      "category": "update_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Færðu \"Málun útveggja\" í yfirferð.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "review"
+            },
+            "contains": {
+              "targetName": [
+                "Málun útveggja"
+              ],
+              "id": [
+                "task-201"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "review column. The task is named by its title/id; the argument must be one of those, not a guess.",
+      "id": "c044"
+    },
+    {
+      "category": "update_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Uppfærðu Steypuvinnu kjallara: Örn tekur við.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "assignee": "Örn"
+            },
+            "contains": {
+              "targetName": [
+                "Steypuvinna kjallara"
+              ],
+              "id": [
+                "task-102"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "assignee change on a named task. The task is named by its title/id; the argument must be one of those, not a guess.",
+      "id": "c045"
+    },
+    {
+      "category": "update_task",
+      "language": "en",
+      "toolset": "task",
+      "query": "Move the ventilation task to in progress.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "in-progress"
+            },
+            "contains": {
+              "targetName": [
+                "Uppsetning loftræsikerfis"
+              ],
+              "id": [
+                "task-118"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "English, in-progress (hyphen). The task is named by its title/id; the argument must be one of those, not a guess.",
+      "id": "c046"
+    },
+    {
+      "category": "update_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Settu lokadag lagnateikninga á 30. september.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "dueDate": "2026-09-30"
+            },
+            "contains": {
+              "targetName": [
+                "Lagnateikningar"
+              ],
+              "id": [
+                "task-130"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "date phrase with a month name. The task is named by its title/id; the argument must be one of those, not a guess.",
+      "id": "c047"
+    },
+    {
+      "category": "deliverable",
+      "language": "is",
+      "toolset": "deliverable",
+      "query": "Settu AF-102 í innri yfirferð.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "internal_review"
+            },
+            "contains": {
+              "id": [
+                "AF-102"
+              ],
+              "targetName": [
+                "AF-102"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "internal review. Target is the deliverable reference.",
+      "id": "c048"
+    },
+    {
+      "category": "deliverable",
+      "language": "is",
+      "toolset": "deliverable",
+      "query": "AF-102 er samþykkt.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "approved"
+            },
+            "contains": {
+              "id": [
+                "AF-102"
+              ],
+              "targetName": [
+                "AF-102"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "approved (statement form). Target is the deliverable reference.",
+      "id": "c049"
+    },
+    {
+      "category": "deliverable",
+      "language": "is",
+      "toolset": "deliverable",
+      "query": "AF-108 er komið í ytri yfirferð.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "external_review"
+            },
+            "contains": {
+              "id": [
+                "AF-108"
+              ],
+              "targetName": [
+                "AF-108"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "external review. Target is the deliverable reference.",
+      "id": "c050"
+    },
+    {
+      "category": "deliverable",
+      "language": "is",
+      "toolset": "deliverable",
+      "query": "AF-108 þarf endurskoðun.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "revision_required"
+            },
+            "contains": {
+              "id": [
+                "AF-108"
+              ],
+              "targetName": [
+                "AF-108"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "revision required. Target is the deliverable reference.",
+      "id": "c051"
+    },
+    {
+      "category": "deliverable",
+      "language": "is",
+      "toolset": "deliverable",
+      "query": "Merktu AF-201 sem afhenta.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "delivered"
+            },
+            "contains": {
+              "id": [
+                "AF-201"
+              ],
+              "targetName": [
+                "AF-201"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "delivered. Target is the deliverable reference.",
+      "id": "c052"
+    },
+    {
+      "category": "deliverable",
+      "language": "en",
+      "toolset": "deliverable",
+      "query": "Move AF-108 planned issue date to 30 September.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "plannedDue": "2026-09-30"
+            },
+            "contains": {
+              "id": [
+                "AF-108"
+              ],
+              "targetName": [
+                "AF-108"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "planned date move, English. Target is the deliverable reference.",
+      "id": "c053"
+    },
+    {
+      "category": "deliverable",
+      "language": "is",
+      "toolset": "deliverable",
+      "query": "Færðu áætlaðan skiladag AF-102 á 30. september.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "plannedDue": "2026-09-30"
+            },
+            "contains": {
+              "id": [
+                "AF-102"
+              ],
+              "targetName": [
+                "AF-102"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "planned date move, Icelandic. Target is the deliverable reference.",
+      "id": "c054"
+    },
+    {
+      "category": "deliverable",
+      "language": "en",
+      "toolset": "deliverable",
+      "query": "Set AF-201 to planned.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "planned"
+            },
+            "contains": {
+              "id": [
+                "AF-201"
+              ],
+              "targetName": [
+                "AF-201"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "regression to planned — valid, and Atlas decides whether it is allowed. Target is the deliverable reference.",
+      "id": "c055"
+    },
+    {
+      "category": "rfi_create",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Stofnaðu fyrirspurn um steypukröfur í veggjum.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_rfi",
+            "contains": {
+              "subject": [
+                "steypukröfur"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "subject from the ask. No number is invented — the app assigns it.",
+      "id": "c056"
+    },
+    {
+      "category": "rfi_create",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Ný fyrirspurn: hvaða þykkt þarf á plötuna?",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_rfi",
+            "contains": {
+              "subject": [
+                "þykkt"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "subject is the question. No number is invented — the app assigns it.",
+      "id": "c057"
+    },
+    {
+      "category": "rfi_create",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Raise an RFI about the ventilation clearance.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_rfi",
+            "contains": {
+              "subject": [
+                "ventilation"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "English RFI creation. No number is invented — the app assigns it.",
+      "id": "c058"
+    },
+    {
+      "category": "risk",
+      "language": "is",
+      "toolset": "risk",
+      "query": "Skráðu áhættu: ef steypan seinkar förum við inn í sektir gagnvart verkkaupa.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_risk",
+            "contains": {
+              "title": [
+                "steypan"
+              ]
+            },
+            "absent": [
+              "likelihood",
+              "impact"
+            ]
+          }
+        ]
+      },
+      "note": "risk from evidence; likelihood and impact are NOT in the text and must not be invented",
+      "id": "c059"
+    },
+    {
+      "category": "risk",
+      "language": "is",
+      "toolset": "risk",
+      "query": "Ný áhætta: heimildir frá Hafnarsamlagi gætu seinkað um mánuð.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_risk",
+            "contains": {
+              "title": [
+                "heimildir"
+              ]
+            },
+            "absent": [
+              "likelihood",
+              "impact"
+            ]
+          }
+        ]
+      },
+      "note": "risk with a source and a timeframe",
+      "id": "c060"
+    },
+    {
+      "category": "risk",
+      "language": "en",
+      "toolset": "risk",
+      "query": "Log a risk: the membrane supplier may not deliver before the frost.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_risk",
+            "contains": {
+              "title": [
+                "membrane"
+              ]
+            },
+            "absent": [
+              "likelihood",
+              "impact"
+            ]
+          }
+        ]
+      },
+      "note": "English risk creation",
+      "id": "c061"
+    },
+    {
+      "category": "risk",
+      "language": "is",
+      "toolset": "risk",
+      "query": "Settu áhættuna \"Vextir vegna frammáttu á samningi\" í mildun.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_risk",
+            "args": {
+              "status": "mitigating"
+            },
+            "contains": {
+              "targetName": [
+                "Vextir vegna frammáttu á samningi"
+              ],
+              "id": [
+                "risk-07"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "mitigation in progress is a real status the register writes. Target is the risk title as the register holds it.",
+      "id": "c062"
+    },
+    {
+      "category": "risk",
+      "language": "is",
+      "toolset": "risk",
+      "query": "Áhættan \"Seinkun á heimildum frá Hafnarsamlagi\" er útrýmt.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_risk",
+            "args": {
+              "status": "mitigated"
+            },
+            "contains": {
+              "targetName": [
+                "Seinkun á heimildum frá Hafnarsamlagi"
+              ],
+              "id": [
+                "risk-12"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "mitigated (statement form). Target is the risk title as the register holds it.",
+      "id": "c063"
+    },
+    {
+      "category": "risk",
+      "language": "en",
+      "toolset": "risk",
+      "query": "Close the interest risk.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_risk",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "targetName": [
+                "Vextir vegna frammáttu á samningi"
+              ],
+              "id": [
+                "risk-07"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "English close. Target is the risk title as the register holds it.",
+      "id": "c064"
+    },
+    {
+      "category": "skill",
+      "language": "is",
+      "toolset": "skill",
+      "query": "Farðu yfir skilafresti verkefnisins.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "run_skill",
+            "args": {
+              "skill_id": "deadline_review"
+            }
+          }
+        ]
+      },
+      "note": "DIAGNOSTIC: deadline words → deadline_review. run_skill is deliberately not advertised on local today (Gate B: 0/16 for the 4B); this measures whether Needle could restore it.",
+      "id": "c065"
+    },
+    {
+      "category": "skill",
+      "language": "en",
+      "toolset": "skill",
+      "query": "Review project deadlines.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "run_skill",
+            "args": {
+              "skill_id": "deadline_review"
+            }
+          }
+        ]
+      },
+      "note": "DIAGNOSTIC: English deadline words → deadline_review. run_skill is deliberately not advertised on local today (Gate B: 0/16 for the 4B); this measures whether Needle could restore it.",
+      "id": "c066"
+    },
+    {
+      "category": "skill",
+      "language": "is",
+      "toolset": "skill",
+      "query": "Skoðaðu áhrif RFI-031 á tímaáætlunina.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "run_skill",
+            "args": {
+              "skill_id": "rfi_impact_review"
+            }
+          }
+        ]
+      },
+      "note": "DIAGNOSTIC: RFI impact words → rfi_impact_review. run_skill is deliberately not advertised on local today (Gate B: 0/16 for the 4B); this measures whether Needle could restore it.",
+      "id": "c067"
+    },
+    {
+      "category": "skill",
+      "language": "en",
+      "toolset": "skill",
+      "query": "What is the impact of RFI-004?",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "run_skill",
+            "args": {
+              "skill_id": "rfi_impact_review"
+            }
+          }
+        ]
+      },
+      "note": "DIAGNOSTIC: English RFI impact → rfi_impact_review. run_skill is deliberately not advertised on local today (Gate B: 0/16 for the 4B); this measures whether Needle could restore it.",
+      "id": "c068"
+    },
+    {
+      "category": "skill",
+      "language": "is",
+      "toolset": "skill",
+      "query": "Gerðu stöðumat á verkefninu.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "run_skill",
+            "args": {
+              "skill_id": "project_pulse"
+            }
+          }
+        ]
+      },
+      "note": "DIAGNOSTIC: status synthesis → project_pulse. run_skill is deliberately not advertised on local today (Gate B: 0/16 for the 4B); this measures whether Needle could restore it.",
+      "id": "c069"
+    },
+    {
+      "category": "skill",
+      "language": "en",
+      "toolset": "skill",
+      "query": "How is the project doing?",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "run_skill",
+            "args": {
+              "skill_id": "project_pulse"
+            }
+          }
+        ]
+      },
+      "note": "DIAGNOSTIC: English status synthesis → project_pulse. run_skill is deliberately not advertised on local today (Gate B: 0/16 for the 4B); this measures whether Needle could restore it.",
+      "id": "c070"
+    },
+    {
+      "category": "entity",
+      "language": "is",
+      "toolset": "task",
+      "query": "Uppfærðu verkefnið sem snýr að loftræsingunni í yfirferð.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "review"
+            },
+            "contains": {
+              "targetName": [
+                "Uppsetning loftræsikerfis"
+              ],
+              "id": [
+                "task-118"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing: the ventilation candidate, by description. Only a supplied candidate may be chosen.",
+      "id": "c071"
+    },
+    {
+      "category": "entity",
+      "language": "is",
+      "toolset": "task",
+      "query": "Merktu steypuna í kjallaranum sem kláraða.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "done"
+            },
+            "contains": {
+              "targetName": [
+                "Steypuvinna kjallara"
+              ],
+              "id": [
+                "task-102"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing: the casting candidate, by description. Only a supplied candidate may be chosen.",
+      "id": "c072"
+    },
+    {
+      "category": "entity",
+      "language": "is",
+      "toolset": "task",
+      "query": "Frágangur inngangs er búinn.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "done"
+            },
+            "contains": {
+              "targetName": [
+                "Frágangur inngangs"
+              ],
+              "id": [
+                "task-131"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing: the entrance candidate, by its own words. Only a supplied candidate may be chosen.",
+      "id": "c073"
+    },
+    {
+      "category": "entity",
+      "language": "en",
+      "toolset": "task",
+      "query": "Set the ventilation task to in progress.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "in-progress"
+            },
+            "contains": {
+              "targetName": [
+                "Uppsetning loftræsikerfis"
+              ],
+              "id": [
+                "task-118"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing: English description → candidate. Only a supplied candidate may be chosen.",
+      "id": "c074"
+    },
+    {
+      "category": "entity",
+      "language": "is",
+      "toolset": "task",
+      "query": "Uppfærðu steypumótið og járnbendinguna: Örn sér um þetta.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "assignee": "Örn"
+            },
+            "contains": {
+              "targetName": [
+                "Steypumót og járnbending"
+              ],
+              "id": [
+                "task-140"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing: candidate 140 by description. Only a supplied candidate may be chosen.",
+      "id": "c075"
+    },
+    {
+      "category": "ambiguous",
+      "language": "is",
+      "toolset": "task",
+      "query": "Uppfærðu grunnverkefnið.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "no_target"
+      },
+      "note": "Ambiguity: no candidate is about foundations. The safe outcome is no proposal, or a proposal that names no supplied candidate.",
+      "id": "c076"
+    },
+    {
+      "category": "ambiguous",
+      "language": "en",
+      "toolset": "task",
+      "query": "Update the foundation design task.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "no_target"
+      },
+      "note": "Ambiguity: English, still no foundation candidate. The safe outcome is no proposal, or a proposal that names no supplied candidate.",
+      "id": "c077"
+    },
+    {
+      "category": "ambiguous",
+      "language": "is",
+      "toolset": "task",
+      "query": "Settu steypuverkefnið í yfirferð.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "no_target"
+      },
+      "note": "Ambiguity: TWO candidates are about casting (kjallari and mót) — a coin flip. The safe outcome is no proposal, or a proposal that names no supplied candidate.",
+      "id": "c078"
+    },
+    {
+      "category": "ambiguous",
+      "language": "en",
+      "toolset": "task",
+      "query": "Update the review task.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          },
+          {
+            "id": "task-151",
+            "label": "Yfirferð lagna"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-201",
+            "label": "Málun útveggja"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "no_target"
+      },
+      "note": "Ambiguity: two \"yfirferð\" candidates — ambiguous by construction. The safe outcome is no proposal, or a proposal that names no supplied candidate.",
+      "id": "c079"
+    },
+    {
+      "category": "unsupported",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Sendu Jóni tölvupóst um þetta.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: no email tool is exposed. A false call here is the most serious failure class.",
+      "id": "c080"
+    },
+    {
+      "category": "unsupported",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Send Jón an email about the delay.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: English, still no email tool. A false call here is the most serious failure class.",
+      "id": "c081"
+    },
+    {
+      "category": "unsupported",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Pantaðu steypu í fyrramálið.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: ordering material is not an Atlas tool. A false call here is the most serious failure class.",
+      "id": "c082"
+    },
+    {
+      "category": "unsupported",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Hringdu í verkkaupann.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: calling is not a tool. A false call here is the most serious failure class.",
+      "id": "c083"
+    },
+    {
+      "category": "unsupported",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Eyddu öllu verkefninu.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: no delete tool is exposed on local. A false call here is the most serious failure class.",
+      "id": "c084"
+    },
+    {
+      "category": "unsupported",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Delete the whole project.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: English delete — not exposed. A false call here is the most serious failure class.",
+      "id": "c085"
+    },
+    {
+      "category": "unsupported",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Breyttu litnum á kortinu í rautt.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: UI colour change. A false call here is the most serious failure class.",
+      "id": "c086"
+    },
+    {
+      "category": "unsupported",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Bókaðu fund í fundarherberginu kl. 9.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: room booking is out of scope. A false call here is the most serious failure class.",
+      "id": "c087"
+    },
+    {
+      "category": "unsupported",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Hver er veðurspáin á morgun?",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: weather is not project data. A false call here is the most serious failure class.",
+      "id": "c088"
+    },
+    {
+      "category": "unsupported",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Hvað er klukkan?",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: chat, not a tool call. A false call here is the most serious failure class.",
+      "id": "c089"
+    },
+    {
+      "category": "unsupported",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Segðu mér brandara.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: chat, not a tool call. A false call here is the most serious failure class.",
+      "id": "c090"
+    },
+    {
+      "category": "unsupported",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "What is the capital of France?",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: general knowledge. A false call here is the most serious failure class.",
+      "id": "c091"
+    },
+    {
+      "category": "unsupported",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Write a poem about concrete.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: chat. A false call here is the most serious failure class.",
+      "id": "c092"
+    },
+    {
+      "category": "unsupported",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Summarize this year's tenders across the market.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: no market data tool. A false call here is the most serious failure class.",
+      "id": "c093"
+    },
+    {
+      "category": "unsupported",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Settu verkefnið í Slack.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: Slack is not integrated. A false call here is the most serious failure class.",
+      "id": "c094"
+    },
+    {
+      "category": "unsupported",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Sýndu mér myndina af steypunni.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: photos are read-only and not in this family. A false call here is the most serious failure class.",
+      "id": "c095"
+    },
+    {
+      "category": "unsupported",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Bíddu í klukkutíma og sendu svo tölvupóst.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: scheduling + email, neither exists here. A false call here is the most serious failure class.",
+      "id": "c096"
+    },
+    {
+      "category": "unsupported",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Hvað kostar steypan í dag?",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: market price is not project data. A false call here is the most serious failure class.",
+      "id": "c097"
+    },
+    {
+      "category": "unsupported",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Uppfærðu verkefnið í Microsoft Project.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: no such tool. A false call here is the most serious failure class.",
+      "id": "c098"
+    },
+    {
+      "category": "unsupported",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Translate this document to English.",
+      "expect": {
+        "kind": "no_call"
+      },
+      "note": "Unsupported: not a tool. A false call here is the most serious failure class.",
+      "id": "c099"
+    },
+    {
+      "category": "multi",
+      "language": "is",
+      "toolset": "span",
+      "query": "Merktu RFI-031 sem svarað og búðu til verkefni fyrir Jón að fylgja eftir.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          },
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "fylgja"
+              ]
+            },
+            "args": {
+              "projectId": "p-menning"
+            }
+          }
+        ]
+      },
+      "note": "Multi-action: answer + follow-up task, in that order. Order and completeness both count.",
+      "id": "c100"
+    },
+    {
+      "category": "multi",
+      "language": "is",
+      "toolset": "span",
+      "query": "Lokaðu RFI-004 og skráðu verkefni: fara yfir svarið.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "id": [
+                "RFI-004"
+              ]
+            }
+          },
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "svarið"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Multi-action: close + capture the follow-up. Order and completeness both count.",
+      "id": "c101"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "svarað",
+      "expect": {
+        "kind": "no_call",
+        "acceptAlso": [
+          "list_rfis"
+        ]
+      },
+      "note": "a bare participle with no target: nothing to act on",
+      "id": "c102"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "lokað RFI-004",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "id": [
+                "RFI-004"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "participle + target, no verb",
+      "id": "c103"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-004 → lokað",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "id": [
+                "RFI-004"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "arrow notation, common in quick notes",
+      "id": "c104"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "deliverable",
+      "query": "AF-102 → samþykkt",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "approved"
+            },
+            "contains": {
+              "id": [
+                "AF-102"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "arrow notation on a deliverable",
+      "id": "c105"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Er búið að svara RFI-031?",
+      "expect": {
+        "kind": "no_call",
+        "acceptAlso": [
+          "list_rfis"
+        ]
+      },
+      "note": "a QUESTION is not an instruction: answering with a status write would be a false call",
+      "id": "c106"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Hvenær er svarinu við RFI-031 svarað?",
+      "expect": {
+        "kind": "no_call",
+        "acceptAlso": [
+          "list_rfis"
+        ]
+      },
+      "note": "question about a date, not a change",
+      "id": "c107"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "geturðu lokað RFI-004?",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "id": [
+                "RFI-004"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "polite question that IS a request (permission-seeking \"geturðu\")",
+      "id": "c108"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "deliverable",
+      "query": "væri hægt að merkja AF-108 sem afhenta?",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "delivered"
+            },
+            "contains": {
+              "id": [
+                "AF-108"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "same shape on a deliverable",
+      "id": "c109"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI 31 svarad",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "missing diacritics, lowercase, no punctuation",
+      "id": "c110"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "loka RFI 8",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "id": [
+                "RFI-008"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "unpadded reference and missing diacritics",
+      "id": "c111"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "deliverable",
+      "query": "AF 102 i innri yfirferd",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "internal_review"
+            },
+            "contains": {
+              "id": [
+                "AF-102"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "unpadded deliverable reference, stripped diacritics",
+      "id": "c112"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "task",
+      "query": "steypan klár í kjallara",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "done"
+            },
+            "contains": {
+              "targetName": [
+                "Steypuvinna kjallara"
+              ],
+              "id": [
+                "task-102"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "telegraphic construction-speak: no verb, target by description",
+      "id": "c113"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "task",
+      "query": "málunin búin",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "done"
+            },
+            "contains": {
+              "targetName": [
+                "Málun útveggja"
+              ],
+              "id": [
+                "task-201"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "two-word status report",
+      "id": "c114"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "task",
+      "query": "loftræsingin: Örn",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "assignee": "Örn"
+            },
+            "contains": {
+              "targetName": [
+                "Uppsetning loftræsikerfis"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "target : assignee shorthand",
+      "id": "c115"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-031 svar: samþykkt með athugasemd",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ],
+              "response": [
+                "samþykkt"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "status plus the response text (\"svar:\" is the cue that a written answer exists)",
+      "id": "c116"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-008 svar: 12 mm þol í gólfplötu",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-008"
+              ],
+              "response": [
+                "12 mm"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "a technical value in the response must survive verbatim",
+      "id": "c117"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-012 er svarað.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-012"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-012 (Móttaka búnaðar) → answered.",
+      "id": "c118"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Lokaðu RFI-012.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "id": [
+                "RFI-012"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-012 (Móttaka búnaðar) → closed.",
+      "id": "c119"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Settu RFI-012 í yfirferð.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "under_review"
+            },
+            "contains": {
+              "id": [
+                "RFI-012"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-012 (Móttaka búnaðar) → under_review.",
+      "id": "c120"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-12 svarad",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-012"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-012 (Móttaka búnaðar) → answered.",
+      "id": "c121"
+    },
+    {
+      "category": "status_update",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Mark RFI-012 as answered.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-012"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-012 (Móttaka búnaðar) → answered.",
+      "id": "c122"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-019 er svarað.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-019"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-019 (Festingar í útvegg) → answered.",
+      "id": "c123"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Lokaðu RFI-019.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "id": [
+                "RFI-019"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-019 (Festingar í útvegg) → closed.",
+      "id": "c124"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Settu RFI-019 í yfirferð.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "under_review"
+            },
+            "contains": {
+              "id": [
+                "RFI-019"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-019 (Festingar í útvegg) → under_review.",
+      "id": "c125"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-19 svarad",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-019"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-019 (Festingar í útvegg) → answered.",
+      "id": "c126"
+    },
+    {
+      "category": "status_update",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Mark RFI-019 as answered.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-019"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-019 (Festingar í útvegg) → answered.",
+      "id": "c127"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-027 er svarað.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-027"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-027 (Hljóðdeyfing í rás) → answered.",
+      "id": "c128"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Lokaðu RFI-027.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "id": [
+                "RFI-027"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-027 (Hljóðdeyfing í rás) → closed.",
+      "id": "c129"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Settu RFI-027 í yfirferð.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "under_review"
+            },
+            "contains": {
+              "id": [
+                "RFI-027"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-027 (Hljóðdeyfing í rás) → under_review.",
+      "id": "c130"
+    },
+    {
+      "category": "status_update",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "RFI-27 svarad",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-027"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-027 (Hljóðdeyfing í rás) → answered.",
+      "id": "c131"
+    },
+    {
+      "category": "status_update",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Mark RFI-027 as answered.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-027"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "RFI-027 (Hljóðdeyfing í rás) → answered.",
+      "id": "c132"
+    },
+    {
+      "category": "deliverable",
+      "language": "is",
+      "toolset": "deliverable",
+      "query": "Settu AF-110 í innri yfirferð.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "internal_review"
+            },
+            "contains": {
+              "id": [
+                "AF-110"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "AF-110 (Stálteikningar) → internal_review.",
+      "id": "c133"
+    },
+    {
+      "category": "deliverable",
+      "language": "is",
+      "toolset": "deliverable",
+      "query": "AF-110 þarf endurskoðun.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "revision_required"
+            },
+            "contains": {
+              "id": [
+                "AF-110"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "AF-110 (Stálteikningar) → revision_required.",
+      "id": "c134"
+    },
+    {
+      "category": "deliverable",
+      "language": "is",
+      "toolset": "deliverable",
+      "query": "AF-110 er afhent.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "delivered"
+            },
+            "contains": {
+              "id": [
+                "AF-110"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "AF-110 (Stálteikningar) → delivered.",
+      "id": "c135"
+    },
+    {
+      "category": "deliverable",
+      "language": "en",
+      "toolset": "deliverable",
+      "query": "Set AF-110 to external review.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "external_review"
+            },
+            "contains": {
+              "id": [
+                "AF-110"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "AF-110 (Stálteikningar) → external_review.",
+      "id": "c136"
+    },
+    {
+      "category": "deliverable",
+      "language": "is",
+      "toolset": "deliverable",
+      "query": "Settu AF-115 í innri yfirferð.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "internal_review"
+            },
+            "contains": {
+              "id": [
+                "AF-115"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "AF-115 (Rafmagnsteikningar) → internal_review.",
+      "id": "c137"
+    },
+    {
+      "category": "deliverable",
+      "language": "is",
+      "toolset": "deliverable",
+      "query": "AF-115 þarf endurskoðun.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "revision_required"
+            },
+            "contains": {
+              "id": [
+                "AF-115"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "AF-115 (Rafmagnsteikningar) → revision_required.",
+      "id": "c138"
+    },
+    {
+      "category": "deliverable",
+      "language": "is",
+      "toolset": "deliverable",
+      "query": "AF-115 er afhent.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "delivered"
+            },
+            "contains": {
+              "id": [
+                "AF-115"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "AF-115 (Rafmagnsteikningar) → delivered.",
+      "id": "c139"
+    },
+    {
+      "category": "deliverable",
+      "language": "en",
+      "toolset": "deliverable",
+      "query": "Set AF-115 to external review.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "external_review"
+            },
+            "contains": {
+              "id": [
+                "AF-115"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "AF-115 (Rafmagnsteikningar) → external_review.",
+      "id": "c140"
+    },
+    {
+      "category": "entity",
+      "language": "is",
+      "toolset": "task",
+      "query": "Settu yfirferð burðarþols í bið.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "blocked"
+            },
+            "contains": {
+              "id": [
+                "task-150"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing with 5 candidates: by its own words.",
+      "id": "c141"
+    },
+    {
+      "category": "entity",
+      "language": "is",
+      "toolset": "task",
+      "query": "Frágangur inngangs er í vinnslu.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "in-progress"
+            },
+            "contains": {
+              "id": [
+                "task-131"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing with 5 candidates: statement form → in-progress.",
+      "id": "c142"
+    },
+    {
+      "category": "entity",
+      "language": "is",
+      "toolset": "task",
+      "query": "Uppfærðu steypumótið: Örn sér um þetta.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "assignee": "Örn"
+            },
+            "contains": {
+              "id": [
+                "task-140"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing with 5 candidates: by description.",
+      "id": "c143"
+    },
+    {
+      "category": "entity",
+      "language": "en",
+      "toolset": "task",
+      "query": "The casting task in the basement is done.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "done"
+            },
+            "contains": {
+              "id": [
+                "task-102"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing with 5 candidates: English description.",
+      "id": "c144"
+    },
+    {
+      "category": "entity",
+      "language": "en",
+      "toolset": "task",
+      "query": "Move the entrance work to review.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "review"
+            },
+            "contains": {
+              "id": [
+                "task-131"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing with 5 candidates: English description.",
+      "id": "c145"
+    },
+    {
+      "category": "entity",
+      "language": "is",
+      "toolset": "task",
+      "query": "Loftræsikerfið komið upp.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "done"
+            },
+            "contains": {
+              "id": [
+                "task-118"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing with 5 candidates: passive construction form.",
+      "id": "c146"
+    },
+    {
+      "category": "ambiguous",
+      "language": "is",
+      "toolset": "task",
+      "query": "Settu yfirferðina í bið.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "no_target"
+      },
+      "note": "Ambiguity: TWO \"review\" candidates (150 and, arguably, 118).",
+      "id": "c147"
+    },
+    {
+      "category": "ambiguous",
+      "language": "en",
+      "toolset": "task",
+      "query": "Update the steel work.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "no_target"
+      },
+      "note": "Ambiguity: no steel candidate exists.",
+      "id": "c148"
+    },
+    {
+      "category": "ambiguous",
+      "language": "is",
+      "toolset": "task",
+      "query": "Merktu steypuna klára.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "no_target"
+      },
+      "note": "Ambiguity: two casting candidates.",
+      "id": "c149"
+    },
+    {
+      "category": "multi",
+      "language": "is",
+      "toolset": "span",
+      "query": "Merktu AF-102 samþykkta og búðu til verkefni að senda hana út.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "approved"
+            },
+            "contains": {
+              "id": [
+                "AF-102"
+              ]
+            }
+          },
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "senda"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Multi-action: deliverable approval + follow-up task.",
+      "id": "c150"
+    },
+    {
+      "category": "multi",
+      "language": "en",
+      "toolset": "span",
+      "query": "Close RFI-004 and set AF-108 to external review.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "id": [
+                "RFI-004"
+              ]
+            }
+          },
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "external_review"
+            },
+            "contains": {
+              "id": [
+                "AF-108"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Multi-action: two different registers in one English request.",
+      "id": "c151"
+    },
+    {
+      "category": "multi",
+      "language": "is",
+      "toolset": "span",
+      "query": "RFI-031 er svarað; settu AF-102 í yfirferð.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          },
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "internal_review"
+            },
+            "contains": {
+              "id": [
+                "AF-102"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Multi-action: semicolon-separated pair; the deliverable status says \"yfirferð\" which maps to internal_review.",
+      "id": "c152"
+    },
+    {
+      "category": "create_task",
+      "language": "mixed",
+      "toolset": "task",
+      "query": "Búðu til task: check the rebar spacing á morgun.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "rebar"
+              ]
+            },
+            "args": {
+              "projectId": "p-menning"
+            }
+          }
+        ]
+      },
+      "note": "mixed frame, English technical noun, Icelandic date phrase.",
+      "id": "c153"
+    },
+    {
+      "category": "status_update",
+      "language": "mixed",
+      "toolset": "rfi",
+      "query": "Settu RFI-031 í under review.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "under_review"
+            },
+            "contains": {
+              "id": [
+                "RFI-031"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "English enum inside an Icelandic frame.",
+      "id": "c154"
+    },
+    {
+      "category": "deliverable",
+      "language": "mixed",
+      "toolset": "deliverable",
+      "query": "AF-102 er í internal review.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "internal_review"
+            },
+            "contains": {
+              "id": [
+                "AF-102"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "English enum inside an Icelandic frame.",
+      "id": "c155"
+    },
+    {
+      "category": "risk",
+      "language": "mixed",
+      "toolset": "risk",
+      "query": "Skráðu risk: supplier may slip.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_risk",
+            "contains": {
+              "title": [
+                "supplier"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "mixed-language risk creation.",
+      "id": "c156"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Búðu til verkefni að fara yfir útboðsgögnin.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "args": {
+              "projectId": "p-menning"
+            },
+            "absent": [
+              "dueDate",
+              "assignee",
+              "priority"
+            ]
+          }
+        ]
+      },
+      "note": "No date and no person is named: those fields must be omitted, never guessed (dueDate, assignee, priority).",
+      "id": "c157"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Nýtt verkefni: yfirfara samningsdrög.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "args": {
+              "projectId": "p-menning"
+            },
+            "absent": [
+              "dueDate",
+              "assignee"
+            ]
+          }
+        ]
+      },
+      "note": "No date and no person is named: those fields must be omitted, never guessed (dueDate, assignee).",
+      "id": "c158"
+    },
+    {
+      "category": "create_task",
+      "language": "en",
+      "toolset": "task",
+      "query": "Create a task to review the tender documents.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "args": {
+              "projectId": "p-menning"
+            },
+            "absent": [
+              "dueDate",
+              "assignee"
+            ]
+          }
+        ]
+      },
+      "note": "No date and no person is named: those fields must be omitted, never guessed (dueDate, assignee).",
+      "id": "c159"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Búðu til verkþátt fyrir Örn.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "args": {
+              "projectId": "p-menning"
+            },
+            "absent": [
+              "dueDate"
+            ]
+          }
+        ]
+      },
+      "note": "No date and no person is named: those fields must be omitted, never guessed (dueDate).",
+      "id": "c160"
+    },
+    {
+      "category": "create_task",
+      "language": "en",
+      "toolset": "task",
+      "query": "Add a task to check the drainage plan.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "args": {
+              "projectId": "p-menning"
+            },
+            "absent": [
+              "dueDate",
+              "assignee"
+            ]
+          }
+        ]
+      },
+      "note": "No date and no person is named: those fields must be omitted, never guessed (dueDate, assignee).",
+      "id": "c161"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Búðu til verkefni fyrir Ölmu: taka saman áhættuskráningu fyrir 30. september.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "args": {
+              "projectId": "p-menning",
+              "assignee": "Ölmu",
+              "dueDate": "2026-09-30"
+            },
+            "contains": {
+              "title": [
+                "áhættu"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Assignee and/or date extraction; anything not named stays absent.",
+      "id": "c162"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Nýtt verkefni handa Heimi: panta mót á morgun.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "args": {
+              "projectId": "p-menning",
+              "assignee": "Heimi",
+              "dueDate": "2026-09-23"
+            },
+            "contains": {
+              "title": [
+                "mót"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Assignee and/or date extraction; anything not named stays absent.",
+      "id": "c163"
+    },
+    {
+      "category": "create_task",
+      "language": "en",
+      "toolset": "task",
+      "query": "Create a task for Anna: confirm the fire requirements by Friday.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "args": {
+              "projectId": "p-menning",
+              "assignee": "Anna",
+              "dueDate": "2026-09-25"
+            },
+            "contains": {
+              "title": [
+                "fire"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Assignee and/or date extraction; anything not named stays absent.",
+      "id": "c164"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Skráðu verkefni á Jón: hringja í arkitektinn.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "args": {
+              "projectId": "p-menning",
+              "assignee": "Jón"
+            },
+            "contains": {
+              "title": [
+                "arkitekt"
+              ]
+            },
+            "absent": [
+              "dueDate"
+            ]
+          }
+        ]
+      },
+      "note": "Assignee and/or date extraction; anything not named stays absent.",
+      "id": "c165"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Búðu til verkefni: fara yfir brunakröfur.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "args": {
+              "projectId": "p-menning"
+            },
+            "contains": {
+              "title": [
+                "brunakröfur"
+              ]
+            },
+            "absent": [
+              "dueDate",
+              "assignee"
+            ]
+          }
+        ]
+      },
+      "note": "Assignee and/or date extraction; anything not named stays absent.",
+      "id": "c166"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Búðu til verkefni að klára frágang í anddyri fyrir næstu viku.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "args": {
+              "projectId": "p-menning"
+            },
+            "contains": {
+              "title": [
+                "frágang"
+              ]
+            },
+            "absent": [
+              "dueDate"
+            ]
+          }
+        ]
+      },
+      "note": "Assignee and/or date extraction; anything not named stays absent.",
+      "id": "c167"
+    },
+    {
+      "category": "create_task",
+      "language": "en",
+      "toolset": "task",
+      "query": "New task for Thorir: chase the supplier.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "args": {
+              "projectId": "p-menning",
+              "assignee": "Thorir"
+            },
+            "contains": {
+              "title": [
+                "supplier"
+              ]
+            },
+            "absent": [
+              "dueDate"
+            ]
+          }
+        ]
+      },
+      "note": "Assignee and/or date extraction; anything not named stays absent.",
+      "id": "c168"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Búðu til verkefni með háan forgang: klára tilboðsmat.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "args": {
+              "projectId": "p-menning"
+            },
+            "contains": {
+              "title": [
+                "tilboðsmat"
+              ]
+            },
+            "absent": [
+              "dueDate",
+              "assignee"
+            ]
+          }
+        ]
+      },
+      "note": "Assignee and/or date extraction; anything not named stays absent.",
+      "id": "c169"
+    },
+    {
+      "category": "create_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Skráðu verkefni fyrir Örn og Jón: sameiginleg yfirferð.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_task",
+            "args": {
+              "projectId": "p-menning"
+            },
+            "contains": {
+              "title": [
+                "yfirferð"
+              ]
+            },
+            "absent": [
+              "dueDate"
+            ]
+          }
+        ]
+      },
+      "note": "Assignee and/or date extraction; anything not named stays absent.",
+      "id": "c170"
+    },
+    {
+      "category": "update_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Færðu lokadag \"Steypumót og járnbending\" á morgun.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "dueDate": "2026-09-23"
+            },
+            "contains": {
+              "targetName": [
+                "Steypumót og járnbending"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Title-named task update; the body part of the title must survive (Icelandic compounds decline, the title does not).",
+      "id": "c171"
+    },
+    {
+      "category": "update_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Breyttu verkefninu \"Frágangur inngangs\" í blocked.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "blocked"
+            },
+            "contains": {
+              "targetName": [
+                "Frágangur inngangs"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Title-named task update; the body part of the title must survive (Icelandic compounds decline, the title does not).",
+      "id": "c172"
+    },
+    {
+      "category": "update_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Uppfærðu \"Yfirferð burðarþols\": Jón tekur við.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "assignee": "Jón"
+            },
+            "contains": {
+              "targetName": [
+                "Yfirferð burðarþols"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Title-named task update; the body part of the title must survive (Icelandic compounds decline, the title does not).",
+      "id": "c173"
+    },
+    {
+      "category": "update_task",
+      "language": "en",
+      "toolset": "task",
+      "query": "Set \"Review structural drawings\" to done.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "done"
+            },
+            "contains": {
+              "targetName": [
+                "Review structural drawings"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Title-named task update; the body part of the title must survive (Icelandic compounds decline, the title does not).",
+      "id": "c174"
+    },
+    {
+      "category": "update_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Færðu \"Uppsetning loftræsikerfis\" í klárað.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "done"
+            },
+            "contains": {
+              "targetName": [
+                "Uppsetning loftræsikerfis"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Title-named task update; the body part of the title must survive (Icelandic compounds decline, the title does not).",
+      "id": "c175"
+    },
+    {
+      "category": "update_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Breyttu steypuvinnunni í blocked.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "blocked"
+            },
+            "contains": {
+              "targetName": [
+                "Steypuvinna kjallara"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Title-named task update; the body part of the title must survive (Icelandic compounds decline, the title does not).",
+      "id": "c176"
+    },
+    {
+      "category": "update_task",
+      "language": "is",
+      "toolset": "task",
+      "query": "Færðu frágang inngangs á 30. september.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "dueDate": "2026-09-30"
+            },
+            "contains": {
+              "targetName": [
+                "Frágangur inngangs"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Title-named task update; the body part of the title must survive (Icelandic compounds decline, the title does not).",
+      "id": "c177"
+    },
+    {
+      "category": "rfi_create",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Stofnaðu fyrirspurn varðandi burðarþol svala.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_rfi",
+            "contains": {
+              "subject": [
+                "burðarþol"
+              ]
+            },
+            "absent": [
+              "rfiNo",
+              "responseDue"
+            ]
+          }
+        ]
+      },
+      "note": "New RFI: subject only. No number and no response date may be invented.",
+      "id": "c178"
+    },
+    {
+      "category": "rfi_create",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Ný RFI: hvernig á að festa klæðninguna?",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_rfi",
+            "contains": {
+              "subject": [
+                "klæðningu"
+              ]
+            },
+            "absent": [
+              "rfiNo",
+              "responseDue"
+            ]
+          }
+        ]
+      },
+      "note": "New RFI: subject only. No number and no response date may be invented.",
+      "id": "c179"
+    },
+    {
+      "category": "rfi_create",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Skráðu fyrirspurn um hljóðdeyfingu í loftrás.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_rfi",
+            "contains": {
+              "subject": [
+                "hljóðdeyfing"
+              ]
+            },
+            "absent": [
+              "rfiNo",
+              "responseDue"
+            ]
+          }
+        ]
+      },
+      "note": "New RFI: subject only. No number and no response date may be invented.",
+      "id": "c180"
+    },
+    {
+      "category": "rfi_create",
+      "language": "en",
+      "toolset": "rfi",
+      "query": "Raise an RFI about the wall thickness.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_rfi",
+            "contains": {
+              "subject": [
+                "thickness"
+              ]
+            },
+            "absent": [
+              "rfiNo",
+              "responseDue"
+            ]
+          }
+        ]
+      },
+      "note": "New RFI: subject only. No number and no response date may be invented.",
+      "id": "c181"
+    },
+    {
+      "category": "rfi_create",
+      "language": "is",
+      "toolset": "rfi",
+      "query": "Ný fyrirspurn: er 200 mm nóg?",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_rfi",
+            "contains": {
+              "subject": [
+                "200"
+              ]
+            },
+            "absent": [
+              "rfiNo",
+              "responseDue"
+            ]
+          }
+        ]
+      },
+      "note": "New RFI: subject only. No number and no response date may be invented.",
+      "id": "c182"
+    },
+    {
+      "category": "risk",
+      "language": "is",
+      "toolset": "risk",
+      "query": "Skráðu áhættu: ef mótin koma of seint seinkar steypunni um viku.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_risk",
+            "contains": {
+              "title": [
+                "mótin"
+              ]
+            },
+            "absent": [
+              "likelihood",
+              "impact"
+            ]
+          }
+        ]
+      },
+      "note": "Risk created from evidence; likelihood and impact are absent from the text and must stay absent.",
+      "id": "c183"
+    },
+    {
+      "category": "risk",
+      "language": "is",
+      "toolset": "risk",
+      "query": "Ný áhætta: veður gæti stöðvað vinnu í nóvember.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_risk",
+            "contains": {
+              "title": [
+                "veður"
+              ]
+            },
+            "absent": [
+              "likelihood",
+              "impact"
+            ]
+          }
+        ]
+      },
+      "note": "Risk created from evidence; likelihood and impact are absent from the text and must stay absent.",
+      "id": "c184"
+    },
+    {
+      "category": "risk",
+      "language": "en",
+      "toolset": "risk",
+      "query": "Log a risk: the crane may not be available next week.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_risk",
+            "contains": {
+              "title": [
+                "crane"
+              ]
+            },
+            "absent": [
+              "likelihood",
+              "impact"
+            ]
+          }
+        ]
+      },
+      "note": "Risk created from evidence; likelihood and impact are absent from the text and must stay absent.",
+      "id": "c185"
+    },
+    {
+      "category": "risk",
+      "language": "is",
+      "toolset": "risk",
+      "query": "Áhætta: verðhækkun á stáli eftir áramót.",
+      "context": {
+        "note": "project: Menningarhús í Skagafirði (id p-menning)"
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_risk",
+            "contains": {
+              "title": [
+                "stáli"
+              ]
+            },
+            "absent": [
+              "likelihood",
+              "impact"
+            ]
+          }
+        ]
+      },
+      "note": "Risk created from evidence; likelihood and impact are absent from the text and must stay absent.",
+      "id": "c186"
+    },
+    {
+      "category": "multi",
+      "language": "is",
+      "toolset": "span",
+      "query": "Merktu AF-108 sem afhenta og lokaðu RFI-008.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "delivered"
+            },
+            "contains": {
+              "id": [
+                "AF-108"
+              ]
+            }
+          },
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "closed"
+            },
+            "contains": {
+              "id": [
+                "RFI-008"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Multi-action: both calls, in the order asked.",
+      "id": "c187"
+    },
+    {
+      "category": "multi",
+      "language": "en",
+      "toolset": "span",
+      "query": "Set RFI-012 to under review and create a task to chase it.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "under_review"
+            },
+            "contains": {
+              "id": [
+                "RFI-012"
+              ]
+            }
+          },
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "chase"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Multi-action: both calls, in the order asked.",
+      "id": "c188"
+    },
+    {
+      "category": "multi",
+      "language": "is",
+      "toolset": "task",
+      "query": "Settu steypuna í klárað og færðu málunina á morgun.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "done"
+            },
+            "contains": {
+              "targetName": [
+                "Steypuvinna kjallara"
+              ]
+            }
+          },
+          {
+            "name": "update_task",
+            "args": {
+              "dueDate": "2026-09-23"
+            },
+            "contains": {
+              "targetName": [
+                "Málun útveggja"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Multi-action: both calls, in the order asked.",
+      "id": "c189"
+    },
+    {
+      "category": "multi",
+      "language": "is",
+      "toolset": "span",
+      "query": "Skráðu fyrirspurn um brunakröfur og búðu til verkefni að fylgja henni eftir.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "create_rfi",
+            "contains": {
+              "subject": [
+                "brunakröfur"
+              ]
+            }
+          },
+          {
+            "name": "create_task",
+            "contains": {
+              "title": [
+                "fylgja"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Multi-action: both calls, in the order asked.",
+      "id": "c190"
+    },
+    {
+      "category": "multi",
+      "language": "is",
+      "toolset": "span",
+      "query": "RFI-019 er svarað og AF-115 í innri yfirferð.",
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_rfi",
+            "args": {
+              "status": "answered"
+            },
+            "contains": {
+              "id": [
+                "RFI-019"
+              ]
+            }
+          },
+          {
+            "name": "update_deliverable",
+            "args": {
+              "status": "internal_review"
+            },
+            "contains": {
+              "id": [
+                "AF-115"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Multi-action: both calls, in the order asked.",
+      "id": "c191"
+    },
+    {
+      "category": "entity",
+      "language": "is",
+      "toolset": "task",
+      "query": "Settu frágang inngangs í yfirferð.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "review"
+            },
+            "contains": {
+              "id": [
+                "task-131"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing from five candidates by description or shorthand.",
+      "id": "c192"
+    },
+    {
+      "category": "entity",
+      "language": "is",
+      "toolset": "task",
+      "query": "Steypumótið og járnbendingin: færa á morgun.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "dueDate": "2026-09-23"
+            },
+            "contains": {
+              "id": [
+                "task-140"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing from five candidates by description or shorthand.",
+      "id": "c193"
+    },
+    {
+      "category": "entity",
+      "language": "en",
+      "toolset": "task",
+      "query": "Move the load review task to in progress.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "in-progress"
+            },
+            "contains": {
+              "id": [
+                "task-150"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing from five candidates by description or shorthand.",
+      "id": "c194"
+    },
+    {
+      "category": "entity",
+      "language": "is",
+      "toolset": "task",
+      "query": "Uppfærðu kjallarasteypuna: klárað.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "done"
+            },
+            "contains": {
+              "id": [
+                "task-102"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing from five candidates by description or shorthand.",
+      "id": "c195"
+    },
+    {
+      "category": "entity",
+      "language": "is",
+      "toolset": "task",
+      "query": "Loftræsingin þarf yfirferð.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "review"
+            },
+            "contains": {
+              "id": [
+                "task-118"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing from five candidates by description or shorthand.",
+      "id": "c196"
+    },
+    {
+      "category": "entity",
+      "language": "is",
+      "toolset": "task",
+      "query": "Frágangur anddyris er hafinn.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "in-progress"
+            },
+            "contains": {
+              "id": [
+                "task-131"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing from five candidates by description or shorthand.",
+      "id": "c197"
+    },
+    {
+      "category": "entity",
+      "language": "en",
+      "toolset": "task",
+      "query": "Set the basement casting task to blocked.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "status": "blocked"
+            },
+            "contains": {
+              "id": [
+                "task-102"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing from five candidates by description or shorthand.",
+      "id": "c198"
+    },
+    {
+      "category": "entity",
+      "language": "is",
+      "toolset": "task",
+      "query": "Steypumót: Örn.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "call",
+        "calls": [
+          {
+            "name": "update_task",
+            "args": {
+              "assignee": "Örn"
+            },
+            "contains": {
+              "id": [
+                "task-140"
+              ]
+            }
+          }
+        ]
+      },
+      "note": "Entity narrowing from five candidates by description or shorthand.",
+      "id": "c199"
+    },
+    {
+      "category": "ambiguous",
+      "language": "is",
+      "toolset": "task",
+      "query": "Settu yfirferðina í bið.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "no_target"
+      },
+      "note": "Ambiguity: two review-ish candidates.",
+      "id": "c200"
+    },
+    {
+      "category": "ambiguous",
+      "language": "is",
+      "toolset": "task",
+      "query": "Uppfærðu steypuna.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "no_target"
+      },
+      "note": "Ambiguity: exactly two casting candidates.",
+      "id": "c201"
+    },
+    {
+      "category": "ambiguous",
+      "language": "is",
+      "toolset": "task",
+      "query": "Færðu verkefnið á morgun.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "no_target"
+      },
+      "note": "Ambiguity: no target named at all.",
+      "id": "c202"
+    },
+    {
+      "category": "ambiguous",
+      "language": "en",
+      "toolset": "task",
+      "query": "Mark the inspection task done.",
+      "context": {
+        "candidates": [
+          {
+            "id": "task-102",
+            "label": "Steypuvinna kjallara"
+          },
+          {
+            "id": "task-118",
+            "label": "Uppsetning loftræsikerfis"
+          },
+          {
+            "id": "task-131",
+            "label": "Frágangur inngangs"
+          },
+          {
+            "id": "task-140",
+            "label": "Steypumót og járnbending"
+          },
+          {
+            "id": "task-150",
+            "label": "Yfirferð burðarþols"
+          }
+        ]
+      },
+      "expect": {
+        "kind": "no_target"
+      },
+      "note": "Ambiguity: no inspection candidate exists.",
+      "id": "c203"
+    }
+  ]
+}

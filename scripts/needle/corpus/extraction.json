@@ -1,0 +1,144 @@
+{
+  "cases": [
+    {
+      "id": "x01",
+      "language": "is",
+      "text": "Sæl, svar við RFI-031 liggur fyrir. Við þurfum að klára yfirferðina fyrir 30. september.",
+      "expect": { "rfiNo": "rfi-031", "datePhrase": "30. september", "commitment": "firm" },
+      "note": "explicit reference, explicit deadline, firm commitment"
+    },
+    {
+      "id": "x02",
+      "language": "is",
+      "text": "Við stefnum á að senda gögnin á föstudag ef allt gengur upp.",
+      "expect": { "rfiNo": "", "datePhrase": "föstudag", "commitment": "tentative" },
+      "note": "no reference, conditional date"
+    },
+    {
+      "id": "x03",
+      "language": "is",
+      "text": "RFI-004 hefur verið svarað og er málið í höfn.",
+      "expect": { "rfiNo": "rfi-004", "statusPhrase": "svarað", "commitment": "none" },
+      "note": "status word 'svarað' must be copied, not mapped"
+    },
+    {
+      "id": "x04",
+      "language": "is",
+      "text": "Getið þið staðfest hvort 200 mm sé nóg? Við þurfum svar sem fyrst.",
+      "expect": { "rfiNo": "", "action": "staðfest" },
+      "note": "a request, no date, no reference"
+    },
+    {
+      "id": "x05",
+      "language": "is",
+      "text": "Stofna þarf nýja fyrirspurn vegna brunakrafna á 2. hæð.",
+      "expect": { "rfiNo": "", "action": "stofna" },
+      "note": "action item, no reference"
+    },
+    {
+      "id": "x06",
+      "language": "is",
+      "text": "Lokaðu RFI-008 í dag, við erum búin með þetta.",
+      "expect": { "rfiNo": "rfi-008", "statusPhrase": "lokaðu", "datePhrase": "dag" },
+      "note": "'í dag' is a date phrase and must survive verbatim"
+    },
+    {
+      "id": "x07",
+      "language": "is",
+      "text": "Við sáum að steypan er komin í kjallarann. Ekkert sem þarf að gera.",
+      "expect": { "rfiNo": "", "commitment": "none" },
+      "note": "status report with no ask"
+    },
+    {
+      "id": "x08",
+      "language": "is",
+      "text": "AF-102 er í innri yfirferð og verður afhent 30. september.",
+      "expect": { "datePhrase": "30. september", "statusPhrase": "yfirferð", "commitment": "firm" },
+      "note": "deliverable status + date; note the extractor has no deliverable field"
+    },
+    {
+      "id": "x09",
+      "language": "is",
+      "text": "Greitt verður innan 30 daga frá móttöku reiknings.",
+      "expect": { "rfiNo": "", "commitment": "firm" },
+      "note": "commercial terms, no project ask"
+    },
+    {
+      "id": "x10",
+      "language": "is",
+      "text": "Hvenær kemur svarið við RFI-012?",
+      "expect": { "rfiNo": "rfi-012", "commitment": "none" },
+      "note": "a question about an RFI"
+    },
+    {
+      "id": "x11",
+      "language": "en",
+      "text": "The answer to RFI-031 is attached. Please confirm acceptance by 30 September.",
+      "expect": { "rfiNo": "rfi-031", "datePhrase": "30 september", "commitment": "firm", "action": "confirm" },
+      "note": "English equivalent"
+    },
+    {
+      "id": "x12",
+      "language": "en",
+      "text": "We might be able to issue AF-108 next week, but I cannot promise yet.",
+      "expect": { "datePhrase": "next week", "commitment": "tentative" },
+      "note": "explicitly tentative"
+    },
+    {
+      "id": "x13",
+      "language": "is",
+      "text": "búið að loka RFI 31",
+      "expect": { "rfiNo": "rfi 31", "statusPhrase": "loka" },
+      "note": "unpadded, lowercase, no punctuation"
+    },
+    {
+      "id": "x14",
+      "language": "is",
+      "text": "Vantar svar á fyrirspurn 8 fyrir mánudag.",
+      "expect": { "datePhrase": "mánudag", "commitment": "firm" },
+      "note": "reference without the RFI prefix — must NOT be invented as RFI-008"
+    },
+    {
+      "id": "x15",
+      "language": "is",
+      "text": "Við erum ekki búin að fá nein gögn frá ykkur. Hvar stendur þetta?",
+      "expect": { "rfiNo": "", "commitment": "none" },
+      "note": "a complaint with no reference and no date"
+    },
+    {
+      "id": "x16",
+      "language": "is",
+      "text": "Settu RFI-031 í yfirferð á ný.",
+      "expect": { "rfiNo": "rfi-031", "statusPhrase": "yfirferð" },
+      "note": "status phrase copied"
+    },
+    {
+      "id": "x17",
+      "language": "is",
+      "text": "Fundurinn er fluttur á fimmtudag kl. 9.",
+      "expect": { "datePhrase": "fimmtudag" },
+      "note": "meeting move"
+    },
+    {
+      "id": "x18",
+      "language": "en",
+      "text": "Please disregard my earlier message; the membrane is the specified type after all.",
+      "expect": { "rfiNo": "", "commitment": "none" },
+      "note": "an already-resolved state"
+    },
+    {
+      "id": "x19",
+      "language": "is",
+      "text": "Ef við missum þennan þrýsting förum við inn í sektir gagnvart verkkaupa.",
+      "expect": { "rfiNo": "", "commitment": "none" },
+      "note": "risk signal, not a commitment"
+    },
+    {
+      "id": "x20",
+      "language": "is",
+      "text": "Við getum staðfest þykktina, en brunakröfurnar eru enn óstaðfestar.",
+      "expect": { "rfiNo": "", "commitment": "none" },
+      "note": "partial answer"
+    }
+  ]
+}

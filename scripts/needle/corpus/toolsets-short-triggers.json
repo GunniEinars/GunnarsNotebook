@@ -1,0 +1,1762 @@
+[
+  {
+    "name": "rfi",
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "update_rfi",
+          "description": "Set the status of an existing RFI, or record its answer.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "RFI id from list_rfis. The RFI number (\"RFI-004\") or its exact subject resolve just as well, so do NOT list first when the user already named the row."
+              },
+              "targetName": {
+                "type": "string",
+                "description": "The RFI as the user named it — its number or its exact subject — when you have no id."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "submitted",
+                  "under_review",
+                  "answered",
+                  "closed",
+                  "rejected"
+                ]
+              },
+              "response": {
+                "type": "string",
+                "description": "Written response received"
+              },
+              "costImpact": {
+                "type": "boolean"
+              },
+              "costNote": {
+                "type": "string",
+                "description": "Cost impact notes"
+              }
+            }
+          },
+          "triggers": [
+            "\\bRFI[- ]?\\d",
+            "\\bsvar(a|að|anlegt)",
+            "\\blok(a|aðu|ið)",
+            "\\byfirfer",
+            "\\bhafn",
+            "\\bsent\\b",
+            "\\bsubmitted\\b",
+            "\\banswered\\b",
+            "\\bclosed\\b"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "create_task",
+          "description": "Create a new task in the named project.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Task title (only the name, preserve all spaces)"
+              },
+              "description": {
+                "type": "string",
+                "description": "Task description"
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ],
+                "description": "Task priority"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "in-progress",
+                  "review",
+                  "blocked",
+                  "done",
+                  "archived"
+                ],
+                "description": "Task status"
+              },
+              "dueDate": {
+                "type": "string",
+                "description": "Due date in YYYY-MM-DD format"
+              },
+              "startDate": {
+                "type": "string",
+                "description": "Start date in YYYY-MM-DD format"
+              },
+              "estimatedHours": {
+                "type": "number",
+                "description": "Estimated hours to complete"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Discipline / workstream tags: Permits, Design, Procurement, Structural, MEP, Civil, Safety, RFI, Submittal, Site, Commissioning, Handover, Client, Contract, Financial"
+              },
+              "assignee": {
+                "type": "string",
+                "description": "Person who owns the task"
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Ids of tasks that must finish BEFORE this one starts (predecessors). Set these when the order matters — a re-baseline computed from real predecessors beats one invented from the titles."
+              },
+              "projectId": {
+                "type": "string",
+                "description": "Project ID (use if known)"
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              }
+            },
+            "required": [
+              "title"
+            ]
+          },
+          "triggers": [
+            "\\b(búðu til|skráðu|nýtt)\\w*\\s+(verkefni|verkþátt)",
+            "\\b(create|add|make|new) (a )?task",
+            "\\bverkefni:"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "list_rfis",
+          "description": "List the project's RFIs.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string",
+                "description": "Project ID to filter by"
+              },
+              "status": {
+                "type": "string",
+                "description": "Filter by status (open, answered, closed)"
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "create_rfi",
+          "description": "Create a NEW RFI that does not exist yet.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "subject": {
+                "type": "string",
+                "description": "RFI subject / title — the question in brief"
+              },
+              "question": {
+                "type": "string",
+                "description": "Full question text"
+              },
+              "rfiNo": {
+                "type": "string",
+                "description": "RFI number (e.g. \"RFI-012\")"
+              },
+              "specRef": {
+                "type": "string",
+                "description": "Specification section or drawing reference"
+              },
+              "raisedBy": {
+                "type": "string",
+                "description": "Person raising the RFI"
+              },
+              "sentTo": {
+                "type": "string",
+                "description": "Recipient (architect, engineer, client)"
+              },
+              "responseDue": {
+                "type": "string",
+                "description": "Response due date (YYYY-MM-DD)"
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  "urgent"
+                ],
+                "description": "Priority level"
+              },
+              "costImpact": {
+                "type": "boolean",
+                "description": "Whether there is a potential cost impact"
+              },
+              "projectId": {
+                "type": "string",
+                "description": "Project ID (use if known)"
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              }
+            },
+            "required": [
+              "subject"
+            ]
+          },
+          "triggers": [
+            "\\b(stofna|skráðu|ný)\\w*\\s+(fyrirspurn|RFI)",
+            "\\braise an? rfI",
+            "\\bnew rfI",
+            "\\bRFI um\\b"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "deliverable",
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "update_deliverable",
+          "description": "Change an existing deliverable (status or planned date).",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "targetName": {
+                "type": "string",
+                "description": "Exact current title, when you have no id"
+              },
+              "title": {
+                "type": "string",
+                "description": "NEW title — this RENAMES the deliverable"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "planned",
+                  "in_progress",
+                  "internal_review",
+                  "external_review",
+                  "revision_required",
+                  "approved",
+                  "delivered",
+                  "cancelled"
+                ]
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              "plannedDue": {
+                "type": "string",
+                "description": "New planned delivery date, YYYY-MM-DD"
+              },
+              "plannedStart": {
+                "type": "string",
+                "description": "New planned start date, YYYY-MM-DD"
+              },
+              "notes": {
+                "type": "string"
+              },
+              "projectId": {
+                "type": "string"
+              }
+            }
+          },
+          "triggers": [
+            "\\bAF[- ]?\\d",
+            "\\b(afhend|samþykk|yfirferð|endurskoðun)"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "create_deliverable",
+          "description": "Create a new deliverable.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "What the deliverable is"
+              },
+              "type": {
+                "type": "string",
+                "description": "drawing, drawing_package, report, memo, model_bim, specification, estimate, schedule_package, permit_package, review_response, meeting_output, other"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "planned",
+                  "in_progress",
+                  "internal_review",
+                  "external_review",
+                  "revision_required",
+                  "approved",
+                  "delivered",
+                  "cancelled"
+                ]
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              "plannedDue": {
+                "type": "string",
+                "description": "Planned delivery date, YYYY-MM-DD"
+              },
+              "plannedStart": {
+                "type": "string",
+                "description": "Planned start date, YYYY-MM-DD"
+              },
+              "division": {
+                "type": "string",
+                "description": "Discipline, e.g. BUR, LAG, RAF, ARK"
+              },
+              "phase": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "projectId": {
+                "type": "string"
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              }
+            },
+            "required": [
+              "title"
+            ]
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "create_task",
+          "description": "Create a new task in the named project.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Task title (only the name, preserve all spaces)"
+              },
+              "description": {
+                "type": "string",
+                "description": "Task description"
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ],
+                "description": "Task priority"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "in-progress",
+                  "review",
+                  "blocked",
+                  "done",
+                  "archived"
+                ],
+                "description": "Task status"
+              },
+              "dueDate": {
+                "type": "string",
+                "description": "Due date in YYYY-MM-DD format"
+              },
+              "startDate": {
+                "type": "string",
+                "description": "Start date in YYYY-MM-DD format"
+              },
+              "estimatedHours": {
+                "type": "number",
+                "description": "Estimated hours to complete"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Discipline / workstream tags: Permits, Design, Procurement, Structural, MEP, Civil, Safety, RFI, Submittal, Site, Commissioning, Handover, Client, Contract, Financial"
+              },
+              "assignee": {
+                "type": "string",
+                "description": "Person who owns the task"
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Ids of tasks that must finish BEFORE this one starts (predecessors). Set these when the order matters — a re-baseline computed from real predecessors beats one invented from the titles."
+              },
+              "projectId": {
+                "type": "string",
+                "description": "Project ID (use if known)"
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              }
+            },
+            "required": [
+              "title"
+            ]
+          },
+          "triggers": [
+            "\\b(búðu til|skráðu|nýtt)\\w*\\s+(verkefni|verkþátt)",
+            "\\b(create|add|make|new) (a )?task",
+            "\\bverkefni:"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "list_deliverables",
+          "description": "List the project's deliverables.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "description": "Filter by status"
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "task",
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "update_task",
+          "description": "Change an existing task (status, date, assignee, title).",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Task id from list_tasks. Strongly preferred — it is the only unambiguous way to name a task."
+              },
+              "targetName": {
+                "type": "string",
+                "description": "Exact title of the task to update, when you have no id. Use this rather than `title`, which renames."
+              },
+              "projectId": {
+                "type": "string",
+                "description": "Narrows a title lookup to one project. Two projects often hold tasks with the same name."
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              },
+              "title": {
+                "type": "string",
+                "description": "NEW title — this RENAMES the task. To identify a task by its current title use targetName instead."
+              },
+              "description": {
+                "type": "string",
+                "description": "New description"
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "in-progress",
+                  "review",
+                  "blocked",
+                  "done",
+                  "archived"
+                ]
+              },
+              "dueDate": {
+                "type": "string",
+                "description": "New due date in YYYY-MM-DD format"
+              },
+              "startDate": {
+                "type": "string",
+                "description": "New start date in YYYY-MM-DD format"
+              },
+              "estimatedHours": {
+                "type": "number",
+                "description": "Estimated hours to complete"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Replace the task tags"
+              },
+              "assignee": {
+                "type": "string",
+                "description": "Person who owns the task"
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Ids of tasks that must finish BEFORE this one starts (predecessors). Set these when the order matters — a re-baseline computed from real predecessors beats one invented from the titles."
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "triggers": [
+            "\\b(færðu|uppfærðu|settu|merktu|breyttu)\\b",
+            "\\b(set|move|mark|update|change)\\b"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "create_task",
+          "description": "Create a new task in the named project.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Task title (only the name, preserve all spaces)"
+              },
+              "description": {
+                "type": "string",
+                "description": "Task description"
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ],
+                "description": "Task priority"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "in-progress",
+                  "review",
+                  "blocked",
+                  "done",
+                  "archived"
+                ],
+                "description": "Task status"
+              },
+              "dueDate": {
+                "type": "string",
+                "description": "Due date in YYYY-MM-DD format"
+              },
+              "startDate": {
+                "type": "string",
+                "description": "Start date in YYYY-MM-DD format"
+              },
+              "estimatedHours": {
+                "type": "number",
+                "description": "Estimated hours to complete"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Discipline / workstream tags: Permits, Design, Procurement, Structural, MEP, Civil, Safety, RFI, Submittal, Site, Commissioning, Handover, Client, Contract, Financial"
+              },
+              "assignee": {
+                "type": "string",
+                "description": "Person who owns the task"
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Ids of tasks that must finish BEFORE this one starts (predecessors). Set these when the order matters — a re-baseline computed from real predecessors beats one invented from the titles."
+              },
+              "projectId": {
+                "type": "string",
+                "description": "Project ID (use if known)"
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              }
+            },
+            "required": [
+              "title"
+            ]
+          },
+          "triggers": [
+            "\\b(búðu til|skráðu|nýtt)\\w*\\s+(verkefni|verkþátt)",
+            "\\b(create|add|make|new) (a )?task",
+            "\\bverkefni:"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "update_tasks",
+          "description": "Change several existing tasks at once.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string",
+                "description": "Scope every lookup to this project. Give it whenever the request names one — two projects often hold tasks with the same title."
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              },
+              "updates": {
+                "type": "array",
+                "description": "One entry per task. Identify each by `id` (from list_tasks — always preferred) or by `targetName`, its exact current title. Never invent an id.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Task id from list_tasks."
+                    },
+                    "targetName": {
+                      "type": "string",
+                      "description": "Exact current title, when you have no id. Does NOT rename."
+                    },
+                    "title": {
+                      "type": "string",
+                      "description": "NEW title — this RENAMES the task."
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "todo",
+                        "in-progress",
+                        "review",
+                        "blocked",
+                        "done",
+                        "archived"
+                      ]
+                    },
+                    "priority": {
+                      "type": "string",
+                      "enum": [
+                        "urgent",
+                        "high",
+                        "medium",
+                        "low"
+                      ]
+                    },
+                    "dueDate": {
+                      "type": "string",
+                      "description": "New due date, YYYY-MM-DD"
+                    },
+                    "startDate": {
+                      "type": "string",
+                      "description": "New start date, YYYY-MM-DD"
+                    },
+                    "assignee": {
+                      "type": "string"
+                    },
+                    "dependencies": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Ids of tasks that must finish BEFORE this one. Set these, then call reschedule_project to compute dates from them."
+                    }
+                  }
+                }
+              }
+            },
+            "required": [
+              "updates"
+            ]
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "list_tasks",
+          "description": "List the project's tasks.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string",
+                "description": "Filter by project ID or name"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "in-progress",
+                  "review",
+                  "blocked",
+                  "done",
+                  "archived"
+                ]
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "create_note",
+          "description": "Save a note on the project.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Note title (only the name, preserve spaces)"
+              },
+              "content": {
+                "type": "string",
+                "description": "Note content (markdown supported)"
+              },
+              "projectId": {
+                "type": "string",
+                "description": "Project ID (use if known)"
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              }
+            },
+            "required": [
+              "title",
+              "content"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "risk",
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "create_risk",
+          "description": "Record a new risk.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Risk title / short description"
+              },
+              "description": {
+                "type": "string",
+                "description": "Detailed risk description and potential consequences"
+              },
+              "category": {
+                "type": "string",
+                "description": "Risk category (e.g. \"Programme\", \"Cost\", \"Safety\", \"Design\", \"Procurement\", \"Regulatory\", \"Weather\", \"Subcontractor\")"
+              },
+              "likelihood": {
+                "type": "number",
+                "description": "Likelihood score 1–5 (1=rare, 5=almost certain)"
+              },
+              "impact": {
+                "type": "number",
+                "description": "Impact score 1–5 (1=negligible, 5=catastrophic)"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "mitigating",
+                  "mitigated",
+                  "accepted",
+                  "closed",
+                  "occurred"
+                ],
+                "description": "Risk status"
+              },
+              "mitigation": {
+                "type": "string",
+                "description": "Mitigation or contingency plan"
+              },
+              "owner": {
+                "type": "string",
+                "description": "Person responsible for managing this risk"
+              },
+              "projectId": {
+                "type": "string",
+                "description": "Project ID"
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              }
+            },
+            "required": [
+              "title"
+            ]
+          },
+          "triggers": [
+            "\\b(skráðu|ný)\\w*\\s+áhætt",
+            "\\b(log|add|new) (a )?risk",
+            "\\báhætta:"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "update_risk",
+          "description": "Change an existing risk (status, mitigation).",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Risk id from list_risks. The risk's exact title resolves just as well, so do NOT list first when the user already named the row."
+              },
+              "targetName": {
+                "type": "string",
+                "description": "The risk exactly as the user named it, when you have no id."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "mitigating",
+                  "mitigated",
+                  "accepted",
+                  "closed",
+                  "occurred"
+                ]
+              },
+              "mitigation": {
+                "type": "string"
+              },
+              "likelihood": {
+                "type": "number"
+              },
+              "impact": {
+                "type": "number"
+              }
+            }
+          },
+          "triggers": [
+            "\\báhætt",
+            "\\brisk\\b"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "create_task",
+          "description": "Create a new task in the named project.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Task title (only the name, preserve all spaces)"
+              },
+              "description": {
+                "type": "string",
+                "description": "Task description"
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ],
+                "description": "Task priority"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "in-progress",
+                  "review",
+                  "blocked",
+                  "done",
+                  "archived"
+                ],
+                "description": "Task status"
+              },
+              "dueDate": {
+                "type": "string",
+                "description": "Due date in YYYY-MM-DD format"
+              },
+              "startDate": {
+                "type": "string",
+                "description": "Start date in YYYY-MM-DD format"
+              },
+              "estimatedHours": {
+                "type": "number",
+                "description": "Estimated hours to complete"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Discipline / workstream tags: Permits, Design, Procurement, Structural, MEP, Civil, Safety, RFI, Submittal, Site, Commissioning, Handover, Client, Contract, Financial"
+              },
+              "assignee": {
+                "type": "string",
+                "description": "Person who owns the task"
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Ids of tasks that must finish BEFORE this one starts (predecessors). Set these when the order matters — a re-baseline computed from real predecessors beats one invented from the titles."
+              },
+              "projectId": {
+                "type": "string",
+                "description": "Project ID (use if known)"
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              }
+            },
+            "required": [
+              "title"
+            ]
+          },
+          "triggers": [
+            "\\b(búðu til|skráðu|nýtt)\\w*\\s+(verkefni|verkþátt)",
+            "\\b(create|add|make|new) (a )?task",
+            "\\bverkefni:"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "update_task",
+          "description": "Change an existing task (status, date, assignee, title).",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Task id from list_tasks. Strongly preferred — it is the only unambiguous way to name a task."
+              },
+              "targetName": {
+                "type": "string",
+                "description": "Exact title of the task to update, when you have no id. Use this rather than `title`, which renames."
+              },
+              "projectId": {
+                "type": "string",
+                "description": "Narrows a title lookup to one project. Two projects often hold tasks with the same name."
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              },
+              "title": {
+                "type": "string",
+                "description": "NEW title — this RENAMES the task. To identify a task by its current title use targetName instead."
+              },
+              "description": {
+                "type": "string",
+                "description": "New description"
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "in-progress",
+                  "review",
+                  "blocked",
+                  "done",
+                  "archived"
+                ]
+              },
+              "dueDate": {
+                "type": "string",
+                "description": "New due date in YYYY-MM-DD format"
+              },
+              "startDate": {
+                "type": "string",
+                "description": "New start date in YYYY-MM-DD format"
+              },
+              "estimatedHours": {
+                "type": "number",
+                "description": "Estimated hours to complete"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Replace the task tags"
+              },
+              "assignee": {
+                "type": "string",
+                "description": "Person who owns the task"
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Ids of tasks that must finish BEFORE this one starts (predecessors). Set these when the order matters — a re-baseline computed from real predecessors beats one invented from the titles."
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "triggers": [
+            "\\b(færðu|uppfærðu|settu|merktu|breyttu)\\b",
+            "\\b(set|move|mark|update|change)\\b"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "skill",
+    "diagnostic": true,
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "run_skill",
+          "description": "Run one of the app's registered reviews by its skill id.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "skill_id": {
+                "type": "string",
+                "enum": [
+                  "deadline_review",
+                  "rfi_impact_review",
+                  "project_pulse"
+                ],
+                "description": "which registered review to run"
+              }
+            },
+            "required": [
+              "skill_id"
+            ]
+          },
+          "triggers": [
+            "\\b(skilafrest|frest|tímaáætlun|stöðumat|áhri[fv])",
+            "\\b(deadline|impact|pulse|status review)\\b"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "list_tasks",
+          "description": "List the project's tasks.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string",
+                "description": "Filter by project ID or name"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "in-progress",
+                  "review",
+                  "blocked",
+                  "done",
+                  "archived"
+                ]
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "create_task",
+          "description": "Create a new task in the named project.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Task title (only the name, preserve all spaces)"
+              },
+              "description": {
+                "type": "string",
+                "description": "Task description"
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ],
+                "description": "Task priority"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "in-progress",
+                  "review",
+                  "blocked",
+                  "done",
+                  "archived"
+                ],
+                "description": "Task status"
+              },
+              "dueDate": {
+                "type": "string",
+                "description": "Due date in YYYY-MM-DD format"
+              },
+              "startDate": {
+                "type": "string",
+                "description": "Start date in YYYY-MM-DD format"
+              },
+              "estimatedHours": {
+                "type": "number",
+                "description": "Estimated hours to complete"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Discipline / workstream tags: Permits, Design, Procurement, Structural, MEP, Civil, Safety, RFI, Submittal, Site, Commissioning, Handover, Client, Contract, Financial"
+              },
+              "assignee": {
+                "type": "string",
+                "description": "Person who owns the task"
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Ids of tasks that must finish BEFORE this one starts (predecessors). Set these when the order matters — a re-baseline computed from real predecessors beats one invented from the titles."
+              },
+              "projectId": {
+                "type": "string",
+                "description": "Project ID (use if known)"
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              }
+            },
+            "required": [
+              "title"
+            ]
+          },
+          "triggers": [
+            "\\b(búðu til|skráðu|nýtt)\\w*\\s+(verkefni|verkþátt)",
+            "\\b(create|add|make|new) (a )?task",
+            "\\bverkefni:"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "update_task",
+          "description": "Change an existing task (status, date, assignee, title).",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Task id from list_tasks. Strongly preferred — it is the only unambiguous way to name a task."
+              },
+              "targetName": {
+                "type": "string",
+                "description": "Exact title of the task to update, when you have no id. Use this rather than `title`, which renames."
+              },
+              "projectId": {
+                "type": "string",
+                "description": "Narrows a title lookup to one project. Two projects often hold tasks with the same name."
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              },
+              "title": {
+                "type": "string",
+                "description": "NEW title — this RENAMES the task. To identify a task by its current title use targetName instead."
+              },
+              "description": {
+                "type": "string",
+                "description": "New description"
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "in-progress",
+                  "review",
+                  "blocked",
+                  "done",
+                  "archived"
+                ]
+              },
+              "dueDate": {
+                "type": "string",
+                "description": "New due date in YYYY-MM-DD format"
+              },
+              "startDate": {
+                "type": "string",
+                "description": "New start date in YYYY-MM-DD format"
+              },
+              "estimatedHours": {
+                "type": "number",
+                "description": "Estimated hours to complete"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Replace the task tags"
+              },
+              "assignee": {
+                "type": "string",
+                "description": "Person who owns the task"
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Ids of tasks that must finish BEFORE this one starts (predecessors). Set these when the order matters — a re-baseline computed from real predecessors beats one invented from the titles."
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "triggers": [
+            "\\b(færðu|uppfærðu|settu|merktu|breyttu)\\b",
+            "\\b(set|move|mark|update|change)\\b"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "list_rfis",
+          "description": "List the project's RFIs.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string",
+                "description": "Project ID to filter by"
+              },
+              "status": {
+                "type": "string",
+                "description": "Filter by status (open, answered, closed)"
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "span",
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "update_rfi",
+          "description": "Set the status of an existing RFI, or record its answer.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "RFI id from list_rfis. The RFI number (\"RFI-004\") or its exact subject resolve just as well, so do NOT list first when the user already named the row."
+              },
+              "targetName": {
+                "type": "string",
+                "description": "The RFI as the user named it — its number or its exact subject — when you have no id."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "submitted",
+                  "under_review",
+                  "answered",
+                  "closed",
+                  "rejected"
+                ]
+              },
+              "response": {
+                "type": "string",
+                "description": "Written response received"
+              },
+              "costImpact": {
+                "type": "boolean"
+              },
+              "costNote": {
+                "type": "string",
+                "description": "Cost impact notes"
+              }
+            }
+          },
+          "triggers": [
+            "\\bRFI[- ]?\\d",
+            "\\bsvar(a|að|anlegt)",
+            "\\blok(a|aðu|ið)",
+            "\\byfirfer",
+            "\\bhafn",
+            "\\bsent\\b",
+            "\\bsubmitted\\b",
+            "\\banswered\\b",
+            "\\bclosed\\b"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "create_rfi",
+          "description": "Create a NEW RFI that does not exist yet.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "subject": {
+                "type": "string",
+                "description": "RFI subject / title — the question in brief"
+              },
+              "question": {
+                "type": "string",
+                "description": "Full question text"
+              },
+              "rfiNo": {
+                "type": "string",
+                "description": "RFI number (e.g. \"RFI-012\")"
+              },
+              "specRef": {
+                "type": "string",
+                "description": "Specification section or drawing reference"
+              },
+              "raisedBy": {
+                "type": "string",
+                "description": "Person raising the RFI"
+              },
+              "sentTo": {
+                "type": "string",
+                "description": "Recipient (architect, engineer, client)"
+              },
+              "responseDue": {
+                "type": "string",
+                "description": "Response due date (YYYY-MM-DD)"
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  "urgent"
+                ],
+                "description": "Priority level"
+              },
+              "costImpact": {
+                "type": "boolean",
+                "description": "Whether there is a potential cost impact"
+              },
+              "projectId": {
+                "type": "string",
+                "description": "Project ID (use if known)"
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              }
+            },
+            "required": [
+              "subject"
+            ]
+          },
+          "triggers": [
+            "\\b(stofna|skráðu|ný)\\w*\\s+(fyrirspurn|RFI)",
+            "\\braise an? rfI",
+            "\\bnew rfI",
+            "\\bRFI um\\b"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "update_deliverable",
+          "description": "Change an existing deliverable (status or planned date).",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "targetName": {
+                "type": "string",
+                "description": "Exact current title, when you have no id"
+              },
+              "title": {
+                "type": "string",
+                "description": "NEW title — this RENAMES the deliverable"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "planned",
+                  "in_progress",
+                  "internal_review",
+                  "external_review",
+                  "revision_required",
+                  "approved",
+                  "delivered",
+                  "cancelled"
+                ]
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              "plannedDue": {
+                "type": "string",
+                "description": "New planned delivery date, YYYY-MM-DD"
+              },
+              "plannedStart": {
+                "type": "string",
+                "description": "New planned start date, YYYY-MM-DD"
+              },
+              "notes": {
+                "type": "string"
+              },
+              "projectId": {
+                "type": "string"
+              }
+            }
+          },
+          "triggers": [
+            "\\bAF[- ]?\\d",
+            "\\b(afhend|samþykk|yfirferð|endurskoðun)"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "update_task",
+          "description": "Change an existing task (status, date, assignee, title).",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Task id from list_tasks. Strongly preferred — it is the only unambiguous way to name a task."
+              },
+              "targetName": {
+                "type": "string",
+                "description": "Exact title of the task to update, when you have no id. Use this rather than `title`, which renames."
+              },
+              "projectId": {
+                "type": "string",
+                "description": "Narrows a title lookup to one project. Two projects often hold tasks with the same name."
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              },
+              "title": {
+                "type": "string",
+                "description": "NEW title — this RENAMES the task. To identify a task by its current title use targetName instead."
+              },
+              "description": {
+                "type": "string",
+                "description": "New description"
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "in-progress",
+                  "review",
+                  "blocked",
+                  "done",
+                  "archived"
+                ]
+              },
+              "dueDate": {
+                "type": "string",
+                "description": "New due date in YYYY-MM-DD format"
+              },
+              "startDate": {
+                "type": "string",
+                "description": "New start date in YYYY-MM-DD format"
+              },
+              "estimatedHours": {
+                "type": "number",
+                "description": "Estimated hours to complete"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Replace the task tags"
+              },
+              "assignee": {
+                "type": "string",
+                "description": "Person who owns the task"
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Ids of tasks that must finish BEFORE this one starts (predecessors). Set these when the order matters — a re-baseline computed from real predecessors beats one invented from the titles."
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "triggers": [
+            "\\b(færðu|uppfærðu|settu|merktu|breyttu)\\b",
+            "\\b(set|move|mark|update|change)\\b"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "create_task",
+          "description": "Create a new task in the named project.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Task title (only the name, preserve all spaces)"
+              },
+              "description": {
+                "type": "string",
+                "description": "Task description"
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ],
+                "description": "Task priority"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "in-progress",
+                  "review",
+                  "blocked",
+                  "done",
+                  "archived"
+                ],
+                "description": "Task status"
+              },
+              "dueDate": {
+                "type": "string",
+                "description": "Due date in YYYY-MM-DD format"
+              },
+              "startDate": {
+                "type": "string",
+                "description": "Start date in YYYY-MM-DD format"
+              },
+              "estimatedHours": {
+                "type": "number",
+                "description": "Estimated hours to complete"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Discipline / workstream tags: Permits, Design, Procurement, Structural, MEP, Civil, Safety, RFI, Submittal, Site, Commissioning, Handover, Client, Contract, Financial"
+              },
+              "assignee": {
+                "type": "string",
+                "description": "Person who owns the task"
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Ids of tasks that must finish BEFORE this one starts (predecessors). Set these when the order matters — a re-baseline computed from real predecessors beats one invented from the titles."
+              },
+              "projectId": {
+                "type": "string",
+                "description": "Project ID (use if known)"
+              },
+              "_projectName": {
+                "type": "string",
+                "description": "Project name, used when the id is unknown. Resolves only if it exactly matches one project or uniquely narrows to one — an ambiguous or unmatched name is refused, never guessed. Do NOT also invent a projectId to go with it: if projectId is supplied too, it must name the SAME project, and a mismatch (or a projectId that does not exist) refuses the whole call instead of picking one side."
+              }
+            },
+            "required": [
+              "title"
+            ]
+          },
+          "triggers": [
+            "\\b(búðu til|skráðu|nýtt)\\w*\\s+(verkefni|verkþátt)",
+            "\\b(create|add|make|new) (a )?task",
+            "\\bverkefni:"
+          ]
+        }
+      }
+    ]
+  }
+]

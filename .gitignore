@@ -82,3 +82,6 @@ src-tauri/resources/models/*.gguf
 
 # Kilo Code workspace (local tooling, second node_modules tree)
 .kilo/
+
+# Needle 3 ladder builds download a 230 MB base checkpoint here
+checkpoints/

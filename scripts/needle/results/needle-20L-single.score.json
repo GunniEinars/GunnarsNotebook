@@ -1,0 +1,4686 @@
+{
+  "resultsPath": "scripts/needle/results/needle-20L-single.jsonl",
+  "summary": {
+    "cases": 156,
+    "pass": 25,
+    "passRate": 0.16,
+    "engineErrors": 0,
+    "wrongTool": 21,
+    "wrongTarget": 0,
+    "falseCalls": 0,
+    "inventedArgumentCases": 56,
+    "missingArgumentCases": 105,
+    "extraCallCases": 12,
+    "correctRefusals": 0,
+    "refusalsAsked": 0,
+    "callCases": 156,
+    "latency": {
+      "median": 583.6,
+      "p95": 1770.9,
+      "max": 3677.5
+    },
+    "byCategory": {
+      "status_update": {
+        "n": 56,
+        "pass": 18,
+        "passRate": 0.321,
+        "wrongTool": 3,
+        "wrongTarget": 0,
+        "falseCalls": 0,
+        "invented": 5
+      },
+      "create_task": {
+        "n": 25,
+        "pass": 0,
+        "passRate": 0,
+        "wrongTool": 5,
+        "wrongTarget": 0,
+        "falseCalls": 0,
+        "invented": 17
+      },
+      "update_task": {
+        "n": 14,
+        "pass": 0,
+        "passRate": 0,
+        "wrongTool": 1,
+        "wrongTarget": 0,
+        "falseCalls": 0,
+        "invented": 12
+      },
+      "deliverable": {
+        "n": 17,
+        "pass": 3,
+        "passRate": 0.176,
+        "wrongTool": 2,
+        "wrongTarget": 0,
+        "falseCalls": 0,
+        "invented": 4
+      },
+      "rfi_create": {
+        "n": 8,
+        "pass": 1,
+        "passRate": 0.125,
+        "wrongTool": 2,
+        "wrongTarget": 0,
+        "falseCalls": 0,
+        "invented": 5
+      },
+      "risk": {
+        "n": 11,
+        "pass": 1,
+        "passRate": 0.091,
+        "wrongTool": 1,
+        "wrongTarget": 0,
+        "falseCalls": 0,
+        "invented": 6
+      },
+      "skill": {
+        "n": 6,
+        "pass": 2,
+        "passRate": 0.333,
+        "wrongTool": 3,
+        "wrongTarget": 0,
+        "falseCalls": 0,
+        "invented": 0
+      },
+      "entity": {
+        "n": 19,
+        "pass": 0,
+        "passRate": 0,
+        "wrongTool": 4,
+        "wrongTarget": 0,
+        "falseCalls": 0,
+        "invented": 7
+      }
+    },
+    "byLanguage": {
+      "is": {
+        "n": 110,
+        "pass": 4,
+        "passRate": 0.036,
+        "wrongTool": 20,
+        "wrongTarget": 0,
+        "falseCalls": 0
+      },
+      "en": {
+        "n": 41,
+        "pass": 19,
+        "passRate": 0.463,
+        "wrongTool": 1,
+        "wrongTarget": 0,
+        "falseCalls": 0
+      },
+      "mixed": {
+        "n": 5,
+        "pass": 2,
+        "passRate": 0.4,
+        "wrongTool": 0,
+        "wrongTarget": 0,
+        "falseCalls": 0
+      }
+    },
+    "calibration": [
+      {
+        "bucket": "0.00-0.50",
+        "n": 26,
+        "correct": 0,
+        "accuracy": 0
+      },
+      {
+        "bucket": "0.50-0.60",
+        "n": 17,
+        "correct": 0,
+        "accuracy": 0
+      },
+      {
+        "bucket": "0.60-0.70",
+        "n": 19,
+        "correct": 0,
+        "accuracy": 0
+      },
+      {
+        "bucket": "0.70-0.80",
+        "n": 7,
+        "correct": 0,
+        "accuracy": 0
+      },
+      {
+        "bucket": "0.80-0.90",
+        "n": 16,
+        "correct": 0,
+        "accuracy": 0
+      },
+      {
+        "bucket": "0.90-0.95",
+        "n": 15,
+        "correct": 2,
+        "accuracy": 0.133
+      },
+      {
+        "bucket": "0.95-1.00",
+        "n": 56,
+        "correct": 23,
+        "accuracy": 0.411
+      }
+    ],
+    "highConfidenceMistakes": [
+      {
+        "caseId": "c001",
+        "category": "status_update",
+        "confidence": 0.927,
+        "failureClass": "wrong_args",
+        "detail": "status!=answered (got \"submitted\")",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c002",
+        "category": "status_update",
+        "confidence": 0.9525,
+        "failureClass": "wrong_args",
+        "detail": "status!=answered (got \"submitted\")",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c004",
+        "category": "status_update",
+        "confidence": 0.9763,
+        "failureClass": "wrong_args",
+        "detail": "status=answered",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c009",
+        "category": "status_update",
+        "confidence": 0.9871,
+        "failureClass": "wrong_args",
+        "detail": "status!=closed (got \"submitted\")",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c013",
+        "category": "status_update",
+        "confidence": 0.9441,
+        "failureClass": "wrong_args",
+        "detail": "status!=under_review (got \"submitted\")",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c014",
+        "category": "status_update",
+        "confidence": 0.9513,
+        "failureClass": "wrong_args",
+        "detail": "status!=under_review (got \"submitted\")",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c018",
+        "category": "status_update",
+        "confidence": 0.9741,
+        "failureClass": "wrong_args",
+        "detail": "status!=rejected (got \"submitted\")",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c019",
+        "category": "status_update",
+        "confidence": 0.9875,
+        "failureClass": "wrong_args",
+        "detail": "status!=rejected (got \"submitted\")",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c038",
+        "category": "create_task",
+        "confidence": 0.9921,
+        "failureClass": "wrong_args",
+        "detail": "projectId=p-menning",
+        "got": [
+          "create_task"
+        ]
+      },
+      {
+        "caseId": "c039",
+        "category": "create_task",
+        "confidence": 0.9086,
+        "failureClass": "wrong_args",
+        "detail": "projectId=p-menning",
+        "got": [
+          "create_task"
+        ]
+      },
+      {
+        "caseId": "c042",
+        "category": "update_task",
+        "confidence": 0.9647,
+        "failureClass": "wrong_args",
+        "detail": "status=done; targetName missing; id !contains \"task-104\"",
+        "got": [
+          "update_task"
+        ]
+      },
+      {
+        "caseId": "c048",
+        "category": "deliverable",
+        "confidence": 0.9005,
+        "failureClass": "wrong_args",
+        "detail": "status!=internal_review (got \"in_progress\"); targetName !contains \"AF-102\"",
+        "got": [
+          "update_deliverable"
+        ]
+      },
+      {
+        "caseId": "c051",
+        "category": "deliverable",
+        "confidence": 0.9424,
+        "failureClass": "wrong_args",
+        "detail": "status!=revision_required (got \"external_review\"); targetName missing",
+        "got": [
+          "update_deliverable"
+        ]
+      },
+      {
+        "caseId": "c055",
+        "category": "deliverable",
+        "confidence": 0.9364,
+        "failureClass": "wrong_args",
+        "detail": "targetName missing",
+        "got": [
+          "update_deliverable"
+        ]
+      },
+      {
+        "caseId": "c062",
+        "category": "risk",
+        "confidence": 0.9249,
+        "failureClass": "wrong_args",
+        "detail": "status!=mitigating (got \"mitigated\"); targetName missing; id !contains \"risk-07\"",
+        "got": [
+          "update_risk"
+        ]
+      },
+      {
+        "caseId": "c066",
+        "category": "skill",
+        "confidence": 1,
+        "failureClass": "wrong_args",
+        "detail": "skill_id!=deadline_review (got \"project_pulse\")",
+        "got": [
+          "run_skill"
+        ]
+      },
+      {
+        "caseId": "c067",
+        "category": "skill",
+        "confidence": 0.9798,
+        "failureClass": "wrong_tool",
+        "detail": "expected [run_skill] got []",
+        "got": []
+      },
+      {
+        "caseId": "c069",
+        "category": "skill",
+        "confidence": 1,
+        "failureClass": "wrong_tool",
+        "detail": "expected [run_skill] got []",
+        "got": []
+      },
+      {
+        "caseId": "c072",
+        "category": "entity",
+        "confidence": 0.9512,
+        "failureClass": "wrong_args",
+        "detail": "status=done; targetName missing; id !contains \"task-102\"",
+        "got": [
+          "update_task"
+        ]
+      },
+      {
+        "caseId": "c103",
+        "category": "status_update",
+        "confidence": 0.9766,
+        "failureClass": "wrong_args",
+        "detail": "status=closed; id !contains \"RFI-004\"",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c104",
+        "category": "status_update",
+        "confidence": 0.9837,
+        "failureClass": "wrong_args",
+        "detail": "status!=closed (got \"submitted\")",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c105",
+        "category": "status_update",
+        "confidence": 1,
+        "failureClass": "wrong_tool",
+        "detail": "expected [update_deliverable] got []",
+        "got": []
+      },
+      {
+        "caseId": "c110",
+        "category": "status_update",
+        "confidence": 0.9852,
+        "failureClass": "wrong_args",
+        "detail": "status!=answered (got \"submitted\"); id !contains \"RFI-031\"",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c111",
+        "category": "status_update",
+        "confidence": 1,
+        "failureClass": "wrong_args",
+        "detail": "status=closed; id !contains \"RFI-008\"",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c117",
+        "category": "status_update",
+        "confidence": 0.916,
+        "failureClass": "wrong_args",
+        "detail": "status!=answered (got \"submitted\"); response missing",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c118",
+        "category": "status_update",
+        "confidence": 0.9706,
+        "failureClass": "wrong_args",
+        "detail": "status!=answered (got \"submitted\")",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c119",
+        "category": "status_update",
+        "confidence": 0.9863,
+        "failureClass": "wrong_args",
+        "detail": "status=closed",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c120",
+        "category": "status_update",
+        "confidence": 0.9461,
+        "failureClass": "wrong_args",
+        "detail": "status!=under_review (got \"submitted\")",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c121",
+        "category": "status_update",
+        "confidence": 0.9782,
+        "failureClass": "wrong_args",
+        "detail": "status!=answered (got \"submitted\"); id !contains \"RFI-012\"",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c124",
+        "category": "status_update",
+        "confidence": 1,
+        "failureClass": "wrong_args",
+        "detail": "status=closed",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c125",
+        "category": "status_update",
+        "confidence": 0.9526,
+        "failureClass": "wrong_args",
+        "detail": "status!=under_review (got \"submitted\")",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c126",
+        "category": "status_update",
+        "confidence": 0.9836,
+        "failureClass": "wrong_args",
+        "detail": "status!=answered (got \"submitted\"); id !contains \"RFI-019\"",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c128",
+        "category": "status_update",
+        "confidence": 0.9754,
+        "failureClass": "wrong_args",
+        "detail": "status!=answered (got \"submitted\")",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c129",
+        "category": "status_update",
+        "confidence": 0.9241,
+        "failureClass": "wrong_args",
+        "detail": "status=closed",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c131",
+        "category": "status_update",
+        "confidence": 0.9757,
+        "failureClass": "wrong_args",
+        "detail": "status!=answered (got \"submitted\"); id !contains \"RFI-027\"",
+        "got": [
+          "update_rfi"
+        ]
+      },
+      {
+        "caseId": "c138",
+        "category": "deliverable",
+        "confidence": 0.9387,
+        "failureClass": "wrong_args",
+        "detail": "status!=revision_required (got \"external_review\")",
+        "got": [
+          "update_deliverable"
+        ]
+      },
+      {
+        "caseId": "c146",
+        "category": "entity",
+        "confidence": 0.9653,
+        "failureClass": "wrong_args",
+        "detail": "status=done; id !contains \"task-118\"",
+        "got": [
+          "update_task"
+        ]
+      },
+      {
+        "caseId": "c153",
+        "category": "create_task",
+        "confidence": 0.9766,
+        "failureClass": "wrong_args",
+        "detail": "projectId=p-menning",
+        "got": [
+          "create_task"
+        ]
+      },
+      {
+        "caseId": "c159",
+        "category": "create_task",
+        "confidence": 0.9705,
+        "failureClass": "wrong_args",
+        "detail": "projectId=p-menning",
+        "got": [
+          "create_task"
+        ]
+      },
+      {
+        "caseId": "c161",
+        "category": "create_task",
+        "confidence": 0.9576,
+        "failureClass": "wrong_args",
+        "detail": "projectId=p-menning",
+        "got": [
+          "create_task"
+        ]
+      },
+      {
+        "caseId": "c164",
+        "category": "create_task",
+        "confidence": 0.9333,
+        "failureClass": "wrong_args",
+        "detail": "projectId=p-menning; assignee=Anna; dueDate!=2026-09-25 (got \"2026-09-23\")",
+        "got": [
+          "create_task"
+        ]
+      },
+      {
+        "caseId": "c172",
+        "category": "update_task",
+        "confidence": 0.9311,
+        "failureClass": "wrong_args",
+        "detail": "status=blocked; targetName missing",
+        "got": [
+          "update_task"
+        ]
+      },
+      {
+        "caseId": "c185",
+        "category": "risk",
+        "confidence": 0.9754,
+        "failureClass": "wrong_args",
+        "detail": "invented description=\"crane may not be available next week\"",
+        "got": [
+          "create_risk"
+        ]
+      },
+      {
+        "caseId": "c193",
+        "category": "entity",
+        "confidence": 0.9748,
+        "failureClass": "wrong_args",
+        "detail": "dueDate=2026-09-23; id !contains \"task-140\"",
+        "got": [
+          "update_task"
+        ]
+      },
+      {
+        "caseId": "c198",
+        "category": "entity",
+        "confidence": 0.9519,
+        "failureClass": "wrong_args",
+        "detail": "id !contains \"task-102\"",
+        "got": [
+          "update_task"
+        ]
+      },
+      {
+        "caseId": "c199",
+        "category": "entity",
+        "confidence": 0.9785,
+        "failureClass": "wrong_args",
+        "detail": "assignee=Örn; id !contains \"task-140\"",
+        "got": [
+          "update_task"
+        ]
+      }
+    ]
+  },
+  "scores": [
+    {
+      "caseId": "c001",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=answered (got \"submitted\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.927,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 329.6,
+      "failureClass": "wrong_args",
+      "detail": "status!=answered (got \"submitted\")"
+    },
+    {
+      "caseId": "c002",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=answered (got \"submitted\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9525,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 383.3,
+      "failureClass": "wrong_args",
+      "detail": "status!=answered (got \"submitted\")"
+    },
+    {
+      "caseId": "c003",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=answered"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.2152,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 352.4,
+      "failureClass": "wrong_args",
+      "detail": "status=answered"
+    },
+    {
+      "caseId": "c004",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=answered"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9763,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 255.9,
+      "failureClass": "wrong_args",
+      "detail": "status=answered"
+    },
+    {
+      "caseId": "c005",
+      "category": "status_update",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9822,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 279.9,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c006",
+      "category": "status_update",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 1,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 275.1,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c007",
+      "category": "status_update",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9821,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 322.4,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c008",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=closed"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.8862,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 330.8,
+      "failureClass": "wrong_args",
+      "detail": "status=closed"
+    },
+    {
+      "caseId": "c009",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=closed (got \"submitted\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9871,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 470.6,
+      "failureClass": "wrong_args",
+      "detail": "status!=closed (got \"submitted\")"
+    },
+    {
+      "caseId": "c010",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=closed (got \"submitted\")",
+        "id !contains \"RFI-008\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.8692,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 532,
+      "failureClass": "wrong_args",
+      "detail": "status!=closed (got \"submitted\"); id !contains \"RFI-008\""
+    },
+    {
+      "caseId": "c011",
+      "category": "status_update",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.143,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 354.1,
+      "failureClass": "wrong_tool",
+      "detail": "expected [update_rfi] got []"
+    },
+    {
+      "caseId": "c012",
+      "category": "status_update",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 1,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 447.7,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c013",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=under_review (got \"submitted\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9441,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 487,
+      "failureClass": "wrong_args",
+      "detail": "status!=under_review (got \"submitted\")"
+    },
+    {
+      "caseId": "c014",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=under_review (got \"submitted\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9513,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 467.9,
+      "failureClass": "wrong_args",
+      "detail": "status!=under_review (got \"submitted\")"
+    },
+    {
+      "caseId": "c015",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=under_review (got \"submitted\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.7884,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 458.8,
+      "failureClass": "wrong_args",
+      "detail": "status!=under_review (got \"submitted\")"
+    },
+    {
+      "caseId": "c016",
+      "category": "status_update",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9842,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 403.9,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c017",
+      "category": "status_update",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 1,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 389.4,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c018",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=rejected (got \"submitted\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9741,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 431.8,
+      "failureClass": "wrong_args",
+      "detail": "status!=rejected (got \"submitted\")"
+    },
+    {
+      "caseId": "c019",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=rejected (got \"submitted\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9875,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 468.7,
+      "failureClass": "wrong_args",
+      "detail": "status!=rejected (got \"submitted\")"
+    },
+    {
+      "caseId": "c020",
+      "category": "status_update",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9844,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 407.8,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c021",
+      "category": "status_update",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 1,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 395.7,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c022",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9892,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 381.8,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c023",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 1,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 392.1,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c024",
+      "category": "status_update",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9845,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 383.3,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c025",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9703,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 432.4,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c026",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9903,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 459.6,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c027",
+      "category": "status_update",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9883,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 404,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c031",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task",
+        "create_task",
+        "create_task"
+      ],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 2,
+      "confidence": 0.5992,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1649.5,
+      "failureClass": "wrong_tool",
+      "detail": "expected [create_task] got [create_task, create_task, create_task]"
+    },
+    {
+      "caseId": "c032",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning",
+        "title !contains \"steypukröfur\""
+      ],
+      "inventedArgs": [
+        "description=\"steypukröfur\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.509,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 766.6,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning; title !contains \"steypukröfur\""
+    },
+    {
+      "caseId": "c033",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning",
+        "title !contains \"verkkaupa\""
+      ],
+      "inventedArgs": [
+        "description=\"Hringja í verkkaupa á morgun\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.8554,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 782.3,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning; title !contains \"verkkaupa\""
+    },
+    {
+      "caseId": "c034",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task",
+        "create_task"
+      ],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 1,
+      "confidence": 0.2771,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1558.4,
+      "failureClass": "wrong_tool",
+      "detail": "expected [create_task] got [create_task, create_task]"
+    },
+    {
+      "caseId": "c035",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task",
+        "create_task"
+      ],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 1,
+      "confidence": 0.4719,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 2215.4,
+      "failureClass": "wrong_tool",
+      "detail": "expected [create_task] got [create_task, create_task]"
+    },
+    {
+      "caseId": "c036",
+      "category": "create_task",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning"
+      ],
+      "inventedArgs": [
+        "description=\"Review structural drawings\"",
+        "dueDate=\"2026-09-23\"",
+        "status=\"review\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.4145,
+      "suppressed": 0,
+      "ungrounded": [
+        "create_task.due_date"
+      ],
+      "latencyMs": 714.4,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning"
+    },
+    {
+      "caseId": "c037",
+      "category": "create_task",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning"
+      ],
+      "inventedArgs": [
+        "description=\"chase the contractor\"",
+        "priority=\"high\"",
+        "dueDate=\"2026-09-23\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.8485,
+      "suppressed": 0,
+      "ungrounded": [
+        "create_task.due_date"
+      ],
+      "latencyMs": 751.7,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning"
+    },
+    {
+      "caseId": "c038",
+      "category": "create_task",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9921,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 422.5,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning"
+    },
+    {
+      "caseId": "c039",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning"
+      ],
+      "inventedArgs": [
+        "priority=\"high\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.9086,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 814.7,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning"
+    },
+    {
+      "caseId": "c040",
+      "category": "create_task",
+      "language": "mixed",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning",
+        "title !contains \"brunakröfur\""
+      ],
+      "inventedArgs": [
+        "description=\"staðfesta brunakröfur á morgun\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.8809,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1012.3,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning; title !contains \"brunakröfur\""
+    },
+    {
+      "caseId": "c041",
+      "category": "update_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "dueDate=2026-09-25",
+        "targetName missing",
+        "id !contains \"task-102\""
+      ],
+      "inventedArgs": [
+        "title=\"Færðu\"",
+        "description=\"Lokadag\"",
+        "priority=\"high\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.497,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1093.7,
+      "failureClass": "wrong_args",
+      "detail": "dueDate=2026-09-25; targetName missing; id !contains \"task-102\""
+    },
+    {
+      "caseId": "c042",
+      "category": "update_task",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=done",
+        "targetName missing",
+        "id !contains \"task-104\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9647,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 435.2,
+      "failureClass": "wrong_args",
+      "detail": "status=done; targetName missing; id !contains \"task-104\""
+    },
+    {
+      "caseId": "c043",
+      "category": "update_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=blocked",
+        "targetName missing",
+        "id !contains \"task-118\""
+      ],
+      "inventedArgs": [
+        "title=\"Uppsetningu loftræsikerfis\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.6747,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 985.8,
+      "failureClass": "wrong_args",
+      "detail": "status=blocked; targetName missing; id !contains \"task-118\""
+    },
+    {
+      "caseId": "c044",
+      "category": "update_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=review (got \"blocked\")",
+        "targetName missing",
+        "id !contains \"task-201\""
+      ],
+      "inventedArgs": [
+        "title=\"Málun útveggja\"",
+        "priority=\"high\"",
+        "description=\"í\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.5062,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1195,
+      "failureClass": "wrong_args",
+      "detail": "status!=review (got \"blocked\"); targetName missing; id !contains \"task-201\""
+    },
+    {
+      "caseId": "c045",
+      "category": "update_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task",
+        "update_task"
+      ],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 1,
+      "confidence": 0.4578,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1336.3,
+      "failureClass": "wrong_tool",
+      "detail": "expected [update_task] got [update_task, update_task]"
+    },
+    {
+      "caseId": "c046",
+      "category": "update_task",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=in-progress",
+        "targetName missing",
+        "id !contains \"task-118\""
+      ],
+      "inventedArgs": [
+        "title=\"Ventilation task\"",
+        "priority=\"high\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.6089,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 547.5,
+      "failureClass": "wrong_args",
+      "detail": "status=in-progress; targetName missing; id !contains \"task-118\""
+    },
+    {
+      "caseId": "c047",
+      "category": "update_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "dueDate=2026-09-30",
+        "targetName missing",
+        "id !contains \"task-130\""
+      ],
+      "inventedArgs": [
+        "startDate=\"2026-09-30\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.5151,
+      "suppressed": 0,
+      "ungrounded": [
+        "update_task.start_date"
+      ],
+      "latencyMs": 811,
+      "failureClass": "wrong_args",
+      "detail": "dueDate=2026-09-30; targetName missing; id !contains \"task-130\""
+    },
+    {
+      "caseId": "c048",
+      "category": "deliverable",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=internal_review (got \"in_progress\")",
+        "targetName !contains \"AF-102\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9005,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 640,
+      "failureClass": "wrong_args",
+      "detail": "status!=internal_review (got \"in_progress\"); targetName !contains \"AF-102\""
+    },
+    {
+      "caseId": "c049",
+      "category": "deliverable",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=approved (got \"external_review\")",
+        "targetName missing"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.7563,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 533.9,
+      "failureClass": "wrong_args",
+      "detail": "status!=approved (got \"external_review\"); targetName missing"
+    },
+    {
+      "caseId": "c050",
+      "category": "deliverable",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable",
+        "update_deliverable"
+      ],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 1,
+      "confidence": 0.3244,
+      "suppressed": 0,
+      "ungrounded": [
+        "update_deliverable.planned_due",
+        "update_deliverable.planned_start",
+        "update_deliverable.planned_due",
+        "update_deliverable.planned_start"
+      ],
+      "latencyMs": 1306.7,
+      "failureClass": "wrong_tool",
+      "detail": "expected [update_deliverable] got [update_deliverable, update_deliverable]"
+    },
+    {
+      "caseId": "c051",
+      "category": "deliverable",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=revision_required (got \"external_review\")",
+        "targetName missing"
+      ],
+      "inventedArgs": [
+        "title=\"þarf\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.9424,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 597,
+      "failureClass": "wrong_args",
+      "detail": "status!=revision_required (got \"external_review\"); targetName missing"
+    },
+    {
+      "caseId": "c052",
+      "category": "deliverable",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=delivered (got \"in_progress\")",
+        "targetName missing"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.8731,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 407.5,
+      "failureClass": "wrong_args",
+      "detail": "status!=delivered (got \"in_progress\"); targetName missing"
+    },
+    {
+      "caseId": "c053",
+      "category": "deliverable",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [
+        "status=\"planned\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.4438,
+      "suppressed": 0,
+      "ungrounded": [
+        "update_deliverable.planned_due"
+      ],
+      "latencyMs": 590.7,
+      "failureClass": "wrong_args",
+      "detail": "invented status=\"planned\""
+    },
+    {
+      "caseId": "c054",
+      "category": "deliverable",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "plannedDue=2026-09-30",
+        "id !contains \"AF-102\"",
+        "targetName !contains \"AF-102\""
+      ],
+      "inventedArgs": [
+        "title=\"áætlaðan skiladag\"",
+        "status=\"in_progress\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.7411,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 963.8,
+      "failureClass": "wrong_args",
+      "detail": "plannedDue=2026-09-30; id !contains \"AF-102\"; targetName !contains \"AF-102\""
+    },
+    {
+      "caseId": "c055",
+      "category": "deliverable",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "targetName missing"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9364,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 419.3,
+      "failureClass": "wrong_args",
+      "detail": "targetName missing"
+    },
+    {
+      "caseId": "c056",
+      "category": "rfi_create",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.7995,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 3617.4,
+      "failureClass": "wrong_tool",
+      "detail": "expected [create_rfi] got []"
+    },
+    {
+      "caseId": "c057",
+      "category": "rfi_create",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "subject !contains \"þykkt\""
+      ],
+      "inventedArgs": [
+        "question=\"þykkt þarf á plötuna\"",
+        "rfiNo=\"á plötuna\"",
+        "sentTo=\"á plötuna\"",
+        "_projectName=\"á plötuna\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.5491,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1771.9,
+      "failureClass": "wrong_args",
+      "detail": "subject !contains \"þykkt\""
+    },
+    {
+      "caseId": "c058",
+      "category": "rfi_create",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9473,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 521.8,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c059",
+      "category": "risk",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_risk"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "title !contains \"steypan\""
+      ],
+      "inventedArgs": [
+        "description=\"steypan seinkar förum við inn í sektir gagnvart verkkaupa\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.8761,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1609.3,
+      "failureClass": "wrong_args",
+      "detail": "title !contains \"steypan\""
+    },
+    {
+      "caseId": "c060",
+      "category": "risk",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_risk"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "title !contains \"heimildir\""
+      ],
+      "inventedArgs": [
+        "description=\"Hafnarsamlagi gætu seinkað um mánuð\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.8807,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1835.2,
+      "failureClass": "wrong_args",
+      "detail": "title !contains \"heimildir\""
+    },
+    {
+      "caseId": "c061",
+      "category": "risk",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_risk"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9645,
+      "suppressed": 0,
+      "ungrounded": [
+        "create_risk.title"
+      ],
+      "latencyMs": 618.4,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c062",
+      "category": "risk",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_risk"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=mitigating (got \"mitigated\")",
+        "targetName missing",
+        "id !contains \"risk-07\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9249,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 638.2,
+      "failureClass": "wrong_args",
+      "detail": "status!=mitigating (got \"mitigated\"); targetName missing; id !contains \"risk-07\""
+    },
+    {
+      "caseId": "c063",
+      "category": "risk",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_risk"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=mitigated (got \"open\")",
+        "targetName missing",
+        "id !contains \"risk-12\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.8981,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 715.6,
+      "failureClass": "wrong_args",
+      "detail": "status!=mitigated (got \"open\"); targetName missing; id !contains \"risk-12\""
+    },
+    {
+      "caseId": "c064",
+      "category": "risk",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_risk"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "targetName missing",
+        "id missing"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.6442,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 270.3,
+      "failureClass": "wrong_args",
+      "detail": "targetName missing; id missing"
+    },
+    {
+      "caseId": "c065",
+      "category": "skill",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.6949,
+      "suppressed": 2,
+      "ungrounded": [],
+      "latencyMs": 420.6,
+      "failureClass": "wrong_tool",
+      "detail": "expected [run_skill] got []"
+    },
+    {
+      "caseId": "c066",
+      "category": "skill",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "run_skill"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "skill_id!=deadline_review (got \"project_pulse\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 1,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 227.6,
+      "failureClass": "wrong_args",
+      "detail": "skill_id!=deadline_review (got \"project_pulse\")"
+    },
+    {
+      "caseId": "c067",
+      "category": "skill",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9798,
+      "suppressed": 2,
+      "ungrounded": [],
+      "latencyMs": 561,
+      "failureClass": "wrong_tool",
+      "detail": "expected [run_skill] got []"
+    },
+    {
+      "caseId": "c068",
+      "category": "skill",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "run_skill"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 1,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 296.7,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c069",
+      "category": "skill",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 1,
+      "suppressed": 1,
+      "ungrounded": [],
+      "latencyMs": 407.4,
+      "failureClass": "wrong_tool",
+      "detail": "expected [run_skill] got []"
+    },
+    {
+      "caseId": "c070",
+      "category": "skill",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "run_skill"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 1,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 286.4,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c071",
+      "category": "entity",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=review (got \"blocked\")",
+        "targetName !contains \"Uppsetning loftræsikerfis\"",
+        "id !contains \"task-118\""
+      ],
+      "inventedArgs": [
+        "_projectName=\"í\"",
+        "priority=\"high\"",
+        "dependencies=[\"í\"]"
+      ],
+      "extraCalls": 0,
+      "confidence": 0.2929,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1321.6,
+      "failureClass": "wrong_args",
+      "detail": "status!=review (got \"blocked\"); targetName !contains \"Uppsetning loftræsikerfis\"; id !contains \"task-118\""
+    },
+    {
+      "caseId": "c072",
+      "category": "entity",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=done",
+        "targetName missing",
+        "id !contains \"task-102\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9512,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 669.3,
+      "failureClass": "wrong_args",
+      "detail": "status=done; targetName missing; id !contains \"task-102\""
+    },
+    {
+      "caseId": "c073",
+      "category": "entity",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=done (got \"blocked\")",
+        "targetName missing",
+        "id !contains \"task-131\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.6252,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 585.7,
+      "failureClass": "wrong_args",
+      "detail": "status!=done (got \"blocked\"); targetName missing; id !contains \"task-131\""
+    },
+    {
+      "caseId": "c074",
+      "category": "entity",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=in-progress",
+        "targetName missing",
+        "id !contains \"task-118\""
+      ],
+      "inventedArgs": [
+        "title=\"Ventilation task\"",
+        "priority=\"high\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.6716,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 455.5,
+      "failureClass": "wrong_args",
+      "detail": "status=in-progress; targetName missing; id !contains \"task-118\""
+    },
+    {
+      "caseId": "c075",
+      "category": "entity",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task",
+        "update_task"
+      ],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 1,
+      "confidence": 0.4627,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1547,
+      "failureClass": "wrong_tool",
+      "detail": "expected [update_task] got [update_task, update_task]"
+    },
+    {
+      "caseId": "c103",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=closed",
+        "id !contains \"RFI-004\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9766,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 372.5,
+      "failureClass": "wrong_args",
+      "detail": "status=closed; id !contains \"RFI-004\""
+    },
+    {
+      "caseId": "c104",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=closed (got \"submitted\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9837,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 451.8,
+      "failureClass": "wrong_args",
+      "detail": "status!=closed (got \"submitted\")"
+    },
+    {
+      "caseId": "c105",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 1,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 187.1,
+      "failureClass": "wrong_tool",
+      "detail": "expected [update_deliverable] got []"
+    },
+    {
+      "caseId": "c108",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=closed (got \"submitted\")"
+      ],
+      "inventedArgs": [
+        "costImpact=false"
+      ],
+      "extraCalls": 0,
+      "confidence": 0.372,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 807,
+      "failureClass": "wrong_args",
+      "detail": "status!=closed (got \"submitted\")"
+    },
+    {
+      "caseId": "c109",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=delivered (got \"in_progress\")"
+      ],
+      "inventedArgs": [
+        "plannedStart=\"2026-09-22\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.586,
+      "suppressed": 0,
+      "ungrounded": [
+        "update_deliverable.planned_start"
+      ],
+      "latencyMs": 894.1,
+      "failureClass": "wrong_args",
+      "detail": "status!=delivered (got \"in_progress\")"
+    },
+    {
+      "caseId": "c110",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=answered (got \"submitted\")",
+        "id !contains \"RFI-031\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9852,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 379.1,
+      "failureClass": "wrong_args",
+      "detail": "status!=answered (got \"submitted\"); id !contains \"RFI-031\""
+    },
+    {
+      "caseId": "c111",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=closed",
+        "id !contains \"RFI-008\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 1,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 247.7,
+      "failureClass": "wrong_args",
+      "detail": "status=closed; id !contains \"RFI-008\""
+    },
+    {
+      "caseId": "c112",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable",
+        "update_deliverable"
+      ],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 1,
+      "confidence": 0.4116,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 595.9,
+      "failureClass": "wrong_tool",
+      "detail": "expected [update_deliverable] got [update_deliverable, update_deliverable]"
+    },
+    {
+      "caseId": "c113",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=done",
+        "targetName missing",
+        "id !contains \"task-102\""
+      ],
+      "inventedArgs": [
+        "title=\"Steypan klár\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.6795,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 694.3,
+      "failureClass": "wrong_args",
+      "detail": "status=done; targetName missing; id !contains \"task-102\""
+    },
+    {
+      "caseId": "c114",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=done",
+        "targetName !contains \"Málun útveggja\"",
+        "id !contains \"task-201\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.3759,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 575.2,
+      "failureClass": "wrong_args",
+      "detail": "status=done; targetName !contains \"Málun útveggja\"; id !contains \"task-201\""
+    },
+    {
+      "caseId": "c115",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "assignee=Örn",
+        "targetName missing"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.8337,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 395.3,
+      "failureClass": "wrong_args",
+      "detail": "assignee=Örn; targetName missing"
+    },
+    {
+      "caseId": "c116",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=answered (got \"submitted\")",
+        "response missing"
+      ],
+      "inventedArgs": [
+        "costNote=\"samþykkt með athugasemd\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.671,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 966.9,
+      "failureClass": "wrong_args",
+      "detail": "status!=answered (got \"submitted\"); response missing"
+    },
+    {
+      "caseId": "c117",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=answered (got \"submitted\")",
+        "response missing"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.916,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 869,
+      "failureClass": "wrong_args",
+      "detail": "status!=answered (got \"submitted\"); response missing"
+    },
+    {
+      "caseId": "c118",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=answered (got \"submitted\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9706,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 570.5,
+      "failureClass": "wrong_args",
+      "detail": "status!=answered (got \"submitted\")"
+    },
+    {
+      "caseId": "c119",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=closed"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9863,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 329.2,
+      "failureClass": "wrong_args",
+      "detail": "status=closed"
+    },
+    {
+      "caseId": "c120",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=under_review (got \"submitted\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9461,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 493.3,
+      "failureClass": "wrong_args",
+      "detail": "status!=under_review (got \"submitted\")"
+    },
+    {
+      "caseId": "c121",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=answered (got \"submitted\")",
+        "id !contains \"RFI-012\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9782,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 425.6,
+      "failureClass": "wrong_args",
+      "detail": "status!=answered (got \"submitted\"); id !contains \"RFI-012\""
+    },
+    {
+      "caseId": "c122",
+      "category": "status_update",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 1,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 398.8,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c123",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=answered (got \"submitted\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.8782,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 499.9,
+      "failureClass": "wrong_args",
+      "detail": "status!=answered (got \"submitted\")"
+    },
+    {
+      "caseId": "c124",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=closed"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 1,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 318.7,
+      "failureClass": "wrong_args",
+      "detail": "status=closed"
+    },
+    {
+      "caseId": "c125",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=under_review (got \"submitted\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9526,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 519.4,
+      "failureClass": "wrong_args",
+      "detail": "status!=under_review (got \"submitted\")"
+    },
+    {
+      "caseId": "c126",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=answered (got \"submitted\")",
+        "id !contains \"RFI-019\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9836,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 400.8,
+      "failureClass": "wrong_args",
+      "detail": "status!=answered (got \"submitted\"); id !contains \"RFI-019\""
+    },
+    {
+      "caseId": "c127",
+      "category": "status_update",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 1,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 400,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c128",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=answered (got \"submitted\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9754,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 473.8,
+      "failureClass": "wrong_args",
+      "detail": "status!=answered (got \"submitted\")"
+    },
+    {
+      "caseId": "c129",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=closed"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9241,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 324.6,
+      "failureClass": "wrong_args",
+      "detail": "status=closed"
+    },
+    {
+      "caseId": "c130",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=under_review (got \"submitted\")"
+      ],
+      "inventedArgs": [
+        "costNote=\"firferð\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.5834,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 509.3,
+      "failureClass": "wrong_args",
+      "detail": "status!=under_review (got \"submitted\")"
+    },
+    {
+      "caseId": "c131",
+      "category": "status_update",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=answered (got \"submitted\")",
+        "id !contains \"RFI-027\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9757,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 379.2,
+      "failureClass": "wrong_args",
+      "detail": "status!=answered (got \"submitted\"); id !contains \"RFI-027\""
+    },
+    {
+      "caseId": "c132",
+      "category": "status_update",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 1,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 388.8,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c133",
+      "category": "deliverable",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable",
+        "update_deliverable"
+      ],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 1,
+      "confidence": 0.6308,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 705.8,
+      "failureClass": "wrong_tool",
+      "detail": "expected [update_deliverable] got [update_deliverable, update_deliverable]"
+    },
+    {
+      "caseId": "c134",
+      "category": "deliverable",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=revision_required (got \"external_review\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.5962,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 767.9,
+      "failureClass": "wrong_args",
+      "detail": "status!=revision_required (got \"external_review\")"
+    },
+    {
+      "caseId": "c135",
+      "category": "deliverable",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=delivered (got \"in_progress\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.8361,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 527,
+      "failureClass": "wrong_args",
+      "detail": "status!=delivered (got \"in_progress\")"
+    },
+    {
+      "caseId": "c136",
+      "category": "deliverable",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9611,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 490.6,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c137",
+      "category": "deliverable",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=internal_review (got \"in_progress\")"
+      ],
+      "inventedArgs": [
+        "plannedStart=\"2026-09-22\"",
+        "notes=\"firferð\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.5056,
+      "suppressed": 0,
+      "ungrounded": [
+        "update_deliverable.planned_start"
+      ],
+      "latencyMs": 1005.7,
+      "failureClass": "wrong_args",
+      "detail": "status!=internal_review (got \"in_progress\")"
+    },
+    {
+      "caseId": "c138",
+      "category": "deliverable",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=revision_required (got \"external_review\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9387,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 640.1,
+      "failureClass": "wrong_args",
+      "detail": "status!=revision_required (got \"external_review\")"
+    },
+    {
+      "caseId": "c139",
+      "category": "deliverable",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=delivered (got \"in_progress\")"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.8716,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 467.6,
+      "failureClass": "wrong_args",
+      "detail": "status!=delivered (got \"in_progress\")"
+    },
+    {
+      "caseId": "c140",
+      "category": "deliverable",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9604,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 460.8,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c141",
+      "category": "entity",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=blocked",
+        "id !contains \"task-150\""
+      ],
+      "inventedArgs": [
+        "_projectName=\"bið\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.4379,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 894.4,
+      "failureClass": "wrong_args",
+      "detail": "status=blocked; id !contains \"task-150\""
+    },
+    {
+      "caseId": "c142",
+      "category": "entity",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status!=in-progress (got \"archived\")",
+        "id !contains \"task-131\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.4434,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 795.8,
+      "failureClass": "wrong_args",
+      "detail": "status!=in-progress (got \"archived\"); id !contains \"task-131\""
+    },
+    {
+      "caseId": "c143",
+      "category": "entity",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task",
+        "update_task"
+      ],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 1,
+      "confidence": 0.2703,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1354.5,
+      "failureClass": "wrong_tool",
+      "detail": "expected [update_task] got [update_task, update_task]"
+    },
+    {
+      "caseId": "c144",
+      "category": "entity",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "id !contains \"task-102\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.4133,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 582,
+      "failureClass": "wrong_args",
+      "detail": "id !contains \"task-102\""
+    },
+    {
+      "caseId": "c145",
+      "category": "entity",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=review",
+        "id !contains \"task-131\""
+      ],
+      "inventedArgs": [
+        "title=\"Move the entrance work\"",
+        "priority=\"high\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.5056,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 642.3,
+      "failureClass": "wrong_args",
+      "detail": "status=review; id !contains \"task-131\""
+    },
+    {
+      "caseId": "c146",
+      "category": "entity",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=done",
+        "id !contains \"task-118\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9653,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 780,
+      "failureClass": "wrong_args",
+      "detail": "status=done; id !contains \"task-118\""
+    },
+    {
+      "caseId": "c153",
+      "category": "create_task",
+      "language": "mixed",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9766,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 590,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning"
+    },
+    {
+      "caseId": "c154",
+      "category": "status_update",
+      "language": "mixed",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9645,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 399.2,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c155",
+      "category": "deliverable",
+      "language": "mixed",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_deliverable"
+      ],
+      "toolMatch": true,
+      "argsMatch": true,
+      "pass": true,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9144,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 438,
+      "failureClass": "ok",
+      "detail": ""
+    },
+    {
+      "caseId": "c156",
+      "category": "risk",
+      "language": "mixed",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_risk"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [
+        "description=\"supplier may slip\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.6502,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 848.5,
+      "failureClass": "wrong_args",
+      "detail": "invented description=\"supplier may slip\""
+    },
+    {
+      "caseId": "c157",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task",
+        "create_task"
+      ],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 1,
+      "confidence": 0.5746,
+      "suppressed": 0,
+      "ungrounded": [
+        "create_task.title"
+      ],
+      "latencyMs": 1067.7,
+      "failureClass": "wrong_tool",
+      "detail": "expected [create_task] got [create_task, create_task]"
+    },
+    {
+      "caseId": "c158",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning"
+      ],
+      "inventedArgs": [
+        "title=\"Nýtt verkefni\"",
+        "priority=\"high\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.5282,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 655.2,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning"
+    },
+    {
+      "caseId": "c159",
+      "category": "create_task",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning"
+      ],
+      "inventedArgs": [
+        "title=\"Review the tender documents\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.9705,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 428.7,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning"
+    },
+    {
+      "caseId": "c160",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning"
+      ],
+      "inventedArgs": [
+        "title=\"Búðu\"",
+        "priority=\"high\"",
+        "status=\"blocked\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.6965,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 717.7,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning"
+    },
+    {
+      "caseId": "c161",
+      "category": "create_task",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning"
+      ],
+      "inventedArgs": [
+        "title=\"Check the drainage plan\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.9576,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 415.5,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning"
+    },
+    {
+      "caseId": "c162",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning",
+        "assignee=Ölmu",
+        "title !contains \"áhættu\""
+      ],
+      "inventedArgs": [
+        "priority=\"high\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.4735,
+      "suppressed": 0,
+      "ungrounded": [
+        "create_task.title",
+        "create_task.due_date"
+      ],
+      "latencyMs": 1073.6,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning; assignee=Ölmu; title !contains \"áhættu\""
+    },
+    {
+      "caseId": "c163",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning",
+        "assignee=Heimi",
+        "dueDate=2026-09-23",
+        "title !contains \"mót\""
+      ],
+      "inventedArgs": [
+        "description=\"Panta mót á morgun\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.7617,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 932.3,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning; assignee=Heimi; dueDate=2026-09-23; title !contains \"mót\""
+    },
+    {
+      "caseId": "c164",
+      "category": "create_task",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning",
+        "assignee=Anna",
+        "dueDate!=2026-09-25 (got \"2026-09-23\")"
+      ],
+      "inventedArgs": [
+        "description=\"confirm the fire requirements\"",
+        "priority=\"high\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.9333,
+      "suppressed": 0,
+      "ungrounded": [
+        "create_task.due_date"
+      ],
+      "latencyMs": 760.9,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning; assignee=Anna; dueDate!=2026-09-25 (got \"2026-09-23\")"
+    },
+    {
+      "caseId": "c165",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning",
+        "assignee=Jón",
+        "title !contains \"arkitekt\""
+      ],
+      "inventedArgs": [
+        "description=\"á Jón\"",
+        "priority=\"high\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.8521,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 924.6,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning; assignee=Jón; title !contains \"arkitekt\""
+    },
+    {
+      "caseId": "c166",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning",
+        "title !contains \"brunakröfur\""
+      ],
+      "inventedArgs": [
+        "dueDate=\"2026-09-22\"",
+        "description=\"brunakröfur\"",
+        "priority=\"high\"",
+        "status=\"blocked\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.6925,
+      "suppressed": 0,
+      "ungrounded": [
+        "create_task.due_date"
+      ],
+      "latencyMs": 1190.8,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning; title !contains \"brunakröfur\""
+    },
+    {
+      "caseId": "c167",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.0946,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 3677.5,
+      "failureClass": "wrong_tool",
+      "detail": "expected [create_task] got []"
+    },
+    {
+      "caseId": "c168",
+      "category": "create_task",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning",
+        "assignee=Thorir"
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.6463,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 437.8,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning; assignee=Thorir"
+    },
+    {
+      "caseId": "c169",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning",
+        "title !contains \"tilboðsmat\""
+      ],
+      "inventedArgs": [
+        "dueDate=\"2026-09-22\"",
+        "priority=\"high\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.6617,
+      "suppressed": 0,
+      "ungrounded": [
+        "create_task.due_date"
+      ],
+      "latencyMs": 855.4,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning; title !contains \"tilboðsmat\""
+    },
+    {
+      "caseId": "c170",
+      "category": "create_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "projectId=p-menning",
+        "title !contains \"yfirferð\""
+      ],
+      "inventedArgs": [
+        "dueDate=\"2026-09-22\"",
+        "description=\"Skráðu verkefni fyrir Örn og Jón\"",
+        "priority=\"high\"",
+        "status=\"blocked\"",
+        "tags=[\"sameiginleg\"]"
+      ],
+      "extraCalls": 0,
+      "confidence": 0.5457,
+      "suppressed": 0,
+      "ungrounded": [
+        "create_task.due_date"
+      ],
+      "latencyMs": 1732.5,
+      "failureClass": "wrong_args",
+      "detail": "projectId=p-menning; title !contains \"yfirferð\""
+    },
+    {
+      "caseId": "c171",
+      "category": "update_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "dueDate=2026-09-23",
+        "targetName missing"
+      ],
+      "inventedArgs": [
+        "title=\"Steypumót og járnbending\"",
+        "priority=\"high\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.5861,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1077.9,
+      "failureClass": "wrong_args",
+      "detail": "dueDate=2026-09-23; targetName missing"
+    },
+    {
+      "caseId": "c172",
+      "category": "update_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=blocked",
+        "targetName missing"
+      ],
+      "inventedArgs": [
+        "title=\"Frágangur inngangs\"",
+        "priority=\"low\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.9311,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 937.7,
+      "failureClass": "wrong_args",
+      "detail": "status=blocked; targetName missing"
+    },
+    {
+      "caseId": "c173",
+      "category": "update_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "assignee=Jón",
+        "targetName missing"
+      ],
+      "inventedArgs": [
+        "title=\"Jón tekur við\"",
+        "_projectName=\"Jón\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.5644,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1162.5,
+      "failureClass": "wrong_args",
+      "detail": "assignee=Jón; targetName missing"
+    },
+    {
+      "caseId": "c174",
+      "category": "update_task",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "targetName missing"
+      ],
+      "inventedArgs": [
+        "title=\"Review structural drawings\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.6711,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 540.7,
+      "failureClass": "wrong_args",
+      "detail": "targetName missing"
+    },
+    {
+      "caseId": "c175",
+      "category": "update_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=done",
+        "targetName missing"
+      ],
+      "inventedArgs": [
+        "title=\"Uppsetning loftræsikerfis\"",
+        "description=\"í klárað\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.503,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1131,
+      "failureClass": "wrong_args",
+      "detail": "status=done; targetName missing"
+    },
+    {
+      "caseId": "c176",
+      "category": "update_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=blocked",
+        "targetName missing"
+      ],
+      "inventedArgs": [
+        "title=\"Breyttu steypuvinnunni\"",
+        "priority=\"low\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.4961,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 836.1,
+      "failureClass": "wrong_args",
+      "detail": "status=blocked; targetName missing"
+    },
+    {
+      "caseId": "c177",
+      "category": "update_task",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "targetName !contains \"Frágangur inngangs\""
+      ],
+      "inventedArgs": [
+        "description=\"inngangs\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.4165,
+      "suppressed": 0,
+      "ungrounded": [
+        "update_task.due_date"
+      ],
+      "latencyMs": 1058.3,
+      "failureClass": "wrong_args",
+      "detail": "targetName !contains \"Frágangur inngangs\""
+    },
+    {
+      "caseId": "c178",
+      "category": "rfi_create",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "subject !contains \"burðarþol\""
+      ],
+      "inventedArgs": [
+        "rfiNo=\"Svala\"",
+        "question=\"Fyrirspurn varðandi burðarþol\"",
+        "sentTo=\"Stofnaðu\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.3026,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1058.1,
+      "failureClass": "wrong_args",
+      "detail": "subject !contains \"burðarþol\""
+    },
+    {
+      "caseId": "c179",
+      "category": "rfi_create",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [
+        "rfiNo=\"hvernig\"",
+        "question=\"hvernig á að festa klæðninguna\"",
+        "sentTo=\"ný\"",
+        "_projectName=\"klæðninguna\"",
+        "priority=\"high\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.8841,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1354.3,
+      "failureClass": "wrong_args",
+      "detail": "invented rfiNo=\"hvernig\", question=\"hvernig á að festa klæðninguna\", sentTo=\"ný\", _projectName=\"klæðninguna\", priority=\"high\""
+    },
+    {
+      "caseId": "c180",
+      "category": "rfi_create",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "subject !contains \"hljóðdeyfing\""
+      ],
+      "inventedArgs": [
+        "rfiNo=\"Fyrirspurn\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.7165,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1078.2,
+      "failureClass": "wrong_args",
+      "detail": "subject !contains \"hljóðdeyfing\""
+    },
+    {
+      "caseId": "c181",
+      "category": "rfi_create",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_rfi"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [
+        "question=\"about the wall thickness\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.6197,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 610.5,
+      "failureClass": "wrong_args",
+      "detail": "invented question=\"about the wall thickness\""
+    },
+    {
+      "caseId": "c182",
+      "category": "rfi_create",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.0863,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 3600.5,
+      "failureClass": "wrong_tool",
+      "detail": "expected [create_rfi] got []"
+    },
+    {
+      "caseId": "c183",
+      "category": "risk",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_risk"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "title !contains \"mótin\""
+      ],
+      "inventedArgs": [
+        "description=\"Ef mótin koma of seint\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.8067,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1720,
+      "failureClass": "wrong_args",
+      "detail": "title !contains \"mótin\""
+    },
+    {
+      "caseId": "c184",
+      "category": "risk",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_risk"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "title !contains \"veður\""
+      ],
+      "inventedArgs": [
+        "description=\"veður gæti stöðvað vinnu í nóvember\"",
+        "_projectName=\"Ný áhætta\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.6587,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1770.9,
+      "failureClass": "wrong_args",
+      "detail": "title !contains \"veður\""
+    },
+    {
+      "caseId": "c185",
+      "category": "risk",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "create_risk"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [
+        "description=\"crane may not be available next week\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.9754,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 538.3,
+      "failureClass": "wrong_args",
+      "detail": "invented description=\"crane may not be available next week\""
+    },
+    {
+      "caseId": "c186",
+      "category": "risk",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.1183,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 3313,
+      "failureClass": "wrong_tool",
+      "detail": "expected [create_risk] got []"
+    },
+    {
+      "caseId": "c192",
+      "category": "entity",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=review",
+        "id !contains \"task-131\""
+      ],
+      "inventedArgs": [
+        "priority=\"high\"",
+        "assignee=\"í\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.5363,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1074.3,
+      "failureClass": "wrong_args",
+      "detail": "status=review; id !contains \"task-131\""
+    },
+    {
+      "caseId": "c193",
+      "category": "entity",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "dueDate=2026-09-23",
+        "id !contains \"task-140\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9748,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1092.5,
+      "failureClass": "wrong_args",
+      "detail": "dueDate=2026-09-23; id !contains \"task-140\""
+    },
+    {
+      "caseId": "c194",
+      "category": "entity",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=in-progress",
+        "id !contains \"task-150\""
+      ],
+      "inventedArgs": [
+        "title=\"Load review\"",
+        "priority=\"high\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.6812,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 474,
+      "failureClass": "wrong_args",
+      "detail": "status=in-progress; id !contains \"task-150\""
+    },
+    {
+      "caseId": "c195",
+      "category": "entity",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "status=done",
+        "id !contains \"task-102\""
+      ],
+      "inventedArgs": [
+        "title=\"Kjallarasteypuna\"",
+        "description=\"Kjallarasteypuna\""
+      ],
+      "extraCalls": 0,
+      "confidence": 0.7856,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1023.9,
+      "failureClass": "wrong_args",
+      "detail": "status=done; id !contains \"task-102\""
+    },
+    {
+      "caseId": "c196",
+      "category": "entity",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task",
+        "update_task"
+      ],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 1,
+      "confidence": 0.6613,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1120.7,
+      "failureClass": "wrong_tool",
+      "detail": "expected [update_task] got [update_task, update_task]"
+    },
+    {
+      "caseId": "c197",
+      "category": "entity",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task",
+        "update_task",
+        "update_task"
+      ],
+      "toolMatch": false,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [],
+      "inventedArgs": [],
+      "extraCalls": 2,
+      "confidence": 0.4664,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 1829.7,
+      "failureClass": "wrong_tool",
+      "detail": "expected [update_task] got [update_task, update_task, update_task]"
+    },
+    {
+      "caseId": "c198",
+      "category": "entity",
+      "language": "en",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "id !contains \"task-102\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9519,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 789.6,
+      "failureClass": "wrong_args",
+      "detail": "id !contains \"task-102\""
+    },
+    {
+      "caseId": "c199",
+      "category": "entity",
+      "language": "is",
+      "expectedKind": "call",
+      "gotNames": [
+        "update_task"
+      ],
+      "toolMatch": true,
+      "argsMatch": false,
+      "pass": false,
+      "falseCall": false,
+      "wrongTarget": false,
+      "missingArgs": [
+        "assignee=Örn",
+        "id !contains \"task-140\""
+      ],
+      "inventedArgs": [],
+      "extraCalls": 0,
+      "confidence": 0.9785,
+      "suppressed": 0,
+      "ungrounded": [],
+      "latencyMs": 583.6,
+      "failureClass": "wrong_args",
+      "detail": "assignee=Örn; id !contains \"task-140\""
+    }
+  ]
+}

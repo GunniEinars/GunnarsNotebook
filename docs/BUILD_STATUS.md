@@ -65,6 +65,28 @@ no runtime module imports the harness (only its own corpus test does).
 
 ---
 
+### Needle 3 — benchmark-only, no production change
+
+**NEEDLE 3 REJECTED** on measurable evidence, so the application version is unchanged (3.63.1) and
+no production code was touched. 203 cases generated from the real `getLocalChatTools()` schemas
+(71% Icelandic) were run against stock Needle 3 (20L, plus 8L/4L rungs built with the official
+toolchain) and the real Qwen3.5-4B local path:
+
+| | Needle 20L | Needle 20L (best config) | Qwen3.5-4B |
+|---|---|---|---|
+| Exact pass (203 cases) | 11.8% | 16.0% | **31.0%** |
+| False calls on unsupported requests (of 20) | 22 | 25 | 16 |
+| Icelandic pass | 6% | 4% | 25% |
+| Median latency | 1,006 ms | 584 ms | 9,142 ms (115 s in production) |
+
+Needle is 10–150× faster and 2–3× less accurate on this tool surface, calls a tool on ~80–95% of
+requests that must be refused, and its confidence is anti-calibrated here (47 mistakes at ≥0.90).
+No fine-tune was run: the failure is broad rather than systematic, and locally tuned weights lose
+the calibrated confidence head. The harness, corpus, results and the Windows worker-crash finding
+are in `ATLAS_NEEDLE3_BENCHMARK.md`; `scripts/needle/` is isolated from the runtime.
+
+---
+
 ## v3.63.0 (2026-09-21) — Live Communications Intelligence (Ambient Atlas)
 
 The first capability in the app that **observes**. Incoming email and calendar entries are read

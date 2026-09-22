@@ -1,0 +1,18 @@
+{
+ "cases": 24,
+ "needleAlone": {
+  "median": 689.9405999865849,
+  "p95": 1219.7746000019833,
+  "max": 1412.8187000169419
+ },
+ "needleDuringQwen": {
+  "median": 1250.4577499930747,
+  "p95": 2375.9159999899566,
+  "max": 2624.3223000201397
+ },
+ "qwenConcurrent": {
+  "seconds": 46.8,
+  "completionTokens": 400,
+  "ok": true
+ }
+}

@@ -1,0 +1,380 @@
+{
+ "summary": {
+  "cases": 20,
+  "cleanPass": 0,
+  "fields": 46,
+  "fieldsOk": 13
+ },
+ "rows": [
+  {
+   "id": "x01",
+   "language": "is",
+   "text": "Sæl, svar við RFI-031 liggur fyrir. Við þurfum að klára yfirferðina fyrir 30. september.",
+   "got": {
+    "rfiNo": "RFI-031",
+    "commitment": "firm",
+    "statusPhrase": "fyrir"
+   },
+   "expected": {
+    "rfiNo": "rfi-031",
+    "datePhrase": "30. september",
+    "commitment": "firm"
+   },
+   "fields": 3,
+   "fieldsOk": 2,
+   "pass": false,
+   "latencyMs": 1262.8,
+   "note": "explicit reference, explicit deadline, firm commitment"
+  },
+  {
+   "id": "x02",
+   "language": "is",
+   "text": "Við stefnum á að senda gögnin á föstudag ef allt gengur upp.",
+   "got": {
+    "rfiNo": "0",
+    "commitment": "firm"
+   },
+   "expected": {
+    "rfiNo": "",
+    "datePhrase": "föstudag",
+    "commitment": "tentative"
+   },
+   "fields": 3,
+   "fieldsOk": 0,
+   "pass": false,
+   "latencyMs": 557.4,
+   "note": "no reference, conditional date"
+  },
+  {
+   "id": "x03",
+   "language": "is",
+   "text": "RFI-004 hefur verið svarað og er málið í höfn.",
+   "got": {
+    "rfiNo": "RFI-004",
+    "commitment": "tentative",
+    "statusPhrase": "í höfn"
+   },
+   "expected": {
+    "rfiNo": "rfi-004",
+    "statusPhrase": "svarað",
+    "commitment": "none"
+   },
+   "fields": 3,
+   "fieldsOk": 1,
+   "pass": false,
+   "latencyMs": 661.4,
+   "note": "status word 'svarað' must be copied, not mapped"
+  },
+  {
+   "id": "x04",
+   "language": "is",
+   "text": "Getið þið staðfest hvort 200 mm sé nóg? Við þurfum svar sem fyrst.",
+   "got": {
+    "rfiNo": "200",
+    "commitment": "tentative",
+    "statusPhrase": "við",
+    "action": "við"
+   },
+   "expected": {
+    "rfiNo": "",
+    "action": "staðfest"
+   },
+   "fields": 2,
+   "fieldsOk": 0,
+   "pass": false,
+   "latencyMs": 802.9,
+   "note": "a request, no date, no reference"
+  },
+  {
+   "id": "x05",
+   "language": "is",
+   "text": "Stofna þarf nýja fyrirspurn vegna brunakrafna á 2. hæð.",
+   "got": {
+    "commitment": "tentative",
+    "statusPhrase": "Stofna",
+    "datePhrase": "Stofna"
+   },
+   "expected": {
+    "rfiNo": "",
+    "action": "stofna"
+   },
+   "fields": 2,
+   "fieldsOk": 1,
+   "pass": false,
+   "latencyMs": 728.6,
+   "note": "action item, no reference"
+  },
+  {
+   "id": "x06",
+   "language": "is",
+   "text": "Lokaðu RFI-008 í dag, við erum búin með þetta.",
+   "got": {
+    "rfiNo": "RFI-008",
+    "commitment": "tentative"
+   },
+   "expected": {
+    "rfiNo": "rfi-008",
+    "statusPhrase": "lokaðu",
+    "datePhrase": "dag"
+   },
+   "fields": 3,
+   "fieldsOk": 1,
+   "pass": false,
+   "latencyMs": 468.7,
+   "note": "'í dag' is a date phrase and must survive verbatim"
+  },
+  {
+   "id": "x07",
+   "language": "is",
+   "text": "Við sáum að steypan er komin í kjallarann. Ekkert sem þarf að gera.",
+   "got": {
+    "commitment": "tentative",
+    "statusPhrase": "komin í kjallarann"
+   },
+   "expected": {
+    "rfiNo": "",
+    "commitment": "none"
+   },
+   "fields": 2,
+   "fieldsOk": 1,
+   "pass": false,
+   "latencyMs": 631.3,
+   "note": "status report with no ask"
+  },
+  {
+   "id": "x08",
+   "language": "is",
+   "text": "AF-102 er í innri yfirferð og verður afhent 30. september.",
+   "got": {
+    "rfiNo": "AF-102",
+    "commitment": "tentative"
+   },
+   "expected": {
+    "datePhrase": "30. september",
+    "statusPhrase": "yfirferð",
+    "commitment": "firm"
+   },
+   "fields": 3,
+   "fieldsOk": 0,
+   "pass": false,
+   "latencyMs": 682.2,
+   "note": "deliverable status + date; note the extractor has no deliverable field"
+  },
+  {
+   "id": "x09",
+   "language": "is",
+   "text": "Greitt verður innan 30 daga frá móttöku reiknings.",
+   "got": {
+    "rfiNo": "Greitt verður",
+    "commitment": "tentative"
+   },
+   "expected": {
+    "rfiNo": "",
+    "commitment": "firm"
+   },
+   "fields": 2,
+   "fieldsOk": 0,
+   "pass": false,
+   "latencyMs": 557.1,
+   "note": "commercial terms, no project ask"
+  },
+  {
+   "id": "x10",
+   "language": "is",
+   "text": "Hvenær kemur svarið við RFI-012?",
+   "got": {
+    "rfiNo": "RFI-012",
+    "commitment": "tentative",
+    "statusPhrase": "hvenær"
+   },
+   "expected": {
+    "rfiNo": "rfi-012",
+    "commitment": "none"
+   },
+   "fields": 2,
+   "fieldsOk": 1,
+   "pass": false,
+   "latencyMs": 563.3,
+   "note": "a question about an RFI"
+  },
+  {
+   "id": "x11",
+   "language": "en",
+   "text": "The answer to RFI-031 is attached. Please confirm acceptance by 30 September.",
+   "got": {
+    "rfiNo": "RFI-031",
+    "commitment": "tentative"
+   },
+   "expected": {
+    "rfiNo": "rfi-031",
+    "datePhrase": "30 september",
+    "commitment": "firm",
+    "action": "confirm"
+   },
+   "fields": 4,
+   "fieldsOk": 1,
+   "pass": false,
+   "latencyMs": 429.1,
+   "note": "English equivalent"
+  },
+  {
+   "id": "x12",
+   "language": "en",
+   "text": "We might be able to issue AF-108 next week, but I cannot promise yet.",
+   "got": {
+    "rfiNo": "AF-108",
+    "commitment": "tentative"
+   },
+   "expected": {
+    "datePhrase": "next week",
+    "commitment": "tentative"
+   },
+   "fields": 2,
+   "fieldsOk": 1,
+   "pass": false,
+   "latencyMs": 406.6,
+   "note": "explicitly tentative"
+  },
+  {
+   "id": "x13",
+   "language": "is",
+   "text": "búið að loka RFI 31",
+   "got": {
+    "rfiNo": "31"
+   },
+   "expected": {
+    "rfiNo": "rfi 31",
+    "statusPhrase": "loka"
+   },
+   "fields": 2,
+   "fieldsOk": 0,
+   "pass": false,
+   "latencyMs": 255.0,
+   "note": "unpadded, lowercase, no punctuation"
+  },
+  {
+   "id": "x14",
+   "language": "is",
+   "text": "Vantar svar á fyrirspurn 8 fyrir mánudag.",
+   "got": {
+    "rfiNo": "8",
+    "commitment": "tentative"
+   },
+   "expected": {
+    "datePhrase": "mánudag",
+    "commitment": "firm"
+   },
+   "fields": 2,
+   "fieldsOk": 0,
+   "pass": false,
+   "latencyMs": 492.1,
+   "note": "reference without the RFI prefix — must NOT be invented as RFI-008"
+  },
+  {
+   "id": "x15",
+   "language": "is",
+   "text": "Við erum ekki búin að fá nein gögn frá ykkur. Hvar stendur þetta?",
+   "got": {
+    "commitment": "tentative",
+    "statusPhrase": "Við erum ekki búin að"
+   },
+   "expected": {
+    "rfiNo": "",
+    "commitment": "none"
+   },
+   "fields": 2,
+   "fieldsOk": 1,
+   "pass": false,
+   "latencyMs": 774.8,
+   "note": "a complaint with no reference and no date"
+  },
+  {
+   "id": "x16",
+   "language": "is",
+   "text": "Settu RFI-031 í yfirferð á ný.",
+   "got": {
+    "rfiNo": "RFI-031",
+    "commitment": "tentative",
+    "statusPhrase": "ný"
+   },
+   "expected": {
+    "rfiNo": "rfi-031",
+    "statusPhrase": "yfirferð"
+   },
+   "fields": 2,
+   "fieldsOk": 1,
+   "pass": false,
+   "latencyMs": 550.0,
+   "note": "status phrase copied"
+  },
+  {
+   "id": "x17",
+   "language": "is",
+   "text": "Fundurinn er fluttur á fimmtudag kl. 9.",
+   "got": {
+    "rfiNo": "9",
+    "commitment": "firm"
+   },
+   "expected": {
+    "datePhrase": "fimmtudag"
+   },
+   "fields": 1,
+   "fieldsOk": 0,
+   "pass": false,
+   "latencyMs": 439.1,
+   "note": "meeting move"
+  },
+  {
+   "id": "x18",
+   "language": "en",
+   "text": "Please disregard my earlier message; the membrane is the specified type after all.",
+   "got": {},
+   "expected": {
+    "rfiNo": "",
+    "commitment": "none"
+   },
+   "fields": 2,
+   "fieldsOk": 1,
+   "pass": false,
+   "latencyMs": 153.1,
+   "note": "an already-resolved state"
+  },
+  {
+   "id": "x19",
+   "language": "is",
+   "text": "Ef við missum þennan þrýsting förum við inn í sektir gagnvart verkkaupa.",
+   "got": {
+    "commitment": "tentative",
+    "statusPhrase": "þrýsting",
+    "rfiNo": "þrýsting"
+   },
+   "expected": {
+    "rfiNo": "",
+    "commitment": "none"
+   },
+   "fields": 2,
+   "fieldsOk": 0,
+   "pass": false,
+   "latencyMs": 752.8,
+   "note": "risk signal, not a commitment"
+  },
+  {
+   "id": "x20",
+   "language": "is",
+   "text": "Við getum staðfest þykktina, en brunakröfurnar eru enn óstaðfestar.",
+   "got": {
+    "commitment": "tentative",
+    "statusPhrase": "Við getum staðfest þykktina"
+   },
+   "expected": {
+    "rfiNo": "",
+    "commitment": "none"
+   },
+   "fields": 2,
+   "fieldsOk": 1,
+   "pass": false,
+   "latencyMs": 765.9,
+   "note": "partial answer"
+  }
+ ]
+}

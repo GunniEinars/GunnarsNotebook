@@ -1499,6 +1499,39 @@ refuses rather than guesses, `wasApplied` stops a refusal being reported as done
 corruption. Hybrid remains the right default; local-only is a genuine offline fallback, not a
 downgrade in safety.
 
+### Needle 3 was evaluated for local bounded automation and rejected (benchmark-only, 2026-09-22)
+
+The idea was a reflex layer in front of Qwen: `deterministic Atlas → Needle 3 → proposal → existing
+validation`, so routine local writes would not cost a 4B reasoning turn. It was measured against the
+real local tool surface and it does not work. Full evidence: `ATLAS_NEEDLE3_BENCHMARK.md`;
+reproducible harness under `scripts/needle/` (nothing in `src/` imports it except its own corpus
+guard). **Do not re-litigate this without new evidence — specifically, a platform fine-tune.**
+
+- **It is not a better bounded worker, it is a faster weaker one.** On 203 cases built from the real
+  `getLocalChatTools()` schemas (71% Icelandic), stock Needle 3 (20 layers) passes **11.8%** with the
+  production schemas and **16.0%** in its best configuration, against **31.0%** for the existing
+  Qwen3.5-4B local path. The ladder is worse: 8L 7.4%, 4L 11.3%.
+- **Icelandic does not work at all**: 4–8% across every depth. `RFI-031 er svarað.` produces
+  `create_rfi(subject="RFI-031", rfiNo="svarað", sentTo="svarað")` — the v3.50.0 duplicate-row shape,
+  at 0.5–0.9 confidence.
+- **The safety class is the blocker, not the speed.** It calls a tool on ~80–95% of unsupported
+  requests (email, ordering, delete), and invents arguments in 56 cases even when the correct tool is
+  the *only* one offered. Its confidence is anti-calibrated on this workload: 47 mistakes at ≥0.90.
+  Qwen has the same false-call weakness (16/20) but is far more accurate overall.
+- **Speed is real but bounded by the accuracy.** 296–1,006 ms median versus Qwen's 9.1 s on the same
+  bounded prompts (and 115 s median for a real production local turn), and it coexists with
+  llama-server (1.8× degradation while Qwen generates). But it can safely take only ~1 in 8 of these
+  requests, seven of which still need Qwen — that adds a hop, it does not remove one.
+- **No fine-tune was run, and the gate for one is not met** (Phase 23: the failure is broad, not
+  "promising but systematic"). Two facts also weigh against it: locally fine-tuned weights lose the
+  calibrated confidence head, and the tuned-weights worker **crashed the engine process** on this
+  machine in 2/203 cases at 8L and 8/203 at 4L.
+- **Toolchain facts worth keeping**: `cactus-needle` 3.0.4, Windows x64 supported, engine 1.2 MB +
+  `needle3.cact` 33.7 MB, telemetry disabled with `NEEDLE_TELEMETRY=0`/`DO_NOT_TRACK=1`, inference
+  fully offline, ladder rungs buildable locally with `needle build --layers N` (it drops a 230 MB
+  `checkpoints/` download — git-ignored, never commit it).
+
+Production Local remains `deterministic → Qwen3.5-4B on llama.cpp`, unchanged by this pass.
 ### Atlas autonomous agent
 
 - **Loop:** observe → plan → execute, dynamic interval 3h–35min by urgency. Zero-urgency skip,
@@ -2839,6 +2872,8 @@ instead of writing to the first hit.
 | `src/renderer/lib/atlasRuntime/claimCheck.ts` | **Atlas must never SAY it changed something it did not change.** Fires only when the user asked for a write, the answer asserts one, and no write applied — the case `wasApplied()` structurally cannot see, because no tool ran |
 | `src-tauri/src/renderer_bridge.rs` | Rust hands tool calls to the renderer executor. **One assistant** — never add a second executor |
 | `scripts/jev/` | Jev qualification harness (experiment, **not** production): decision registry, synthetic corpus with per-case ground truth, real deterministic Baseline A, isolated provider adapter. Live calls are never CI. Decision recorded in `ATLAS_JEV_DECISION_BENCHMARK.md` |
+| `scripts/needle/` | Needle 3 local-automation benchmark (experiment, **not** production): corpus generated from the real `getLocalChatTools()` schemas, deterministic ground truth, Needle + Qwen runners, scorer. **REJECTED** — see `ATLAS_NEEDLE3_BENCHMARK.md` |
+| `ATLAS_NEEDLE3_BENCHMARK.md` | Whether Needle 3 could take bounded local work from Qwen — measured evidence and the REJECTED verdict |
 | `ATLAS_JEV_DECISION_BENCHMARK.md` | Whether Jev improves Ambient Atlas at the deterministic boundary — evidence, thresholds and the ADOPTED/REJECTED verdict |
 | `src/renderer/lib/rendererToolBridge.ts` | The renderer half: runs the call, returns `metadata` whole, publishes the tool catalogue |
 | `src/renderer/lib/currencyFormat.ts` | **All user-facing money and number rendering (ISK, ICU-free).** Never call `Intl.NumberFormat` directly |
