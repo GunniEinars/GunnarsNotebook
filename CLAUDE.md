@@ -3283,6 +3283,230 @@ instead of writing to the first hit.
 
 ---
 
+### The last worked write that failed silently was the Gantt drag (3.64.0)
+
+`task_update` accepted a date only as an epoch number and fell back to the
+current value for anything else, while `task_create` has always accepted
+`YYYY-MM-DD`. The Gantt's drag sends exactly that string, so **every drag
+no-opped** — the bar sprang back on reload, `ProjectDetail` logged to the
+console, and nothing told the user. The same `.or(current)` collapsed "the key
+is absent" with "the value is null", so **clearing a due date in the task
+editor silently kept the old date**.
+
+- `update_date_field` in `entities.rs` now keeps the three states apart —
+  absent keeps, explicit `null`/empty clears, a number or ISO date sets — and
+  **refuses an unparseable date loudly** rather than silently discarding the
+  user's edit. Rust tests pin all of it (`task_date_update_tests`).
+- `ProjectDetail`'s `onTaskUpdate` toasts the failure it used to swallow.
+- The write path is shared by dialog, Gantt and any future caller: one rule,
+  not three.
+
+**The same audit pass, same class of defect, four more files:** `isCompletedTask`
+was used as a *skip-guard* in `observationLayer` (whose `deadlineSummary.overdue`
+feeds `urgencyScore` — so archived work drove Atlas's escalation), `TodayStrip`
+and `CalendarIntelPanel` (project health dot), `autopilotService` (deadline
+alert), `toolExecutor` (Atlas's own "Today's Plan" and duplicate detection) and
+`taskDependencyService`. `archived` is terminal but NOT completed, deliberately
+— the rule is "still owed" (`isOpenTask`), and `taskStatus.test.ts` now fails on
+the shape `if (… isCompletedTask(…) …) return false|continue` anywhere in the
+renderer. It found all six live instances while being written.
+
+### Calendar recurrence: the writer and reader named the same field differently (3.64.0)
+
+`CreateEventDialog`/`EditEventDialog` wrote `{ freq, until }`; `Calendar` read
+`recurrence.frequency`. Both sides are `any` over IPC, so a weekly meeting
+rendered exactly once and `tsc` saw nothing. The canonical shape now lives in
+[`lib/eventRecurrence.ts`](src/renderer/lib/eventRecurrence.ts) — `readRecurrence`
+accepts BOTH (rows already in real databases keep repeating), `recurrenceForWrite`
+emits the `RecurrenceRule` shape the reader and `shared/types` declare, and
+`expandRecurringEvents` moved there so interval/endDate/count/the instance cap
+are testable. Guard: `eventRecurrence.test.ts`.
+
+### Notes: the last two seconds, and the whole of a new note (3.64.0)
+
+The Notes editor autosaved an *existing* note 2 s after a keystroke and dropped
+the pending write when another note was selected or the page unmounted — and a
+**new** note was never autosaved at all, because the effect required
+`selectedNote`. Type, click another note, and the paragraph was gone with no
+error; type into a new note and navigate away, and everything was gone. On the
+page whose whole job is capturing what the PM just heard, that is the worst
+failure available.
+
+- [`lib/noteDrafts.ts`](src/renderer/lib/noteDrafts.ts) is the ONE write path:
+  manual Save, the 2 s autosave, the flush before switching notes, the flush on
+  unmount and `beforeunload` all call `persistNoteDraft`, so no rule can hold on
+  one and not the others. Writes are serialised, so a create can never be issued
+  twice for one draft.
+- A brand-new note becomes a real row via `note_create` (falling back to the
+  localized "(ónefnt)" title) — **records go in the database, never in a browser
+  draft**, the same rule `durableState.ts` exists for.
+- `mergeNoteMetadata` closes a quieter loss the same path had: the editor sent
+  `metadata: {}` whenever there were no images, and `note_update` replaces the
+  value wholesale — so autosaving a note dropped every other metadata key it
+  owned (the `dismissed` flag among them).
+- Guard: `noteDrafts.test.ts` (dirty/dirty-not, metadata preservation, create
+  with no title, failure propagation).
+
+### A failure must not render as an empty state (3.64.0)
+
+Four load paths turned a failed read into the empty state, which reads as a fact
+about the project rather than a failure to read it:
+
+- **Settings** spun for ever: `setIsLoaded(true)` sat inside `if (settings)`, so
+  a failed `settings:get` never left the spinner. It now shows the error and a
+  Retry.
+- **RfiLog** (the contractual register) rendered "No RFIs yet" — now a failure
+  banner with Retry and the message.
+- **AtlasMonitoringSetup** dereferenced `state!` on the failure path and took
+  the Brief tab down with a null deref; now a failure row with Retry.
+- **The Inbox** fetched the newest 60 activity rows and split them client-side,
+  so an unresolved attention item older than 60 rows vanished silently while
+  still being owed. `AtlasActivitySection` now asks for the attention projection
+  (`onlyAttention`, `includeResolved: false`) as its own query — the Rust command
+  has supported it all along; the completeness of the Inbox no longer depends on
+  how chatty the feed has been.
+
+**Restore now reports what it refused.** `import:backup` returns `failed` and
+`failures[]` and the toast only read `imported`/`skipped` — a partial restore
+showed green. Rejected rows and machine-bound credentials
+(`credentialsNeedReentry`) each get their own honest message. And
+`scheduled_backup::start()` moved OUT of the `AI_BACKEND == "llamacpp"` branch
+it sat in: whether the local text model runs on llama-server or Ollama has
+nothing to do with whether the user's data gets backed up, and on an
+`AI_BACKEND=ollama` install the weekly backup never ran while Settings said it
+did.
+
+### Tasks: the board dropped blocked work, and the filters counted finished work (3.64.0)
+
+- Kanban had no `blocked` column and unmapped statuses were dropped, so a task
+  the Edit dialog can SET to blocked **disappeared from the board** with no way
+  to drag it back. The column exists now; `archived` gained a real label and a
+  filter option instead of rendering as "Todo".
+- The date filters ignored status, so `overdue` counted `done` work and
+  `due_today` matched finished tasks. They now go through
+  `isOpenTask`/`isOverdueTask`.
+- Kanban drops and the list checkbox did not emit `DATA_CHANGED_EVENT`, so
+  Dashboard counts and the Calendar health dot kept the old value until an
+  unrelated refresh.
+- **Test Model tested the saved provider, not the one on screen** — switching to
+  Gemini and pressing Test sent OpenRouter's adapter the Gemini key and model id,
+  a guaranteed failure that read as a broken key. It now builds the adapter for
+  the on-screen provider (`createCloudServiceFor`) and applies an unsaved custom
+  endpoint for the duration of the test.
+
+All of it verified the same way: `taskStatus.test.ts` (the guard that found the
+six skip-guards), `noteDrafts.test.ts`, `eventRecurrence.test.ts`, the full unit
+suite (2,268), the Rust suite (150), and the native harnesses against the built
+binary — `npm run test:e2e:tauri` and `node .e2e-tauri/atlas-e2e.mjs`
+(24 scenarios of real chat turns), plus the new
+`node .e2e-tauri/perf-large-project.mjs` which seeds 500 tasks / 100 RFIs /
+100 deliverables / 100 risks / 300 communications into an isolated database and
+measures every page: **26–121 ms steady-state navigation, 6–37 ms IPC reads,
+9 ms writes, zero decoy leakage.**
+
+### The register audit found three more P1s, all of the same shape (3.64.0)
+
+- **`rfi_create` discarded the response typed at creation.** The register's own
+  form offers the field, the CSV import maps an answer column, and the command
+  hardcoded an empty answer — an answered RFI recorded at creation (the ordinary
+  case for an import) lost its text while reporting success. It stores the answer
+  and stamps `answered_at` under the same rule `rfi_update` uses. The native
+  working-day harness then caught a **22-parameter/21-placeholder** slip in the
+  first attempt — which is why `rfi_create_tests` exists, and why the harness
+  runs the whole day rather than asserting a fixture into existence.
+- **A risk added from the All-projects view wrote `projectId: ''`.** A row no
+  project register, Pulse or hand-over can ever show. It refuses now.
+- **`deliverable_not_issued` called `deliverable_list {}`**, which REQUIRES a
+  projectId: the call threw, was caught into an empty array, and every deferred
+  reminder about a live deliverable expired as "no longer exists" — a commitment
+  the user asked Atlas to keep, dropped with no notice. It reads the row by id.
+
+The same audit closed the date-collapse on `rfi_update` (it now shares
+`update_date_field` with tasks), made the ÍST 35 `responseDue` writable by Atlas,
+gave priorities real vocabularies (`TASK_PRIORITIES` / `RFI_PRIORITIES` /
+`DELIVERABLE_PRIORITIES` — the schema had been telling Atlas `urgent` for RFIs
+and deliverables, which neither register can render), stopped `list_rfis`
+describing a status no RFI holds, and aligned the deliverable summary's overdue
+set with `registerStatus.ts`. `registerStatusParity.test.ts` extended its
+anti-drift rule from status enums to priority enums and to read tools.
+
+### The communications audit found the proposal dedupe lookup could never match (3.64.0)
+
+`atlas_proposal_list` escaped `_` in the prefix (`\_`) and never declared an
+escape character, so **every prefix lookup returned zero rows** — the branch
+that supersedes a pending proposal when a different value arrives never ran in
+production, and two contradictory pending proposals (a Thursday and a Friday)
+were both approvable while the documentation said only the newest was. The TS
+test could not see it: it mocks the lookup with `startsWith`.
+`the_dedupe_prefix_lookup_really_matches` replays the real query, asserts an
+escaped `_` is a literal (not a wildcard), and fails without `ESCAPE '\'`.
+
+**The same audit, same class of defect, on the surfaces above it:**
+
+- The Project Intelligence panel announced **success on a failed write** — a
+  refused classification and a refused decline both toasted "done" while the
+  item stayed in the queue.
+- `outlook_calendar.ps1` computed `complete` **before** Pass-2 enrichment, so it
+  could report `complete:true, truncated:true`; the caller trusts `complete`
+  first, so a meeting dropped during enrichment was never re-read. Recomputed
+  after Pass-2, as the inbox script already did.
+- The briefing counted **meetings that had not happened** under "meetings
+  reviewed" (a communication's timestamp for a meeting is its start time) and
+  padded "changes detected" with ambiguous messages — nothing was detected in
+  those. It also rendered proposed changes under "Needs attention" while the
+  messages awaiting classification were only counted.
+- A **future meeting was analysed** as if it had happened, so agenda text could
+  surface as decisions and findings. Analysis is deferred while
+  `timestamp > now`; the row stays `pending` and is read after it starts.
+- `ANALYSIS_VERSION` was stamped on every analysis and **never compared**, so
+  the documented "an older analysis is re-analysed rather than trusted" was
+  false. Stale rows are re-armed (bounded, cloud-only); unchanged messages
+  re-produce their dedupe key, so no proposal is raised twice.
+- `lastCatchUpIncomplete` was documented as "durable and surfaced" and read by
+  no UI at all; a persistent mail-coverage gap now reaches the in-app log.
+
+### Security closure before real project data (3.64.1)
+
+Full ledger: [`SECURITY_CLOSURE_REPORT.md`](SECURITY_CLOSURE_REPORT.md). The
+findings that changed the code, and the rules they leave behind:
+
+- **The printed report executed its own data.** `printHtmlReport` writes into a
+  SAME-ORIGIN iframe in an app that exposes `window.__TAURI__`, the register and
+  model-prose builders interpolated values unescaped, and the CSP allowed
+  `script-src 'unsafe-inline'` — so a subject line written by an email or by
+  Atlas was script execution on one Print click. Three layers now: the frame is
+  `sandbox="allow-same-origin allow-modals"` and **never `allow-scripts`**,
+  `containsExecutableMarkup()` refuses the document before it is written, and
+  `esc()` (exportUtils) escapes the values. `script-src` is `'self'`.
+  **A print builder must escape every value; a new sink must not be added.**
+- **`validate_path(path, None)` returned `Ok(())` with no checks**, and the
+  model-directed `folder_*` tools passed `rootFolder || null` when a project had
+  no attached folder — whole-disk read, write and `remove_dir_all` from a
+  slipped instruction. The root is now **mandatory**, the string fallback
+  compares on a **separator boundary**, and `FolderBrowser` finally passes the
+  attached folder it was always scoped to.
+- **`file_read`/`file_save`/`file_analyze`/`db_query`/`db_execute` were removed**:
+  unvalidated passthroughs, zero callers, reachable by any script in the webview.
+  Re-adding one puts arbitrary file/SQL access behind webview reachability alone.
+- **`task_open_attachment`/`task_delete_attachment`** are confined to the app's
+  attachment directory and refuse executable extensions — a task row is
+  restorable from a backup file, and `open::that` is ShellExecute.
+- **Restore filters column names against `PRAGMA table_info`** and quote-escapes
+  identifiers; a skipped column is reported, never executed.
+- **The loopback API refuses a non-loopback `Host`** (DNS rebinding). An absent
+  Host is allowed — no browser omits one.
+- Outlook scripts are staged with a random name and `create_new(true)`; the
+  base64-import temp write uses one sanitised component inside a UUID directory.
+- `downloadCSV` neutralises `=`/`+`/`-`/`@` leading cells; `open_external_url` is
+  limited to http/https/mailto.
+
+Gates after the fixes: tsc 0, 2,288 unit tests, 156 Rust tests, `lint:ps1` clean,
+release build 3.64.1 with the native smoke (which is also the CSP verification),
+the 24-scenario Atlas suite, the working-day scenario, cloud-seam and
+routine-skill — all green.
+
+---
+
 ## 6. DEFINITION OF DONE (run every item)
 
 1. **`npx tsc --noEmit` → 0 errors.** A build with TypeScript errors is not a finished build.

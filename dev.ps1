@@ -64,4 +64,4 @@ Write-Host "Using localhost:1420 and MSYS2 toolchain." -ForegroundColor Gray
 # Force cargo to use the correct target
 $env:CARGO_BUILD_TARGET = "x86_64-pc-windows-gnu"
 
-npx tauri dev
+npx --no-install tauri dev

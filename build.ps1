@@ -64,4 +64,4 @@ Write-Host "Using MSYS2 toolchain for x86_64-pc-windows-gnu target." -Foreground
 # Force cargo to use the GNU target (MSYS2/MinGW64 toolchain)
 $env:CARGO_BUILD_TARGET = "x86_64-pc-windows-gnu"
 
-npx tauri build --target x86_64-pc-windows-gnu
+npx --no-install tauri build --target x86_64-pc-windows-gnu

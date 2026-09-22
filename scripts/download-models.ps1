@@ -2,7 +2,11 @@
 # Downloads Phi-3.5-mini, Qwen2.5-14B, and Qwen2.5-7B GGUF models from Hugging Face
 
 param(
-    [string]$OutputDir = "./models"
+    [string]$OutputDir = "./models",
+    # Optional: the SHA256 you expect for the files. When given, a mismatch is a
+    # hard failure and the file is removed. When omitted, the computed hash is
+    # printed so it can be checked manually or pinned next time.
+    [string]$ExpectedSha256 = ""
 )
 
 $ProgressPreference = 'SilentlyContinue'
@@ -64,9 +68,26 @@ foreach ($model in $models) {
         
         # Download with progress
         Invoke-WebRequest -Uri $model.Url -OutFile $model.OutputFile -UseBasicParsing -MaximumRedirection 5
-        
+
         $downloadedSize = (Get-Item $model.OutputFile).Length / 1GB
         Write-Host "  Downloaded successfully! ($([math]::Round($downloadedSize, 2)) GB)" -ForegroundColor Green
+
+        # Model WEIGHTS are code as far as this app is concerned: llama.cpp loads
+        # them straight into the process. There is no publisher checksum to pin
+        # here, so the hash is COMPUTED and shown for the record, and a caller
+        # who has a known-good hash can pass -ExpectedSha256 to make a mismatch
+        # a hard failure. A silent 16 GB download with no verification at all is
+        # the shape a swapped file would go unnoticed in.
+        $hash = (Get-FileHash -Path $model.OutputFile -Algorithm SHA256).Hash
+        Write-Host "  SHA256: $hash"
+        if ($ExpectedSha256) {
+            if ($hash -ne $ExpectedSha256.ToUpper()) {
+                Write-Host "  ERROR: SHA256 does not match -ExpectedSha256. Removing the file." -ForegroundColor Red
+                Remove-Item $model.OutputFile -Force
+                throw "Checksum mismatch for $($model.Name)"
+            }
+            Write-Host "  Checksum verified against -ExpectedSha256." -ForegroundColor Green
+        }
     }
     catch {
         Write-Host "  ERROR: Failed to download $($model.Name)" -ForegroundColor Red

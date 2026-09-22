@@ -167,6 +167,47 @@ unchanged. `style-src` keeps `'unsafe-inline'` (Tailwind/Radix inline styles) an
 `connect-src` keeps bare `https:` because the OpenAI-compatible provider is
 user-configurable.
 
+### 3.11 P2 — CI referenced an action that does not exist
+
+`.github/workflows/tauri-ci.yml` used **`dtolnay/rust-action@stable`**; the
+canonical action is `rust-toolchain`. The job could never have passed (the
+workflow is effectively dead), and an unclaimed `owner/repo` on a mutable ref is
+exactly the name a typosquat would occupy — with the repository's secrets
+available to it. Corrected to `dtolnay/rust-toolchain@stable`. The step that
+built a **debug** Tauri binary also received `TAURI_PRIVATE_KEY`, exposing the
+signing key to every npm lifecycle script for no benefit (a debug build does not
+sign); the secret is no longer passed.
+
+### 3.12 P2 — the model downloader verified nothing
+
+`scripts/download-models.ps1` pulls ~16 GB of GGUF weights from Hugging Face with
+no verification, and llama.cpp loads those weights straight into the process. It
+now computes and prints the SHA-256 of every file and accepts
+`-ExpectedSha256`, which turns a mismatch into a hard failure and removes the
+file. No publisher hash is invented — the parameter is what makes verification
+possible; the printed hash is what makes it checkable.
+
+### 3.13 P2 — `npx tauri` could fetch a package instead of using the local one
+
+`dev.ps1`/`build.ps1` ran `npx tauri …`, which falls back to downloading
+whatever `tauri` currently is when `node_modules` is missing. Both now use
+`npx --no-install`, so a missing toolchain fails loudly instead of executing a
+fresh download inside the build path.
+
+### 3.14 — agent guidance that had fallen behind
+
+`CLAUDE.md` is auto-loaded by Claude Code and carried the incident log only up to
+v3.63.1: an agent reading it would miss the print-escaping rule, the mandatory
+file root, and every other 3.64.x lesson. The eight 3.64.0/3.64.1 sections were
+copied verbatim from `AGENTS.md` (the declared source of truth) into `CLAUDE.md`
+at the §5/§6 boundary both documents share. Nothing else in `CLAUDE.md` was
+touched.
+
+Two further grants were removed after the final audit pass: `Read(//c/Users/goe/
+.zeroclaw/**)` (another application's directory) and the two
+`npx shadcn[-ui]@latest add:*` entries, which authorise executing an unpinned
+package fetched from the network.
+
 ---
 
 ## 4. SQL injection audit — every dynamic site
@@ -262,6 +303,10 @@ not on the absence of an error.
 | Dead `shell:allow-open` capability, `withGlobalTauri: true`, `freezePrototype` unset, `unsafe-inline` in `style-src`, bare `https:` in `connect-src` | Accepted | Each is needed by the app (dialog/print/styles/user-configurable provider) or is low-impact now that script execution is blocked in the print frame and `script-src 'self'` is enforced |
 | `task_open_attachment` still opens documents stored by an earlier version outside the attachments dir | Refused by the new check | If a user hits it, the message says why; no migration is needed because old paths are not opened |
 | **Rerun DeepSweep** (`DeepSweep: Review Project`) | **EXTERNAL ACTION REQUIRED** | The command runs in the IDE, not from the repo. Compare against §2; the expected picture is: worktree duplicates (go away if the worktree is removed), documentation/SQL/base64-shaped text in archived docs, and loopback HTTP |
+| Binary residue in the working tree (`GunnarsNotebook.exe`, `libsqlite3-0.dll`, `WebView2Loader.dll`, `bin/*.dll`) | **NOT TRACKED** | Verified with `git ls-files` against `.exe/.dll/.node/.so/…` — no match, and `.gitignore` covers them. Local build residue, never committed, not in any artifact |
+| `nul`, `$null`, `UTF8` shell-artifact files | Ignored, untracked | Left in place (they are local clutter, not repository content) |
+| Post-commit hook auto-pushes every commit | **BY DESIGN** (documented in AGENTS.md) | Not changed. Worth knowing: it publishes instantly with no secret scan. The hook itself can no longer be `chmod`ed by an agent without a prompt |
+| Global Kilo config (`~/.config/kilo/kilo.jsonc`) sets `openTelemetry: true` and blanket `bash/edit` allow | **OPTIONAL (Gunnar)** | Outside the repository; it is the agent runtime's setting, not the app's. Turn telemetry off there if it is not wanted |
 
 ---
 

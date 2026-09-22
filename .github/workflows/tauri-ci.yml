@@ -30,7 +30,13 @@ jobs:
           cache: 'npm'
 
       - name: Install Rust
-        uses: dtolnay/rust-action@stable
+        # `dtolnay/rust-action` DOES NOT EXIST — the canonical action is
+        # `rust-toolchain`. A workflow referencing a name that nobody owns is
+        # both broken (this job could never pass) and a supply-chain hazard: an
+        # unclaimed `owner/repo` on a mutable ref is exactly the shape a
+        # typosquat would occupy, and a workflow runs with the repository's
+        # secrets. Pinned to the canonical action.
+        uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
 
@@ -55,9 +61,10 @@ jobs:
         run: npm run build
 
       - name: Build Tauri (debug)
+        # No signing key here: a debug build does not sign, and passing
+        # TAURI_PRIVATE_KEY into it would expose the key to every npm lifecycle
+        # script that step runs — for no benefit.
         run: npm run build:tauri -- --debug
-        env:
-          TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
 
       - name: Run Rust tests
         working-directory: ./src-tauri
