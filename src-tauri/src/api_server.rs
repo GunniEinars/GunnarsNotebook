@@ -1819,7 +1819,41 @@ async fn api_auth_middleware(
 ) -> Response {
     // Get client IP for rate limiting
     let client_ip = get_client_ip(&request);
-    
+
+    // ── Loopback-only, by the Host header as well as the bind address ───────
+    //
+    // The socket is bound to 127.0.0.1, so a remote machine cannot connect —
+    // but a page in the user's own browser CAN reach it, and DNS rebinding is
+    // how that becomes "same-origin": the attacker's hostname resolves to
+    // 127.0.0.1 and the browser then sends `Host: evil.example`, which the CORS
+    // origin check does not see. Requiring a loopback Host is the standard
+    // defence, costs the legitimate clients nothing (they all address
+    // 127.0.0.1/localhost directly) and closes the rebinding path even if a
+    // future route forgets the origin check.
+    //
+    // An ABSENT Host is allowed, deliberately: every browser request carries
+    // one, so a request without it is a programmatic client (the test harness,
+    // or a script on this machine, which needs no rebinding to reach loopback).
+    // A PRESENT Host must be loopback.
+    let host = request
+        .headers()
+        .get("host")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    let host_is_loopback = || {
+        let host_name = host.split(':').next().unwrap_or(host).trim();
+        matches!(host_name, "localhost" | "127.0.0.1" | "[::1]" | "::1")
+            || host_name.ends_with(".localhost")
+    };
+    if !host.is_empty() && !host_is_loopback() {
+        return Response::builder()
+            .status(StatusCode::FORBIDDEN)
+            .body(Body::from(
+                r#"{"error": "This endpoint is loopback-only. Address it as http://127.0.0.1:9001."}"#,
+            ))
+            .unwrap();
+    }
+
     // Check rate limit first (apply to all requests)
     if !check_rate_limit(&client_ip) {
         return Response::builder()
@@ -2434,6 +2468,42 @@ mod security_tests {
         serde_json::json!({"project_id": PROJECT_ID, "title": "from the security drill"}).to_string()
     }
 
+    /// Case 1b - a DNS-rebinding request is refused by the Host check.
+    ///
+    /// The socket is bound to loopback, so a remote machine cannot connect; a
+    /// page in the user's browser can, and DNS rebinding is how that becomes
+    /// same-origin: the attacker's name resolves to 127.0.0.1 and the browser
+    /// sends that name as `Host`. Without this check the only barrier on the
+    /// write routes would be the origin check.
+    #[tokio::test]
+    async fn a_non_loopback_host_is_refused_and_writes_nothing() {
+        init_test_db("rebind");
+        std::env::remove_var("GUNNARS_API_KEY");
+        let before = task_count();
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/tasks")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::HOST, "evil.example")
+            .body(Body::from(task_json_body()))
+            .unwrap();
+        let resp = build_router().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert_eq!(task_count(), before, "a rebound Host must not write a row");
+
+        // and a loopback Host is still served, so the check is not a blanket ban
+        let ok = Request::builder()
+            .method("POST")
+            .uri("/v1/tasks")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::HOST, "127.0.0.1:9001")
+            .body(Body::from(task_json_body()))
+            .unwrap();
+        let ok_resp = build_router().oneshot(ok).await.unwrap();
+        assert_eq!(ok_resp.status(), StatusCode::CREATED);
+        assert_eq!(task_count(), before + 1);
+    }
     /// Case 1 — valid authenticated request succeeds, and the row is real.
     #[tokio::test]
     async fn valid_authenticated_json_request_succeeds() {

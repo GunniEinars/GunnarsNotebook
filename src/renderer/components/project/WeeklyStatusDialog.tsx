@@ -17,7 +17,7 @@ import {
 import { Button } from '../ui/button';
 import { Globe, Loader2, Copy, Printer, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { generateWeeklyStatus, type WeeklyStatusReport, type StatusReportLanguage } from '../../lib/weeklyStatusService';
-import { printHtmlReport } from '../../lib/exportUtils';
+import { printHtmlReport, esc } from '../../lib/exportUtils';
 import { useToast } from '../ui/toast';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { formatDateLong } from '../../lib/dateFormat';
@@ -119,15 +119,19 @@ export function WeeklyStatusDialog({ open, onOpenChange, projectId, projectName 
 
     const section = (title: string, content: string) => {
       if (!content?.trim()) return '';
+      // `esc` on every line: this section is MODEL-GENERATED prose about the
+      // project, and it lands in a print document. Escaping keeps a `<` or an
+      // `&` from being interpreted as markup (and the sink refuses executable
+      // markup outright — see exportUtils).
       const lines = content.split('\n').filter(Boolean).map((line) => {
         const isBullet = /^[-•*]\s/.test(line);
-        const text = isBullet ? line.replace(/^[-•*]\s*/, '') : line;
+        const text = esc(isBullet ? line.replace(/^[-•*]\s*/, '') : line);
         return isBullet ? `<li>${text}</li>` : `<p style="margin:0 0 4px">${text}</p>`;
       });
       const listItems = lines.filter((l) => l.startsWith('<li>'));
       const paras     = lines.filter((l) => l.startsWith('<p>'));
       return `<div style="margin-bottom:16px">
-        <h3 style="font-size:10pt;font-weight:700;color:#0f172a;margin:0 0 6px;border-bottom:1px solid #e2e8f0;padding-bottom:4px">${title}</h3>
+        <h3 style="font-size:10pt;font-weight:700;color:#0f172a;margin:0 0 6px;border-bottom:1px solid #e2e8f0;padding-bottom:4px">${esc(title)}</h3>
         ${paras.join('')}
         ${listItems.length ? `<ul style="margin:0;padding-left:16px;color:#334155">${listItems.join('')}</ul>` : ''}
       </div>`;

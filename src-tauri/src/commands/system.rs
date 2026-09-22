@@ -14,31 +14,15 @@ use std::collections::VecDeque;
 // FILE COMMANDS
 // ============================================================================
 
-#[command]
-#[allow(dead_code)]
-pub fn file_analyze(path: String) -> Result<String, String> {
-    use std::fs;
-    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let lines = content.lines().count();
-    let chars = content.len();
-    Ok(format!(
-        "File: {}\nLines: {}\nCharacters: {}",
-        path, lines, chars
-    ))
-}
-
-#[command]
-#[allow(dead_code)]
-pub fn file_read(path: String) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| e.to_string())
-}
-
-#[command]
-#[allow(dead_code)]
-pub fn file_save(path: String, content: String) -> Result<bool, String> {
-    std::fs::write(path, content).map_err(|e| e.to_string())?;
-    Ok(true)
-}
+// `file_analyze`, `file_read` and `file_save` were removed here (3.64.1).
+//
+// They were three-word passthroughs — `fs::read_to_string(path)` and
+// `fs::write(path, content)` with no validation at all — registered as IPC
+// commands, which in a Tauri app means "any script that reaches the webview can
+// read and write any file the user can". Nothing in the application ever called
+// them; they existed only as reachable surface. Anything that genuinely needs a
+// file has a domain command with a real guard (an attached project folder, a
+// library path, a chosen dialog result).
 
 #[command]
 pub async fn dialog_open_file(
@@ -176,13 +160,26 @@ fn get_base_data_dir() -> std::path::PathBuf {
 fn resolve_app_path(relative_path: &str) -> String {
     let base = get_base_data_dir();
     let p = std::path::Path::new(relative_path);
-    // Reject absolute paths — all app file ops must be relative to data dir
+    // Reject absolute paths — all app file ops must be relative to data dir.
+    //
+    // `is_absolute()` alone is NOT enough on Windows: `\Users\x\Startup\a.bat`
+    // is root-relative (is_absolute() == false) and `C:foo` is drive-relative
+    // (also false), and `Path::join` REPLACES the base for both — so the check
+    // below let either through whenever the target did not exist yet.
+    let reject = |why: &str| -> String {
+        println!("[resolve_app_path] Rejected {} path: {}", why, relative_path);
+        base.join("rejected_path").to_string_lossy().to_string()
+    };
     if p.is_absolute() {
-        println!(
-            "[resolve_app_path] Rejected absolute path: {}",
-            relative_path
-        );
-        return base.join("rejected_path").to_string_lossy().to_string();
+        return reject("absolute");
+    }
+    for component in p.components() {
+        match component {
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => return reject("rooted or traversing"),
+            _ => {}
+        }
     }
     let joined = base.join(relative_path);
     // Normalize away any ".." components by checking the result stays inside base
@@ -378,9 +375,16 @@ pub async fn dialog_open_folder(
 /// Maximum file size allowed for system_fs_read (100 MB) to prevent OOM
 const MAX_FILE_SIZE_BYTES: u64 = 100 * 1024 * 1024;
 
-/// Validate that a path is within the allowed root folder (path traversal protection).
-/// Returns Ok(()) if the path is safe, or Err with a descriptive message if not.
-/// Also rejects paths containing `..` components before canonicalization.
+/// Validate that a path is inside the allowed root folder.
+///
+/// THE ROOT IS MANDATORY. It used to be optional — `if let Some(root)` — and the
+/// model-directed folder tools passed `rootFolder || null` whenever the project
+/// had no attached folder, so the guard vanished exactly when the caller was
+/// least trusted: a slipped instruction in an ingested email could read
+/// `C:\Users\…\.ssh\id_rsa`, write a file anywhere on disk, or `remove_dir_all`
+/// an arbitrary directory. A caller with a legitimate file operation always has
+/// a root (an attached project folder, or an app-chosen path); refusing without
+/// one costs nothing a PM asked for and removes the whole-disk capability.
 fn validate_path(path: &str, root_folder: Option<&str>) -> Result<(), String> {
     // Reject paths with `..` components (path traversal attempt)
     let path_normalized = path.replace('\\', "/");
@@ -390,33 +394,43 @@ fn validate_path(path: &str, root_folder: Option<&str>) -> Result<(), String> {
         }
     }
 
-    if let Some(root) = root_folder {
-        if !root.is_empty() {
-            // Canonicalize both paths for reliable comparison (resolves symlinks, .., etc.)
-            let canonical_path = std::fs::canonicalize(path);
-            let canonical_root = std::fs::canonicalize(root);
+    let root = root_folder
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .ok_or_else(|| {
+            "No folder is attached to this project, so file access is refused. \
+             Attach a folder to the project first."
+                .to_string()
+        })?;
 
-            match (canonical_path, canonical_root) {
-                (Ok(cp), Ok(cr)) => {
-                    if !cp.starts_with(&cr) {
-                        return Err(format!(
-                            "Path traversal rejected: \"{}\" is outside the allowed root folder \"{}\"",
-                            path, root
-                        ));
-                    }
-                }
-                // If either path can't be canonicalized (e.g., doesn't exist yet for writes),
-                // fall back to string-based prefix check with normalized separators
-                _ => {
-                    let normalized_path = path.replace('\\', "/");
-                    let normalized_root = root.replace('\\', "/");
-                    if !normalized_path.starts_with(&normalized_root) {
-                        return Err(format!(
-                            "Path traversal rejected: \"{}\" is outside the allowed root folder \"{}\"",
-                            path, root
-                        ));
-                    }
-                }
+    // Canonicalize both paths for reliable comparison (resolves symlinks, .., etc.)
+    let canonical_path = std::fs::canonicalize(path);
+    let canonical_root = std::fs::canonicalize(root);
+
+    match (canonical_path, canonical_root) {
+        (Ok(cp), Ok(cr)) => {
+            if !cp.starts_with(&cr) {
+                return Err(format!(
+                    "Path traversal rejected: \"{}\" is outside the allowed root folder \"{}\"",
+                    path, root
+                ));
+            }
+        }
+        // If either path can't be canonicalized (e.g., doesn't exist yet for
+        // writes), fall back to a string check that respects the SEPARATOR
+        // boundary: the old `starts_with` accepted `C:\Work\Projects\x` as
+        // inside `C:\Work\Project`, and `C:\Work\Project-evil\x` as inside
+        // `C:\Work\Project`.
+        _ => {
+            let normalized_path = path.replace('\\', "/");
+            let normalized_root = root.replace('\\', "/").trim_end_matches('/').to_string();
+            let inside = normalized_path == normalized_root
+                || normalized_path.starts_with(&format!("{}/", normalized_root));
+            if !inside {
+                return Err(format!(
+                    "Path traversal rejected: \"{}\" is outside the allowed root folder \"{}\"",
+                    path, root
+                ));
             }
         }
     }
@@ -666,20 +680,14 @@ pub async fn system_fs_exists(path: String, root_folder: Option<String>) -> Resu
     Ok(result)
 }
 
-#[command]
-#[allow(dead_code)]
-pub fn db_query(
-    sql: String,
-    params: Vec<serde_json::Value>,
-) -> Result<Vec<serde_json::Value>, String> {
-    database::query_json(&sql, params)
-}
-
-#[command]
-#[allow(dead_code)]
-pub fn db_execute(sql: String, params: Vec<serde_json::Value>) -> Result<usize, String> {
-    database::execute_json(&sql, params)
-}
+// `db_query` and `db_execute` were removed here (3.64.1).
+//
+// Raw SQL over IPC, with no validation and no caller: `database::query_json` /
+// `execute_json` turned any string reaching the webview into arbitrary SQL
+// against the application database — including the settings row that holds the
+// provider keys. Rust code that needs SQL calls `database::execute` directly;
+// the renderer's data access goes through the ~330 domain commands, each with
+// its own guard.
 
 #[command]
 pub fn task_move(id: String, kanban_column: String, sort_order: i32) -> Result<bool, String> {
@@ -1701,10 +1709,21 @@ pub fn outlook_fetch_inbox(
     // Write to a per-run temp file. `-Command -` via stdin would avoid the file,
     // but a script this size hits PowerShell's command-line parsing limits and
     // mangles the here-strings.
+    //
+    // The name carries a RANDOM component and the file is created with
+    // `create_new`, so a local process cannot pre-plant this path (a junction or
+    // a file we would then follow) or race-overwrite the script between our
+    // write and the `-ExecutionPolicy Bypass` run. A predictable
+    // `gn_outlook_inbox_<pid>.ps1` was creatable by anything running as the same
+    // user before the app got there.
     let mut path = std::env::temp_dir();
-    path.push(format!("gn_outlook_inbox_{}.ps1", std::process::id()));
+    path.push(format!("gn_outlook_inbox_{}_{}.ps1", std::process::id(), uuid::Uuid::new_v4().simple()));
     {
-        let mut f = std::fs::File::create(&path).map_err(|e| format!("Could not stage the Outlook script: {}", e))?;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| format!("Could not stage the Outlook script: {}", e))?;
         f.write_all(SCRIPT.as_bytes())
             .map_err(|e| format!("Could not stage the Outlook script: {}", e))?;
     }
@@ -1846,9 +1865,13 @@ pub fn outlook_fetch_calendar(
     const SCRIPT: &str = include_str!("../../../scripts/outlook_calendar.ps1");
 
     let mut path = std::env::temp_dir();
-    path.push(format!("gn_outlook_calendar_{}.ps1", std::process::id()));
+    path.push(format!("gn_outlook_calendar_{}_{}.ps1", std::process::id(), uuid::Uuid::new_v4().simple()));
     {
-        let mut f = std::fs::File::create(&path).map_err(|e| format!("Could not stage the Outlook script: {}", e))?;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| format!("Could not stage the Outlook script: {}", e))?;
         f.write_all(SCRIPT.as_bytes())
             .map_err(|e| format!("Could not stage the Outlook script: {}", e))?;
     }

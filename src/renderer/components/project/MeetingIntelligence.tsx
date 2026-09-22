@@ -16,7 +16,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { appError } from '../../store/useLogStore';
-import { printHtmlReport } from '../../lib/exportUtils';
+import { printHtmlReport, esc } from '../../lib/exportUtils';
 import { Button } from '../ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import {
@@ -474,24 +474,26 @@ Return ONLY valid JSON, no other text.`;
 
     const exportMeetingMinutes = () => {
         if (!analysis) return;
+        // Every value here is MODEL OUTPUT derived from meeting text — escaped,
+        // because a `<` in a summary must render as a character, not as markup.
         const bullet = (items: string[], color: string) =>
             items.length === 0
                 ? `<p style="color:#94a3b8;font-style:italic;font-size:9pt">${t('project:miPrintNoneIdentified')}</p>`
                 : `<ul style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:6px">${items.map((it) =>
                     `<li style="display:flex;align-items:flex-start;gap:8px;font-size:9pt">
                         <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${color};margin-top:4px;flex-shrink:0"></span>
-                        <span>${it}</span>
+                        <span>${esc(it)}</span>
                     </li>`).join('')}</ul>`;
 
         const actionRows = (analysis.actionItems || []).map((item) =>
             `<tr>
-                <td style="font-weight:600;color:#0f172a">${item.title}</td>
-                <td style="color:#475569">${item.assignee || '—'}</td>
-                <td style="color:#475569">${item.dueDate || '—'}</td>
+                <td style="font-weight:600;color:#0f172a">${esc(item.title)}</td>
+                <td style="color:#475569">${esc(item.assignee || '—')}</td>
+                <td style="color:#475569">${esc(item.dueDate || '—')}</td>
                 <td><span style="padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;
                     background:${item.priority === 'high' ? '#fee2e2' : item.priority === 'low' ? '#dcfce7' : '#fef9c3'};
                     color:${item.priority === 'high' ? '#991b1b' : item.priority === 'low' ? '#166534' : '#854d0e'}">
-                    ${item.priority || 'medium'}</span></td>
+                    ${esc(item.priority || 'medium')}</span></td>
             </tr>`).join('');
 
         const html = `<!DOCTYPE html><html><head><meta charset="UTF-8">
@@ -522,7 +524,7 @@ Return ONLY valid JSON, no other text.`;
 
 <div class="section">
   <div class="section-title">📋 ${t('project:miCurrentSituationTitle')}</div>
-  <div class="situation">${analysis.currentSituation || t('project:miPrintNoSummary')}</div>
+  <div class="situation">${esc(analysis.currentSituation || t('project:miPrintNoSummary'))}</div>
 </div>
 
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px">

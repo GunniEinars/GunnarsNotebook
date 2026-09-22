@@ -2965,6 +2965,46 @@ escaped `_` is a literal (not a wildcard), and fails without `ESCAPE '\'`.
 - `lastCatchUpIncomplete` was documented as "durable and surfaced" and read by
   no UI at all; a persistent mail-coverage gap now reaches the in-app log.
 
+### Security closure before real project data (3.64.1)
+
+Full ledger: [`SECURITY_CLOSURE_REPORT.md`](SECURITY_CLOSURE_REPORT.md). The
+findings that changed the code, and the rules they leave behind:
+
+- **The printed report executed its own data.** `printHtmlReport` writes into a
+  SAME-ORIGIN iframe in an app that exposes `window.__TAURI__`, the register and
+  model-prose builders interpolated values unescaped, and the CSP allowed
+  `script-src 'unsafe-inline'` — so a subject line written by an email or by
+  Atlas was script execution on one Print click. Three layers now: the frame is
+  `sandbox="allow-same-origin allow-modals"` and **never `allow-scripts`**,
+  `containsExecutableMarkup()` refuses the document before it is written, and
+  `esc()` (exportUtils) escapes the values. `script-src` is `'self'`.
+  **A print builder must escape every value; a new sink must not be added.**
+- **`validate_path(path, None)` returned `Ok(())` with no checks**, and the
+  model-directed `folder_*` tools passed `rootFolder || null` when a project had
+  no attached folder — whole-disk read, write and `remove_dir_all` from a
+  slipped instruction. The root is now **mandatory**, the string fallback
+  compares on a **separator boundary**, and `FolderBrowser` finally passes the
+  attached folder it was always scoped to.
+- **`file_read`/`file_save`/`file_analyze`/`db_query`/`db_execute` were removed**:
+  unvalidated passthroughs, zero callers, reachable by any script in the webview.
+  Re-adding one puts arbitrary file/SQL access behind webview reachability alone.
+- **`task_open_attachment`/`task_delete_attachment`** are confined to the app's
+  attachment directory and refuse executable extensions — a task row is
+  restorable from a backup file, and `open::that` is ShellExecute.
+- **Restore filters column names against `PRAGMA table_info`** and quote-escapes
+  identifiers; a skipped column is reported, never executed.
+- **The loopback API refuses a non-loopback `Host`** (DNS rebinding). An absent
+  Host is allowed — no browser omits one.
+- Outlook scripts are staged with a random name and `create_new(true)`; the
+  base64-import temp write uses one sanitised component inside a UUID directory.
+- `downloadCSV` neutralises `=`/`+`/`-`/`@` leading cells; `open_external_url` is
+  limited to http/https/mailto.
+
+Gates after the fixes: tsc 0, 2,288 unit tests, 156 Rust tests, `lint:ps1` clean,
+release build 3.64.1 with the native smoke (which is also the CSP verification),
+the 24-scenario Atlas suite, the working-day scenario, cloud-seam and
+routine-skill — all green.
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)

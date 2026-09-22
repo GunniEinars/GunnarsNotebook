@@ -6492,6 +6492,19 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               }
             } catch { /* best-effort: a failed cache write must not break the tool call */ }
           }
+          // No attached folder means no sandbox, so the Rust side refuses — say
+          // so HERE, once, with the reason and the remedy. Passing `null` down
+          // used to hand the whole filesystem to a model-chosen path; now it
+          // would fail anyway, and a model told only "Failed to read file" would
+          // retry with a different path instead of asking for the folder.
+          if (!rootFolder) {
+            return {
+              content:
+                'No folder is attached to this project, so I cannot read files for it. ' +
+                'Attach a project folder first (Project → Brief → project folder). Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
           try {
             const result = await tauriAdapter.invoke<{ content: string; warning?: string }>('system_fs_read_text', { path, root_folder: rootFolder || null });
             const text = result?.content ?? '';
@@ -6529,8 +6542,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             try {
               const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
               const proj = (projects || []).find((p: any) => p.id === context.projectId);
-              if (proj?.metadata?.attachedFolder) {
-                rootFolder = proj.metadata.attachedFolder;
+              if (proj?.metadata?.attachedFolder) {                rootFolder = proj.metadata.attachedFolder;
               }
             } catch { /* best-effort: a failed cache write must not break the tool call */ }
           }

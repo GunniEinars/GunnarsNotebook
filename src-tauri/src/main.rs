@@ -331,13 +331,11 @@ fn main() {
             commands::zeroclaw_gateway_chat,
             // Search commands
             commands::search_global,
-            // File commands
-            commands::file_analyze,
-            commands::file_read,
-            commands::file_save,
-            // Database commands (low-level)
-            commands::db_query,
-            commands::db_execute,
+            // File commands: `file_analyze`/`file_read`/`file_save` and the
+            // low-level `db_query`/`db_execute` are deliberately NOT registered.
+            // They were unvalidated passthroughs with no caller — see the note in
+            // `commands/system.rs`. Re-adding one puts arbitrary file and SQL
+            // access behind nothing but webview reachability.
             // System commands
             commands::get_app_info,
             commands::open_external_url,

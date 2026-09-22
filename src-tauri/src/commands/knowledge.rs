@@ -3488,10 +3488,22 @@ pub fn extract_file_content_base64(filename: String, base64_content: String) -> 
 
     match ext.as_str() {
         "xlsx" | "xls" => {
-            let temp_path = std::env::temp_dir().join(format!("gnb_upload_{}", filename));
+            // ONE component, from the caller's filename only, inside its own
+            // per-call directory: `format!("gnb_upload_{}", filename)` with a
+            // filename of `..\..\Startup\x.xlsx` escaped the temp directory and
+            // wrote the decoded bytes wherever it pointed.
+            let safe_name = std::path::Path::new(&filename)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| !n.is_empty())
+                .unwrap_or("upload.xlsx");
+            let dir = std::env::temp_dir().join(format!("gnb_upload_{}", uuid::Uuid::new_v4().simple()));
+            std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create temp dir: {}", e))?;
+            let temp_path = dir.join(safe_name);
             std::fs::write(&temp_path, &bytes).map_err(|e| format!("Cannot write temp file: {}", e))?;
             let result = extract_xlsx_text(&temp_path);
             let _ = std::fs::remove_file(&temp_path);
+            let _ = std::fs::remove_dir(&dir);
             result
         }
         _ => String::from_utf8(bytes).map_err(|e| format!("File is not valid UTF-8 text: {}", e)),

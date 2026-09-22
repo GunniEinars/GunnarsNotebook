@@ -356,6 +356,10 @@ pub struct RestoreSummary {
     pub missing_tables: Vec<String>,
     /// One example error per table that had failures, for the log.
     pub failures: Vec<String>,
+    /// `table.column` entries the restore file carried that this build's schema
+    /// does not have. Skipped, never executed, and reported — a column name in a
+    /// restore file is data, not code (see `insert_row`).
+    pub ignored_columns: Vec<String>,
     /// Stage 2E (F6) — camelCase field names (`geminiApiKey`, …) of
     /// machine-bound credentials that landed but do not decrypt under
     /// THIS machine's derivation context — a portable restore succeeding
@@ -386,6 +390,10 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
     // Rows that could not go in on the first pass, kept for a retry.
     let mut deferred: Vec<(String, &Map<String, Value>)> = Vec::new();
 
+    // The schema's own column list per table, read once. This is the whitelist
+    // the restore file is measured against — see `insert_row`.
+    let mut columns_of: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+
     for (table, rows) in tables {
         let rows = match rows.as_array() {
             Some(r) => r,
@@ -396,6 +404,14 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
             sum.missing_tables.push(table.clone());
             continue;
         }
+        let columns = match columns_of.get(table) {
+            Some(c) => c.clone(),
+            None => {
+                let c = table_columns(conn, table)?;
+                columns_of.insert(table.clone(), c.clone());
+                c
+            }
+        };
 
         let mut ins = 0u64;
         let mut skp = 0u64;
@@ -407,7 +423,7 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
             if obj.is_empty() {
                 continue;
             }
-            match insert_row(conn, table, obj) {
+            match insert_row(conn, table, &columns, obj, &mut sum.ignored_columns) {
                 Ok(true) => ins += 1,
                 Ok(false) => skp += 1,
                 Err(_) => deferred.push((table.clone(), obj)),
@@ -435,7 +451,8 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
     if !deferred.is_empty() {
         let mut still_failing: Vec<(String, String)> = Vec::new();
         for (table, obj) in deferred {
-            match insert_row(conn, &table, obj) {
+            let columns = columns_of.get(&table).cloned().unwrap_or_default();
+            match insert_row(conn, &table, &columns, obj, &mut sum.ignored_columns) {
                 Ok(true) => {
                     sum.inserted += 1;
                     if let Some(e) = sum.tables.iter_mut().find(|(t, _, _, _)| *t == table) {
@@ -507,8 +524,44 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
     Ok(sum)
 }
 
+/// Quote a SQLite identifier: an embedded `"` becomes `""`.
+///
+/// Every identifier this module interpolates comes from `sqlite_master` (ours)
+/// or from a restore file (NOT ours). A crafted column key containing a quote
+/// could otherwise close the quoted identifier and change the INSERT statement.
+fn quote_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// The real columns of `table`, from the schema itself.
+///
+/// The restore path used the backup file's JSON keys as column names verbatim.
+/// The TABLE name was already validated against `sqlite_master`, but the column
+/// names were not, so a hostile or hand-edited backup could name a column
+/// `id") VALUES ('x'); --` and land it inside the generated statement. Reading
+/// the allowed set from `PRAGMA table_info` makes the whitelist the schema, not
+/// the file, and `quote_ident` covers the quoting on top of it.
+fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({})", quote_ident(table)))
+        .map_err(|e| format!("{}: {}", table, e))?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, String>(1))
+        .map_err(|e| format!("{}: {}", table, e))?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| format!("{}: {}", table, e))?);
+    }
+    Ok(out)
+}
+
 /// Insert one row. `Ok(true)` wrote it, `Ok(false)` means the id was already
 /// present and this table is additive, `Err` is a real rejection.
+///
+/// Columns the target table does not have are SKIPPED and reported through
+/// `ignored` (as `table.column`) rather than executed — a backup written by a
+/// newer schema must still restore everything this build can hold, and must say
+/// what it could not.
 ///
 /// Config singletons (see `REPLACE_ON_RESTORE`) use `INSERT OR REPLACE`, because
 /// migrations seed a placeholder for them and `OR IGNORE` would silently discard
@@ -516,17 +569,33 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
 fn insert_row(
     conn: &Connection,
     table: &str,
+    columns: &[String],
     obj: &Map<String, Value>,
+    ignored: &mut Vec<String>,
 ) -> Result<bool, String> {
-    let cols: Vec<&String> = obj.keys().collect();
+    let mut cols: Vec<&String> = Vec::new();
+    for key in obj.keys() {
+        if columns.iter().any(|c| c == key) {
+            cols.push(key);
+        } else {
+            let note = format!("{}.{}", table, key);
+            if !ignored.contains(&note) {
+                ignored.push(note);
+            }
+        }
+    }
+    if cols.is_empty() {
+        return Err(format!("{}: no column this build knows about", table));
+    }
+
     let placeholders: Vec<String> = (1..=cols.len()).map(|i| format!("?{}", i)).collect();
     let verb = if replaces_on_restore(table) { "REPLACE" } else { "IGNORE" };
     let sql = format!(
-        "INSERT OR {} INTO \"{}\" ({}) VALUES ({})",
+        "INSERT OR {} INTO {} ({}) VALUES ({})",
         verb,
-        table,
+        quote_ident(table),
         cols.iter()
-            .map(|c| format!("\"{}\"", c))
+            .map(|c| quote_ident(c))
             .collect::<Vec<_>>()
             .join(","),
         placeholders.join(",")
@@ -553,6 +622,73 @@ mod tests {
         let conn = Connection::open_in_memory().expect("open");
         crate::database::run_migrations(&conn).expect("migrate");
         conn
+    }
+
+    /// A restore file can name a column the schema does not have — and a
+    /// hand-edited one can name it `id") VALUES (…)`.
+    ///
+    /// The table name was always validated against `sqlite_master`; the COLUMN
+    /// names were interpolated straight into `INSERT … ({cols})`. The columns
+    /// are now filtered against the real schema and quote-escaped, and anything
+    /// dropped is reported rather than executed. This test drives the real
+    /// `restore()` with a hostile column and asserts the row still lands with
+    /// the columns that exist, that nothing extra was written, and that the
+    /// skipped column is named in the summary.
+    #[test]
+    fn restore_refuses_columns_the_schema_does_not_have() {
+        let conn = migrated_db();
+        conn.execute(
+            "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES ('p1','Real','active',0,0)",
+            [],
+        )
+        .unwrap();
+
+        let hostile_column = "name\") VALUES ('p1','evil'); --";
+        let envelope = serde_json::json!({
+            "version": 2,
+            "tables": {
+                "projects": [
+                    {
+                        "id": "p2",
+                        "name": "Restored name",
+                        "status": "active",
+                        "created_at": 0,
+                        "updated_at": 0,
+                        hostile_column: "whatever",
+                    }
+                ]
+            }
+        });
+
+        let sum = restore(&conn, &envelope).expect("restore runs");
+
+        // The row was written with the real columns and the real value.
+        let name: String = conn
+            .query_row("SELECT name FROM projects WHERE id = 'p2'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(name, "Restored name");
+        // Exactly the two intended projects exist — the hostile column did not
+        // add a row, and no other table was touched.
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 2, "a crafted column name must not change what is written");
+        // And it is visible in the summary, not silently dropped.
+        assert!(
+            sum.ignored_columns.iter().any(|c| c.starts_with("projects.name")),
+            "the skipped column must be reported: {:?}",
+            sum.ignored_columns
+        );
+        assert_eq!(sum.failed, 0);
+    }
+
+    /// The quoting helper is the second layer: even a column the schema HAS can
+    /// carry a quote, and it must come back a literal `""` rather than closing
+    /// the identifier.
+    #[test]
+    fn identifiers_are_quote_escaped() {
+        assert_eq!(quote_ident("plain"), "\"plain\"");
+        assert_eq!(quote_ident("we\"ird"), "\"we\"\"ird\"");
     }
 
     /// The guard that makes F1 unrepeatable.

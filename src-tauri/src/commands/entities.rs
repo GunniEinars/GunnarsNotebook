@@ -5,6 +5,7 @@ use chrono::{Datelike, Timelike};
 use rusqlite::types::Null;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::{command, Manager};
 use uuid::Uuid;
@@ -2050,7 +2051,11 @@ pub fn task_store_attachments(
     let dest_dir = PathBuf::from(&app_data)
         .join(app_id)
         .join("task_attachments")
-        .join(&task_id);
+        // The id is a path COMPONENT, so it must not be able to climb: a task
+        // row restored from a hand-edited backup could carry `..\..\Startup`,
+        // and `create_dir_all`/`copy` would then write the attachment outside
+        // the app's data directory. Anything that is not a plain id is refused.
+        .join(safe_path_component(&task_id)?);
 
     std::fs::create_dir_all(&dest_dir)
         .map_err(|e| format!("Failed to create attachment directory: {}", e))?;
@@ -2112,20 +2117,95 @@ pub fn task_store_attachments(
     Ok(serde_json::json!(stored))
 }
 
+/// A value used as ONE path component must be exactly that — no separators, no
+/// `..`, no drive or root prefix, no NUL. Ids come from the database, and the
+/// database can be filled from an imported backup file, so this is the boundary
+/// where "an id" is proven to be an id before it is joined into a filesystem
+/// path.
+fn safe_path_component(value: &str) -> Result<String, String> {
+    let bad = value.is_empty()
+        || value.len() > 128
+        || value.contains('/')
+        || value.contains('\\')
+        || value.contains('\0')
+        || value == "."
+        || value == ".."
+        || value.contains(':');
+    if bad {
+        return Err(format!("Refused: '{}' is not a valid id", value));
+    }
+    Ok(value.to_string())
+}
+
 /// Delete a single stored attachment file.
+///
+/// Restricted to the app's own attachment directory: the stored path arrives
+/// from a task row, which `import_backup` can fill from an untrusted file, and
+/// the old version happily `remove_file`d whatever path it was handed.
 #[command]
 pub fn task_delete_attachment(stored_path: String) -> Result<(), String> {
     let path = std::path::Path::new(&stored_path);
-    if path.exists() {
-        std::fs::remove_file(path).map_err(|e| format!("Failed to delete attachment: {}", e))?;
+    let root = attachments_root()?;
+    let canonical_root = root.canonicalize().unwrap_or(root.clone());
+    let canonical = match path.canonicalize() {
+        Ok(c) => c,
+        // Nothing to delete if it does not exist — same as before, and safer
+        // than trying to reason about a path we cannot resolve.
+        Err(_) => return Ok(()),
+    };
+    if !canonical.starts_with(&canonical_root) {
+        return Err("Refused: the file is outside the app's attachment folder".to_string());
     }
+    std::fs::remove_file(&canonical).map_err(|e| format!("Failed to delete attachment: {}", e))?;
     Ok(())
 }
 
 /// Open a stored attachment with the OS default application.
+///
+/// Must live in the app's attachment folder, and must not be something the OS
+/// would EXECUTE: `open::that` is ShellExecute, so a `.exe`, `.bat`, `.ps1`,
+/// `.lnk` or a UNC path (`\\host\share\x.exe`, which also leaks NTLM) handed in
+/// by a task row would run code on one click. Documents and images — what the
+/// feature is for — still open normally.
 #[command]
 pub fn task_open_attachment(stored_path: String) -> Result<(), String> {
-    open::that(&stored_path).map_err(|e| e.to_string())
+    let path = std::path::Path::new(&stored_path);
+    let root = attachments_root()?;
+    let canonical_root = root.canonicalize().unwrap_or(root.clone());
+    let canonical = path
+        .canonicalize()
+        .map_err(|e| format!("Attachment not found: {}", e))?;
+    if !canonical.starts_with(&canonical_root) {
+        return Err("Refused: the file is outside the app's attachment folder".to_string());
+    }
+    let ext = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    const EXECUTABLE_EXTS: &[&str] = &[
+        "exe", "bat", "cmd", "com", "scr", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh",
+        "msi", "msp", "lnk", "url", "reg", "hta", "cpl", "jar", "py", "sh",
+    ];
+    if EXECUTABLE_EXTS.contains(&ext.as_str()) {
+        return Err(format!(
+            "Refused: '.{}' files are not opened from here",
+            ext
+        ));
+    }
+    open::that(&canonical).map_err(|e| e.to_string())
+}
+
+/// `<appdata>/<app-id>/task_attachments`, the ONLY directory the two commands
+/// above may touch.
+fn attachments_root() -> Result<PathBuf, String> {
+    let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
+    let app_id = if cfg!(debug_assertions) {
+        "com.gunnar.notebook-dev"
+    } else {
+        "com.gunnar.notebook"
+    };
+    Ok(PathBuf::from(&app_data).join(app_id).join("task_attachments"))
 }
 
 #[command]
@@ -2137,9 +2217,25 @@ pub fn get_app_info() -> serde_json::Value {
     })
 }
 
+/// Open an external URL in the OS browser.
+///
+/// Scheme-allowlisted. `open::that` is ShellExecute, which resolves a bare
+/// string the same way the Run dialog does — so without a check this accepted
+/// `file:///C:/…/x.exe`, a UNC path, or a shell association, and it is reachable
+/// by any script running in the webview. Only the two schemes the feature exists
+/// for are allowed; everything else is refused by name.
 #[command]
 pub fn open_external_url(url: String) -> Result<(), String> {
-    open::that(url).map_err(|e| e.to_string())
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    const ALLOWED: &[&str] = &["https://", "http://", "mailto:"];
+    if !ALLOWED.iter().any(|p| lower.starts_with(p)) {
+        return Err(format!(
+            "Refused: only http, https and mailto links are opened (got \"{}\")",
+            crate::text::truncate_ellipsis(trimmed, 60)
+        ));
+    }
+    open::that(trimmed).map_err(|e| e.to_string())
 }
 
 

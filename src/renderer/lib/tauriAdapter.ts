@@ -292,9 +292,10 @@ const channelMap: Record<string, string> = {
   project_brief_load: 'project_brief_load',
 
 // File operations
-   'file:analyze': 'file_analyze',
-   'file:read': 'file_read',
-   'file:save': 'file_save',
+    // 'file:analyze' / 'file:read' / 'file:save' and 'db:query' / 'db:execute'
+    // were removed with their Rust commands (3.64.1): unvalidated passthroughs
+    // with no caller. The channel map is the app's advertised surface, so an
+    // entry here must not outlive the guard on the other side.
    'dialog:openFile': 'dialog_open_file',
    'dialog:parseAndUploadFile': 'dialog_parse_and_upload_file',
    'dialog:openFolder': 'dialog_open_folder',
@@ -313,9 +314,8 @@ const channelMap: Record<string, string> = {
      system_fs_mkdir: 'system_fs_mkdir',
      system_fs_exists: 'system_fs_exists',
 
-  // Database (low-level, rarely used directly)
-  'db:query': 'db_query',
-  'db:execute': 'db_execute',
+  // Database (low-level) — removed with `db_query`/`db_execute` (3.64.1); see
+  // the note above. Use a domain command.
 
   // Site photos (v27) — records left localStorage so they land in a backup
   'sitePhoto:sync': 'site_photo_sync',

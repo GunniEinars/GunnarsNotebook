@@ -75,7 +75,12 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
       ? (project.metadata.attachedFolder as string)
       : '';
 
-  const loadFolderContents = useCallback(async (path: string) => {
+  const loadFolderContents = useCallback(async (path: string, rootOverride?: string) => {
+    // The root the Rust guard checks against. `rootOverride` exists because the
+    // attach-folder flow lists the NEW folder before React has committed the new
+    // rootPath state — without it the call would be measured against the OLD
+    // root and refused.
+    const rootForCall = rootOverride || rootPath || attachedFolder || null;
     if (!path) {
       setFiles([]);
       return;
@@ -85,7 +90,7 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
       setLoading(true);
       setError('');
 
-      const result = await tauriAdapter.invoke<{ entries: FileEntry[]; warning?: string }>('system_fs_list', { path });
+      const result = await tauriAdapter.invoke<{ entries: FileEntry[]; warning?: string }>('system_fs_list', { path, root_folder: rootForCall });
       const entries = result?.entries || result as any;
       // Sort: directories first, then files, alphabetical within each group
       const sorted = (Array.isArray(entries) ? entries : []).sort((a: FileEntry, b: FileEntry) => {
@@ -103,7 +108,7 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [t, rootPath, attachedFolder]);
 
   // Load folder contents when component mounts or attached folder changes
   useEffect(() => {
@@ -147,7 +152,7 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
           },
         });
 
-        await loadFolderContents(result.folderPath);
+        await loadFolderContents(result.folderPath, result.folderPath);
       }
     } catch (err) {
       console.error('[FolderBrowser] Error:', err);
@@ -200,7 +205,7 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
 
     try {
       const filePath = joinPath(currentPath, fileName);
-      const result = await tauriAdapter.invoke<{ content: string; warning?: string }>('system_fs_read_text', { path: filePath });
+      const result = await tauriAdapter.invoke<{ content: string; warning?: string }>('system_fs_read_text', { path: filePath, root_folder: rootPath || attachedFolder || null });
       const text = result?.content ?? '';
       const maxPreview = 5000;
       setPreviewFile({
@@ -215,7 +220,7 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
       // Fallback: try binary read for non-text files
       try {
         const filePath = joinPath(currentPath, fileName);
-        const result = await tauriAdapter.invoke<{ data: number[]; warning?: string }>('system_fs_read', { path: filePath });
+        const result = await tauriAdapter.invoke<{ data: number[]; warning?: string }>('system_fs_read', { path: filePath, root_folder: rootPath || attachedFolder || null });
         const byteData = result?.data || result as any;
         const text = new TextDecoder().decode(new Uint8Array(byteData));
         const maxPreview = 5000;
@@ -239,7 +244,7 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
       async () => {
         try {
           const filePath = joinPath(currentPath, fileName);
-          await tauriAdapter.invoke('system_fs_delete', { path: filePath });
+          await tauriAdapter.invoke('system_fs_delete', { path: filePath, root_folder: rootPath || attachedFolder || null });
           await loadFolderContents(currentPath);
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err));
@@ -270,9 +275,9 @@ export function FolderBrowser({ projectId }: FolderBrowserProps) {
     try {
       const targetPath = joinPath(currentPath, name);
       if (creating === 'file') {
-        await tauriAdapter.invoke('system_fs_write_text', { path: targetPath, content: '' });
+        await tauriAdapter.invoke('system_fs_write_text', { path: targetPath, content: '', root_folder: rootPath || attachedFolder || null });
       } else {
-        await tauriAdapter.invoke('system_fs_mkdir', { path: targetPath });
+        await tauriAdapter.invoke('system_fs_mkdir', { path: targetPath, root_folder: rootPath || attachedFolder || null });
       }
       cancelCreate();
       await loadFolderContents(currentPath);

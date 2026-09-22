@@ -4,7 +4,7 @@ import { isOverdueRfi, isAwaitingResponse, RFI_STATUSES } from '../lib/rfiStatus
 import { resolveWriteTarget } from '../lib/targetResolution';
 import { BulkActionBar } from '../components/registers/BulkActionBar';
 import { applyToSelection, describePartialFailure } from '../lib/bulkRegisterUpdate';
-import { printHtmlReport, downloadCSV } from '../lib/exportUtils';
+import { printHtmlReport, esc, downloadCSV } from '../lib/exportUtils';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Plus,
@@ -212,17 +212,21 @@ function printRfiRegister(rfis: Rfi[], projectName: string, t: TFn): boolean {
     costImpact: rfis.filter(r => r.costImpact).length,
   };
 
+  // Every interpolated value is escaped: an RFI's subject, question, response,
+  // sender and cost note can all originate in ingested email text or in model
+  // output, and this string is written into a print document. `esc` is the same
+  // helper the print sink's refusal check backstops.
   const tableRows = rfis.map((r, i) => {
     const overdue = isOverdueRfi(r, today);
     return `<tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'}${overdue ? ';border-left:3px solid #ef4444' : ''}">
-      <td style="font-weight:700;font-family:monospace;color:#0f172a;white-space:nowrap">${r.rfiNo || '—'}</td>
-      <td style="font-weight:600;color:#0f172a">${r.subject}</td>
-      <td><span style="display:inline-block;padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[r.status]};color:${statusColor[r.status]};border:1px solid ${statusColor[r.status]}40">${statusCfg(r.status, t).label}</span></td>
-      <td style="font-weight:700;color:${priorityColor[r.priority]}">${priorityLabel(r.priority, t)}</td>
-      <td style="color:#475569;font-size:8.5pt">${r.raisedBy || '—'}</td>
-      <td style="color:#475569;font-size:8.5pt">${r.sentTo || '—'}</td>
-      <td style="color:#64748b;white-space:nowrap;font-size:8.5pt">${fmtDate(r.dateRaised)}</td>
-      <td style="color:${overdue ? '#ef4444' : '#64748b'};font-weight:${overdue ? '700' : '400'};white-space:nowrap;font-size:8.5pt">${fmtDate(r.responseDue)}${overdue ? t('registers:overdueAllCapsSuffix') : ''}</td>
+      <td style="font-weight:700;font-family:monospace;color:#0f172a;white-space:nowrap">${esc(r.rfiNo || '—')}</td>
+      <td style="font-weight:600;color:#0f172a">${esc(r.subject)}</td>
+      <td><span style="display:inline-block;padding:1px 7px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[r.status]};color:${statusColor[r.status]};border:1px solid ${statusColor[r.status]}40">${esc(statusCfg(r.status, t).label)}</span></td>
+      <td style="font-weight:700;color:${priorityColor[r.priority]}">${esc(priorityLabel(r.priority, t))}</td>
+      <td style="color:#475569;font-size:8.5pt">${esc(r.raisedBy || '—')}</td>
+      <td style="color:#475569;font-size:8.5pt">${esc(r.sentTo || '—')}</td>
+      <td style="color:#64748b;white-space:nowrap;font-size:8.5pt">${esc(fmtDate(r.dateRaised))}</td>
+      <td style="color:${overdue ? '#ef4444' : '#64748b'};font-weight:${overdue ? '700' : '400'};white-space:nowrap;font-size:8.5pt">${esc(fmtDate(r.responseDue))}${overdue ? t('registers:overdueAllCapsSuffix') : ''}</td>
       <td style="text-align:center;color:${r.costImpact ? '#ea580c' : '#94a3b8'};font-weight:${r.costImpact ? '700' : '400'}">${r.costImpact ? '✓' : '—'}</td>
     </tr>`;
   }).join('');
@@ -233,29 +237,29 @@ function printRfiRegister(rfis: Rfi[], projectName: string, t: TFn): boolean {
       const overdue = isOverdueRfi(r, today);
       return `<div class="detail-card">
         <div class="detail-header">
-          <span class="detail-ref">${r.rfiNo || '—'}</span>
-          <span class="detail-subject">${r.subject}</span>
+          <span class="detail-ref">${esc(r.rfiNo || '—')}</span>
+          <span class="detail-subject">${esc(r.subject)}</span>
           <span style="margin-left:auto;display:flex;gap:6px;align-items:center">
-            <span style="padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[r.status]};color:${statusColor[r.status]};border:1px solid ${statusColor[r.status]}40">${statusCfg(r.status, t).label}</span>
-            <span style="font-weight:700;color:${priorityColor[r.priority]};font-size:8pt">${priorityLabel(r.priority, t).toUpperCase()}</span>
+            <span style="padding:2px 8px;border-radius:99px;font-size:7.5pt;font-weight:700;background:${statusBg[r.status]};color:${statusColor[r.status]};border:1px solid ${statusColor[r.status]}40">${esc(statusCfg(r.status, t).label)}</span>
+            <span style="font-weight:700;color:${priorityColor[r.priority]};font-size:8pt">${esc(priorityLabel(r.priority, t).toUpperCase())}</span>
           </span>
         </div>
         <div class="detail-meta">
-          ${t('registers:raisedByColon')} <strong>${r.raisedBy || '—'}</strong> &nbsp;·&nbsp;
-          ${t('registers:sentToColon')} <strong>${r.sentTo || '—'}</strong> &nbsp;·&nbsp;
-          ${t('registers:dateRaisedColon')} <strong>${fmtDate(r.dateRaised)}</strong> &nbsp;·&nbsp;
-          ${t('registers:responseDueColon')} <strong style="color:${overdue ? '#ef4444' : 'inherit'}">${fmtDate(r.responseDue)}${overdue ? t('registers:overdueAllCapsSuffix') : ''}</strong>
-          ${r.specRef ? ` &nbsp;·&nbsp; ${t('registers:specRefColon')} <strong>${r.specRef}</strong>` : ''}
-          ${r.costImpact ? ` &nbsp;·&nbsp; <span style="color:#ea580c;font-weight:700">${t('registers:costImpactFlagLabel')}${r.costNote ? ': ' + r.costNote : ''}</span>` : ''}
+          ${t('registers:raisedByColon')} <strong>${esc(r.raisedBy || '—')}</strong> &nbsp;·&nbsp;
+          ${t('registers:sentToColon')} <strong>${esc(r.sentTo || '—')}</strong> &nbsp;·&nbsp;
+          ${t('registers:dateRaisedColon')} <strong>${esc(fmtDate(r.dateRaised))}</strong> &nbsp;·&nbsp;
+          ${t('registers:responseDueColon')} <strong style="color:${overdue ? '#ef4444' : 'inherit'}">${esc(fmtDate(r.responseDue))}${overdue ? t('registers:overdueAllCapsSuffix') : ''}</strong>
+          ${r.specRef ? ` &nbsp;·&nbsp; ${t('registers:specRefColon')} <strong>${esc(r.specRef)}</strong>` : ''}
+          ${r.costImpact ? ` &nbsp;·&nbsp; <span style="color:#ea580c;font-weight:700">${t('registers:costImpactFlagLabel')}${r.costNote ? ': ' + esc(r.costNote) : ''}</span>` : ''}
         </div>
-        ${r.question ? `<div class="detail-section"><div class="detail-label">${t('registers:question')}</div><div class="detail-text">${r.question}</div></div>` : ''}
-        ${r.response ? `<div class="detail-section" style="background:#f0fdf4;border-left-color:#22c55e"><div class="detail-label" style="color:#16a34a">${t('registers:response')}</div><div class="detail-text">${r.response}</div></div>` : ''}
+        ${r.question ? `<div class="detail-section"><div class="detail-label">${t('registers:question')}</div><div class="detail-text">${esc(r.question).replace(/\n/g, '<br>')}</div></div>` : ''}
+        ${r.response ? `<div class="detail-section" style="background:#f0fdf4;border-left-color:#22c55e"><div class="detail-label" style="color:#16a34a">${t('registers:response')}</div><div class="detail-text">${esc(r.response).replace(/\n/g, '<br>')}</div></div>` : ''}
       </div>`;
     }).join('');
 
   const html = `<!DOCTYPE html><html lang="en"><head>
 <meta charset="UTF-8">
-<title>${t('registers:rfiLogTitle')} — ${projectName}</title>
+<title>${t('registers:rfiLogTitle')} — ${esc(projectName)}</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   @page{size:A4 landscape;margin:0}
@@ -363,18 +367,18 @@ function printRfi(r: Rfi, t: TFn) {
   </div>
   <span class="badge">${sc.label}</span>
 </div>
-<p class="subject">${r.subject}</p>
+<p class="subject">${esc(r.subject)}</p>
 <div class="grid2">
-  <div class="field"><label>${t('registers:raisedBy')}</label><span>${r.raisedBy || '—'}</span></div>
-  <div class="field"><label>${t('registers:sentTo')}</label><span>${r.sentTo || '—'}</span></div>
-  <div class="field"><label>${t('registers:dateRaised')}</label><span>${r.dateRaised ? formatDate(r.dateRaised) : '—'}</span></div>
-  <div class="field"><label>${t('registers:responseDue')}</label><span>${r.responseDue ? formatDate(r.responseDue) : '—'}</span></div>
-  <div class="field"><label>${t('common:priority')}</label><span style="font-weight:600;">${priorityLabel(r.priority, t)}</span></div>
-  <div class="field"><label>${t('registers:specReference')}</label><span>${r.specRef || '—'}</span></div>
+  <div class="field"><label>${t('registers:raisedBy')}</label><span>${esc(r.raisedBy || '—')}</span></div>
+  <div class="field"><label>${t('registers:sentTo')}</label><span>${esc(r.sentTo || '—')}</span></div>
+  <div class="field"><label>${t('registers:dateRaised')}</label><span>${r.dateRaised ? esc(formatDate(r.dateRaised)) : '—'}</span></div>
+  <div class="field"><label>${t('registers:responseDue')}</label><span>${r.responseDue ? esc(formatDate(r.responseDue)) : '—'}</span></div>
+  <div class="field"><label>${t('common:priority')}</label><span style="font-weight:600;">${esc(priorityLabel(r.priority, t))}</span></div>
+  <div class="field"><label>${t('registers:specReference')}</label><span>${esc(r.specRef || '—')}</span></div>
 </div>
-${r.question ? `<div class="section"><div class="section-title">${t('registers:question')}</div><p>${r.question.replace(/\n/g, '<br>')}</p></div>` : ''}
-${r.response ? `<div class="section"><div class="section-title">${t('registers:response')}</div><p>${r.response.replace(/\n/g, '<br>')}</p></div>` : ''}
-${r.costImpact ? `<div class="cost-alert">${t('registers:costImpactWarningLabel')}${r.costNote ? ` — ${r.costNote}` : ''}</div>` : ''}
+${r.question ? `<div class="section"><div class="section-title">${t('registers:question')}</div><p>${esc(r.question).replace(/\n/g, '<br>')}</p></div>` : ''}
+${r.response ? `<div class="section"><div class="section-title">${t('registers:response')}</div><p>${esc(r.response).replace(/\n/g, '<br>')}</p></div>` : ''}
+${r.costImpact ? `<div class="cost-alert">${t('registers:costImpactWarningLabel')}${r.costNote ? ` — ${esc(r.costNote)}` : ''}</div>` : ''}
 </body></html>`;
   printHtmlReport(html);
 }
