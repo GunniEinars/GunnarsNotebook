@@ -45,6 +45,10 @@ export interface FatalErrorDetails {
 /**
  * Replace the root with a recovery screen. Only for the case where React has
  * nothing on screen — never call this over a live tree.
+ *
+ * The screen is built from DOM nodes, not an HTML string. The message came out
+ * of an exception, and a string sink here means every future edit to this
+ * template has to remember to escape; a text node cannot inject markup at all.
  */
 export function renderFatalErrorScreen(details: FatalErrorDetails): void {
   const root = document.getElementById('root');
@@ -53,30 +57,38 @@ export function renderFatalErrorScreen(details: FatalErrorDetails): void {
   const raw = details.error instanceof Error ? details.error.message : details.message;
   const shown = sanitizeErrorForDisplay(raw || 'The application stopped unexpectedly.');
 
-  root.innerHTML = `
-    <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0f14;color:#e6edf3;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;padding:32px">
-      <div style="max-width:560px;width:100%;background:#131a22;border:1px solid #263341;border-radius:12px;padding:28px">
-        <h1 style="margin:0 0 12px;font-size:20px;font-weight:600">Gunnar&rsquo;s Notebook could not keep running</h1>
-        <p style="margin:0 0 16px;color:#9fb0c0;font-size:14px;line-height:1.5">
-          Your work is saved — nothing was lost. Reloading reopens the application with the data as it was written.
-        </p>
-        <pre style="margin:0 0 20px;padding:12px;background:#0b0f14;border:1px solid #263341;border-radius:8px;font-size:12px;color:#c7d3e0;white-space:pre-wrap;word-break:break-word">${escapeHtml(shown)}</pre>
-        <div style="display:flex;gap:12px">
-          <button id="gn-fatal-reload" style="padding:10px 16px;border-radius:8px;border:0;background:#2f81f7;color:#fff;font-size:14px;font-weight:600;cursor:pointer">
-            Reload application
-          </button>
-        </div>
-      </div>
-    </div>`;
+  const page = document.createElement('div');
+  page.style.cssText =
+    "min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0f14;color:#e6edf3;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;padding:32px";
+  const card = document.createElement('div');
+  card.style.cssText =
+    'max-width:560px;width:100%;background:#131a22;border:1px solid #263341;border-radius:12px;padding:28px';
 
-  const button = document.getElementById('gn-fatal-reload');
-  button?.addEventListener('click', () => window.location.reload());
-}
+  const heading = document.createElement('h1');
+  heading.style.cssText = 'margin:0 0 12px;font-size:20px;font-weight:600';
+  heading.textContent = 'Gunnar\u2019s Notebook could not keep running';
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  const reassurance = document.createElement('p');
+  reassurance.style.cssText = 'margin:0 0 16px;color:#9fb0c0;font-size:14px;line-height:1.5';
+  reassurance.textContent =
+    'Your work is saved \u2014 nothing was lost. Reloading reopens the application with the data as it was written.';
+
+  const detail = document.createElement('pre');
+  detail.style.cssText =
+    'margin:0 0 20px;padding:12px;background:#0b0f14;border:1px solid #263341;border-radius:8px;font-size:12px;color:#c7d3e0;white-space:pre-wrap;word-break:break-word';
+  detail.textContent = shown;
+
+  const actions = document.createElement('div');
+  actions.style.cssText = 'display:flex;gap:12px';
+  const reload = document.createElement('button');
+  reload.id = 'gn-fatal-reload';
+  reload.style.cssText =
+    'padding:10px 16px;border-radius:8px;border:0;background:#2f81f7;color:#fff;font-size:14px;font-weight:600;cursor:pointer';
+  reload.textContent = 'Reload application';
+  reload.addEventListener('click', () => window.location.reload());
+  actions.appendChild(reload);
+
+  card.append(heading, reassurance, detail, actions);
+  page.appendChild(card);
+  root.replaceChildren(page);
 }

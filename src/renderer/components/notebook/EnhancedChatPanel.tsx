@@ -1666,12 +1666,18 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                             alt={t('notebook:chatGeneratedImageAlt')}
                             className="max-w-full h-auto max-h-[300px] object-contain mx-auto"
                             onError={(e) => {
+                              // DOM nodes, never an HTML string — same rule as
+                              // ChatInterface's image fallback.
                               const target = e.target as HTMLImageElement;
                               target.style.display = 'none';
                               const parent = target.parentElement;
                               if (parent) {
-                                parent.innerHTML =
-                                  `<div class="p-3 text-center text-muted-foreground text-xs"><p>${t('notebook:chatImageLoadError')}</p></div>`;
+                                const fallback = document.createElement('div');
+                                fallback.className = 'p-3 text-center text-muted-foreground text-xs';
+                                const line = document.createElement('p');
+                                line.textContent = t('notebook:chatImageLoadError');
+                                fallback.appendChild(line);
+                                parent.replaceChildren(fallback);
                               }
                             }}
                           />

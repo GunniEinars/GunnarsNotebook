@@ -796,13 +796,20 @@ export function ChatInterface() {
                           alt="Generated image"
                           className="max-w-full h-auto max-h-[400px] object-contain mx-auto"
                           onError={(e) => {
-                            // Hide broken image and show error state
+                            // Hide broken image and show error state. Built as DOM
+                            // nodes, never parsed from a string: `innerHTML` made
+                            // every future change to this fallback — including its
+                            // translated text — a markup sink.
                             const target = e.target as HTMLImageElement;
                             target.style.display = 'none';
                             const parent = target.parentElement;
                             if (parent) {
-                              parent.innerHTML =
-                                `<div class="p-4 text-center text-muted-foreground"><p>${t('ai:imageCouldNotBeLoaded')}</p></div>`;
+                              const fallback = document.createElement('div');
+                              fallback.className = 'p-4 text-center text-muted-foreground';
+                              const line = document.createElement('p');
+                              line.textContent = t('ai:imageCouldNotBeLoaded');
+                              fallback.appendChild(line);
+                              parent.replaceChildren(fallback);
                             }
                           }}
                         />
