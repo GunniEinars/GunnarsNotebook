@@ -79,63 +79,132 @@ export function matchTextToProject(
   projects: ProjectRef[],
   knownContacts: Map<string, string[]> = new Map()
 ): TextMatch | null {
+  const best = matchAllTextToProjects(subject, body, senderEmail, senderName, projects, knownContacts)[0];
+  return best ? { projectId: best.projectId, projectName: best.projectName, matchedOn: best.matchedOn } : null;
+}
+
+/** The bounded reason vocabulary, so a caller can decide what to do with it. */
+export type MatchTier = 'number' | 'name' | 'abbreviation' | 'contact' | 'token';
+
+/**
+ * Tiers strongest → weakest. THE ordering for the text engine, and the one
+ * `association.ts` cross-checks its own signal table against — a second hand-kept
+ * order is how two modules quietly stop agreeing.
+ */
+export const MATCH_TIER_ORDER: readonly MatchTier[] = [
+  'number',
+  'name',
+  'abbreviation',
+  'contact',
+  'token',
+];
+
+export interface ProjectTextCandidate extends TextMatch {
+  tier: MatchTier;
+}
+
+/**
+ * Every project this text plausibly concerns, strongest signal first.
+ *
+ * `matchTextToProject` answers "which project is this?" and is deliberately
+ * lossy. Communications association must instead answer a question with FOUR
+ * answers (trusted / ambiguous / unresolved / none), because a wrong project
+ * association is how a proposed change ends up on the wrong project record —
+ * the one failure this whole feature exists to make impossible. So the same
+ * five tiers are evaluated per project and returned with their strength rather
+ * than collapsed to the first hit.
+ *
+ * The order (`MATCH_TIER_ORDER`) follows how Verkís actually files work: a project
+ * number is how a job is identified, a full name is deliberate, an abbreviation is
+ * how people write quickly, and a single distinctive word is a genuine signal but
+ * the weakest one.
+ */
+export function matchAllTextToProjects(
+  subject: string,
+  body: string,
+  senderEmail: string,
+  senderName: string,
+  projects: ProjectRef[],
+  knownContacts: Map<string, string[]> = new Map()
+): ProjectTextCandidate[] {
   // A digest email (Forma hourly summary) puts its project header well past a
   // naive short cutoff — "ARKÍS EU • Menningarhús í Skagafirði" landed outside
   // an old 600-char window on a real one. This is wide enough to give that
   // room without pulling in a footer/disclaimer block, which can legitimately
   // name other projects and cause a false match.
   const haystack = `${normalizeText(subject)} ${normalizeText(body).slice(0, MATCH_BODY_CHARS)}`;
-
+  const out: ProjectTextCandidate[] = [];
   for (const p of projects) {
     // 1. Project number — the strongest signal, and how Verkís actually files things.
     const nr = String(p.projectNr ?? '').trim();
     if (nr && nr.length >= 4 && haystack.includes(nr.toLowerCase())) {
-      return { projectId: p.id, projectName: p.name, matchedOn: `project no. ${nr}` };
+      out.push({ projectId: p.id, projectName: p.name, matchedOn: `project no. ${nr}`, tier: 'number' });
+      continue;
     }
 
     // 2. Full project name.
     const full = normalizeText(p.name);
     if (full.length >= 4 && haystack.includes(full)) {
-      return { projectId: p.id, projectName: p.name, matchedOn: 'project name' };
+      out.push({ projectId: p.id, projectName: p.name, matchedOn: 'project name', tier: 'name' });
+      continue;
     }
 
-    // 3. A distinctive word from the name.
-    for (const token of projectTokens(p.name)) {
-      if (haystack.includes(token)) {
-        return { projectId: p.id, projectName: p.name, matchedOn: `"${token}"` };
-      }
-    }
-
-    // 4. An abbreviation of a compound name, read FROM the text.
+    // 3. An abbreviation of a compound name, read FROM the text.
     //
     // Real mail says "M-hús", never "Menningarhúsið í Skagafirði". Generating a
     // guess from the token does not work — the abbreviation takes a syllable
     // from the MIDDLE of the compound ("menningar-HÚS-ið"), not the end. So
     // instead: pull "<letter> <word>" shapes out of the text and ask whether
     // any project token both starts with that letter and contains that word.
+    let abbreviated = false;
     for (const [, initial, rest] of haystack.matchAll(ABBREV_RE)) {
       for (const token of projectTokens(p.name)) {
         if (token.length >= 6 && token.startsWith(initial) && token.includes(rest)) {
-          return {
+          out.push({
             projectId: p.id,
             projectName: p.name,
             matchedOn: `"${initial}-${rest}" (abbreviation of "${token}")`,
-          };
+            tier: 'abbreviation',
+          });
+          abbreviated = true;
+          break;
         }
       }
+      if (abbreviated) break;
     }
+    if (abbreviated) continue;
 
-    // 5. The sender already appears in this project's correspondence.
+    // 4. The sender already appears in this project's correspondence. A real
+    //    signal, never an identification — consultants correspond on three
+    //    projects at once, which is why `association.ts` refuses to resolve on
+    //    this tier alone.
     const senders = knownContacts.get(p.id) ?? [];
     const from = normalizeText(senderEmail) || normalizeText(senderName);
     if (from && senders.some((s) => normalizeText(s) === from)) {
-      return {
+      out.push({
         projectId: p.id,
         projectName: p.name,
         matchedOn: `${senderName} already corresponds on this project`,
-      };
+        tier: 'contact',
+      });
+      continue;
+    }
+
+    // 5. A distinctive word from the name. Recorded, never the sole basis for a
+    //    trusted association — see `association.ts`.
+    for (const token of projectTokens(p.name)) {
+      if (haystack.includes(token)) {
+        out.push({
+          projectId: p.id,
+          projectName: p.name,
+          matchedOn: `"${token}"`,
+          tier: 'token',
+        });
+        break;
+      }
     }
   }
 
-  return null;
+  out.sort((a, b) => MATCH_TIER_ORDER.indexOf(a.tier) - MATCH_TIER_ORDER.indexOf(b.tier));
+  return out;
 }

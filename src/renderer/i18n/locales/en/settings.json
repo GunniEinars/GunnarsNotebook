@@ -136,6 +136,7 @@
   "watchInboxDescPart1": "Check for new mail that mentions a live project, and let Atlas decide what it means. Read-only — never sends, moves or marks anything read. Needs",
   "watchInboxDescClassicOutlook": "classic Outlook",
   "watchInboxDescPart2": "; the new Outlook has no interface for this.",
+  "watchInboxDescPart3": "Each message is also recorded against its project and Atlas proposes any project update it implies — you approve or decline every one under New project information. Nothing outside the app is ever changed.",
   "checkEveryLabel": "Check every",
   "minutesUnit": "{{n}} min",
   "inboxCheckIntervalAriaLabel": "Inbox check interval in minutes",

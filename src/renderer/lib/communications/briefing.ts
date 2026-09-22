@@ -1,0 +1,225 @@
+/**
+ * The morning briefing — "what changed since I last looked, and what needs me".
+ *
+ * This is deliberately NOT Project Pulse. Pulse answers "where does this project
+ * stand across every register" and is run on demand per project. The briefing
+ * answers a question with a clock in it: what arrived, what it changed, what is
+ * waiting for a decision, and what is on today. It reuses Pulse's data where Pulse
+ * has already put it (`latestProjectPulse` in `app_state`) rather than recomputing
+ * a snapshot, and it reuses the Mission and Activity ledgers rather than inventing
+ * a scoring model.
+ *
+ * Every number here is COUNTED from real rows, never estimated and never scored.
+ * The old brief said "Active Projects: 4" because four rows said `active`; this one
+ * says "3 proposed updates" because three proposal rows exist. No executive
+ * summary, no synthesised confidence, nothing that a PM would have to verify.
+ */
+
+import { tauriAdapter } from '../tauriAdapter';
+import { ipc } from '../ipc';
+import { appWarn } from '../../store/useLogStore';
+import { isOpenRisk } from '../riskStatus';
+import { loadCommunicationProposals } from './proposals';
+import { parseStoredAnalysis } from './types';
+import { loadLatestProjectPulse } from '../pulseStore';
+import type { Communication, StoredFinding } from './types';
+
+export interface BriefingChange {
+  /** The proposal id, when this change awaits a decision. */
+  proposalId?: string;
+  communicationId: string;
+  projectId: string | null;
+  projectName: string;
+  /** The register label: `RFI-031`, `AF-102`, or a task title. */
+  label: string;
+  /** The stored analysis finding, for its evidence. */
+  finding?: StoredFinding;
+  actionType?: string;
+}
+
+export interface BriefingMeeting {
+  id: string;
+  title: string;
+  startAt: number;
+  endAt: number | null;
+  projectId: string | null;
+  projectName: string;
+}
+
+export interface MorningBriefing {
+  /** The window's start — yesterday, local midnight. */
+  since: number;
+  communicationsProcessed: number;
+  meetingsProcessed: number;
+  changesDetected: number;
+  /** Proposed updates awaiting a decision, newest first. */
+  proposedChanges: BriefingChange[];
+  /** Messages whose project the PM still has to identify. */
+  needsClassification: BriefingChange[];
+  /** Mission responsibilities: how many want a decision vs. how many are fine. */
+  responsibilities: { needsAttention: number; monitoring: number };
+  todayMeetings: BriefingMeeting[];
+  /** The latest stored Pulse headline per project, when one exists. */
+  pulseHeadlines: Array<{ projectId: string; projectName: string; headline: string; generatedAt: number }>;
+  /** Open risks across the portfolio — a count, not a judgement. */
+  openRisks: number;
+}
+
+/** Yesterday at local midnight. */
+function startOfYesterday(now: number): number {
+  const d = new Date(now);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, 0, 0, 0, 0).getTime();
+}
+
+/** Today's local window. */
+function todayWindow(now: number): { start: number; end: number } {
+  const d = new Date(now);
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+  return { start, end: start + 86_400_000 - 1 };
+}
+
+/**
+ * Build the briefing. Read-only, no model call, no mutation — the delivered
+ * surface is a summary of rows that already exist.
+ */
+export async function buildMorningBriefing(now: number = Date.now()): Promise<MorningBriefing> {
+  const since = startOfYesterday(now);
+  const { start, end } = todayWindow(now);
+
+  const projects = await safeList<any>('project:list', undefined);
+  const nameOf = new Map(projects.map((p) => [String(p.id), String(p.name ?? '')]));
+
+  // ── Communications in the window ─────────────────────────────────────────
+  let recent: Communication[] = [];
+  try {
+    recent = (await ipc.communication.list(undefined, undefined, undefined, undefined, 200)) ?? [];
+  } catch (e) {
+    appWarn('[Briefing]', 'Could not load communications', { error: String(e) });
+  }
+  const inWindow = recent.filter((c) => c.timestamp >= since && c.associationState === 'trusted');
+  const emailsProcessed = inWindow.filter((c) => c.kind === 'email').length;
+  const meetingsProcessed = inWindow.filter((c) => c.kind === 'meeting').length;
+
+  // ── Pending proposed updates ─────────────────────────────────────────────
+  const proposals = await loadCommunicationProposals({ status: 'pending', limit: 100 });
+  const byId = new Map(recent.map((c) => [c.id, c]));
+
+  const proposedChanges: BriefingChange[] = proposals.map((p) => {
+    const communication = byId.get(p.sourceCommunicationId);
+    const finding = findProposedFinding(communication, p.targetId, p.actionType);
+    return {
+      proposalId: p.id,
+      communicationId: p.sourceCommunicationId,
+      projectId: p.projectId,
+      projectName: p.projectId ? (nameOf.get(p.projectId) ?? '') : '',
+      label: labelForProposal(p.targetType, p.targetId, p.reason),
+      finding,
+      actionType: p.actionType,
+    };
+  });
+
+  // ── Messages the PM must classify ────────────────────────────────────────
+  const ambiguous = recent.filter((c) => c.associationState === 'ambiguous');
+  const needsClassification: BriefingChange[] = ambiguous.map((c) => ({
+    communicationId: c.id,
+    projectId: null,
+    projectName: '',
+    label: c.subject,
+  }));
+
+  // ── Mission responsibilities ─────────────────────────────────────────────
+  let responsibilities = { needsAttention: 0, monitoring: 0 };
+  try {
+    const intents = (await ipc.scheduledIntent.list()) || [];
+    const missions = intents.filter((i) => i.commitmentKind === 'mission');
+    responsibilities = {
+      needsAttention: missions.filter((m) => m.missionStatus === 'needs_attention').length,
+      monitoring: missions.filter((m) => m.missionStatus === 'active').length,
+    };
+  } catch (e) {
+    appWarn('[Briefing]', 'Could not count Mission responsibilities', { error: String(e) });
+  }
+
+  // ── Today's meetings ─────────────────────────────────────────────────────
+  const events = await safeList<any>('event:list', { startDate: start, endDate: end });
+  const todayMeetings: BriefingMeeting[] = events
+    .filter((e) => typeof e.startDate === 'number' && e.startDate >= start && e.startDate <= end)
+    .sort((a, b) => a.startDate - b.startDate)
+    .map((e) => ({
+      id: String(e.id),
+      title: String(e.title ?? ''),
+      startAt: e.startDate,
+      endAt: typeof e.endDate === 'number' ? e.endDate : null,
+      projectId: e.projectId ?? null,
+      projectName: e.projectId ? (nameOf.get(String(e.projectId)) ?? '') : '',
+    }));
+
+  // ── Open risks (a count, portfolio-wide) ─────────────────────────────────
+  let openRisks = 0;
+  try {
+    for (const project of projects) {
+      const risks = await safeList<any>('risk:list', { projectId: project.id });
+      openRisks += risks.filter((r) => isOpenRisk(r)).length;
+    }
+  } catch {
+    openRisks = 0;
+  }
+
+  // ── Stored Pulse headlines (no recomputation) ────────────────────────────
+  const pulseHeadlines: MorningBriefing['pulseHeadlines'] = [];
+  for (const project of projects.slice(0, 12)) {
+    const stored = await loadLatestProjectPulse(String(project.id));
+    if (stored?.output?.headline) {
+      pulseHeadlines.push({
+        projectId: String(project.id),
+        projectName: String(project.name ?? ''),
+        headline: stored.output.headline,
+        generatedAt: stored.generatedAt,
+      });
+    }
+  }
+
+  return {
+    since,
+    communicationsProcessed: emailsProcessed + meetingsProcessed,
+    meetingsProcessed,
+    changesDetected: proposals.length + ambiguous.length,
+    proposedChanges,
+    needsClassification,
+    responsibilities,
+    todayMeetings,
+    pulseHeadlines,
+    openRisks,
+  };
+}
+
+async function safeList<T>(channel: string, args: unknown): Promise<T[]> {
+  try {
+    return ((await tauriAdapter.invoke<T[]>(channel, args)) || []) as T[];
+  } catch {
+    return [];
+  }
+}
+
+/** The stored finding that produced a proposal, for its evidence line. */
+function findProposedFinding(
+  communication: Communication | undefined,
+  targetId: string,
+  actionType: string | undefined,
+): StoredFinding | undefined {
+  void actionType;
+  const analysis = communication ? parseStoredAnalysis(communication.analysisJson) : null;
+  if (!analysis) return undefined;
+  return analysis.findings.find((f) => f.entityId === targetId && f.proposed);
+}
+
+/**
+ * The card's label. `reason` is stored DATA (`AF-102 → 2026-09-24`), because the
+ * surface is bilingual — the sentence a PM reads is composed from i18n keys, and
+ * only the identifying half comes from the record.
+ */
+function labelForProposal(targetType: string, targetId: string, reason: string): string {
+  const head = reason.split('→')[0]?.trim();
+  if (head) return head;
+  return targetType ? `${targetType} ${targetId.slice(0, 8)}` : '';
+}

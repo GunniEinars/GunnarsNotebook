@@ -30,6 +30,7 @@ import { isAwaitingResponse } from '../rfiStatus';
 import { isOpenTask } from '../taskStatus';
 import { cloudAvailable } from '../aiRouting';
 import { getCloudServiceWithFallback } from '../cloudProviderFactory';
+import { extractJsonObject } from '../modelJson';
 import { ollamaService } from '../ollamaService';
 import { MODELS } from '../models';
 import { appWarn } from '../../store/useLogStore';
@@ -130,25 +131,6 @@ function buildUserPrompt(rfis: Rfi[], tasks: Task[], lookaheadDays: number, now:
 }
 
 /** Tolerates a fenced ```json block or leading/trailing prose around the object — never trusts unparsed text. */
-function extractJsonObject(text: string): unknown | null {
-  const trimmed = (text || '').trim();
-  const attempts = [trimmed];
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenced?.[1]) attempts.push(fenced[1].trim());
-  const first = trimmed.indexOf('{');
-  const last = trimmed.lastIndexOf('}');
-  if (first !== -1 && last > first) attempts.push(trimmed.slice(first, last + 1));
-
-  for (const candidate of attempts) {
-    try {
-      return JSON.parse(candidate);
-    } catch {
-      // try the next candidate
-    }
-  }
-  return null;
-}
-
 /**
  * Deliberately NOT `routedChat()`: that helper's `verify()` step runs
  * `checkTurnClaim`/`classifyTurn` against the reply, tuned for a conversational

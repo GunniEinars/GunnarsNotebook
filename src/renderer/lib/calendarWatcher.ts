@@ -34,6 +34,13 @@
 import { tauriAdapter } from './tauriAdapter';
 import { appLog } from '../store/useLogStore';
 import { matchTextToProject, type ProjectRef } from './projectTextMatch';
+import {
+  runCalendarSync,
+  type CalendarBatchRequest,
+  type CalendarBatchResult,
+  type CalendarSyncOutcome,
+  type IngestResult,
+} from './communications/sync';
 
 const SEEN_KEY = 'gn_calendar_seen_entry_ids_v1';
 /** Keep the seen-set bounded; an EntryID is ~70 chars. */
@@ -133,35 +140,102 @@ export interface CalendarPollResult {
   scanned: number;
   newMeetings: number;
   matches: CalendarMatch[];
+  /**
+   * EVERY meeting the read returned, matched or not.
+   *
+   * The planner hand-off above deliberately carries only project matches, but the
+   * communications ledger must not: a meeting's project may be resolvable only by
+   * a signal this watcher's ranking discards, and an ambiguous meeting is exactly
+   * what the triage surface exists to ask about. Ingesting the raw list also means
+   * ONE Outlook read feeds both consumers.
+   */
+  meetings: CalendarMeeting[];
+  /** The paged read that produced `meetings`. Rows are already persisted. */
+  sync?: CalendarSyncOutcome;
 }
 
 /**
- * Look ahead on the calendar and return only meetings that concern a live
- * project AND have not already been synced to Dagatal.
+ * The provider read, expressed as one page of the calendar contract.
+ *
+ * The reader is `scripts/outlook_calendar.ps1`: a forward window, a page size,
+ * and a `(cursorStartMs, cursorEntryId)` continuation for the case where the
+ * window holds more meetings than one page — including many meetings sharing
+ * one start time, where a timestamp-only boundary would loop forever.
+ */
+export async function fetchCalendarBatch(request: CalendarBatchRequest): Promise<CalendarBatchResult> {
+  const empty = {
+    meetings: [] as CalendarMeeting[],
+    scanned: 0,
+    truncated: false,
+    incomplete: false,
+    complete: false,
+    cursorStartMs: 0,
+    cursorEntryId: '',
+  };
+  try {
+    const raw = await tauriAdapter.invoke<any>('outlook_fetch_calendar', {
+      daysAhead: request.daysAhead,
+      maxItems: request.maxItems,
+      cursorStartMs: request.cursorStartMs,
+      cursorEntryId: request.cursorEntryId,
+    });
+    if (!raw || raw.ok !== true) {
+      return { ok: false, reason: raw?.reason ?? 'the Outlook calendar reader returned nothing', ...empty };
+    }
+    return {
+      ok: true,
+      meetings: Array.isArray(raw.meetings) ? raw.meetings : [],
+      scanned: Number(raw.scanned) || 0,
+      truncated: raw.truncated === true,
+      incomplete: raw.incomplete === true,
+      complete: raw.complete === true,
+      cursorStartMs: Number(raw.cursorStartMs) || 0,
+      cursorEntryId: String(raw.cursorEntryId ?? ''),
+    };
+  } catch (e) {
+    return { ok: false, reason: String(e), ...empty };
+  }
+}
+
+export interface PollCalendarOptions {
+  daysAhead?: number;
+  maxItemsPerBatch?: number;
+  now?: number;
+  /** Test seam: the provider read. Defaults to the real Outlook reader. */
+  fetchBatch?: (request: CalendarBatchRequest) => Promise<CalendarBatchResult>;
+  /** Test seam: the ledger write. */
+  ingest?: (meetings: CalendarMeeting[]) => Promise<IngestResult>;
+}
+
+/**
+ * Read the WHOLE forward window — paging past the reader's per-call limit — and
+ * return only meetings that concern a live project AND have not already been
+ * synced to Dagatal.
  *
  * Costs no model call — string matching plus one already-synced lookup per
  * project. Safe to run on a timer.
  */
-export async function pollCalendar(daysAhead = 14, maxItems = 50): Promise<CalendarPollResult> {
-  const empty: CalendarPollResult = { ok: false, scanned: 0, newMeetings: 0, matches: [] };
+export async function pollCalendar(options: PollCalendarOptions = {}): Promise<CalendarPollResult> {
+  const sync = await runCalendarSync({
+    fetchBatch: options.fetchBatch ?? fetchCalendarBatch,
+    ingest: options.ingest,
+    now: options.now,
+    daysAhead: options.daysAhead,
+    maxItemsPerBatch: options.maxItemsPerBatch,
+  });
 
-  let raw: any;
-  try {
-    raw = await tauriAdapter.invoke<any>('outlook_fetch_calendar', { daysAhead, maxItems });
-  } catch (e) {
-    return { ...empty, reason: String(e) };
+  const meetings = sync.meetings;
+  const base = { scanned: sync.seen, newMeetings: 0, matches: [] as CalendarMatch[], meetings, sync };
+
+  if (meetings.length === 0) {
+    return { ok: sync.ok, reason: sync.ok ? undefined : sync.reason || undefined, ...base };
   }
 
-  if (!raw || raw.ok !== true) {
-    return { ...empty, reason: raw?.reason ?? 'the Outlook calendar reader returned nothing' };
-  }
-
-  const meetings: CalendarMeeting[] = Array.isArray(raw.meetings) ? raw.meetings : [];
   const seen = loadSeen();
   const fresh = meetings.filter((m) => m.entryId && !seen.has(m.entryId));
 
   if (fresh.length === 0) {
-    return { ok: true, scanned: meetings.length, newMeetings: 0, matches: [] };
+    return { ok: true, ...base };
   }
 
   let projects: ProjectRef[] = [];
@@ -227,7 +301,14 @@ export async function pollCalendar(daysAhead = 14, maxItems = 50): Promise<Calen
     });
   }
 
-  return { ok: true, scanned: meetings.length, newMeetings: fresh.length, matches };
+  return {
+    ok: true,
+    scanned: sync.seen,
+    newMeetings: fresh.length,
+    matches,
+    meetings,
+    sync,
+  };
 }
 
 /**

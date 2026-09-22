@@ -403,6 +403,12 @@ export const AUTONOMOUS_TOOL_WHITELIST = new Set([
   'update_deliverable', // deliverables block: "Use update_deliverable ... to move status or re-date"
   'update_event',     // calendar block: "update_event with the [id:xxx] to add an agenda"
   'link_entities',    // impact-links + inbox blocks: "record it with link_entities"
+  // Live Communications Intelligence: what Atlas has already READ and concluded
+  // from the mailbox and calendar. Read-only, and the loop needs it — the mail
+  // block stops re-printing an email whose meaning is now carried by a validated
+  // analysis, so without this the cycle would see "already read by the
+  // communications review" and have no way to ask what was concluded.
+  'list_communications',
 ]);
 
 /** Sorted array of all whitelisted tool names — importable for prompt building */

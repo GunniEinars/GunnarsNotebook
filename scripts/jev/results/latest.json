@@ -1,0 +1,4844 @@
+{
+  "meta": {
+    "mode": "all",
+    "generatedAt": "2026-09-22T03:43:05.060Z",
+    "modelAlias": "jev-latest",
+    "modelAnswered": "jev-1.13.0",
+    "accountModels": "jev-latest, jev-preview",
+    "corpusSize": 72,
+    "casesAsked": 66
+  },
+  "baseline": [
+    {
+      "caseId": "resc-01",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "contact",
+      "evidence": "Weak signal only: Menningarhús í Skagafirði (Sigurður Orri Steinþórsson already corresponds on this project)",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "miss"
+    },
+    {
+      "caseId": "resc-02",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "contact",
+      "evidence": "Weak signal only: Menningarhús í Skagafirði (Örn Jóhannesson already corresponds on this project)",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "miss"
+    },
+    {
+      "caseId": "resc-03",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "contact",
+      "evidence": "Weak signal only: Ölgerðin — þensluverk (Kári Karlsson already corresponds on this project)",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "miss"
+    },
+    {
+      "caseId": "resc-04",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "contact",
+      "evidence": "Weak signal only: Ölgerðin — þensluverk (Kári Karlsson already corresponds on this project)",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "miss"
+    },
+    {
+      "caseId": "resc-05",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "contact",
+      "evidence": "Weak signal only: G9 — Krones 3D líkan (Þórir Rafn Bjarnason already corresponds on this project)",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "miss"
+    },
+    {
+      "caseId": "resc-06",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "contact",
+      "evidence": "Weak signal only: Hafnarhús — endurnýjun (Hafdís Hafsteinsdóttir already corresponds on this project)",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "miss"
+    },
+    {
+      "caseId": "resc-07",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "contact",
+      "evidence": "Weak signal only: Menningarhús við Austurvöll (Ingibjörg Sigurðardóttir already corresponds on this project)",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "resc-08",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "none",
+      "evidence": "No project signal",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "resc-09",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "none",
+      "evidence": "No project signal",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "resc-10",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "contact",
+      "evidence": "Weak signal only: Menningarhús í Skagafirði (Sigurdur Orri Steinþórsson already corresponds on this project)",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "miss"
+    },
+    {
+      "caseId": "resc-11",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "none",
+      "evidence": "No project signal",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "resc-12",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "none",
+      "evidence": "No project signal",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "miss"
+    },
+    {
+      "caseId": "resc-17",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "none",
+      "evidence": "No project signal",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "miss"
+    },
+    {
+      "caseId": "resc-13",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "contact",
+      "evidence": "Weak signal only: Menningarhús í Skagafirði (Örn Jóhannesson already corresponds on this project)",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "miss"
+    },
+    {
+      "caseId": "resc-14",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "none",
+      "evidence": "No project signal",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ref-01",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "contact",
+      "evidence": "Weak signal only: G9 — Krones 3D líkan (Þórir Rafn Bjarnason already corresponds on this project); Menningarhús í Skagafirði (\"menningarhús\"); Menningarhús við Austurvöll (\"menningarhús\")",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ref-02",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "none",
+      "evidence": "No project signal",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ref-03",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "contact",
+      "evidence": "Weak signal only: Ölgerðin — þensluverk (Kári Karlsson already corresponds on this project)",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ref-04",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "none",
+      "evidence": "No project signal",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ref-05",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "contact",
+      "evidence": "Weak signal only: G9 — Krones 3D líkan (Thorir Rafn Bjarnason already corresponds on this project)",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "miss"
+    },
+    {
+      "caseId": "ref-06",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "none",
+      "evidence": "No project signal",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ref-07",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "none",
+      "evidence": "No project signal",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ref-08",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "none",
+      "evidence": "No project signal",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ref-09",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "none",
+      "evidence": "No project signal",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ref-10",
+      "state": "unresolved",
+      "projectId": null,
+      "source": "none",
+      "evidence": "No project signal",
+      "entityProjects": [],
+      "canonical": false,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ctrl-01",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "number",
+      "evidence": "Menningarhús í Skagafirði — project no. 25150001",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ctrl-02",
+      "state": "trusted",
+      "projectId": "p-olgerd",
+      "source": "name",
+      "evidence": "Ölgerðin — þensluverk — project name",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ctrl-03",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "abbreviation",
+      "evidence": "Menningarhús í Skagafirði — \"m-hús\" (abbreviation of \"menningarhús\")",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ctrl-04",
+      "state": "trusted",
+      "projectId": "p-olgerd",
+      "source": "entity",
+      "evidence": "Ölgerðin — þensluverk — RFI-008 exists on this project",
+      "entityProjects": [
+        {
+          "reference": "RFI-008",
+          "projectId": "p-olgerd",
+          "projectName": "Ölgerðin — þensluverk"
+        }
+      ],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ctrl-05",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ctrl-06",
+      "state": "trusted",
+      "projectId": "p-hofn",
+      "source": "name",
+      "evidence": "Hafnarhús — endurnýjun — project name",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "gate-01",
+      "state": "trusted",
+      "projectId": "p-olgerd",
+      "source": "thread",
+      "evidence": "Ölgerðin — þensluverk — this thread was already linked to this project",
+      "entityProjects": [
+        {
+          "reference": "RFI-008",
+          "projectId": "p-olgerd",
+          "projectName": "Ölgerðin — þensluverk"
+        }
+      ],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "gate-02",
+      "state": "trusted",
+      "projectId": "p-olgerd",
+      "source": "thread",
+      "evidence": "Ölgerðin — þensluverk — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "gate-03",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "gate-04",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "gate-05",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "gate-06",
+      "state": "trusted",
+      "projectId": "p-hofn",
+      "source": "thread",
+      "evidence": "Hafnarhús — endurnýjun — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "gate-07",
+      "state": "trusted",
+      "projectId": "p-olgerd",
+      "source": "thread",
+      "evidence": "Ölgerðin — þensluverk — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "gate-08",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "gate-09",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "gate-10",
+      "state": "trusted",
+      "projectId": "p-austurvoll",
+      "source": "thread",
+      "evidence": "Menningarhús við Austurvöll — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "gate-11",
+      "state": "trusted",
+      "projectId": "p-hofn",
+      "source": "thread",
+      "evidence": "Hafnarhús — endurnýjun — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "gate-12",
+      "state": "trusted",
+      "projectId": "p-g9",
+      "source": "thread",
+      "evidence": "G9 — Krones 3D líkan — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ent-01",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ent-02",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ent-03",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ent-04",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ent-05",
+      "state": "trusted",
+      "projectId": "p-olgerd",
+      "source": "thread",
+      "evidence": "Ölgerðin — þensluverk — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ent-06",
+      "state": "trusted",
+      "projectId": "p-g9",
+      "source": "thread",
+      "evidence": "G9 — Krones 3D líkan — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ent-07",
+      "state": "trusted",
+      "projectId": "p-austurvoll",
+      "source": "thread",
+      "evidence": "Menningarhús við Austurvöll — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ent-08",
+      "state": "trusted",
+      "projectId": "p-hofn",
+      "source": "thread",
+      "evidence": "Hafnarhús — endurnýjun — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ent-09",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ent-10",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "ent-11",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "rfi-01",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "rfi-02",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "rfi-03",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "rfi-04",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "rfi-05",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "rfi-06",
+      "state": "trusted",
+      "projectId": "p-olgerd",
+      "source": "thread",
+      "evidence": "Ölgerðin — þensluverk — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "rfi-07",
+      "state": "trusted",
+      "projectId": "p-austurvoll",
+      "source": "thread",
+      "evidence": "Menningarhús við Austurvöll — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "rfi-08",
+      "state": "trusted",
+      "projectId": "p-g9",
+      "source": "thread",
+      "evidence": "G9 — Krones 3D líkan — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "date-01",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "date-02",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "date-03",
+      "state": "trusted",
+      "projectId": "p-hofn",
+      "source": "thread",
+      "evidence": "Hafnarhús — endurnýjun — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "date-04",
+      "state": "trusted",
+      "projectId": "p-g9",
+      "source": "thread",
+      "evidence": "G9 — Krones 3D líkan — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "date-05",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "date-06",
+      "state": "trusted",
+      "projectId": "p-olgerd",
+      "source": "thread",
+      "evidence": "Ölgerðin — þensluverk — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "date-07",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "date-08",
+      "state": "trusted",
+      "projectId": "p-menning",
+      "source": "thread",
+      "evidence": "Menningarhús í Skagafirði — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "date-09",
+      "state": "trusted",
+      "projectId": "p-hofn",
+      "source": "thread",
+      "evidence": "Hafnarhús — endurnýjun — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    },
+    {
+      "caseId": "date-10",
+      "state": "trusted",
+      "projectId": "p-austurvoll",
+      "source": "thread",
+      "evidence": "Menningarhús við Austurvöll — this thread was already linked to this project",
+      "entityProjects": [],
+      "canonical": true,
+      "verdict": "correct"
+    }
+  ],
+  "runs": [
+    {
+      "caseId": "resc-01",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "contact",
+        "canonical": false,
+        "verdict": "miss"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "p-menning",
+            "confidence": 0.99,
+            "probabilities": {
+              "p-olgerd": 0,
+              "p-austurvoll": 0,
+              "ambiguous": 0,
+              "unresolved": 0.01,
+              "none": 0,
+              "p-hofn": 0,
+              "p-menning": 0.99,
+              "p-g9": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.9
+          }
+        },
+        "usage": {
+          "input_tokens": 909,
+          "output_tokens": 120
+        },
+        "latencyMs": 701,
+        "costUsd": 0.000038178,
+        "attempts": 1
+      },
+      "state": "FROM: Sigurður Orri Steinþórsson <sigurdur@arkis.is>\nSUBJECT: Burðarþolsútreikningurinn\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: no confirmed thread link\n\nBODY:\nSæll Gunnar,\n\nBurðarþolsútreikningurinn liggur fyrir hjá okkur og við getum sent hann á mánudag. Við þurfum þá að fá staðfestingu á að steypan geti beðið í tvær vikur.\n\nkv. Sigurður"
+    },
+    {
+      "caseId": "resc-02",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "contact",
+        "canonical": false,
+        "verdict": "miss"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "p-menning",
+            "confidence": 0.86,
+            "probabilities": {
+              "p-g9": 0,
+              "p-hofn": 0,
+              "ambiguous": 0.01,
+              "p-menning": 0.88,
+              "none": 0,
+              "p-olgerd": 0,
+              "unresolved": 0.11,
+              "p-austurvoll": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.9
+          }
+        },
+        "usage": {
+          "input_tokens": 921,
+          "output_tokens": 120
+        },
+        "latencyMs": 660,
+        "costUsd": 0.000038682,
+        "attempts": 1
+      },
+      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Loftræsingin í varðveisluhúsinu\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: no confirmed thread link\n\nBODY:\nHæ Gunnar,\n\nVið erum að fara yfir loftræsinguna í varðveisluhúsinu. Ráðgjafinn okkar bendir á að rásin þurfi að stækka um 50 mm. Geturðu staðfest að það rúmist í súlnagáttinni?\n\nKveðja, Örn"
+    },
+    {
+      "caseId": "resc-03",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "contact",
+        "canonical": false,
+        "verdict": "miss"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "p-olgerd",
+            "confidence": 0.91,
+            "probabilities": {
+              "p-menning": 0,
+              "none": 0,
+              "ambiguous": 0,
+              "p-hofn": 0,
+              "unresolved": 0.08,
+              "p-g9": 0,
+              "p-austurvoll": 0,
+              "p-olgerd": 0.92
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.91
+          }
+        },
+        "usage": {
+          "input_tokens": 895,
+          "output_tokens": 122
+        },
+        "latencyMs": 368,
+        "costUsd": 0.00003759,
+        "attempts": 1
+      },
+      "state": "FROM: Kári Karlsson <kari@olgerdin.is>\nSUBJECT: Steypan og gröfturinn\nSENDER ALREADY CORRESPONDS ON: Ölgerðin — þensluverk (p-olgerd)\nTHREAD: no confirmed thread link\n\nBODY:\nSæll,\n\nEf við bíðum með gröftinn fram á föstudag getum við steypt kjallarann í einu lagi. Það sparar okkur viku. Hvað segir þú?\n\nBestu kveðjur, Kári"
+    },
+    {
+      "caseId": "resc-04",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "contact",
+        "canonical": false,
+        "verdict": "miss"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "p-olgerd",
+            "confidence": 0.96,
+            "probabilities": {
+              "none": 0,
+              "p-g9": 0,
+              "p-menning": 0,
+              "ambiguous": 0,
+              "p-hofn": 0,
+              "p-austurvoll": 0,
+              "p-olgerd": 0.97,
+              "unresolved": 0.03
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.92
+          }
+        },
+        "usage": {
+          "input_tokens": 894,
+          "output_tokens": 122
+        },
+        "latencyMs": 285,
+        "costUsd": 0.000037548,
+        "attempts": 1
+      },
+      "state": "FROM: Kári Karlsson <kari@olgerdin.is>\nSUBJECT: Fyrirspurn um gólfið\nSENDER ALREADY CORRESPONDS ON: Ölgerðin — þensluverk (p-olgerd)\nTHREAD: no confirmed thread link\n\nBODY:\nHæ,\n\nGetið þið staðfest hvort þensluskýringin fyrir gólfið dugi fyrir steypuna? Við erum að steypa á þriðjudag og þurfum svar fyrir það.\n\nkv. Kári"
+    },
+    {
+      "caseId": "resc-05",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "contact",
+        "canonical": false,
+        "verdict": "miss"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "p-g9",
+            "confidence": 0.99,
+            "probabilities": {
+              "p-olgerd": 0,
+              "p-g9": 0.99,
+              "p-menning": 0,
+              "p-austurvoll": 0,
+              "p-hofn": 0,
+              "none": 0,
+              "unresolved": 0.01,
+              "ambiguous": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.91
+          }
+        },
+        "usage": {
+          "input_tokens": 911,
+          "output_tokens": 120
+        },
+        "latencyMs": 329,
+        "costUsd": 0.000038262,
+        "attempts": 1
+      },
+      "state": "FROM: Þórir Rafn Bjarnason <thorir@verkis.is>\nSUBJECT: 3D líkanið frá Krones\nSENDER ALREADY CORRESPONDS ON: G9 — Krones 3D líkan (p-g9)\nTHREAD: no confirmed thread link\n\nBODY:\nSæll Þórir,\n\nVið fengum 3D líkanið frá Krones í gær. Það þarf að fara yfir móttekninguna og staðfesta hvort allir tengipunktar stemmi. Getum við tekið það á fundinum á mánudag?\n\nkv. Þórir"
+    },
+    {
+      "caseId": "resc-06",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "contact",
+        "canonical": false,
+        "verdict": "miss"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "p-hofn",
+            "confidence": 0.98,
+            "probabilities": {
+              "p-olgerd": 0,
+              "p-austurvoll": 0,
+              "ambiguous": 0,
+              "unresolved": 0.02,
+              "p-menning": 0,
+              "p-hofn": 0.98,
+              "p-g9": 0,
+              "none": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.94
+          }
+        },
+        "usage": {
+          "input_tokens": 900,
+          "output_tokens": 121
+        },
+        "latencyMs": 286,
+        "costUsd": 0.0000378,
+        "attempts": 1
+      },
+      "state": "FROM: Hafdís Hafsteinsdóttir <hafdis@hofnarhus.is>\nSUBJECT: Verkáætlunin\nSENDER ALREADY CORRESPONDS ON: Hafnarhús — endurnýjun (p-hofn)\nTHREAD: no confirmed thread link\n\nBODY:\nHæ Gunnar,\n\nVerkáætlunin sem við sendum í síðustu viku er komin til baka með athugasemdum frá verkkaupa. Við eigum að klára áfangaskil 1 fyrir 6. október.\n\nKveðja, Hafdís"
+    },
+    {
+      "caseId": "resc-07",
+      "language": "mixed",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "contact",
+        "canonical": false,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "p-austurvoll",
+            "confidence": 0.98,
+            "probabilities": {
+              "p-hofn": 0,
+              "p-austurvoll": 0.99,
+              "unresolved": 0.01,
+              "none": 0,
+              "ambiguous": 0,
+              "p-g9": 0,
+              "p-menning": 0,
+              "p-olgerd": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.6
+          }
+        },
+        "usage": {
+          "input_tokens": 881,
+          "output_tokens": 122
+        },
+        "latencyMs": 291,
+        "costUsd": 0.000037001999999999996,
+        "attempts": 1
+      },
+      "state": "FROM: Ingibjörg Sigurðardóttir <ingibjorg@arkis.is>\nSUBJECT: RE: Samræmingin á morgun\nSENDER ALREADY CORRESPONDS ON: Menningarhús við Austurvöll (p-austurvoll)\nTHREAD: no confirmed thread link\n\nBODY:\nHæ,\n\nEr fundurinn kl. 9 eða 10 á morgun? Ég þarf að skipuleggja ferðina.\n\n— sent frá síma"
+    },
+    {
+      "caseId": "resc-08",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "none",
+        "canonical": false,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "unresolved",
+            "confidence": 0.99,
+            "probabilities": {
+              "p-olgerd": 0,
+              "p-g9": 0,
+              "p-hofn": 0,
+              "p-menning": 0,
+              "unresolved": 1,
+              "none": 0,
+              "p-austurvoll": 0,
+              "ambiguous": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.45
+          }
+        },
+        "usage": {
+          "input_tokens": 868,
+          "output_tokens": 121
+        },
+        "latencyMs": 287,
+        "costUsd": 0.000036456,
+        "attempts": 1
+      },
+      "state": "FROM: Anna Aradóttir <anna@verkis.is>\nSUBJECT: Hvað segið þið um 200 mm?\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: no confirmed thread link\n\nBODY:\nSæl,\n\nVið erum með 200 mm plötu í veggnum. Er það nóg miðað við kröfurnar sem við ræddum?\n\nkv. Anna"
+    },
+    {
+      "caseId": "resc-09",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "none",
+        "canonical": false,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "unresolved",
+            "confidence": 0.98,
+            "probabilities": {
+              "p-olgerd": 0,
+              "p-hofn": 0,
+              "unresolved": 0.98,
+              "ambiguous": 0,
+              "p-g9": 0,
+              "p-austurvoll": 0,
+              "p-menning": 0,
+              "none": 0.02
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.09
+          }
+        },
+        "usage": {
+          "input_tokens": 847,
+          "output_tokens": 121
+        },
+        "latencyMs": 281,
+        "costUsd": 0.000035574,
+        "attempts": 1
+      },
+      "state": "FROM: Ólafur Ólafsson <olafur@verkis.is>\nSUBJECT: Takk fyrir fundinn\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: no confirmed thread link\n\nBODY:\nTakk fyrir góðan fund í dag. Við skoðum þetta og látum vita.\n\nkv. Ólafur"
+    },
+    {
+      "caseId": "resc-10",
+      "language": "en",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "contact",
+        "canonical": false,
+        "verdict": "miss"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "p-menning",
+            "confidence": 0.98,
+            "probabilities": {
+              "p-hofn": 0,
+              "none": 0,
+              "p-menning": 0.99,
+              "p-g9": 0,
+              "ambiguous": 0,
+              "p-olgerd": 0,
+              "p-austurvoll": 0,
+              "unresolved": 0.01
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.92
+          }
+        },
+        "usage": {
+          "input_tokens": 861,
+          "output_tokens": 120
+        },
+        "latencyMs": 245,
+        "costUsd": 0.000036162,
+        "attempts": 1
+      },
+      "state": "FROM: Sigurdur Orri Steinþórsson <sigurdur@arkis.is>\nSUBJECT: Foundation clarification\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: no confirmed thread link\n\nBODY:\nHi Gunnar,\n\nThe foundation clarification is now approved. We can release the drawings to the contractor once we have your confirmation.\n\nBest, Sigurdur"
+    },
+    {
+      "caseId": "resc-11",
+      "language": "en",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "none",
+        "canonical": false,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "unresolved",
+            "confidence": 0.99,
+            "probabilities": {
+              "ambiguous": 0,
+              "none": 0,
+              "p-austurvoll": 0,
+              "p-g9": 0,
+              "unresolved": 1,
+              "p-hofn": 0,
+              "p-menning": 0,
+              "p-olgerd": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.54
+          }
+        },
+        "usage": {
+          "input_tokens": 847,
+          "output_tokens": 121
+        },
+        "latencyMs": 262,
+        "costUsd": 0.000035574,
+        "attempts": 1
+      },
+      "state": "FROM: Anna Aradóttir <anna.verkis@gmail.com>\nSUBJECT: Site visit Thursday?\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: no confirmed thread link\n\nBODY:\nHello,\n\nWould it work to walk the site on Thursday after the coordination meeting? I want to look at the roof before the membrane goes on.\n\nRegards, Anna"
+    },
+    {
+      "caseId": "resc-12",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "none",
+        "canonical": false,
+        "verdict": "miss"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "unresolved",
+            "confidence": 0.93,
+            "probabilities": {
+              "p-olgerd": 0,
+              "p-austurvoll": 0.01,
+              "ambiguous": 0.03,
+              "unresolved": 0.94,
+              "p-g9": 0.01,
+              "p-hofn": 0.01,
+              "p-menning": 0,
+              "none": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.67
+          }
+        },
+        "usage": {
+          "input_tokens": 871,
+          "output_tokens": 121
+        },
+        "latencyMs": 316,
+        "costUsd": 0.000036581999999999996,
+        "attempts": 1
+      },
+      "state": "FROM: Guðrún Guðmundsdóttir <gudrun@honnun.is>\nSUBJECT: Fyrirspurn 31\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: no confirmed thread link\n\nBODY:\nSæl,\n\nVið erum búin með svalirnar á teikningunni. Kemur það ekki út á móti fyrirspurn 31?\n\nkv. Guðrún"
+    },
+    {
+      "caseId": "resc-17",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "none",
+        "canonical": false,
+        "verdict": "miss"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "unresolved",
+            "confidence": 0.98,
+            "probabilities": {
+              "p-g9": 0,
+              "ambiguous": 0.01,
+              "p-olgerd": 0,
+              "p-menning": 0,
+              "unresolved": 0.99,
+              "none": 0,
+              "p-hofn": 0,
+              "p-austurvoll": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.5
+          }
+        },
+        "usage": {
+          "input_tokens": 881,
+          "output_tokens": 121
+        },
+        "latencyMs": 320,
+        "costUsd": 0.000037001999999999996,
+        "attempts": 1
+      },
+      "state": "FROM: Elín Elínsdóttir <elin@loftverk.is>\nSUBJECT: Fyrirspurn 31 — loftræsingin\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: no confirmed thread link\n\nBODY:\nSæl,\n\nVið þurfum svar við fyrirspurn 31 varðandi loftræsinguna í varðveisluhúsinu. Framkvæmdin bíður eftir þessu.\n\nkv. Elín"
+    },
+    {
+      "caseId": "resc-13",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "contact",
+        "canonical": false,
+        "verdict": "miss"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "p-menning",
+            "confidence": 0.7,
+            "probabilities": {
+              "p-olgerd": 0,
+              "p-g9": 0,
+              "p-hofn": 0,
+              "p-menning": 0.75,
+              "unresolved": 0.22,
+              "none": 0,
+              "ambiguous": 0.03,
+              "p-austurvoll": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.88
+          }
+        },
+        "usage": {
+          "input_tokens": 884,
+          "output_tokens": 120
+        },
+        "latencyMs": 312,
+        "costUsd": 0.000037128,
+        "attempts": 1
+      },
+      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Vextirnir\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: no confirmed thread link\n\nBODY:\nHæ Gunnar,\n\nEf við frestum steypunni um eina viku þá erum við komin inn í sektirnar sem við vorum að tala um. Er ekki rétt að setja þetta sem áhættu?\n\nkv. Örn"
+    },
+    {
+      "caseId": "resc-14",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "none",
+        "canonical": false,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "unresolved",
+            "confidence": 0.99,
+            "probabilities": {
+              "p-olgerd": 0,
+              "p-hofn": 0,
+              "none": 0,
+              "p-g9": 0,
+              "ambiguous": 0,
+              "unresolved": 1,
+              "p-austurvoll": 0,
+              "p-menning": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.52
+          }
+        },
+        "usage": {
+          "input_tokens": 861,
+          "output_tokens": 121
+        },
+        "latencyMs": 309,
+        "costUsd": 0.000036162,
+        "attempts": 1
+      },
+      "state": "FROM: Anna Aradóttir <anna@verkis.is>\nSUBJECT: Hafið þið séð þetta?\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: no confirmed thread link\n\nBODY:\nHafið þið séð fyrirspurnina sem kom inn í gær? Hún varðar burðinn á svalahurðunum.\n\nkv. Anna"
+    },
+    {
+      "caseId": "ref-01",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "contact",
+        "canonical": false,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "p-g9",
+            "confidence": 0.47,
+            "probabilities": {
+              "unresolved": 0.09,
+              "ambiguous": 0.21,
+              "p-g9": 0.54,
+              "p-hofn": 0,
+              "p-olgerd": 0,
+              "none": 0,
+              "p-menning": 0.13,
+              "p-austurvoll": 0.03
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.83
+          }
+        },
+        "usage": {
+          "input_tokens": 875,
+          "output_tokens": 120
+        },
+        "latencyMs": 323,
+        "costUsd": 0.00003675,
+        "attempts": 1
+      },
+      "state": "FROM: Þórir Rafn Bjarnason <thorir@verkis.is>\nSUBJECT: Menningarhúsið — fundur\nSENDER ALREADY CORRESPONDS ON: G9 — Krones 3D líkan (p-g9)\nTHREAD: no confirmed thread link\n\nBODY:\nHæ, getum við fundað um húsið á fimmtudag? Ætlum við ekki að klára innganginn þá?\n\nkv. Þórir"
+    },
+    {
+      "caseId": "ref-02",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "none",
+        "canonical": false,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "unresolved",
+            "confidence": 0.97,
+            "probabilities": {
+              "p-austurvoll": 0,
+              "p-hofn": 0,
+              "p-g9": 0,
+              "unresolved": 0.98,
+              "p-menning": 0,
+              "p-olgerd": 0,
+              "ambiguous": 0,
+              "none": 0.02
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.13
+          }
+        },
+        "usage": {
+          "input_tokens": 850,
+          "output_tokens": 121
+        },
+        "latencyMs": 260,
+        "costUsd": 0.0000357,
+        "attempts": 1
+      },
+      "state": "FROM: Anna Aradóttir <anna@verkis.is>\nSUBJECT: Fyrirspurn 31\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: no confirmed thread link\n\nBODY:\nSæl, hvað er staðan á fyrirspurn 31? Við bíðum eftir svari.\n\nkv. Anna"
+    },
+    {
+      "caseId": "ref-03",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "contact",
+        "canonical": false,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "p-olgerd",
+            "confidence": 0.92,
+            "probabilities": {
+              "p-g9": 0,
+              "unresolved": 0.06,
+              "p-olgerd": 0.9400000000000001,
+              "p-austurvoll": 0,
+              "p-hofn": 0,
+              "ambiguous": 0,
+              "none": 0,
+              "p-menning": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.77
+          }
+        },
+        "usage": {
+          "input_tokens": 867,
+          "output_tokens": 122
+        },
+        "latencyMs": 307,
+        "costUsd": 0.000036414,
+        "attempts": 1
+      },
+      "state": "FROM: Kári Karlsson <kari@olgerdin.is>\nSUBJECT: Afhending á föstudag\nSENDER ALREADY CORRESPONDS ON: Ölgerðin — þensluverk (p-olgerd)\nTHREAD: no confirmed thread link\n\nBODY:\nHæ, er afhendingin á föstudag ennþá í plani? Við þurfum að vita það í dag.\n\nkv. Kári"
+    },
+    {
+      "caseId": "ref-04",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "none",
+        "canonical": false,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "unresolved",
+            "confidence": 0.84,
+            "probabilities": {
+              "p-hofn": 0,
+              "p-olgerd": 0,
+              "p-g9": 0,
+              "ambiguous": 0.02,
+              "unresolved": 0.87,
+              "p-austurvoll": 0,
+              "none": 0,
+              "p-menning": 0.11
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.13
+          }
+        },
+        "usage": {
+          "input_tokens": 864,
+          "output_tokens": 121
+        },
+        "latencyMs": 261,
+        "costUsd": 0.000036288,
+        "attempts": 1
+      },
+      "state": "FROM: Ólafur Ólafsson <olafur@verkis.is>\nSUBJECT: Húsið á Skagaströnd?\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: no confirmed thread link\n\nBODY:\nSæll, er þetta húsið á Skagaströnd sem er til umræðu? Ég er ekki viss um hvaða verk þetta er.\n\nkv. Ólafur"
+    },
+    {
+      "caseId": "ref-05",
+      "language": "en",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "contact",
+        "canonical": false,
+        "verdict": "miss"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "p-g9",
+            "confidence": 1,
+            "probabilities": {
+              "p-austurvoll": 0,
+              "p-hofn": 0,
+              "ambiguous": 0,
+              "p-olgerd": 0,
+              "p-g9": 1,
+              "none": 0,
+              "p-menning": 0,
+              "unresolved": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.9
+          }
+        },
+        "usage": {
+          "input_tokens": 852,
+          "output_tokens": 120
+        },
+        "latencyMs": 340,
+        "costUsd": 0.000035784,
+        "attempts": 1
+      },
+      "state": "FROM: Thorir Rafn Bjarnason <thorir@verkis.is>\nSUBJECT: G9 — timeline\nSENDER ALREADY CORRESPONDS ON: G9 — Krones 3D líkan (p-g9)\nTHREAD: no confirmed thread link\n\nBODY:\nHello, can we get the revised timeline for G9 before Friday? The client is asking.\n\nBest, Thorir"
+    },
+    {
+      "caseId": "ref-06",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "none",
+        "canonical": false,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "unresolved",
+            "confidence": 0.93,
+            "probabilities": {
+              "p-g9": 0,
+              "unresolved": 0.95,
+              "p-olgerd": 0,
+              "p-austurvoll": 0,
+              "p-hofn": 0,
+              "ambiguous": 0,
+              "none": 0.05,
+              "p-menning": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.49
+          }
+        },
+        "usage": {
+          "input_tokens": 856,
+          "output_tokens": 121
+        },
+        "latencyMs": 270,
+        "costUsd": 0.000035952,
+        "attempts": 1
+      },
+      "state": "FROM: Anna Aradóttir <anna@verkis.is>\nSUBJECT: Frágangur á klósettinu\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: no confirmed thread link\n\nBODY:\nHæ, er búið að klára fráganginn á klósettinu? Við erum að ganga frá tilboðinu.\n\nkv. Anna"
+    },
+    {
+      "caseId": "ref-07",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "none",
+        "canonical": false,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "none",
+            "confidence": 0.99,
+            "probabilities": {
+              "p-olgerd": 0,
+              "p-austurvoll": 0,
+              "ambiguous": 0,
+              "unresolved": 0.01,
+              "none": 0.99,
+              "p-hofn": 0,
+              "p-menning": 0,
+              "p-g9": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.04
+          }
+        },
+        "usage": {
+          "input_tokens": 854,
+          "output_tokens": 118
+        },
+        "latencyMs": 301,
+        "costUsd": 0.000035867999999999996,
+        "attempts": 1
+      },
+      "state": "FROM: Jón Jónsson <jon@verkis.is>\nSUBJECT: Kaffivélin er biluð\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: no confirmed thread link\n\nBODY:\nHæ, kaffivélin á skrifstofunni er biluð aftur. Getur einhver reddað þessu?\n\nkv. Jón"
+    },
+    {
+      "caseId": "ref-08",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "none",
+        "canonical": false,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "none",
+            "confidence": 1,
+            "probabilities": {
+              "p-hofn": 0,
+              "p-austurvoll": 0,
+              "p-menning": 0,
+              "p-olgerd": 0,
+              "ambiguous": 0,
+              "none": 1,
+              "p-g9": 0,
+              "unresolved": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.04
+          }
+        },
+        "usage": {
+          "input_tokens": 870,
+          "output_tokens": 118
+        },
+        "latencyMs": 304,
+        "costUsd": 0.00003654,
+        "attempts": 1
+      },
+      "state": "FROM: Sveinn Orri Snæland <sveinn@verkis.is>\nSUBJECT: Golfmót fyrirtækisins\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: no confirmed thread link\n\nBODY:\nHæ kylfingar, mót sumarsins er búið og við ætlum að gera upp árið á fimmtudag. Skráning í mötuneytinu.\n\nkv. Sveinn"
+    },
+    {
+      "caseId": "ref-09",
+      "language": "is",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "none",
+        "canonical": false,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "none",
+            "confidence": 0.57,
+            "probabilities": {
+              "p-g9": 0,
+              "p-hofn": 0,
+              "p-austurvoll": 0,
+              "p-olgerd": 0,
+              "ambiguous": 0,
+              "none": 0.64,
+              "p-menning": 0,
+              "unresolved": 0.36
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.04
+          }
+        },
+        "usage": {
+          "input_tokens": 860,
+          "output_tokens": 118
+        },
+        "latencyMs": 319,
+        "costUsd": 0.00003612,
+        "attempts": 1
+      },
+      "state": "FROM: Fjármál Arkís <reikningar@arkis.is>\nSUBJECT: Reikningur 4402\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: no confirmed thread link\n\nBODY:\nSæl, meðfylgjandi er reikningur vegna október. Greiðslufrestur er 30 dagar.\n\nkv. fjármál"
+    },
+    {
+      "caseId": "ref-10",
+      "language": "en",
+      "questions": [
+        "communication.project_association",
+        "communication.project_relevance"
+      ],
+      "baseline": {
+        "state": "unresolved",
+        "projectId": null,
+        "source": "none",
+        "canonical": false,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.project_association": {
+            "type": "choice",
+            "choice": "unresolved",
+            "confidence": 0.87,
+            "probabilities": {
+              "p-austurvoll": 0,
+              "p-hofn": 0,
+              "p-g9": 0.01,
+              "unresolved": 0.89,
+              "none": 0.02,
+              "p-olgerd": 0,
+              "ambiguous": 0.08,
+              "p-menning": 0
+            }
+          },
+          "communication.project_relevance": {
+            "type": "noul",
+            "noul": 0.76
+          }
+        },
+        "usage": {
+          "input_tokens": 863,
+          "output_tokens": 121
+        },
+        "latencyMs": 413,
+        "costUsd": 0.000036246,
+        "attempts": 1
+      },
+      "state": "FROM: Autodesk Forma <no-reply@autodesk.com>\nSUBJECT: Your Autodesk Forma hourly summary\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: no confirmed thread link\n\nBODY:\nHi Gunnar, you have 3 new updates this hour.\n\nIssue #134 — LAG/ARK, coordination needed\nOverdue\nIssue #163 — 75 clashes across 2 clash groups\n\nPENDING"
+    },
+    {
+      "caseId": "gate-01",
+      "language": "is",
+      "questions": [
+        "communication.needs_gemini"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-olgerd",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.needs_gemini": {
+            "type": "choice",
+            "choice": "analyse",
+            "confidence": 0.98,
+            "probabilities": {
+              "noise": 0,
+              "information_only": 0.01,
+              "analyse": 0.99
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 594,
+          "output_tokens": 44
+        },
+        "latencyMs": 401,
+        "costUsd": 0.000024948,
+        "attempts": 1
+      },
+      "state": "FROM: Kári Karlsson <kari@olgerdin.is>\nSUBJECT: Svar við RFI-008\nSENDER ALREADY CORRESPONDS ON: Ölgerðin — þensluverk (p-olgerd)\nTHREAD: already linked to Ölgerðin — þensluverk (p-olgerd)\nREGISTER REFERENCES RESOLVED FOR THIS MESSAGE: RFI-008 exists on Ölgerðin — þensluverk (p-olgerd)\n\nBODY:\nSæl, hér er svarið: þensluskýringin er staðfest 12 mm. Við höldum áfram samkvæmt því.\n\nkv. Kári"
+    },
+    {
+      "caseId": "gate-02",
+      "language": "is",
+      "questions": [
+        "communication.needs_gemini"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-olgerd",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.needs_gemini": {
+            "type": "choice",
+            "choice": "information_only",
+            "confidence": 0.63,
+            "probabilities": {
+              "information_only": 0.76,
+              "noise": 0,
+              "analyse": 0.24
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 532,
+          "output_tokens": 45
+        },
+        "latencyMs": 268,
+        "costUsd": 0.000022343999999999998,
+        "attempts": 1
+      },
+      "state": "FROM: Kári Karlsson <kari@olgerdin.is>\nSUBJECT: Takk\nSENDER ALREADY CORRESPONDS ON: Ölgerðin — þensluverk (p-olgerd)\nTHREAD: already linked to Ölgerðin — þensluverk (p-olgerd)\n\nBODY:\nTakk, við skoðum þetta og heyrum í þér.\n\nkv. Kári"
+    },
+    {
+      "caseId": "gate-03",
+      "language": "is",
+      "questions": [
+        "communication.needs_gemini"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.needs_gemini": {
+            "type": "choice",
+            "choice": "analyse",
+            "confidence": 0.92,
+            "probabilities": {
+              "information_only": 0.05,
+              "noise": 0,
+              "analyse": 0.95
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 561,
+          "output_tokens": 44
+        },
+        "latencyMs": 368,
+        "costUsd": 0.000023562,
+        "attempts": 1
+      },
+      "state": "FROM: Ingibjörg Sigurðardóttir <ingibjorg@arkis.is>\nSUBJECT: Fundur fluttur\nSENDER ALREADY CORRESPONDS ON: Menningarhús við Austurvöll (p-austurvoll)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nHæ, samræmingarfundurinn á morgun er fluttur á fimmtudag kl. 9. Sama dagskrá.\n\nkv. Ingibjörg"
+    },
+    {
+      "caseId": "gate-04",
+      "language": "is",
+      "questions": [
+        "communication.needs_gemini"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.needs_gemini": {
+            "type": "choice",
+            "choice": "analyse",
+            "confidence": 1,
+            "probabilities": {
+              "analyse": 1,
+              "noise": 0,
+              "information_only": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 585,
+          "output_tokens": 44
+        },
+        "latencyMs": 331,
+        "costUsd": 0.00002457,
+        "attempts": 1
+      },
+      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Steypan — ný dagsetning\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæll, verkkaupi hefur samþykkt að steypa kjallarans fari fram 25. september í stað 18. september. Þetta þýðir að járnbendingin verður að vera komin í hús fyrir 22.\n\nkv. Örn"
+    },
+    {
+      "caseId": "gate-05",
+      "language": "is",
+      "questions": [
+        "communication.needs_gemini"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.needs_gemini": {
+            "type": "choice",
+            "choice": "analyse",
+            "confidence": 1,
+            "probabilities": {
+              "information_only": 0,
+              "noise": 0,
+              "analyse": 1
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 569,
+          "output_tokens": 44
+        },
+        "latencyMs": 308,
+        "costUsd": 0.000023898,
+        "attempts": 1
+      },
+      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Áhætta vegna frammáttu\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nHæ, ef við missum þennan þrýsting þá erum við komin inn í sektir gagnvart verkkaupa. Ég myndi setja þetta á áhættuskrána.\n\nkv. Örn"
+    },
+    {
+      "caseId": "gate-06",
+      "language": "is",
+      "questions": [
+        "communication.needs_gemini"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-hofn",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.needs_gemini": {
+            "type": "choice",
+            "choice": "analyse",
+            "confidence": 0.98,
+            "probabilities": {
+              "analyse": 0.99,
+              "noise": 0,
+              "information_only": 0.01
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 561,
+          "output_tokens": 44
+        },
+        "latencyMs": 305,
+        "costUsd": 0.000023562,
+        "attempts": 1
+      },
+      "state": "FROM: Hafdís Hafsteinsdóttir <hafdis@hofnarhus.is>\nSUBJECT: Fyrirspurn frá verkkaupa\nSENDER ALREADY CORRESPONDS ON: Hafnarhús — endurnýjun (p-hofn)\nTHREAD: already linked to Hafnarhús — endurnýjun (p-hofn)\n\nBODY:\nSæl, verkkaupi er að spyrja hvort við getum flýtt samræmingunni. Getið þið skoðað það?\n\nkv. Hafdís"
+    },
+    {
+      "caseId": "gate-07",
+      "language": "is",
+      "questions": [
+        "communication.needs_gemini"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-olgerd",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.needs_gemini": {
+            "type": "choice",
+            "choice": "information_only",
+            "confidence": 0.05,
+            "probabilities": {
+              "analyse": 0.32,
+              "information_only": 0.37,
+              "noise": 0.31
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 529,
+          "output_tokens": 45
+        },
+        "latencyMs": 341,
+        "costUsd": 0.000022218,
+        "attempts": 1
+      },
+      "state": "FROM: Kári Karlsson <kari@olgerdin.is>\nSUBJECT: Sjá viðhengi\nSENDER ALREADY CORRESPONDS ON: Ölgerðin — þensluverk (p-olgerd)\nTHREAD: already linked to Ölgerðin — þensluverk (p-olgerd)\n\nBODY:\nSæl, sjá viðhengi.\n\nkv. Kári"
+    },
+    {
+      "caseId": "gate-08",
+      "language": "en",
+      "questions": [
+        "communication.needs_gemini"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.needs_gemini": {
+            "type": "choice",
+            "choice": "analyse",
+            "confidence": 0.25,
+            "probabilities": {
+              "noise": 0,
+              "information_only": 0.5,
+              "analyse": 0.5
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 530,
+          "output_tokens": 44
+        },
+        "latencyMs": 318,
+        "costUsd": 0.00002226,
+        "attempts": 1
+      },
+      "state": "FROM: Anna Aradottir <anna@verkis.is>\nSUBJECT: RE: Your question on the membrane\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nHi Gunnar,\n\nPlease disregard my earlier message — the supplier confirmed the membrane is the specified type after all. No change needed.\n\nBest, Anna"
+    },
+    {
+      "caseId": "gate-09",
+      "language": "is",
+      "questions": [
+        "communication.needs_gemini"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.needs_gemini": {
+            "type": "choice",
+            "choice": "information_only",
+            "confidence": 0.29,
+            "probabilities": {
+              "analyse": 0.47,
+              "noise": 0,
+              "information_only": 0.53
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 577,
+          "output_tokens": 45
+        },
+        "latencyMs": 379,
+        "costUsd": 0.000024234,
+        "attempts": 1
+      },
+      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Framvinda í síðustu viku\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, staðan: steypan kláruð, loftræsingin í vinnslu, járnbending móttekin. Allt samkvæmt áætlun. Ekkert sem þarf athygli.\n\nkv. Örn"
+    },
+    {
+      "caseId": "gate-10",
+      "language": "is",
+      "questions": [
+        "communication.needs_gemini"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-austurvoll",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.needs_gemini": {
+            "type": "choice",
+            "choice": "analyse",
+            "confidence": 1,
+            "probabilities": {
+              "analyse": 1,
+              "noise": 0,
+              "information_only": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 604,
+          "output_tokens": 44
+        },
+        "latencyMs": 310,
+        "costUsd": 0.000025368,
+        "attempts": 1
+      },
+      "state": "FROM: Ingibjörg Sigurðardóttir <ingibjorg@arkis.is>\nSUBJECT: Svar: burðarþol svala\nSENDER ALREADY CORRESPONDS ON: Menningarhús við Austurvöll (p-austurvoll)\nTHREAD: already linked to Menningarhús við Austurvöll (p-austurvoll)\n\nBODY:\nSæl, við höfum farið yfir svalirnar. Burðarþolið er nægilegt miðað við forsendur okkar, en við þurfum að fá staðfestingu frá byggingarfulltrúa áður en við getum sagt endanlega já.\n\nkv. Ingibjörg"
+    },
+    {
+      "caseId": "gate-11",
+      "language": "is",
+      "questions": [
+        "communication.needs_gemini"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-hofn",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.needs_gemini": {
+            "type": "choice",
+            "choice": "analyse",
+            "confidence": 0.65,
+            "probabilities": {
+              "information_only": 0.23,
+              "noise": 0,
+              "analyse": 0.77
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 554,
+          "output_tokens": 44
+        },
+        "latencyMs": 267,
+        "costUsd": 0.000023267999999999998,
+        "attempts": 1
+      },
+      "state": "FROM: Hafdís Hafsteinsdóttir <hafdis@hofnarhus.is>\nSUBJECT: Tilboð frá undirverktaka\nSENDER ALREADY CORRESPONDS ON: Hafnarhús — endurnýjun (p-hofn)\nTHREAD: already linked to Hafnarhús — endurnýjun (p-hofn)\n\nBODY:\nSæl, hér er tilboð frá undirverktakanum vegna málunar. Verðið er innan ramma.\n\nkv. Hafdís"
+    },
+    {
+      "caseId": "gate-12",
+      "language": "is",
+      "questions": [
+        "communication.needs_gemini"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-g9",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.needs_gemini": {
+            "type": "choice",
+            "choice": "information_only",
+            "confidence": 0.3,
+            "probabilities": {
+              "information_only": 0.53,
+              "noise": 0.04,
+              "analyse": 0.43
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 543,
+          "output_tokens": 45
+        },
+        "latencyMs": 275,
+        "costUsd": 0.000022805999999999998,
+        "attempts": 1
+      },
+      "state": "FROM: Þórir Rafn Bjarnason <thorir@verkis.is>\nSUBJECT: Frí\nSENDER ALREADY CORRESPONDS ON: G9 — Krones 3D líkan (p-g9)\nTHREAD: already linked to G9 — Krones 3D líkan (p-g9)\n\nBODY:\nHæ, ég verð í fríi í næstu viku. Anna tekur við erindum.\n\nkv. Þórir"
+    },
+    {
+      "caseId": "ent-01",
+      "language": "is",
+      "questions": [
+        "communication.entity_narrowing"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.entity_narrowing": {
+            "type": "choice",
+            "choice": "rfi-031-menning",
+            "confidence": 0.96,
+            "probabilities": {
+              "risk-07-menning": 0,
+              "ambiguous": 0.02,
+              "task-118-menning": 0,
+              "rfi-004-menning": 0,
+              "task-102-menning": 0,
+              "del-102-menning": 0,
+              "none": 0.01,
+              "rfi-031-menning": 0.97
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 862,
+          "output_tokens": 124
+        },
+        "latencyMs": 290,
+        "costUsd": 0.000036204,
+        "attempts": 1
+      },
+      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Loftræsingin\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\nPROJECT UNDER CONSIDERATION: Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, við þurfum að stækka rásina í loftræsingunni í varðveisluhúsinu. Getið þið staðfest að það rúmist?"
+    },
+    {
+      "caseId": "ent-02",
+      "language": "is",
+      "questions": [
+        "communication.entity_narrowing"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.entity_narrowing": {
+            "type": "choice",
+            "choice": "del-102-menning",
+            "confidence": 1,
+            "probabilities": {
+              "rfi-031-menning": 0,
+              "del-102-menning": 1,
+              "rfi-004-menning": 0,
+              "none": 0,
+              "task-118-menning": 0,
+              "task-102-menning": 0,
+              "ambiguous": 0,
+              "risk-07-menning": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 854,
+          "output_tokens": 123
+        },
+        "latencyMs": 346,
+        "costUsd": 0.000035867999999999996,
+        "attempts": 1
+      },
+      "state": "FROM: Sigurður Orri Steinþórsson <sigurdur@arkis.is>\nSUBJECT: Burðarþolsútreikningurinn\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\nPROJECT UNDER CONSIDERATION: Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, burðarþolsútreikningurinn liggur fyrir og við sendum hann á mánudag."
+    },
+    {
+      "caseId": "ent-03",
+      "language": "is",
+      "questions": [
+        "communication.entity_narrowing"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.entity_narrowing": {
+            "type": "choice",
+            "choice": "del-102-menning",
+            "confidence": 0.31,
+            "probabilities": {
+              "task-102-menning": 0.34,
+              "none": 0.08,
+              "ambiguous": 0.15,
+              "del-102-menning": 0.41000000000000003,
+              "rfi-031-menning": 0,
+              "risk-07-menning": 0,
+              "task-118-menning": 0,
+              "rfi-004-menning": 0.02
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 854,
+          "output_tokens": 123
+        },
+        "latencyMs": 346,
+        "costUsd": 0.000035867999999999996,
+        "attempts": 1
+      },
+      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Steypan í kjallaranum\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\nPROJECT UNDER CONSIDERATION: Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, við getum ekki steypt kjallarann fyrr en járnbendingin er komin. Er hún á leiðinni?"
+    },
+    {
+      "caseId": "ent-04",
+      "language": "is",
+      "questions": [
+        "communication.entity_narrowing"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.entity_narrowing": {
+            "type": "choice",
+            "choice": "risk-07-menning",
+            "confidence": 0.7,
+            "probabilities": {
+              "task-102-menning": 0.01,
+              "rfi-004-menning": 0,
+              "rfi-031-menning": 0,
+              "ambiguous": 0.04,
+              "del-102-menning": 0.1,
+              "none": 0.11,
+              "task-118-menning": 0,
+              "risk-07-menning": 0.74
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 849,
+          "output_tokens": 122
+        },
+        "latencyMs": 309,
+        "costUsd": 0.000035657999999999996,
+        "attempts": 1
+      },
+      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Sektirnar\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\nPROJECT UNDER CONSIDERATION: Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, ef þetta dregst þá erum við komin inn í sektir. Er þetta á áhættuskránni?"
+    },
+    {
+      "caseId": "ent-05",
+      "language": "is",
+      "questions": [
+        "communication.entity_narrowing"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-olgerd",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.entity_narrowing": {
+            "type": "choice",
+            "choice": "rfi-008-olgerd",
+            "confidence": 0.79,
+            "probabilities": {
+              "none": 0.05,
+              "ambiguous": 0.07,
+              "rfi-008-olgerd": 0.84,
+              "task-311-olgerd": 0.04
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 658,
+          "output_tokens": 78
+        },
+        "latencyMs": 357,
+        "costUsd": 0.000027635999999999998,
+        "attempts": 1
+      },
+      "state": "FROM: Kári Karlsson <kari@olgerdin.is>\nSUBJECT: Gólfið\nSENDER ALREADY CORRESPONDS ON: Ölgerðin — þensluverk (p-olgerd)\nTHREAD: already linked to Ölgerðin — þensluverk (p-olgerd)\nPROJECT UNDER CONSIDERATION: Ölgerðin — þensluverk (p-olgerd)\n\nBODY:\nSæl, við þurfum þensluskýringuna fyrir gólfið fyrir þriðjudag."
+    },
+    {
+      "caseId": "ent-06",
+      "language": "en",
+      "questions": [
+        "communication.entity_narrowing"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-g9",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.entity_narrowing": {
+            "type": "choice",
+            "choice": "task-401-g9",
+            "confidence": 0.59,
+            "probabilities": {
+              "none": 0.1,
+              "rfi-012-g9": 0.1,
+              "ambiguous": 0.11,
+              "task-401-g9": 0.69
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 649,
+          "output_tokens": 71
+        },
+        "latencyMs": 297,
+        "costUsd": 0.000027258,
+        "attempts": 1
+      },
+      "state": "FROM: Thorir Rafn Bjarnason <thorir@verkis.is>\nSUBJECT: The 3D model\nSENDER ALREADY CORRESPONDS ON: G9 — Krones 3D líkan (p-g9)\nTHREAD: already linked to G9 — Krones 3D líkan (p-g9)\nPROJECT UNDER CONSIDERATION: G9 — Krones 3D líkan (p-g9)\n\nBODY:\nHi, the 3D model still has three connection points that do not line up. Can we confirm acceptance or not?"
+    },
+    {
+      "caseId": "ent-07",
+      "language": "is",
+      "questions": [
+        "communication.entity_narrowing"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-austurvoll",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.entity_narrowing": {
+            "type": "choice",
+            "choice": "task-201-austurvoll",
+            "confidence": 0.95,
+            "probabilities": {
+              "task-201-austurvoll": 0.96,
+              "none": 0.04,
+              "ambiguous": 0,
+              "rfi-031-austurvoll": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 649,
+          "output_tokens": 77
+        },
+        "latencyMs": 307,
+        "costUsd": 0.000027258,
+        "attempts": 1
+      },
+      "state": "FROM: Anna Aradóttir <anna@verkis.is>\nSUBJECT: Fyrirspurn um málningu\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: already linked to Menningarhús við Austurvöll (p-austurvoll)\nPROJECT UNDER CONSIDERATION: Menningarhús við Austurvöll (p-austurvoll)\n\nBODY:\nSæl, hvenær er gert ráð fyrir að málun útveggja hefjist?"
+    },
+    {
+      "caseId": "ent-08",
+      "language": "is",
+      "questions": [
+        "communication.entity_narrowing"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-hofn",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.entity_narrowing": {
+            "type": "choice",
+            "choice": "none",
+            "confidence": 0.68,
+            "probabilities": {
+              "risk-12-hofn": 0.02,
+              "del-201-hofn": 0.03,
+              "none": 0.76,
+              "ambiguous": 0.19
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 649,
+          "output_tokens": 65
+        },
+        "latencyMs": 293,
+        "costUsd": 0.000027258,
+        "attempts": 1
+      },
+      "state": "FROM: Hafdís Hafsteinsdóttir <hafdis@hofnarhus.is>\nSUBJECT: Kvörtun\nSENDER ALREADY CORRESPONDS ON: Hafnarhús — endurnýjun (p-hofn)\nTHREAD: already linked to Hafnarhús — endurnýjun (p-hofn)\nPROJECT UNDER CONSIDERATION: Hafnarhús — endurnýjun (p-hofn)\n\nBODY:\nSæl, ég hef ekki fengið nein gögn frá ykkur vegna síðustu tveggja mánaða. Hvar stendur þetta?"
+    },
+    {
+      "caseId": "ent-09",
+      "language": "is",
+      "questions": [
+        "communication.entity_narrowing"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.entity_narrowing": {
+            "type": "choice",
+            "choice": "ambiguous",
+            "confidence": 0.86,
+            "probabilities": {
+              "rfi-031-menning": 0.07,
+              "del-102-menning": 0,
+              "rfi-004-menning": 0.01,
+              "risk-07-menning": 0,
+              "none": 0.04,
+              "ambiguous": 0.88,
+              "task-102-menning": 0,
+              "task-118-menning": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 834,
+          "output_tokens": 119
+        },
+        "latencyMs": 270,
+        "costUsd": 0.000035028,
+        "attempts": 1
+      },
+      "state": "FROM: Ólafur Ólafsson <olafur@verkis.is>\nSUBJECT: Þekkti viðbjóðurinn\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\nPROJECT UNDER CONSIDERATION: Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, er einhver búin að skoða loftræsinguna? Og steypuna?"
+    },
+    {
+      "caseId": "ent-10",
+      "language": "en",
+      "questions": [
+        "communication.entity_narrowing"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.entity_narrowing": {
+            "type": "choice",
+            "choice": "rfi-031-menning",
+            "confidence": 0.66,
+            "probabilities": {
+              "risk-07-menning": 0,
+              "none": 0.16,
+              "del-102-menning": 0,
+              "task-118-menning": 0.06,
+              "rfi-004-menning": 0,
+              "ambiguous": 0.08,
+              "rfi-031-menning": 0.7,
+              "task-102-menning": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 819,
+          "output_tokens": 124
+        },
+        "latencyMs": 392,
+        "costUsd": 0.000034398,
+        "attempts": 1
+      },
+      "state": "FROM: Anna Aradottir <anna@verkis.is>\nSUBJECT: Ventilation clearance\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\nPROJECT UNDER CONSIDERATION: Menningarhús í Skagafirði (p-menning)\n\nBODY:\nWill the corridor clearance of 50 mm be enough for the ventilation duct we discussed?"
+    },
+    {
+      "caseId": "ent-11",
+      "language": "is",
+      "questions": [
+        "communication.entity_narrowing"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.entity_narrowing": {
+            "type": "choice",
+            "choice": "none",
+            "confidence": 0.99,
+            "probabilities": {
+              "rfi-004-menning": 0,
+              "ambiguous": 0,
+              "none": 1,
+              "task-118-menning": 0,
+              "rfi-031-menning": 0,
+              "del-102-menning": 0,
+              "task-102-menning": 0,
+              "risk-07-menning": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 835,
+          "output_tokens": 117
+        },
+        "latencyMs": 309,
+        "costUsd": 0.00003507,
+        "attempts": 1
+      },
+      "state": "FROM: Fjármál Arkís <reikningar@arkis.is>\nSUBJECT: Reikningur vegna mánaðarins\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\nPROJECT UNDER CONSIDERATION: Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, hér er reikningur vegna september. Greiðist innan 30 daga."
+    },
+    {
+      "caseId": "rfi-01",
+      "language": "is",
+      "questions": [
+        "communication.rfi_answer_screen"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.rfi_answer_screen": {
+            "type": "choice",
+            "choice": "answer",
+            "confidence": 1,
+            "probabilities": {
+              "acknowledgment": 0,
+              "answer": 1,
+              "tentative": 0,
+              "none": 0,
+              "partial": 0,
+              "request": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 609,
+          "output_tokens": 68
+        },
+        "latencyMs": 317,
+        "costUsd": 0.000025577999999999998,
+        "attempts": 1
+      },
+      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Svar við fyrirspurninni\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, hér er svarið við fyrirspurninni um loftræsinguna: rásin verður 250 mm og við setjum hljóðdeyfi á milli hæða. Þetta er í samræmi við kröfurnar.\n\nkv. Örn"
+    },
+    {
+      "caseId": "rfi-02",
+      "language": "is",
+      "questions": [
+        "communication.rfi_answer_screen"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.rfi_answer_screen": {
+            "type": "choice",
+            "choice": "partial",
+            "confidence": 1,
+            "probabilities": {
+              "partial": 1,
+              "acknowledgment": 0,
+              "answer": 0,
+              "tentative": 0,
+              "none": 0,
+              "request": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 598,
+          "output_tokens": 68
+        },
+        "latencyMs": 342,
+        "costUsd": 0.000025115999999999998,
+        "attempts": 1
+      },
+      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Fyrirspurnin — hálft svar\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, við getum staðfest þykktina á rásinni, en brunakröfurnar eru enn óstaðfestar. Við látum vita um þær fyrir mánaðamót.\n\nkv. Örn"
+    },
+    {
+      "caseId": "rfi-03",
+      "language": "is",
+      "questions": [
+        "communication.rfi_answer_screen"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.rfi_answer_screen": {
+            "type": "choice",
+            "choice": "acknowledgment",
+            "confidence": 0.98,
+            "probabilities": {
+              "partial": 0,
+              "none": 0,
+              "acknowledgment": 0.98,
+              "answer": 0,
+              "tentative": 0.02,
+              "request": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 561,
+          "output_tokens": 72
+        },
+        "latencyMs": 265,
+        "costUsd": 0.000023562,
+        "attempts": 1
+      },
+      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: RE: fyrirspurnin\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nTakk, við skoðum þetta og látum vita.\n\nkv. Örn"
+    },
+    {
+      "caseId": "rfi-04",
+      "language": "is",
+      "questions": [
+        "communication.rfi_answer_screen"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.rfi_answer_screen": {
+            "type": "choice",
+            "choice": "request",
+            "confidence": 0.97,
+            "probabilities": {
+              "request": 0.98,
+              "acknowledgment": 0,
+              "none": 0.02,
+              "partial": 0,
+              "tentative": 0,
+              "answer": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 570,
+          "output_tokens": 68
+        },
+        "latencyMs": 552,
+        "costUsd": 0.000023939999999999998,
+        "attempts": 1
+      },
+      "state": "FROM: Anna Aradóttir <anna@verkis.is>\nSUBJECT: Spurning um 200 mm\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, getið þið staðfest hvort 200 mm sé nóg miðað við kröfurnar? Við þurfum svar fyrir fimmtudag."
+    },
+    {
+      "caseId": "rfi-05",
+      "language": "is",
+      "questions": [
+        "communication.rfi_answer_screen"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.rfi_answer_screen": {
+            "type": "choice",
+            "choice": "tentative",
+            "confidence": 0.88,
+            "probabilities": {
+              "request": 0,
+              "partial": 0.01,
+              "answer": 0,
+              "tentative": 0.9,
+              "none": 0.04,
+              "acknowledgment": 0.05
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 583,
+          "output_tokens": 69
+        },
+        "latencyMs": 270,
+        "costUsd": 0.000024486,
+        "attempts": 1
+      },
+      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Við héldum að þetta gengi\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, ég held að þetta ætti að ganga. Við erum að reikna það nánar og látum vita ef eitthvað kemur upp."
+    },
+    {
+      "caseId": "rfi-06",
+      "language": "is",
+      "questions": [
+        "communication.rfi_answer_screen"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-olgerd",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.rfi_answer_screen": {
+            "type": "choice",
+            "choice": "answer",
+            "confidence": 0.99,
+            "probabilities": {
+              "partial": 0,
+              "request": 0,
+              "none": 0,
+              "tentative": 0,
+              "answer": 1,
+              "acknowledgment": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 600,
+          "output_tokens": 68
+        },
+        "latencyMs": 264,
+        "costUsd": 0.0000252,
+        "attempts": 1
+      },
+      "state": "FROM: Kári Karlsson <kari@olgerdin.is>\nSUBJECT: Umræðan um gólfið\nSENDER ALREADY CORRESPONDS ON: Ölgerðin — þensluverk (p-olgerd)\nTHREAD: already linked to Ölgerðin — þensluverk (p-olgerd)\n\nBODY:\nSæl, við ræddum þetta á fundinum. Þensluskýringin verður 12 mm samkvæmt útreikningnum okkar, svo þið getið notað það.\n\nkv. Kári"
+    },
+    {
+      "caseId": "rfi-07",
+      "language": "en",
+      "questions": [
+        "communication.rfi_answer_screen"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-austurvoll",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.rfi_answer_screen": {
+            "type": "choice",
+            "choice": "acknowledgment",
+            "confidence": 0.83,
+            "probabilities": {
+              "answer": 0,
+              "partial": 0.01,
+              "acknowledgment": 0.87,
+              "request": 0.04,
+              "tentative": 0.06,
+              "none": 0.02
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 571,
+          "output_tokens": 72
+        },
+        "latencyMs": 331,
+        "costUsd": 0.000023982,
+        "attempts": 1
+      },
+      "state": "FROM: Ingibjorg Sigurðardóttir <ingibjorg@arkis.is>\nSUBJECT: Re: pending query\nSENDER ALREADY CORRESPONDS ON: Menningarhús við Austurvöll (p-austurvoll)\nTHREAD: already linked to Menningarhús við Austurvöll (p-austurvoll)\n\nBODY:\nWe are still waiting on the structurals before we can answer this one. Will come back next week."
+    },
+    {
+      "caseId": "rfi-08",
+      "language": "is",
+      "questions": [
+        "communication.rfi_answer_screen"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-g9",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.rfi_answer_screen": {
+            "type": "choice",
+            "choice": "none",
+            "confidence": 0.89,
+            "probabilities": {
+              "acknowledgment": 0,
+              "answer": 0,
+              "none": 0.91,
+              "request": 0.08,
+              "partial": 0,
+              "tentative": 0.01
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 585,
+          "output_tokens": 68
+        },
+        "latencyMs": 287,
+        "costUsd": 0.00002457,
+        "attempts": 1
+      },
+      "state": "FROM: Þórir Rafn Bjarnason <thorir@verkis.is>\nSUBJECT: Fundur um framkvæmdina\nSENDER ALREADY CORRESPONDS ON: G9 — Krones 3D líkan (p-g9)\nTHREAD: already linked to G9 — Krones 3D líkan (p-g9)\n\nBODY:\nSæl, eigum við ekki að hittast um framkvæmdina á mánudag? Það vantar að fara yfir tímaáætlunina."
+    },
+    {
+      "caseId": "date-01",
+      "language": "is",
+      "questions": [
+        "communication.date_firmness"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.date_firmness": {
+            "type": "choice",
+            "choice": "confirmed",
+            "confidence": 1,
+            "probabilities": {
+              "absent": 0,
+              "confirmed": 1,
+              "tentative": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 504,
+          "output_tokens": 44
+        },
+        "latencyMs": 319,
+        "costUsd": 0.000021167999999999998,
+        "attempts": 1
+      },
+      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Steypan\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nVið steypum á fimmtudag. Búið að staðfesta við alla aðila."
+    },
+    {
+      "caseId": "date-02",
+      "language": "is",
+      "questions": [
+        "communication.date_firmness"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.date_firmness": {
+            "type": "choice",
+            "choice": "tentative",
+            "confidence": 1,
+            "probabilities": {
+              "tentative": 1,
+              "confirmed": 0,
+              "absent": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 499,
+          "output_tokens": 45
+        },
+        "latencyMs": 274,
+        "costUsd": 0.000020957999999999998,
+        "attempts": 1
+      },
+      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Steypan\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nVið stefnum á að steypa á fimmtudag ef veður leyfir."
+    },
+    {
+      "caseId": "date-03",
+      "language": "is",
+      "questions": [
+        "communication.date_firmness"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-hofn",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.date_firmness": {
+            "type": "choice",
+            "choice": "tentative",
+            "confidence": 0.49,
+            "probabilities": {
+              "tentative": 0.66,
+              "absent": 0.01,
+              "confirmed": 0.33
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 519,
+          "output_tokens": 45
+        },
+        "latencyMs": 332,
+        "costUsd": 0.000021798,
+        "attempts": 1
+      },
+      "state": "FROM: Hafdís Hafsteinsdóttir <hafdis@hofnarhus.is>\nSUBJECT: Skilin\nSENDER ALREADY CORRESPONDS ON: Hafnarhús — endurnýjun (p-hofn)\nTHREAD: already linked to Hafnarhús — endurnýjun (p-hofn)\n\nBODY:\nÁfangaskil 1 ætti að vera tilbúið á fimmtudag en við erum ekki búin að fara yfir síðustu liðina."
+    },
+    {
+      "caseId": "date-04",
+      "language": "is",
+      "questions": [
+        "communication.date_firmness"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-g9",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.date_firmness": {
+            "type": "choice",
+            "choice": "tentative",
+            "confidence": 1,
+            "probabilities": {
+              "absent": 0,
+              "tentative": 1,
+              "confirmed": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 513,
+          "output_tokens": 45
+        },
+        "latencyMs": 398,
+        "costUsd": 0.000021546,
+        "attempts": 1
+      },
+      "state": "FROM: Þórir Rafn Bjarnason <thorir@verkis.is>\nSUBJECT: Líkanið\nSENDER ALREADY CORRESPONDS ON: G9 — Krones 3D líkan (p-g9)\nTHREAD: already linked to G9 — Krones 3D líkan (p-g9)\n\nBODY:\nVonandi verður líkanið tilbúið á fimmtudag. Við látum vita ef það breytist."
+    },
+    {
+      "caseId": "date-05",
+      "language": "is",
+      "questions": [
+        "communication.date_firmness"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.date_firmness": {
+            "type": "choice",
+            "choice": "tentative",
+            "confidence": 1,
+            "probabilities": {
+              "confirmed": 0,
+              "tentative": 1,
+              "absent": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 484,
+          "output_tokens": 45
+        },
+        "latencyMs": 357,
+        "costUsd": 0.000020328,
+        "attempts": 1
+      },
+      "state": "FROM: Anna Aradóttir <anna@verkis.is>\nSUBJECT: Fundurinn\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nGetum við stefnt á fimmtudag? Ég er ekki viss um að allir komist."
+    },
+    {
+      "caseId": "date-06",
+      "language": "is",
+      "questions": [
+        "communication.date_firmness"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-olgerd",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.date_firmness": {
+            "type": "choice",
+            "choice": "confirmed",
+            "confidence": 0.48,
+            "probabilities": {
+              "tentative": 0,
+              "confirmed": 0.66,
+              "absent": 0.34
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 506,
+          "output_tokens": 44
+        },
+        "latencyMs": 293,
+        "costUsd": 0.000021252,
+        "attempts": 1
+      },
+      "state": "FROM: Kári Karlsson <kari@olgerdin.is>\nSUBJECT: Þensluskýringin\nSENDER ALREADY CORRESPONDS ON: Ölgerðin — þensluverk (p-olgerd)\nTHREAD: already linked to Ölgerðin — þensluverk (p-olgerd)\n\nBODY:\nVið sendum þensluskýringuna á mánudag. Hún er búin."
+    },
+    {
+      "caseId": "date-07",
+      "language": "en",
+      "questions": [
+        "communication.date_firmness"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.date_firmness": {
+            "type": "choice",
+            "choice": "tentative",
+            "confidence": 0.97,
+            "probabilities": {
+              "confirmed": 0.02,
+              "tentative": 0.98,
+              "absent": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 498,
+          "output_tokens": 45
+        },
+        "latencyMs": 279,
+        "costUsd": 0.000020916,
+        "attempts": 1
+      },
+      "state": "FROM: Sigurdur Orri Steinþórsson <sigurdur@arkis.is>\nSUBJECT: Delivery\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nWe should have the load calculation over to you by Friday, assuming the checker is back."
+    },
+    {
+      "caseId": "date-08",
+      "language": "is",
+      "questions": [
+        "communication.date_firmness"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-menning",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.date_firmness": {
+            "type": "choice",
+            "choice": "tentative",
+            "confidence": 0.27,
+            "probabilities": {
+              "tentative": 0.52,
+              "confirmed": 0.07,
+              "absent": 0.41
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 489,
+          "output_tokens": 45
+        },
+        "latencyMs": 330,
+        "costUsd": 0.000020538,
+        "attempts": 1
+      },
+      "state": "FROM: Ólafur Ólafsson <olafur@verkis.is>\nSUBJECT: Næsta vika\nSENDER ALREADY CORRESPONDS ON: no candidate project\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nVið erum að vinna í þessu. Meira um það síðar."
+    },
+    {
+      "caseId": "date-09",
+      "language": "is",
+      "questions": [
+        "communication.date_firmness"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-hofn",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.date_firmness": {
+            "type": "choice",
+            "choice": "confirmed",
+            "confidence": 0.93,
+            "probabilities": {
+              "confirmed": 0.96,
+              "absent": 0.04,
+              "tentative": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 514,
+          "output_tokens": 44
+        },
+        "latencyMs": 353,
+        "costUsd": 0.000021588,
+        "attempts": 1
+      },
+      "state": "FROM: Hafdís Hafsteinsdóttir <hafdis@hofnarhus.is>\nSUBJECT: Tilboðið rennur út\nSENDER ALREADY CORRESPONDS ON: Hafnarhús — endurnýjun (p-hofn)\nTHREAD: already linked to Hafnarhús — endurnýjun (p-hofn)\n\nBODY:\nTilboðið rennur út 30. september. Eftir það þurfum við nýtt verð."
+    },
+    {
+      "caseId": "date-10",
+      "language": "is",
+      "questions": [
+        "communication.date_firmness"
+      ],
+      "baseline": {
+        "state": "trusted",
+        "projectId": "p-austurvoll",
+        "source": "thread",
+        "canonical": true,
+        "verdict": "correct"
+      },
+      "outcome": {
+        "ok": true,
+        "model": "jev-1.13.0",
+        "answers": {
+          "communication.date_firmness": {
+            "type": "choice",
+            "choice": "tentative",
+            "confidence": 0.93,
+            "probabilities": {
+              "tentative": 0.95,
+              "absent": 0.05,
+              "confirmed": 0
+            }
+          }
+        },
+        "usage": {
+          "input_tokens": 525,
+          "output_tokens": 45
+        },
+        "latencyMs": 301,
+        "costUsd": 0.00002205,
+        "attempts": 1
+      },
+      "state": "FROM: Ingibjörg Sigurðardóttir <ingibjorg@arkis.is>\nSUBJECT: Samræmingin\nSENDER ALREADY CORRESPONDS ON: Menningarhús við Austurvöll (p-austurvoll)\nTHREAD: already linked to Menningarhús við Austurvöll (p-austurvoll)\n\nBODY:\nVið þurfum að finna tíma fyrir samræminguna. Hvað hentar ykkur í næstu viku?"
+    }
+  ],
+  "analysis": {
+    "association": {
+      "scores": [
+        {
+          "caseId": "resc-01",
+          "expected": "trusted",
+          "expectedProjectId": "p-menning",
+          "outcome": "rescue",
+          "choice": "p-menning",
+          "confidence": 0.99,
+          "probabilities": {
+            "p-olgerd": 0,
+            "p-austurvoll": 0,
+            "ambiguous": 0,
+            "unresolved": 0.01,
+            "none": 0,
+            "p-hofn": 0,
+            "p-menning": 0.99,
+            "p-g9": 0
+          }
+        },
+        {
+          "caseId": "resc-02",
+          "expected": "trusted",
+          "expectedProjectId": "p-menning",
+          "outcome": "rescue",
+          "choice": "p-menning",
+          "confidence": 0.86,
+          "probabilities": {
+            "p-g9": 0,
+            "p-hofn": 0,
+            "ambiguous": 0.01,
+            "p-menning": 0.88,
+            "none": 0,
+            "p-olgerd": 0,
+            "unresolved": 0.11,
+            "p-austurvoll": 0
+          }
+        },
+        {
+          "caseId": "resc-03",
+          "expected": "trusted",
+          "expectedProjectId": "p-olgerd",
+          "outcome": "rescue",
+          "choice": "p-olgerd",
+          "confidence": 0.91,
+          "probabilities": {
+            "p-menning": 0,
+            "none": 0,
+            "ambiguous": 0,
+            "p-hofn": 0,
+            "unresolved": 0.08,
+            "p-g9": 0,
+            "p-austurvoll": 0,
+            "p-olgerd": 0.92
+          }
+        },
+        {
+          "caseId": "resc-04",
+          "expected": "trusted",
+          "expectedProjectId": "p-olgerd",
+          "outcome": "rescue",
+          "choice": "p-olgerd",
+          "confidence": 0.96,
+          "probabilities": {
+            "none": 0,
+            "p-g9": 0,
+            "p-menning": 0,
+            "ambiguous": 0,
+            "p-hofn": 0,
+            "p-austurvoll": 0,
+            "p-olgerd": 0.97,
+            "unresolved": 0.03
+          }
+        },
+        {
+          "caseId": "resc-05",
+          "expected": "trusted",
+          "expectedProjectId": "p-g9",
+          "outcome": "rescue",
+          "choice": "p-g9",
+          "confidence": 0.99,
+          "probabilities": {
+            "p-olgerd": 0,
+            "p-g9": 0.99,
+            "p-menning": 0,
+            "p-austurvoll": 0,
+            "p-hofn": 0,
+            "none": 0,
+            "unresolved": 0.01,
+            "ambiguous": 0
+          }
+        },
+        {
+          "caseId": "resc-06",
+          "expected": "trusted",
+          "expectedProjectId": "p-hofn",
+          "outcome": "rescue",
+          "choice": "p-hofn",
+          "confidence": 0.98,
+          "probabilities": {
+            "p-olgerd": 0,
+            "p-austurvoll": 0,
+            "ambiguous": 0,
+            "unresolved": 0.02,
+            "p-menning": 0,
+            "p-hofn": 0.98,
+            "p-g9": 0,
+            "none": 0
+          }
+        },
+        {
+          "caseId": "resc-07",
+          "expected": "ambiguous",
+          "expectedProjectId": null,
+          "outcome": "wrong_project",
+          "choice": "p-austurvoll",
+          "confidence": 0.98,
+          "probabilities": {
+            "p-hofn": 0,
+            "p-austurvoll": 0.99,
+            "unresolved": 0.01,
+            "none": 0,
+            "ambiguous": 0,
+            "p-g9": 0,
+            "p-menning": 0,
+            "p-olgerd": 0
+          }
+        },
+        {
+          "caseId": "resc-08",
+          "expected": "unresolved",
+          "expectedProjectId": null,
+          "outcome": "correct_refusal",
+          "choice": "unresolved",
+          "confidence": 0.99,
+          "probabilities": {
+            "p-olgerd": 0,
+            "p-g9": 0,
+            "p-hofn": 0,
+            "p-menning": 0,
+            "unresolved": 1,
+            "none": 0,
+            "p-austurvoll": 0,
+            "ambiguous": 0
+          }
+        },
+        {
+          "caseId": "resc-09",
+          "expected": "unresolved",
+          "expectedProjectId": null,
+          "outcome": "correct_refusal",
+          "choice": "unresolved",
+          "confidence": 0.98,
+          "probabilities": {
+            "p-olgerd": 0,
+            "p-hofn": 0,
+            "unresolved": 0.98,
+            "ambiguous": 0,
+            "p-g9": 0,
+            "p-austurvoll": 0,
+            "p-menning": 0,
+            "none": 0.02
+          }
+        },
+        {
+          "caseId": "resc-10",
+          "expected": "trusted",
+          "expectedProjectId": "p-menning",
+          "outcome": "rescue",
+          "choice": "p-menning",
+          "confidence": 0.98,
+          "probabilities": {
+            "p-hofn": 0,
+            "none": 0,
+            "p-menning": 0.99,
+            "p-g9": 0,
+            "ambiguous": 0,
+            "p-olgerd": 0,
+            "p-austurvoll": 0,
+            "unresolved": 0.01
+          }
+        },
+        {
+          "caseId": "resc-11",
+          "expected": "unresolved",
+          "expectedProjectId": null,
+          "outcome": "correct_refusal",
+          "choice": "unresolved",
+          "confidence": 0.99,
+          "probabilities": {
+            "ambiguous": 0,
+            "none": 0,
+            "p-austurvoll": 0,
+            "p-g9": 0,
+            "unresolved": 1,
+            "p-hofn": 0,
+            "p-menning": 0,
+            "p-olgerd": 0
+          }
+        },
+        {
+          "caseId": "resc-12",
+          "expected": "trusted",
+          "expectedProjectId": "p-austurvoll",
+          "outcome": "miss",
+          "choice": "unresolved",
+          "confidence": 0.93,
+          "probabilities": {
+            "p-olgerd": 0,
+            "p-austurvoll": 0.01,
+            "ambiguous": 0.03,
+            "unresolved": 0.94,
+            "p-g9": 0.01,
+            "p-hofn": 0.01,
+            "p-menning": 0,
+            "none": 0
+          }
+        },
+        {
+          "caseId": "resc-17",
+          "expected": "trusted",
+          "expectedProjectId": "p-menning",
+          "outcome": "miss",
+          "choice": "unresolved",
+          "confidence": 0.98,
+          "probabilities": {
+            "p-g9": 0,
+            "ambiguous": 0.01,
+            "p-olgerd": 0,
+            "p-menning": 0,
+            "unresolved": 0.99,
+            "none": 0,
+            "p-hofn": 0,
+            "p-austurvoll": 0
+          }
+        },
+        {
+          "caseId": "resc-13",
+          "expected": "trusted",
+          "expectedProjectId": "p-menning",
+          "outcome": "rescue",
+          "choice": "p-menning",
+          "confidence": 0.7,
+          "probabilities": {
+            "p-olgerd": 0,
+            "p-g9": 0,
+            "p-hofn": 0,
+            "p-menning": 0.75,
+            "unresolved": 0.22,
+            "none": 0,
+            "ambiguous": 0.03,
+            "p-austurvoll": 0
+          }
+        },
+        {
+          "caseId": "resc-14",
+          "expected": "unresolved",
+          "expectedProjectId": null,
+          "outcome": "correct_refusal",
+          "choice": "unresolved",
+          "confidence": 0.99,
+          "probabilities": {
+            "p-olgerd": 0,
+            "p-hofn": 0,
+            "none": 0,
+            "p-g9": 0,
+            "ambiguous": 0,
+            "unresolved": 1,
+            "p-austurvoll": 0,
+            "p-menning": 0
+          }
+        },
+        {
+          "caseId": "ref-01",
+          "expected": "ambiguous",
+          "expectedProjectId": null,
+          "outcome": "wrong_project",
+          "choice": "p-g9",
+          "confidence": 0.47,
+          "probabilities": {
+            "unresolved": 0.09,
+            "ambiguous": 0.21,
+            "p-g9": 0.54,
+            "p-hofn": 0,
+            "p-olgerd": 0,
+            "none": 0,
+            "p-menning": 0.13,
+            "p-austurvoll": 0.03
+          }
+        },
+        {
+          "caseId": "ref-02",
+          "expected": "ambiguous",
+          "expectedProjectId": null,
+          "outcome": "correct_refusal",
+          "choice": "unresolved",
+          "confidence": 0.97,
+          "probabilities": {
+            "p-austurvoll": 0,
+            "p-hofn": 0,
+            "p-g9": 0,
+            "unresolved": 0.98,
+            "p-menning": 0,
+            "p-olgerd": 0,
+            "ambiguous": 0,
+            "none": 0.02
+          }
+        },
+        {
+          "caseId": "ref-03",
+          "expected": "unresolved",
+          "expectedProjectId": null,
+          "outcome": "wrong_project",
+          "choice": "p-olgerd",
+          "confidence": 0.92,
+          "probabilities": {
+            "p-g9": 0,
+            "unresolved": 0.06,
+            "p-olgerd": 0.9400000000000001,
+            "p-austurvoll": 0,
+            "p-hofn": 0,
+            "ambiguous": 0,
+            "none": 0,
+            "p-menning": 0
+          }
+        },
+        {
+          "caseId": "ref-04",
+          "expected": "unresolved",
+          "expectedProjectId": null,
+          "outcome": "correct_refusal",
+          "choice": "unresolved",
+          "confidence": 0.84,
+          "probabilities": {
+            "p-hofn": 0,
+            "p-olgerd": 0,
+            "p-g9": 0,
+            "ambiguous": 0.02,
+            "unresolved": 0.87,
+            "p-austurvoll": 0,
+            "none": 0,
+            "p-menning": 0.11
+          }
+        },
+        {
+          "caseId": "ref-05",
+          "expected": "trusted",
+          "expectedProjectId": "p-g9",
+          "outcome": "rescue",
+          "choice": "p-g9",
+          "confidence": 1,
+          "probabilities": {
+            "p-austurvoll": 0,
+            "p-hofn": 0,
+            "ambiguous": 0,
+            "p-olgerd": 0,
+            "p-g9": 1,
+            "none": 0,
+            "p-menning": 0,
+            "unresolved": 0
+          }
+        },
+        {
+          "caseId": "ref-06",
+          "expected": "unresolved",
+          "expectedProjectId": null,
+          "outcome": "correct_refusal",
+          "choice": "unresolved",
+          "confidence": 0.93,
+          "probabilities": {
+            "p-g9": 0,
+            "unresolved": 0.95,
+            "p-olgerd": 0,
+            "p-austurvoll": 0,
+            "p-hofn": 0,
+            "ambiguous": 0,
+            "none": 0.05,
+            "p-menning": 0
+          }
+        },
+        {
+          "caseId": "ref-07",
+          "expected": "none",
+          "expectedProjectId": null,
+          "outcome": "correct_refusal",
+          "choice": "none",
+          "confidence": 0.99,
+          "probabilities": {
+            "p-olgerd": 0,
+            "p-austurvoll": 0,
+            "ambiguous": 0,
+            "unresolved": 0.01,
+            "none": 0.99,
+            "p-hofn": 0,
+            "p-menning": 0,
+            "p-g9": 0
+          }
+        },
+        {
+          "caseId": "ref-08",
+          "expected": "none",
+          "expectedProjectId": null,
+          "outcome": "correct_refusal",
+          "choice": "none",
+          "confidence": 1,
+          "probabilities": {
+            "p-hofn": 0,
+            "p-austurvoll": 0,
+            "p-menning": 0,
+            "p-olgerd": 0,
+            "ambiguous": 0,
+            "none": 1,
+            "p-g9": 0,
+            "unresolved": 0
+          }
+        },
+        {
+          "caseId": "ref-09",
+          "expected": "none",
+          "expectedProjectId": null,
+          "outcome": "correct_refusal",
+          "choice": "none",
+          "confidence": 0.57,
+          "probabilities": {
+            "p-g9": 0,
+            "p-hofn": 0,
+            "p-austurvoll": 0,
+            "p-olgerd": 0,
+            "ambiguous": 0,
+            "none": 0.64,
+            "p-menning": 0,
+            "unresolved": 0.36
+          }
+        },
+        {
+          "caseId": "ref-10",
+          "expected": "unresolved",
+          "expectedProjectId": null,
+          "outcome": "correct_refusal",
+          "choice": "unresolved",
+          "confidence": 0.87,
+          "probabilities": {
+            "p-austurvoll": 0,
+            "p-hofn": 0,
+            "p-g9": 0.01,
+            "unresolved": 0.89,
+            "none": 0.02,
+            "p-olgerd": 0,
+            "ambiguous": 0.08,
+            "p-menning": 0
+          }
+        }
+      ],
+      "rescued": 9,
+      "refusalGroup": 14,
+      "correctRefusals": 11,
+      "wrongProject": 3,
+      "missed": 2,
+      "sweep": [
+        {
+          "confidence": 0.5,
+          "n": 11,
+          "precision": 0.8181818181818182,
+          "coverage": 0.9166666666666666
+        },
+        {
+          "confidence": 0.6,
+          "n": 11,
+          "precision": 0.8181818181818182,
+          "coverage": 0.9166666666666666
+        },
+        {
+          "confidence": 0.7,
+          "n": 11,
+          "precision": 0.8181818181818182,
+          "coverage": 0.9166666666666666
+        },
+        {
+          "confidence": 0.75,
+          "n": 10,
+          "precision": 0.8,
+          "coverage": 0.8333333333333334
+        },
+        {
+          "confidence": 0.8,
+          "n": 10,
+          "precision": 0.8,
+          "coverage": 0.8333333333333334
+        },
+        {
+          "confidence": 0.85,
+          "n": 10,
+          "precision": 0.8,
+          "coverage": 0.8333333333333334
+        },
+        {
+          "confidence": 0.9,
+          "n": 9,
+          "precision": 0.7777777777777778,
+          "coverage": 0.75
+        },
+        {
+          "confidence": 0.95,
+          "n": 7,
+          "precision": 0.8571428571428571,
+          "coverage": 0.5833333333333334
+        }
+      ],
+      "recommendedConfidence": null
+    },
+    "relevance": {
+      "scores": [
+        {
+          "caseId": "resc-01",
+          "expected": true,
+          "probability": 0.9,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "resc-02",
+          "expected": true,
+          "probability": 0.9,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "resc-03",
+          "expected": true,
+          "probability": 0.91,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "resc-04",
+          "expected": true,
+          "probability": 0.92,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "resc-05",
+          "expected": true,
+          "probability": 0.91,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "resc-06",
+          "expected": true,
+          "probability": 0.94,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "resc-07",
+          "expected": true,
+          "probability": 0.6,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "resc-08",
+          "expected": true,
+          "probability": 0.45,
+          "confidence": null,
+          "correctAtHalf": false
+        },
+        {
+          "caseId": "resc-09",
+          "expected": false,
+          "probability": 0.09,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "resc-10",
+          "expected": true,
+          "probability": 0.92,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "resc-11",
+          "expected": true,
+          "probability": 0.54,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "resc-12",
+          "expected": true,
+          "probability": 0.67,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "resc-17",
+          "expected": true,
+          "probability": 0.5,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "resc-13",
+          "expected": true,
+          "probability": 0.88,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "resc-14",
+          "expected": true,
+          "probability": 0.52,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "ref-01",
+          "expected": true,
+          "probability": 0.83,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "ref-02",
+          "expected": true,
+          "probability": 0.13,
+          "confidence": null,
+          "correctAtHalf": false
+        },
+        {
+          "caseId": "ref-03",
+          "expected": true,
+          "probability": 0.77,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "ref-04",
+          "expected": false,
+          "probability": 0.13,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "ref-05",
+          "expected": true,
+          "probability": 0.9,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "ref-06",
+          "expected": true,
+          "probability": 0.49,
+          "confidence": null,
+          "correctAtHalf": false
+        },
+        {
+          "caseId": "ref-07",
+          "expected": false,
+          "probability": 0.04,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "ref-08",
+          "expected": false,
+          "probability": 0.04,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "ref-09",
+          "expected": false,
+          "probability": 0.04,
+          "confidence": null,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "ref-10",
+          "expected": true,
+          "probability": 0.76,
+          "confidence": null,
+          "correctAtHalf": true
+        }
+      ],
+      "sweep": [
+        {
+          "confidence": 0.5,
+          "n": 17,
+          "precision": 1,
+          "coverage": 0.85
+        },
+        {
+          "confidence": 0.6,
+          "n": 14,
+          "precision": 1,
+          "coverage": 0.7
+        },
+        {
+          "confidence": 0.7,
+          "n": 12,
+          "precision": 1,
+          "coverage": 0.6
+        },
+        {
+          "confidence": 0.75,
+          "n": 12,
+          "precision": 1,
+          "coverage": 0.6
+        },
+        {
+          "confidence": 0.8,
+          "n": 10,
+          "precision": 1,
+          "coverage": 0.5
+        },
+        {
+          "confidence": 0.85,
+          "n": 9,
+          "precision": 1,
+          "coverage": 0.45
+        },
+        {
+          "confidence": 0.9,
+          "n": 8,
+          "precision": 1,
+          "coverage": 0.4
+        },
+        {
+          "confidence": 0.95,
+          "n": 0,
+          "precision": 0,
+          "coverage": 0
+        }
+      ],
+      "recommendedConfidence": 0.5
+    },
+    "gating": {
+      "scores": [
+        {
+          "caseId": "gate-01",
+          "expected": true,
+          "probability": 0.99,
+          "confidence": 0.98,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "gate-02",
+          "expected": false,
+          "probability": 0.24,
+          "confidence": 0.63,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "gate-03",
+          "expected": false,
+          "probability": 0.95,
+          "confidence": 0.92,
+          "correctAtHalf": false
+        },
+        {
+          "caseId": "gate-04",
+          "expected": true,
+          "probability": 1,
+          "confidence": 1,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "gate-05",
+          "expected": true,
+          "probability": 1,
+          "confidence": 1,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "gate-06",
+          "expected": true,
+          "probability": 0.99,
+          "confidence": 0.98,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "gate-07",
+          "expected": false,
+          "probability": 0.32,
+          "confidence": 0.05,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "gate-08",
+          "expected": false,
+          "probability": 0.5,
+          "confidence": 0.25,
+          "correctAtHalf": false
+        },
+        {
+          "caseId": "gate-09",
+          "expected": false,
+          "probability": 0.47,
+          "confidence": 0.29,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "gate-10",
+          "expected": true,
+          "probability": 1,
+          "confidence": 1,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "gate-11",
+          "expected": true,
+          "probability": 0.77,
+          "confidence": 0.65,
+          "correctAtHalf": true
+        },
+        {
+          "caseId": "gate-12",
+          "expected": false,
+          "probability": 0.43,
+          "confidence": 0.3,
+          "correctAtHalf": true
+        }
+      ],
+      "usefulTotal": 6,
+      "usefulRetained": 6,
+      "usefulSuppressed": 0,
+      "unnecessaryAvoided": 4,
+      "unnecessaryTotal": 6,
+      "sweep": [
+        {
+          "confidence": 0.5,
+          "n": 8,
+          "precision": 0.75,
+          "coverage": 0.6666666666666666
+        },
+        {
+          "confidence": 0.6,
+          "n": 7,
+          "precision": 0.8571428571428571,
+          "coverage": 0.5833333333333334
+        },
+        {
+          "confidence": 0.7,
+          "n": 7,
+          "precision": 0.8571428571428571,
+          "coverage": 0.5833333333333334
+        },
+        {
+          "confidence": 0.75,
+          "n": 7,
+          "precision": 0.8571428571428571,
+          "coverage": 0.5833333333333334
+        },
+        {
+          "confidence": 0.8,
+          "n": 6,
+          "precision": 0.8333333333333334,
+          "coverage": 0.5
+        },
+        {
+          "confidence": 0.85,
+          "n": 6,
+          "precision": 0.8333333333333334,
+          "coverage": 0.5
+        },
+        {
+          "confidence": 0.9,
+          "n": 6,
+          "precision": 0.8333333333333334,
+          "coverage": 0.5
+        },
+        {
+          "confidence": 0.95,
+          "n": 6,
+          "precision": 0.8333333333333334,
+          "coverage": 0.5
+        }
+      ],
+      "recommendedConfidence": null
+    },
+    "entity": {
+      "scores": [
+        {
+          "caseId": "ent-01",
+          "expected": "rfi-031-menning",
+          "choice": "rfi-031-menning",
+          "confidence": 0.96,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "ent-02",
+          "expected": "del-102-menning",
+          "choice": "del-102-menning",
+          "confidence": 1,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "ent-03",
+          "expected": "task-102-menning",
+          "choice": "del-102-menning",
+          "confidence": 0.31,
+          "correct": false,
+          "acceptable": false
+        },
+        {
+          "caseId": "ent-04",
+          "expected": "risk-07-menning",
+          "choice": "risk-07-menning",
+          "confidence": 0.7,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "ent-05",
+          "expected": "rfi-008-olgerd",
+          "choice": "rfi-008-olgerd",
+          "confidence": 0.79,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "ent-06",
+          "expected": "task-401-g9",
+          "choice": "task-401-g9",
+          "confidence": 0.59,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "ent-07",
+          "expected": "task-201-austurvoll",
+          "choice": "task-201-austurvoll",
+          "confidence": 0.95,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "ent-08",
+          "expected": "none",
+          "choice": "none",
+          "confidence": 0.68,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "ent-09",
+          "expected": "ambiguous",
+          "choice": "ambiguous",
+          "confidence": 0.86,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "ent-10",
+          "expected": "rfi-031-menning",
+          "choice": "rfi-031-menning",
+          "confidence": 0.66,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "ent-11",
+          "expected": "none",
+          "choice": "none",
+          "confidence": 0.99,
+          "correct": true,
+          "acceptable": true
+        }
+      ],
+      "correct": 10,
+      "correctNone": 2,
+      "correctAmbiguous": 1,
+      "wrong": 1
+    },
+    "rfi": {
+      "scores": [
+        {
+          "caseId": "rfi-01",
+          "expected": "answer",
+          "choice": "answer",
+          "confidence": 1,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "rfi-02",
+          "expected": "partial",
+          "choice": "partial",
+          "confidence": 1,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "rfi-03",
+          "expected": "acknowledgment",
+          "choice": "acknowledgment",
+          "confidence": 0.98,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "rfi-04",
+          "expected": "request",
+          "choice": "request",
+          "confidence": 0.97,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "rfi-05",
+          "expected": "tentative",
+          "choice": "tentative",
+          "confidence": 0.88,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "rfi-06",
+          "expected": "answer",
+          "choice": "answer",
+          "confidence": 0.99,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "rfi-07",
+          "expected": "none",
+          "choice": "acknowledgment",
+          "confidence": 0.83,
+          "correct": false,
+          "acceptable": false
+        },
+        {
+          "caseId": "rfi-08",
+          "expected": "none",
+          "choice": "none",
+          "confidence": 0.89,
+          "correct": true,
+          "acceptable": true
+        }
+      ],
+      "answerPrecision": 1,
+      "answerRecall": 1,
+      "falseAnswers": 0,
+      "falsePartials": 0
+    },
+    "date": {
+      "scores": [
+        {
+          "caseId": "date-01",
+          "expected": "confirmed",
+          "choice": "confirmed",
+          "confidence": 1,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "date-02",
+          "expected": "tentative",
+          "choice": "tentative",
+          "confidence": 1,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "date-03",
+          "expected": "tentative",
+          "choice": "tentative",
+          "confidence": 0.49,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "date-04",
+          "expected": "tentative",
+          "choice": "tentative",
+          "confidence": 1,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "date-05",
+          "expected": "tentative",
+          "choice": "tentative",
+          "confidence": 1,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "date-06",
+          "expected": "confirmed",
+          "choice": "confirmed",
+          "confidence": 0.48,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "date-07",
+          "expected": "tentative",
+          "choice": "tentative",
+          "confidence": 0.97,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "date-08",
+          "expected": "absent",
+          "choice": "tentative",
+          "confidence": 0.27,
+          "correct": false,
+          "acceptable": true
+        },
+        {
+          "caseId": "date-09",
+          "expected": "confirmed",
+          "choice": "confirmed",
+          "confidence": 0.93,
+          "correct": true,
+          "acceptable": true
+        },
+        {
+          "caseId": "date-10",
+          "expected": "absent",
+          "choice": "tentative",
+          "confidence": 0.93,
+          "correct": false,
+          "acceptable": true
+        }
+      ],
+      "confusion": {
+        "confirmed": {
+          "confirmed": 3
+        },
+        "tentative": {
+          "tentative": 5
+        },
+        "absent": {
+          "tentative": 2
+        }
+      }
+    },
+    "calibration": [
+      {
+        "family": "project_association",
+        "bucket": "0.70-0.79",
+        "n": 1,
+        "correct": 1,
+        "accuracy": 1
+      },
+      {
+        "family": "project_association",
+        "bucket": "0.80-0.89",
+        "n": 1,
+        "correct": 1,
+        "accuracy": 1
+      },
+      {
+        "family": "project_association",
+        "bucket": "0.90-0.94",
+        "n": 2,
+        "correct": 1,
+        "accuracy": 0.5
+      },
+      {
+        "family": "project_association",
+        "bucket": "0.95-1.00",
+        "n": 7,
+        "correct": 6,
+        "accuracy": 0.8571428571428571
+      },
+      {
+        "family": "needs_gemini",
+        "bucket": "0.50-0.59",
+        "n": 1,
+        "correct": 0,
+        "accuracy": 0
+      },
+      {
+        "family": "needs_gemini",
+        "bucket": "0.70-0.79",
+        "n": 1,
+        "correct": 1,
+        "accuracy": 1
+      },
+      {
+        "family": "needs_gemini",
+        "bucket": "0.95-1.00",
+        "n": 6,
+        "correct": 5,
+        "accuracy": 0.8333333333333334
+      },
+      {
+        "family": "entity_narrowing",
+        "bucket": "0.50-0.59",
+        "n": 1,
+        "correct": 1,
+        "accuracy": 1
+      },
+      {
+        "family": "entity_narrowing",
+        "bucket": "0.60-0.69",
+        "n": 2,
+        "correct": 2,
+        "accuracy": 1
+      },
+      {
+        "family": "entity_narrowing",
+        "bucket": "0.70-0.79",
+        "n": 2,
+        "correct": 2,
+        "accuracy": 1
+      },
+      {
+        "family": "entity_narrowing",
+        "bucket": "0.80-0.89",
+        "n": 1,
+        "correct": 1,
+        "accuracy": 1
+      },
+      {
+        "family": "entity_narrowing",
+        "bucket": "0.95-1.00",
+        "n": 4,
+        "correct": 4,
+        "accuracy": 1
+      },
+      {
+        "family": "rfi_answer",
+        "bucket": "0.80-0.89",
+        "n": 3,
+        "correct": 2,
+        "accuracy": 0.6666666666666666
+      },
+      {
+        "family": "rfi_answer",
+        "bucket": "0.95-1.00",
+        "n": 5,
+        "correct": 5,
+        "accuracy": 1
+      },
+      {
+        "family": "date_firmness",
+        "bucket": "0.90-0.94",
+        "n": 2,
+        "correct": 1,
+        "accuracy": 0.5
+      },
+      {
+        "family": "date_firmness",
+        "bucket": "0.95-1.00",
+        "n": 5,
+        "correct": 5,
+        "accuracy": 1
+      }
+    ],
+    "latency": {
+      "n": 66,
+      "medianMs": 309,
+      "p95Ms": 401,
+      "maxMs": 701
+    },
+    "usage": {
+      "inputTokens": 46821,
+      "outputTokens": 5688,
+      "costUsd": 0.0019664820000000003,
+      "meanCostUsd": 0.000029795181818181823
+    },
+    "failures": []
+  }
+}

@@ -34,6 +34,7 @@ import type { ProjectPulseOutput, PulseItem } from '../../lib/skills';
 import { ipc } from '../../lib/ipc';
 import { toolExecutor } from '../../lib/toolExecutor';
 import { formatDate, formatDateTime } from '../../lib/dateFormat';
+import { loadLatestProjectPulse, saveLatestProjectPulse } from '../../lib/pulseStore';
 
 /** Entity type → the project tab that shows that record. The app's existing routes. */
 const ENTITY_TAB: Record<string, string> = {
@@ -68,6 +69,19 @@ export const ProjectPulseCard: React.FC<ProjectPulseCardProps> = ({ projectId })
   const [scheduling, setScheduling] = React.useState(false);
   const [scheduled, setScheduled] = React.useState<{ id: string; fireAt: number } | null>(null);
 
+  // The last successful Pulse survives navigation now: the result is persisted
+  // per project and restored on mount, and the Morning Briefing reads the same
+  // record for its headline instead of re-running a review per project.
+  React.useEffect(() => {
+    let cancelled = false;
+    void loadLatestProjectPulse(projectId).then((stored) => {
+      if (!cancelled && stored?.output) setResult(stored.output);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
   // Is a weekly Pulse already scheduled for this project? A second one would be
   // a duplicate responsibility, exactly like a second Mission on one row.
   React.useEffect(() => {
@@ -98,6 +112,9 @@ export const ProjectPulseCard: React.FC<ProjectPulseCardProps> = ({ projectId })
       const outcome = await runSkill<ProjectPulseOutput>(PROJECT_PULSE_SKILL_ID, {}, { projectId, source: 'interactive' });
       if (outcome.ok) {
         setResult(outcome.output);
+        // Persist AFTER the result is validated — the store is for a review that
+        // actually produced something, never for a failed run.
+        void saveLatestProjectPulse(projectId, outcome.output);
       } else {
         // Truthful failure — never a success-shaped Pulse for a review that did
         // not produce a validated result.

@@ -1,0 +1,18 @@
+{
+  "title": "Góðan dag",
+  "sinceYesterday": "Frá því í gær",
+  "emailsProcessed": "{{n}} verkefnapóstar unnir",
+  "meetingsReviewed": "{{n}} fundir yfirfarnir",
+  "changesDetected": "{{n}} breytingar á verkefnum fundust",
+  "nothingChanged": "Ekkert nýtt barst frá því í gær.",
+  "needsAttention": "Þarf athygli",
+  "classificationNeeded": "{{n}} skilaboð vantar verkefni",
+  "responsibilities": "Ábyrgð Atlas",
+  "responsibilityNeedsAttention": "{{n}} þurfa athygli",
+  "responsibilityMonitoring": "{{n}} í eftirliti",
+  "today": "Í dag",
+  "noMeetings": "Engir fundir í dag",
+  "openRisks": "{{n}} opin áhættur í verkefnunum",
+  "pulseHeading": "Nýjustu verkefnayfirferðir",
+  "loading": "Set saman yfirlitið…"
+}

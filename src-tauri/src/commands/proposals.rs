@@ -40,11 +40,23 @@ use crate::database;
 pub struct AtlasActionProposal {
     pub id: String,
     pub project_id: Option<String>,
-    /// The Mission that raised it.
+    /// `mission` | `communication` — WHICH producer raised this proposal.
+    ///
+    /// Mission proposals keep their exact existing meaning; every row that
+    /// existed before this column defaults to `mission`, and Mission listing
+    /// filters on it. A communication proposal has no Mission (its
+    /// `commitment_id` is the source communication instead), which is why the
+    /// create command validates the two shapes separately rather than pretending
+    /// a Mission exists.
+    pub source_kind: String,
+    /// The Mission that raised it; the source communication id otherwise.
     pub commitment_id: String,
     pub mission_kind: String,
     /// The Activity attention item it belongs to, when there is one.
     pub source_activity_id: String,
+    /// The communication this proposal was drawn from ('' for Mission proposals).
+    /// This is what `Open email` / `Open meeting` resolves against.
+    pub source_communication_id: String,
     /// SEMANTIC capability (`create_follow_up_task`) — what the Mission asked for.
     pub action_type: String,
     /// CANONICAL tool (`create_task`) — what application policy translated it to.
@@ -52,6 +64,8 @@ pub struct AtlasActionProposal {
     /// The exact frozen arguments. Approval binds these, and nothing regenerates them.
     pub tool_args: String,
     pub reason: String,
+    /// The supporting excerpt from the source, so the card can show what Atlas saw.
+    pub evidence_text: String,
     pub target_type: String,
     pub target_id: String,
     /// `pending` | `approved` | `applied` | `denied` | `failed` | `expired`
@@ -81,13 +95,16 @@ fn map_proposal(row: &rusqlite::Row) -> rusqlite::Result<AtlasActionProposal> {
     Ok(AtlasActionProposal {
         id: row.get("id")?,
         project_id: row.get("project_id")?,
+        source_kind: row.get("source_kind")?,
         commitment_id: row.get("commitment_id")?,
         mission_kind: row.get("mission_kind")?,
         source_activity_id: row.get("source_activity_id")?,
+        source_communication_id: row.get("source_communication_id")?,
         action_type: row.get("action_type")?,
         tool_name: row.get("tool_name")?,
         tool_args: row.get("tool_args")?,
         reason: row.get("reason")?,
+        evidence_text: row.get("evidence_text")?,
         target_type: row.get("target_type")?,
         target_id: row.get("target_id")?,
         status: row.get("status")?,
@@ -106,20 +123,42 @@ fn fetch_one(conn: &rusqlite::Connection, sql: &str, param: &str) -> Result<Atla
 
 /// Record one proposal. Idempotent by `dedupeKey`, so a Mission that reevaluates
 /// while it stays `needs_attention` cannot raise the same proposal again.
+///
+/// Two producers are supported and validated SEPARATELY, because they carry
+/// different identity: a Mission proposal is bound to a Mission
+/// (`commitmentId`), a communication proposal to the evidence it was drawn
+/// from (`sourceCommunicationId`). Requiring a Mission id for the second would
+/// force a fabricated commitment, which is exactly the kind of invented
+/// identity this whole subsystem exists to prevent.
 #[command]
 pub fn atlas_proposal_create(data: serde_json::Value) -> Result<AtlasActionProposal, String> {
     let action_type = str_field(&data, "actionType", "");
     let tool_name = str_field(&data, "toolName", "");
+    let source_kind = str_field(&data, "sourceKind", "mission");
+    if source_kind != "mission" && source_kind != "communication" {
+        return Err("sourceKind must be 'mission' or 'communication'".to_string());
+    }
     let commitment_id = str_field(&data, "commitmentId", "");
-    if action_type.is_empty() || tool_name.is_empty() || commitment_id.is_empty() {
-        return Err("actionType, toolName and commitmentId are required".to_string());
+    let source_communication_id = str_field(&data, "sourceCommunicationId", "");
+    if action_type.is_empty() || tool_name.is_empty() {
+        return Err("actionType and toolName are required".to_string());
+    }
+    if source_kind == "mission" && commitment_id.is_empty() {
+        return Err("commitmentId is required for a Mission proposal".to_string());
+    }
+    if source_kind == "communication" && source_communication_id.is_empty() {
+        return Err("sourceCommunicationId is required for a communication proposal".to_string());
     }
     let dedupe_key = {
         let supplied = str_field(&data, "dedupeKey", "");
         if !supplied.is_empty() {
             supplied
         } else {
-            format!("{}|{}|{}", action_type, commitment_id, str_field(&data, "occurrenceId", ""))
+            // Structural identity per producer. A communication proposal is
+            // identified by the SOURCE MESSAGE, not by the Mission string it does
+            // not have — so re-analysis of one message cannot duplicate it.
+            let scope = if source_kind == "communication" { source_communication_id.clone() } else { commitment_id.clone() };
+            format!("{}|{}|{}", action_type, scope, str_field(&data, "occurrenceId", ""))
         }
     };
 
@@ -127,9 +166,11 @@ pub fn atlas_proposal_create(data: serde_json::Value) -> Result<AtlasActionPropo
     let proposal = AtlasActionProposal {
         id: format!("prop_{}_{}", now, uuid::Uuid::new_v4().simple()),
         project_id: data.get("projectId").and_then(|v| v.as_str()).map(|s| s.to_string()),
+        source_kind,
         commitment_id,
         mission_kind: str_field(&data, "missionKind", ""),
         source_activity_id: str_field(&data, "sourceActivityId", ""),
+        source_communication_id,
         action_type,
         tool_name,
         tool_args: match data.get("toolArgs") {
@@ -138,6 +179,11 @@ pub fn atlas_proposal_create(data: serde_json::Value) -> Result<AtlasActionPropo
             None => "{}".to_string(),
         },
         reason: str_field(&data, "reason", ""),
+        evidence_text: match data.get("evidenceText") {
+            Some(v) if v.is_string() => v.as_str().unwrap_or("").chars().take(500).collect(),
+            Some(v) => v.to_string().chars().take(500).collect(),
+            None => String::new(),
+        },
         target_type: str_field(&data, "targetType", ""),
         target_id: str_field(&data, "targetId", ""),
         status: "pending".to_string(),
@@ -150,12 +196,12 @@ pub fn atlas_proposal_create(data: serde_json::Value) -> Result<AtlasActionPropo
     };
 
     database::execute(
-        "INSERT OR IGNORE INTO atlas_action_proposals (id, project_id, commitment_id, mission_kind, source_activity_id, action_type, tool_name, tool_args, reason, target_type, target_id, status, dedupe_key, created_at, approved_at, applied_at, failed_at, failure_reason) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+        "INSERT OR IGNORE INTO atlas_action_proposals (id, project_id, source_kind, commitment_id, mission_kind, source_activity_id, source_communication_id, action_type, tool_name, tool_args, reason, evidence_text, target_type, target_id, status, dedupe_key, created_at, approved_at, applied_at, failed_at, failure_reason) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
         &[
-            &proposal.id, &proposal.project_id, &proposal.commitment_id, &proposal.mission_kind,
-            &proposal.source_activity_id, &proposal.action_type, &proposal.tool_name,
-            &proposal.tool_args, &proposal.reason, &proposal.target_type, &proposal.target_id,
+            &proposal.id, &proposal.project_id, &proposal.source_kind, &proposal.commitment_id, &proposal.mission_kind,
+            &proposal.source_activity_id, &proposal.source_communication_id, &proposal.action_type, &proposal.tool_name,
+            &proposal.tool_args, &proposal.reason, &proposal.evidence_text, &proposal.target_type, &proposal.target_id,
             &proposal.status, &proposal.dedupe_key, &proposal.created_at,
             &proposal.approved_at, &proposal.applied_at, &proposal.failed_at, &proposal.failure_reason,
         ],
@@ -178,11 +224,17 @@ pub fn atlas_proposal_get(id: String) -> Result<Option<AtlasActionProposal>, Str
 }
 
 /// Proposals for one project (or the workspace), newest first.
+///
+/// `source_kind` keeps the two producers from bleeding into each other's lists,
+/// and `dedupe_prefix` is how the communication side finds "is there already a
+/// pending proposal about this entity and field?" without loading every row.
 #[command]
 pub fn atlas_proposal_list(
     project_id: Option<String>,
     status: Option<String>,
     limit: Option<i64>,
+    source_kind: Option<String>,
+    dedupe_prefix: Option<String>,
 ) -> Result<Vec<AtlasActionProposal>, String> {
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
@@ -194,13 +246,35 @@ pub fn atlas_proposal_list(
     if status.is_some() {
         sql.push_str(" AND status = ?2");
     }
-    sql.push_str(" ORDER BY created_at DESC LIMIT ?3");
+    if source_kind.is_some() {
+        sql.push_str(" AND source_kind = ?3");
+    }
+    if let Some(prefix) = dedupe_prefix.as_deref() {
+        if !prefix.trim().is_empty() {
+            sql.push_str(" AND dedupe_key LIKE ?4");
+        }
+    }
+    sql.push_str(" ORDER BY created_at DESC LIMIT ?5");
     let limit = limit.unwrap_or(50).clamp(1, 200);
+
+    // `LIKE` is case-insensitive for ASCII in SQLite; the key is machine-built
+    // lower-case, so the prefix is escaped for its ONE metacharacter rather than
+    // left to match more than the caller asked for.
+    let prefix = match dedupe_prefix {
+        Some(p) => format!("{}%", p.replace('%', "\\%").replace('_', "\\_")),
+        None => String::new(),
+    };
 
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(
-            rusqlite::params![project_id.unwrap_or_default(), status.unwrap_or_default(), limit],
+            rusqlite::params![
+                project_id.unwrap_or_default(),
+                status.unwrap_or_default(),
+                source_kind.unwrap_or_default(),
+                prefix,
+                limit
+            ],
             map_proposal,
         )
         .map_err(|e| e.to_string())?;
@@ -282,4 +356,206 @@ pub fn atlas_proposal_expire(id: String, reason: String) -> Result<bool, String>
     )
     .map_err(|e| e.to_string())?;
     Ok(rows > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Real on-disk SQLite: the exactly-once property being extended here lives
+    //! in a UNIQUE INDEX and in the ADD COLUMN migration, neither of which a pure
+    //! helper test can observe. Run serially (`--test-threads=1`).
+    use super::*;
+    use crate::commands::communications::communication_upsert;
+    use crate::database;
+
+    fn init_test_db(name: &str) {
+        let path_buf =
+            std::env::temp_dir().join(format!("gn_proposals_{}_{}.db", name, std::process::id()));
+        let path = path_buf.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        database::init_database(path).expect("init db");
+    }
+
+    fn create(data: serde_json::Value) -> Result<AtlasActionProposal, String> {
+        atlas_proposal_create(data)
+    }
+
+    /// A Mission proposal still requires a Mission — the existing contract is
+    /// untouched by adding a second producer.
+    #[test]
+    fn a_mission_proposal_still_requires_a_commitment() {
+        init_test_db("mission");
+        let err = create(serde_json::json!({
+            "actionType": "create_follow_up_task",
+            "toolName": "create_task",
+            "toolArgs": { "title": "x" },
+        }));
+        assert!(err.is_err());
+    }
+
+    /// A communication proposal needs its evidence, not a Mission.
+    #[test]
+    fn a_communication_proposal_requires_its_source() {
+        init_test_db("comm");
+        let err = create(serde_json::json!({
+            "sourceKind": "communication",
+            "actionType": "rfi_answer",
+            "toolName": "update_rfi",
+        }));
+        assert!(err.is_err(), "a communication proposal with no source is refused");
+    }
+
+    /// The whole point: a communication-originated proposal is durable, carries
+    /// its evidence and is idempotent per source message.
+    #[test]
+    fn a_communication_proposal_is_created_idempotently_and_carries_its_evidence() {
+        init_test_db("created");
+        // `project_id` is a real foreign key on this table too.
+        database::execute(
+            "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES ('p1', 'Project p1', 'active', 1, 1)",
+            &[],
+        )
+        .expect("insert project");
+        let mut ids = vec![];
+        for _ in 0..3 {
+            let p = create(serde_json::json!({
+                "sourceKind": "communication",
+                "sourceCommunicationId": "comm_1",
+                "projectId": "p1",
+                "actionType": "rfi_answer",
+                "toolName": "update_rfi",
+                "toolArgs": { "id": "rfi_1", "status": "answered" },
+                "reason": "The answer to RFI-031 is in this email.",
+                "evidenceText": "\"this answers the question regarding RFI-031\"",
+                "targetType": "rfi",
+                "targetId": "rfi_1",
+            }))
+            .unwrap();
+            ids.push(p.id);
+        }
+        assert_eq!(ids[0], ids[1]);
+        assert_eq!(ids[1], ids[2], "re-analysis of one message cannot duplicate its proposal");
+
+        let stored = atlas_proposal_get(ids[0].clone()).unwrap().unwrap();
+        assert_eq!(stored.source_kind, "communication");
+        assert_eq!(stored.source_communication_id, "comm_1");
+        assert_eq!(stored.commitment_id, "");
+        assert!(stored.evidence_text.contains("RFI-031"));
+    }
+
+    /// Mission listing and communication listing never see each other's rows.
+    #[test]
+    fn listings_can_be_separated_by_source_kind() {
+        init_test_db("kinds");
+        create(serde_json::json!({
+            "actionType": "create_follow_up_task",
+            "toolName": "create_task",
+            "commitmentId": "mission_1",
+            "missionKind": "rfi_resolution",
+        }))
+        .unwrap();
+        create(serde_json::json!({
+            "sourceKind": "communication",
+            "sourceCommunicationId": "comm_9",
+            "actionType": "rfi_answer",
+            "toolName": "update_rfi",
+        }))
+        .unwrap();
+
+        let missions = atlas_proposal_list(None, None, Some(50), Some("mission".into()), None).unwrap();
+        let comms = atlas_proposal_list(None, None, Some(50), Some("communication".into()), None).unwrap();
+        assert_eq!(missions.len(), 1);
+        assert_eq!(comms.len(), 1);
+        assert_eq!(missions[0].commitment_id, "mission_1");
+        assert_eq!(comms[0].source_communication_id, "comm_9");
+    }
+
+    /// Superseding: a newer value for the same entity+field must be able to
+    /// replace a pending proposal without colliding with it, and must not be
+    /// silently swallowed by a TERMINAL row's dedupe key (which is why the
+    /// communication side occurrence-scopes its keys).
+    #[test]
+    fn a_superseded_pending_proposal_expires_and_the_new_value_lands() {
+        init_test_db("supersede");
+        let thursday = create(serde_json::json!({
+            "sourceKind": "communication",
+            "sourceCommunicationId": "comm_a",
+            "actionType": "deliverable_date_change",
+            "toolName": "update_deliverable",
+            "dedupeKey": "communication|update_deliverable|deliverable:d1|2026-09-24",
+            "toolArgs": { "id": "d1", "plannedDue": 1_800_000_000_000i64 },
+        }))
+        .unwrap();
+        assert_eq!(thursday.status, "pending");
+
+        // The correction arrives: expire the superseded one, raise the new value.
+        assert!(atlas_proposal_expire(thursday.id.clone(), "superseded by newer information".into()).unwrap());
+        let friday = create(serde_json::json!({
+            "sourceKind": "communication",
+            "sourceCommunicationId": "comm_b",
+            "actionType": "deliverable_date_change",
+            "toolName": "update_deliverable",
+            "dedupeKey": "communication|update_deliverable|deliverable:d1|2026-09-25",
+            "toolArgs": { "id": "d1", "plannedDue": 1_800_086_400_000i64 },
+        }))
+        .unwrap();
+        assert_eq!(friday.status, "pending");
+
+        let stored_thursday = atlas_proposal_get(thursday.id.clone()).unwrap().unwrap();
+        assert_eq!(stored_thursday.status, "expired");
+        assert!(stored_thursday.failure_reason.contains("superseded"));
+
+        let pending = atlas_proposal_list(None, Some("pending".into()), Some(50), Some("communication".into()), None).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].id, friday.id, "only Friday can be approved");
+    }
+
+    /// Once a proposal is applied, the SAME value arriving again must be able to
+    /// raise a new decision point rather than being swallowed by the old key.
+    /// The communication side does that by occurrence-scoping; this pins the
+    /// underlying behaviour it relies on.
+    #[test]
+    fn a_new_occurrence_after_an_applied_proposal_is_not_swallowed() {
+        init_test_db("afterapply");
+        let first = create(serde_json::json!({
+            "sourceKind": "communication",
+            "sourceCommunicationId": "comm_1",
+            "actionType": "rfi_answer",
+            "toolName": "update_rfi",
+            "dedupeKey": "communication|update_rfi|rfi:r1|answered|comm_1",
+        }))
+        .unwrap();
+        assert!(atlas_proposal_claim(first.id.clone()).unwrap());
+        assert!(atlas_proposal_mark_applied(first.id.clone()).unwrap());
+
+        let second = create(serde_json::json!({
+            "sourceKind": "communication",
+            "sourceCommunicationId": "comm_2",
+            "actionType": "rfi_answer",
+            "toolName": "update_rfi",
+            "dedupeKey": "communication|update_rfi|rfi:r1|answered|comm_2",
+        }))
+        .unwrap();
+        assert_ne!(second.id, first.id);
+        assert_eq!(second.status, "pending");
+    }
+
+    /// The database is the dedup boundary, so a duplicated ingest of the
+    /// communication the proposal points at cannot multiply the proposal.
+    #[test]
+    fn proposal_identity_survives_a_repeated_communication_ingest() {
+        init_test_db("ingest");
+        for _ in 0..3 {
+            communication_upsert(serde_json::json!({
+                "provider": "outlook",
+                "externalId": "ENTRY-X",
+                "kind": "email",
+                "subject": "RFI-031",
+                "bodyText": "svar",
+                "timestamp": 1_700_000_000_000i64,
+            }))
+            .unwrap();
+        }
+        let list = crate::commands::communications::communication_list(None, None, None, None, Some(10)).unwrap();
+        assert_eq!(list.len(), 1);
+    }
 }

@@ -45,6 +45,8 @@ import { tauriAdapter } from '../lib/tauriAdapter';
 import { useToast } from '../components/ui/toast';
 import { HandoverDialog } from '../components/project/HandoverDialog';
 import { MorningBriefBanner } from '../components/ai/MorningBriefBanner';
+import { MorningBriefingCard } from '../components/dashboard/MorningBriefingCard';
+import { ProjectIntelligencePanel } from '../components/communications/ProjectIntelligencePanel';
 import { useProjectHealthStore } from '../store/useProjectHealthStore';
 import { cn } from '@/shared/utils/cn';
 import { formatDate } from '../lib/dateFormat';
@@ -196,6 +198,11 @@ export function Dashboard() {
       {/* Morning brief auto-generated on app startup */}
       <MorningBriefBanner />
 
+      {/* Live Communications Intelligence: what arrived since yesterday, what it
+          changed, and what Atlas has already proposed. Counted from real rows —
+          no score, no synthesised judgement. */}
+      <MorningBriefingCard />
+
       {/* ── Header ── */}
       <div className="flex justify-between items-start">
         <div>
@@ -342,6 +349,9 @@ export function Dashboard() {
 
       {/* ── Autonomous Agent Panel ── */}
       <AutonomousAgentPanel />
+
+      {/* ── New project information: what Atlas read, understood, and proposes ── */}
+      <ProjectIntelligencePanel />
 
       <div className="h-px bg-border/40" />
 

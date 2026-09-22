@@ -21,6 +21,7 @@ approval gate, `toolExecutor`, and the existing register UI.
 | 2 | [RFI Resolution Control](#2-rfi-resolution-control) | ✅ Shipped | **READY FOR DAILY USE** | `3.60.0` |
 | 3 | [Project Pulse](#3-project-pulse) | ✅ Shipped | **READY FOR DAILY USE** | `3.61.0` |
 | 4 | [Atlas Project Onboarding](#4-atlas-project-onboarding) | ✅ Shipped | **READY FOR DAILY USE** | `3.62.0` |
+| 5 | [Live Communications Intelligence](#5-live-communications-intelligence) | ✅ Shipped | **READY WITH CONNECTION LIMITATION** | `3.63.1` |
 
 Verdicts are product judgements, each backed by a native end-to-end run against the shipped desktop
 app (real IPC, real SQLite, real UI) — see `docs/BUILD_STATUS.md` for the gate evidence.
@@ -403,10 +404,252 @@ Built in code from the project's own registers; no model is involved at any poin
 
 ---
 
+## 5. Live Communications Intelligence
+
+> Atlas reads your inbox and calendar, and proposes what the project record should say.
+
+**This is a product layer, not a Mission workflow** — it is the first thing in the app that
+*observes* rather than being asked. It still composes the frozen primitives exactly as the four
+workflows above do: bounded inference → a durable proposal → human approval → `toolExecutor` →
+`wasApplied()` → Activity. Nothing in it writes without a PM decision.
+
+### The product gap it closes
+
+Every previous Atlas capability was **pull**: a button on a row, or a question typed into chat. The
+loop could read the registers, and the inbox watcher could match a message to a project and put its
+text in front of the planning cycle — but nothing turned "the consultant just answered RFI-031"
+into a **proposed register change with its evidence attached**, and nothing survived the turn that
+read it. This layer makes the app ambient: incoming communication is ingested once, associated with
+a project deterministically, analysed in one bounded cloud call, and left as either a proposed
+update the PM approves or information worth knowing.
+
+### The authority chain (unchanged from the Foundation)
+
+```text
+external evidence → canonical project association → canonical entity association
+  → bounded inference → structured proposed changes → human approval
+  → existing toolExecutor → wasApplied() → Activity
+```
+
+No second executor, no second approval system, no second Activity writer, no new provider router,
+no workers, no Mission-engine change. Two of the Foundation's invariants do the load-bearing work
+here: **capability is code-owned** (the model never names a tool or computes a date) and
+**`wasApplied()` is mutation truth** (a refused write is never narrated as a success).
+
+### Supported sources
+
+| Source | How | Status |
+|---|---|---|
+| Classic Outlook inbox | `scripts/outlook_inbox.ps1` over COM, read-only, launched by `outlook_fetch_inbox` | **Live** |
+| Classic Outlook calendar | `scripts/outlook_calendar.ps1` over COM, read-only, launched by `outlook_fetch_calendar` | **Live** |
+| New Outlook (`olk.exe`) | — | **Unsupported and unsupportable**: it is a web wrapper with no COM/MAPI surface |
+| Microsoft Graph / OAuth | — | **Not built.** Classic Outlook is the product's integration; adding Graph is a future workflow with its own consent design, not a v1 detail |
+| IMAP, `.eml`/`.msg` import | — | **Not built** |
+
+Reading is **strictly read-only**: no send, no reply, no forward, no move, no mark-as-read, no
+meeting creation or edit. The scripts have no code path for any of it, and the feature's own
+`communication_*` commands only ever touch the app's own database.
+
+### Sync behaviour
+
+- **Cadence** — the existing autonomous cycle's watcher floor (`inboxWatchMinutes` /
+  `calendarWatchMinutes`, default 30 min, minimum 10). No second timer framework: the pipeline runs
+  inside `AutonomousAgent.tickInterval`, immediately after the watchers, and is guarded against
+  overlapping itself.
+- **Incremental, and provably lossless (v3.63.1)** — the Outlook reader is **paged**, and the
+  cursor is a coverage boundary rather than a clock. `lastInboxSyncAt` means: every message in the
+  window at or before it that the source promised to expose has been ingested. A page returns at
+  most 40 messages in `(ReceivedTime desc, EntryID desc)` order with a continuation cursor; the
+  catch-up keeps that continuation in `app_state.communication_sync_state` and reads on until a
+  batch reports the window floor was reached with no remainder. Only then does the cursor advance —
+  to the window's fixed upper bound, never to `now`. A reader cap, a provider error, a failed row
+  write or the per-cycle ceiling (4 batches / 240 records) all leave a durable
+  `catch_up_incomplete` record and resume next cycle. **A cap is never silent, and no gap is
+  truncated at seven days**: the window floor is the safe cursor however far back it is.
+- **First sync** — with no cursor at all (fresh install, lost `app_state`) the reader takes a
+  bounded recent window and starts the cursor there, rather than replaying a mailbox.
+- **Restart recovery** — the cursor and the pending continuation are in the database, never in
+  memory or localStorage. A missed window runs at the next opportunity.
+- **Exactly-once** — enforced at the persistence boundary by a **UNIQUE index on
+  `(provider, external_id)`** (Outlook `EntryID`). Ten reads of one message are one row. The cursor
+  is an optimisation, not the guarantee: losing it costs a wider re-read and produces no duplicates.
+  Every window also starts five minutes before the cursor, so a message landing on the boundary is
+  re-read (harmless) rather than missed (permanent).
+- **Thread identity** — `ConversationID` for mail, `GlobalAppointmentID` for a recurring meeting.
+- **Calendar** — the forward window (now → +14 days) is re-read on every poll and paged to
+  completion within one poll, so a busy fortnight cannot hide its later meetings behind the
+  reader's 50-item cap. It has no advancing cursor to protect, which is why a truncated read there
+  is retried rather than lost; Private/Confidential meetings are filtered inside the script, before
+  they can consume a page slot.
+
+### What is stored (§45)
+
+One row per external message in `communications` (schema v36): provider identity, thread identity,
+kind, subject, the normalized body (capped), sender, participants, timestamp, meeting end,
+project association + its evidence + its candidates, analysis state/version/result/error/attempts,
+dismissal, and a bounded `raw_metadata` (attachment **names**, unread flag, location — never the
+full provider payload, never attachment bytes). The proposal's own evidence excerpt lives on the
+proposal. Nothing is stored that the product does not use, and nothing external is mutated.
+
+### Project association
+
+Deterministic signals only — **no model call runs before an association is `trusted`**:
+
+1. a confirmed **thread** link (inherited from message to message);
+2. an explicit **project number**;
+3. a **full project name**;
+4. a **register reference** (`RFI-031`) resolved against real rows across projects;
+5. an **abbreviation** people actually type (`M-hús`);
+6. a known correspondent, or a distinctive word — recorded, never decisive.
+
+States: `trusted` · `ambiguous` · `unresolved` · `none`.
+
+- **Two projects matching the mail's OWN identification** (number/name/thread disagreeing) is
+  `ambiguous` and asks the PM. Nothing is inferred from an ambiguous message.
+- **One project named decides it**, even when another project happens to own the same register
+  reference: per-project RFI numbering restarts at 001 on every job, so two live projects holding an
+  `RFI-031` is the ordinary case. Refusing on that would ask a question about nearly every project
+  email. With no project named, two projects holding the reference **is** `ambiguous` — which is
+  where the isolation guarantee lives.
+- A weak signal alone is `unresolved`: recorded, never surfaced, never analysed. Most mail is noise,
+  and the surface is deliberately not a second inbox.
+- A user decision (`none`/project) outranks every signal and is never re-litigated.
+
+### Entity association and the bounded model contract
+
+After the project is `trusted`, the app builds a **candidate list from that project's real rows**
+(RFI by reference, deliverable by code, task/risk by title) and hands it to one cloud call — the
+frozen `OpenRouter → Gemini Direct` path on `Gemini 3.1 Flash-Lite`, cloud-only by design (the 4B is
+never asked to reason about a mailbox).
+
+The model returns **what it read**: a finding kind, a candidate id, a verbatim excerpt, a verbatim
+date phrase, a verbatim status word, a certainty. It never returns a tool name, never computes a
+date, and never invents an id. Then the app validates:
+
+| Check | Failure |
+|---|---|
+| Unknown finding kind | rejected |
+| Evidence missing, or not actually present in the message | rejected |
+| Entity id not in the candidate list | information only |
+| Date phrase unresolvable, or a month ("early October") | information only |
+| Status not in the register's vocabulary, or not a forward move | information only |
+| Certainty `watch`/`uncertain` | information only |
+| An RFI already answered/closed/rejected, a task already terminal | information only |
+
+**Dates are the app's arithmetic, never the model's** — resolved against the communication's own
+timestamp by `communications/dates.ts` (so "Thursday" in a year-old mail means that week), with the
+resolved value plus the original phrase both kept.
+
+### Proposed project updates (v1 scope)
+
+| Finding | Tool | Change |
+|---|---|---|
+| `rfi_answer` | `update_rfi` | status → `answered`/`closed` only |
+| `deliverable_date_change` | `update_deliverable` | `plannedDue` / `plannedStart` |
+| `task_date_change` | `update_task` | `dueDate` / `startDate` |
+| `task_status_change` | `update_task` | forward statuses only |
+| `new_action` | `create_task` | a new follow-up task |
+| `risk_signal` | `create_risk` | likelihood/impact are NOT model output (2×3 default) |
+
+`decision`, `commitment`, `schedule_impact` and `information_only` never become a mutation — a
+commitment the counterparty made is information, not work the PM owes.
+
+### Approval, staleness and contradiction
+
+- Approval runs `revalidateCommunicationProposal` **first**: the project, the row, and the change
+  must all still be real. A change that is already in effect, an RFI that is no longer awaiting a
+  response, a task that is already terminal → the proposal **expires with a truthful reason** and
+  the register is untouched.
+- Then the frozen chain: `claim()` (exactly-once) → `toolExecutor.execute` → `wasApplied()` → the
+  proposal is marked applied/failed → **Activity** carries the action and its source message.
+- **Deduplication** is structural: `communication|tool|row|field|value`. The same value said twice
+  raises one proposal; a *different* value **supersedes** the pending one (never mutated in place);
+  and a value that comes back after its predecessor was applied raises a NEW decision point rather
+  than being swallowed by the old dedupe key.
+
+### Meeting intelligence
+
+Supported content, in one bounded call with ≤2 earlier messages of thread context:
+**decisions** and **commitments** as information, **actions** as proposed tasks or task updates,
+**open questions** as information/watch, plus the same date and status validation.
+
+**A calendar entry with only a title, participants and a time is metadata** — it is used for project
+association and calendar display, and the analysis is not asked for outcomes it cannot have. In this
+repository the only meeting content that exists is what Outlook's own body/agenda field carries, plus
+minutes a user imports into the Meeting minutes register: **there is no transcript source, and none
+is implied.**
+
+### Communication triage UX
+
+**New project information** on the Dashboard (bilingual), three sections:
+
+1. **Needs classification** — which project is this for? One click per candidate, or *not
+   project-related* (remembered, never asked again). This is also one of the few things that
+   appears in the Inbox, and answering it clears that item.
+2. **Proposed updates** — one card per change: what Atlas proposes, from which message and sender,
+   the verbatim evidence, the live current value and the frozen proposed value, with
+   Approve / Decline / Open source / Open the row. Per-change, never all-or-nothing.
+3. **Information** — what Atlas understood that needs no decision.
+
+Nothing shows raw mail by volume. **Open source** opens the app's own communication detail (the
+message as read, its participants and every finding with its evidence) — no invented `outlook:` deep
+link.
+
+### Morning briefing
+
+A compact briefing on the Dashboard, composed from rows that already exist: communications
+processed since yesterday, changes detected, proposed updates awaiting a decision, messages needing
+a project, Mission responsibilities (needs attention vs monitoring), today's meetings, and the
+**latest stored Project Pulse headline** per project. Every number is counted; there is no score and
+no synthesised summary. It is deliberately not Project Pulse (that is a cross-register review) and it
+reuses Pulse's result rather than recomputing a snapshot.
+
+Project Pulse now also persists its latest successful result per project in `app_state`, which is
+what lets the briefing quote a headline for a project nobody is looking at — and it restores the
+result when the card remounts, closing the older "the Pulse disappears when I navigate" complaint.
+
+### Failure behaviour
+
+| Failure | What happens |
+|---|---|
+| Outlook closed / no COM | the poll is skipped and logged once; nothing is marked read or wrong |
+| No cloud provider, or offline | the message stays `pending`; deterministic association still runs; **no** local model is asked to reason about mail |
+| Invalid model output | rejected (or degraded to information) and retried next cycle |
+| Provider failure | up to 3 attempts, then `failed` and visible as such — bounded cost, no silent retry loop |
+| Ambiguous project | no analysis at all until the PM answers |
+| App closed | the next start catches up through the persisted cursor |
+
+### External-action boundary (unchanged and absolute)
+
+This release **may not** send, reply, forward, create, edit or delete anything in an external
+account, with or without approval. The pass is *read externally → propose internally*. External
+communication is a future workflow with its own authority design.
+
+### Measured, native and live
+
+`docs/BUILD_STATUS.md` carries the gate evidence for this release: the full suite, the eleven
+end-to-end scenarios in `communicationIntelligence.e2e.test.ts` (ingestion/exactly-once, ambiguity,
+isolation, approval, staleness, contradiction, meeting, briefing, noise, outage, decline), the native
+WebView2 harness additions, and the live-cloud measurement.
+
+### Deliberately not built
+
+- No outbound communication of any kind.
+- No attachment content analysis: attachment **names** are recorded, and the feature does not claim
+  what it cannot read. (The notebook's ingest pipeline can already OCR a PDF once a person uploads
+  it; that is a separate, explicit path.)
+- No Microsoft Graph, no MSAL, no second mailbox backend.
+- No mailbox-history backfill: the window is bounded by the cursor, and Atlas does not retro-analyse
+  a year of mail.
+- No auto-application, ever, in v1 — including for a finding a human would call obvious.
+- No transcript source, and no meeting-outcome inference from metadata.
+
+---
+
 ## Adding a workflow
 
 1. Check the foundation already owns the semantics (Mission type? domain event? status predicate?).
-2. If yes: the workflow is setup UX + display UX + tests. If no: **stop** and reconsider — do not
+2. If yes: the workflow is setup UX + display UX + tests. If no: **stop** and reconsider â€” do not
    extend the foundation to fit a workflow.
 3. Keep setup deterministic. A UI action that holds canonical state must never become an LLM
    request.

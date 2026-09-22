@@ -36,6 +36,14 @@
 import { tauriAdapter } from './tauriAdapter';
 import { appLog } from '../store/useLogStore';
 import { matchTextToProject, type ProjectRef } from './projectTextMatch';
+import {
+  INBOX_PAGE_SIZE,
+  runInboxSync,
+  type InboxBatchRequest,
+  type InboxBatchResult,
+  type InboxSyncOutcome,
+  type IngestResult,
+} from './communications/sync';
 
 export type { ProjectRef };
 
@@ -49,10 +57,14 @@ const TICKET_CAP = 200;
 
 export interface InboxMessage {
   entryId: string;
+  /** Outlook's own thread identity (ConversationID), when the reader supplies it. */
+  conversationId?: string;
   receivedAt: number;
   receivedText: string;
   senderName: string;
   senderEmail: string;
+  /** The provider's rendered recipient line, kept for participants. */
+  toRecipients?: string;
   subject: string;
   body: string;
   unread: boolean;
@@ -221,38 +233,118 @@ export interface InboxPollResult {
   scanned: number;
   newMessages: number;
   matches: InboxMatch[];
+  /**
+   * EVERY message the read returned, matched or not.
+   *
+   * The planner hand-off carries only project matches, but the communications
+   * ledger must not be limited to them: the association engine has signals this
+   * watcher's ranking deliberately does not use (a register reference, a thread
+   * already confirmed, another project's name in a digest), and an ambiguous
+   * message is exactly what the triage surface exists to ask about. Passing the
+   * raw list also keeps ONE Outlook read feeding both consumers.
+   */
+  messages: InboxMessage[];
+  /**
+   * The paged catch-up that produced `messages`. Its counters are the ingestion
+   * accounting (the rows are already persisted), and its `catchUpIncomplete`
+   * flag is how the planning surface knows a wider read is still in progress.
+   */
+  sync?: InboxSyncOutcome;
 }
 
 /**
- * Look for new mail and return only what concerns a live project.
+ * The provider read, expressed as one page of the catch-up contract.
  *
- * Costs no model call — it is string matching over what Outlook already has.
- * Safe to run on a timer.
+ * The reader itself is `scripts/outlook_inbox.ps1`: a window `[sinceMs, untilMs]`
+ * (inclusive), a page size, and a `(cursorTimeMs, cursorEntryId)` continuation.
+ * `complete` is the reader's own promise that it reached the window floor with
+ * no remainder — the only fact that may advance the safe cursor.
  */
-export async function pollInbox(hoursBack = 6, maxItems = 40): Promise<InboxPollResult> {
-  const empty: InboxPollResult = { ok: false, scanned: 0, newMessages: 0, matches: [] };
-
-  let raw: any;
+export async function fetchInboxBatch(request: InboxBatchRequest): Promise<InboxBatchResult> {
+  const empty = {
+    messages: [] as InboxMessage[],
+    scanned: 0,
+    truncated: false,
+    incomplete: false,
+    complete: false,
+    cursorTimeMs: 0,
+    cursorEntryId: '',
+  };
   try {
-    raw = await tauriAdapter.invoke<any>('outlook_fetch_inbox', {
-      hoursBack,
-      maxItems,
+    const raw = await tauriAdapter.invoke<any>('outlook_fetch_inbox', {
+      sinceMs: request.sinceMs,
+      untilMs: request.untilMs,
+      maxItems: request.maxItems,
+      cursorTimeMs: request.cursorTimeMs,
+      cursorEntryId: request.cursorEntryId,
       unreadOnly: false,
     });
+    if (!raw || raw.ok !== true) {
+      return { ok: false, reason: raw?.reason ?? 'the Outlook reader returned nothing', ...empty };
+    }
+    return {
+      ok: true,
+      messages: Array.isArray(raw.messages) ? raw.messages : [],
+      scanned: Number(raw.scanned) || 0,
+      truncated: raw.truncated === true,
+      incomplete: raw.incomplete === true,
+      complete: raw.complete === true,
+      cursorTimeMs: Number(raw.cursorTimeMs) || 0,
+      cursorEntryId: String(raw.cursorEntryId ?? ''),
+    };
   } catch (e) {
-    return { ...empty, reason: String(e) };
+    return { ok: false, reason: String(e), ...empty };
   }
+}
 
-  if (!raw || raw.ok !== true) {
-    return { ...empty, reason: raw?.reason ?? 'the Outlook reader returned nothing' };
-  }
+export interface PollInboxOptions {
+  /** The user's watcher interval, so a FIRST sync reads at least its own promise. */
+  intervalMinutes?: number;
+  maxItemsPerBatch?: number;
+  now?: number;
+  /** Test seam: the provider read. Defaults to the real Outlook reader. */
+  fetchBatch?: (request: InboxBatchRequest) => Promise<InboxBatchResult>;
+  /** Test seam: the ledger write. */
+  ingest?: (messages: InboxMessage[]) => Promise<IngestResult>;
+}
 
-  const messages: InboxMessage[] = Array.isArray(raw.messages) ? raw.messages : [];
+/**
+ * Read Outlook — every page of the window, not just the newest page — and
+ * return what concerns a live project.
+ *
+ * The paging and the safe cursor live in `runInboxSync`; this function adds the
+ * watcher's own concern (relevance matching over what was read) and keeps the
+ * one-read-two-consumers handoff. It costs no model call.
+ */
+export async function pollInbox(options: PollInboxOptions = {}): Promise<InboxPollResult> {
+  const sync = await runInboxSync({
+    fetchBatch: options.fetchBatch ?? fetchInboxBatch,
+    ingest: options.ingest,
+    now: options.now,
+    firstSyncLookbackHours: pollLookbackHours(options.intervalMinutes),
+    maxItemsPerBatch: options.maxItemsPerBatch ?? INBOX_PAGE_SIZE,
+  });
+
+  const empty: InboxPollResult = {
+    ok: false,
+    reason: sync.reason || undefined,
+    scanned: sync.fetched,
+    newMessages: 0,
+    matches: [],
+    messages: sync.messages,
+    sync,
+  };
+
+  // Nothing was read at all (Outlook closed, a wedged COM call, a script
+  // failure): report it, and leave the previous cycle's poll untouched.
+  if (sync.batches === 0 && sync.messages.length === 0) return empty;
+
+  const messages = sync.messages;
   const seen = loadSeen();
   const fresh = messages.filter((m) => m.entryId && !seen.has(m.entryId));
 
   if (fresh.length === 0) {
-    return { ok: true, scanned: messages.length, newMessages: 0, matches: [] };
+    return { ok: true, scanned: sync.fetched, newMessages: 0, matches: [], messages, sync };
   }
 
   // Projects worth matching against — archived/completed ones only add noise.
@@ -317,7 +409,7 @@ export async function pollInbox(hoursBack = 6, maxItems = 40): Promise<InboxPoll
     });
   }
 
-  return { ok: true, scanned: messages.length, newMessages: fresh.length, matches };
+  return { ok: true, scanned: sync.fetched, newMessages: fresh.length, matches, messages, sync };
 }
 
 /**
@@ -326,12 +418,27 @@ export async function pollInbox(hoursBack = 6, maxItems = 40): Promise<InboxPoll
  * Carries the sender, subject and a body extract so Atlas can decide what the
  * message MEANS, not merely that it exists — the whole point is that it acts on
  * the content rather than reporting "you have mail".
+ *
+ * `interpreted` holds the provider entry ids of messages whose meaning is now
+ * carried by a validated communications analysis (with its own evidence and its
+ * own approval-gated proposals). Those are shown as a one-line pointer instead of
+ * their raw text: one email must not be interpreted twice by two paths, and the
+ * second interpretation has no evidence trail. A message that has NOT been
+ * interpreted — analysis pending, provider down, no cloud configured — is still
+ * shown in full, so the loop never loses the only reading of it that exists.
  */
-export function renderInboxMatchesForPrompt(matches: InboxMatch[], projectId: string): string {
+export function renderInboxMatchesForPrompt(
+  matches: InboxMatch[],
+  projectId: string,
+  interpreted: Set<string> = new Set(),
+): string {
   const mine = matches.filter((m) => m.projectId === projectId);
   if (mine.length === 0) return '';
 
-  const lines = mine
+  const awaiting = mine.filter((m) => !interpreted.has(m.message.entryId));
+  const alreadyInterpreted = mine.filter((m) => interpreted.has(m.message.entryId));
+
+  const lines = awaiting
     .slice(0, 4)
     .map((m) => {
       // 1000 chars, not 300 — a digest email's substance (issue numbers, who's
@@ -353,12 +460,27 @@ export function renderInboxMatchesForPrompt(matches: InboxMatch[], projectId: st
     })
     .join('\n');
 
-  return (
-    `\nNEW MAIL SINCE THE LAST CYCLE (${mine.length}):\n${lines}\n` +
-    `  ACTION: Decide what each one MEANS for this project, do not just note that it arrived.\n` +
-    `  If it answers an outstanding RFI, update_rfi and link_entities it to whatever it affects.\n` +
-    `  If it commits you to something, create_task. If it needs a formal answer, create_rfi.\n` +
-    `  If it changes cost or programme, say so. Use log_email to put it on the project record.\n` +
-    `  If it is routine, ignore it — do NOT log_email every message.`
-  );
+  const interpretedNote =
+    alreadyInterpreted.length > 0
+      ? `\nALREADY READ BY THE COMMUNICATIONS REVIEW (${alreadyInterpreted.length}): ` +
+        alreadyInterpreted
+          .slice(0, 4)
+          .map((m) => `"${m.message.subject}"`)
+          .join(', ') +
+        '\n  Its content has been analysed in this project\'s New project information, where any' +
+        '\n  change it implies is proposed for the user to approve. Do NOT re-interpret or act on' +
+        '\n  it here — call list_communications if you need what was concluded from it.'
+      : '';
+
+  const awaitingBlock =
+    awaiting.length > 0
+      ? `\nNEW MAIL SINCE THE LAST CYCLE (${awaiting.length}):\n${lines}\n` +
+        `  ACTION: Decide what each one MEANS for this project, do not just note that it arrived.\n` +
+        `  If it answers an outstanding RFI, update_rfi and link_entities it to whatever it affects.\n` +
+        `  If it commits you to something, create_task. If it needs a formal answer, create_rfi.\n` +
+        `  If it changes cost or programme, say so. Use log_email to put it on the project record.\n` +
+        `  If it is routine, ignore it — do NOT log_email every message.`
+      : '';
+
+  return awaitingBlock + interpretedNote;
 }

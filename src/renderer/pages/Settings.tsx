@@ -1729,6 +1729,9 @@ export function Settings() {
                   <span className="font-medium"> {t('settings:watchInboxDescClassicOutlook')}</span>
                   {t('settings:watchInboxDescPart2')}
                 </div>
+                <div className="text-xs text-muted-foreground mt-1">
+                  {t('settings:watchInboxDescPart3')}
+                </div>
               </div>
               <button
                 onClick={() => patchAiDraft({ inboxWatchEnabled: !aiDraft.inboxWatchEnabled })}

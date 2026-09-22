@@ -1,0 +1,280 @@
+/**
+ * The bounded analysis: one communication in, a validated set of findings out.
+ *
+ * This is the ONE place in the feature where a model runs, and it is deliberately
+ * the smallest possible use of one:
+ *
+ *   - It runs on **cloud only** (`getCloudServiceWithFallback()`, the frozen
+ *     OpenRouter → Gemini Direct path). A 4B on CPU is not asked to reason about
+ *     a mailbox: §47 is explicit, and the local model contract was certified for
+ *     bounded single-step work, not for broad correspondence reasoning.
+ *   - It sees ONE communication, a TWO-message thread context, the project's
+ *     identity and a bounded candidate list built from real rows. Never the whole
+ *     project, never the mailbox (§35).
+ *   - It is asked for **what it read**, not what to do: which candidate row, which
+ *     verbatim excerpt, which verbatim date phrase. The tool, the frozen
+ *     arguments and every date are the app's job.
+ *   - Its output is schema-validated and then semantically validated
+ *     (`findings.ts`). Invalid output is a refusal that leaves the communication
+ *     available for a later retry, never a guess.
+ */
+
+import { z } from 'zod';
+import { getCloudServiceWithFallback } from '../cloudProviderFactory';
+import { cloudAvailable } from '../aiRouting';
+import { buildAtlasAgentPrompt } from '../atlasPrompt';
+import { appWarn } from '../../store/useLogStore';
+import { extractJsonObject } from '../modelJson';
+import { formatDate } from '../dateFormat';
+import { ANALYSIS_VERSION, CERTAINTIES, FINDING_KINDS } from './types';
+import type { CommunicationAnalysis, CommunicationFinding, CommunicationKind } from './types';
+import type { EntityCandidate } from './entityCandidates';
+
+/** One communication's content, bounded. */
+const MAX_BODY_CHARS = 2000;
+/** How much of each earlier thread message is included. */
+const MAX_THREAD_MESSAGE_CHARS = 600;
+/** Never a 100-message thread (§36). */
+export const MAX_THREAD_MESSAGES = 2;
+
+export interface AnalysisPacket {
+  communication: {
+    kind: CommunicationKind;
+    subject: string;
+    from: string;
+    receivedAt: string;
+    body: string;
+  };
+  thread: Array<{ receivedAt: string; from: string; body: string }>;
+  project: { id: string; name: string; number: string };
+  candidates: Array<{
+    id: string;
+    type: string;
+    label: string;
+    status: string;
+    date?: string;
+    detail?: string;
+  }>;
+  today: string;
+}
+
+export interface AnalysisInput {
+  kind: CommunicationKind;
+  subject: string;
+  body: string;
+  senderName: string;
+  senderEmail: string;
+  /** The communication's OWN timestamp — the reference for every date. */
+  timestamp: number;
+  projectId: string;
+  projectName: string;
+  projectNr: string;
+  candidates: EntityCandidate[];
+  thread: Array<{ timestamp: number; sender: string; body: string }>;
+}
+
+/**
+ * Build the packet. Pure, so the exact bytes the model sees are testable — this
+ * is the one place where a prompt change is a behaviour change.
+ */
+export function buildAnalysisPacket(input: AnalysisInput): AnalysisPacket {
+  return {
+    communication: {
+      kind: input.kind,
+      subject: input.subject.slice(0, 300),
+      from: [input.senderName, input.senderEmail ? `<${input.senderEmail}>` : ''].join(' ').trim(),
+      // The reference date, stated as a date AND a weekday, so tense and relative
+      // phrases are readable without the model having to do any arithmetic.
+      receivedAt: describeTimestamp(input.timestamp),
+      body: String(input.body ?? '').slice(0, MAX_BODY_CHARS),
+    },
+    thread: input.thread.slice(0, MAX_THREAD_MESSAGES).map((m) => ({
+      receivedAt: describeTimestamp(m.timestamp),
+      from: m.sender,
+      body: String(m.body ?? '').slice(0, MAX_THREAD_MESSAGE_CHARS),
+    })),
+    project: { id: input.projectId, name: input.projectName, number: input.projectNr },
+    candidates: input.candidates.slice(0, 60).map((c) => ({
+      id: c.id,
+      type: c.entityType,
+      label: c.label,
+      status: c.status,
+      ...(c.date ? { date: formatDate(c.date) } : {}),
+      ...(c.detail ? { detail: c.detail } : {}),
+    })),
+    today: formatDate(Date.now()),
+  };
+}
+
+/** Local weekday + date, assembled from the date's own fields (never Intl). */
+function describeTimestamp(ms: number): string {
+  const dt = new Date(ms);
+  const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  return `${weekdays[dt.getDay()]} ${formatDate(ms)}`;
+}
+
+const SYSTEM_ROLE = 'You read one project communication and report what it changes.';
+
+const SYSTEM_RULES = `
+You are reading ONE message that has already been matched to ONE project. Your job
+is to report what the message MEANS for that project's records — nothing else.
+
+Return ONLY a single JSON object, no prose, no markdown fences, matching exactly:
+{"summary":"<one sentence>","findings":[<finding>, ...]}
+
+A finding is:
+{
+  "kind": one of ${FINDING_KINDS.join(' | ')},
+  "entityType": "rfi" | "deliverable" | "task" | "risk" | "",
+  "entityId": "<an id COPIED from the candidate list, or \\"\\">",
+  "evidence": "<a sentence COPIED WORD FOR WORD from the message>",
+  "certainty": one of ${CERTAINTIES.join(' | ')},
+  "dateText": "<the date phrase COPIED WORD FOR WORD, or \\"\\">",
+  "dateField": "due" | "start" | "",
+  "statusText": "<the status word the message uses, or \\"\\">",
+  "title": "<a short title, only for new_action and risk_signal>",
+  "description": "<one sentence, only for new_action and risk_signal>"
+}
+
+WHAT EACH KIND MEANS
+- rfi_answer: the message answers, or says it will answer, a question that is tracked as an RFI.
+- deliverable_date_change: a deliverable's planned date moves.
+- task_date_change: a task's date moves or is asked to move.
+- task_status_change: a task becomes done, blocked, in progress or in review.
+- new_action: the message asks for work that no existing task covers.
+- decision: a decision was made. Information only — never an update.
+- risk_signal: a new risk, problem or threat appears.
+- schedule_impact: the message has a schedule consequence worth knowing.
+- commitment: someone promises something they are not asking you to do.
+- information_only: useful project information with no change.
+
+RULES THAT ARE NOT NEGOTIABLE
+1. "evidence" and "dateText" MUST be copied word for word from the message. Never
+   paraphrase them, and never write a sentence the message does not contain.
+2. NEVER work out a date yourself. Do not convert "Thursday" into a calendar date.
+   Copy the phrase. The application resolves dates against the message's own
+   timestamp, and your arithmetic would be ignored anyway.
+3. "entityId" MUST be an id that appears in CANDIDATES below, exactly as written.
+   If the message does not clearly refer to one of those rows, leave it empty and
+   use "information_only" instead. NEVER invent or guess an id.
+4. Report ONLY what this message states. Do not use knowledge from other messages
+   (the thread context is for understanding, not for new findings), and do not
+   add work the message does not ask for.
+5. Emails are mostly routine. If the message changes nothing, return
+   {"summary":"<one sentence>","findings":[]}. An empty list is a good answer.
+6. Never propose a date you cannot quote. "Early October" is not a date — report it
+   as information_only.
+7. Write "summary" in the same language as the message.
+`.trim();
+
+export type AnalysisOutcome =
+  | { ok: true; analysis: CommunicationAnalysis }
+  | { ok: false; error: string; retryable: boolean };
+
+const findingSchema = z.object({
+  kind: z.string(),
+  entityType: z.string().optional(),
+  entityId: z.string().optional(),
+  evidence: z.string(),
+  certainty: z.string().optional(),
+  dateText: z.string().optional(),
+  dateField: z.string().optional(),
+  statusText: z.string().optional(),
+  title: z.string().optional(),
+  description: z.string().optional(),
+});
+
+const analysisSchema = z.object({
+  summary: z.string(),
+  findings: z.array(findingSchema).max(12),
+});
+
+/** Tolerate a fenced block or leading prose — the same tolerance the Skills use. */
+function parseModelJson(raw: string): unknown {
+  return extractJsonObject(raw);
+}
+
+export function buildAnalysisPrompt(packet: AnalysisPacket): { system: string; user: string } {
+  return {
+    // Composed from the ONE identity (`buildAtlasAgentPrompt`), never a fresh
+    // "You are a…" string — the language of the summary is stated in the rules
+    // because this stage produces a sentence a person reads.
+    system: buildAtlasAgentPrompt(SYSTEM_ROLE)
+      .trim()
+      .concat('\n\n', SYSTEM_RULES),
+    user: JSON.stringify(packet, null, 1),
+  };
+}
+
+/**
+ * Run the bounded analysis for ONE communication. Never throws; a failure is a
+ * value, because "the provider is down" must leave the message queued rather than
+ * produce a finding (§46).
+ */
+export async function analyzeCommunication(input: AnalysisInput): Promise<AnalysisOutcome> {
+  if (!cloudAvailable()) {
+    // Offline, or cloud not configured. The message stays pending: §47 forbids
+    // inventing intelligence, and starting the 4B on a mailbox violates the
+    // certified local model contract.
+    return { ok: false, error: 'no cloud provider is configured', retryable: true };
+  }
+
+  const packet = buildAnalysisPacket(input);
+  const { system, user } = buildAnalysisPrompt(packet);
+
+  const call = async (prompt: string): Promise<CommunicationAnalysis> => {
+    const cloud = getCloudServiceWithFallback();
+    const response = await cloud.chat(prompt, system, { temperature: 0.1, maxTokens: 900 });
+    const parsed = parseModelJson(String(response?.response ?? ''));
+    const shaped = analysisSchema.safeParse(parsed);
+    if (!shaped.success) {
+      throw new Error('the reply was not the expected JSON shape');
+    }
+    return {
+      summary: String(shaped.data.summary ?? '').slice(0, 400),
+      findings: shaped.data.findings.map(toFinding),
+      analyzedAt: Date.now(),
+      version: ANALYSIS_VERSION,
+    };
+  };
+
+  try {
+    return { ok: true, analysis: await call(user) };
+  } catch (first) {
+    // ONE bounded retry: a model that answered in prose can still answer in JSON.
+    try {
+      const retry = await call(
+        `${user}\n\nIMPORTANT: your previous reply was not valid JSON for this task. Reply with the JSON object and NOTHING else.`,
+      );
+      return { ok: true, analysis: retry };
+    } catch (second) {
+      appWarn('[Communications]', 'Analysis did not return usable JSON', {
+        subject: input.subject,
+        first: String(first),
+        second: String(second),
+      });
+      return { ok: false, error: String(second), retryable: true };
+    }
+  }
+}
+
+function toFinding(raw: z.infer<typeof findingSchema>): CommunicationFinding {
+  const entityType = ['rfi', 'deliverable', 'task', 'risk'].includes(String(raw.entityType))
+    ? (raw.entityType as CommunicationFinding['entityType'])
+    : undefined;
+  return {
+    kind: String(raw.kind).trim().toLowerCase() as CommunicationFinding['kind'],
+    entityType,
+    entityId: raw.entityId ? String(raw.entityId).trim() : undefined,
+    evidence: String(raw.evidence ?? '').trim(),
+    certainty: (CERTAINTIES as readonly string[]).includes(String(raw.certainty))
+      ? (raw.certainty as CommunicationFinding['certainty'])
+      : 'uncertain',
+    dateText: raw.dateText ? String(raw.dateText).trim() : undefined,
+    dateField:
+      raw.dateField === 'start' ? 'start' : raw.dateField === 'due' ? 'due' : undefined,
+    statusText: raw.statusText ? String(raw.statusText).trim() : undefined,
+    title: raw.title ? String(raw.title).trim() : undefined,
+    description: raw.description ? String(raw.description).trim() : undefined,
+  };
+}

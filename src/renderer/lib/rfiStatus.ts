@@ -130,6 +130,36 @@ export function rfiDaysOverdue(rfi: RfiLike, now: number = Date.now()): number {
 }
 
 /**
+ * Every alias the register, an import or a model might use, and what it means.
+ *
+ * Exported because it has more than one legitimate caller — the canonical
+ * normaliser below, and any path that must RESOLVE a status or refuse (§16): a
+ * written status the vocabulary does not contain is refused rather than coerced,
+ * and that check needs the same table the coercion uses. A second hand-written
+ * copy of these words is how the two answers would start to disagree.
+ */
+export const RFI_STATUS_ALIASES: Record<string, RfiStatus> = {
+  new: 'draft',
+  sent: 'submitted',
+  issued: 'submitted',
+  open: 'submitted',
+  pending: 'submitted',
+  review: 'under_review',
+  'in review': 'under_review',
+  reviewing: 'under_review',
+  responded: 'answered',
+  replied: 'answered',
+  close: 'closed',
+  resolved: 'closed',
+  complete: 'closed',
+  completed: 'closed',
+  reject: 'rejected',
+  declined: 'rejected',
+  cancelled: 'rejected',
+  canceled: 'rejected',
+};
+
+/**
  * Map whatever a model, an import or a legacy row calls a status onto ours.
  *
  * `open` maps to `submitted` rather than `draft`: a model that says "open"
@@ -139,21 +169,18 @@ export function rfiDaysOverdue(rfi: RfiLike, now: number = Date.now()): number {
  *
  * An unrecognised value becomes `submitted`, never a terminal state — the same
  * rule `taskStatus.ts` applies: never normalise something off the board.
+ *
+ * This is the TOLERANT normaliser, for paths where the value came from a user or
+ * an import and a best guess beats a refusal. A path that WRITES a
+ * model-supplied status to a register must instead resolve or refuse — see
+ * `resolveStatus` in `registerStatus.ts`, which returns null.
  */
 export function normalizeRfiStatus(raw: string | undefined | null): RfiStatus {
   const s = norm(raw).replace(/[_-]/g, ' ');
   if (!s) return 'draft';
-  if (s === 'draft' || s === 'new') return 'draft';
-  if (s === 'submitted' || s === 'sent' || s === 'issued' || s === 'open' || s === 'pending')
-    return 'submitted';
-  if (s === 'under review' || s === 'review' || s === 'in review' || s === 'reviewing')
-    return 'under_review';
-  if (s === 'answered' || s === 'responded' || s === 'replied') return 'answered';
-  if (s === 'closed' || s === 'close' || s === 'resolved' || s === 'complete' || s === 'completed')
-    return 'closed';
-  if (s === 'rejected' || s === 'reject' || s === 'declined' || s === 'cancelled' || s === 'canceled')
-    return 'rejected';
-  return 'submitted';
+  const compact = s.replace(/\s+/g, '_');
+  if ((RFI_STATUSES as readonly string[]).includes(compact)) return compact as RfiStatus;
+  return RFI_STATUS_ALIASES[s] ?? 'submitted';
 }
 
 /** Labels, shared so the register, the hand-over PDF and Atlas cannot drift. */

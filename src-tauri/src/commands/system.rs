@@ -1675,10 +1675,20 @@ pub fn trace_clear() -> Result<(), String> {
 ///
 /// STRICTLY READ-ONLY. It never sends, moves, deletes or marks anything read —
 /// reading can be retried safely, and everything else needs a human decision.
+///
+/// LOSSLESS PAGING: `since_ms`/`until_ms` bound an inclusive window, `max_items`
+/// is the page size, and the returned JSON carries `truncated`/`complete` plus a
+/// `(cursor_time_ms, cursor_entry_id)` continuation the caller feeds back in. A
+/// page cap can therefore never skip mail; see `scripts/outlook_inbox.ps1`.
 #[command]
 pub fn outlook_fetch_inbox(
     hours_back: Option<i64>,
+    since_ms: Option<i64>,
+    until_ms: Option<i64>,
     max_items: Option<i64>,
+    cursor_time_ms: Option<i64>,
+    cursor_entry_id: Option<String>,
+    max_scan: Option<i64>,
     unread_only: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     use std::io::Write;
@@ -1728,8 +1738,25 @@ pub fn outlook_fetch_inbox(
     .arg(hours_back.unwrap_or(24).to_string())
     .arg("-MaxItems")
     .arg(max_items.unwrap_or(25).to_string())
+    .arg("-MaxScan")
+    .arg(max_scan.unwrap_or(50_000).to_string())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
+
+    // Explicit window bounds override HoursBack, and a continuation cursor
+    // resumes a page chain exactly after the last returned message.
+    if let Some(since) = since_ms {
+        cmd.arg("-SinceMs").arg(since.to_string());
+    }
+    if let Some(until) = until_ms {
+        cmd.arg("-UntilMs").arg(until.to_string());
+    }
+    if let Some(cursor_ms) = cursor_time_ms {
+        cmd.arg("-CursorTimeMs").arg(cursor_ms.to_string());
+    }
+    if let Some(cursor_id) = cursor_entry_id.as_deref().filter(|s| !s.is_empty()) {
+        cmd.arg("-CursorEntryId").arg(cursor_id);
+    }
 
     if unread_only.unwrap_or(false) {
         cmd.arg("-UnreadOnly");
@@ -1799,10 +1826,17 @@ pub fn outlook_fetch_inbox(
 /// STRICTLY READ-ONLY, same guarantee as the inbox reader. A meeting marked
 /// Private or Confidential is filtered out inside the script itself — it never
 /// reaches this process at all.
+///
+/// PAGING: `max_items` is the page size for the forward window; the returned
+/// JSON carries `truncated`/`complete` plus a `(cursor_start_ms, cursor_entry_id)`
+/// continuation, so a dense calendar is read whole rather than capped.
 #[command]
 pub fn outlook_fetch_calendar(
     days_ahead: Option<i64>,
     max_items: Option<i64>,
+    cursor_start_ms: Option<i64>,
+    cursor_entry_id: Option<String>,
+    max_scan: Option<i64>,
 ) -> Result<serde_json::Value, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -1845,8 +1879,17 @@ pub fn outlook_fetch_calendar(
     .arg(days_ahead.unwrap_or(14).to_string())
     .arg("-MaxItems")
     .arg(max_items.unwrap_or(50).to_string())
+    .arg("-MaxScan")
+    .arg(max_scan.unwrap_or(5_000).to_string())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
+
+    if let Some(cursor_ms) = cursor_start_ms {
+        cmd.arg("-CursorStartMs").arg(cursor_ms.to_string());
+    }
+    if let Some(cursor_id) = cursor_entry_id.as_deref().filter(|s| !s.is_empty()) {
+        cmd.arg("-CursorEntryId").arg(cursor_id);
+    }
 
     #[cfg(windows)]
     {

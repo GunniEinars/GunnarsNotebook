@@ -50,6 +50,7 @@ import { ipc } from '../ipc';
 import { tauriAdapter } from '../tauriAdapter';
 import { cloudAvailable } from '../aiRouting';
 import { getCloudServiceWithFallback } from '../cloudProviderFactory';
+import { extractJsonObject } from '../modelJson';
 import { appWarn, appLog } from '../../store/useLogStore';
 import { isCompletedTask, isOpenTask, isOverdueTask } from '../taskStatus';
 import { isAnsweredRfi, isAwaitingResponse, isOverdueRfi, rfiDaysOverdue } from '../rfiStatus';
@@ -627,24 +628,6 @@ export function renderPulseEvidence(snapshot: PulseSnapshot): string {
     }
   }
   return lines.join('\n');
-}
-
-function extractJsonObject(text: string): unknown | null {
-  const trimmed = (text || '').trim();
-  const attempts = [trimmed];
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenced?.[1]) attempts.push(fenced[1].trim());
-  const first = trimmed.indexOf('{');
-  const last = trimmed.lastIndexOf('}');
-  if (first !== -1 && last > first) attempts.push(trimmed.slice(first, last + 1));
-  for (const candidate of attempts) {
-    try {
-      return JSON.parse(candidate);
-    } catch {
-      // next
-    }
-  }
-  return null;
 }
 
 /**

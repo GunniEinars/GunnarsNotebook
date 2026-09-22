@@ -183,7 +183,10 @@ export function resolveStatus<T extends readonly string[]>(
   if (!s) return null;
   const exact = vocabulary.find((v) => v.toLowerCase() === s);
   if (exact) return exact;
-  return aliases[s] ?? null;
+  // Aliases may be keyed either way — `in review` or `in_review`. A vocabulary
+  // module writing its own table should not have to guess which form this
+  // function prefers, and the two spellings must not resolve differently.
+  return aliases[s] ?? aliases[s.replace(/_+/g, ' ')] ?? null;
 }
 
 export function normalizeTransmittalStatus(raw: string | null | undefined): TransmittalStatus | null {

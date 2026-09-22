@@ -136,6 +136,7 @@
   "watchInboxDescPart1": "Athuga hvort nýr póstur nefni virkt verkefni og láta Atlas ákveða hvað það þýðir. Aðeins lestur — sendir aldrei, færir eða merkir neitt lesið. Þarf",
   "watchInboxDescClassicOutlook": "klassískt Outlook",
   "watchInboxDescPart2": "; nýja Outlook hefur ekkert viðmót fyrir þetta.",
+  "watchInboxDescPart3": "Hver skilaboð eru líka skráð á verkefnið sitt og Atlas leggur til þær uppfærslur sem í þeim felast — þú samþykkir eða hafnar hverri þeirra undir Nýjar upplýsingar um verkefni. Ekkert utan forritsins er breytt.",
   "checkEveryLabel": "Athuga á",
   "minutesUnit": "{{n}} mín",
   "inboxCheckIntervalAriaLabel": "Bil milli athugana á pósthólfi í mínútum",

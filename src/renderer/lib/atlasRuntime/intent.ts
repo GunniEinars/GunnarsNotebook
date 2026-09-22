@@ -147,7 +147,11 @@ export const REGISTERS: RegisterSpec[] = [
   R('contact', ['contact'], [/tengilið/iu, /\bcontacts?\b/i]),
   R('deliverable', ['deliverable'], [/afurð/iu, /teikningaskrá/iu, /\bdeliverables?\b/i]),
   R('meeting', ['meeting_minute'], [/fundargerð/iu, /\bmeeting\s*minutes?\b/i, /\bminutes\b/i]),
-  R('email', ['email', 'log_email', 'fetch_inbox'], [/tölvupóst/iu, /(?<!\p{L})póst\p{L}*/iu, /\bemails?\b/i, /\binbox\b/i, /\bmail\b/i]),
+  // `communication` is the Live Communications Intelligence ledger: what Atlas has
+  // already read from the mailbox and calendar, with what it understood. It is the
+  // correspondence register's read side, so it belongs here rather than riding
+  // along unclaimed on every turn.
+  R('email', ['email', 'log_email', 'fetch_inbox', 'communication'], [/tölvupóst/iu, /(?<!\p{L})póst\p{L}*/iu, /\bemails?\b/i, /\binbox\b/i, /\bmail\b/i]),
   R('finance', ['finance_row'], [/fjárhag/iu, /tímayfirlit/iu, /\bfinance\b/i, /\bhours\b/i, /\bbudget\b/i]),
   R(
     'costEstimate',

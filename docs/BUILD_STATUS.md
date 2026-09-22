@@ -1,11 +1,144 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-09-21
-**Version:** 3.62.1
+**Build Date:** 2026-09-22
+**Version:** 3.63.1
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **2,100/2,100 across 112 files** (1 skipped) · `lint:ps1` clean (17 scripts) · release build via `build.ps1` (NSIS installer `Gunnars Notebook_3.62.1_x64-setup.exe` produced) · **all FIVE native harnesses PASS against the built 3.62.1 binary** (`test:e2e:tauri`; `cloud-seam-regression`; `atlas-e2e` 24 scenarios; failure-injection; Routine→Skill) · **Rust source unchanged** — the release build compiled `gunnars-notebook v3.62.1` clean
+**Status:** ✅ TypeScript 0 errors · unit suite **2,233/2,233 across 122 files** (1 skipped) · Rust **143/143** (`cargo test --skip export_bindings --test-threads=1`) · `lint:ps1` clean (17 scripts) · eslint **15 errors repo-wide, all pre-existing — 0 new, 0 in any touched file** · **no schema change** (backup coverage untouched; restore drill not required and not re-run) · release build via `build.ps1` → NSIS installer `Gunnars Notebook_3.63.1_x64-setup.exe` · **native harness PASSES against the built 3.63.1 binary** · **Jev benchmark run live (67 calls, $0.001966) and REJECTED** — production stays `deterministic → Gemini Flash-Lite` (evidence: `ATLAS_JEV_DECISION_BENCHMARK.md`)
 
 ---
+
+## v3.63.1 (2026-09-22) — the reader cap could skip mail
+
+A reliability release for the communications pipeline, plus the Jev qualification harness.
+No schema change, no new dependency, no new timer, no change to what the model is allowed to do.
+
+### The bug: a batch cap could lose mail permanently
+
+v3.63.0's reader returned the **newest 40** messages of its window, and the pipeline then set
+`lastInboxSyncAt = now` **regardless of whether the reader had hit that cap**. An app closed long
+enough to accumulate more than 40 messages therefore read the newest 40 and silently skipped the
+rest for ever: no error, no gap, no way for the user to find out. Exactly-once persistence was
+working perfectly — the rows were never fetched. The same shape existed in the calendar reader
+(50-item cap) and in the reader's own 500-item scan bound.
+
+- **The cursor is a coverage boundary, not a clock.** `lastInboxSyncAt` means: every message in the
+  window at or before it that the source promised to expose is ingested. It advances only when a
+  batch reports `complete: true`, and then only to the window's fixed upper bound — never to
+  `Date.now()`. Provider error, a failed row write, a stalled continuation, the reader's enumeration
+  bound and the per-cycle ceiling (4 batches / 240 records) all leave the cursor put and a durable
+  `catch_up_incomplete` record behind, so the next 35-minute cycle resumes from the persisted
+  continuation.
+- **Total ordering, so a tie group cannot be split.** `(ReceivedTime desc, EntryID desc)` for mail,
+  `(Start asc, EntryID asc)` for the calendar. A run of equal timestamps is buffered whole and sorted
+  by EntryID before the page is cut, because a timestamp-only boundary loses the rest of a tie group
+  — and >40 messages on one instant is a real shape (a digest hour, a mailbox replay).
+- **The seven-day horizon is gone.** The window floor is the safe cursor minus a five-minute overlap,
+  however far back it is; a gap is now a backlog covered across bounded cycles rather than something
+  skipped at a week. Only a first-ever sync (no cursor) reads a bounded recent window.
+- **The calendar** re-reads its forward window every poll and now pages it to completion within one
+  poll, so a dense fortnight cannot hide its later meetings behind the 50-item cap.
+  Private/Confidential meetings are filtered before a page slot is consumed.
+- **Verified live, read-only**: the real mailbox paged 5 messages with `MaxItems 2` as 2/2/1 across
+  three separate processes with `complete` only on the last; a 120-day calendar window paged 3 of 4
+  meetings with a valid continuation. No mailbox state was written.
+
+Guards: `outlookReader.test.ts` (the REAL scripts through their `-FixturePath` seam: 100 messages
+through a 40-item cap, 100 at one timestamp, cross-process continuation, an enumeration bound that
+must not report complete), `communicationCatchUp.test.ts` (the cursor policy: 100-message catch-up
+across cycles, tie groups, interruption, a row that fails to persist, a multi-day closure, the
+ceiling, and that only the state machine writes the cursor), `communicationSync.test.ts` (state
+degradation, calendar paging, one ingestion path per source).
+
+### The Jev qualification harness (experiment, not production)
+
+`scripts/jev/` is isolated: a decision registry, a 72-case synthetic corpus with per-case ground
+truth (61 Icelandic), the **real** deterministic engine as Baseline A, and an isolated provider
+adapter that reads `TYPESAFE_API_KEY` from the environment only. `jevBenchmark.test.ts` keeps the
+corpus honest (a case that the deterministic engine starts resolving fails the suite rather than
+silently inflating the benchmark). Baseline A measured on the corpus: **47 canonical,
+25 unresolved, 0 ambiguous, 0 wrong-project assignments**. The live run (1 smoke + 66 requests,
+$0.001966, median 309 ms) **rejected Jev**: 9 correct rescues against **3 wrong-project assignments,
+two at ≥0.92 confidence**, and no confidence threshold above 85.7% precision — Jev resolves on
+correspondence continuity, which the product deliberately refuses to treat as identification. Full
+evidence and the verdict: `ATLAS_JEV_DECISION_BENCHMARK.md`. Live calls are never part of CI, and
+nothing in `src/` imports the harness.
+
+---
+
+## v3.63.0 (2026-09-21) — Live Communications Intelligence (Ambient Atlas)
+
+The first capability in the app that **observes**. Incoming email and calendar entries are read
+(read-only, classic Outlook over COM), ingested exactly once, associated with a project
+deterministically, analysed in ONE bounded cloud call, and turned into either a proposed project
+update the PM approves or information worth knowing. It composes the frozen primitives: bounded
+inference → a durable proposal → human approval → `toolExecutor` → `wasApplied()` → Activity. No
+second executor, approval system, Activity writer, provider router or Mission engine; **no outbound
+communication of any kind** — the pass is *read externally → propose internally*.
+
+### The exactly-once boundary is a UNIQUE index, not a cursor
+
+`communications` (schema v36) is keyed by `(provider, external_id)` — canonical provider identity
+(Outlook `EntryID`), never subject/body text. Ten reads of one message are one row; a restart, an
+overlapping window and a week-long catch-up all collapse onto it. The sync cursor
+(`app_state.communication_sync_state`) is an optimisation: losing it costs a wider re-read and
+duplicates nothing. The native harness pins this through real SQLite (one row across two ingests),
+and the Rust tests replay it ten times.
+
+### What the model is allowed to do (and what it is not)
+
+The model returns **what it read**: a finding kind, a candidate id from the list it was handed, a
+verbatim excerpt, a verbatim date phrase, a verbatim status word, a certainty. It never names a
+tool, never writes arguments and never computes a date — `capabilities.ts` owns the semantic →
+canonical-tool mapping and `dates.ts` resolves every phrase against the communication's own
+timestamp. Validation rejects fabricated evidence outright and degrades anything unpinnable to
+information: an unknown finding kind, an id outside the candidate list, a month-precision phrase
+("early October"), a status the register does not use, a hedge, an RFI that is already closed.
+
+The live run shows both halves working on real data: a `task_date_change` became a real pending
+proposal (`update_task`, the real task id, 2026-09-24 — Thursday, resolved from "á fimmtudag" against
+a Monday message), while an `rfi_answer` carrying no status word was **refused with a reason**
+(`"" is not a status this register uses`) instead of inventing one.
+
+### Measured cost
+
+One representative project email: **1,912 input / 459 output tokens · 1,670 ms · $0.00117**;
+a heavier first message (6,221 in / 489 out) cost **$0.00229**. Cloud-only by design — a 4B is never
+asked to reason about a mailbox — and bounded at 5 analyses per cycle, 3 attempts each. Only
+project-associated mail is ever analysed, so a 20-email day costs roughly **$0.02**.
+
+### Gates
+
+- `npx tsc --noEmit` → 0 errors.
+- `npm run test` → **2,185 passed / 0 failed** (117 files, 1 skipped). New: `communicationDates`
+  (19), `communicationAssociation` (18), `communicationFindings` (16), `communicationProposals` (16),
+  `communicationIntelligence.e2e` (11 scenarios through the real pipeline and the real executor).
+- `cargo test --skip export_bindings --test-threads=1` → 143 passed / 0 failed (11 of them new:
+  exactly-once across ten ingests, unchanged re-poll is a no-op, edited content re-arms the analysis,
+  a user classification survives re-ingestion, the analysis queue excludes ambiguous associations,
+  re-association re-arms, an unknown association state is refused, thread context is bounded, and the
+  two proposal-producer identities).
+- Restore drill against a copy of the live database: 66 tables, 5,421 rows, round trip clean,
+  0 rejected, and `migrate-then-restore` applied v36 on the restored copy.
+- `npm run lint:ps1` → 17 scripts parse clean and are encoding-safe (the read-only Outlook script
+  gained `ConversationID`).
+- `npm run test:e2e:tauri` → PASS against the built binary, including the new ledger contracts.
+- `.e2e-tauri/communications-live-sanity.mjs` → ✅ on the real Menningarhús project (association by
+  project number, validated structured output, one durable proposal, the panel rendering it).
+
+### Four live defects surfaced while building it
+
+`normalizeRef('RFI-031')` strips leading zeros while the extractor pads them, so reference-based
+association silently matched nothing; a project number and a register reference on ANOTHER project
+are not a contradiction (per-project numbering restarts at 001, so overlaps are ordinary);
+`normalizeDate` called `.toLowerCase()` on an epoch-ms date, so `update_deliverable` refused a date
+the app itself produced; and `database::execute()` deadlocks when called while already holding the
+connection guard. Two register status contracts were finished on the same axis: `update_rfi` now
+resolves or refuses a status, and `update_deliverable` validates one at all.
+
+**Full detail:** [`ATLAS_PM_WORKFLOWS.md`](../ATLAS_PM_WORKFLOWS.md) §5.
+
+---
+
 
 ## v3.62.1 (2026-09-21) — product polish: the user does not lose their place
 

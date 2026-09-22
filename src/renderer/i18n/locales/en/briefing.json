@@ -1,0 +1,18 @@
+{
+  "title": "Good morning",
+  "sinceYesterday": "Since yesterday",
+  "emailsProcessed": "{{n}} project emails processed",
+  "meetingsReviewed": "{{n}} meetings reviewed",
+  "changesDetected": "{{n}} project changes detected",
+  "nothingChanged": "Nothing new came in since yesterday.",
+  "needsAttention": "Needs attention",
+  "classificationNeeded": "{{n}} message(s) still need a project",
+  "responsibilities": "Atlas responsibilities",
+  "responsibilityNeedsAttention": "{{n}} need attention",
+  "responsibilityMonitoring": "{{n}} monitoring normally",
+  "today": "Today",
+  "noMeetings": "No meetings today",
+  "openRisks": "{{n}} open risks across the portfolio",
+  "pulseHeading": "Latest project reviews",
+  "loading": "Putting together your briefing…"
+}

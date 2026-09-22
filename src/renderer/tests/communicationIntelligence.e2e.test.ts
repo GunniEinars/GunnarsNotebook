@@ -1,0 +1,939 @@
+/**
+ * Live Communications Intelligence — end to end, through the real pipeline.
+ *
+ * A stateful fake backend (one in-memory table per register) and a scripted cloud
+ * reply stand in for the two things the test cannot own: SQLite and a model. The
+ * LOGIC under test is the real thing — `runCommunicationIntelligence` →
+ * association → validation → the ONE proposal subsystem → `toolExecutor.execute`
+ * for approval — because every failure this feature can produce is a wiring
+ * failure between those pieces, not a local one.
+ *
+ * The scenarios are the release's acceptance criteria:
+ *   1. ingestion is exactly-once across a restart, and one mail is analysed once
+ *   2. an ambiguous association produces a QUESTION, never a proposal
+ *   3. approval writes through the existing executor, exactly once
+ *   4. a stale proposal refuses instead of applying a regression
+ *   5. a correction supersedes a pending proposal and only the newest is approvable
+ *   6. a meeting produces decisions as information and actions as proposals
+ *   7. the briefing reports only what is in its window
+ *   8. noise stays noise
+ *   9. project A can never propose an update to project B
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+// ── The fake backend ─────────────────────────────────────────────────────────
+
+const backend = vi.hoisted(() => {
+  interface Anything {
+    [key: string]: any;
+  }
+
+  const state = {
+    projects: [] as Anything[],
+    communications: [] as Anything[],
+    proposals: [] as Anything[],
+    activities: [] as Anything[],
+    rfis: [] as Anything[],
+    deliverables: [] as Anything[],
+    tasks: [] as Anything[],
+    risks: [] as Anything[],
+    events: [] as Anything[],
+    intents: [] as Anything[],
+    emailIntel: [] as Anything[],
+    appState: {} as Record<string, string>,
+    calls: [] as Array<{ command: string; args: any }>,
+    writes: 0,
+  };
+
+  const now = () => Date.now();
+  const matches = (row: Anything, key: string, value: any) => value === undefined || value === null || row[key] === value;
+
+  async function invoke(command: string, args: any): Promise<any> {
+    const a: Anything = args ?? {};
+    state.calls.push({ command, args: a });
+
+    switch (command) {
+      // ── The communications ledger ────────────────────────────────────────
+      case 'communication_upsert': {
+        const incoming = a.data ?? a;
+        const existing = state.communications.find(
+          (c) => c.provider === (incoming.provider ?? 'outlook') && c.externalId === incoming.externalId,
+        );
+        if (existing) {
+          // The provider-edited-content rule, as Rust implements it.
+          const changed = existing.subject !== (incoming.subject ?? '') || existing.bodyText !== (incoming.bodyText ?? '');
+          if (changed) {
+            existing.subject = incoming.subject ?? existing.subject;
+            existing.bodyText = incoming.bodyText ?? existing.bodyText;
+            existing.analysisState = 'pending';
+            existing.analysisAttempts = 0;
+          }
+          return { record: { ...existing }, created: false };
+        }
+        const row: Anything = {
+          id: `comm_${state.communications.length + 1}`,
+          provider: incoming.provider ?? 'outlook',
+          account: '',
+          externalId: incoming.externalId,
+          threadId: incoming.threadId ?? '',
+          kind: incoming.kind ?? 'email',
+          subject: incoming.subject ?? '',
+          bodyText: incoming.bodyText ?? '',
+          timestamp: incoming.timestamp ?? now(),
+          endTimestamp: incoming.endTimestamp ?? null,
+          senderName: incoming.senderName ?? '',
+          senderEmail: incoming.senderEmail ?? '',
+          participants: JSON.stringify(incoming.participants ?? []),
+          projectId: null,
+          associationState: 'unresolved',
+          associationEvidence: '',
+          associationSource: '',
+          associationCandidates: '[]',
+          analysisState: 'pending',
+          analysisVersion: '',
+          analysisJson: '',
+          analysisError: '',
+          analysisAttempts: 0,
+          analysisAt: null,
+          dismissed: false,
+          rawMetadata: '{}',
+          createdAt: now(),
+          updatedAt: now(),
+        };
+        state.communications.push(row);
+        return { record: { ...row }, created: true };
+      }
+      case 'communication_get':
+        return state.communications.find((c) => c.id === a.id) ?? null;
+      case 'communication_list': {
+        let rows = [...state.communications];
+        rows = rows.filter((c) => matches(c, 'projectId', a.projectId));
+        rows = rows.filter((c) => matches(c, 'associationState', a.associationState));
+        rows = rows.filter((c) => matches(c, 'analysisState', a.analysisState));
+        rows = rows.filter((c) => matches(c, 'kind', a.kind));
+        rows.sort((x, y) => y.timestamp - x.timestamp);
+        return rows.slice(0, a.limit ?? 50).map((c) => ({ ...c }));
+      }
+      case 'communication_pending_analysis': {
+        const rows = state.communications
+          .filter((c) => c.analysisState === 'pending' && c.associationState === 'trusted' && c.projectId && !c.dismissed)
+          .sort((x, y) => x.timestamp - y.timestamp);
+        return rows.slice(0, a.limit ?? 10).map((c) => ({ ...c }));
+      }
+      case 'communication_thread':
+        return state.communications
+          .filter((c) => c.provider === a.provider && c.threadId === a.threadId && c.threadId && c.id !== a.excludeId)
+          .sort((x, y) => y.timestamp - x.timestamp)
+          .slice(0, a.limit ?? 3)
+          .map((c) => ({ ...c }));
+      case 'communication_update': {
+        const row = state.communications.find((c) => c.id === a.id);
+        if (!row) throw new Error('no such communication');
+        const patch = a.data ?? {};
+        const projectChanged = 'projectId' in patch && patch.projectId !== row.projectId;
+        Object.assign(row, patch);
+        if (projectChanged && row.analysisState === 'analyzed') {
+          row.analysisState = 'pending';
+          row.analysisAttempts = 0;
+        }
+        state.writes += 1;
+        return { ...row };
+      }
+
+      // ── Projects ─────────────────────────────────────────────────────────
+      case 'project:list':
+        return state.projects.map((p) => ({ ...p }));
+      case 'project:get':
+        return state.projects.find((p) => p.id === a.id) ?? null;
+
+      // ── Registers ────────────────────────────────────────────────────────
+      case 'rfi:list':
+        return state.rfis
+          .filter((r) => matches(r, 'projectId', a.projectId))
+          .map((r) => ({ ...r }));
+      case 'rfi:update': {
+        const row = state.rfis.find((r) => r.id === a.id);
+        if (!row) return null;
+        Object.assign(row, a.data);
+        state.writes += 1;
+        return { ...row };
+      }
+      case 'deliverable_list':
+        return state.deliverables.filter((d) => matches(d, 'projectId', a.projectId)).map((d) => ({ ...d }));
+      case 'deliverable_update': {
+        const row = state.deliverables.find((d) => d.id === a.id);
+        if (!row) return null;
+        Object.assign(row, a.data);
+        state.writes += 1;
+        return { ...row };
+      }
+      case 'task:list':
+        return state.tasks.filter((t) => matches(t, 'projectId', a.projectId)).map((t) => ({ ...t }));
+      case 'task:create': {
+        const payload = a.data ?? a;
+        const row = {
+          id: `task_new_${state.tasks.length + 1}`,
+          status: 'todo',
+          dueDate: null,
+          ...payload,
+        };
+        state.tasks.push(row);
+        state.writes += 1;
+        return { ...row };
+      }
+      case 'task:update': {
+        const row = state.tasks.find((t) => t.id === a.id);
+        if (!row) return null;
+        Object.assign(row, a.data);
+        state.writes += 1;
+        return { ...row };
+      }
+      case 'risk:list':
+        return state.risks.filter((r) => matches(r, 'projectId', a.projectId)).map((r) => ({ ...r }));
+      case 'risk:create': {
+        const payload = a.data ?? a;
+        const row = { id: `risk_new_${state.risks.length + 1}`, status: 'open', ...payload };
+        state.risks.push(row);
+        state.writes += 1;
+        return { ...row };
+      }
+
+      // ── The ONE proposal subsystem ───────────────────────────────────────
+      case 'atlas_proposal_create': {
+        const data = a.data ?? {};
+        const existing = state.proposals.find((p) => p.dedupeKey === data.dedupeKey);
+        if (existing) return { ...existing };
+        const row: Anything = {
+          id: `prop_${state.proposals.length + 1}`,
+          projectId: data.projectId ?? null,
+          sourceKind: data.sourceKind ?? 'mission',
+          commitmentId: data.commitmentId ?? '',
+          missionKind: data.missionKind ?? '',
+          sourceActivityId: data.sourceActivityId ?? '',
+          sourceCommunicationId: data.sourceCommunicationId ?? '',
+          actionType: data.actionType,
+          toolName: data.toolName,
+          toolArgs: typeof data.toolArgs === 'string' ? data.toolArgs : JSON.stringify(data.toolArgs ?? {}),
+          reason: data.reason ?? '',
+          evidenceText: data.evidenceText ?? '',
+          targetType: data.targetType ?? '',
+          targetId: data.targetId ?? '',
+          status: 'pending',
+          dedupeKey: data.dedupeKey,
+          createdAt: now(),
+          approvedAt: null,
+          appliedAt: null,
+          failedAt: null,
+          failureReason: '',
+        };
+        state.proposals.push(row);
+        state.writes += 1;
+        return { ...row };
+      }
+      case 'atlas_proposal_get':
+        return state.proposals.find((p) => p.id === a.id) ?? null;
+      case 'atlas_proposal_list': {
+        let rows = [...state.proposals];
+        rows = rows.filter((p) => matches(p, 'projectId', a.projectId));
+        rows = rows.filter((p) => matches(p, 'status', a.status));
+        rows = rows.filter((p) => matches(p, 'sourceKind', a.sourceKind));
+        if (a.dedupePrefix) rows = rows.filter((p) => p.dedupeKey.startsWith(a.dedupePrefix));
+        rows.sort((x, y) => y.createdAt - x.createdAt);
+        return rows.slice(0, a.limit ?? 50).map((p) => ({ ...p }));
+      }
+      case 'atlas_proposal_claim': {
+        const row = state.proposals.find((p) => p.id === a.id);
+        if (!row || row.status !== 'pending') return false;
+        row.status = 'approved';
+        row.approvedAt = now();
+        return true;
+      }
+      case 'atlas_proposal_mark_applied': {
+        const row = state.proposals.find((p) => p.id === a.id);
+        if (!row) return false;
+        row.status = 'applied';
+        row.appliedAt = now();
+        return true;
+      }
+      case 'atlas_proposal_mark_failed': {
+        const row = state.proposals.find((p) => p.id === a.id);
+        if (!row) return false;
+        row.status = 'failed';
+        row.failureReason = a.reason ?? '';
+        return true;
+      }
+      case 'atlas_proposal_deny': {
+        const row = state.proposals.find((p) => p.id === a.id);
+        if (!row) return false;
+        row.status = 'denied';
+        return true;
+      }
+      case 'atlas_proposal_expire': {
+        const row = state.proposals.find((p) => p.id === a.id);
+        if (!row || (row.status !== 'pending' && row.status !== 'approved')) return false;
+        row.status = 'expired';
+        row.failureReason = a.reason ?? '';
+        return true;
+      }
+
+      // ── Activity / state / misc ──────────────────────────────────────────
+      case 'atlas_activity_create': {
+        const data = a.data ?? {};
+        const row = { id: `act_${state.activities.length + 1}`, resolvedAt: null, ...data };
+        state.activities.push(row);
+        state.writes += 1;
+        return { ...row };
+      }
+      case 'atlas_activity_list':
+        return state.activities.map((x) => ({ ...x }));
+      case 'atlas_activity_resolve_by_source': {
+        let n = 0;
+        for (const row of state.activities) {
+          if (row.sourceId === a.sourceId && (!a.eventType || row.eventType === a.eventType)) {
+            row.resolvedAt = now();
+            n += 1;
+          }
+        }
+        return n;
+      }
+      case 'appState:get':
+        return state.appState[a.key] ?? null;
+      case 'appState:set':
+        state.appState[a.key] = a.value;
+        return true;
+      case 'emailIntel:list':
+        return state.emailIntel.filter((e) => matches(e, 'projectId', a.projectId)).map((e) => ({ ...e }));
+      case 'event:list':
+        return state.events.map((e) => ({ ...e }));
+      case 'scheduled_intent_list':
+        return state.intents.map((i) => ({ ...i }));
+      case 'project_health_history_get':
+        return null;
+      default:
+        // Tolerant by design: an uninteresting read is `[]`, and every call is
+        // recorded so a test can assert on it.
+        return command.includes('list') || command.includes(':list') ? [] : null;
+    }
+  }
+
+  function reset() {
+    state.projects = [];
+    state.communications = [];
+    state.proposals = [];
+    state.activities = [];
+    state.rfis = [];
+    state.deliverables = [];
+    state.tasks = [];
+    state.risks = [];
+    state.events = [];
+    state.intents = [];
+    state.emailIntel = [];
+    state.appState = {};
+    state.calls = [];
+    state.writes = 0;
+  }
+
+  return { state, invoke, reset };
+});
+
+const cloud = vi.hoisted(() => ({
+  replies: [] as string[],
+  chatCalls: 0,
+  prompts: [] as string[],
+  /** The offline switch the E2E drives, so no spying on a frozen namespace. */
+  available: true,
+  reset() {
+    cloud.replies = [];
+    cloud.chatCalls = 0;
+    cloud.prompts = [];
+    cloud.available = true;
+  },
+}));
+
+vi.mock('../lib/tauriAdapter', () => ({
+  tauriAdapter: {
+    invoke: (command: string, args: any) => backend.invoke(command, args),
+    listen: async () => () => {},
+  },
+}));
+
+// Partial mock: everything else the provider factory exports stays real, because
+// the module graph reaches it from several directions (toolExecutor → atlasMessenger
+// → agentController → setCachedCloudProvider).
+vi.mock('../lib/cloudProviderFactory', async (importOriginal) => ({
+  ...((await importOriginal()) as object),
+  getCloudServiceWithFallback: () => ({
+    chat: async (prompt: string) => {
+      cloud.chatCalls += 1;
+      cloud.prompts.push(prompt);
+      const reply = cloud.replies.shift() ?? '{"summary":"nothing","findings":[]}';
+      return { response: reply, model: 'fake-flash-lite' };
+    },
+  }),
+}));
+
+vi.mock('../lib/aiRouting', async (importOriginal) => ({
+  ...((await importOriginal()) as object),
+  cloudAvailable: () => cloud.available,
+}));
+
+// ── Imports (after the mocks) ────────────────────────────────────────────────
+
+import { runCommunicationIntelligence, resolveCommunicationProject } from '../lib/communications/pipeline';
+import { approveAndApplyProposal, denyProposal } from '../lib/actionProposals';
+import { buildMorningBriefing } from '../lib/communications/briefing';
+import type { InboxPollResult } from '../lib/inboxWatcher';
+import type { CalendarPollResult } from '../lib/calendarWatcher';
+
+// ── Fixtures ─────────────────────────────────────────────────────────────────
+
+const PROJECT_A = { id: 'aaaaaaaa-0000-4000-8000-00000000000a', name: 'Menningarhús', projectNr: '24017', status: 'active' };
+const PROJECT_B = { id: 'bbbbbbbb-0000-4000-8000-00000000000b', name: 'Borgartún 12', projectNr: '22104', status: 'active' };
+
+/** Monday 21 September 2026, 10:00 local — the reference for every date below. */
+const RECEIVED = new Date(2026, 8, 21, 10, 14, 0, 0).getTime();
+
+/** Both projects hold an RFI-031 and an AF-102: the isolation fixture. */
+function seedProjects() {
+  backend.reset();
+  backend.state.projects = [{ ...PROJECT_A }, { ...PROJECT_B }];
+  backend.state.rfis = [
+    {
+      id: 'aaaaaaaa-0000-4000-8000-000000000031',
+      projectId: PROJECT_A.id,
+      rfiNo: 'RFI-031',
+      subject: 'Stoðnun á steypu',
+      status: 'under_review',
+      responseDue: RECEIVED + 86_400_000,
+    },
+    {
+      id: 'bbbbbbbb-0000-4000-8000-000000000031',
+      projectId: PROJECT_B.id,
+      rfiNo: 'RFI-031',
+      subject: 'Steypa — svar',
+      status: 'under_review',
+      responseDue: RECEIVED + 86_400_000,
+    },
+  ];
+  backend.state.deliverables = [
+    { id: 'aaaaaaaa-0000-4000-8000-000000000102', projectId: PROJECT_A.id, code: 'AF-102', title: 'Burðarveggir', status: 'in_progress', plannedDue: RECEIVED + 86_400_000 },
+    { id: 'bbbbbbbb-0000-4000-8000-000000000102', projectId: PROJECT_B.id, code: 'AF-102', title: 'Burðarveggir', status: 'in_progress', plannedDue: RECEIVED + 86_400_000 },
+  ];
+  backend.state.tasks = [
+    { id: 'aaaaaaaa-0000-4000-8000-000000000201', projectId: PROJECT_A.id, title: 'Uppgraftarsvæði', status: 'todo', dueDate: RECEIVED + 2 * 86_400_000, assignee: 'Gunnar' },
+    { id: 'bbbbbbbb-0000-4000-8000-000000000201', projectId: PROJECT_B.id, title: 'Uppgraftarsvæði', status: 'todo', dueDate: RECEIVED + 2 * 86_400_000, assignee: 'Gunnar' },
+  ];
+}
+
+function inboxWith(message: Partial<InboxPollResult['messages'][number]> & { entryId: string }): InboxPollResult {
+  const full = {
+    conversationId: '',
+    receivedAt: RECEIVED,
+    receivedText: '21.09.2026 10:14',
+    senderName: 'Jón Jónsson',
+    senderEmail: 'jon@verkis.is',
+    toRecipients: 'gunnar@verkis.is',
+    subject: '',
+    body: '',
+    unread: true,
+    hasAttachments: false,
+    attachments: [],
+    ...message,
+  };
+  return { ok: true, scanned: 1, newMessages: 1, matches: [], messages: [full] };
+}
+
+/** Run one pipeline pass over a single message. */
+async function ingest(message: Parameters<typeof inboxWith>[0]) {
+  return runCommunicationIntelligence({ inbox: inboxWith(message) });
+}
+
+const findingJson = (findings: unknown[], summary = 'Atlas read it') =>
+  JSON.stringify({ summary, findings });
+
+// ── Scenarios ────────────────────────────────────────────────────────────────
+
+describe('Live Communications Intelligence — end to end', () => {
+  beforeEach(() => {
+    seedProjects();
+    cloud.reset();
+  });
+
+  it('§51/E2E-1 — the same message ingested twice is ONE record, analysed once, with one proposal (§5, §33)', async () => {
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'rfi_answer',
+          entityType: 'rfi',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000031',
+          evidence: 'Regarding RFI-031, this answers the question.',
+          certainty: 'likely',
+          statusText: 'answered',
+        },
+      ]),
+    );
+
+    const first = await ingest({
+      entryId: 'ENTRY-A',
+      conversationId: 'THREAD-A',
+      subject: 'RE: 24017 Menningarhús — RFI-031',
+      body: 'Regarding RFI-031, this answers the question.',
+    });
+
+    expect(backend.state.communications).toHaveLength(1);
+    expect(first.newlyTrusted).toBe(1);
+    expect(first.analyzed).toBe(1);
+    expect(first.proposalsCreated).toBe(1);
+    expect(cloud.chatCalls).toBe(1);
+    expect(backend.state.proposals).toHaveLength(1);
+
+    const proposalsAfterFirst = backend.state.proposals.length;
+
+    // The RESTART: the same provider window is read again, byte for byte.
+    const second = await runCommunicationIntelligence({
+      inbox: inboxWith({
+        entryId: 'ENTRY-A',
+        conversationId: 'THREAD-A',
+        subject: 'RE: 24017 Menningarhús — RFI-031',
+        body: 'Regarding RFI-031, this answers the question.',
+      }),
+    });
+
+    expect(backend.state.communications).toHaveLength(1);
+    expect(second.created).toBe(0);
+    expect(cloud.chatCalls).toBe(1);
+    expect(backend.state.proposals).toHaveLength(proposalsAfterFirst);
+
+    // Source evidence is displayed: the stored analysis is the VALIDATED one.
+    const stored = backend.state.communications[0];
+    expect(stored.analysisState).toBe('analyzed');
+    expect(stored.analysisJson).toContain('this answers the question');
+    expect(stored.analysisJson).toContain('"proposed":true');
+  });
+
+  it('§52/E2E-2 — an ambiguous project is a QUESTION, never a proposal, and the answer is remembered for the thread', async () => {
+    // Only the reference number identifies the project, and both projects hold it.
+    const message = {
+      entryId: 'ENTRY-B',
+      conversationId: 'THREAD-B',
+      subject: 'RFI-031',
+      body: 'Svar við RFI-031 liggur fyrir.',
+    };
+
+    const result = await ingest(message);
+
+    expect(result.newlyAmbiguous).toBe(1);
+    expect(result.analyzed).toBe(0);
+    expect(cloud.chatCalls).toBe(0);
+    expect(backend.state.proposals).toHaveLength(0);
+    expect(backend.state.rfis.find((r) => r.id === 'aaaaaaaa-0000-4000-8000-000000000031')!.status).toBe('under_review');
+
+    const communication = backend.state.communications[0];
+    expect(communication.associationState).toBe('ambiguous');
+    expect(communication.projectId).toBeNull();
+    const candidates = JSON.parse(communication.associationCandidates);
+    expect(candidates.map((c: any) => c.projectId).sort()).toEqual(['aaaaaaaa-0000-4000-8000-00000000000a', 'bbbbbbbb-0000-4000-8000-00000000000b']);
+
+    // It asks in the Inbox, because this is one of the few things that warrants it.
+    const question = backend.state.activities.find((x) => x.eventType === 'communication.association_ambiguous');
+    expect(question).toBeTruthy();
+    expect(question.requiresAttention).toBe(true);
+
+    // The PM answers.
+    const resolved = await resolveCommunicationProject(communication.id, PROJECT_A.id);
+    expect(resolved.ok).toBe(true);
+    expect(backend.state.activities.find((x) => x.eventType === 'communication.association_ambiguous')!.resolvedAt).toBeTruthy();
+
+    // Now it can be analysed, and the proposal is about A.
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'rfi_answer',
+          entityType: 'rfi',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000031',
+          evidence: 'Svar við RFI-031 liggur fyrir.',
+          certainty: 'likely',
+          statusText: 'answered',
+        },
+      ]),
+    );
+    const after = await runCommunicationIntelligence({});
+    expect(after.analyzed).toBe(1);
+    expect(after.proposalsCreated).toBe(1);
+    expect(backend.state.proposals[0].projectId).toBe(PROJECT_A.id);
+    expect(backend.state.proposals[0].targetId).toBe('aaaaaaaa-0000-4000-8000-000000000031');
+
+    // A later message in the SAME thread inherits the confirmed project.
+    const inherited = await ingest({
+      entryId: 'ENTRY-B2',
+      conversationId: 'THREAD-B',
+      subject: 'RE: RFI-031',
+      body: 'Ekkert nýtt, bara staðfesting.',
+      receivedAt: RECEIVED + 3_600_000,
+    });
+    expect(inherited.newlyTrusted).toBe(1);
+    const second = backend.state.communications.find((c) => c.externalId === 'ENTRY-B2')!;
+    expect(second.projectId).toBe(PROJECT_A.id);
+    expect(second.associationSource).toBe('thread');
+  });
+
+  it('§53/E2E-3 — approval runs the existing executor exactly once, and records the source', async () => {
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'rfi_answer',
+          entityType: 'rfi',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000031',
+          evidence: 'Regarding RFI-031, this answers the question.',
+          certainty: 'likely',
+          statusText: 'answered',
+        },
+      ]),
+    );
+    await ingest({
+      entryId: 'ENTRY-C',
+      subject: 'RE: 24017 Menningarhús — RFI-031',
+      body: 'Regarding RFI-031, this answers the question.',
+    });
+
+    const proposal = backend.state.proposals[0];
+    expect(proposal.status).toBe('pending');
+    // The register is untouched until the PM says so.
+    expect(backend.state.rfis.find((r) => r.id === 'aaaaaaaa-0000-4000-8000-000000000031')!.status).toBe('under_review');
+
+    const result = await approveAndApplyProposal(proposal.id);
+
+    expect(result.ok).toBe(true);
+    expect(backend.state.rfis.find((r) => r.id === 'aaaaaaaa-0000-4000-8000-000000000031')!.status).toBe('answered');
+    expect(backend.state.proposals[0].status).toBe('applied');
+
+    // Exactly one write to the register, and it named the source in the ledger.
+    const rfiUpdates = backend.state.calls.filter((c) => c.command === 'rfi:update');
+    expect(rfiUpdates).toHaveLength(1);
+
+    const applied = backend.state.activities.find((x) => x.eventType === 'communication.proposal_applied');
+    expect(applied).toBeTruthy();
+    expect(applied.correlationId).toBe(`communication:${proposal.sourceCommunicationId}`);
+  });
+
+  it('§54/E2E-4 — a proposal the PM already did by hand refuses, and does NOT apply a regression', async () => {
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'rfi_answer',
+          entityType: 'rfi',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000031',
+          evidence: 'Regarding RFI-031, this answers the question.',
+          certainty: 'likely',
+          statusText: 'answered',
+        },
+      ]),
+    );
+    await ingest({
+      entryId: 'ENTRY-D',
+      subject: '24017 RFI-031',
+      body: 'Regarding RFI-031, this answers the question.',
+    });
+    const proposal = backend.state.proposals[0];
+
+    // Between ingestion and approval the PM closed it themselves.
+    backend.state.rfis.find((r) => r.id === 'aaaaaaaa-0000-4000-8000-000000000031')!.status = 'closed';
+
+    const result = await approveAndApplyProposal(proposal.id);
+
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe('expired');
+    expect(backend.state.rfis.find((r) => r.id === 'aaaaaaaa-0000-4000-8000-000000000031')!.status).toBe('closed');
+    expect(backend.state.calls.filter((c) => c.command === 'rfi:update')).toHaveLength(0);
+    expect(backend.state.proposals[0].status).toBe('expired');
+  });
+
+  it('§55/E2E-5 — a correction supersedes the pending proposal, and only the newest can be approved', async () => {
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'deliverable_date_change',
+          entityType: 'deliverable',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000102',
+          evidence: 'The revised foundation detail will be ready Thursday.',
+          certainty: 'likely',
+          dateText: 'Thursday',
+        },
+      ]),
+    );
+    await ingest({
+      entryId: 'ENTRY-E1',
+      conversationId: 'THREAD-E',
+      subject: '24017 AF-102',
+      body: 'The revised foundation detail will be ready Thursday.',
+    });
+
+    const thursday = backend.state.proposals[0];
+    expect(thursday.status).toBe('pending');
+    expect(JSON.parse(thursday.toolArgs).plannedDue).toBe(new Date(2026, 8, 24).getTime());
+
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'deliverable_date_change',
+          entityType: 'deliverable',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000102',
+          evidence: 'Correction — Friday.',
+          certainty: 'confirmed',
+          dateText: 'Friday',
+        },
+      ]),
+    );
+    await ingest({
+      entryId: 'ENTRY-E2',
+      conversationId: 'THREAD-E',
+      subject: 'RE: 24017 AF-102',
+      body: 'Correction — Friday.',
+      receivedAt: RECEIVED + 3_600_000,
+    });
+
+    const pending = backend.state.proposals.filter((p) => p.status === 'pending');
+    expect(pending).toHaveLength(1);
+    expect(JSON.parse(pending[0].toolArgs).plannedDue).toBe(new Date(2026, 8, 25).getTime());
+    expect(backend.state.proposals.find((p) => p.id === thursday.id)!.status).toBe('expired');
+    expect(backend.state.activities.some((x) => x.eventType === 'communication.proposal_superseded')).toBe(true);
+
+    const approved = await approveAndApplyProposal(pending[0].id);
+    expect(approved.ok, `approval said: ${approved.status} — ${approved.message}`).toBe(true);
+    expect(backend.state.deliverables.find((d) => d.id === 'aaaaaaaa-0000-4000-8000-000000000102')!.plannedDue).toBe(
+      new Date(2026, 8, 25).getTime(),
+    );
+  });
+
+  it('§56/E2E-6 — a meeting yields information for decisions and proposals for actions, and invents nothing', async () => {
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'decision',
+          evidence: 'Option B was approved for the foundation.',
+          certainty: 'confirmed',
+        },
+        {
+          kind: 'task_date_change',
+          entityType: 'task',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000201',
+          evidence: 'Uppgraftarsvæði is pushed to Friday.',
+          certainty: 'likely',
+          dateText: 'Friday',
+        },
+        {
+          kind: 'new_action',
+          evidence: 'Gunnar to issue the revised drawing on Friday.',
+          certainty: 'confirmed',
+          dateText: 'Friday',
+          title: 'Gefa út endurskoðaða teikningu',
+        },
+        {
+          kind: 'commitment',
+          evidence: 'The contractor will confirm dimensions Thursday.',
+          certainty: 'likely',
+        },
+      ]),
+    );
+
+    const meeting = {
+      entryId: 'MEET-1',
+      globalId: 'GLOBAL-1',
+      subject: '24017 Menningarhús — hönnunarfundur',
+      startAt: RECEIVED,
+      endAt: RECEIVED + 3_600_000,
+      startText: '21.09.2026 10:14',
+      location: 'Verkís',
+      organizerName: 'Gunnar',
+      requiredAttendees: 'Jón; Anna',
+      body: 'Option B was approved for the foundation. Uppgraftarsvæði is pushed to Friday. Gunnar to issue the revised drawing on Friday. The contractor will confirm dimensions Thursday.',
+      isRecurring: false,
+    };
+    const calendar: CalendarPollResult = {
+      ok: true,
+      scanned: 1,
+      newMeetings: 1,
+      matches: [],
+      meetings: [meeting],
+    };
+
+    const result = await runCommunicationIntelligence({ calendar });
+
+    expect(result.created).toBe(1);
+    expect(result.analyzed).toBe(1);
+    // Two updates proposed: the task's date and ONE new task. The decision and the
+    // commitment stay information.
+    expect(backend.state.proposals).toHaveLength(2);
+    const actionTypes = backend.state.proposals.map((p) => p.actionType).sort();
+    expect(actionTypes).toEqual(['create_task', 'update_task_date']);
+
+    const stored = JSON.parse(backend.state.communications[0].analysisJson);
+    const kinds = stored.findings.map((f: any) => f.kind);
+    expect(kinds).toContain('decision');
+    expect(kinds).toContain('commitment');
+    expect(stored.findings.find((f: any) => f.kind === 'decision').proposed).toBe(false);
+    // No invented records: no risk was raised, no second task created.
+    expect(backend.state.risks).toHaveLength(0);
+    expect(backend.state.tasks.filter((t) => t.id.startsWith('task_new'))).toHaveLength(0);
+  });
+
+  it('§57/E2E-7 — the briefing reports what is in its window and mutates nothing', async () => {
+    // A message from today, with a proposal.
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'rfi_answer',
+          entityType: 'rfi',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000031',
+          evidence: 'Regarding RFI-031, this answers the question.',
+          certainty: 'likely',
+          statusText: 'answered',
+        },
+      ]),
+    );
+    await ingest({
+      entryId: 'ENTRY-F',
+      subject: '24017 RFI-031',
+      body: 'Regarding RFI-031, this answers the question.',
+    });
+
+    // A message from a WEEK ago — analysed, but outside the briefing window.
+    const old = backend.state.communications[0];
+    backend.state.communications.push({
+      ...old,
+      id: 'comm_old',
+      externalId: 'ENTRY-OLD',
+      subject: 'Gamalt mál',
+      timestamp: RECEIVED - 8 * 86_400_000,
+      analysisJson: findingJson([], 'Old news'),
+    });
+
+    backend.state.intents = [
+      { id: 'm1', projectId: PROJECT_A.id, commitmentKind: 'mission', missionStatus: 'needs_attention', status: 'pending' },
+      { id: 'm2', projectId: PROJECT_A.id, commitmentKind: 'mission', missionStatus: 'active', status: 'pending' },
+    ];
+    const today = new Date();
+    today.setHours(10, 0, 0, 0);
+    backend.state.events = [
+      { id: 'e1', projectId: PROJECT_A.id, title: 'Hönnunarfundur', startDate: today.getTime(), endDate: today.getTime() + 3_600_000 },
+      { id: 'e2', projectId: PROJECT_B.id, title: 'Samráðsfundur', startDate: today.getTime() + 7_200_000, endDate: today.getTime() + 10_800_000 },
+    ];
+
+    const writesBefore = backend.state.writes;
+    const briefing = await buildMorningBriefing(Date.now());
+
+    expect(briefing.proposedChanges).toHaveLength(1);
+    expect(briefing.proposedChanges[0].projectId).toBe(PROJECT_A.id);
+    expect(briefing.communicationsProcessed).toBe(1); // the old one is out of window
+    expect(briefing.todayMeetings.map((m) => m.title)).toEqual(['Hönnunarfundur', 'Samráðsfundur']);
+    expect(briefing.responsibilities).toEqual({ needsAttention: 1, monitoring: 1 });
+    expect(backend.state.writes).toBe(writesBefore);
+  });
+
+  it('E2E-8 — noise produces no noise: an unrelated message is recorded and never surfaced', async () => {
+    const result = await ingest({
+      entryId: 'ENTRY-G',
+      subject: 'Hádegisverður á morgun?',
+      body: 'Við borðum saman klukkan 12.',
+    });
+
+    expect(result.created).toBe(1);
+    expect(result.newlyTrusted).toBe(0);
+    expect(result.analyzed).toBe(0);
+    expect(cloud.chatCalls).toBe(0);
+    expect(backend.state.proposals).toHaveLength(0);
+    expect(
+      backend.state.activities.filter((x) => x.eventType === 'communication.association_ambiguous'),
+    ).toHaveLength(0);
+    expect(backend.state.communications[0].associationState).toBe('unresolved');
+
+    const briefing = await buildMorningBriefing(Date.now());
+    expect(briefing.changesDetected).toBe(0);
+    expect(briefing.communicationsProcessed).toBe(0);
+  });
+
+  it('§50/E2E-9 — never project B: a finding naming B’s row is refused, and A’s message cannot write to B', async () => {
+    // The message names AF-102, and BOTH projects hold one — so the reference is
+    // only resolvable because the message also names project A. The model is
+    // handed A's candidates and tries to name B's deliverable anyway.
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'deliverable_date_change',
+          entityType: 'deliverable',
+          entityId: 'bbbbbbbb-0000-4000-8000-000000000102',
+          evidence: 'AF-102 verður tilbúin á fimmtudag.',
+          certainty: 'confirmed',
+          dateText: 'fimmtudag',
+        },
+      ]),
+    );
+
+    await ingest({
+      entryId: 'ENTRY-H',
+      subject: '24017 Menningarhús — AF-102',
+      body: 'AF-102 verður tilbúin á fimmtudag.',
+    });
+
+    expect(backend.state.proposals).toHaveLength(0);
+    expect(backend.state.deliverables.find((d) => d.id === 'bbbbbbbb-0000-4000-8000-000000000102')!.plannedDue).toBe(
+      RECEIVED + 86_400_000,
+    );
+
+    // And the candidate list handed to the model never mentioned project B.
+    const prompt = cloud.prompts[0] ?? '';
+    expect(prompt).toContain('aaaaaaaa-0000-4000-8000-000000000102');
+    expect(prompt).not.toContain('bbbbbbbb-0000-4000-8000-000000000102');
+  });
+
+  it('E2E-10 — a provider outage leaves the message queued, not mis-read (§46, §47)', async () => {
+    // No cloud at all: the message must stay `pending` with nothing stored, so the
+    // next cycle retries it instead of the app inventing a reading of it.
+    cloud.available = false;
+
+    const result = await ingest({
+      entryId: 'ENTRY-I',
+      subject: '24017 Menningarhús — RFI-031',
+      body: 'Nýtt svar liggur fyrir.',
+    });
+
+    expect(result.analyzed).toBe(0);
+    expect(cloud.chatCalls).toBe(0);
+    expect(backend.state.proposals).toHaveLength(0);
+    const communication = backend.state.communications[0];
+    expect(communication.analysisState).toBe('pending');
+    expect(communication.analysisJson).toBe('');
+  });
+
+  it('E2E-11 — declining a proposal writes the ledger and changes nothing (§22)', async () => {
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'task_status_change',
+          entityType: 'task',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000201',
+          evidence: 'Uppgraftarsvæði er búið.',
+          certainty: 'confirmed',
+          statusText: 'done',
+        },
+      ]),
+    );
+    await ingest({
+      entryId: 'ENTRY-J',
+      subject: '24017 Menningarhús',
+      body: 'Uppgraftarsvæði er búið.',
+    });
+
+    const proposal = backend.state.proposals[0];
+    expect(proposal).toBeTruthy();
+    const statusBefore = backend.state.tasks.find((t) => t.id === 'aaaaaaaa-0000-4000-8000-000000000201')!.status;
+
+    const denied = await denyProposal(proposal.id);
+
+    expect(denied).toBe(true);
+    expect(backend.state.tasks.find((t) => t.id === 'aaaaaaaa-0000-4000-8000-000000000201')!.status).toBe(statusBefore);
+    expect(backend.state.proposals[0].status).toBe('denied');
+    expect(backend.state.activities.some((x) => x.eventType === 'communication.proposal_declined')).toBe(true);
+  });
+});

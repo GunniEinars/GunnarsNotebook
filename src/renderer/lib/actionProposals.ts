@@ -24,6 +24,8 @@ import { wasApplied } from './toolOutcome';
 import { appError } from '../store/useLogStore';
 import { missionEntry, isTerminalMissionStatus, missionTargetLabel } from './autonomousAgent/missions';
 import { recordAtlasActivity } from './atlasActivity';
+import { revalidateCommunicationProposal } from './communications/proposals';
+import { COMMUNICATION_ACTION_LABELS } from './communications/capabilities';
 import type { AtlasActionProposal, ScheduledIntent } from './bindings';
 import type { TaskPriority } from '@/shared/types';
 
@@ -151,8 +153,14 @@ export async function expireProposalsForCommitment(commitmentId: string): Promis
   }
 }
 
+/**
+ * Pending Mission proposals for the panel that matches them to attention rows.
+ *
+ * Filtered to the Mission producer: a communication proposal is not bound to a
+ * Mission and belongs to the Project Intelligence surface, not this list.
+ */
 export async function loadProposals(projectId?: string, status?: string): Promise<AtlasActionProposal[]> {
-  return (await ipc.atlasProposal.list(projectId, status, 50)) ?? [];
+  return (await ipc.atlasProposal.list(projectId, status, 50, 'mission')) ?? [];
 }
 
 /** Fetch a Mission type's canonical rows. `projectId` is required — see `deliverable_list`. */
@@ -171,14 +179,24 @@ async function fetchTargets(targetType: string, projectId: string): Promise<any[
  * later and the world may have moved: the project, the Mission, or the thing it
  * was about can be gone, and the Mission may already have achieved its objective.
  * A stale approval must EXPIRE, never apply.
+ *
+ * Two producers, two questions. A Mission proposal asks whether the Mission still
+ * needs the action; a COMMUNICATION proposal has no Mission and asks whether the
+ * change is still meaningful for the row (`communications/proposals.ts`). Both
+ * answers mean the same thing here: do not apply, expire with a truthful reason.
  */
 export async function revalidateProposal(
   proposal: AtlasActionProposal,
-): Promise<{ ok: true; mission: ScheduledIntent; target: any } | { ok: false; reason: string }> {
+): Promise<{ ok: true; mission: ScheduledIntent | null; target: any } | { ok: false; reason: string }> {
   if (!proposal.projectId) return { ok: false, reason: 'its project is no longer recorded' };
 
   const project = await tauriAdapter.invoke<any>('project:get', { id: proposal.projectId }).catch(() => null);
   if (!project) return { ok: false, reason: 'its project no longer exists' };
+
+  if (proposal.sourceKind === 'communication') {
+    const verdict = await revalidateCommunicationProposal(proposal);
+    return verdict.ok ? { ok: true, mission: null, target: null } : verdict;
+  }
 
   const intents = (await ipc.scheduledIntent.list(proposal.projectId)) || [];
   const mission = intents.find((i) => i.id === proposal.commitmentId);
@@ -261,39 +279,73 @@ export async function approveAndApplyProposal(proposalId: string): Promise<Apply
         sessionId: 'mission-proposal',
         projectId: proposal.projectId ?? undefined,
         aiSource: 'atlas',
-        correlationId: proposal.commitmentId,
+        // The correlation id names what the action came from, so an applied
+        // communication proposal can be traced back to its message.
+        correlationId:
+          proposal.sourceKind === 'communication'
+            ? `communication:${proposal.sourceCommunicationId}`
+            : proposal.commitmentId,
       } as any,
     );
 
     // Truth is structural. A success-shaped message is not proof of a write.
     if (!wasApplied(result.content, result.metadata)) {
       await ipc.atlasProposal.markFailed(proposalId, result.content);
-      recordAtlasActivity({
-        eventType: 'mission.action_failed',
-        projectId: proposal.projectId,
-        title: `Could not apply a proposed action`,
-        summary: result.content,
-        sourceType: 'proposal',
-        sourceId: proposalId,
-        entityType: proposal.targetType,
-        entityId: proposal.targetId,
-        occurrenceId: 'failed',
-      });
+      if (proposal.sourceKind === 'communication') {
+        recordAtlasActivity({
+          eventType: 'communication.proposal_failed',
+          projectId: proposal.projectId,
+          title: 'A proposed update could not be applied',
+          summary: result.content,
+          sourceType: 'proposal',
+          sourceId: proposalId,
+          entityType: proposal.targetType,
+          entityId: proposal.targetId,
+          occurrenceId: 'failed',
+        });
+      } else {
+        recordAtlasActivity({
+          eventType: 'mission.action_failed',
+          projectId: proposal.projectId,
+          title: `Could not apply a proposed action`,
+          summary: result.content,
+          sourceType: 'proposal',
+          sourceId: proposalId,
+          entityType: proposal.targetType,
+          entityId: proposal.targetId,
+          occurrenceId: 'failed',
+        });
+      }
       return { ok: false, status: 'failed', message: result.content };
     }
 
     await ipc.atlasProposal.markApplied(proposalId);
-    recordAtlasActivity({
-      eventType: 'mission.action_applied',
-      projectId: proposal.projectId,
-      title: `Atlas created a follow-up task`,
-      summary: String(args.title ?? ''),
-      sourceType: 'proposal',
-      sourceId: proposalId,
-      entityType: proposal.targetType,
-      entityId: proposal.targetId,
-      occurrenceId: 'applied',
-    });
+    if (proposal.sourceKind === 'communication') {
+      recordAtlasActivity({
+        eventType: 'communication.proposal_applied',
+        projectId: proposal.projectId,
+        title: 'An approved update from a message was applied',
+        summary: proposal.reason || result.content,
+        sourceType: 'proposal',
+        sourceId: proposalId,
+        entityType: proposal.targetType,
+        entityId: proposal.targetId,
+        occurrenceId: 'applied',
+        correlationId: `communication:${proposal.sourceCommunicationId}`,
+      });
+    } else {
+      recordAtlasActivity({
+        eventType: 'mission.action_applied',
+        projectId: proposal.projectId,
+        title: `Atlas created a follow-up task`,
+        summary: String(args.title ?? ''),
+        sourceType: 'proposal',
+        sourceId: proposalId,
+        entityType: proposal.targetType,
+        entityId: proposal.targetId,
+        occurrenceId: 'applied',
+      });
+    }
     return { ok: true, status: 'applied', message: result.content };
   } catch (e) {
     appError('[Proposals]', 'Approving a proposal threw', { proposalId, error: String(e) });
@@ -304,15 +356,39 @@ export async function approveAndApplyProposal(proposalId: string): Promise<Apply
 /** Decline a proposal. Records the refusal and performs ZERO mutation. */
 export async function denyProposal(proposalId: string): Promise<boolean> {
   try {
-    return await ipc.atlasProposal.deny(proposalId);
+    const proposal = await ipc.atlasProposal.get(proposalId).catch(() => null);
+    const denied = await ipc.atlasProposal.deny(proposalId);
+    if (denied && proposal?.sourceKind === 'communication') {
+      recordAtlasActivity({
+        eventType: 'communication.proposal_declined',
+        projectId: proposal.projectId,
+        title: 'A proposed update was declined',
+        summary: proposal.reason || '',
+        sourceType: 'proposal',
+        sourceId: proposalId,
+        entityType: proposal.targetType,
+        entityId: proposal.targetId,
+        occurrenceId: 'declined',
+      });
+    }
+    return denied;
   } catch (e) {
     appError('[Proposals]', 'Could not decline a proposal', { proposalId, error: String(e) });
     return false;
   }
 }
 
-/** Human label for a pending proposal, e.g. `Create a follow-up task`. */
+/**
+ * Human label for a pending proposal, e.g. `Create a follow-up task`.
+ *
+ * ONE label lookup for both producers: a Mission capability's label, or a
+ * communication action's. A second map beside the capability tables would be
+ * wording that drifts from what is actually proposed.
+ */
 export function describeProposal(proposal: AtlasActionProposal): string {
+  if (proposal.sourceKind === 'communication') {
+    return COMMUNICATION_ACTION_LABELS[proposal.actionType] ?? proposal.actionType;
+  }
   return MISSION_ACTION_CAPABILITIES[proposal.actionType as MissionActionType]?.label ?? proposal.actionType;
 }
 

@@ -523,6 +523,14 @@ fn main() {
             commands::atlas_proposal_deny,
             commands::atlas_proposal_expire,
             commands::atlas_proposal_expire_for_commitment,
+            // Live Communications Intelligence — the communications ledger
+            // (read-only external source, exactly-once by provider identity).
+            commands::communication_upsert,
+            commands::communication_get,
+            commands::communication_list,
+            commands::communication_pending_analysis,
+            commands::communication_thread,
+            commands::communication_update,
             commands::scheduled_intent_set_status,
             commands::scheduled_intent_delete,
             commands::entity_link_create,

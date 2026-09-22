@@ -49,7 +49,6 @@ import {
   pollInbox,
   renderInboxMatchesForPrompt,
   isPollDue,
-  pollLookbackHours,
   MIN_POLL_MINUTES as INBOX_MIN_POLL_MINUTES,
   type InboxMatch,
 } from '../inboxWatcher';
@@ -60,6 +59,7 @@ import {
   MIN_POLL_MINUTES as CALENDAR_MIN_POLL_MINUTES,
   type CalendarMatch,
 } from '../calendarWatcher';
+import { runCommunicationIntelligence } from '../communications/pipeline';
 
 const STARTUP_DELAY_MS = 15_000;
 const REACTIVE_DEBOUNCE_MS = 5_000;
@@ -92,10 +92,27 @@ class AutonomousAgent {
   /** Inbox watcher: last poll, and the matches held for the next planning cycle. */
   private lastInboxPollAt = 0;
   private inboxMatches: InboxMatch[] = [];
+  /** The last inbox read, kept for the communications ledger (one read, two consumers). */
+  private lastInboxPoll: Awaited<ReturnType<typeof pollInbox>> | null = null;
 
   /** Calendar watcher: last poll, and the matches held for the next planning cycle. */
   private lastCalendarPollAt = 0;
   private calendarMatches: CalendarMatch[] = [];
+  /** The last calendar read, kept for the communications ledger. */
+  private lastCalendarPoll: Awaited<ReturnType<typeof pollCalendar>> | null = null;
+
+  /**
+   * The communications pipeline must not overlap itself: a slow cloud call
+   * finishing after the next tick would analyse the same message twice.
+   */
+  private communicationPipelineRunning = false;
+
+  /**
+   * Provider entry ids whose meaning is now carried by a validated analysis.
+   * Bounded, because the watcher's window is bounded: an id older than the
+   * current lookback window can no longer appear anyway.
+   */
+  private interpretedCommunicationExternalIds = new Set<string>();
 
   // Self-trigger cooldown — when Atlas acts on a project, suppress reactive
   // cycles from that project's data-change events for 90s. This prevents
@@ -332,6 +349,13 @@ class AutonomousAgent {
     await this.pollInboxIfDue();
     await this.pollCalendarIfDue();
 
+    // …then turn what they read into durable evidence, project associations and
+    // (only then) bounded analysis with proposals. This runs BEFORE the
+    // rate-limit gate for the same reason due intents do: the Outlook read has
+    // already been paid for, and a lane that spends no planning budget must not
+    // be dropped for one.
+    await this.runCommunicationIntelligence();
+
     if (!canExecuteNow() || this.isPaused) {
       this.scheduleNextTick();
       return;
@@ -374,6 +398,44 @@ class AutonomousAgent {
   // ── Main Loop ──────────────────────────────────────────────────────────────
 
   /**
+   * Live Communications Intelligence: persist what the watchers read, associate
+   * it with a project, analyse what is trusted, and raise proposals.
+   *
+   * Guarded by an in-flight flag rather than by its own timer: it must never
+   * overlap itself (a slow cloud call plus the next tick would double-analyse),
+   * and it must run on the SAME cadence as the read that feeds it.
+   *
+   * `interpretedIds` is the one piece of state planning needs: a message whose
+   * meaning is now carried by a validated analysis is not re-shown to the model
+   * as raw prose, because that is how the same mail gets acted on twice by two
+   * different paths.
+   */
+  private async runCommunicationIntelligence(): Promise<void> {
+    if (this.communicationPipelineRunning) return;
+    const inbox = this.lastInboxPoll;
+    const calendar = this.lastCalendarPoll;
+    if (!inbox?.ok && !calendar?.ok) return;
+
+    this.communicationPipelineRunning = true;
+    try {
+      const result = await runCommunicationIntelligence({ inbox, calendar });
+      for (const externalId of result.interpretedExternalIds) {
+        this.interpretedCommunicationExternalIds.add(externalId);
+      }
+      if (result.proposalsCreated > 0) {
+        appLog('[AutonomousAgent]', `Communications: ${result.proposalsCreated} proposed update(s) await the user`, {
+          analyzed: result.analyzed,
+          superseded: result.proposalsSuperseded,
+        });
+      }
+    } catch (e) {
+      appError('[AutonomousAgent]', 'Communications pipeline failed', { error: String(e) });
+    } finally {
+      this.communicationPipelineRunning = false;
+    }
+  }
+
+  /**
    * Check Outlook for mail concerning a live project, at most every
    * `inboxWatchMinutes`. Matches are held for the planning cycle to reason
    * about; the watcher itself never writes anything to a register.
@@ -386,16 +448,34 @@ class AutonomousAgent {
     this.lastInboxPollAt = Date.now();
 
     try {
-      const result = await pollInbox(pollLookbackHours(inboxWatchMinutes), 40);
+      // The window is a CURSOR, not a duration. `pollInbox` reads from the last
+      // safe cursor however far back that is, one page at a time, and only
+      // advances the cursor when a batch proves the window was covered. A closed
+      // app therefore catches up completely rather than reading the newest page
+      // and calling it done — and a batch cap leaves a durable continuation the
+      // next cycle resumes. See `communications/sync.ts`.
+      const result = await pollInbox({ intervalMinutes: inboxWatchMinutes });
 
-      if (!result.ok) {
+      if (!result.ok && result.messages.length === 0) {
         // A closed Outlook is the normal case, not an incident — log it once
         // per poll and carry on rather than nagging or disabling the feature.
         appLog('[AutonomousAgent]', 'Inbox poll skipped', { reason: result.reason });
         return;
       }
 
+      // The rows are persisted by the catch-up itself (exactly-once by provider
+      // identity) so the evidence exists whether or not anything is concluded
+      // from it. ONE Outlook read, two consumers.
+      this.lastInboxPoll = result;
       this.inboxMatches = result.matches;
+      if (result.sync?.catchUpIncomplete) {
+        appLog('[AutonomousAgent]', 'Inbox catch-up incomplete — continuing next cycle', {
+          reason: result.sync.catchUpReason,
+          batches: result.sync.batches,
+          fetched: result.sync.fetched,
+          gapHours: result.sync.gapHours,
+        });
+      }
       if (result.matches.length > 0) {
         appLog('[AutonomousAgent]', `Inbox: ${result.matches.length} new message(s) concern a live project`);
         // Anything that just arrived deserves a look now, not at the next
@@ -420,13 +500,16 @@ class AutonomousAgent {
     this.lastCalendarPollAt = Date.now();
 
     try {
-      const result = await pollCalendar(14, 50);
+      // The whole 14-day window is read, paging past the reader's per-call cap,
+      // so a dense calendar cannot hide its later meetings behind a page limit.
+      const result = await pollCalendar({ daysAhead: 14, maxItemsPerBatch: 50 });
 
-      if (!result.ok) {
+      if (result.meetings.length === 0 && !result.ok) {
         appLog('[AutonomousAgent]', 'Calendar poll skipped', { reason: result.reason });
         return;
       }
 
+      this.lastCalendarPoll = result;
       this.calendarMatches = result.matches;
       if (result.matches.length > 0) {
         appLog('[AutonomousAgent]', `Calendar: ${result.matches.length} upcoming meeting(s) concern a live project`);
@@ -608,7 +691,7 @@ class AutonomousAgent {
           this.sessionOverride,
           crossProjectContext,
           observation.urgencyScore,
-          renderInboxMatchesForPrompt(this.inboxMatches, projectId) +
+          renderInboxMatchesForPrompt(this.inboxMatches, projectId, this.interpretedCommunicationExternalIds) +
             renderCalendarMatchesForPrompt(this.calendarMatches, projectId)
         );
         if (!plan) continue;

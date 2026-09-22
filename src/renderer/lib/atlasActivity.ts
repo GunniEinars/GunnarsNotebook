@@ -32,7 +32,7 @@ import { emitDataChanged } from './toolExecutor';
 import { appError } from '../store/useLogStore';
 import type { AtlasActivity } from './bindings';
 
-export type ActivityCategory = 'mission' | 'routine' | 'watch' | 'skill' | 'system';
+export type ActivityCategory = 'mission' | 'routine' | 'watch' | 'skill' | 'system' | 'communication';
 export type ActivitySeverity = 'info' | 'attention' | 'warning' | 'error';
 
 export interface ActivityRegistryEntry {
@@ -64,6 +64,41 @@ export const ATLAS_ACTIVITY_REGISTRY: readonly ActivityRegistryEntry[] = [
   // Emitted once per fire occurrence, before/independently of delivery, so the
   // occurrence survives a failed Telegram push.
   { eventType: 'watch.triggered', category: 'watch', severity: 'info', requiresAttention: false },
+  // Live Communications Intelligence — the trace of what Atlas did with the
+  // mailbox. Deliberately NOT one row per poll, per irrelevant message or per
+  // unchanged message: only these six events exist, and each records a real
+  // transition.
+  //
+  // `communication.associated` is informational — the evidence list is the surface
+  // that shows it, and the ledger's job is to answer "which mail did Atlas put on
+  // this project". An ASSOCIATION QUESTION (two real projects) is one of the few
+  // things that genuinely belongs in the Inbox (§43), so it asks for attention and
+  // is auto-resolved the moment the PM answers.
+  { eventType: 'communication.associated', category: 'communication', severity: 'info', requiresAttention: false },
+  {
+    eventType: 'communication.association_ambiguous',
+    category: 'communication',
+    severity: 'attention',
+    requiresAttention: true,
+  },
+  { eventType: 'communication.proposal_created', category: 'communication', severity: 'info', requiresAttention: false },
+  { eventType: 'communication.proposal_applied', category: 'communication', severity: 'info', requiresAttention: false },
+  {
+    eventType: 'communication.proposal_failed',
+    category: 'communication',
+    severity: 'warning',
+    requiresAttention: true,
+  },
+  { eventType: 'communication.proposal_declined', category: 'communication', severity: 'info', requiresAttention: false },
+  {
+    eventType: 'communication.proposal_superseded',
+    category: 'communication',
+    severity: 'info',
+    requiresAttention: false,
+  },
+  // A message Atlas could not read after N attempts. Warning, not attention: it is
+  // a diagnostic the log viewer should show, and nothing is waiting on the PM.
+  { eventType: 'communication.analysis_failed', category: 'communication', severity: 'warning', requiresAttention: false },
 ] as const;
 
 const REGISTRY_BY_TYPE = new Map<string, ActivityRegistryEntry>(
@@ -91,6 +126,15 @@ export function activityEventLabel(eventType: string): string {
     'routine.result_material': 'Routine found something',
     'routine.failed': 'Routine could not complete',
     'watch.triggered': 'Watch triggered',
+    // Communications — wording a PM reads, never architecture terms.
+    'communication.associated': 'Linked to this project',
+    'communication.association_ambiguous': 'Needs a project',
+    'communication.proposal_created': 'A possible update was found',
+    'communication.proposal_applied': 'An approved update was applied',
+    'communication.proposal_failed': 'An approved update could not be applied',
+    'communication.proposal_declined': 'A proposed update was declined',
+    'communication.proposal_superseded': 'A proposed update was replaced',
+    'communication.analysis_failed': 'A message could not be read',
   };
   return map[eventType] ?? eventType.replace(/[._]/g, ' ');
 }

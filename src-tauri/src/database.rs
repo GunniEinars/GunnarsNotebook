@@ -2245,6 +2245,102 @@ CREATE INDEX IF NOT EXISTS idx_proposal_project ON atlas_action_proposals(projec
         println!("[Database] Schema v35 migration complete (atlas_action_proposals)");
     }
 
+    // Schema v36 (Live Communications Intelligence): the communications ledger
+    // plus the proposal columns that let ONE proposal subsystem carry both
+    // Mission-originated and communication-originated proposed changes.
+    //
+    // Why a new table rather than `email_intel`: that register is a USER-VISIBLE
+    // project record (summary, urgency, status, suggested actions) that the
+    // watcher deliberately does not auto-file into. It has no provider identity,
+    // no thread id and no analysis state, so it cannot be the dedup boundary —
+    // the same mail seen ten times would be ten rows.
+    //
+    // `provider + external_id` is the canonical provider identity and the UNIQUE
+    // index is what makes ingestion exactly-once: a restart, a re-poll over an
+    // overlapping window and a catch-up after the app was closed all collapse
+    // onto one row. Never subject/body text.
+    //
+    // Proposal columns: `source_kind` defaults to 'mission' so every existing
+    // row keeps its meaning exactly, and Mission listing continues to filter on
+    // it. Mission proposal semantics are deliberately NOT relaxed — a
+    // communication proposal carries its own evidence and its own revalidation.
+    if schema_version < 36 {
+        let sql = "CREATE TABLE IF NOT EXISTS communications (
+  id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL DEFAULT 'outlook',
+  account TEXT NOT NULL DEFAULT '',
+  external_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'email',
+  subject TEXT NOT NULL DEFAULT '',
+  body_text TEXT NOT NULL DEFAULT '',
+  timestamp INTEGER NOT NULL,
+  end_timestamp INTEGER,
+  sender_name TEXT NOT NULL DEFAULT '',
+  sender_email TEXT NOT NULL DEFAULT '',
+  participants TEXT NOT NULL DEFAULT '[]',
+  project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+  association_state TEXT NOT NULL DEFAULT 'unresolved',
+  association_evidence TEXT NOT NULL DEFAULT '',
+  association_source TEXT NOT NULL DEFAULT '',
+  association_candidates TEXT NOT NULL DEFAULT '[]',
+  analysis_state TEXT NOT NULL DEFAULT 'pending',
+  analysis_version TEXT NOT NULL DEFAULT '',
+  analysis_json TEXT NOT NULL DEFAULT '',
+  analysis_error TEXT NOT NULL DEFAULT '',
+  analysis_attempts INTEGER NOT NULL DEFAULT 0,
+  analysis_at INTEGER,
+  dismissed INTEGER NOT NULL DEFAULT 0,
+  raw_metadata TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+-- Canonical provider identity. THIS is the exactly-once boundary.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_communications_identity ON communications(provider, external_id);
+-- Thread memory: a confirmed thread association is inherited by later messages.
+CREATE INDEX IF NOT EXISTS idx_communications_thread ON communications(provider, thread_id);
+-- The triage surface and per-project evidence lists.
+CREATE INDEX IF NOT EXISTS idx_communications_project ON communications(project_id, timestamp);
+CREATE INDEX IF NOT EXISTS idx_communications_association ON communications(association_state);
+-- The analysis queue.
+CREATE INDEX IF NOT EXISTS idx_communications_analysis ON communications(analysis_state, timestamp)";
+        if let Err(e) = conn.execute_batch(sql) {
+            eprintln!(
+                "[Database] Schema v36 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                e
+            );
+            return Ok(());
+        }
+        let add_col = |sql: &str| -> Result<(), String> {
+            match conn.execute_batch(sql) {
+                Ok(_) => Ok(()),
+                Err(e) => {
+                    let msg = e.to_string().to_lowercase();
+                    if msg.contains("duplicate column") { Ok(()) } else { Err(e.to_string()) }
+                }
+            }
+        };
+        // Same class as v15/v29/v30/v31/v32/v33: `map_proposal` reads these
+        // columns unconditionally, so a half-applied migration must NOT stamp
+        // v36 — it is retried on the next launch instead.
+        let columns = [
+            "ALTER TABLE atlas_action_proposals ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'mission'",
+            "ALTER TABLE atlas_action_proposals ADD COLUMN source_communication_id TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE atlas_action_proposals ADD COLUMN evidence_text TEXT NOT NULL DEFAULT ''",
+        ];
+        for sql in columns {
+            if let Err(e) = add_col(sql) {
+                eprintln!(
+                    "[Database] Schema v36 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                    e
+                );
+                return Ok(());
+            }
+        }
+        let _ = conn.execute_batch("PRAGMA user_version = 36;");
+        println!("[Database] Schema v36 migration complete (communications ledger + proposal source identity)");
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).

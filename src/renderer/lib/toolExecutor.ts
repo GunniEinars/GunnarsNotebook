@@ -1,4 +1,4 @@
-import { ToolCall, Task, Project, CalendarEvent, Note } from '@/shared/types';
+import { ToolCall, Task, Project, CalendarEvent, Note, DELIVERABLE_STATUSES } from '@/shared/types';
 
 import { toast } from '../components/ui/toast';
 import { ollamaService } from './ollamaService';
@@ -38,9 +38,10 @@ import { DATA_CHANGED_EVENT } from './constants';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { recordListing, recordCreated } from './workingSet';
 import { normalizeTaskStatus } from './taskStatus';
-import { normalizeRfiStatus, RFI_STATUSES, isOverdueRfi } from './rfiStatus';
+import { RFI_STATUSES, RFI_STATUS_ALIASES, isOverdueRfi } from './rfiStatus';
 import { RISK_STATUSES, isOpenRisk, riskScoreOf } from './riskStatus';
 import { mergeProjectProfile, getProjectProfile } from './projectProfile';
+import { parseStoredAnalysis } from './communications/types';
 import {
   resolveStatus,
   PROJECT_STATUSES,
@@ -880,8 +881,17 @@ function registerLabel(ref: unknown, title: unknown): string {
 
 // Helper to normalize dates for tool execution
 // Returns a Unix timestamp in milliseconds (i64) for the Rust backend
-function normalizeDate(dateStr: string | undefined, endOfDay = true): number | undefined {
-  if (!dateStr) return undefined;
+function normalizeDate(dateStr: string | number | undefined, endOfDay = true): number | undefined {
+  if (dateStr === undefined || dateStr === null || dateStr === '') return undefined;
+
+  // Epoch ms is the app's OWN stored form for a date (the registers, the shared
+  // types and `update_task` all use it). This function called `.toLowerCase()` on
+  // whatever it was handed, so a number threw a TypeError — which the deliverable
+  // handler's catch turned into "Failed to update deliverable: dateStr.toLowerCase
+  // is not a function", refusing a date the application itself produced.
+  if (typeof dateStr === 'number') {
+    return Number.isFinite(dateStr) && dateStr > 0 ? dateStr : undefined;
+  }
 
   const now = new Date();
   const tomorrow = new Date(now);
@@ -4565,7 +4575,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const ua = toolCall.args as Record<string, any>;
           const patch: Record<string, any> = {};
           if (ua.title && !target.usedTitleAsLookup) patch.title = ua.title;
-          if (ua.status !== undefined) patch.status = ua.status;
+          // Every OTHER register resolved its status or refused; this one passed
+          // the value through raw, so a model-supplied non-status reached Rust
+          // unchecked and landed in the table `isOpenDeliverable` reads. §16: a
+          // proposed status must be valid for that register, and the enforcement
+          // point is here.
+          if (ua.status !== undefined) {
+            const resolved = resolveStatus(String(ua.status), DELIVERABLE_STATUSES);
+            if (!resolved) return statusRefusal(String(ua.status), DELIVERABLE_STATUSES, 'deliverable');
+            patch.status = resolved;
+          }
           if (ua.priority !== undefined) patch.priority = ua.priority;
           if (ua.notes !== undefined) patch.notes = ua.notes;
           if (ua.plannedDue) patch.plannedDue = normalizeDate(ua.plannedDue);
@@ -4913,11 +4932,14 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (!rfiTarget.ok) return { content: rfiTarget.message, metadata: { notApplied: true } };
           const rfiId = rfiTarget.id;
           const updates: Record<string, any> = {};
-          // Normalise before the diff, so "Answered"/"in review"/"open" land on
-          // a status the register can actually render. Passed through raw, a
-          // model saying "open" wrote a value that fell out of every filter tab.
+          // Resolve or REFUSE — never coerce. The module's tolerant
+          // `normalizeRfiStatus` maps anything it does not recognise onto
+          // `submitted`, which is right for an import and wrong for a write: a
+          // model that produced a nonsense status would silently move a live RFI
+          // backwards, and the refusal branch below could never fire because that
+          // function never returns null. Same contract as every other register.
           if (rfiStatus) {
-            const resolved = normalizeRfiStatus(rfiStatus);
+            const resolved = resolveStatus(String(rfiStatus), RFI_STATUSES, RFI_STATUS_ALIASES);
             if (!resolved) return statusRefusal(String(rfiStatus), RFI_STATUSES, 'RFI');
             updates.status = resolved;
           }
@@ -5214,6 +5236,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             return { content: `No mail in the last ${inbox.hoursBack ?? 24} hours.` };
           }
 
+          // This is a bounded manual read, not the catch-up: the reader caps the
+          // page. Saying "N messages" when more exist would under-report the
+          // mailbox, so the cap is stated rather than implied.
+          const truncationNote = inbox.truncated
+            ? `\n(more mail exists in this window — this shows the newest ${msgs.length})`
+            : '';
+
           const note = inbox.startedOutlook
             ? '\n(Classic Outlook was started in the background to read this — the mail API only exists there. It is minimised.)'
             : '';
@@ -5230,7 +5259,80 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                     (m.hasAttachments ? `\n  ATTACHMENTS: ${(m.attachments || []).join(', ')}` : '')
                 )
                 .join('\n') +
+              truncationNote +
               note,
+          };
+        }
+
+        case 'list_communications': {
+          // The communications ledger: what Atlas has already REVIEWED, with what
+          // it understood. Deliberately not a mailbox read — `fetch_inbox` is that
+          // one sense, and a second way to poll Outlook would be a second thing to
+          // rate-limit and reason about. Every row here is read-only evidence.
+          const lcArgs = toolCall.args as Record<string, any>;
+          const lcLimit = Math.min(50, Math.max(1, Number(lcArgs.limit) || 20));
+          const lcProject = lcArgs.projectId ? String(lcArgs.projectId) : undefined;
+          const lcKind = lcArgs.kind === 'email' || lcArgs.kind === 'meeting' ? String(lcArgs.kind) : undefined;
+          const lcState = lcArgs.needsClassification ? 'ambiguous' : undefined;
+
+          let lcRows: any[] = [];
+          try {
+            lcRows = (await ipc.communication.list(lcProject, lcState, undefined, lcKind, lcLimit)) ?? [];
+          } catch (e) {
+            return {
+              content: `Could not read the communications record — ${String(e)}`,
+              metadata: { isError: true },
+            };
+          }
+
+          if (lcRows.length === 0) {
+            return {
+              content: lcArgs.needsClassification
+                ? 'Nothing is waiting to be classified — every message Atlas has read is already linked or dismissed.'
+                : 'No communications are on record yet. Atlas reads the mailbox in the background when that is switched on in Settings; `fetch_inbox` reads it now.',
+            };
+          }
+
+          const projectNames = new Map<string, string>();
+          try {
+            const projects = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
+            for (const p of projects) projectNames.set(String(p.id), String(p.name ?? ''));
+          } catch {
+            /* a name is a nicety; the row is still answered without it */
+          }
+
+          const lcLines = lcRows.map((row) => {
+            const when = formatDate(row.timestamp);
+            const who = row.senderName || row.senderEmail || 'unknown sender';
+            const project = row.projectId ? (projectNames.get(String(row.projectId)) ?? '') : '';
+            const scope = project
+              ? `project: ${project}`
+              : row.associationState === 'ambiguous'
+                ? 'PROJECT NOT DECIDED — needs the user to say which project'
+                : row.associationState === 'none'
+                  ? 'not project-related'
+                  : 'no project identified';
+            const analysis = parseStoredAnalysis(row.analysisJson);
+            const findings = analysis?.findings.length
+              ? `\n    ${analysis.findings
+                  .slice(0, 4)
+                  .map((f) => {
+                    const target = f.entityLabel || f.title || '';
+                    const value = f.status || f.resolvedDateIso || '';
+                    const mark = f.proposed ? 'proposed update awaiting approval' : (f.infoReason || 'information');
+                    return `- ${f.kind}${target ? `: ${target}` : ''}${value ? ` → ${value}` : ''} (${mark})`;
+                  })
+                  .join('\n    ')}`
+              : '';
+            const summary = analysis?.summary ? `\n    ${analysis.summary}` : '';
+            return `• [id:${row.id}] ${when} · ${row.kind} · ${who} · ${scope}\n    "${row.subject}"${summary}${findings}`;
+          });
+
+          return {
+            content:
+              `${lcRows.length} communication(s) on record:\n${lcLines.join('\n')}\n` +
+              `These are already reviewed. If the user asks what an email means, answer from the summary above; ` +
+              `do NOT re-read the mailbox and do NOT re-log or re-file these messages.`,
           };
         }
 

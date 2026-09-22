@@ -4586,6 +4586,7 @@ User's original request: "${message}"`;
       'update_coordination_milestone',
       'update_procurement_package',
       'list_emails',
+      'list_communications',
       'update_email',
       'fetch_inbox',
       'log_email',

@@ -1266,7 +1266,143 @@ exists to prevent for register vocabularies.
   verified against a live mailbox the way `outlook_inbox.ps1` was; treat its `Restrict()` usage as
   unproven until it has been.
 
+### Ambient Atlas — the inbox became project evidence (v3.63.0)
+
+The last capability gap was that nothing in the app OBSERVED. The inbox watcher matched mail to a
+project and put its text in front of one planning cycle; nothing turned "the consultant just
+answered RFI-031" into a proposed register change with its evidence attached, and nothing survived
+the turn that read it. Live Communications Intelligence is that layer. It is a **product layer, not
+a Mission workflow** — and it composes the frozen primitives exactly as the four PM workflows do:
+bounded inference → a durable proposal → human approval → `toolExecutor` → `wasApplied()` →
+Activity. `ATLAS_PM_WORKFLOWS.md` §5 is the catalogue entry; this is what an agent must not break.
+
+- **`communications` (schema v36) is the exactly-once boundary.** UNIQUE on
+  `(provider, external_id)` — canonical provider identity (Outlook EntryID), never subject/body
+  text. Ten reads of one message are one row; a restart, an overlapping window and a week-long
+  catch-up all collapse onto it. The sync cursor (`app_state.communication_sync_state`) is an
+  optimisation, not the guarantee: losing it costs a wider re-read and duplicates nothing.
+- **`src/renderer/lib/communications/`** owns the pipeline: `sync.ts` (ingest + cursor),
+  `association.ts` (which project), `entityCandidates.ts` (which rows, and which project holds a
+  named reference), `dates.ts` (relative dates), `findings.ts` (validation), `analysis.ts` (the one
+  bounded cloud call), `proposals.ts` (dedupe/supersede/revalidation), `pipeline.ts`, `briefing.ts`.
+- **The model never names a tool, writes arguments, or computes a date.** It returns a finding kind,
+  a candidate id, a verbatim excerpt, a verbatim date phrase and a certainty.
+  `capabilities.ts` maps the semantic finding to the canonical tool (the
+  `MISSION_ACTION_CAPABILITIES` rule); `dates.ts` resolves the phrase **against the
+  communication's own timestamp**; `findings.ts` drops anything whose evidence is not actually in
+  the message and degrades anything that cannot be pinned to a row to information.
+- **No analysis before a `trusted` project.** One cloud call per message, five per cycle, three
+  attempts, cloud-only (the 4B is never asked to reason about a mailbox), and never a re-analysis of
+  an unchanged message (`analysisVersion`).
+- **One proposal subsystem, two producers.** `atlas_action_proposals` gained `source_kind`,
+  `source_communication_id` and `evidence_text`; a Mission proposal is still identified by its
+  Mission and a communication proposal by its source MESSAGE. `atlas_proposal_create` validates the
+  two shapes separately — demanding a Mission id for the communication half is how a fabricated
+  commitment would get invented. `loadProposals()` is Mission-only; the communication half is
+  `loadCommunicationProposals()`.
+- **Dedupe is structural**: `communication|tool|row|field|value`. The same value said twice raises
+  one proposal; a different value **supersedes** the pending one; a value that returns after its
+  predecessor was applied raises a NEW decision point (occurrence-scoped key) instead of being
+  swallowed by `INSERT OR IGNORE`.
+- **Approval revalidates before it writes** and expires with a truthful reason rather than applying
+  a regression: an RFI that is no longer awaiting a response (`isAwaitingResponse({ status })` — a
+  ROW, not a bare string) or a task already terminal is refused, then `claim()` → the ONE executor →
+  `wasApplied()` exactly as a Mission proposal does.
+- **`list_communications` covers every prompt via `observationLayer`, so a tool the loop names must
+  be whitelisted** — the v3.44.0 lesson. It IS in `AUTONOMOUS_TOOL_WHITELIST`, in `isValidToolName`,
+  in the local catalogue, and claimed by the `email` register in `intent.ts` (group key
+  `communication`) so subsetting can never starve it.
+- **Raw mail stops being re-read once it has been interpreted.** `renderInboxMatchesForPrompt` takes
+  the provider ids of messages whose meaning is now carried by a validated analysis and shows a
+  one-line pointer instead of the text: one email must not be interpreted twice by two paths, and
+  the second interpretation has no evidence trail. A message that has NOT been interpreted
+  (analysis pending, provider down, no cloud configured) is still shown in full — the loop never
+  loses the only reading of it that exists.
+
+**Four live defects surfaced while building it, all of the "looks like it works" family:**
+
+- **`normalizeRef('RFI-031')` strips leading zeros (`RFI-31`) while the extractor PADS
+  (`RFI-4` → `RFI-004`)** — so comparing a padded reference to a stripped one matched nothing, and
+  reference-based association silently resolved to "no signal". `entityCandidates.ts` now compares
+  both sides through one `squash()` (separators collapsed, leading zeros dropped).
+- **A project number and a register reference on ANOTHER project are not a contradiction.**
+  Per-project RFI numbering restarts at 001 on every job, so two live projects holding an `RFI-031`
+  is the ordinary case. Treating it as ambiguity asks the PM a question about nearly every project
+  email. The mail's OWN identification (thread/number/name) decides; with **no** project named, two
+  projects holding the reference IS ambiguous — which is where the isolation guarantee lives
+  (`communicationIntelligence.e2e.test.ts` E2E-9).
+- **`normalizeDate` in `toolExecutor` called `.toLowerCase()` on whatever it was handed**, so
+  `update_deliverable` crashed with "dateStr.toLowerCase is not a function" on an **epoch-ms date —
+  the app's own stored form, and what `update_task` has always accepted**. A date the application
+  itself produced could not be written back. Fixed at the helper, not at the caller.
+- **`database::execute()` takes a non-reentrant `Mutex`**, so calling it while already holding the
+  connection guard deadlocks the whole app — it hung `cargo test` on the first re-seen message.
+  Inside a held guard, use the guard's own `conn.execute`. (`proposals.rs` already did this by
+  ordering; the new module had to be told.)
+
+Two status contracts were also finished on the same axis the feature depends on: `update_rfi`
+now **resolves or refuses** a status (`resolveStatus` against `rfiStatus.ts`'s own vocabulary and
+alias table — the tolerant `normalizeRfiStatus` maps anything unknown to `submitted`, so its
+refusal branch could never fire and a live RFI could be moved backwards), and `update_deliverable`
+validates its status at all (it passed the raw model value into a table `isOpenDeliverable` reads).
+`resolveStatus` accepts aliases keyed either way now, so a vocabulary module does not have to guess
+which spelling the resolver prefers.
+
+Guard: `communicationIntelligence.e2e.test.ts` — eleven scenarios through the real pipeline and the
+real executor (ingestion/exactly-once across a restart, ambiguous project + thread memory, approval,
+stale proposal, contradiction/supersede, meeting, morning briefing, noise, outage, decline, and
+project isolation), plus `communicationDates` / `communicationAssociation` / `communicationFindings`
+/ `communicationProposals` for the pure rules.
+
+### The reader cap could skip mail; now it cannot (v3.63.1)
+
+v3.63.0 shipped the pipeline with a hole underneath it: `outlook_inbox.ps1` returned the
+**newest 40** messages of the window and `ingestInboxMessages` then set `lastInboxSyncAt = now`
+regardless. An app closed long enough to accumulate more than 40 messages therefore read the
+newest 40 and **silently skipped the rest for ever** — no error, no gap, and no way for the user
+to find out. Exactly-once persistence was doing its job; the rows were never fetched.
+
+- **The cursor is a coverage boundary, not a clock.** `lastInboxSyncAt` now means: every message
+  in the window at or before it that the source promised to expose is ingested. It advances only
+  when a batch reports `complete: true`, and then only to the window's fixed upper bound — never
+  to `Date.now()`, because mail that arrived while the chain ran belongs to the next window
+  (which overlaps it by `CURSOR_OVERLAP_MS`). The invariant is written in `sync.ts`'s header and
+  guarded by `communicationCatchUp.test.ts`.
+- **The reader is paged, and its order is total**: `(ReceivedTime desc, EntryID desc)`. A page
+  boundary on the timestamp alone loses the rest of a tie group, and a mailbox replay or a digest
+  hour can put >40 messages on one instant — so each run of equal timestamps is buffered whole and
+  sorted by EntryID before the page is cut. The calendar does the same on `(Start asc, EntryID asc)`.
+- **The reader reports its own limits and the client never guesses past them.** `truncated` = a
+  continuation exists; `incomplete` = the per-call enumeration bound (`MaxScan`) cut the walk;
+  `complete` = the window floor was reached with no remainder. Only `complete` may advance the
+  cursor, and a cap is never silent.
+- **The per-cycle ceiling defers, never truncates**: 4 batches / 240 records, then
+  `catch_up_incomplete` is written durably with its reason, the cursor stays put, and the next
+  35-minute cycle resumes from the persisted continuation. A provider failure, a failed row
+  write, a stalled continuation and the scan bound all take that same path.
+- **There is no seven-day horizon any more.** The window floor is the safe cursor (minus the
+  overlap) however far back it is, so a gap is a backlog to cover across bounded cycles rather
+  than something to skip at a week. Only a first-ever sync (no cursor at all) reads a bounded
+  recent window and starts the cursor there.
+- **The calendar needed the same paging for a different reason.** It re-reads a forward window on
+  every poll, so a truncated read is retried rather than lost — but with more than 50 meetings in
+  a fortnight a timestamp-only page would return the same page for ever. It now pages the whole
+  window within one poll, and Private/Confidential meetings are filtered before a page slot is
+  consumed, so they can never shift the boundary.
+- **Proven live and read-only**: the real mailbox paged 5 messages with `MaxItems 2` as 2/2/1
+  across three separate processes, `complete` only on the last; a 120-day calendar window paged
+  3 of 4 meetings with a valid continuation. No mailbox state was written by any of it.
+- Outlook remains the only live source: **Graph/OAuth is still not implemented**, and the feature
+  verdict stays `READY WITH CONNECTION LIMITATION`.
+
+Guard: `outlookReader.test.ts` drives the REAL scripts through their `-FixturePath` seam (100
+messages through a 40-item cap, 100 at one timestamp, cross-process continuation, an enumeration
+bound that must not report complete), and `communicationCatchUp.test.ts` /
+`communicationSync.test.ts` pin the cursor policy above it — including that only the state machine
+may write the cursor.
+
 ### Atlas now sees the whole board
+
 
 The loop observed nine registers and read **none** of: the inbox, the meeting record, the
 deliverables board, or the calendar. So "what will burn me this week?" was answered without
@@ -2702,6 +2838,8 @@ instead of writing to the first hit.
 | `src/renderer/lib/atlasRuntime/` | **The three pipelines, decided in software before inference.** Intent, routing, tool subsetting, entity preflight. Gate tool delivery on the EXECUTION target, never the configured provider |
 | `src/renderer/lib/atlasRuntime/claimCheck.ts` | **Atlas must never SAY it changed something it did not change.** Fires only when the user asked for a write, the answer asserts one, and no write applied — the case `wasApplied()` structurally cannot see, because no tool ran |
 | `src-tauri/src/renderer_bridge.rs` | Rust hands tool calls to the renderer executor. **One assistant** — never add a second executor |
+| `scripts/jev/` | Jev qualification harness (experiment, **not** production): decision registry, synthetic corpus with per-case ground truth, real deterministic Baseline A, isolated provider adapter. Live calls are never CI. Decision recorded in `ATLAS_JEV_DECISION_BENCHMARK.md` |
+| `ATLAS_JEV_DECISION_BENCHMARK.md` | Whether Jev improves Ambient Atlas at the deterministic boundary — evidence, thresholds and the ADOPTED/REJECTED verdict |
 | `src/renderer/lib/rendererToolBridge.ts` | The renderer half: runs the call, returns `metadata` whole, publishes the tool catalogue |
 | `src/renderer/lib/currencyFormat.ts` | **All user-facing money and number rendering (ISK, ICU-free).** Never call `Intl.NumberFormat` directly |
 | `src/renderer/lib/handoverService.ts` | The hand-over PDF — all 15 registers, cost estimates included. Adding a register to the app means adding it here |

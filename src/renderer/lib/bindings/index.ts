@@ -11,6 +11,8 @@ export type { BackgroundJob } from './BackgroundJob';
 export type { CalendarEvent } from './CalendarEvent';
 export type { ChangeOrder } from './ChangeOrder';
 export type { ChunkResult } from './ChunkResult';
+export type { Communication } from './Communication';
+export type { CommunicationUpsertResult } from './CommunicationUpsertResult';
 export type { CoordinationInterface } from './CoordinationInterface';
 export type { CoordinationMilestone } from './CoordinationMilestone';
 export type { CoordinationReadiness } from './CoordinationReadiness';

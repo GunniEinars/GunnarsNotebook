@@ -1,0 +1,573 @@
+/**
+ * The ambient pipeline, once per autonomous cycle:
+ *
+ *   new provider records → project association → bounded analysis →
+ *   validated findings → proposals / information
+ *
+ * It runs AFTER the existing watchers have read Outlook (they own the COM read;
+ * this consumes what they fetched) and BEFORE planning, so a cycle reasons about
+ * the day's mail with the ledger already updated. Order matters and is the same
+ * reason the intent runner runs before the rate-limit gate: a commitment the user
+ * asked Atlas to keep must not be skipped because a budget ran out, and evidence
+ * that has already been paid for must not be dropped because a plan failed.
+ *
+ * What it deliberately does NOT do:
+ *   - No mutation. Ever. Findings become proposals; the PM approves; the existing
+ *     executor writes. `wasApplied()` still decides the truth.
+ *   - No analysis of a communication whose project is not `trusted`. An ambiguous
+ *     message is a question for a person, and analysing it would invite exactly
+ *     the wrong-project inference the association states exist to prevent.
+ *   - No re-analysis of an unchanged, already-analysed message (§34).
+ *   - No local model. `analyzeCommunication` refuses without a cloud provider, and
+ *     the message stays queued rather than being answered by a 4B.
+ */
+
+import { appLog, appWarn } from '../../store/useLogStore';
+import { ipc } from '../ipc';
+import { tauriAdapter } from '../tauriAdapter';
+import { recordAtlasActivity, resolveActivityForSource } from '../atlasActivity';
+import { associateCommunication, serializeCandidates } from './association';
+import { collectEntityCandidates, resolveReferencesToProjects } from './entityCandidates';
+import { validateFindings } from './findings';
+import { analyzeCommunication } from './analysis';
+import { raiseCommunicationProposal } from './proposals';
+import { ingestCalendarMeetings, ingestInboxMessages } from './sync';
+import { ANALYSIS_VERSION } from './types';
+import type { InboxPollResult } from '../inboxWatcher';
+import type { CalendarPollResult } from '../calendarWatcher';
+import type { ProjectRef } from '../projectTextMatch';
+import type { AssociationState, Communication, StoredAnalysis } from './types';
+
+/**
+ * Cloud calls per cycle. Flash-Lite is cheap, but "cheap" multiplied by an
+ * unbounded backlog on every 35-minute tick is how a feature becomes expensive
+ * without anyone deciding it should be. The queue drains oldest-first, so a cap
+ * delays work rather than losing it.
+ */
+export const MAX_ANALYSES_PER_CYCLE = 5;
+
+/** Associations are free (no model call), but still bounded to keep a tick short. */
+export const MAX_ASSOCIATIONS_PER_CYCLE = 40;
+
+/** After this many failed attempts a message stops being retried automatically. */
+export const MAX_ANALYSIS_ATTEMPTS = 3;
+
+export interface CommunicationIntelligenceResult {
+  seen: number;
+  created: number;
+  examined: number;
+  newlyTrusted: number;
+  newlyAmbiguous: number;
+  analyzed: number;
+  analysisFailed: number;
+  proposalsCreated: number;
+  proposalsSuperseded: number;
+  /**
+   * Communications whose meaning is now carried by a validated analysis, by
+   * ledger id and by PROVIDER id. The planning prompt uses the provider ids to
+   * stop re-reading the same mail as raw text — one mail must not be acted on
+   * twice by two paths — while the ledger ids are what the surfaces key on.
+   */
+  interpretedIds: string[];
+  interpretedExternalIds: string[];
+}
+
+export interface RunCommunicationIntelligenceInput {
+  inbox?: InboxPollResult | null;
+  calendar?: CalendarPollResult | null;
+  now?: number;
+}
+
+export async function runCommunicationIntelligence(
+  input: RunCommunicationIntelligenceInput,
+): Promise<CommunicationIntelligenceResult> {
+  const result: CommunicationIntelligenceResult = {
+    seen: 0,
+    created: 0,
+    examined: 0,
+    newlyTrusted: 0,
+    newlyAmbiguous: 0,
+    analyzed: 0,
+    analysisFailed: 0,
+    proposalsCreated: 0,
+    proposalsSuperseded: 0,
+    interpretedIds: [],
+    interpretedExternalIds: [],
+  };
+
+  try {
+    if (input.inbox?.ok) {
+      // The paged catch-up already persisted every message it fetched, and only
+      // it knows whether the whole window was covered — so its own counters are
+      // the ingestion accounting. The fallback exists for callers that hand the
+      // pipeline a raw list (tests, tools) rather than a completed sync.
+      const ingested = input.inbox.sync;
+      if (ingested) {
+        result.seen += ingested.seen;
+        result.created += ingested.created;
+      } else {
+        const ingest = await ingestInboxMessages(input.inbox.messages ?? []);
+        result.seen += ingest.seen;
+        result.created += ingest.created;
+      }
+      if (input.inbox.sync?.catchUpIncomplete) {
+        // A wider read is still in progress. Say so once per cycle at log level:
+        // it is normal (bounded work), but it must be visible when it persists.
+        appLog('[Communications]', 'Inbox catch-up still in progress', {
+          reason: input.inbox.sync.catchUpReason,
+          batches: input.inbox.sync.batches,
+          fetched: input.inbox.sync.fetched,
+          gapHours: input.inbox.sync.gapHours,
+        });
+      }
+    }
+    if (input.calendar?.ok) {
+      const meetings = input.calendar.meetings ?? [];
+      // A meeting is only worth recording once its project can be reasoned about;
+      // recording every personal calendar entry would turn the ledger into the
+      // user's whole calendar, which §11 forbids for mail and would be worse here.
+      const relevant = meetings.filter((m) => m.entryId && String(m.subject ?? '').trim().length > 0);
+      const ingested = input.calendar.sync;
+      if (ingested) {
+        result.seen += ingested.seen;
+        result.created += ingested.created;
+      } else {
+        const ingest = await ingestCalendarMeetings(relevant);
+        result.seen += ingest.seen;
+        result.created += ingest.created;
+      }
+    }
+  } catch (e) {
+    appWarn('[Communications]', 'Ingestion failed', { error: String(e) });
+  }
+
+  let projects: ProjectRef[] = [];
+  try {
+    const all = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
+    projects = all
+      .filter((p) => !['completed', 'archived', 'cancelled'].includes(String(p.status)))
+      .map((p) => ({ id: p.id, name: p.name, projectNr: p.projectNr }));
+  } catch {
+    // No projects means no association is possible; everything stays unresolved
+    // rather than being attributed to a project by accident.
+    projects = [];
+  }
+
+  const knownContacts = await loadKnownContacts(projects);
+
+  await associatePending(result, projects, knownContacts);
+  await analyzePending(result, projects);
+
+  if (result.newlyAmbiguous > 0 || result.analyzed > 0 || result.proposalsCreated > 0) {
+    appLog('[Communications]', 'Communications processed', {
+      examined: result.examined,
+      newlyTrusted: result.newlyTrusted,
+      newlyAmbiguous: result.newlyAmbiguous,
+      analyzed: result.analyzed,
+      proposals: result.proposalsCreated,
+    });
+  }
+
+  return result;
+}
+
+/**
+ * Senders already on record per project — the thread-continuation signal.
+ *
+ * Cached for the session: this is a WEAK signal by design (it is never decisive on
+ * its own), it changes only when someone logs a new correspondent, and re-reading
+ * every project's correspondence on every tick was one IPC call per project for a
+ * list that almost never moves. `clearKnownContactCache()` exists for the manual
+ * re-association path.
+ */
+const CONTACTS_TTL_MS = 30 * 60 * 1000;
+let knownContactsCache: { at: number; map: Map<string, string[]> } | null = null;
+
+export function clearKnownContactCache(): void {
+  knownContactsCache = null;
+}
+
+async function loadKnownContacts(projects: ProjectRef[]): Promise<Map<string, string[]>> {
+  if (knownContactsCache && Date.now() - knownContactsCache.at < CONTACTS_TTL_MS) {
+    return knownContactsCache.map;
+  }
+  const knownContacts = new Map<string, string[]>();
+  try {
+    for (const p of projects) {
+      const emails =
+        (await tauriAdapter.invoke<any[]>('emailIntel:list', { projectId: p.id }).catch(() => [])) || [];
+      const senders = emails.map((e) => String(e.senderEmail || e.senderName || '').trim()).filter(Boolean);
+      if (senders.length) knownContacts.set(p.id, senders);
+    }
+  } catch {
+    /* correspondence history is a bonus signal, not a requirement */
+  }
+  knownContactsCache = { at: Date.now(), map: knownContacts };
+  return knownContacts;
+}
+
+/**
+ * Resolve the project for everything still unresolved.
+ *
+ * Only `unresolved` rows are re-examined: `ambiguous` is waiting for a PERSON
+ * (§10), and `trusted`/`none` are already decided. Re-running an ambiguous message
+ * through the same logic every cycle would produce the same answer and, worse,
+ * would eventually look like progress when nothing had changed.
+ */
+async function associatePending(
+  result: CommunicationIntelligenceResult,
+  projects: ProjectRef[],
+  knownContacts: Map<string, string[]>,
+): Promise<void> {
+  let pending: Communication[] = [];
+  try {
+    pending = (await ipc.communication.list(undefined, 'unresolved', undefined, undefined, MAX_ASSOCIATIONS_PER_CYCLE)) ?? [];
+  } catch (e) {
+    appWarn('[Communications]', 'Could not load unresolved communications', { error: String(e) });
+    return;
+  }
+
+  for (const communication of pending) {
+    result.examined += 1;
+    try {
+      const text = `${communication.subject}\n${communication.bodyText}`;
+      const [entityProjects, threadProjects] = await Promise.all([
+        resolveReferencesToProjects(text, projects),
+        loadThreadProjects(communication),
+      ]);
+
+      const association = associateCommunication({
+        subject: communication.subject,
+        body: communication.bodyText,
+        senderEmail: communication.senderEmail,
+        senderName: communication.senderName,
+        threadId: communication.threadId,
+        projects,
+        knownContacts,
+        threadProjects,
+        entityProjects,
+      });
+
+      const state: AssociationState =
+        association.state === 'trusted' && association.projectId ? 'trusted' : association.state;
+
+      await ipc.communication.update(communication.id, {
+        projectId: state === 'trusted' ? association.projectId : null,
+        associationState: state,
+        associationEvidence: association.evidence,
+        associationSource: association.source,
+        associationCandidates: serializeCandidates(association.candidates),
+      });
+
+      if (state === 'trusted' && association.projectId) {
+        result.newlyTrusted += 1;
+        recordAtlasActivity({
+          eventType: 'communication.associated',
+          projectId: association.projectId,
+          title: communication.kind === 'meeting' ? 'A meeting was linked to this project' : 'An email was linked to this project',
+          summary: communication.subject,
+          sourceType: 'communication',
+          sourceId: communication.id,
+          occurrenceId: 'associated',
+          metadata: { matchedOn: association.evidence, source: association.source, kind: communication.kind },
+        });
+      } else if (state === 'ambiguous') {
+        result.newlyAmbiguous += 1;
+        // §43: an ambiguous association is one of the few things that genuinely
+        // belongs in the Inbox. It is auto-resolved the moment the PM answers,
+        // through the same mechanism every other attention item uses.
+        recordAtlasActivity({
+          eventType: 'communication.association_ambiguous',
+          projectId: null,
+          title: 'This message could belong to more than one project',
+          summary: communication.subject,
+          sourceType: 'communication',
+          sourceId: communication.id,
+          occurrenceId: 'ambiguous',
+          metadata: {
+            candidates: association.candidates.map((c) => ({ projectId: c.projectId, projectName: c.projectName })),
+          },
+        });
+      }
+    } catch (e) {
+      appWarn('[Communications]', 'Association failed for one communication', {
+        id: communication.id,
+        error: String(e),
+      });
+    }
+  }
+}
+
+/**
+ * Thread memory, read from the ledger itself.
+ *
+ * A thread's project is whatever a PREVIOUS message in the same provider thread
+ * was confirmed to be — no second table, and it self-heals: correct a message's
+ * project and the rest of the thread follows from then on.
+ */
+async function loadThreadProjects(communication: Communication): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  if (!communication.threadId) return map;
+  try {
+    const siblings =
+      (await ipc.communication.thread(communication.provider, communication.threadId, communication.id, 6)) ?? [];
+    for (const sibling of siblings) {
+      if (sibling.associationState === 'trusted' && sibling.projectId) {
+        map.set(communication.threadId, sibling.projectId);
+        break;
+      }
+    }
+  } catch {
+    /* thread memory is an optimisation; its absence changes nothing about safety */
+  }
+  return map;
+}
+
+/**
+ * Analyse everything trusted and awaiting analysis, bounded per cycle.
+ *
+ * A provider failure leaves the row `pending` (up to `MAX_ANALYSIS_ATTEMPTS`), so
+ * a closed laptop lid or a rate-limited minute resolves itself later rather than
+ * producing a finding or an error the user has to dismiss.
+ */
+async function analyzePending(
+  result: CommunicationIntelligenceResult,
+  projects: ProjectRef[],
+): Promise<void> {
+  let queue: Communication[] = [];
+  try {
+    queue = (await ipc.communication.pendingAnalysis(MAX_ANALYSES_PER_CYCLE)) ?? [];
+  } catch (e) {
+    appWarn('[Communications]', 'Could not load the analysis queue', { error: String(e) });
+    return;
+  }
+
+  const nameOf = new Map(projects.map((p) => [p.id, p]));
+
+  for (const communication of queue) {
+    const projectId = communication.projectId;
+    if (!projectId) continue;
+    const project = nameOf.get(projectId);
+
+    try {
+      const text = `${communication.subject}\n${communication.bodyText}`;
+      const candidates = await collectEntityCandidates(projectId, text);
+      const thread = await loadThreadContext(communication);
+
+      const outcome = await analyzeCommunication({
+        kind: communication.kind === 'meeting' ? 'meeting' : 'email',
+        subject: communication.subject,
+        body: communication.bodyText,
+        senderName: communication.senderName,
+        senderEmail: communication.senderEmail,
+        timestamp: communication.timestamp,
+        projectId,
+        projectName: project?.name ?? '',
+        projectNr: String(project?.projectNr ?? ''),
+        candidates,
+        thread,
+      });
+
+      if (!outcome.ok) {
+        result.analysisFailed += 1;
+        const attempts = (communication.analysisAttempts ?? 0) + 1;
+        const exhausted = attempts >= MAX_ANALYSIS_ATTEMPTS;
+        await ipc.communication.update(communication.id, {
+          analysisAttempts: attempts,
+          analysisError: outcome.error,
+          // Failed for good: stop paying for it. Still visible as evidence.
+          ...(exhausted ? { analysisState: 'failed' } : {}),
+        });
+        if (exhausted) {
+          recordAtlasActivity({
+            eventType: 'communication.analysis_failed',
+            projectId,
+            title: 'Atlas could not read one message',
+            summary: communication.subject,
+            sourceType: 'communication',
+            sourceId: communication.id,
+            occurrenceId: 'analysis_failed',
+          });
+        }
+        continue;
+      }
+
+      // Validate FIRST, store SECOND, raise THIRD.
+      //
+      // Storing before validation would put raw model text in front of the PM,
+      // and raising before storing would leave a proposal pointing at evidence
+      // that does not exist. What is stored is what survived validation.
+      const { validated, rejected } = validateFindings({
+        findings: outcome.analysis.findings,
+        candidates,
+        projectId,
+        text,
+        timestamp: communication.timestamp,
+      });
+      if (rejected > 0) {
+        appWarn('[Communications]', 'Findings rejected by validation', {
+          communicationId: communication.id,
+          rejected,
+          kept: validated.length,
+        });
+      }
+
+      const stored: StoredAnalysis = {
+        summary: outcome.analysis.summary,
+        analyzedAt: outcome.analysis.analyzedAt,
+        version: ANALYSIS_VERSION,
+        findings: validated.map((f) => ({
+          kind: f.kind,
+          entityType: f.entityType,
+          entityId: f.entityId,
+          entityLabel: f.entityLabel,
+          evidence: f.evidence,
+          certainty: f.certainty,
+          dateText: f.dateText,
+          resolvedDateIso: f.date?.iso,
+          status: f.status ?? undefined,
+          title: f.title,
+          description: f.description,
+          infoReason: f.infoReason,
+          proposed: !!f.action,
+        })),
+      };
+
+      await ipc.communication.update(communication.id, {
+        analysisState: 'analyzed',
+        analysisVersion: ANALYSIS_VERSION,
+        analysisJson: JSON.stringify(stored),
+        analysisError: '',
+        analysisAttempts: (communication.analysisAttempts ?? 0) + 1,
+        analysisAt: outcome.analysis.analyzedAt,
+      });
+      result.analyzed += 1;
+
+      for (const finding of validated.filter((f) => f.action)) {
+        const action = finding.action!;
+        const label = finding.entityLabel || finding.title || '';
+        const raise = await raiseCommunicationProposal({
+          actionType: action.actionType,
+          projectId,
+          communicationId: communication.id,
+          toolName: action.toolName,
+          args: action.args,
+          targetType: finding.entityType ?? '',
+          targetId: finding.entityId ?? '',
+          field: action.field,
+          valueKey: action.valueKey,
+          evidence: finding.evidence,
+          // DATA, not prose: the surface is bilingual and the sentence a PM reads
+          // is composed by the UI from its own i18n keys.
+          reason: `${label} → ${describeValue(action.actionType, action.args)}`.trim(),
+        });
+        if (raise.created) result.proposalsCreated += 1;
+        result.proposalsSuperseded += raise.superseded;
+      }
+
+      // The meaning of this message is now carried by a validated analysis, so the
+      // raw text no longer needs to be re-read by the planner as prose.
+      result.interpretedIds.push(communication.id);
+      if (communication.externalId) result.interpretedExternalIds.push(communication.externalId);
+    } catch (e) {
+      appWarn('[Communications]', 'Analysis threw for one communication', {
+        id: communication.id,
+        error: String(e),
+      });
+      result.analysisFailed += 1;
+    }
+  }
+}
+
+/** The value a proposal would write, in words, for the reason string. */
+function describeValue(actionType: string, args: Record<string, unknown>): string {
+  if (typeof args.status === 'string') return args.status;
+  const date = args.plannedDue ?? args.dueDate ?? args.plannedStart ?? args.startDate;
+  if (typeof date === 'number' && date > 0) {
+    // Deliberately ISO (a sort key), not a display format: this string is stored,
+    // and stored display text is how a format becomes a contract by accident.
+    const d = new Date(date);
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return iso;
+  }
+  if (actionType === 'create_task' || actionType === 'create_risk') return 'new item';
+  return '';
+}
+
+/** Previous messages in the same thread, for context only. */
+async function loadThreadContext(
+  communication: Communication,
+): Promise<Array<{ timestamp: number; sender: string; body: string }>> {
+  if (!communication.threadId) return [];
+  try {
+    const siblings =
+      (await ipc.communication.thread(communication.provider, communication.threadId, communication.id, 2)) ?? [];
+    return siblings
+      .slice()
+      .reverse()
+      .map((s) => ({
+        timestamp: s.timestamp,
+        sender: s.senderEmail || s.senderName,
+        body: s.bodyText,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The PM resolved an ambiguous association. Persist the decision, clear the
+ * attention item, and let the next cycle analyse it — the association step's
+ * pending queue picks it up because the row returns to `unresolved` until it is
+ * re-associated... which it will be, immediately and deterministically, from the
+ * decision itself.
+ */
+export async function resolveCommunicationProject(
+  communicationId: string,
+  projectId: string | null,
+): Promise<{ ok: boolean }> {
+  try {
+    const communication = await ipc.communication.get(communicationId);
+    if (!communication) return { ok: false };
+
+    if (!projectId) {
+      await ipc.communication.update(communicationId, {
+        projectId: null,
+        associationState: 'none',
+        associationEvidence: 'Not project-related',
+        associationSource: 'user',
+        associationCandidates: '[]',
+        dismissed: true,
+      });
+    } else {
+      await ipc.communication.update(communicationId, {
+        projectId,
+        associationState: 'trusted',
+        associationEvidence: 'Confirmed by the user',
+        associationSource: 'user',
+        associationCandidates: '[]',
+      });
+      recordAtlasActivity({
+        eventType: 'communication.associated',
+        projectId,
+        title: 'An email was linked to this project',
+        summary: communication.subject,
+        sourceType: 'communication',
+        sourceId: communicationId,
+        occurrenceId: 'user_confirmed',
+        metadata: { source: 'user' },
+      });
+    }
+
+    // The question is answered, so the attention item goes away — deterministically,
+    // through the same auto-resolution every other cleared issue uses.
+    await resolveActivityForSource(communicationId, 'communication.association_ambiguous');
+    return { ok: true };
+  } catch (e) {
+    appWarn('[Communications]', 'Could not resolve a communication association', {
+      communicationId,
+      error: String(e),
+    });
+    return { ok: false };
+  }
+}

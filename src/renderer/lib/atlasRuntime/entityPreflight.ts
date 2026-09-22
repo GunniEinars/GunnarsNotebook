@@ -50,19 +50,12 @@ export interface ResolvedEntity {
   via?: 'reference' | 'title';
 }
 
-/** Which registers carry a human-facing reference number worth pre-resolving. */
-interface ReferenceSource {
-  register: RegisterId;
-  channel: string;
-  /** Prefixes a user types for this register, upper-case. */
-  prefixes: string[];
-  /** The column holding the reference number. */
-  refOf: (row: any) => string;
-  labelOf: (row: any) => string;
-}
-
 /**
- * The registers this module can look in.
+ * The registers this module can look in — and, since Live Communications
+ * Intelligence reads references out of EMAIL rather than out of a user's
+ * command, the one owner of "which register does this reference prefix belong
+ * to". A second copy of that map is how `RFI-031` in an email and `RFI-031` in a
+ * chat turn would end up resolving through different registers.
  *
  * Tasks and notes are deliberately absent: their titles are short, numerous and
  * frequently near-duplicates across projects, so `resolveWriteTarget`'s tiered
@@ -72,7 +65,17 @@ interface ReferenceSource {
  * "RISK-004" — but they do carry a title, and since this module learned to
  * resolve a title (below) they belong here for that half alone.
  */
-const SOURCES: ReferenceSource[] = [
+export interface ReferenceSource {
+  register: RegisterId;
+  channel: string;
+  /** Prefixes a user types for this register, upper-case. */
+  prefixes: string[];
+  /** The column holding the reference number. */
+  refOf: (row: any) => string;
+  labelOf: (row: any) => string;
+}
+
+export const REFERENCE_SOURCES: ReferenceSource[] = [
   {
     register: 'rfi',
     channel: 'rfi:list',
@@ -175,7 +178,7 @@ function looseText(value: string): string {
 const MIN_LABEL_CHARS = 8;
 
 /** `RFI-4`, `rfi 004`, `RFI-004` all normalise to the same key. */
-function normalizeRef(raw: string): string {
+export function normalizeRef(raw: string): string {
   const m = /^([A-ZÁÉÍÓÚÝÞÆÖÐ]+)[-\s]?0*(\d+)$/iu.exec(String(raw).trim());
   if (!m) return String(raw).trim().toUpperCase();
   return `${m[1].toUpperCase()}-${m[2]}`;
@@ -201,7 +204,7 @@ export async function preflightEntities(
 
   for (const ref of refs) {
     const prefix = ref.split('-')[0]?.toUpperCase() ?? '';
-    for (const src of SOURCES) {
+    for (const src of REFERENCE_SOURCES) {
       if (!src.prefixes.includes(prefix)) continue;
       // If the message named registers, honour that; a bare "CO-7" with no
       // register word still resolves, because the prefix IS the register.
@@ -227,7 +230,7 @@ export async function preflightEntities(
   const haystack = normalizeText(message);
   const titleRegisters =
     intent.verb === 'write'
-      ? [...intent.registers].filter((r) => SOURCES.some((s) => s.register === r))
+      ? [...intent.registers].filter((r) => REFERENCE_SOURCES.some((s) => s.register === r))
       : [];
 
   const registers = [...new Set<RegisterId>([...wanted.keys(), ...titleRegisters])].slice(
@@ -239,7 +242,7 @@ export async function preflightEntities(
   const resolved: ResolvedEntity[] = [];
 
   for (const register of registers) {
-    const src = SOURCES.find((s) => s.register === register);
+    const src = REFERENCE_SOURCES.find((s) => s.register === register);
     if (!src) continue;
     let rows: any[] = [];
     try {

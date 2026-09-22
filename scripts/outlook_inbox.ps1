@@ -1,16 +1,41 @@
-# outlook_inbox.ps1 - read recent Outlook mail and emit JSON for Atlas.
+# outlook_inbox.ps1 - read Outlook mail and emit JSON for Atlas.
 #
 # Gives the app a SENSE. Until now the only way information entered Gunnars
 # Notebook was a human typing or pasting it, so Atlas could reason beautifully
 # about a project and learn nothing on its own. This is the inbound half.
 #
 # Emits a single JSON object on stdout:
-#   { "ok": true, "startedOutlook": false, "count": 2, "messages": [ ... ] }
+#   { "ok": true, "count": 2, "complete": true, "messages": [ ... ] }
 # or, on any failure:
 #   { "ok": false, "reason": "<why, in plain words>" }
 #
 # It NEVER writes to the mailbox: no send, no move, no delete, no mark-as-read.
 # Reading is safe to retry; anything else needs a human decision.
+#
+# ---------------------------------------------------------------------------
+# LOSSLESS PAGING - the reader cap must never silently skip mail
+# ---------------------------------------------------------------------------
+# The caller reads a WINDOW [SinceMs, UntilMs] (both inclusive) and gets one
+# PAGE of at most MaxItems messages, newest first. The window is never silently
+# truncated: when more qualifying messages exist after the returned page, the
+# output says `truncated: true` and carries a continuation cursor
+# (CursorTimeMs + CursorEntryId) for the caller's next call. When a call reports
+# `complete: true`, EVERY message in the window that the source could enumerate
+# is either in this page or in an earlier page of the same chain.
+#
+# Ordering is (ReceivedTime desc, EntryID desc) - a TOTAL order, because
+# pagination on a timestamp alone loses mail when more than MaxItems messages
+# share one timestamp (a digest hour, a mailbox replay). A run of equal
+# timestamps is buffered whole and sorted by EntryID before the page is cut, so
+# no member of the run can be skipped, whatever the provider's tie order is.
+#
+# `incomplete: true` means the enumeration itself hit the MaxScan bound and the
+# window could NOT be fully enumerated. The caller must not advance its safe
+# cursor on such a batch. A cap is always reported, never silent.
+#
+# The walk stops as soon as a full page is buffered and one more qualifying
+# item has been seen, so a deep catch-up does not re-enumerate the whole window
+# on every batch. `scanned` is the number of items visited in this call.
 #
 # Three traps this inherits from a working Outlook integration on this machine,
 # each of which caused a real failure:
@@ -19,23 +44,32 @@
 #     to classic OUTLOOK.EXE. New Outlook (olk.exe) is a web wrapper with NO
 #     COM/MAPI surface, so having it open does not help at all.
 #
-#  2. LOCALE. Outlook DASL filters want US-formatted dates, but ToString uses the
-#     CURRENT culture. This machine is is-IS, where "MM/dd/yyyy" renders with
-#     dots and Outlook silently reads the date back wrong. Always format with
-#     InvariantCulture.
+#  2. LOCALE. Window math here is epoch milliseconds end to end, so no date
+#     string is ever formatted and parsed back. (The previous version formatted
+#     a cutoff with the current culture and let Outlook read it wrong.)
 #
 #  3. Restrict() IS NOT TRUSTWORTHY on this mailbox - it returns items well
 #     outside the requested window. The list is sorted newest-first, so we stop
-#     at the first item older than the cutoff rather than believing the filter.
+#     at the first item older than the floor rather than believing the filter.
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File outlook_inbox.ps1 [-HoursBack 24] [-MaxItems 25] [-UnreadOnly]
+#   powershell -ExecutionPolicy Bypass -File outlook_inbox.ps1 -SinceMs <ms> -UntilMs <ms> -CursorTimeMs <ms> -CursorEntryId <id>
+#
+# Test seam: -FixturePath <json> reads messages from a JSON file instead of
+# Outlook (the app never passes it). The paging logic under it is the real one.
 
 param(
     [int]$HoursBack = 24,
-    [int]$MaxItems  = 25,
+    [long]$SinceMs = 0,
+    [long]$UntilMs = 0,
+    [int]$MaxItems = 25,
+    [long]$CursorTimeMs = 0,
+    [string]$CursorEntryId = '',
     [switch]$UnreadOnly,
-    [int]$BodyChars = 3000
+    [int]$BodyChars = 3000,
+    [int]$MaxScan = 50000,
+    [string]$FixturePath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,108 +87,326 @@ function Fail($reason) {
     exit 0   # exit 0 so the caller reads the JSON rather than a process error
 }
 
-# --- Ensure classic Outlook is up, bounded so we never hang the caller --------
+# --- Resolve the window --------------------------------------------------------
+$script:UntilResolved = if ($UntilMs -gt 0) { $UntilMs } else { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
+$script:SinceResolved = if ($SinceMs -gt 0) { $SinceMs } else { $script:UntilResolved - ([int64]$HoursBack * 3600000) }
+$script:HasCursor = ($CursorTimeMs -gt 0)
+
+# Is (ms, entryId) strictly OLDER than the continuation cursor? Order is
+# (ms desc, entryId desc), so "older" means a smaller timestamp, or the same
+# timestamp with a smaller ordinal id. Ordinal (never culture) comparison keeps
+# the order identical across every process that continues this chain.
+function Test-AfterCursor($ms, $entryId) {
+    if (-not $script:HasCursor) { return $true }
+    if ($ms -lt $CursorTimeMs) { return $true }
+    if ($ms -eq $CursorTimeMs) {
+        return ([System.String]::CompareOrdinal([string]$entryId, [string]$CursorEntryId) -lt 0)
+    }
+    return $false
+}
+
+# --- Source -------------------------------------------------------------------
+# Pass 1 needs only (ms, entryId) per item - cheap even on a large mailbox.
+# Pass 2 enriches the <= MaxItems page with the full message body.
+
 $startedByUs = $false
-if (-not (Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue)) {
-    $exe = (Get-Command outlook.exe -ErrorAction SilentlyContinue).Source
-    if (-not $exe) {
-        foreach ($c in @(
-            "$env:ProgramFiles\Microsoft Office\root\Office16\OUTLOOK.EXE",
-            "${env:ProgramFiles(x86)}\Microsoft Office\root\Office16\OUTLOOK.EXE"
-        )) { if (Test-Path $c) { $exe = $c; break } }
-    }
-    if (-not $exe) {
-        Fail "Classic Outlook is not installed on this machine. The mail API only exists there - new Outlook has no COM interface."
-    }
+$script:MailItems = $null
+$fixtureRows = @()
 
-    Start-Process -FilePath $exe -ArgumentList '/recycle' -WindowStyle Minimized | Out-Null
-    $startedByUs = $true
-
-    $deadline = (Get-Date).AddSeconds(30)
-    $up = $false
-    while ((Get-Date) -lt $deadline) {
-        Start-Sleep -Milliseconds 750
-        $p = Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue
-        if ($p -and $p.Responding) { Start-Sleep -Seconds 2; $up = $true; break }
+if ($FixturePath) {
+    # Test seam: an array of normalized message objects. ConvertFrom-Json on a
+    # JSON array hands back the array as ONE pipeline object, so it is unpacked
+    # explicitly rather than trusted to `@(...)`.
+    $raw = Get-Content -LiteralPath $FixturePath -Raw -Encoding UTF8
+    if ($raw -and $raw.Trim().Length -gt 0) {
+        $parsed = $raw | ConvertFrom-Json
+        foreach ($r in $parsed) { $fixtureRows += $r }
     }
-    if (-not $up) {
-        Fail "Outlook did not finish starting within 30 seconds, so the inbox could not be read."
+} else {
+    # --- Ensure classic Outlook is up, bounded so we never hang the caller ----
+    if (-not (Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue)) {
+        $exe = (Get-Command outlook.exe -ErrorAction SilentlyContinue).Source
+        if (-not $exe) {
+            foreach ($c in @(
+                "$env:ProgramFiles\Microsoft Office\root\Office16\OUTLOOK.EXE",
+                "${env:ProgramFiles(x86)}\Microsoft Office\root\Office16\OUTLOOK.EXE"
+            )) { if (Test-Path $c) { $exe = $c; break } }
+        }
+        if (-not $exe) {
+            Fail "Classic Outlook is not installed on this machine. The mail API only exists there - new Outlook has no COM interface."
+        }
+
+        Start-Process -FilePath $exe -ArgumentList '/recycle' -WindowStyle Minimized | Out-Null
+        $startedByUs = $true
+
+        $deadline = (Get-Date).AddSeconds(30)
+        $up = $false
+        while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 750
+            $p = Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue
+            if ($p -and $p.Responding) { Start-Sleep -Seconds 2; $up = $true; break }
+        }
+        if (-not $up) {
+            Fail "Outlook did not finish starting within 30 seconds, so the inbox could not be read."
+        }
     }
 }
 
-# --- Read ---------------------------------------------------------------------
 try {
-    $outlook = New-Object -ComObject Outlook.Application
-    $ns      = $outlook.GetNamespace('MAPI')
-    $inbox   = $ns.GetDefaultFolder(6)     # 6 = olFolderInbox
+    if (-not $FixturePath) {
+        $outlook = New-Object -ComObject Outlook.Application
+        $ns = $outlook.GetNamespace('MAPI')
+        $inbox = $ns.GetDefaultFolder(6)     # 6 = olFolderInbox
+        $script:MailItems = $inbox.Items
+        $script:MailItems.Sort('[ReceivedTime]', $true)   # newest first
+    }
 
-    $since = (Get-Date).AddHours(-$HoursBack)
-    $items = $inbox.Items
-    $items.Sort('[ReceivedTime]', $true)   # newest first
+    # -- Pass 1: buffer the newest page as whole timestamp groups -------------
+    # `groups` holds closed runs of equal timestamps, newest first, each sorted
+    # by EntryID descending. `current` is the run still being buffered. The walk
+    # stops once `accumulated` reaches a full page AND one more qualifying item
+    # proves there is a remainder (truncated), or at the window floor.
+    $script:Groups = New-Object System.Collections.ArrayList
+    $script:Current = $null
+    $script:Accumulated = 0
+    $visited = 0
+    $windowCount = 0
+    $skippedNoId = 0
+    $truncated = $false
+    $incomplete = $false
+    $reachedFloor = $false
 
-    $messages = @()
-    $scanned  = 0
-
-    foreach ($mail in $items) {
-        if ($messages.Count -ge $MaxItems) { break }
-        $scanned++
-        if ($scanned -gt 500) { break }    # safety bound on a large mailbox
-
-        # Calendar responses and non-mail items have no ReceivedTime.
-        $received = $null
-        try { $received = $mail.ReceivedTime } catch { continue }
-        if (-not $received) { continue }
-
-        # Sorted newest-first, so the first item past the cutoff ends the scan.
-        if ($received -lt $since) { break }
-
-        if ($UnreadOnly) {
-            $unread = $true
-            try { $unread = $mail.UnRead } catch { $unread = $true }
-            if (-not $unread) { continue }
-        }
-
-        $body = ''
-        try { $body = [string]$mail.Body } catch { $body = '' }
-        $body = ($body -replace "`r`n|`n|`r", ' ').Trim()
-        if ($body.Length -gt $BodyChars) { $body = $body.Substring(0, $BodyChars) }
-
-        $senderEmail = ''
-        try {
-            $senderEmail = [string]$mail.SenderEmailAddress
-            # Exchange senders come back as an X.500 DN, which is useless to a
-            # human and to matching. Resolve to SMTP when we can.
-            if ($senderEmail -like '/O=*') {
-                try { $senderEmail = [string]$mail.Sender.GetExchangeUser().PrimarySmtpAddress } catch { }
+    function Close-CurrentGroup {
+        if ($null -eq $script:Current) { return }
+        $items = @($script:Current.items)
+        if ($items.Count -gt 1) {
+            $cmp = [System.Comparison[object]]{
+                param($x, $y)
+                return (-1 * [System.String]::CompareOrdinal([string]$x.entryId, [string]$y.entryId))
             }
-        } catch { $senderEmail = '' }
+            [Array]::Sort($items, $cmp)
+        }
+        $script:Current.items = $items
+        [void]$script:Groups.Add($script:Current)
+        $script:Accumulated += $items.Count
+        $script:Current = $null
+    }
 
-        $attachmentNames = @()
-        try {
-            foreach ($a in $mail.Attachments) { $attachmentNames += [string]$a.FileName }
-        } catch { }
+    if ($FixturePath) {
+        # Normalize the fixture rows into the same (ms, entryId) walk shape.
+        $walk = New-Object System.Collections.ArrayList
+        foreach ($row in $fixtureRows) {
+            if ($null -eq $row) { continue }
+            [void]$walk.Add([pscustomobject]@{
+                ms      = [int64]$row.receivedAt
+                entryId = [string]$row.entryId
+                row     = $row
+            })
+        }
+        # Newest first; equal timestamps are contiguous and are re-sorted by id
+        # inside Close-CurrentGroup, so this pre-sort only has to be total on ms.
+        $walkArr = @($walk | Sort-Object -Property @{ Expression = { $_.ms }; Descending = $true })
 
-        $messages += [pscustomobject]@{
-            entryId      = [string]$mail.EntryID
-            receivedAt   = [int64]([DateTimeOffset]$received).ToUnixTimeMilliseconds()
-            receivedText = $received.ToString('dd.MM.yyyy HH:mm', $Invariant)
-            senderName   = [string]$mail.SenderName
-            senderEmail  = $senderEmail
-            toRecipients = [string]$mail.To
-            subject      = [string]$mail.Subject
-            body         = $body
-            unread       = [bool]$mail.UnRead
-            hasAttachments = ($attachmentNames.Count -gt 0)
-            attachments  = $attachmentNames
+        foreach ($item in $walkArr) {
+            $visited++
+            if ($visited -gt $MaxScan) { $incomplete = $true; break }
+            if ($item.ms -gt $script:UntilResolved) { continue }
+            if ($item.ms -lt $script:SinceResolved) { $reachedFloor = $true; break }
+            $windowCount++
+            if ([string]::IsNullOrEmpty($item.entryId)) { $skippedNoId++; continue }
+            if (-not (Test-AfterCursor $item.ms $item.entryId)) { continue }
+
+            if ($null -ne $script:Current -and $script:Current.ms -ne $item.ms) {
+                Close-CurrentGroup
+                if ($script:Accumulated -ge $MaxItems) { $truncated = $true; break }
+            }
+            if ($null -eq $script:Current) {
+                if ($script:Accumulated -ge $MaxItems) { $truncated = $true; break }
+                $script:Current = [pscustomobject]@{ ms = $item.ms; items = (New-Object System.Collections.ArrayList) }
+            }
+            if ($UnreadOnly) {
+                $unread = $true
+                if ($null -ne $item.row.unread) { $unread = [bool]$item.row.unread }
+                if (-not $unread) { continue }
+            }
+            [void]$script:Current.items.Add($item)
+        }
+    } else {
+        foreach ($mail in $script:MailItems) {
+            $visited++
+            if ($visited -gt $MaxScan) { $incomplete = $true; break }
+
+            # Calendar responses and non-mail items have no ReceivedTime.
+            $received = $null
+            try { $received = $mail.ReceivedTime } catch { continue }
+            if (-not $received) { continue }
+            $ms = [int64]([DateTimeOffset]$received).ToUnixTimeMilliseconds()
+
+            # Sorted newest-first, so the first item past the floor ends the scan.
+            if ($ms -gt $script:UntilResolved) { continue }
+            if ($ms -lt $script:SinceResolved) { $reachedFloor = $true; break }
+            $windowCount++
+
+            $entryId = ''
+            try { $entryId = [string]$mail.EntryID } catch { $entryId = '' }
+            if ([string]::IsNullOrEmpty($entryId)) { $skippedNoId++; continue }
+
+            if (-not (Test-AfterCursor $ms $entryId)) { continue }
+
+            if ($null -ne $script:Current -and $script:Current.ms -ne $ms) {
+                Close-CurrentGroup
+                if ($script:Accumulated -ge $MaxItems) { $truncated = $true; break }
+            }
+            if ($null -eq $script:Current) {
+                if ($script:Accumulated -ge $MaxItems) { $truncated = $true; break }
+                $script:Current = [pscustomobject]@{ ms = $ms; items = (New-Object System.Collections.ArrayList) }
+            }
+
+            if ($UnreadOnly) {
+                $unread = $true
+                try { $unread = $mail.UnRead } catch { $unread = $true }
+                if (-not $unread) { continue }
+            }
+
+            [void]$script:Current.items.Add([pscustomobject]@{ ms = $ms; entryId = $entryId; row = $mail })
         }
     }
+
+    if (-not $truncated -and -not $incomplete) {
+        # The enumeration ended on its own or at the window floor: every
+        # qualifying item in the window is buffered.
+        Close-CurrentGroup
+        $reachedFloor = $true
+    }
+    if ($script:Accumulated -gt $MaxItems) { $truncated = $true }
+    $complete = ($reachedFloor -and -not $truncated -and -not $incomplete)
+
+    # -- Cut the page from the buffered groups, newest first ------------------
+    $page = New-Object System.Collections.ArrayList
+    foreach ($group in $script:Groups) {
+        foreach ($t in $group.items) {
+            if ($page.Count -ge $MaxItems) { break }
+            [void]$page.Add($t)
+        }
+        if ($page.Count -ge $MaxItems) { break }
+    }
+
+    # -- Pass 2: enrich the page with the full message payload ----------------
+    $messages = New-Object System.Collections.ArrayList
+    $returned = New-Object System.Collections.ArrayList   # (ms, entryId) in page order
+    $newestMs = [int64]0
+    $oldestMs = [int64]0
+
+    if ($page.Count -gt 0 -and $FixturePath) {
+        foreach ($t in $page) {
+            [void]$messages.Add($t.row)
+            [void]$returned.Add($t)
+        }
+    } elseif ($page.Count -gt 0) {
+        $wanted = New-Object 'System.Collections.Generic.HashSet[string]'
+        foreach ($t in $page) { [void]$wanted.Add([string]$t.entryId) }
+        $byId = @{}
+        foreach ($mail in $script:MailItems) {
+            if ($wanted.Count -eq 0) { break }
+            $entryId = ''
+            try { $entryId = [string]$mail.EntryID } catch { continue }
+            if (-not $wanted.Contains($entryId)) { continue }
+
+            $received = $null
+            try { $received = $mail.ReceivedTime } catch { continue }
+            if (-not $received) { continue }
+
+            $body = ''
+            try { $body = [string]$mail.Body } catch { $body = '' }
+            $body = ($body -replace "`r`n|`n|`r", ' ').Trim()
+            if ($body.Length -gt $BodyChars) { $body = $body.Substring(0, $BodyChars) }
+
+            $senderEmail = ''
+            try {
+                $senderEmail = [string]$mail.SenderEmailAddress
+                # Exchange senders come back as an X.500 DN, which is useless to a
+                # human and to matching. Resolve to SMTP when we can.
+                if ($senderEmail -like '/O=*') {
+                    try { $senderEmail = [string]$mail.Sender.GetExchangeUser().PrimarySmtpAddress } catch { }
+                }
+            } catch { $senderEmail = '' }
+
+            $attachmentNames = @()
+            try {
+                foreach ($a in $mail.Attachments) { $attachmentNames += [string]$a.FileName }
+            } catch { }
+
+            # ConversationID is the provider's own thread identity. It is what lets
+            # a confirmed thread association be inherited by later messages instead
+            # of re-asking the same question. Read-only, like everything else here.
+            $conversationId = ''
+            try { $conversationId = [string]$mail.ConversationID } catch { $conversationId = '' }
+
+            $byId[$entryId] = [pscustomobject]@{
+                entryId      = $entryId
+                conversationId = $conversationId
+                receivedAt   = [int64]([DateTimeOffset]$received).ToUnixTimeMilliseconds()
+                receivedText = $received.ToString('dd.MM.yyyy HH:mm', $Invariant)
+                senderName   = [string]$mail.SenderName
+                senderEmail  = $senderEmail
+                toRecipients = [string]$mail.To
+                subject      = [string]$mail.Subject
+                body         = $body
+                unread       = [bool]$mail.UnRead
+                hasAttachments = ($attachmentNames.Count -gt 0)
+                attachments  = $attachmentNames
+            }
+            [void]$wanted.Remove($entryId)
+        }
+
+        # Emit in page order. If an item cannot be enriched, drop it and every
+        # item after it and keep `truncated` true, so the continuation cursor can
+        # never step over a row that was not actually returned.
+        foreach ($t in $page) {
+            if (-not $byId.ContainsKey([string]$t.entryId)) { $truncated = $true; break }
+            [void]$messages.Add($byId[[string]$t.entryId])
+            [void]$returned.Add($t)
+        }
+    }
+
+    if ($returned.Count -gt 0) {
+        $newestMs = [int64]$returned[0].ms
+        $oldestMs = [int64]$returned[$returned.Count - 1].ms
+    }
+
+    # The continuation cursor is the LAST RETURNED item: everything at or before
+    # it (in the total order) is covered by this chain, and nothing after it is
+    # claimed. Only emitted when there is in fact a remainder.
+    $cursorOutMs = [int64]0
+    $cursorOutId = ''
+    if ($truncated -and $returned.Count -gt 0) {
+        $last = $returned[$returned.Count - 1]
+        $cursorOutMs = [int64]$last.ms
+        $cursorOutId = [string]$last.entryId
+    }
+
+    # Coverage is complete only when the enumeration reached the window floor,
+    # nothing was cut by MaxScan, and no remainder was proven. An empty page over
+    # an exhausted window is a valid complete read, not a gap.
+    $complete = ($reachedFloor -and -not $incomplete -and -not $truncated)
 
     Write-Result ([pscustomobject]@{
         ok             = $true
         startedOutlook = $startedByUs
         hoursBack      = $HoursBack
-        scanned        = $scanned
+        sinceMs        = $script:SinceResolved
+        untilMs        = $script:UntilResolved
+        scanned        = $visited
+        windowCount    = $windowCount
+        skippedNoId    = $skippedNoId
         count          = $messages.Count
+        truncated      = [bool]$truncated
+        incomplete     = [bool]$incomplete
+        complete       = [bool]$complete
+        cursorTimeMs   = [int64]$cursorOutMs
+        cursorEntryId  = [string]$cursorOutId
+        newestMs       = [int64]$newestMs
+        oldestMs       = [int64]$oldestMs
         messages       = $messages
     })
 }

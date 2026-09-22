@@ -1890,6 +1890,26 @@ const CHAT_TOOLS: ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'list_communications',
+      description:
+        'List the project communications Atlas has on record from the mailbox and calendar, with what it understood from each one (summary, findings, whether a proposed update is waiting). Use to answer "what has come in about this project", "what did that email say" or "has anything changed since yesterday". Read-only: it never sends, replies to or alters a message, and it never asks the mailbox for anything — it reads what has already been reviewed.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string' },
+          kind: { type: 'string', enum: ['email', 'meeting'], description: 'Only mail, or only meetings' },
+          needsClassification: {
+            type: 'boolean',
+            description: 'Only messages whose project Atlas could not decide on its own',
+          },
+          limit: { type: 'number', description: 'Cap on rows returned. Default 20, max 50.' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'log_email',
       description:
         'File an email into the project Email Register so it becomes part of the project record and can be linked, chased and reported on. Use after fetch_inbox finds something that matters to a project.',
@@ -2516,6 +2536,7 @@ const LOCAL_TOOL_NAMES = new Set([
   'log_email',
   'update_email',
   'list_emails',
+  'list_communications',
   // ── Acting later, and reasoning about consequence ─────────────────────────
   //
   // "minntu mig á að ítreka þetta á föstudaginn" is a core PM request and the

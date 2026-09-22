@@ -1,0 +1,404 @@
+/**
+ * Validation — the gate between "a model read an email" and "the PM is asked to
+ * approve a change to a contractual record".
+ *
+ * Nothing malformed or invented may reach the approval surface (§16). Every rule
+ * below is a refusal, and the two failure modes are treated differently on
+ * purpose:
+ *
+ *   - A finding with FABRICATED evidence, an unknown kind, or no evidence at all
+ *     is REJECTED. If the model cannot point at words that are actually in the
+ *     message, there is nothing to show the PM and nothing to be right about.
+ *   - A finding that is real but CANNOT be pinned to a row, or whose date the app
+ *     cannot resolve, or whose certainty is a hedge, DEGRADES to information. The
+ *     sentence is still worth reading — it just may not become a proposed update.
+ *
+ * That asymmetry is the same one `taskStatus.ts` and `riskStatus.ts` use: losing a
+ * signal is worse than showing one too many, and letting a guess become a write is
+ * worse than both.
+ *
+ * Pure. No IPC, no model. The caller raises proposals from the result.
+ */
+
+import { resolveStatus } from '../registerStatus';
+import { RFI_STATUSES, RFI_STATUS_ALIASES, isAwaitingResponse } from '../rfiStatus';
+import { TASK_STATUSES, TASK_STATUS_ALIASES, isTerminalStatus } from '../taskStatus';
+import { resolveCommunicationDate, type ResolvedDate } from './dates';
+import { COMMUNICATION_ACTION_CAPABILITIES, type CommunicationActionType } from './capabilities';
+import { FINDING_KINDS, PROPOSABLE_FINDING_KINDS } from './types';
+import type {
+  Certainty,
+  CommunicationFinding,
+  EntityType,
+  FindingKind,
+} from './types';
+import type { EntityCandidate } from './entityCandidates';
+import type { ProposalField } from './proposals';
+
+/** A finding that survived validation, with whatever action it earned. */
+export interface ValidatedFinding {
+  kind: FindingKind;
+  /** What the model actually said, before any downgrade. */
+  originalKind: FindingKind;
+  entityType?: EntityType;
+  entityId?: string;
+  entityLabel?: string;
+  evidence: string;
+  certainty: Certainty;
+  dateText?: string;
+  /** `due` | `start` when the register has two dates. */
+  dateField?: 'due' | 'start';
+  date?: ResolvedDate | null;
+  statusText?: string;
+  /** The canonical status after validation against the register's vocabulary. */
+  status?: string | null;
+  title?: string;
+  description?: string;
+  /** The frozen action, when this finding earned one. */
+  action: {
+    actionType: CommunicationActionType;
+    toolName: string;
+    args: Record<string, unknown>;
+    field: ProposalField;
+    valueKey: string;
+  } | null;
+  /** Why it is information only — shown to the user, never hidden. */
+  infoReason?: string;
+}
+
+export interface ValidateFindingsInput {
+  findings: CommunicationFinding[];
+  candidates: EntityCandidate[];
+  projectId: string;
+  /** The communication's full text, for the evidence-containment check. */
+  text: string;
+  /** The communication's OWN timestamp — the reference for every date. */
+  timestamp: number;
+}
+
+/** Findings a single communication may produce. A long email is not a register. */
+export const MAX_FINDINGS = 6;
+
+/** Shorter than this cannot be checked for containment and is not worth quoting. */
+const MIN_EVIDENCE_CHARS = 12;
+
+/** Below this, containment cannot distinguish a quote from a coincidence. */
+const EVIDENCE_CHECK_CHARS = 24;
+
+const MAX_TITLE_CHARS = 140;
+const MAX_EVIDENCE_CHARS = 400;
+
+/**
+ * Which statuses an email may legitimately MOVE something to.
+ *
+ * Not the full vocabulary: the model may read the words "open" or "draft" in an
+ * email and propose them back, and a proposal that writes a *less* advanced state
+ * than the row already holds is exactly the regression §23 forbids. These are the
+ * forward moves a communication can actually establish.
+ */
+const ALLOWED_RFI_TARGETS: readonly string[] = ['answered', 'closed'];
+const ALLOWED_TASK_TARGETS: readonly string[] = ['todo', 'in-progress', 'review', 'blocked', 'done'];
+
+function clamp(value: string, max: number): string {
+  const s = String(value ?? '').trim();
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+/** Whitespace-insensitive containment, for "is this really a quote from the message". */
+function normalizeForContainment(value: string): string {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function candidateById(candidates: EntityCandidate[], entityId: string | undefined): EntityCandidate | null {
+  if (!entityId) return null;
+  return candidates.find((c) => c.id === entityId) ?? null;
+}
+
+/**
+ * Validate every finding from one analysis.
+ *
+ * Returns only findings that either earned an action or are worth showing as
+ * information. Rejections are silent to the user but counted by the caller, which
+ * logs them — a pipeline that drops most of what a model says must be visible to
+ * whoever tunes it.
+ */
+export function validateFindings(input: ValidateFindingsInput): {
+  validated: ValidatedFinding[];
+  rejected: number;
+} {
+  const haystack = normalizeForContainment(input.text);
+  const validated: ValidatedFinding[] = [];
+  const claimed = new Set<string>();
+  let rejected = 0;
+
+  for (const raw of input.findings.slice(0, MAX_FINDINGS * 2)) {
+    if (validated.length >= MAX_FINDINGS) break;
+
+    const kind = String(raw?.kind ?? '') as FindingKind;
+    if (!FINDING_KINDS.includes(kind)) {
+      rejected += 1;
+      continue;
+    }
+
+    // Evidence is the ONE thing that cannot be missing or invented.
+    const evidence = clamp(raw.evidence ?? '', MAX_EVIDENCE_CHARS);
+    if (evidence.length < MIN_EVIDENCE_CHARS) {
+      rejected += 1;
+      continue;
+    }
+    if (
+      evidence.length >= EVIDENCE_CHECK_CHARS &&
+      haystack.length > 0 &&
+      !haystack.includes(normalizeForContainment(evidence))
+    ) {
+      // The model paraphrased or made it up. Either way it is not evidence.
+      rejected += 1;
+      continue;
+    }
+
+    // An unrecognised certainty is a HEDGE, never a confirmation.
+    const certainty: Certainty = (['confirmed', 'likely', 'watch', 'uncertain'] as const).includes(
+      raw.certainty as Certainty,
+    )
+      ? (raw.certainty as Certainty)
+      : 'uncertain';
+
+    const candidate = candidateById(input.candidates, raw.entityId);
+    const entityType: EntityType | undefined = raw.entityType && candidate ? raw.entityType : candidate?.entityType;
+
+    const base: ValidatedFinding = {
+      kind,
+      originalKind: kind,
+      entityType,
+      entityId: candidate?.id,
+      entityLabel: candidate?.label,
+      evidence,
+      certainty,
+      dateText: raw.dateText ? clamp(raw.dateText, 80) : undefined,
+      dateField: raw.dateField === 'start' ? 'start' : raw.dateField === 'due' ? 'due' : undefined,
+      statusText: raw.statusText ? clamp(raw.statusText, 40) : undefined,
+      title: raw.title ? clamp(raw.title, MAX_TITLE_CHARS) : undefined,
+      description: raw.description ? clamp(raw.description, 400) : undefined,
+      action: null,
+    };
+
+    const degrade = (reason: string): ValidatedFinding => {
+      base.kind = PROPOSABLE_FINDING_KINDS.includes(kind) ? 'information_only' : kind;
+      base.infoReason = reason;
+      return base;
+    };
+
+    if (!PROPOSABLE_FINDING_KINDS.includes(kind)) {
+      // decision / commitment / schedule_impact / information_only: this is what
+      // the message MEANS, and no mutation follows from it.
+      validated.push(base);
+      continue;
+    }
+
+    if (certainty === 'watch' || certainty === 'uncertain') {
+      validated.push(degrade('needs your confirmation before it can be a proposed change'));
+      continue;
+    }
+
+    // ── Entity requirement ───────────────────────────────────────────────────
+    //
+    // Only for findings that CHANGE an existing row. `new_action` and
+    // `risk_signal` create something that does not exist yet, so demanding a
+    // candidate for them would refuse exactly the finding they exist to produce.
+    const needsExistingRow =
+      kind === 'rfi_answer' ||
+      kind === 'deliverable_date_change' ||
+      kind === 'task_date_change' ||
+      kind === 'task_status_change';
+    if (needsExistingRow && (!candidate || !base.entityType)) {
+      validated.push(
+        degrade('nothing in this project could be matched to it, so there is no update to propose'),
+      );
+      continue;
+    }
+
+    // ── Date resolution (app-owned, never model arithmetic) ──────────────────
+    if (kind === 'deliverable_date_change' || kind === 'task_date_change') {
+      const date = base.dateText ? resolveCommunicationDate(base.dateText, input.timestamp) : null;
+      if (!date) {
+        validated.push(degrade(`the date “${base.dateText ?? ''}” could not be read`));
+        continue;
+      }
+      if (date.precision !== 'day') {
+        // "early October" is a month, not a delivery date.
+        validated.push(degrade(`“${date.matched}” is not a specific day`));
+        continue;
+      }
+      base.date = date;
+    }
+
+    // ── Status resolution (register-owned vocabulary, unknown is refused) ────
+    if (kind === 'rfi_answer' || kind === 'task_status_change') {
+      const vocabulary = kind === 'rfi_answer' ? RFI_STATUSES : TASK_STATUSES;
+      const aliases = kind === 'rfi_answer' ? RFI_STATUS_ALIASES : TASK_STATUS_ALIASES;
+      const resolved = raw.statusText ? resolveStatus(String(raw.statusText), vocabulary, aliases) : null;
+      if (!resolved) {
+        validated.push(degrade(`“${base.statusText ?? ''}” is not a status this register uses`));
+        continue;
+      }
+      const allowed = kind === 'rfi_answer' ? ALLOWED_RFI_TARGETS : ALLOWED_TASK_TARGETS;
+      if (!allowed.includes(resolved)) {
+        validated.push(degrade(`“${resolved}” is not something a message can establish`));
+        continue;
+      }
+      // An RFI that is no longer awaiting a response cannot be "answered" by an
+      // email — that is the §23 regression, caught before a proposal exists.
+      // `isAwaitingResponse` takes a ROW (`{ status }`), not a bare string: it
+      // reads `rfi?.status`, so handing it the status itself silently answers
+      // "no, nothing is awaiting" for every row and would refuse every proposal.
+      if (kind === 'rfi_answer' && candidate?.status && !isAwaitingResponse({ status: candidate.status })) {
+        validated.push(degrade(`it is already ${candidate.status}`));
+        continue;
+      }
+      if (kind === 'task_status_change' && candidate?.status && isTerminalStatus(candidate.status)) {
+        validated.push(degrade(`the task is already ${candidate.status}`));
+        continue;
+      }
+      base.status = resolved;
+    }
+
+    // ── Non-entity findings must carry their own substance ───────────────────
+    if ((kind === 'new_action' || kind === 'risk_signal') && !base.title) {
+      validated.push(degrade('no subject could be read for a new item'));
+      continue;
+    }
+    if (kind === 'risk_signal' && base.title && base.title.trim().length < 5) {
+      validated.push(degrade('the subject was too short to raise as a risk'));
+      continue;
+    }
+
+    // ── One action per row + field ───────────────────────────────────────────
+    const action = buildAction(kind, base, input.projectId);
+    if (!action) {
+      validated.push(degrade('nothing actionable could be built from it'));
+      continue;
+    }
+    // The identity of "the same action": for an UPDATE it is the row and field;
+    // for a CREATION there is no row yet, so it is the heading itself. Keying
+    // both the same way collapsed every second creation onto the first one's key
+    // and dropped it silently, which is how a message asking for two pieces of
+    // work produced one task.
+    const claim = base.entityId
+      ? `${action.field}|${base.entityType}:${base.entityId}`
+      : `${action.actionType}|${(base.title ?? '').toLowerCase()}`;
+    if (claimed.has(claim)) continue;
+    claimed.add(claim);
+    base.action = action;
+    validated.push(base);
+  }
+
+  return { validated, rejected };
+}
+
+/**
+ * Map a validated finding onto a canonical tool call — through the code-owned
+ * capability table, never a model-supplied tool name.
+ *
+ * Takes no candidate: the identifying work (which row, and whether it is still in
+ * a state the change makes sense for) is done before this is reached, and a
+ * CREATION has no candidate by definition.
+ */
+function buildAction(
+  kind: FindingKind,
+  finding: ValidatedFinding,
+  projectId: string,
+): ValidatedFinding['action'] {
+  switch (kind) {    case 'rfi_answer': {
+      const actionType: CommunicationActionType = 'mark_rfi_answered';
+      const args = COMMUNICATION_ACTION_CAPABILITIES[actionType].build({
+        projectId,
+        entityId: finding.entityId,
+        status: finding.status,
+        evidence: finding.evidence,
+      });
+      return args
+        ? { actionType, toolName: 'update_rfi', args, field: 'status', valueKey: String(finding.status) }
+        : null;
+    }
+    case 'deliverable_date_change': {
+      const actionType: CommunicationActionType = 'update_deliverable_date';
+      const args = COMMUNICATION_ACTION_CAPABILITIES[actionType].build({
+        projectId,
+        entityId: finding.entityId,
+        dateMs: finding.date?.ms,
+        dateField: finding.dateField,
+        evidence: finding.evidence,
+      });
+      return args
+        ? {
+            actionType,
+            toolName: 'update_deliverable',
+            args,
+            field: finding.dateField === 'start' ? 'plannedStart' : 'plannedDue',
+            valueKey: finding.date?.iso ?? '',
+          }
+        : null;
+    }
+    case 'task_date_change': {
+      const actionType: CommunicationActionType = 'update_task_date';
+      const args = COMMUNICATION_ACTION_CAPABILITIES[actionType].build({
+        projectId,
+        entityId: finding.entityId,
+        dateMs: finding.date?.ms,
+        dateField: finding.dateField,
+        evidence: finding.evidence,
+      });
+      return args
+        ? {
+            actionType,
+            toolName: 'update_task',
+            args,
+            field: finding.dateField === 'start' ? 'startDate' : 'dueDate',
+            valueKey: finding.date?.iso ?? '',
+          }
+        : null;
+    }
+    case 'task_status_change': {
+      const actionType: CommunicationActionType = 'update_task_status';
+      const args = COMMUNICATION_ACTION_CAPABILITIES[actionType].build({
+        projectId,
+        entityId: finding.entityId,
+        status: finding.status,
+        evidence: finding.evidence,
+      });
+      return args
+        ? { actionType, toolName: 'update_task', args, field: 'status', valueKey: String(finding.status) }
+        : null;
+    }
+    case 'new_action': {
+      const actionType: CommunicationActionType = 'create_task';
+      const args = COMMUNICATION_ACTION_CAPABILITIES[actionType].build({
+        projectId,
+        title: finding.title,
+        description: finding.description || `From an email: “${finding.evidence}”`,
+        dateMs: finding.date?.ms ?? null,
+        evidence: finding.evidence,
+      });
+      return args
+        ? { actionType, toolName: 'create_task', args, field: 'title', valueKey: finding.title?.toLowerCase() ?? '' }
+        : null;
+    }
+    case 'risk_signal': {
+      const actionType: CommunicationActionType = 'create_risk';
+      const args = COMMUNICATION_ACTION_CAPABILITIES[actionType].build({
+        projectId,
+        title: finding.title,
+        description: finding.description || `From an email: “${finding.evidence}”`,
+        evidence: finding.evidence,
+      });
+      return args
+        ? { actionType, toolName: 'create_risk', args, field: 'title', valueKey: finding.title?.toLowerCase() ?? '' }
+        : null;
+    }
+    default:
+      return null;
+  }
+}

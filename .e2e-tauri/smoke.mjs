@@ -460,6 +460,122 @@ async function main() {
     }
     console.log('[e2e] entity preflight reference columns ✓');
 
+    // ── Live Communications Intelligence: the ledger's IPC contracts ─────────
+    //
+    // The four claims the renderer cannot verify statically:
+    //   * identity is (provider, externalId) — a re-ingest returns the SAME row
+    //     (`created: false`), which is the exactly-once boundary;
+    //   * the row round-trips `provider`/`externalId`/`threadId`/`kind`, so the
+    //     association engine's signals are actually readable afterwards;
+    //   * `communication_update` persists association state and refuses an
+    //     unknown one;
+    //   * `atlas_proposal_create` accepts a COMMUNICATION proposal (no Mission)
+    //     and reads back `sourceKind`/`sourceCommunicationId`/`evidenceText`.
+    // A drift in any of these is silent: `invoke` returns `any`, and the
+    // pipeline would simply resolve nothing.
+    console.log('[e2e] asserting the communications ledger contracts …');
+    const stamp = Date.now();
+    const externalId = `e2e-comm-${stamp}`;
+    const seeded = await invoke(driver, 'communication_upsert', {
+      data: {
+        provider: 'outlook',
+        externalId,
+        threadId: `e2e-thread-${stamp}`,
+        kind: 'email',
+        subject: 'E2E — LCI contract check',
+        bodyText: 'A synthetic message used to pin the ledger contract.',
+        timestamp: stamp,
+        senderName: 'E2E',
+        senderEmail: 'e2e@verkis.is',
+        participants: [{ name: 'E2E', email: 'e2e@verkis.is' }],
+      },
+    });
+    if (!seeded?.record?.id) throw new Error('communication_upsert returned no record');
+    if (seeded.created !== true) throw new Error(`first ingest must create (created=${seeded.created})`);
+    if (seeded.record.externalId !== externalId) {
+      throw new Error(`externalId round-tripped as ${JSON.stringify(seeded.record.externalId)}`);
+    }
+    if (seeded.record.threadId !== `e2e-thread-${stamp}`) {
+      throw new Error(`threadId round-tripped as ${JSON.stringify(seeded.record.threadId)}`);
+    }
+    if (seeded.record.associationState !== 'unresolved' || seeded.record.analysisState !== 'pending') {
+      throw new Error('a fresh communication must start unresolved/pending');
+    }
+
+    const again = await invoke(driver, 'communication_upsert', {
+      data: {
+        provider: 'outlook',
+        externalId,
+        kind: 'email',
+        subject: 'E2E — LCI contract check',
+        bodyText: 'A synthetic message used to pin the ledger contract.',
+        timestamp: stamp,
+      },
+    });
+    if (again.record.id !== seeded.record.id || again.created !== false) {
+      throw new Error('the same provider identity must NOT create a second communication');
+    }
+    const ledgerRows = (await invoke(driver, 'communication_list', { limit: 50 })) || [];
+    const matches = ledgerRows.filter((r) => r.externalId === externalId);
+    if (matches.length !== 1) {
+      throw new Error(`exactly-once violated: ${matches.length} rows for one provider identity`);
+    }
+    console.log(`[e2e]   communication ${seeded.record.id} — one row across two ingests ✓`);
+
+    const associated = await invoke(driver, 'communication_update', {
+      id: seeded.record.id,
+      data: {
+        projectId: project.id,
+        associationState: 'trusted',
+        associationEvidence: 'E2E contract check',
+        associationSource: 'user',
+      },
+    });
+    if (associated.associationState !== 'trusted' || associated.projectId !== project.id) {
+      throw new Error('communication_update did not persist the association');
+    }
+    const refused = await invoke(driver, 'communication_update', {
+      id: seeded.record.id,
+      data: { associationState: 'probably' },
+    }).catch((e) => ({ error: String(e) }));
+    if (!refused?.error) {
+      throw new Error('an unrecognised association state must be REFUSED, never stored');
+    }
+    console.log('[e2e]   association persisted, unknown state refused ✓');
+
+    const proposal = await invoke(driver, 'atlas_proposal_create', {
+      data: {
+        sourceKind: 'communication',
+        sourceCommunicationId: seeded.record.id,
+        projectId: project.id,
+        actionType: 'rfi_answer',
+        toolName: 'update_rfi',
+        toolArgs: { id: 'e2e-nonexistent', status: 'answered' },
+        reason: 'E2E — contract check',
+        evidenceText: '"A synthetic message used to pin the ledger contract."',
+        targetType: 'rfi',
+        targetId: 'e2e-nonexistent',
+        dedupeKey: `e2e|${stamp}`,
+      },
+    });
+    if (proposal.sourceKind !== 'communication') {
+      throw new Error(`sourceKind round-tripped as ${JSON.stringify(proposal.sourceKind)}`);
+    }
+    if (proposal.sourceCommunicationId !== seeded.record.id) {
+      throw new Error('sourceCommunicationId did not survive the write');
+    }
+    if (!String(proposal.evidenceText || '').includes('synthetic message')) {
+      throw new Error('evidenceText did not survive the write — the card would show nothing');
+    }
+    const commProposals = (await invoke(driver, 'atlas_proposal_list', { sourceKind: 'communication', limit: 50 })) || [];
+    if (!commProposals.some((p) => p.id === proposal.id)) {
+      throw new Error('the communication proposal is not reachable through the source-kind filter');
+    }
+    const expired = await invoke(driver, 'atlas_proposal_expire', { id: proposal.id, reason: 'E2E cleanup' });
+    if (expired !== true) throw new Error('atlas_proposal_expire reported no change');
+    console.log('[e2e]   communication proposal created, listed by source kind, expired ✓');
+    console.log('[e2e] communications ledger contracts ✓');
+
     // ── Atlas Commitments UI (ATLAS_EVOLUTION_PLAN.md Delivery 1B) ──
     //
     // Read-only visibility over `scheduled_intents`. The point is not
@@ -1300,7 +1416,7 @@ async function main() {
     if (in0h.length !== 0) throw new Error(`hoursBack: 0 returned ${in0h.length} row(s): the window argument is being ignored`);
     console.log('[e2e]   telemetry contract ✓ (hoursBack:24 → ' + in24h.length + ' row(s); hoursBack:0 → 0 — the window is real)');
 
-    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns, the Atlas Commitments UI and Routine creation + Pause/Resume/Cancel, Deliverable Issuance Control (monitor → attention → approve → complete, panel state preserved), Project Pulse (read-only cross-register review), Atlas Project Onboarding (candidates → selection → hand-over), plus UX-continuity, error-recovery and IPC-contract checks, verified end-to-end.');
+    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns, the communications ledger contracts (exactly-once identity, association persistence, communication proposals), the Atlas Commitments UI and Routine creation + Pause/Resume/Cancel, Deliverable Issuance Control (monitor → attention → approve → complete, panel state preserved), Project Pulse (read-only cross-register review), Atlas Project Onboarding (candidates → selection → hand-over), plus UX-continuity, error-recovery and IPC-contract checks, verified end-to-end.');
   } catch (err) {
     failed = true;
     console.error('\n[e2e] ❌ SMOKE TEST FAILED:', err?.message || err);

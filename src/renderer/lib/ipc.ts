@@ -28,7 +28,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
-import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance } from './bindings';
+import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance, Communication, CommunicationUpsertResult } from './bindings';
 
 type Dict = Record<string, unknown>;
 
@@ -260,11 +260,29 @@ export const ipc = {
   },
   // Delivery 9 — durable Mission action proposals. `claim` is the exactly-once
   // gate: only the caller it returns true for may execute the action.
+  //
+  // Two producers share this ONE proposal subsystem: a Mission
+  // (`sourceKind: 'mission'`, identified by `commitmentId`) and a communication
+  // (`sourceKind: 'communication'`, identified by `sourceCommunicationId`).
+  // `dedupePrefix` is how the communication side asks "is there already a
+  // pending proposal about this entity and field?" without loading every row.
   atlasProposal: {
     create: <T = AtlasActionProposal>(data: Dict) => tauriAdapter.invoke<T>('atlas_proposal_create', { data }),
     get: <T = AtlasActionProposal | null>(id: string) => tauriAdapter.invoke<T>('atlas_proposal_get', { id }),
-    list: <T = AtlasActionProposal[]>(projectId?: string, status?: string, limit?: number) =>
-      tauriAdapter.invoke<T>('atlas_proposal_list', { projectId, status, limit }),
+    list: <T = AtlasActionProposal[]>(
+      projectId?: string,
+      status?: string,
+      limit?: number,
+      sourceKind?: string,
+      dedupePrefix?: string,
+    ) =>
+      tauriAdapter.invoke<T>('atlas_proposal_list', {
+        projectId,
+        status,
+        limit,
+        sourceKind,
+        dedupePrefix,
+      }),
     claim: <T = boolean>(id: string) => tauriAdapter.invoke<T>('atlas_proposal_claim', { id }),
     markApplied: <T = boolean>(id: string) => tauriAdapter.invoke<T>('atlas_proposal_mark_applied', { id }),
     markFailed: <T = boolean>(id: string, reason: string) =>
@@ -273,6 +291,35 @@ export const ipc = {
     expire: <T = boolean>(id: string, reason: string) => tauriAdapter.invoke<T>('atlas_proposal_expire', { id, reason }),
     expireForCommitment: <T = number>(commitmentId: string) =>
       tauriAdapter.invoke<T>('atlas_proposal_expire_for_commitment', { commitmentId }),
+  },
+
+  // Live Communications Intelligence — the communications ledger. Identity is
+  // `(provider, externalId)`, enforced by a UNIQUE index in Rust, so ingestion is
+  // exactly-once across restarts and overlapping polls.
+  communication: {
+    upsert: <T = CommunicationUpsertResult>(data: Dict) =>
+      tauriAdapter.invoke<T>('communication_upsert', { data }),
+    get: <T = Communication | null>(id: string) => tauriAdapter.invoke<T>('communication_get', { id }),
+    list: <T = Communication[]>(
+      projectId?: string,
+      associationState?: string,
+      analysisState?: string,
+      kind?: string,
+      limit?: number,
+    ) =>
+      tauriAdapter.invoke<T>('communication_list', {
+        projectId,
+        associationState,
+        analysisState,
+        kind,
+        limit,
+      }),
+    pendingAnalysis: <T = Communication[]>(limit?: number) =>
+      tauriAdapter.invoke<T>('communication_pending_analysis', { limit }),
+    thread: <T = Communication[]>(provider: string, threadId: string, excludeId?: string, limit?: number) =>
+      tauriAdapter.invoke<T>('communication_thread', { provider, threadId, excludeId, limit }),
+    update: <T = Communication>(id: string, data: Dict) =>
+      tauriAdapter.invoke<T>('communication_update', { id, data }),
   },
 
   /**

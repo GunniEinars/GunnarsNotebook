@@ -59,18 +59,45 @@ export function isOverdueTask(
   return Number.isFinite(ms) && ms < now;
 }
 
+/**
+ * Every alias a model or an import might use, and what it means.
+ *
+ * Exported because it has more than one legitimate caller: the tolerant
+ * normaliser below, and any path that must RESOLVE a status or refuse (§16) —
+ * a status a message claims must be checked against this table before it can
+ * become a proposed write. Two hand-written copies of these words is how the
+ * tolerant answer and the strict one would start to disagree.
+ *
+ * Keys are lower-cased with underscores translated to hyphens.
+ */
+export const TASK_STATUS_ALIASES: Record<string, TaskStatus> = {
+  'in progress': 'in-progress',
+  inprogress: 'in-progress',
+  active: 'in-progress',
+  doing: 'in-progress',
+  started: 'in-progress',
+  completed: 'done',
+  complete: 'done',
+  finished: 'done',
+  closed: 'done',
+  archive: 'archived',
+  shelved: 'archived',
+  cancelled: 'archived',
+  canceled: 'archived',
+  dropped: 'archived',
+  'in review': 'review',
+  reviewing: 'review',
+  block: 'blocked',
+  'on hold': 'blocked',
+  waiting: 'blocked',
+};
+
 /** Map the many things a model or an import calls a status onto ours. */
 export function normalizeTaskStatus(raw: string | undefined | null): TaskStatus {
   if (!raw) return 'todo';
-  const s = String(raw).toLowerCase().replace(/_/g, '-').trim();
-  if (s === 'in-progress' || s === 'in progress' || s === 'inprogress' || s === 'active' || s === 'doing')
-    return 'in-progress';
-  if (s === 'done' || s === 'completed' || s === 'complete' || s === 'finished' || s === 'closed')
-    return 'done';
-  if (s === 'archived' || s === 'archive' || s === 'shelved' || s === 'cancelled' || s === 'canceled' || s === 'dropped')
-    return 'archived';
-  if (s === 'review' || s === 'in-review' || s === 'in review' || s === 'reviewing') return 'review';
-  if (s === 'blocked' || s === 'block' || s === 'on-hold' || s === 'on hold' || s === 'waiting')
-    return 'blocked';
-  return 'todo';
+  const s = String(raw).toLowerCase().trim();
+  const canonical = s.replace(/[\s_]+/g, '-');
+  if ((TASK_STATUSES as readonly string[]).includes(canonical)) return canonical as TaskStatus;
+  const aliasKey = s.replace(/_+/g, ' ');
+  return TASK_STATUS_ALIASES[aliasKey] ?? 'todo';
 }

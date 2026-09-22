@@ -9,13 +9,29 @@
  */
 export type AtlasActionProposal = { id: string, projectId: string | null, 
 /**
- * The Mission that raised it.
+ * `mission` | `communication` — WHICH producer raised this proposal.
+ *
+ * Mission proposals keep their exact existing meaning; every row that
+ * existed before this column defaults to `mission`, and Mission listing
+ * filters on it. A communication proposal has no Mission (its
+ * `commitment_id` is the source communication instead), which is why the
+ * create command validates the two shapes separately rather than pretending
+ * a Mission exists.
+ */
+sourceKind: string, 
+/**
+ * The Mission that raised it; the source communication id otherwise.
  */
 commitmentId: string, missionKind: string, 
 /**
  * The Activity attention item it belongs to, when there is one.
  */
 sourceActivityId: string, 
+/**
+ * The communication this proposal was drawn from ('' for Mission proposals).
+ * This is what `Open email` / `Open meeting` resolves against.
+ */
+sourceCommunicationId: string, 
 /**
  * SEMANTIC capability (`create_follow_up_task`) — what the Mission asked for.
  */
@@ -27,7 +43,11 @@ toolName: string,
 /**
  * The exact frozen arguments. Approval binds these, and nothing regenerates them.
  */
-toolArgs: string, reason: string, targetType: string, targetId: string, 
+toolArgs: string, reason: string, 
+/**
+ * The supporting excerpt from the source, so the card can show what Atlas saw.
+ */
+evidenceText: string, targetType: string, targetId: string, 
 /**
  * `pending` | `approved` | `applied` | `denied` | `failed` | `expired`
  */
