@@ -18,7 +18,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Brain, AlertTriangle, CheckCircle2, Circle,
   ArrowRight, Pencil, Trash2, CalendarDays, FolderOpen,
-  Zap, TrendingUp, AlertCircle, Activity, ChevronRight,
+  Zap, TrendingUp, AlertCircle, Activity, ChevronRight, Archive,
 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { tauriAdapter } from '../../lib/tauriAdapter';
@@ -74,6 +74,9 @@ function getStatusMeta(t: (key: string, opts?: any) => string): Record<string, {
     'blocked':     { label: t('tasks:statusBlockedOption'),    icon: <AlertCircle className="h-3.5 w-3.5" />,    cls: 'text-red-600 bg-red-100 dark:bg-red-900/40' },
     'review':      { label: t('tasks:statusReviewLabel'),      icon: <ChevronRight className="h-3.5 w-3.5" />,   cls: 'text-purple-600 bg-purple-100 dark:bg-purple-900/40' },
     'done':        { label: t('tasks:statusDoneOption'),       icon: <CheckCircle2 className="h-3.5 w-3.5" />,   cls: 'text-emerald-600 bg-emerald-100 dark:bg-emerald-900/40' },
+    // Shelved, NOT completed — see taskStatus.ts. Without this entry the chip
+    // fell through to Todo, which mis-states the row's own status.
+    'archived':    { label: t('tasks:statusArchivedOption'),   icon: <Archive className="h-3.5 w-3.5" />,        cls: 'text-slate-500 bg-slate-100 dark:bg-slate-800' },
   };
 }
 

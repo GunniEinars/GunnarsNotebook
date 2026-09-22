@@ -38,7 +38,7 @@ import { MeetingMinutesDialog } from '../meetings/MeetingMinutesDialog';
 import { DATA_CHANGED_EVENT, type DataChangedDetail } from '../../lib/toolExecutor';
 import type { CalendarEvent, Project, Task } from '@/shared/types';
 import { formatDateShort } from '../../lib/dateFormat';
-import { isOpenTask, isCompletedTask } from '../../lib/taskStatus';
+import { isOpenTask } from '../../lib/taskStatus';
 import { isAwaitingResponse } from '../../lib/rfiStatus';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -105,7 +105,7 @@ function OverviewPanel({
   const overdueByProject = useMemo(() => {
     const map = new Map<string, number>();
     for (const t of allTasks) {
-      if (!t.projectId || isCompletedTask(t)) continue;
+      if (!t.projectId || !isOpenTask(t)) continue;
       if (t.dueDate && new Date(t.dueDate).getTime() < now) {
         map.set(t.projectId, (map.get(t.projectId) ?? 0) + 1);
       }

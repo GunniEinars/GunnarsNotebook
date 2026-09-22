@@ -2783,6 +2783,127 @@ register create/update verb intact, that preflight resolves the live request by
 title before inference, and that `update_note` refuses an ambiguous title
 instead of writing to the first hit.
 
+### The last worked write that failed silently was the Gantt drag (3.64.0)
+
+`task_update` accepted a date only as an epoch number and fell back to the
+current value for anything else, while `task_create` has always accepted
+`YYYY-MM-DD`. The Gantt's drag sends exactly that string, so **every drag
+no-opped** — the bar sprang back on reload, `ProjectDetail` logged to the
+console, and nothing told the user. The same `.or(current)` collapsed "the key
+is absent" with "the value is null", so **clearing a due date in the task
+editor silently kept the old date**.
+
+- `update_date_field` in `entities.rs` now keeps the three states apart —
+  absent keeps, explicit `null`/empty clears, a number or ISO date sets — and
+  **refuses an unparseable date loudly** rather than silently discarding the
+  user's edit. Rust tests pin all of it (`task_date_update_tests`).
+- `ProjectDetail`'s `onTaskUpdate` toasts the failure it used to swallow.
+- The write path is shared by dialog, Gantt and any future caller: one rule,
+  not three.
+
+**The same audit pass, same class of defect, four more files:** `isCompletedTask`
+was used as a *skip-guard* in `observationLayer` (whose `deadlineSummary.overdue`
+feeds `urgencyScore` — so archived work drove Atlas's escalation), `TodayStrip`
+and `CalendarIntelPanel` (project health dot), `autopilotService` (deadline
+alert), `toolExecutor` (Atlas's own "Today's Plan" and duplicate detection) and
+`taskDependencyService`. `archived` is terminal but NOT completed, deliberately
+— the rule is "still owed" (`isOpenTask`), and `taskStatus.test.ts` now fails on
+the shape `if (… isCompletedTask(…) …) return false|continue` anywhere in the
+renderer. It found all six live instances while being written.
+
+### Calendar recurrence: the writer and reader named the same field differently (3.64.0)
+
+`CreateEventDialog`/`EditEventDialog` wrote `{ freq, until }`; `Calendar` read
+`recurrence.frequency`. Both sides are `any` over IPC, so a weekly meeting
+rendered exactly once and `tsc` saw nothing. The canonical shape now lives in
+[`lib/eventRecurrence.ts`](src/renderer/lib/eventRecurrence.ts) — `readRecurrence`
+accepts BOTH (rows already in real databases keep repeating), `recurrenceForWrite`
+emits the `RecurrenceRule` shape the reader and `shared/types` declare, and
+`expandRecurringEvents` moved there so interval/endDate/count/the instance cap
+are testable. Guard: `eventRecurrence.test.ts`.
+
+### Notes: the last two seconds, and the whole of a new note (3.64.0)
+
+The Notes editor autosaved an *existing* note 2 s after a keystroke and dropped
+the pending write when another note was selected or the page unmounted — and a
+**new** note was never autosaved at all, because the effect required
+`selectedNote`. Type, click another note, and the paragraph was gone with no
+error; type into a new note and navigate away, and everything was gone. On the
+page whose whole job is capturing what the PM just heard, that is the worst
+failure available.
+
+- [`lib/noteDrafts.ts`](src/renderer/lib/noteDrafts.ts) is the ONE write path:
+  manual Save, the 2 s autosave, the flush before switching notes, the flush on
+  unmount and `beforeunload` all call `persistNoteDraft`, so no rule can hold on
+  one and not the others. Writes are serialised, so a create can never be issued
+  twice for one draft.
+- A brand-new note becomes a real row via `note_create` (falling back to the
+  localized "(ónefnt)" title) — **records go in the database, never in a browser
+  draft**, the same rule `durableState.ts` exists for.
+- `mergeNoteMetadata` closes a quieter loss the same path had: the editor sent
+  `metadata: {}` whenever there were no images, and `note_update` replaces the
+  value wholesale — so autosaving a note dropped every other metadata key it
+  owned (the `dismissed` flag among them).
+- Guard: `noteDrafts.test.ts` (dirty/dirty-not, metadata preservation, create
+  with no title, failure propagation).
+
+### A failure must not render as an empty state (3.64.0)
+
+Four load paths turned a failed read into the empty state, which reads as a fact
+about the project rather than a failure to read it:
+
+- **Settings** spun for ever: `setIsLoaded(true)` sat inside `if (settings)`, so
+  a failed `settings:get` never left the spinner. It now shows the error and a
+  Retry.
+- **RfiLog** (the contractual register) rendered "No RFIs yet" — now a failure
+  banner with Retry and the message.
+- **AtlasMonitoringSetup** dereferenced `state!` on the failure path and took
+  the Brief tab down with a null deref; now a failure row with Retry.
+- **The Inbox** fetched the newest 60 activity rows and split them client-side,
+  so an unresolved attention item older than 60 rows vanished silently while
+  still being owed. `AtlasActivitySection` now asks for the attention projection
+  (`onlyAttention`, `includeResolved: false`) as its own query — the Rust command
+  has supported it all along; the completeness of the Inbox no longer depends on
+  how chatty the feed has been.
+
+**Restore now reports what it refused.** `import:backup` returns `failed` and
+`failures[]` and the toast only read `imported`/`skipped` — a partial restore
+showed green. Rejected rows and machine-bound credentials
+(`credentialsNeedReentry`) each get their own honest message. And
+`scheduled_backup::start()` moved OUT of the `AI_BACKEND == "llamacpp"` branch
+it sat in: whether the local text model runs on llama-server or Ollama has
+nothing to do with whether the user's data gets backed up, and on an
+`AI_BACKEND=ollama` install the weekly backup never ran while Settings said it
+did.
+
+### Tasks: the board dropped blocked work, and the filters counted finished work (3.64.0)
+
+- Kanban had no `blocked` column and unmapped statuses were dropped, so a task
+  the Edit dialog can SET to blocked **disappeared from the board** with no way
+  to drag it back. The column exists now; `archived` gained a real label and a
+  filter option instead of rendering as "Todo".
+- The date filters ignored status, so `overdue` counted `done` work and
+  `due_today` matched finished tasks. They now go through
+  `isOpenTask`/`isOverdueTask`.
+- Kanban drops and the list checkbox did not emit `DATA_CHANGED_EVENT`, so
+  Dashboard counts and the Calendar health dot kept the old value until an
+  unrelated refresh.
+- **Test Model tested the saved provider, not the one on screen** — switching to
+  Gemini and pressing Test sent OpenRouter's adapter the Gemini key and model id,
+  a guaranteed failure that read as a broken key. It now builds the adapter for
+  the on-screen provider (`createCloudServiceFor`) and applies an unsaved custom
+  endpoint for the duration of the test.
+
+All of it verified the same way: `taskStatus.test.ts` (the guard that found the
+six skip-guards), `noteDrafts.test.ts`, `eventRecurrence.test.ts`, the full unit
+suite (2,268), the Rust suite (150), and the native harnesses against the built
+binary — `npm run test:e2e:tauri` and `node .e2e-tauri/atlas-e2e.mjs`
+(24 scenarios of real chat turns), plus the new
+`node .e2e-tauri/perf-large-project.mjs` which seeds 500 tasks / 100 RFIs /
+100 deliverables / 100 risks / 300 communications into an isolated database and
+measures every page: **26–121 ms steady-state navigation, 6–37 ms IPC reads,
+9 ms writes, zero decoy leakage.**
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)

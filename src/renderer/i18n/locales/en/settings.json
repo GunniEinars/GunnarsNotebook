@@ -1,4 +1,5 @@
 {
+  "loadFailedTitle": "Settings could not be loaded",
   "generalTitle": "General",
   "generalDescription": "Language and project defaults",
   "aiResponseLanguage": "AI Response Language",
@@ -255,6 +256,10 @@
   "plusFileCountSuffix": " + {{n}} file(s)",
   "restoredButNotCompleteTitle": "Restored, but not completely",
   "restoredButNotCompleteDetail": "This backup contains {{n}} table(s) this version does not know: {{tables}}. Update the app and import again.",
+  "restoredButRowsRejectedTitle": "Restored, but {{n}} row(s) were rejected",
+  "restoredButRowsRejectedDetail": "The database refused {{n}} row(s); they are NOT in your data. First error: {{first}}",
+  "restoredCredentialsTitle": "Restore complete — re-enter your API keys",
+  "restoredCredentialsDetail": "{{n}} stored credential(s) were encrypted for the machine that made the backup and cannot be decrypted here: {{keys}}",
   "dbRestoredFilesNotTitle": "Database restored — files were not",
   "summaryFileErrorDetail": "{{summary}}. {{error}}",
   "restoreCompleteTitle": "Restore complete",

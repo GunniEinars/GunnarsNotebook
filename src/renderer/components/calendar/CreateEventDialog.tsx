@@ -14,6 +14,7 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Textarea } from '../ui/textarea';
 import { DatePicker } from '../ui/date-picker';
+import { recurrenceForWrite } from '../../lib/eventRecurrence';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Switch } from '../ui/switch';
 import { useToast } from '../ui/toast';
@@ -100,15 +101,13 @@ export function CreateEventDialog({
       const endDateTime = new Date(startDate);
       endDateTime.setHours(endH, endM, 0, 0);
 
-      let recurrence: object | null = null;
-      if (repeatEnabled) {
-        recurrence = {
-          freq: repeatFreq,
-          ...(repeatEnds === 'on' && repeatUntil
-            ? { until: repeatUntil.getTime() }
-            : {}),
-        };
-      }
+      // The canonical shape the reader and `RecurrenceRule` declare. The old
+      // `{freq, until}` keys were never read, so the repeat never happened.
+      const recurrence = recurrenceForWrite(
+        repeatEnabled,
+        repeatFreq,
+        repeatEnds === 'on' && repeatUntil ? repeatUntil.getTime() : null,
+      );
 
       await tauriAdapter.invoke<any>('event_create', {
         title,

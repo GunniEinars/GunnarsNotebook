@@ -106,3 +106,53 @@ describe('normalizeTaskStatus', () => {
     expect(normalizeTaskStatus('wat')).toBe('todo');
   });
 });
+
+describe('the module owns "still owed" — no call site may re-derive it', () => {
+  /**
+   * `isCompletedTask` is NOT the inverse of `isOpenTask`: `archived` is
+   * terminal but not completed, deliberately. Four live call sites used the
+   * completed-predicate as a skip-guard for date work — `if (!t.dueDate ||
+   * isCompletedTask(t)) return false` — so shelved tasks counted as overdue in
+   * the Calendar health dot and, worse, in `observationLayer`, whose
+   * `deadlineSummary.overdue` feeds `urgencyScore` directly: Atlas escalated
+   * on work the PM had shelved.
+   *
+   * The rule, enforced on the source because the bug is a shape rather than a
+   * value: `isCompletedTask` may decide "is this finished", never "is this
+   * still owed". A skip-guard on the same line is how the second reading is
+   * written.
+   */
+  const SKIP_GUARD = /if\s*\([^)]*isCompletedTask\([^)]*\)[^)]*\)\s*(return false|continue)/;
+
+  it('no renderer file uses isCompletedTask as a skip-guard', async () => {
+    const { readdirSync, readFileSync, statSync } = await import('fs');
+    const { join } = await import('path');
+    const root = join(__dirname, '..');
+    const offenders: string[] = [];
+
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir)) {
+        const full = join(dir, entry);
+        if (statSync(full).isDirectory()) {
+          if (entry === 'tests' || entry === 'bindings') continue;
+          walk(full);
+        } else if (/\.tsx?$/.test(entry) && !full.includes('taskStatus.ts')) {
+          readFileSync(full, 'utf8').split(/\r?\n/).forEach((line, i) => {
+            if (SKIP_GUARD.test(line)) offenders.push(`${full}:${i + 1}: ${line.trim()}`);
+          });
+        }
+      }
+    };
+    walk(root);
+
+    expect(offenders, offenders.join('\n')).toEqual([]);
+  });
+
+  it('the guard would catch the exact line that shipped', () => {
+    // Non-vacuousness: the real line from observationLayer.ts, before the fix.
+    expect(SKIP_GUARD.test('      if (!t.dueDate || isCompletedTask(t)) return false;')).toBe(true);
+    expect(SKIP_GUARD.test('      if (isCompletedTask(t)) return false;')).toBe(true);
+    // The legitimate use — counting finished work — is not flagged.
+    expect(SKIP_GUARD.test('    const done = tasks.filter((t) => isCompletedTask(t)).length;')).toBe(false);
+  });
+});

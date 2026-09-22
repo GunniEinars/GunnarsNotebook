@@ -52,6 +52,7 @@ import { useNotebookResultStore } from '../store/useNotebookResultStore';
 import { AlertCircle } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert';
 import { ragService } from '../lib/ragService';
+import { appWarn } from '../store/useLogStore';
 import {
   Select,
   SelectContent,
@@ -650,12 +651,28 @@ export function Notebook() {
       return;
     }
     try {
-      await tauriAdapter.invoke('knowledgebase:addDocument', {
+      const document = await tauriAdapter.invoke<any>('knowledgebase:addDocument', {
         knowledgeBaseId: selectedKb.id,
         name: title,
         type: 'text/plain',
         content,
       });
+      // Index like an upload does. A pasted observation IS a source — a site
+      // note, a decision, a paragraph copied out of an email — and without this
+      // it sat in the document list while every semantic search missed it, so
+      // "what did we say about the groundwater?" found nothing. The failure is
+      // reported but never blocks the save: the text is already stored.
+      if (document?.id && content.trim()) {
+        ragService
+          .indexDocument(document.id, content, { title: document.name ?? title })
+          .catch((e) => {
+            console.warn('[Notebook] RAG index skipped for pasted text:', title, e);
+            appWarn('[Notebook]', 'Pasted text was saved but not indexed for search', {
+              title,
+              error: String(e),
+            });
+          });
+      }
       await loadKbDocuments(selectedKb.id);
       toast.success(t('notebook:nbAdded'), t('notebook:nbAddedToSources', { title }));
     } catch (error: any) {

@@ -28,6 +28,7 @@
   "statusBlockedOption": "Blocked",
   "statusDoneOption": "Done",
   "statusReviewLabel": "Review",
+  "statusArchivedOption": "Archived",
   "allTagsOption": "All Tags",
   "filterByTagAriaLabel": "Filter by tag",
   "clearFiltersAriaLabel": "Clear all filters",

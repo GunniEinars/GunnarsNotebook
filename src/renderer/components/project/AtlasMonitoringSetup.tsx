@@ -50,6 +50,8 @@ export const AtlasMonitoringSetup: React.FC<AtlasMonitoringSetupProps> = ({ proj
    * for a one-shot confirmation.
    */
   const [outcome, setOutcome] = React.useState<string[] | null>(null);
+  /** The read failed — shown as a failure, never as an empty project. */
+  const [failed, setFailed] = React.useState(false);
 
   const keyOf = (c: MonitoringCandidate) => `${c.entityType}:${c.entityId}`;
 
@@ -57,12 +59,17 @@ export const AtlasMonitoringSetup: React.FC<AtlasMonitoringSetupProps> = ({ proj
     try {
       const next = await loadMonitoringCandidates(projectId);
       setState(next);
+      setFailed(false);
       // Keep a selection only for rows still on offer, so a row that became
       // monitored elsewhere cannot be "applied" from a stale checkbox.
       const stillEligible = new Set([...next.recommended, ...next.other].map(keyOf));
       setSelected((prev) => new Set([...prev].filter((k) => stillEligible.has(k))));
     } catch (e) {
       appError('[AtlasMonitoringSetup]', 'Could not read monitoring candidates', { projectId, error: String(e) });
+      // A failure must not fall through to a render that assumes candidates
+      // exist — nor to the "nothing to monitor" empty state, which would read
+      // as a fact about the project rather than a failure to read it.
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -189,13 +196,22 @@ export const AtlasMonitoringSetup: React.FC<AtlasMonitoringSetupProps> = ({ proj
           <p className="text-xs text-muted-foreground">{t('project:setupLoading')}</p>
         )}
 
-        {!loading && nothingToMonitor && (
+        {!loading && failed && (
+          <div className="flex items-center justify-between gap-2" data-testid="atlas-monitoring-error">
+            <p className="text-xs text-red-300">{t('project:setupLoadFailed')}</p>
+            <Button size="sm" variant="outline" onClick={() => void load()} data-testid="atlas-monitoring-retry">
+              {t('common:retry')}
+            </Button>
+          </div>
+        )}
+
+        {!loading && !failed && nothingToMonitor && (
           <p className="text-xs text-muted-foreground" data-testid="atlas-monitoring-empty">
             {t('project:setupNothing')}
           </p>
         )}
 
-        {!loading && !nothingToMonitor && (
+        {!loading && !failed && !nothingToMonitor && state && (
           <>
             <p className="text-[11px] text-muted-foreground">{t('project:setupHint')}</p>
 

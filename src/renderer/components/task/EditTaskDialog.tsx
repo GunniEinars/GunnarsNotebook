@@ -366,6 +366,10 @@ export function EditTaskDialog({ task, open, onOpenChange, onTaskUpdated, availa
                     <SelectItem value="review">🔍 {t('tasks:statusReviewLabel')}</SelectItem>
                     <SelectItem value="blocked">🚫 {t('tasks:statusBlockedOption')}</SelectItem>
                     <SelectItem value="done">✅ {t('tasks:statusDoneOption')}</SelectItem>
+                    {/* Shelving a stale task is the honest alternative to
+                        marking it done — which is how completion metrics got
+                        corrupted before `taskStatus.ts` existed. */}
+                    <SelectItem value="archived">📦 {t('tasks:statusArchivedOption')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

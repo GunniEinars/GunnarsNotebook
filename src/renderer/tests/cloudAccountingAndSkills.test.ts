@@ -153,6 +153,21 @@ describe('usage accounting — provider-reported where the provider reports it',
 describe('recordStreamPerformance', () => {
   const recorded: any[] = [];
 
+  /**
+   * THE ROW THIS CALL PRODUCED, and nothing else.
+   *
+   * `recordStreamPerformance` is deliberately fire-and-forget — the cloud
+   * transports `void` it from a `finally` — and a recording that resolves
+   * after this describe's `beforeEach` clears the capture array lands inside
+   * the next test's window. Counting the whole array made the suite red at
+   * random under load (whole-suite run: `expected [ … ] to have a length of 1
+   * but got 2`) against a perfectly correct product. Every assertion below is
+   * scoped to values only its own call can produce — the passed-in
+   * `responseTimeMs`, or a model marker unique to the test — so an unrelated
+   * late recording cannot change the outcome.
+   */
+  const only = (pred: (r: any) => boolean) => recorded.filter(pred);
+
   beforeEach(() => {
     recorded.length = 0;
     vi.doMock('../lib/tauriAdapter', () => ({
@@ -182,8 +197,8 @@ describe('recordStreamPerformance', () => {
       usage: { inputTokens: 8000, outputTokens: 12, reported: true },
     });
 
-    expect(recorded).toHaveLength(1);
-    const row = recorded[0];
+    expect(only((r) => r.response_time_ms === 1200)).toHaveLength(1);
+    const row = only((r) => r.response_time_ms === 1200)[0];
     // TOTAL, so the panel keeps working, plus the split that makes it priceable.
     expect(row.tokens_used).toBe(8012);
     expect(row.prompt_tokens).toBe(8000);
@@ -202,17 +217,19 @@ describe('recordStreamPerformance', () => {
       responseText: 'x'.repeat(400),
     });
 
-    expect(recorded).toHaveLength(1);
-    expect(recorded[0].prompt_tokens).toBeUndefined();
-    expect(recorded[0].tokens_used).toBe(100);
+    const rows = only((r) => r.response_time_ms === 900);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].prompt_tokens).toBeUndefined();
+    expect(rows[0].tokens_used).toBe(100);
   });
 
   it('persists the input/output split for a NON-streaming call too', async () => {
     vi.resetModules();
     const { trackAiPerformance, openRouterUsage } = await import('../lib/aiPerformanceTracker');
+    const marker = 'marker/chat-split';
     await trackAiPerformance(
       'openrouter',
-      'google/gemini-3.1-flash-lite',
+      marker,
       'chat',
       async () => ({ response: 'ok', usage: { prompt_tokens: 5120, completion_tokens: 40, total_tokens: 5160 } }),
       (r: any) => openRouterUsage(r).inputTokens + openRouterUsage(r).outputTokens,
@@ -220,19 +237,21 @@ describe('recordStreamPerformance', () => {
       (r: any) => (openRouterUsage(r).reported ? openRouterUsage(r).inputTokens : undefined)
     );
 
-    expect(recorded).toHaveLength(1);
-    expect(recorded[0].tokens_used).toBe(5160);
+    const rows = only((r) => r.model_name === marker);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].tokens_used).toBe(5160);
     // Both directions persisted, so a `chat()` row can report input and output
     // separately — the bounded Skill inference is a `chat()` call.
-    expect(recorded[0].prompt_tokens).toBe(5120);
+    expect(rows[0].prompt_tokens).toBe(5120);
   });
 
   it('leaves the split NULL rather than 0 when the provider reported none', async () => {
     vi.resetModules();
     const { trackAiPerformance } = await import('../lib/aiPerformanceTracker');
+    const marker = 'marker/chat-nosplit';
     await trackAiPerformance(
       'openrouter',
-      'google/gemini-3.1-flash-lite',
+      marker,
       'chat',
       async () => ({ response: 'x'.repeat(400) }),
       () => 100,
@@ -240,7 +259,9 @@ describe('recordStreamPerformance', () => {
       () => undefined
     );
     // An unknown split is not zero.
-    expect(recorded[0].prompt_tokens).toBeUndefined();
+    const rows = only((r) => r.model_name === marker);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].prompt_tokens).toBeUndefined();
   });
 
   it('records no tokens or cost for a failed stream', async () => {
@@ -254,9 +275,11 @@ describe('recordStreamPerformance', () => {
       error: new Error('boom'),
     });
 
-    expect(recorded[0].tokens_used).toBeUndefined();
-    expect(recorded[0].cost_usd).toBeUndefined();
-    expect(recorded[0].success).toBe(false);
+    const rows = only((r) => r.response_time_ms === 50);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].tokens_used).toBeUndefined();
+    expect(rows[0].cost_usd).toBeUndefined();
+    expect(rows[0].success).toBe(false);
   });
 });
 

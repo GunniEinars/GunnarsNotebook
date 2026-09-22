@@ -12,6 +12,7 @@ import { useToast } from '../ui/toast';
 import { emitDataChanged } from '../../lib/toolExecutor';
 import { eventTypeColors } from '../../lib/statusColors';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { readRecurrence } from '../../lib/eventRecurrence';
 
 interface EventListProps {
   events: CalendarEvent[];
@@ -31,13 +32,17 @@ const EVENT_TYPE_LABEL_KEY: Record<string, string> = {
 };
 
 function getRecurrenceLabelKey(recurrence: NonNullable<CalendarEvent['recurrence']>): string {
+  // Through the one reader, so a row saved before the field-name fix still
+  // shows "Weekly" rather than the generic "Recurring" fallback.
+  const rule = readRecurrence(recurrence);
+  if (!rule) return 'calendar:recurrenceRecurring';
   const keys: Record<string, string> = {
     daily: 'calendar:recurrenceDaily',
     weekly: 'calendar:recurrenceWeekly',
     monthly: 'calendar:recurrenceMonthly',
     yearly: 'calendar:recurrenceYearly',
   };
-  return keys[recurrence.frequency] || 'calendar:recurrenceRecurring';
+  return keys[rule.frequency] || 'calendar:recurrenceRecurring';
 }
 
 export function EventList({

@@ -1,4 +1,5 @@
 {
+  "loadFailedTitle": "Ekki tókst að hlaða stillingum",
   "generalTitle": "Almennt",
   "generalDescription": "Tungumál og sjálfgefnar stillingar verkefna",
   "aiResponseLanguage": "Svarmál Atlas",
@@ -255,6 +256,10 @@
   "plusFileCountSuffix": " + {{n}} skrá(r)",
   "restoredButNotCompleteTitle": "Endurheimt, en ekki að fullu",
   "restoredButNotCompleteDetail": "Þetta afrit inniheldur {{n}} töflu(r) sem þessi útgáfa þekkir ekki: {{tables}}. Uppfærðu forritið og flyttu inn aftur.",
+  "restoredButRowsRejectedTitle": "Endurheimt, en {{n}} röð(um) var hafnað",
+  "restoredButRowsRejectedDetail": "Gagnagrunnurinn hafnaði {{n}} röð(um); þær eru EKKI í gögnunum þínum. Fyrsta villa: {{first}}",
+  "restoredCredentialsTitle": "Endurheimt lokið — sláðu inn API-lyklana aftur",
+  "restoredCredentialsDetail": "{{n}} geymd(ar) auðkenningar voru dulkóðaðar fyrir vélina sem bjó til afritið og er ekki hægt að afkóða hér: {{keys}}",
   "dbRestoredFilesNotTitle": "Gagnagrunnur endurheimtur — skrár voru það ekki",
   "summaryFileErrorDetail": "{{summary}}. {{error}}",
   "restoreCompleteTitle": "Endurheimt lokið",

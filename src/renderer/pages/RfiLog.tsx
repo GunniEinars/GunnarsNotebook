@@ -663,6 +663,8 @@ export function RfiLog() {
   const [missions, setMissions] = useState<ScheduledIntent[]>([]);
   const [monitoringBusyId, setMonitoringBusyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  /** The register read failed — shown as a failure, never as "no RFIs". */
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Rfi | null>(null);
   const [deleting, setDeleting] = useState<Rfi | null>(null);
@@ -699,8 +701,10 @@ export function RfiLog() {
       setProjects(projs);
       setRfis((rfiList || []).map((r: any) => backendToRfi(r, projs)));
       setMissions(missionList || []);
+      setLoadError(null);
     } catch (err) {
       console.error('[RfiLog] load failed:', err);
+      setLoadError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
@@ -1086,6 +1090,18 @@ export function RfiLog() {
       <div className="flex-1 overflow-y-auto">
         {loading ? (
           <div className="flex items-center justify-center h-40 text-muted-foreground text-sm">{t('common:loading')}</div>
+        ) : loadError ? (
+          // A failed read rendered as the "no RFIs yet" empty state — so a
+          // database problem looked like a project with no RFIs, on the
+          // contractual register the whole ÍST 35 workflow turns on.
+          <div className="flex flex-col items-center justify-center h-60 gap-3" data-testid="rfi-load-error">
+            <AlertTriangle className="h-10 w-10 text-red-400/60" />
+            <p className="text-sm text-red-300">{t('registers:loadFailed')}</p>
+            <p className="text-xs text-muted-foreground max-w-md text-center break-words">{loadError}</p>
+            <Button size="sm" variant="outline" onClick={() => { setLoadError(null); void load(); }}>
+              {t('common:retry')}
+            </Button>
+          </div>
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-60 gap-3 text-muted-foreground">
             <HelpCircle className="h-10 w-10 opacity-30" />

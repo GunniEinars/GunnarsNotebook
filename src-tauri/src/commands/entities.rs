@@ -895,6 +895,120 @@ pub fn task_get(id: String) -> Result<Option<Task>, String> {
     }
 }
 
+/// Read ONE date field out of an update payload, keeping three states apart:
+///
+///   key ABSENT  → keep what the row has (a partial update)
+///   value NULL  → clear it (the user emptied the date picker)
+///   value given → set it (epoch ms, or an ISO string)
+///
+/// The previous `.and_then(as_i64).or(current)` collapsed the first two, so
+/// clearing a due date in the task editor silently did nothing; and because it
+/// only accepted numbers, the Gantt's drag — which sends `YYYY-MM-DD` exactly
+/// like `task_create` does — was dropped the same way and the bar sprang back
+/// on the next reload with no error anywhere.
+///
+/// An unparseable value is an ERROR, not a silent keep: a write that refuses is
+/// recoverable, a write that quietly discards the user's edit is not.
+fn update_date_field(
+    data: &serde_json::Value,
+    key: &str,
+    current: Option<i64>,
+    end_of_day: bool,
+) -> Result<Option<i64>, String> {
+    match data.get(key) {
+        None => Ok(current),
+        Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::Number(n)) => n
+            .as_i64()
+            .map(Some)
+            .ok_or_else(|| format!("{} is not a valid timestamp", key)),
+        Some(serde_json::Value::String(s)) => {
+            let s = s.trim();
+            if s.is_empty() {
+                return Ok(None);
+            }
+            let ms = if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
+                dt.timestamp_millis()
+            } else if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S") {
+                dt.and_utc().timestamp_millis()
+            } else if let Ok(date) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+                // The same convention as `task_create`: a due date is the end of
+                // its day, a start date is the beginning of it.
+                let (h, m, sec) = if end_of_day { (23, 59, 59) } else { (0, 0, 0) };
+                date.and_hms_opt(h, m, sec).unwrap().and_utc().timestamp_millis()
+            } else {
+                return Err(format!("{} is not a valid date: {}", key, s));
+            };
+            Ok(Some(ms))
+        }
+        Some(_) => Err(format!("{} must be a date or a timestamp", key)),
+    }
+}
+
+#[cfg(test)]
+mod task_date_update_tests {
+    //! The three states of a date field, and the Gantt's ISO write. Pure —
+    //! no database, no global connection.
+    use super::update_date_field;
+    use serde_json::json;
+
+    const JAN_15: i64 = 1_768_435_200_000; // whatever the row already holds
+
+    #[test]
+    fn an_absent_key_keeps_the_current_value() {
+        let data = json!({ "title": "Steypuvinna" });
+        assert_eq!(update_date_field(&data, "dueDate", Some(JAN_15), true).unwrap(), Some(JAN_15));
+    }
+
+    #[test]
+    fn an_explicit_null_CLEARS_the_date() {
+        // The task editor sends null when the picker is emptied. The old
+        // `.or(current)` kept the old date, so clearing silently did nothing.
+        let data = json!({ "dueDate": null });
+        assert_eq!(update_date_field(&data, "dueDate", Some(JAN_15), true).unwrap(), None);
+    }
+
+    #[test]
+    fn an_empty_string_clears_it_too() {
+        let data = json!({ "dueDate": "   " });
+        assert_eq!(update_date_field(&data, "dueDate", Some(JAN_15), true).unwrap(), None);
+    }
+
+    #[test]
+    fn a_number_sets_it_verbatim() {
+        let data = json!({ "dueDate": 1_700_000_000_000i64 });
+        assert_eq!(update_date_field(&data, "dueDate", Some(JAN_15), true).unwrap(), Some(1_700_000_000_000));
+    }
+
+    #[test]
+    fn the_gantt_iso_date_is_accepted_and_means_end_of_day_for_a_due_date() {
+        // What GanttChart sends on drop: `toISOString().slice(0, 10)`.
+        let data = json!({ "dueDate": "2026-09-25", "startDate": "2026-09-22" });
+        let due = update_date_field(&data, "dueDate", None, true).unwrap().unwrap();
+        let start = update_date_field(&data, "startDate", None, false).unwrap().unwrap();
+        let due_dt = chrono::DateTime::from_timestamp_millis(due).unwrap();
+        let start_dt = chrono::DateTime::from_timestamp_millis(start).unwrap();
+        assert_eq!(due_dt.format("%Y-%m-%d %H:%M:%S").to_string(), "2026-09-25 23:59:59");
+        assert_eq!(start_dt.format("%Y-%m-%d %H:%M:%S").to_string(), "2026-09-22 00:00:00");
+    }
+
+    #[test]
+    fn an_rfc3339_timestamp_is_accepted() {
+        let data = json!({ "dueDate": "2026-09-25T14:30:00+00:00" });
+        let ms = update_date_field(&data, "dueDate", None, true).unwrap().unwrap();
+        let dt = chrono::DateTime::from_timestamp_millis(ms).unwrap();
+        assert_eq!(dt.format("%Y-%m-%d %H:%M:%S").to_string(), "2026-09-25 14:30:00");
+    }
+
+    #[test]
+    fn an_unparseable_date_is_REFUSED_loudly_never_silently_kept() {
+        // A silent keep is how the Gantt drag "worked" for months.
+        let data = json!({ "dueDate": "next Friday" });
+        let err = update_date_field(&data, "dueDate", Some(JAN_15), true).unwrap_err();
+        assert!(err.contains("not a valid date"), "{}", err);
+    }
+}
+
 #[command]
 pub fn task_update(id: String, data: serde_json::Value) -> Result<Task, String> {
     let now = chrono::Utc::now().timestamp_millis();
@@ -959,14 +1073,8 @@ pub fn task_update(id: String, data: serde_json::Value) -> Result<Task, String> 
             .and_then(|v| v.as_array())
             .map(|arr| arr.iter().filter_map(|t| t.as_str().map(|s| s.to_string())).collect())
             .unwrap_or(current.tags),
-        due_date: data
-            .get("dueDate")
-            .and_then(|v| v.as_i64())
-            .or(current.due_date),
-        start_date: data
-            .get("startDate")
-            .and_then(|v| v.as_i64())
-            .or(current.start_date),
+        due_date: update_date_field(&data, "dueDate", current.due_date, true)?,
+        start_date: update_date_field(&data, "startDate", current.start_date, false)?,
         kanban_column: data
             .get("kanbanColumn")
             .and_then(|v| v.as_str())

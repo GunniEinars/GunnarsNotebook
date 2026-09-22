@@ -14,7 +14,7 @@
 import { tauriAdapter } from './tauriAdapter';
 import { eventBus } from './eventBus';
 import { appLog, appWarn } from '../store/useLogStore';
-import { isOpenTask, isCompletedTask } from './taskStatus';
+import { isOpenTask } from './taskStatus';
 
 export interface AutopilotAlert {
   id: string;
@@ -220,7 +220,9 @@ class AutopilotService {
       const nowMs = now.getTime();
 
       const dueThisWeek = tasks.filter((t: any) => {
-        if (isCompletedTask(t) || !t.dueDate) return false;
+        // Still owed — `archived` is terminal but NOT completed, so the
+        // completed-predicate left shelved work in the "due this week" alert.
+        if (!isOpenTask(t) || !t.dueDate) return false;
         const dueMs = new Date(t.dueDate).getTime();
         return dueMs >= nowMs && dueMs <= weekEnd.getTime();
       });

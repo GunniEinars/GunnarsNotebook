@@ -22,50 +22,7 @@ import { ipc } from '../lib/ipc';
 import type { MeetingMinutesRecord } from '../components/meetings/meetingMinutesTypes';
 import 'react-day-picker/dist/style.css';
 import { formatDateShort } from '../lib/dateFormat';
-
-/** Generate virtual recurring instances for display within [viewStart, viewEnd]. */
-function expandRecurringEvents(
-  events: CalendarEvent[],
-  viewStart: Date,
-  viewEnd: Date
-): CalendarEvent[] {
-  const result: CalendarEvent[] = [];
-  for (const event of events) {
-    result.push(event);
-    if (!event.recurrence?.frequency) continue;
-    const { frequency, interval = 1, endDate: ruleEnd, count } = event.recurrence;
-    const until = ruleEnd ? new Date(ruleEnd) : viewEnd;
-    const effectiveEnd = until < viewEnd ? until : viewEnd;
-    const originStart = new Date(event.startDate).getTime();
-    const originEnd = new Date(event.endDate).getTime();
-    const duration = originEnd - originStart;
-    let current = new Date(event.startDate);
-    let generated = 0;
-    const MAX_INSTANCES = 60;
-    while (generated < MAX_INSTANCES) {
-      const next = new Date(current);
-      if (frequency === 'daily') next.setDate(next.getDate() + interval);
-      else if (frequency === 'weekly') next.setDate(next.getDate() + 7 * interval);
-      else if (frequency === 'monthly') next.setMonth(next.getMonth() + interval);
-      else if (frequency === 'yearly') next.setFullYear(next.getFullYear() + interval);
-      else break;
-      if (next > effectiveEnd) break;
-      if (count !== null && count !== undefined && generated + 1 >= count) break;
-      if (next >= viewStart) {
-        result.push({
-          ...event,
-          id: `${event.id}-recur-${generated}`,
-          startDate: next.getTime(),
-          endDate: next.getTime() + duration,
-          isVirtualRecurrence: true,
-        });
-      }
-      current = next;
-      generated++;
-    }
-  }
-  return result.sort((a, b) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime());
-}
+import { expandRecurringEvents } from '../lib/eventRecurrence';
 
 function useIsDarkMode() {
   const [isDark, setIsDark] = useState(

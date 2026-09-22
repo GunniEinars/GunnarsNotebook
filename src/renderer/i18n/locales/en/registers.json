@@ -522,6 +522,7 @@
   "filteredOfTotal": "{{filtered}} of {{total}}",
   "noRfisMatchFilters": "No RFIs match your filters.",
   "noRfisYet": "No RFIs yet. Create your first one.",
+  "loadFailed": "Could not load this register.",
   "selectedCount": "{{n}} selected",
   "deselectAll": "Deselect all",
   "selectAll": "Select all",

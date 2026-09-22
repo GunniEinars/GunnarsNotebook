@@ -37,7 +37,7 @@ Legend: **FIXED** · **DEFER** (real, not urgent) · **HISTORICAL** (kept for co
 
 | Item | Severity | State | Consequence / disposition |
 |---|---|---|---|
-| `entityLink.list` called once per unresolved RFI in `rfiImpactReview` | P3 | **DEFER** | ≤15 sequential IPC reads before one bounded model call. Bounded by `MAX_RFIS`; only matters if the cap rises. |
+| `entityLink.list` called once per unresolved RFI in `rfiImpactReview` | P3 | **DEFER** | ≤15 sequential IPC reads before one bounded model call. Bounded by `MAX_RFIS`; only matters if the cap rises. Measured at 500 tasks / 100 RFIs: project detail opens in 26–62 ms, so the N+1 is not material at realistic volume (`perf-large-project.mjs`). |
 | `deadlineReview` output has no cap or `truncated` flag | P3 | **DEFER** | A very large project renders a long message. No correctness impact (deterministic, no model). |
 | Bounded-model routing duplicated between `rfiImpactReview` and `routedChat` | P3 | **DEFER** | Two copies of "cloud if configured, else local"; the skill's copy is comment-justified (it must not run `claimCheck` over JSON). Drift risk only. |
 | Turn-correlation cleanup: `SkillExecutionContext.turnId` is write-only | P3 | **DEFER** | `executor.ts` logs `source`/`commitmentId`, never `turnId`. Harmless dead context; remove or wire it, but do not grow a tracing framework for it. |
@@ -50,6 +50,32 @@ Legend: **FIXED** · **DEFER** (real, not urgent) · **HISTORICAL** (kept for co
 | An **implicitly phrased review** does not always choose a deterministic Skill | P3 | **DEFER (product polish)** | Measured in Cloud certification: the analysis is still delivered and **no wrong write occurs** — the model answered inline instead of calling `run_skill`. **SAFE · NON-BLOCKING.** Not Foundation work; do not reopen the architecture over it. |
 | **Over-caution on the turn immediately after an ambiguity refusal** | P3 | **DEFER (product polish)** | Observed once on `3.58.3`: one turn after the ambiguity veto, a plain `Create a task titled …` was refused with "you haven't specified which project". **Zero mutation**, and the active-project default is proven intact in isolation and when probed before the refusal. **SAFE · NON-BLOCKING.** |
 | `rulesEngine` / `PlaybookEngine` / `snoozeService` predate Skills/Missions/events | P3 | **DEFER (review)** | Live and reachable; not superseded in function, but they overlap conceptually with Routines/Missions and should be reviewed before new automation is added. |
+
+## Real-life readiness pass (3.64.0)
+
+Every row below was found by tracing the code for this pass, fixed, and guarded — not a wish list.
+The remaining rows are the honest limits a real user will meet.
+
+| Item | Severity | State | Note / disposition |
+|---|---|---|---|
+| Gantt drag silently no-opped; clearing a date silently kept the old value | P1 | **FIXED** | `task_update` now separates absent / null / value and accepts the ISO dates `task_create` always did; unparseable dates are refused loudly. |
+| `isCompletedTask` used as a "still owed" skip-guard in six files (archived work inflated overdue counts and Atlas urgency) | P1 | **FIXED** | `isOpenTask` at every site; `taskStatus.test.ts` now fails on the shape, not one literal. |
+| Notes editor lost the pending 2 s autosave when switching notes/unmounting, and never autosaved a new note | P0 | **FIXED** | One write path (`noteDrafts.ts`), flush on switch/unmount/`beforeunload`, new notes become real rows. |
+| Calendar recurrence never expanded (writer `{freq,until}` vs reader `{frequency}`) | P1 | **FIXED** | `eventRecurrence.ts` owns both directions and reads legacy rows. |
+| Inbox silently dropped attention items older than the newest 60 activity rows | P1 | **FIXED** | Now its own projection query (`onlyAttention`, unresolved). |
+| Settings load failure spun for ever; RfiLog load failure rendered as "no RFIs"; `AtlasMonitoringSetup` null-deref'd the Brief tab | P1 | **FIXED** | Each shows the failure and a Retry; a failure is never an empty state. |
+| Restore toast ignored `failed` rows and `credentialsNeedReentry` | P1 | **FIXED** | Rejected rows and machine-bound keys each get their own message. |
+| Scheduled backup only ran when `AI_BACKEND == "llamacpp"` | P1 | **FIXED** | `scheduled_backup::start()` moved out of the AI-backend branch. |
+| Test Model exercised the saved provider while the form showed another | P1 | **FIXED** | `createCloudServiceFor(on-screen provider)`, custom endpoint applied for the test only. |
+| Kanban dropped `blocked` tasks; date filters counted finished work; quick status changes did not notify other screens | P1 | **FIXED** | `blocked` column, `isOpenTask`/`isOverdueTask` filters, `DATA_CHANGED_EVENT` on drop and checkbox. |
+| Pasted notebook text was stored but never indexed for semantic search | P1 | **FIXED** | Paste now indexes through `ragService.indexDocument`, like an upload. |
+| Notebook documents cannot be edited in-app (only Digest rewrites them) | P2 | **DEFER** | A pasted observation is correctable only by adding another document. Real friction, not data loss; wants a document editor, not a patch. |
+| Results panel holds one ephemeral slot, not per-notebook | P2 | **DEFER** | The last `show_result` survives until the next one or a restart; export/save paths exist. Persisting per KB is a product decision. |
+| `numCtx` is stored but read by nothing; `foregroundModel` has no UI | P2 | **DEFER** | Both are documented in `settingsCoverage.test.ts`; changing local context size is a model-config decision, not a togglable preference. |
+| `update_deliverable` advertises `notes` and silently drops it | P2 | **DEFER (unchanged)** | Same as recorded for 3.63.0 — needs a Rust field, not a UI patch. |
+| Two morning surfaces (AI brief banner + counted Morning Briefing card) | P3 | **DEFER (product polish)** | Both correct; consolidation is a UX decision. |
+| `openRisks` computed per project in `briefing.ts` and never rendered | P2 | **DEFER** | Pure cost today (sequential `risk:list` per project). Correct output; delete or render it. |
+| ESLint reports 15 errors in untouched files (`prefer-const` in `toolExecutor`'s handler code, two test-file rules, one unescaped entity) | P3 | **DEFER** | Verified pre-existing; the pass introduced none. |
 
 ## Historical
 

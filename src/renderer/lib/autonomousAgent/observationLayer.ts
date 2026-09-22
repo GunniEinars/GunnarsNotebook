@@ -12,7 +12,7 @@ import { ipc } from '../ipc';
 import type { AgentObservation, AgentTaskItem } from './types';
 import { isTaskSnoozed, purgeSnoozedTasks } from './snoozeService';
 import { appLog, appWarn } from '../../store/useLogStore';
-import { isCompletedTask } from '../taskStatus';
+import { isCompletedTask, isOpenTask } from '../taskStatus';
 import { isOpenRisk, riskScoreOf } from '../riskStatus';
 import { displayEmailUrgency, isActionableEmail, isUrgentEmail } from '../emailStatus';
 import { getProjectProfile } from '../projectProfile';
@@ -129,9 +129,14 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
     observation.taskSummary.inProgress  = tasks.filter((t) => t.status === 'in-progress').length;
     observation.taskSummary.done        = tasks.filter((t) => isCompletedTask(t)).length;
 
-    // ── Overdue tasks (have a due date, not done, past due, not snoozed) ─────
+    // ── Overdue tasks (have a due date, still OWED, past due, not snoozed) ──
+    //
+    // `!isOpenTask`, not `!isCompletedTask`: `archived` is terminal but NOT
+    // completed (see taskStatus.ts), so the completed-predicate counts shelved
+    // work as "still owed" and inflated `deadlineSummary.overdue` — which feeds
+    // `urgencyScore` directly, so Atlas escalated on work the PM had shelved.
     const overdueTasks = tasks.filter((t) => {
-      if (!t.dueDate || isCompletedTask(t)) return false;
+      if (!t.dueDate || !isOpenTask(t)) return false;
       if (isTaskSnoozed(t.id)) return false;
       return new Date(t.dueDate).getTime() < now;
     });
@@ -156,9 +161,9 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
       .sort((a, b) => (b.daysOverdue ?? 0) - (a.daysOverdue ?? 0))
       .slice(0, 10);
 
-    // ── Stalled tasks (not done, no update in 7+ days, not snoozed) ─────────
+    // ── Stalled tasks (still owed, no update in 7+ days, not snoozed) ───────
     const stalledRaw = tasks.filter((t) => {
-      if (isCompletedTask(t)) return false;
+      if (!isOpenTask(t)) return false;
       if (isTaskSnoozed(t.id)) return false;
       const updatedAt = t.updatedAt || t.createdAt || 0;
       return updatedAt < stalledCutoff;
@@ -183,16 +188,16 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
       .sort((a, b) => (b.daysSinceUpdate ?? 0) - (a.daysSinceUpdate ?? 0))
       .slice(0, 8);
 
-    // ── Upcoming tasks (due within 7 days, not done) ─────────────────────────
+    // ── Upcoming tasks (due within 7 days, still owed) ───────────────────────
     const upcomingRaw = tasks.filter((t) => {
-      if (!t.dueDate || isCompletedTask(t)) return false;
+      if (!t.dueDate || !isOpenTask(t)) return false;
       const due = new Date(t.dueDate).getTime();
       return due >= now && due <= now + WEEK_MS;
     });
 
     observation.deadlineSummary.upcoming7d = upcomingRaw.length;
     observation.deadlineSummary.upcoming30d = tasks.filter((t) => {
-      if (!t.dueDate || isCompletedTask(t)) return false;
+      if (!t.dueDate || !isOpenTask(t)) return false;
       const due = new Date(t.dueDate).getTime();
       return due >= now && due <= now + MONTH_MS;
     }).length;

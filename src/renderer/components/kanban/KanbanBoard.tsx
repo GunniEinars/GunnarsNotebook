@@ -13,6 +13,7 @@ function getColumns(t: (key: string, opts?: any) => string): { id: TaskStatus; t
   return [
     { id: 'todo', title: t('tasks:statusTodoOption'), color: '#6366f1' },
     { id: 'in-progress', title: t('tasks:statusInProgressOption'), color: '#f59e0b' },
+    { id: 'blocked', title: t('tasks:statusBlockedOption'), color: '#ef4444' },
     { id: 'review', title: t('tasks:statusReviewLabel'), color: '#8b5cf6' },
     { id: 'done', title: t('tasks:statusDoneOption'), color: '#10b981' },
   ];

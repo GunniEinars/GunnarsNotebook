@@ -156,6 +156,8 @@ export function Settings() {
   const [backupLocation, setBackupLocation] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
+  /** A failed settings read — shown instead of an endless spinner. */
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // ── AI Settings (localStorage via Zustand) ────────────────────────────────
   const [aiDraft, setAiDraft] = useState<AiSettings>({ ...AI_SETTINGS_DEFAULTS });
@@ -291,9 +293,27 @@ export function Settings() {
     setTestingModel(true);
     setModelTestResult(null);
     setModelTestDetail(null);
+    // The on-screen provider, not the saved one. `getCloudService()` reads the
+    // store, so switching the Select and pressing Test used to send the request
+    // to the PREVIOUS provider with the new provider's key and model id — a
+    // guaranteed failure that read as a broken key.
+    const typedCustomEndpoint = cloudProvider === 'openai-compatible';
+    const store = useAiSettingsStore.getState();
+    const savedCustomEndpoint = typedCustomEndpoint
+      ? {
+          customEndpointUrl: store.customEndpointUrl,
+          customEndpointApiKey: store.customEndpointApiKey,
+          customEndpointModel: store.customEndpointModel,
+        }
+      : null;
     try {
-      const { getCloudService, setCachedCloudTestResult } = await import('../lib/cloudProviderFactory');
-      const svc = getCloudService();
+      const { createCloudServiceFor, setCachedCloudTestResult } = await import('../lib/cloudProviderFactory');
+      // An unsaved custom endpoint must be testable too — apply the form's
+      // values for the duration of the test and restore them afterwards.
+      if (typedCustomEndpoint) {
+        useAiSettingsStore.setState({ customEndpointUrl, customEndpointApiKey, customEndpointModel });
+      }
+      const svc = createCloudServiceFor(cloudProvider);
       if (!svc) throw new Error('No cloud service configured');
 
       // Test what is ON SCREEN, not what was last saved. The button read the
@@ -338,6 +358,8 @@ export function Settings() {
       const { setCachedCloudTestResult } = await import('../lib/cloudProviderFactory');
       setCachedCloudTestResult('fail');
     } finally {
+      // The typed custom endpoint was applied only so the test could reach it.
+      if (savedCustomEndpoint) useAiSettingsStore.setState(savedCustomEndpoint);
       setTestingModel(false);
     }
   };
@@ -569,6 +591,11 @@ export function Settings() {
         .catch(() => { /* non-critical */ });
     } catch (error) {
       console.error('Failed to load settings:', error);
+      // A failed load used to leave the spinner up for ever, because the
+      // "no longer loading" flag was only set on the success path. Say what
+      // happened and offer the retry.
+      setLoadError(error instanceof Error ? error.message : String(error));
+      setIsLoaded(true);
     }
   };
 
@@ -895,6 +922,9 @@ export function Settings() {
                 .join(', ');
 
         const unknown: string[] = result.unknownTables ?? [];
+        const rejected = Number(result.failed ?? 0);
+        const rejectedExamples: string[] = result.failures ?? [];
+        const needReentry: string[] = result.credentialsNeedReentry ?? [];
         if (unknown.length > 0) {
           // A backup from a newer build. Say so rather than reporting success
           // on a restore that quietly dropped tables this version cannot hold.
@@ -902,12 +932,32 @@ export function Settings() {
             t('settings:restoredButNotCompleteTitle'),
             t('settings:restoredButNotCompleteDetail', { n: unknown.length, tables: unknown.join(', ') })
           );
+        } else if (rejected > 0) {
+          // A REJECTED row is not "already present" — the Rust side separates
+          // them precisely so this cannot read as a clean restore, and 1,444
+          // rows were once reported as harmless that way. Never fold this into
+          // the success toast.
+          toast.error(
+            t('settings:restoredButRowsRejectedTitle', { n: formatNumber(rejected) }),
+            t('settings:restoredButRowsRejectedDetail', {
+              n: formatNumber(rejected),
+              first: rejectedExamples[0] ?? t('settings:backupFileNotReadableDetail'),
+            })
+          );
         } else if ((result.fileErrors ?? []).length > 0) {
           // A missing companion folder means the documents and site photos did
           // not come back. The database restoring cleanly must not disguise that.
           toast.error(
             t('settings:dbRestoredFilesNotTitle'),
             t('settings:summaryFileErrorDetail', { summary, error: result.fileErrors[0] })
+          );
+        } else if (needReentry.length > 0) {
+          // Encrypted secrets are machine-bound: the records came back, the
+          // keys did not. Reported, because "Atlas stopped working after my
+          // restore" is otherwise a mystery with no visible cause.
+          toast.error(
+            t('settings:restoredCredentialsTitle'),
+            t('settings:restoredCredentialsDetail', { n: needReentry.length, keys: needReentry.join(', ') })
           );
         } else {
           const files = Number(result.fileCount ?? 0);
@@ -938,6 +988,24 @@ export function Settings() {
     return (
       <div className="flex items-center justify-center h-full">
         <RefreshCw className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  // Loaded, but the read failed. Rendered BEFORE the form so a missing database
+  // read is never mistaken for default settings — and never spins for ever.
+  if (loadError) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full gap-3" data-testid="settings-load-error">
+        <p className="text-sm font-medium">{t('settings:loadFailedTitle')}</p>
+        <p className="text-xs text-muted-foreground max-w-md text-center break-words">{loadError}</p>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => { setLoadError(null); setIsLoaded(false); void loadSettings(); }}
+        >
+          {t('common:retry')}
+        </Button>
       </div>
     );
   }

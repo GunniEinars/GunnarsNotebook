@@ -180,6 +180,22 @@ export interface CloudResponse {
 }
 
 /**
+ * The adapter for ONE named provider.
+ *
+ * `getCloudService` answers "which provider is configured"; this answers
+ * "what would this provider's adapter be", which is what the Settings model
+ * test needs: it must exercise the provider ON SCREEN, and reading the stored
+ * one made "Test Model" report a false failure for anyone who switched the
+ * Select without saving first (the request went to the OLD provider with the
+ * NEW provider's key and model id).
+ */
+export function createCloudServiceFor(provider: 'openrouter' | 'gemini' | 'openai-compatible'): CloudService {
+  if (provider === 'gemini') return new GeminiAdapter();
+  if (provider === 'openai-compatible') return new OpenAICompatibleAdapter();
+  return new OpenRouterAdapter();
+}
+
+/**
  * Get the currently configured cloud service based on user settings
  *
  * Reads from useAiSettingsStore to determine which provider to use.
@@ -187,10 +203,7 @@ export interface CloudResponse {
  */
 export function getCloudService(): CloudService {
   const { cloudProvider } = useAiSettingsStore.getState();
-
-  if (cloudProvider === 'gemini') return new GeminiAdapter();
-  if (cloudProvider === 'openai-compatible') return new OpenAICompatibleAdapter();
-  return new OpenRouterAdapter();
+  return createCloudServiceFor(cloudProvider);
 }
 
 /**

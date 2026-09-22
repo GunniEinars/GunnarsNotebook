@@ -22,6 +22,7 @@ import { ConfirmDialog } from '../ui/confirm-dialog';
 import { emitDataChanged } from '../../lib/toolExecutor';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { MeetingMinutesDialog } from '../meetings/MeetingMinutesDialog';
+import { readRecurrence, recurrenceForWrite } from '../../lib/eventRecurrence';
 
 interface EditEventDialogProps {
   event: CalendarEvent;
@@ -80,14 +81,15 @@ export function EditEventDialog({
       setStartTime(formatMinutesAsTime(event.startTime));
       setEndTime(formatMinutesAsTime(event.endTime));
 
-      // Initialize recurrence from event
-      const rec = event.recurrence as any;
-      if (rec && rec.freq) {
+      // Initialize recurrence from event — through the one reader, so a row
+      // saved with the legacy `{freq, until}` keys still prefills correctly.
+      const rec = readRecurrence(event.recurrence);
+      if (rec) {
         setRepeatEnabled(true);
-        setRepeatFreq(rec.freq as RepeatFreq);
-        if (rec.until) {
+        setRepeatFreq(rec.frequency as RepeatFreq);
+        if (rec.endDate !== null) {
           setRepeatEnds('on');
-          setRepeatUntil(new Date(rec.until));
+          setRepeatUntil(new Date(rec.endDate));
         } else {
           setRepeatEnds('never');
           setRepeatUntil(undefined);
@@ -137,15 +139,12 @@ export function EditEventDialog({
       const startTimeMinutes = startH * 60 + startM;
       const endTimeMinutes = endH * 60 + endM;
 
-      let recurrence: object | null = null;
-      if (repeatEnabled) {
-        recurrence = {
-          freq: repeatFreq,
-          ...(repeatEnds === 'on' && repeatUntil
-            ? { until: repeatUntil.getTime() }
-            : {}),
-        };
-      }
+      // Same canonical shape as CreateEventDialog — see eventRecurrence.ts.
+      const recurrence = recurrenceForWrite(
+        repeatEnabled,
+        repeatFreq,
+        repeatEnds === 'on' && repeatUntil ? repeatUntil.getTime() : null,
+      );
 
       await tauriAdapter.invoke<any>('event_update', {
         id: event.id,

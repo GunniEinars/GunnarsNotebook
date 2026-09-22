@@ -41,7 +41,8 @@ function relativeTime(ms: number): string {
 }
 
 export function AtlasActivitySection() {
-  const [items, setItems] = React.useState<AtlasActivity[]>([]);
+  const [attention, setAttention] = React.useState<AtlasActivity[]>([]);
+  const [recentRows, setRecentRows] = React.useState<AtlasActivity[]>([]);
   const [proposals, setProposals] = React.useState<AtlasActionProposal[]>([]);
   const [state, setState] = React.useState<'loading' | 'ready' | 'error'>('loading');
   const [busyId, setBusyId] = React.useState<string | null>(null);
@@ -55,8 +56,21 @@ export function AtlasActivitySection() {
 
   const load = React.useCallback(async () => {
     try {
-      const [activity, pendingProposals] = await Promise.all([loadAtlasActivity({ limit: 60 }), loadProposals()]);
-      setItems(activity);
+      // TWO queries, because the Inbox is a different question from the feed.
+      //
+      // The old single `limit: 60` fetch of the whole ledger and client-side
+      // split meant an unresolved attention item older than the 60 newest rows
+      // silently vanished from the Inbox — it was still owed, still unsurfaced,
+      // and nothing said why. The Inbox projection is its own query (the Rust
+      // command supports exactly this), so its completeness does not depend on
+      // how chatty the activity feed has been.
+      const [attentionRows, activity, pendingProposals] = await Promise.all([
+        loadAtlasActivity({ onlyAttention: true, includeResolved: false, limit: 200 }),
+        loadAtlasActivity({ limit: 60 }),
+        loadProposals(),
+      ]);
+      setAttention(attentionRows);
+      setRecentRows(activity);
       setProposals(pendingProposals.filter((p) => p.status === 'pending'));
       setState('ready');
     } catch (e) {
@@ -74,8 +88,8 @@ export function AtlasActivitySection() {
     return () => window.removeEventListener(DATA_CHANGED_EVENT, handler);
   }, [load]);
 
-  const needsAttention = items.filter((i) => i.requiresAttention && i.resolvedAt === null);
-  const recent = items.filter((i) => !(i.requiresAttention && i.resolvedAt === null)).slice(0, 10);
+  const needsAttention = attention;
+  const recent = recentRows.filter((i) => !(i.requiresAttention && i.resolvedAt === null)).slice(0, 10);
 
   /** The proposal an attention item is offering, if any — matched on the Mission. */
   const proposalFor = (item: AtlasActivity) =>

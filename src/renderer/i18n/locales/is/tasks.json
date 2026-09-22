@@ -28,6 +28,7 @@
   "statusBlockedOption": "Stopp",
   "statusDoneOption": "Lokið",
   "statusReviewLabel": "Yfirferð",
+  "statusArchivedOption": "Geymt",
   "allTagsOption": "Öll merki",
   "filterByTagAriaLabel": "Sía eftir merki",
   "clearFiltersAriaLabel": "Hreinsa allar síur",

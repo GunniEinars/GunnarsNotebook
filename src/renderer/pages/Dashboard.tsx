@@ -51,6 +51,7 @@ import { useProjectHealthStore } from '../store/useProjectHealthStore';
 import { cn } from '@/shared/utils/cn';
 import { formatDate } from '../lib/dateFormat';
 import { isOpenTask, isCompletedTask } from '../lib/taskStatus';
+import { isAwaitingResponse } from '../lib/rfiStatus';
 
 // ── health score helpers (mirrors ProjectHealthCard) ─────────────────────────
 
@@ -120,11 +121,16 @@ export function Dashboard() {
       setAllProjects(projects || []);
       setAllTasks(tasksList || []);
 
-      const activeTasks    = (tasksList || []).filter((t: Task) => t.status === 'todo' || t.status === 'in-progress');
+      // "Active" = still owed, asked of the module that owns the answer.
+      // A local todo|in-progress test dropped `review` and `blocked` from the
+      // count, so the number went DOWN when work got blocked.
+      const activeTasks    = (tasksList || []).filter((t: Task) => isOpenTask(t));
       const completedTasks = (tasksList || []).filter((t: Task) => isCompletedTask(t));
 
-      const OPEN_RFI_STATUSES = new Set(['draft', 'submitted', 'under_review']);
-      const openRfis = (rfis || []).filter((r: any) => OPEN_RFI_STATUSES.has(r.status)).length;
+      // "Open RFIs" = awaiting a response, through rfiStatus.ts — the local
+      // copy of the set would miss the legacy `open`/`pending` rows the module
+      // normalises in.
+      const openRfis = (rfis || []).filter((r: any) => isAwaitingResponse(r)).length;
 
       // Upcoming tasks sorted by due date
       const tasksWithDates = (tasksList || []).filter((t: Task) => t.dueDate && isOpenTask(t));
@@ -406,7 +412,7 @@ export function Dashboard() {
               {recentProjects.map((project) => {
                 const projectTasks = allTasks.filter((t) => t.projectId === project.id);
                 const doneTasks    = projectTasks.filter((t) => isCompletedTask(t)).length;
-                const openTasks    = projectTasks.filter((t) => t.status === 'todo' || t.status === 'in-progress').length;
+                const openTasks    = projectTasks.filter((t) => isOpenTask(t)).length;
                 const pct          = projectTasks.length > 0 ? Math.round((doneTasks / projectTasks.length) * 100) : 0;
                 const hs           = healthScores[project.id];
                 const dotColor     = hs ? healthDotColor(hs.healthScore) : 'bg-muted-foreground/30';

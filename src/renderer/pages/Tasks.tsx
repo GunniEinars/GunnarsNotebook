@@ -29,7 +29,7 @@ import {
   DialogTitle,
 } from '../components/ui/dialog';
 import { formatDate } from '../lib/dateFormat';
-import { isOpenTask, isCompletedTask } from '../lib/taskStatus';
+import { isOpenTask, isCompletedTask, isOverdueTask } from '../lib/taskStatus';
 import { resolveWriteTarget } from '../lib/targetResolution';
 
 // Construction phase order — determines group sort order in list view
@@ -89,10 +89,10 @@ function buildTasksHtml(tasks: Task[], groups: TaskGroup[], t: (key: string, opt
     todo: '#64748b', 'in-progress': '#2563eb', review: '#7c3aed', done: '#16a34a',
   };
   const statusBg: Record<string, string> = {
-    todo: '#f8fafc', 'in-progress': '#eff6ff', review: '#f5f3ff', done: '#f0fdf4',
+    todo: '#f8fafc', 'in-progress': '#eff6ff', blocked: '#fef2f2', review: '#f5f3ff', done: '#f0fdf4', archived: '#f8fafc',
   };
   const statusLabel: Record<string, string> = {
-    todo: t('tasks:statusTodoOption'), 'in-progress': t('tasks:statusInProgressOption'), review: t('tasks:statusReviewLabel'), done: t('tasks:statusDoneOption'),
+    todo: t('tasks:statusTodoOption'), 'in-progress': t('tasks:statusInProgressOption'), blocked: t('tasks:statusBlockedOption'), review: t('tasks:statusReviewLabel'), done: t('tasks:statusDoneOption'), archived: t('tasks:statusArchivedOption'),
   };
   const priorityLabel: Record<string, string> = {
     critical: t('tasks:priorityCritical'), high: t('tasks:priorityHigh'), medium: t('tasks:priorityMedium'), low: t('tasks:priorityLow'),
@@ -239,7 +239,12 @@ export function Tasks() {
       if (priorityFilter !== 'all' && task.priority !== priorityFilter) {
         return false;
       }
-      // Apply date filter
+      // Apply date filter — as dates of WORK, not as raw date fields.
+      //
+      // `due_today` used to match a done task due today and `overdue` matched
+      // finished and shelved work, so the one filter a PM uses to answer "what
+      // do I owe?" answered "what did I already do?" as well. Completion is
+      // decided by `taskStatus.ts`, never by comparing a date and hoping.
       if (dateFilter !== 'all') {
         if (!task.dueDate) return false;
         const dueDate = new Date(task.dueDate);
@@ -247,12 +252,16 @@ export function Tasks() {
 
         switch (dateFilter) {
           case 'due_today':
+            if (!isOpenTask(task)) return false;
             if (dueDate.getTime() !== today.getTime()) return false;
             break;
           case 'overdue':
-            if (dueDate >= today) return false;
+            if (!isOverdueTask(task)) return false;
             break;
           case 'due_soon':
+            // Open, not yet late, and due by tomorrow — the "coming up" list.
+            if (!isOpenTask(task)) return false;
+            if (dueDate < today) return false;
             if (dueDate > tomorrow) return false;
             break;
         }
@@ -370,6 +379,12 @@ export function Tasks() {
   const handleTaskUpdate = async (taskId: string, updates: Partial<Task>) => {
     try {
       await tauriAdapter.invoke<any>('task:update', { id: taskId, data: updates });
+      // Kanban drop / checkbox completion. Without this the row changed and
+      // every listener that does not own this screen — Dashboard counts, the
+      // Calendar health dot, the Briefing — kept the old value until the next
+      // unrelated event refreshed them.
+      const projectId = allTasks.find((t) => t.id === taskId)?.projectId;
+      emitDataChanged({ type: 'task', action: 'update', id: taskId, projectId });
       if (updates.status) emitTaskStatusChanged(taskId, updates.status);
       await loadAllTasks(false); // soft refresh after update
     } catch (error) {
@@ -633,7 +648,9 @@ export function Tasks() {
               <SelectItem value="todo">{t('tasks:statusTodoOption')}</SelectItem>
               <SelectItem value="in-progress">{t('tasks:statusInProgressOption')}</SelectItem>
               <SelectItem value="blocked">{t('tasks:statusBlockedOption')}</SelectItem>
+              <SelectItem value="review">{t('tasks:statusReviewLabel')}</SelectItem>
               <SelectItem value="done">{t('tasks:statusDoneOption')}</SelectItem>
+              <SelectItem value="archived">{t('tasks:statusArchivedOption')}</SelectItem>
             </SelectContent>
           </Select>
 

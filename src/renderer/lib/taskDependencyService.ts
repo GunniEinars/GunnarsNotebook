@@ -11,7 +11,7 @@
 
 import type { Task } from '../../shared/types';
 import { tauriAdapter } from './tauriAdapter';
-import { isOpenTask, isCompletedTask } from './taskStatus';
+import { isOpenTask } from './taskStatus';
 
 // Helper to invoke Tauri commands
 async function invoke<T>(channel: string, data?: unknown): Promise<T> {
@@ -343,7 +343,11 @@ export function canStartTask(tasks: Task[], taskId: string): boolean {
  */
 export function getBlockedTasks(tasks: Task[]): Task[] {
     return tasks.filter(task => {
-        if (isCompletedTask(task)) return false;
+        // A shelved task is not "blocked by an incomplete dependency" — it is
+        // not waiting on anything. A task blocked by a predecessor that can
+        // never complete must still surface here, which is why the rule is
+        // about the task itself and not the predicate's inverse.
+        if (!isOpenTask(task)) return false;
         return !canStartTask(tasks, task.id);
     });
 }

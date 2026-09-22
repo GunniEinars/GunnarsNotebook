@@ -13,12 +13,21 @@ import { RichTextEditor } from '../components/notes/RichTextEditor';
 import { NotesList } from '../components/notes/NotesList';
 import { useToast } from '../components/ui/toast';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import { appError } from '../store/useLogStore';
 import type { Note, NoteImage, Project } from '@/shared/types';
 import { Save, Trash2, Search, Check, FolderPlus, X, CheckSquare2, SlidersHorizontal, LayoutGrid, List, Eye, EyeOff } from 'lucide-react';
 import { DATA_CHANGED_EVENT, DataChangedDetail } from '../lib/toolExecutor';
 import { tauriAdapter } from '../lib/tauriAdapter';
 import { NotesBoardView } from '../components/notes/NotesBoardView';
 import { formatDateTime } from '../lib/dateFormat';
+import {
+  isNoteDraftDirty,
+  noteTitleForCreate,
+  persistNoteDraft,
+  snapshotOf,
+  type NoteDraft,
+  type SavedNoteSnapshot,
+} from '../lib/noteDrafts';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -66,11 +75,26 @@ export function Notes() {
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastSavedRef = useRef<{ title: string; content: string; projectId: string | null }>({
-    title: '',
-    content: '',
-    projectId: null,
-  });
+  const savedFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /**
+   * What the editor held the last time it was written. `null` means a new note
+   * that does not exist yet — see `noteDrafts.ts` for why that case must be
+   * distinguishable from "unchanged".
+   */
+  const lastSavedRef = useRef<SavedNoteSnapshot | null>(null);
+
+  /**
+   * The editor's live values, readable from callbacks that must not re-create
+   * (the unmount flush and the autosave timer), so a flush always writes what
+   * is on screen NOW rather than what was on screen when the callback was made.
+   */
+  const draftRef = useRef<NoteDraft>({ title: '', content: '', projectId: null, images: [] });
+  draftRef.current = { title, content, projectId: selectedProjectId, images: noteImages };
+  const selectedNoteRef = useRef<Note | null>(null);
+  selectedNoteRef.current = selectedNote;
+  const loadNotesRef = useRef<() => Promise<void>>(async () => {});
+  /** Writes are serialised — a create must never be issued twice for one draft. */
+  const flushQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const loadNotes = async () => {
     try {
@@ -93,6 +117,69 @@ export function Notes() {
       console.error('Failed to load projects:', error);
     }
   };
+  loadNotesRef.current = loadNotes;
+
+  /**
+   * THE ONE WRITE PATH. Manual Save, the 2 s autosave and the flush on the way
+   * out of the page all come through here, so a rule cannot hold on one and
+   * not the others — which is exactly how the editor came to lose the last
+   * two seconds of typing when a note was selected, and all of a new note.
+   */
+  const doFlush = useCallback(async (notify: boolean): Promise<void> => {
+    const draft = draftRef.current;
+    if (!isNoteDraftDirty(draft, lastSavedRef.current)) return;
+    try {
+      const untitled = t('misc:notesUntitled');
+      const result = await persistNoteDraft(
+        (cmd, args) => tauriAdapter.invoke(cmd, args as any) as Promise<unknown>,
+        draft,
+        selectedNoteRef.current,
+        untitled,
+      );
+      const effectiveTitle = result.created ? noteTitleForCreate(draft.title, untitled) : draft.title;
+      if (result.note) {
+        setSelectedNote(result.note);
+        selectedNoteRef.current = result.note;
+      }
+      if (result.created) {
+        // Show what was actually stored, so the field and the row agree.
+        if (effectiveTitle !== draft.title) setTitle(effectiveTitle);
+        draftRef.current = { ...draft, title: effectiveTitle };
+        await loadNotesRef.current();
+      }
+      lastSavedRef.current = snapshotOf({ ...draft, title: effectiveTitle });
+      setShowSavedFeedback(true);
+      if (savedFeedbackTimerRef.current) clearTimeout(savedFeedbackTimerRef.current);
+      savedFeedbackTimerRef.current = setTimeout(() => setShowSavedFeedback(false), 2000);
+    } catch (error) {
+      // Never silently. A toast while the user is still looking at the page
+      // (manual save, switching notes); the in-app log when they are not (the
+      // unmount flush — there is no longer a surface to toast on).
+      if (notify) toast.error(t('common:saveFailed'), t('misc:notesSaveFailedDesc'));
+      else appError('[Notes]', 'Autosave failed', { error: String(error) });
+    }
+  }, [t, toast]);
+
+  const flushSave = useCallback((notify: boolean): Promise<void> => {
+    const next = flushQueueRef.current.then(() => doFlush(notify)).catch(() => {});
+    flushQueueRef.current = next;
+    return next;
+  }, [doFlush]);
+  const flushSaveRef = useRef(flushSave);
+  flushSaveRef.current = flushSave;
+
+  /**
+   * Persist on the way out, not only on the way through: navigating away, and
+   * closing the window, must not be able to drop a pending edit.
+   */
+  useEffect(() => {
+    const onBeforeUnload = () => { void flushSaveRef.current(false); };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      void flushSaveRef.current(false);
+    };
+  }, []);
 
   const handleDataChange = useCallback((event: CustomEvent<DataChangedDetail>) => {
     if (event.detail.type === 'note' || event.detail.type === 'all') {
@@ -108,21 +195,36 @@ export function Notes() {
   }, [handleDataChange]);
 
   const handleNewNote = () => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
     setSelectedNote(null);
+    selectedNoteRef.current = null;
     setTitle('');
     setContent('');
     setNoteImages([]);
+    draftRef.current = { title: '', content: '', projectId: selectedProjectId, images: [] };
+    lastSavedRef.current = null;
     setTimeout(() => titleInputRef.current?.focus(), 50);
   };
 
-  const handleNoteSelect = (note: Note) => {
-    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+  const handleNoteSelect = async (note: Note) => {
+    // Write what is on screen BEFORE swapping the editor over to another note.
+    await flushSave(true);
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    const images = (note.metadata?.images as NoteImage[]) || [];
     setSelectedNote(note);
+    selectedNoteRef.current = note;
     setTitle(note.title);
     setContent(note.content);
     setSelectedProjectId(note.projectId);
-    setNoteImages((note.metadata?.images as NoteImage[]) || []);
-    lastSavedRef.current = { title: note.title, content: note.content, projectId: note.projectId };
+    setNoteImages(images);
+    draftRef.current = { title: note.title, content: note.content, projectId: note.projectId, images };
+    lastSavedRef.current = snapshotOf(draftRef.current);
   };
 
   // ── Dismiss / restore ────────────────────────────────────────────────────────
@@ -159,52 +261,40 @@ export function Notes() {
     }
     setSaving(true);
     try {
-      const metadataPayload = noteImages.length > 0 ? { images: noteImages } : {};
-      if (selectedNote) {
-        await tauriAdapter.invoke<any>('note:update', {
-          id: selectedNote.id,
-          data: { title, content, projectId: selectedProjectId, metadata: metadataPayload },
-        });
-      } else {
-        const newNote = await tauriAdapter.invoke<any>('note:create', {
-          title, content, projectId: selectedProjectId, metadata: metadataPayload, tags: [],
-        });
-        setSelectedNote(newNote || null);
-        lastSavedRef.current = { title, content, projectId: selectedProjectId };
-      }
-      lastSavedRef.current = { title, content, projectId: selectedProjectId };
-      await loadNotes();
-      setShowSavedFeedback(true);
-      setTimeout(() => setShowSavedFeedback(false), 3000);
-    } catch (error) {
-      console.error('Failed to save note:', error);
-      toast.error(t('common:saveFailed'), t('misc:notesSaveFailedDesc'));
+      await flushSave(true);
     } finally {
       setSaving(false);
     }
   };
 
+  /**
+   * Autosave. Covers an EXISTING note after 2 s of stillness AND a new note that
+   * has anything at all in it — the effect used to require `selectedNote`, so a
+   * new note was never autosaved anywhere, and switching away lost it whole.
+   */
   useEffect(() => {
-    if (!selectedNote || !title.trim()) return;
-    if (title === lastSavedRef.current.title && content === lastSavedRef.current.content) return;
+    if (!isNoteDraftDirty(draftRef.current, lastSavedRef.current)) return;
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    autoSaveTimerRef.current = setTimeout(async () => {
-      try {
-        const metadataPayload = noteImages.length > 0 ? { images: noteImages } : {};
-        await tauriAdapter.invoke<any>('note:update', {
-          id: selectedNote.id,
-          data: { title, content, projectId: selectedProjectId, metadata: metadataPayload },
-        });
-        lastSavedRef.current = { title, content, projectId: selectedProjectId };
-        setShowSavedFeedback(true);
-        setTimeout(() => setShowSavedFeedback(false), 2000);
-      } catch { /* silent */ }
+    autoSaveTimerRef.current = setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      void flushSaveRef.current(false);
     }, 2000);
-    return () => { if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current); };
-  }, [title, content, noteImages, selectedNote]);
+    return () => {
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [title, content, selectedProjectId, noteImages, selectedNote]);
 
   const handleDelete = async () => {
     if (!selectedNote) return;
+    // A pending autosave must not be allowed to fire at a row that is about to
+    // be deleted.
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
     setDeleting(true);
     try {
       await tauriAdapter.invoke<any>('note:delete', selectedNote.id);
@@ -354,7 +444,11 @@ export function Notes() {
             <CheckSquare2 className="h-4 w-4" />
             {multiSelectMode ? t('common:cancel') : t('misc:notesSelectButton')}
           </Button>
-          {!showDismissed && <Button onClick={handleNewNote}>{t('misc:notesNewNote')}</Button>}
+          {!showDismissed && (
+            <Button onClick={() => { void flushSave(true).then(handleNewNote); }}>
+              {t('misc:notesNewNote')}
+            </Button>
+          )}
         </div>
       </div>
 

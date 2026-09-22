@@ -47,6 +47,10 @@ function getStatusConfig(t: (key: string, opts?: any) => string): Record<string,
     review: { label: t('tasks:statusReviewLabel'), variant: 'outline' },
     blocked: { label: t('tasks:statusBlockedOption'), variant: 'destructive' },
     done: { label: t('tasks:statusDoneOption'), variant: 'outline' },
+    // Shelved, NOT completed. Without this entry the chip fell through to
+    // `|| statusConfig.todo`, so archived work was labelled "To Do" in the
+    // list — a status the row does not hold.
+    archived: { label: t('tasks:statusArchivedOption'), variant: 'secondary' },
   };
 }
 
@@ -94,9 +98,12 @@ export function TaskList({ tasks, onTaskClick, onTaskUpdated, onTaskDeleted, sel
         id: task.id,
         data: { status: isCompletedTask(task) ? 'todo' : 'done' }
       });
+      // One checkbox must refresh the same surfaces a dialog edit does.
+      emitDataChanged({ type: 'task', action: 'update', id: task.id, projectId: task.projectId });
       onTaskUpdated?.();
     } catch (error) {
       console.error('Failed to update task:', error);
+      toast.error(t('tasks:updateTaskFailedTitle'), t('tasks:updateTaskFailedDetail'));
     }
   };
 

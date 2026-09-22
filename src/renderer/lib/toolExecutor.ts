@@ -1543,7 +1543,10 @@ export class ToolExecutor {
 
               // Fuzzy check: substring containment (catches "Review the contract" vs "Review contract")
               const fuzzyMatch = existingTasks.find((t: any) => {
-                if (isCompletedTask(t)) return false;
+                // Only OPEN work blocks a new task. A shelved row is a
+                // deliberate decision not to do that work, so re-creating it
+                // is a new task, not a duplicate.
+                if (!isOpenTask(t)) return false;
                 const existingNorm = normalizeTitle(t.title);
                 // `normalizeTitle` is not guaranteed to hand back a string (a row
                 // with a missing title can slip through it), and the containment
@@ -6175,7 +6178,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             (t: any) => isOpenTask(t) && t.dueDate && t.dueDate < now
           );
           const dueTodayTasks = allTasks.filter((t: any) => {
-            if (isCompletedTask(t) || !t.dueDate) return false;
+            if (!isOpenTask(t) || !t.dueDate) return false;
             const d = new Date(t.dueDate);
             return d.toISOString().split('T')[0] === todayISO;
           });

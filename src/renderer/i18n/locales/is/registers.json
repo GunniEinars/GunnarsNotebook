@@ -522,6 +522,7 @@
   "filteredOfTotal": "{{filtered}} af {{total}}",
   "noRfisMatchFilters": "Engar upplýsingabeiðnir passa við síurnar.",
   "noRfisYet": "Engar upplýsingabeiðnir ennþá. Stofnaðu þína fyrstu.",
+  "loadFailed": "Ekki tókst að hlaða þessari skrá.",
   "selectedCount": "{{n}} valið",
   "deselectAll": "Afvelja allt",
   "selectAll": "Velja allt",

@@ -207,16 +207,22 @@ fn main() {
                 }
             }
 
+            // Automatic backups. backup_enabled/backup_frequency have been in the
+            // settings schema since v1 with nothing reading them.
+            //
+            // Started OUTSIDE the `AI_BACKEND == "llamacpp"` branch it used to sit
+            // in: whether the local text model runs on llama-server or Ollama has
+            // nothing to do with whether the user's data gets backed up, and on an
+            // `AI_BACKEND=ollama` install the scheduled backup never ran at all —
+            // while Settings showed a schedule and a last-run time.
+            scheduled_backup::start();
+
             // Start llama-server if AI_BACKEND is "llamacpp"
             if crate::constants::AI_BACKEND == "llamacpp" {
                 log_msg("[Tauri] AI backend is llama.cpp — starting llama-server");
                 log_msg(&format!("[Tauri]   exe: {:?}", crate::constants::llama_server_exe()));
                 log_msg(&format!("[Tauri]   model: {:?}", crate::constants::default_gguf_model_path()));
-                // Automatic backups. backup_enabled/backup_frequency have been in
-            // the settings schema since v1 with nothing reading them.
-            scheduled_backup::start();
-
-            tauri::async_runtime::spawn(async move {
+                tauri::async_runtime::spawn(async move {
                     match llama_server_manager::ensure_llama_server_started().await {
                         Ok(_) => {
                             println!("[Tauri] llama-server started and healthy");

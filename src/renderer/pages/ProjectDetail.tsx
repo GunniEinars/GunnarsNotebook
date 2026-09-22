@@ -700,7 +700,12 @@ export function ProjectDetail() {
                   await tauriAdapter.invoke('task:update', { id: taskId, data: { startDate, dueDate } });
                   await loadProjectData();
                 } catch (err) {
+                  // A drag that did not save must SAY so — the bar springs back
+                  // on reload and, with only a console line, nothing explained
+                  // why. (The write itself now accepts the ISO dates the Gantt
+                  // sends; this is the honest failure path for anything else.)
                   console.error('[Gantt] reschedule failed:', err);
+                  toast.error(t('project:ganttRescheduleFailedTitle'), String(err));
                 }
               }}
               onRefresh={loadProjectData}
