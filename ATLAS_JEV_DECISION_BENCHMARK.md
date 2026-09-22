@@ -5,8 +5,8 @@
 > Jev does not materially improve Ambient Atlas at the boundary the production communications
 > layer cannot decide — it improves recall by resurfacing the exact shortcut the product forbids
 > (correspondence continuity treated as identification), at 0.92–0.98 confidence. Production stays
-> `deterministic → Gemini Flash-Lite`. No Jev code is imported by the runtime; the harness stays
-> isolated under `scripts/jev/`.
+> `deterministic → Gemini Flash-Lite`. No runtime code imports Jev or the harness; it stays
+> isolated under `scripts/jev/`, reachable only by its own corpus test and by hand.
 
 | | |
 |---|---|
@@ -256,7 +256,8 @@ family where the deterministic layer cannot express the answer *and* Gemini is n
 
 ## 9. Consequence of REJECTION
 
-- Production remains `deterministic → Gemini Flash-Lite`. Nothing in `src/` imports `scripts/jev/`.
+- Production remains `deterministic → Gemini Flash-Lite`. No runtime module imports `scripts/jev/`;
+  the only importer is the benchmark's own corpus test.
 - No production credential was added; the local key lives only in the git-ignored `.env.local` used
   by the runner, and was never written to source, results, logs or this report.
 - The harness stays as an isolated experiment with measured Baseline A, ready to re-run

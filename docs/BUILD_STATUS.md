@@ -61,7 +61,7 @@ $0.001966, median 309 ms) **rejected Jev**: 9 correct rescues against **3 wrong-
 two at ≥0.92 confidence**, and no confidence threshold above 85.7% precision — Jev resolves on
 correspondence continuity, which the product deliberately refuses to treat as identification. Full
 evidence and the verdict: `ATLAS_JEV_DECISION_BENCHMARK.md`. Live calls are never part of CI, and
-nothing in `src/` imports the harness.
+no runtime module imports the harness (only its own corpus test does).
 
 ---
 
