@@ -2930,6 +2930,41 @@ describing a status no RFI holds, and aligned the deliverable summary's overdue
 set with `registerStatus.ts`. `registerStatusParity.test.ts` extended its
 anti-drift rule from status enums to priority enums and to read tools.
 
+### The communications audit found the proposal dedupe lookup could never match (3.64.0)
+
+`atlas_proposal_list` escaped `_` in the prefix (`\_`) and never declared an
+escape character, so **every prefix lookup returned zero rows** — the branch
+that supersedes a pending proposal when a different value arrives never ran in
+production, and two contradictory pending proposals (a Thursday and a Friday)
+were both approvable while the documentation said only the newest was. The TS
+test could not see it: it mocks the lookup with `startsWith`.
+`the_dedupe_prefix_lookup_really_matches` replays the real query, asserts an
+escaped `_` is a literal (not a wildcard), and fails without `ESCAPE '\'`.
+
+**The same audit, same class of defect, on the surfaces above it:**
+
+- The Project Intelligence panel announced **success on a failed write** — a
+  refused classification and a refused decline both toasted "done" while the
+  item stayed in the queue.
+- `outlook_calendar.ps1` computed `complete` **before** Pass-2 enrichment, so it
+  could report `complete:true, truncated:true`; the caller trusts `complete`
+  first, so a meeting dropped during enrichment was never re-read. Recomputed
+  after Pass-2, as the inbox script already did.
+- The briefing counted **meetings that had not happened** under "meetings
+  reviewed" (a communication's timestamp for a meeting is its start time) and
+  padded "changes detected" with ambiguous messages — nothing was detected in
+  those. It also rendered proposed changes under "Needs attention" while the
+  messages awaiting classification were only counted.
+- A **future meeting was analysed** as if it had happened, so agenda text could
+  surface as decisions and findings. Analysis is deferred while
+  `timestamp > now`; the row stays `pending` and is read after it starts.
+- `ANALYSIS_VERSION` was stamped on every analysis and **never compared**, so
+  the documented "an older analysis is re-analysed rather than trusted" was
+  false. Stale rows are re-armed (bounded, cloud-only); unchanged messages
+  re-produce their dedupe key, so no proposal is raised twice.
+- `lastCatchUpIncomplete` was documented as "durable and surfaced" and read by
+  no UI at all; a persistent mail-coverage gap now reaches the in-app log.
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)

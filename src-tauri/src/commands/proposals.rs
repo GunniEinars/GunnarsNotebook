@@ -251,7 +251,15 @@ pub fn atlas_proposal_list(
     }
     if let Some(prefix) = dedupe_prefix.as_deref() {
         if !prefix.trim().is_empty() {
-            sql.push_str(" AND dedupe_key LIKE ?4");
+            // `ESCAPE '\'` is load-bearing: the prefix below escapes `_` (every
+            // tool name has one) into `\_`, and WITHOUT the clause SQLite reads
+            // that as "a literal backslash, then any character" — so the pattern
+            // matched nothing, ever. The caller's supersede/same-value branch
+            // therefore never ran in production and two contradictory pending
+            // proposals (a Thursday and a Friday) were both approvable, while
+            // its unit test passed because it mocks the lookup with
+            // `startsWith`.
+            sql.push_str(" AND dedupe_key LIKE ?4 ESCAPE '\\'");
         }
     }
     sql.push_str(" ORDER BY created_at DESC LIMIT ?5");
@@ -557,5 +565,71 @@ mod tests {
         }
         let list = crate::commands::communications::communication_list(None, None, None, None, Some(10)).unwrap();
         assert_eq!(list.len(), 1);
+    }
+
+    /// The prefix lookup is what the caller's "does a proposal for this
+    /// entity+field already exist" branch rides on — the branch that supersedes
+    /// a pending proposal when a different value arrives. It escaped `_` into
+    /// `\_` but never declared the escape character, so SQLite read the pattern
+    /// as "a literal backslash, then any character": every lookup returned zero
+    /// rows, every value raised its own proposal, and two contradictory pending
+    /// proposals (a Thursday and a Friday) were both approvable. The TS test
+    /// could not see it because it mocks the lookup with `startsWith`.
+    #[test]
+    fn the_dedupe_prefix_lookup_really_matches() {
+        init_test_db("prefix");
+        create(serde_json::json!({
+            "sourceKind": "communication",
+            "sourceCommunicationId": "comm_a",
+            "actionType": "deliverable_date_change",
+            "toolName": "update_deliverable",
+            "dedupeKey": "communication|update_deliverable|deliverable:d1|2026-09-24",
+            "toolArgs": { "id": "d1", "plannedDue": 1_800_000_000_000i64 },
+        }))
+        .unwrap();
+
+        // The real prefix the caller passes — it contains `_` in every tool name.
+        let found = atlas_proposal_list(
+            None,
+            None,
+            Some(50),
+            None,
+            Some("communication|update_deliverable|deliverable:d1".into()),
+        )
+        .unwrap();
+        assert_eq!(found.len(), 1, "the prefix must find the row it names");
+        // Case-insensitive for ASCII, as the comment on the escaping claims.
+        let upper = atlas_proposal_list(
+            None,
+            None,
+            Some(50),
+            None,
+            Some("COMMUNICATION|UPDATE_DELIVERABLE|DELIVERABLE:D1".into()),
+        )
+        .unwrap();
+        assert_eq!(upper.len(), 1);
+
+        // An escaped `_` must be a LITERAL underscore, not a single-character
+        // wildcard: `updateXdeliverable` must match nothing.
+        let wildcard = atlas_proposal_list(
+            None,
+            None,
+            Some(50),
+            None,
+            Some("communication|updateXdeliverable".into()),
+        )
+        .unwrap();
+        assert!(wildcard.is_empty(), "an escaped '_' must not act as a wildcard");
+
+        // And a different entity under the same tool is not dragged in.
+        let other = atlas_proposal_list(
+            None,
+            None,
+            Some(50),
+            None,
+            Some("communication|update_deliverable|deliverable:d2".into()),
+        )
+        .unwrap();
+        assert!(other.is_empty());
     }
 }

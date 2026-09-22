@@ -367,6 +367,14 @@ try {
         }
     }
 
+    # Recompute AFTER Pass 2. Enrichment drops a meeting (and every one after it)
+    # when the payload cannot be read, setting `truncated` - but `complete` was
+    # computed before this pass, so the output could say "complete:true,
+    # truncated:true" and the caller, which trusts `complete` first, would treat
+    # the window as fully covered and never re-read the dropped meeting. The
+    # inbox script declares this property for the same reason.
+    $complete = ($reachedEnd -and -not $incomplete -and -not $truncated)
+
     if ($returned.Count -gt 0) {
         $oldestMs = [int64]$returned[0].ms
         $newestMs = [int64]$returned[$returned.Count - 1].ms

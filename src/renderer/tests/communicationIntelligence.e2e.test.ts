@@ -778,6 +778,51 @@ describe('Live Communications Intelligence — end to end', () => {
     expect(backend.state.tasks.filter((t) => t.id.startsWith('task_new'))).toHaveLength(0);
   });
 
+  it('§56b/E2E-6b — a meeting that has NOT started is deferred, never read as minutes', async () => {
+    // The analysis prompt assumes content that has happened ("what was decided",
+    // "who owes what"). Running it on a future meeting turns the AGENDA into
+    // findings — "discuss groundwater" becomes a decision the meeting made. The
+    // row is created and associated (so it is visible and deduped), and stays
+    // `pending` until it begins.
+    cloud.replies.push(
+      findingJson([
+        { kind: 'decision', evidence: 'Option B was approved for the foundation.', certainty: 'confirmed' },
+      ]),
+    );
+
+    const futureStart = Date.now() + 3 * 3_600_000;
+    const calendar: CalendarPollResult = {
+      ok: true,
+      scanned: 1,
+      newMeetings: 1,
+      matches: [],
+      meetings: [
+        {
+          entryId: 'MEET-FUTURE',
+          globalId: 'GLOBAL-FUTURE',
+          subject: '24017 Menningarhús — hönnunarfundur síðar í dag',
+          startAt: futureStart,
+          endAt: futureStart + 3_600_000,
+          startText: '21.09.2026 16:00',
+          location: 'Verkís',
+          organizerName: 'Gunnar',
+          requiredAttendees: 'Jón; Anna',
+          body: 'Dagskrá: 1. Staða uppgraftar. 2. Grunnvatn við norðurhlið.',
+          isRecurring: false,
+        } as any,
+      ],
+    };
+
+    const result = await runCommunicationIntelligence({ calendar });
+
+    expect(result.created).toBe(1);
+    expect(result.deferred).toBe(1);
+    expect(result.analyzed).toBe(0);
+    expect(backend.state.communications[0].analysisState).toBe('pending');
+    // Nothing was read into it, so nothing can be proposed from it.
+    expect(backend.state.proposals).toHaveLength(0);
+  });
+
   it('§57/E2E-7 — the briefing reports what is in its window and mutates nothing', async () => {
     // A message from today, with a proposal.
     cloud.replies.push(
@@ -829,6 +874,41 @@ describe('Live Communications Intelligence — end to end', () => {
     expect(briefing.todayMeetings.map((m) => m.title)).toEqual(['Hönnunarfundur', 'Samráðsfundur']);
     expect(briefing.responsibilities).toEqual({ needsAttention: 1, monitoring: 1 });
     expect(backend.state.writes).toBe(writesBefore);
+  });
+
+  it('§57b — the briefing counts what HAPPENED: a meeting later today is not "reviewed"', async () => {
+    await ingest({
+      entryId: 'ENTRY-PAST',
+      subject: '24017 fundur',
+      body: 'Fundur haldinn í morgun.',
+    });
+    const base = backend.state.communications[0];
+    // The communication's timestamp for a meeting IS its start time, so a
+    // meeting later today used to be counted under "meetings reviewed" — a
+    // briefing claiming Atlas had read a meeting that has not happened.
+    backend.state.communications.push({
+      ...base,
+      id: 'comm_meeting_future',
+      externalId: 'ENTRY-MEETING-FUTURE',
+      kind: 'meeting',
+      subject: 'Hönnunarfundur síðar í dag',
+      timestamp: Date.now() + 3_600_000,
+    });
+    backend.state.communications.push({
+      ...base,
+      id: 'comm_meeting_past',
+      externalId: 'ENTRY-MEETING-PAST',
+      kind: 'meeting',
+      subject: 'Samráðsfundur í morgun',
+      timestamp: Date.now() - 3_600_000,
+    });
+
+    const briefing = await buildMorningBriefing(Date.now());
+    expect(briefing.meetingsProcessed).toBe(1);
+
+    // "Changes detected" counts SUPPORTED changes only. This message has no
+    // proposal, so the number must not be padded by its existence.
+    expect(briefing.changesDetected).toBe(briefing.proposedChanges.length);
   });
 
   it('E2E-8 — noise produces no noise: an unrelated message is recorded and never surfaced', async () => {

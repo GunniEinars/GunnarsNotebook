@@ -580,6 +580,16 @@ export async function runInboxSync(options: InboxSyncOptions): Promise<InboxSync
       batches: catchUp.batches,
       fetched: catchUp.fetched,
     };
+    // The state comment has always said "durable and surfaced"; the durable half
+    // was true and the surfaced half was not — nothing in the UI reads the flag,
+    // so a persistent mail-coverage gap was invisible outside this file. It now
+    // reaches the in-app log with its reason, which is where the user is told
+    // about every other background failure.
+    appError('[Communications]', 'Mail catch-up did not finish; it will resume', {
+      reason: lastCatchUpIncomplete.reason,
+      batches: lastCatchUpIncomplete.batches,
+      fetched: lastCatchUpIncomplete.fetched,
+    });
   }
 
   await saveSyncState({

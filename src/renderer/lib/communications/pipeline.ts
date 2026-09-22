@@ -32,7 +32,8 @@ import { validateFindings } from './findings';
 import { analyzeCommunication } from './analysis';
 import { raiseCommunicationProposal } from './proposals';
 import { ingestCalendarMeetings, ingestInboxMessages } from './sync';
-import { ANALYSIS_VERSION } from './types';
+import { ANALYSIS_VERSION, parseStoredAnalysis } from './types';
+import { cloudAvailable } from '../aiRouting';
 import type { InboxPollResult } from '../inboxWatcher';
 import type { CalendarPollResult } from '../calendarWatcher';
 import type { ProjectRef } from '../projectTextMatch';
@@ -60,6 +61,10 @@ export interface CommunicationIntelligenceResult {
   newlyAmbiguous: number;
   analyzed: number;
   analysisFailed: number;
+  /** Not-yet-started meetings, left pending by design (analysed after they begin). */
+  deferred: number;
+  /** Rows re-queued because they carry an older `ANALYSIS_VERSION`. */
+  rearmed: number;
   proposalsCreated: number;
   proposalsSuperseded: number;
   /**
@@ -89,6 +94,8 @@ export async function runCommunicationIntelligence(
     newlyAmbiguous: 0,
     analyzed: 0,
     analysisFailed: 0,
+    deferred: 0,
+    rearmed: 0,
     proposalsCreated: 0,
     proposalsSuperseded: 0,
     interpretedIds: [],
@@ -324,6 +331,53 @@ async function loadThreadProjects(communication: Communication): Promise<Map<str
 }
 
 /**
+ * The version contract, implemented.
+ *
+ * `ANALYSIS_VERSION` was stamped on every stored analysis and never compared, so
+ * bumping it — the ONE documented way to invalidate stale conclusions after a
+ * prompt, vocabulary or validation change — did nothing: a row kept the reading
+ * of the older contract for ever, and the comment above the constant claimed
+ * otherwise.
+ *
+ * Bounded, and safe to repeat: a re-analysis of an unchanged message produces the
+ * same dedupe key, so an already-decided proposal is not raised again
+ * (`proposals.ts` returns or supersedes the existing row) — and a CHANGED reading
+ * supersedes the pending one, which is what the caller already expects.
+ *
+ * Only runs when a cloud provider is configured: re-arming without one would
+ * spend the three attempts and mark the rows failed, which is the opposite of
+ * recovering them.
+ */
+async function rearmStaleAnalyses(result: CommunicationIntelligenceResult): Promise<void> {
+  const REARM_LIMIT = 25;
+  if (!cloudAvailable()) return;
+
+  let analysed: Communication[] = [];
+  try {
+    analysed = (await ipc.communication.list(undefined, undefined, 'analyzed', undefined, 200)) ?? [];
+  } catch (e) {
+    appWarn('[Communications]', 'Could not check for out-of-date analyses', { error: String(e) });
+    return;
+  }
+
+  const stale = analysed
+    .filter((c) => {
+      const stored = parseStoredAnalysis(c.analysisJson);
+      return !!stored && stored.version !== ANALYSIS_VERSION;
+    })
+    .slice(0, REARM_LIMIT);
+
+  for (const row of stale) {
+    try {
+      await ipc.communication.update(row.id, { analysisState: 'pending', analysisAttempts: 0 });
+      result.rearmed += 1;
+    } catch (e) {
+      appWarn('[Communications]', 'Could not queue an out-of-date analysis', { id: row.id, error: String(e) });
+    }
+  }
+}
+
+/**
  * Analyse everything trusted and awaiting analysis, bounded per cycle.
  *
  * A provider failure leaves the row `pending` (up to `MAX_ANALYSIS_ATTEMPTS`), so
@@ -341,12 +395,27 @@ async function analyzePending(
     appWarn('[Communications]', 'Could not load the analysis queue', { error: String(e) });
     return;
   }
+  await rearmStaleAnalyses(result);
 
   const nameOf = new Map(projects.map((p) => [p.id, p]));
+  const now = Date.now();
 
   for (const communication of queue) {
     const projectId = communication.projectId;
     if (!projectId) continue;
+
+    // A meeting is analysed AFTER it has started. Its `timestamp` is the start
+    // time, and the analysis prompt assumes content that has happened ("what was
+    // decided", "who owes what") — running it on a future meeting reads the
+    // AGENDA as if it were minutes, and a finding drawn from "agenda item 3:
+    // discuss groundwater" would be presented as something the meeting produced.
+    // This row is re-offered on a later cycle (it stays `pending`), so nothing is
+    // lost by waiting.
+    if (communication.kind === 'meeting' && communication.timestamp > now) {
+      result.deferred += 1;
+      continue;
+    }
+
     const project = nameOf.get(projectId);
 
     try {

@@ -21,6 +21,8 @@
   "declinedToast": "Proposed update declined",
   "expiredToast": "Not needed any more",
   "failedToast": "Update not applied",
+  "declineFailedDetail": "The proposal could not be declined and is still pending.",
+  "classifyFailedDetail": "The message could not be filed and is still waiting for a decision.",
   "kindEmail": "Email",
   "kindMeeting": "Meeting",
   "unknownSender": "Unknown sender",

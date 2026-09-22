@@ -102,20 +102,25 @@ export function MorningBriefingCard() {
             <li className="text-muted-foreground">
               {t('briefing:classificationNeeded', { n: briefing.needsClassification.length })}
             </li>
-            {briefing.proposedChanges.slice(0, 4).map((change) => (
-              <li key={change.proposalId ?? change.communicationId} className="truncate">
-                {change.label}
-                {change.projectName ? <span className="text-muted-foreground"> · {change.projectName}</span> : null}
+            {/* The MESSAGES, not the proposals. This section is the PM's
+                queue; rendering proposed changes under "needs attention" while
+                the ambiguous messages were only counted hid the one thing the
+                section exists to surface. */}
+            {briefing.needsClassification.slice(0, 4).map((item) => (
+              <li key={item.communicationId} className="truncate">
+                {item.label}
               </li>
             ))}
           </ul>
         </div>
-      ) : briefing.proposedChanges.length > 0 ? (
+      ) : null}
+
+      {briefing.proposedChanges.length > 0 ? (
         <div>
           <p className="text-xs font-semibold uppercase tracking-widest text-sky-600/80">
-            {t('briefing:needsAttention')}
+            {t('briefing:proposedUpdates')}
           </p>
-          <ul className="mt-1 space-y-1 text-sm" data-testid="briefing-attention">
+          <ul className="mt-1 space-y-1 text-sm" data-testid="briefing-proposals">
             {briefing.proposedChanges.slice(0, 4).map((change) => (
               <li key={change.proposalId ?? change.communicationId} className="truncate">
                 {change.label}

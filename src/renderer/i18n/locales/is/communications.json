@@ -21,6 +21,8 @@
   "declinedToast": "Tillögu hafnað",
   "expiredToast": "Ekki lengur þörf",
   "failedToast": "Uppfærsla ekki framkvæmd",
+  "declineFailedDetail": "Ekki tókst að hafna tillögunni og hún er enn í bið.",
+  "classifyFailedDetail": "Ekki tókst að skrá skilaboðin og þau bíða enn ákvörðunar.",
   "kindEmail": "Tölvupóstur",
   "kindMeeting": "Fundur",
   "unknownSender": "Óþekktur sendandi",

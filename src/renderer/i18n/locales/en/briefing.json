@@ -6,6 +6,7 @@
   "changesDetected": "{{n}} project changes detected",
   "nothingChanged": "Nothing new came in since yesterday.",
   "needsAttention": "Needs attention",
+  "proposedUpdates": "Proposed updates",
   "classificationNeeded": "{{n}} message(s) still need a project",
   "responsibilities": "Atlas responsibilities",
   "responsibilityNeedsAttention": "{{n}} need attention",

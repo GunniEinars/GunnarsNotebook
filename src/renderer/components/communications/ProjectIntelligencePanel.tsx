@@ -164,8 +164,13 @@ export function ProjectIntelligencePanel() {
   const decline = async (proposal: AtlasActionProposal) => {
     setBusyId(proposal.id);
     try {
-      await denyProposal(proposal.id);
-      toast.success(t('communications:declinedToast'));
+      // `denyProposal` returns false when the write did not land (it logs the
+      // reason). Toasting success on a refusal is the exact failure this app
+      // forbids: the user walks away believing a proposal was dismissed while
+      // it is still pending and still approvable.
+      const denied = await denyProposal(proposal.id);
+      if (denied) toast.success(t('communications:declinedToast'));
+      else toast.error(t('communications:failedToast'), t('communications:declineFailedDetail'));
       await load();
     } finally {
       setBusyId(null);
@@ -175,8 +180,15 @@ export function ProjectIntelligencePanel() {
   const classify = async (communicationId: string, projectId: string | null) => {
     setBusyId(communicationId);
     try {
-      await resolveCommunicationProject(communicationId, projectId);
-      toast.success(projectId ? t('communications:linkedToProject', { project: projectNames.get(projectId) ?? '' }) : t('communications:notProjectRelated'));
+      const result = await resolveCommunicationProject(communicationId, projectId);
+      if (!result.ok) {
+        // The message could not be read or written; saying "linked" here would
+        // leave the item in the queue with the user believing it was filed.
+        appError('[Communications]', 'Could not file the message', { communicationId, projectId });
+        toast.error(t('communications:failedToast'), t('communications:classifyFailedDetail'));
+      } else {
+        toast.success(projectId ? t('communications:linkedToProject', { project: projectNames.get(projectId) ?? '' }) : t('communications:notProjectRelated'));
+      }
       await load();
     } finally {
       setBusyId(null);

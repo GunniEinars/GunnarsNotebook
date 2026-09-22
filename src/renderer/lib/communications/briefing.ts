@@ -98,7 +98,11 @@ export async function buildMorningBriefing(now: number = Date.now()): Promise<Mo
   }
   const inWindow = recent.filter((c) => c.timestamp >= since && c.associationState === 'trusted');
   const emailsProcessed = inWindow.filter((c) => c.kind === 'email').length;
-  const meetingsProcessed = inWindow.filter((c) => c.kind === 'meeting').length;
+  // "Meetings reviewed" means meetings that HAVE HAPPENED. A meeting's
+  // communication timestamp is its start time, so counting every row in the
+  // window included this afternoon's meetings — a briefing that says Atlas has
+  // already reviewed a meeting that has not taken place yet.
+  const meetingsProcessed = inWindow.filter((c) => c.kind === 'meeting' && c.timestamp <= now).length;
 
   // ── Pending proposed updates ─────────────────────────────────────────────
   const proposals = await loadCommunicationProposals({ status: 'pending', limit: 100 });
@@ -183,7 +187,12 @@ export async function buildMorningBriefing(now: number = Date.now()): Promise<Mo
     since,
     communicationsProcessed: emailsProcessed + meetingsProcessed,
     meetingsProcessed,
-    changesDetected: proposals.length + ambiguous.length,
+    // "Changes detected" counts SUPPORTED changes — a proposal is a reading of a
+    // message that survived evidence validation. An ambiguous message is the
+    // opposite: nothing was read into it, which is why it needs a human. Adding
+    // the two together claimed findings that do not exist; the ambiguous count
+    // has its own field (`needsClassification`) and its own card section.
+    changesDetected: proposals.length,
     proposedChanges,
     needsClassification,
     responsibilities,
