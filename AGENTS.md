@@ -2904,6 +2904,32 @@ binary — `npm run test:e2e:tauri` and `node .e2e-tauri/atlas-e2e.mjs`
 measures every page: **26–121 ms steady-state navigation, 6–37 ms IPC reads,
 9 ms writes, zero decoy leakage.**
 
+### The register audit found three more P1s, all of the same shape (3.64.0)
+
+- **`rfi_create` discarded the response typed at creation.** The register's own
+  form offers the field, the CSV import maps an answer column, and the command
+  hardcoded an empty answer — an answered RFI recorded at creation (the ordinary
+  case for an import) lost its text while reporting success. It stores the answer
+  and stamps `answered_at` under the same rule `rfi_update` uses. The native
+  working-day harness then caught a **22-parameter/21-placeholder** slip in the
+  first attempt — which is why `rfi_create_tests` exists, and why the harness
+  runs the whole day rather than asserting a fixture into existence.
+- **A risk added from the All-projects view wrote `projectId: ''`.** A row no
+  project register, Pulse or hand-over can ever show. It refuses now.
+- **`deliverable_not_issued` called `deliverable_list {}`**, which REQUIRES a
+  projectId: the call threw, was caught into an empty array, and every deferred
+  reminder about a live deliverable expired as "no longer exists" — a commitment
+  the user asked Atlas to keep, dropped with no notice. It reads the row by id.
+
+The same audit closed the date-collapse on `rfi_update` (it now shares
+`update_date_field` with tasks), made the ÍST 35 `responseDue` writable by Atlas,
+gave priorities real vocabularies (`TASK_PRIORITIES` / `RFI_PRIORITIES` /
+`DELIVERABLE_PRIORITIES` — the schema had been telling Atlas `urgent` for RFIs
+and deliverables, which neither register can render), stopped `list_rfis`
+describing a status no RFI holds, and aligned the deliverable summary's overdue
+set with `registerStatus.ts`. `registerStatusParity.test.ts` extended its
+anti-drift rule from status enums to priority enums and to read tools.
+
 ---
 
 ## 6. DEFINITION OF DONE (run every item)
