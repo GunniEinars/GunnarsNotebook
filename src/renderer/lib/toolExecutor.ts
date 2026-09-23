@@ -65,6 +65,15 @@ import {
   rescheduleFrom as rescheduleFromDependencies,
   findViolations as findScheduleViolations,
 } from './scheduling';
+import {
+  analyseCalendarWindow,
+  renderCalendarAnalysis,
+  renderCalendarSync,
+  resolveCalendarWindow,
+  syncCalendarWindow,
+} from './calendarSense';
+import { reviewCommunicationsNow, renderReviewNow } from './communications/reviewNow';
+import { ingestInboxMessages } from './communications/sync';
 import { formatDate, formatTime } from './dateFormat';
 import { isOpenTask, isCompletedTask } from './taskStatus';
 import { formatCurrency } from './currencyFormat';
@@ -5270,6 +5279,21 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             return { content: `No mail in the last ${inbox.hoursBack ?? 24} hours.` };
           }
 
+          // SHARED MEMORY: a manual read enters the SAME ledger the autonomous
+          // watcher writes to, keyed on `(provider, externalId)`. Before this,
+          // a chat fetch evaporated when the turn ended while the loop kept its
+          // own memory of the same mailbox — two realities, and the loop would
+          // later re-process what the user had already handled. Ingestion is
+          // exactly-once, so re-reading the same window is a no-op on the
+          // ledger and never blocks the answer if the write fails.
+          const ingest = await ingestInboxMessages(msgs).catch(() => null);
+          const created = ingest?.created ?? 0;
+          const known = Math.max(0, msgs.length - created);
+          const ledgerNote =
+            `(${created} new on the communications record; ${known} already known` +
+            (ingest && ingest.failed > 0 ? `; ${ingest.failed} could not be recorded` : '') +
+            ')';
+
           // This is a bounded manual read, not the catch-up: the reader caps the
           // page. Saying "N messages" when more exist would under-report the
           // mailbox, so the cap is stated rather than implied.
@@ -5283,7 +5307,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
           return {
             content:
-              `${msgs.length} message(s) in the last ${inbox.hoursBack ?? 24}h:\n` +
+              `${msgs.length} message(s) in the last ${inbox.hoursBack ?? 24}h ${ledgerNote}:\n` +
               msgs
                 .map(
                   (m) =>
@@ -5295,6 +5319,176 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                 .join('\n') +
               truncationNote +
               note,
+          };
+        }
+
+        case 'check_calendar': {
+          // The chat-facing calendar sense: read a bounded interval of the
+          // Outlook calendar through the ONE reader. The window is resolved
+          // HERE, never by the model — "today", "yesterday", "last week" are
+          // phrases a user types, and epoch arithmetic is the app's job.
+          const ccArgs = (toolCall.args ?? {}) as Record<string, any>;
+          let ccWindow;
+          try {
+            ccWindow = resolveCalendarWindow({
+              range: ccArgs.range,
+              days: ccArgs.days,
+              startDate: ccArgs.startDate,
+              endDate: ccArgs.endDate,
+            });
+          } catch (e) {
+            return {
+              content: `Error: ${String(e)}. Nothing was checked. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+
+          const analysis = await analyseCalendarWindow(ccWindow);
+          if (!analysis.ok) {
+            return {
+              content:
+                `Could not read the Outlook calendar: ${analysis.reason}. The calendar was NOT checked. ` +
+                'Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          return { content: renderCalendarAnalysis(analysis) };
+        }
+
+        case 'sync_calendar': {
+          // The deterministic Outlook → Dagatal sync. The DIFF is computed by
+          // the app (Outlook entries − events already carrying the same Outlook
+          // identity); the model only narrates it and asks the question.
+          //
+          // PREVIEW FIRST is the contract: `preview` defaults to TRUE, so an
+          // over-eager call can never bulk-create. Only an explicit
+          // `preview: false` — after the user has seen the preview — writes.
+          const scArgs = (toolCall.args ?? {}) as Record<string, any>;
+          const preview = scArgs.preview !== false;
+          let scWindow;
+          try {
+            scWindow = resolveCalendarWindow({
+              range: scArgs.range,
+              days: scArgs.days,
+              startDate: scArgs.startDate,
+              endDate: scArgs.endDate,
+            });
+          } catch (e) {
+            return {
+              content: `Error: ${String(e)}. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+
+          let scProjectId: string | undefined;
+          if (scArgs.projectId) {
+            // A supplied project must EXIST. An unknown id would filter every
+            // row away and read as "nothing is missing" — the opposite of the
+            // truth. Never falls back to the active route: a scoped sync must
+            // be a scope the caller named.
+            try {
+              const projects = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
+              const found = projects.find((p) => String(p.id) === String(scArgs.projectId));
+              if (!found) {
+                return {
+                  content: `Error: no project has the id "${scArgs.projectId}". Nothing was changed.`,
+                  metadata: { notApplied: true },
+                };
+              }
+              scProjectId = String(found.id);
+            } catch (e) {
+              return {
+                content: `Could not verify the project: ${String(e)}. Nothing was changed.`,
+                metadata: { notApplied: true },
+              };
+            }
+          }
+
+          const syncResult = await syncCalendarWindow({
+            window: scWindow,
+            preview,
+            projectId: scProjectId,
+          });
+          if (!syncResult.ok) {
+            return {
+              content:
+                `Could not read the Outlook calendar: ${syncResult.reason}. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          // A preview changed nothing, and a confirmed run that created nothing
+          // changed nothing either — both must read as not-applied so no
+          // confirmation can be composed on top of them.
+          const applied = !preview && syncResult.created.length > 0;
+          if (applied) {
+            // Same UI/audit side effects as the `create_event` handler: the
+            // Calendar page refreshes through DATA_CHANGED_EVENT, and each row
+            // lands in the AI audit trail so a bulk sync is inspectable and
+            // undoable like any other Atlas-created row.
+            for (const created of syncResult.created) {
+              emitDataChanged({ type: 'event', action: 'create', id: created.eventId, projectId: created.projectId });
+              recordCreated('event', created.eventId, created.title);
+              if (context?.aiSource) recordAiCreation('event', created.eventId, created.title, context.aiSource);
+            }
+          }
+          return {
+            content: renderCalendarSync(syncResult),
+            ...(applied ? {} : { metadata: { notApplied: true } }),
+          };
+        }
+
+        case 'review_communications': {
+          // User-invoked run of the EXISTING pipeline: same catch-up, same
+          // cursor, same ledger, same association engine, same bounded cloud
+          // analysis, same proposal system. This handler adds orchestration and
+          // an honest report — never a second analyzer.
+          const rcArgs = (toolCall.args ?? {}) as Record<string, any>;
+          const { inboxWatchMinutes } = useAiSettingsStore.getState();
+          const review = await reviewCommunicationsNow({
+            freshRead: rcArgs.freshRead !== false,
+            intervalMinutes: inboxWatchMinutes,
+            maxAnalyses: typeof rcArgs.maxAnalyses === 'number' ? rcArgs.maxAnalyses : undefined,
+          });
+          if (!review.ok) {
+            return {
+              content: `The communications review failed: ${review.reason}. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          return { content: renderReviewNow(review) };
+        }
+
+        case 'list_atlas_activity': {
+          // "Hvað hefur þú gert í dag?" answered from the Activity ledger — the
+          // recorded actions, never a reconstruction from conversation history.
+          const laArgs = (toolCall.args ?? {}) as Record<string, any>;
+          let laWindow;
+          try {
+            laWindow = resolveCalendarWindow({ range: laArgs.range ?? 'today', days: laArgs.days });
+          } catch (e) {
+            return { content: `Error: ${String(e)}.`, metadata: { notApplied: true } };
+          }
+          // Dynamically imported: `atlasActivity` records through this module,
+          // so a static import here would close an import cycle that only
+          // happens to be harmless today.
+          const { loadAtlasActivity, renderActivityForUser } = await import('./atlasActivity');
+          const rows = await loadAtlasActivity({
+            projectId: laArgs.projectId ? String(laArgs.projectId) : undefined,
+            limit: 100,
+          });
+          const laProjectNames = new Map<string, string>();
+          try {
+            const projects = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
+            for (const p of projects) laProjectNames.set(String(p.id), String(p.name ?? ''));
+          } catch {
+            /* a project name is a nicety; the row is still answered without it */
+          }
+          return {
+            content: renderActivityForUser(
+              rows,
+              { startMs: laWindow.startMs, endMs: laWindow.endMs, label: laWindow.label },
+              laProjectNames,
+            ),
           };
         }
 

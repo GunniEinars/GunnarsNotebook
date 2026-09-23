@@ -41,6 +41,7 @@ const backend = vi.hoisted(() => {
     events: [] as Anything[],
     intents: [] as Anything[],
     emailIntel: [] as Anything[],
+    inbox: [] as Anything[],
     appState: {} as Record<string, string>,
     calls: [] as Array<{ command: string; args: any }>,
     writes: 0,
@@ -127,6 +128,34 @@ const backend = vi.hoisted(() => {
           .sort((x, y) => y.timestamp - x.timestamp)
           .slice(0, a.limit ?? 3)
           .map((c) => ({ ...c }));
+      // ── The Outlook reader the manual review drives ──────────────────────
+      //
+      // Mirrors the Rust command's paging contract: a page, and `complete` only
+      // when the page reached the end of the window. The review-now path reads
+      // through the SAME `runInboxSync` the autonomous watcher uses, so this is
+      // the one seam that proves the two share a memory.
+      case 'outlook_fetch_inbox': {
+        const all: Anything[] = (state as any).inbox ?? [];
+        const since = Number(a.sinceMs) || 0;
+        const until = Number(a.untilMs) || Number.MAX_SAFE_INTEGER;
+        const eligible = all
+          .filter((m) => Number(m.receivedAt) >= since && Number(m.receivedAt) <= until)
+          .sort((x, y) => y.receivedAt - x.receivedAt || String(y.entryId).localeCompare(String(x.entryId)));
+        const max = Number(a.maxItems) || 25;
+        const page = eligible.slice(0, max);
+        const complete = page.length >= eligible.length;
+        return {
+          ok: true,
+          messages: page.map((m) => ({ ...m })),
+          scanned: eligible.length,
+          truncated: !complete,
+          incomplete: false,
+          complete,
+          cursorTimeMs: page.length ? page[page.length - 1].receivedAt : 0,
+          cursorEntryId: page.length ? page[page.length - 1].entryId : '',
+          hoursBack: 24,
+        };
+      }
       case 'communication_update': {
         const row = state.communications.find((c) => c.id === a.id);
         if (!row) throw new Error('no such communication');
@@ -381,6 +410,7 @@ vi.mock('../lib/aiRouting', async (importOriginal) => ({
 // ── Imports (after the mocks) ────────────────────────────────────────────────
 
 import { runCommunicationIntelligence, resolveCommunicationProject } from '../lib/communications/pipeline';
+import { reviewCommunicationsNow, renderReviewNow } from '../lib/communications/reviewNow';
 import { approveAndApplyProposal, denyProposal } from '../lib/actionProposals';
 import { buildMorningBriefing } from '../lib/communications/briefing';
 import type { InboxPollResult } from '../lib/inboxWatcher';
@@ -825,6 +855,13 @@ describe('Live Communications Intelligence — end to end', () => {
 
   it('§57/E2E-7 — the briefing reports what is in its window and mutates nothing', async () => {
     // A message from today, with a proposal.
+    //
+    // The timestamps are RELATIVE to now on purpose. This fixture used to pin
+    // them to `RECEIVED` (21 Sep 2026), and the briefing's window starts
+    // yesterday — so from 23 Sep onward the "today" message fell outside its
+    // own window and the test failed against unmodified code. A fixture that
+    // expires is not testing the window; it is testing the calendar.
+    const now = Date.now();
     cloud.replies.push(
       findingJson([
         {
@@ -841,6 +878,8 @@ describe('Live Communications Intelligence — end to end', () => {
       entryId: 'ENTRY-F',
       subject: '24017 RFI-031',
       body: 'Regarding RFI-031, this answers the question.',
+      receivedAt: now - 3_600_000,
+      receivedText: 'í morgun',
     });
 
     // A message from a WEEK ago — analysed, but outside the briefing window.
@@ -850,7 +889,7 @@ describe('Live Communications Intelligence — end to end', () => {
       id: 'comm_old',
       externalId: 'ENTRY-OLD',
       subject: 'Gamalt mál',
-      timestamp: RECEIVED - 8 * 86_400_000,
+      timestamp: now - 8 * 86_400_000,
       analysisJson: findingJson([], 'Old news'),
     });
 
@@ -1015,5 +1054,146 @@ describe('Live Communications Intelligence — end to end', () => {
     expect(backend.state.tasks.find((t) => t.id === 'aaaaaaaa-0000-4000-8000-000000000201')!.status).toBe(statusBefore);
     expect(backend.state.proposals[0].status).toBe('denied');
     expect(backend.state.activities.some((x) => x.eventType === 'communication.proposal_declined')).toBe(true);
+  });
+
+  // ── The assistant senses: manual review and loop share ONE memory ─────────
+
+  const manualMessage = (entryId: string, subject = '24017 Menningarhús — RFI-031') => ({
+    entryId,
+    conversationId: `THREAD-${entryId}`,
+    receivedAt: Date.now() - 30 * 60_000,
+    receivedText: '',
+    senderName: 'Jón Jónsson',
+    senderEmail: 'jon@verkis.is',
+    toRecipients: 'gunnar@verkis.is',
+    subject,
+    body: 'Regarding RFI-031, this answers the question.',
+    unread: true,
+    hasAttachments: false,
+    attachments: [],
+  });
+
+  it('E2E-12 — a manual review is durable, and the loop sees ONE record (§A41: manual → loop)', async () => {
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'rfi_answer',
+          entityType: 'rfi',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000031',
+          evidence: 'Regarding RFI-031, this answers the question.',
+          certainty: 'likely',
+          statusText: 'answered',
+        },
+      ]),
+    );
+    const message = manualMessage('ENTRY-MANUAL');
+    (backend.state as any).inbox = [message];
+
+    const review = await reviewCommunicationsNow({ intervalMinutes: 30 });
+
+    expect(review.readOk).toBe(true);
+    expect(review.newCommunications).toBe(1);
+    expect(review.analyzed).toBe(1);
+    expect(review.proposalsCreated).toBe(1);
+    expect(backend.state.communications).toHaveLength(1);
+
+    // The loop now runs over the same provider window (the catch-up always
+    // re-reads an overlap). It must reuse the record — one row, one analysis,
+    // one proposal — not start a second reality.
+    await runCommunicationIntelligence({
+      inbox: { ok: true, scanned: 1, newMessages: 1, matches: [], messages: [message] } as any,
+    });
+
+    expect(backend.state.communications).toHaveLength(1);
+    expect(cloud.chatCalls).toBe(1);
+    expect(backend.state.proposals).toHaveLength(1);
+  });
+
+  it('E2E-12b — the loop ingested first, and the manual read reuses its provider identity (§A41: loop → manual)', async () => {
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'rfi_answer',
+          entityType: 'rfi',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000031',
+          evidence: 'Regarding RFI-031, this answers the question.',
+          certainty: 'likely',
+          statusText: 'answered',
+        },
+      ]),
+    );
+    const message = manualMessage('ENTRY-LOOP-FIRST');
+    await runCommunicationIntelligence({
+      inbox: { ok: true, scanned: 1, newMessages: 1, matches: [], messages: [message] } as any,
+    });
+    expect(backend.state.communications).toHaveLength(1);
+    expect(cloud.chatCalls).toBe(1);
+
+    // The user asks Atlas to check the mailbox: the same message is read again.
+    (backend.state as any).inbox = [message];
+    const review = await reviewCommunicationsNow({ intervalMinutes: 30 });
+
+    expect(review.newCommunications).toBe(0); // already on record
+    expect(backend.state.communications).toHaveLength(1);
+    expect(cloud.chatCalls).toBe(1); // and not analysed twice
+    expect(backend.state.proposals).toHaveLength(1);
+  });
+
+  it('E2E-13 — the review cap is disclosed, never presented as full coverage (§48)', async () => {
+    (backend.state as any).inbox = [
+      manualMessage('ENTRY-C1'),
+      manualMessage('ENTRY-C2'),
+      manualMessage('ENTRY-C3'),
+    ];
+    cloud.replies.push(findingJson([]), findingJson([]), findingJson([]));
+
+    const review = await reviewCommunicationsNow({ intervalMinutes: 30, maxAnalyses: 1 });
+
+    expect(review.newCommunications).toBe(3);
+    expect(review.relevantPending).toBe(3);
+    expect(review.analyzed).toBe(1);
+    expect(review.remaining).toBe(2);
+
+    const text = renderReviewNow(review);
+    expect(text).toContain('2 message(s) still queued');
+    expect(text).toContain('NOT all queued messages were covered');
+  });
+
+  it('E2E-14 — Local mode leaves the queue pending, and nothing is lost when cloud returns (§47)', async () => {
+    cloud.available = false;
+    await ingest({ entryId: 'ENTRY-LOCAL', subject: '24017 Menningarhús — RFI-031', body: 'Nýtt svar.' });
+    expect(backend.state.communications[0].analysisState).toBe('pending');
+
+    // Four cycles without cloud: the old code attempted every row, incremented
+    // `analysisAttempts` and marked it `failed` after three — correspondence the
+    // install was only supposed to defer, permanently lost.
+    for (let i = 0; i < 4; i++) {
+      const cycle = await runCommunicationIntelligence({});
+      expect(cycle.analyzed).toBe(0);
+      expect(cycle.analysisQueueBefore).toBe(1);
+      expect(cycle.analysisQueueAfter).toBe(1);
+    }
+    const row = backend.state.communications[0];
+    expect(row.analysisState).toBe('pending');
+    expect(row.analysisAttempts ?? 0).toBe(0);
+    expect(cloud.chatCalls).toBe(0);
+
+    // Cloud returns: the same message is analysed — the deferral cost nothing.
+    cloud.available = true;
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'rfi_answer',
+          entityType: 'rfi',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000031',
+          evidence: 'Nýtt svar.',
+          certainty: 'likely',
+          statusText: 'answered',
+        },
+      ]),
+    );
+    const after = await runCommunicationIntelligence({});
+    expect(after.analyzed).toBe(1);
+    expect(backend.state.communications[0].analysisState).toBe('analyzed');
   });
 });

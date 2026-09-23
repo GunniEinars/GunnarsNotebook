@@ -119,6 +119,23 @@ export interface CommunicationSyncState {
   inboxCatchUp: InboxCatchUpState | null;
   /** The last time a catch-up could not finish, and why. Durable and surfaced. */
   lastCatchUpIncomplete: InboxIncompleteRecord | null;
+  /**
+   * FRESHNESS — when the provider was last ASKED, whether it answered, and why
+   * not. This is what lets Atlas say "I read the mailbox 7 minutes ago" or "I
+   * haven't been able to read Outlook since 08:14" from recorded state rather
+   * than inferring it. The sync cursor above is a coverage boundary, not a
+   * clock: with a catch-up pending it stays put for hours, so it can never
+   * answer "how fresh is this".
+   *
+   * `lastInboxSyncAt`/`lastCalendarSyncAt` keep their existing meaning for
+   * their existing readers; these are additive.
+   */
+  lastInboxAttemptAt: number;
+  lastInboxOk: boolean;
+  lastInboxReason: string;
+  lastCalendarAttemptAt: number;
+  lastCalendarOk: boolean;
+  lastCalendarReason: string;
 }
 
 const EMPTY_STATE: CommunicationSyncState = {
@@ -128,6 +145,12 @@ const EMPTY_STATE: CommunicationSyncState = {
   lastCalendarScanned: 0,
   inboxCatchUp: null,
   lastCatchUpIncomplete: null,
+  lastInboxAttemptAt: 0,
+  lastInboxOk: false,
+  lastInboxReason: '',
+  lastCalendarAttemptAt: 0,
+  lastCalendarOk: false,
+  lastCalendarReason: '',
 };
 
 export async function loadSyncState(): Promise<CommunicationSyncState> {
@@ -162,6 +185,12 @@ export async function loadSyncState(): Promise<CommunicationSyncState> {
               fetched: Number(parsed.lastCatchUpIncomplete.fetched) || 0,
             }
           : null,
+      lastInboxAttemptAt: Number(parsed?.lastInboxAttemptAt) || 0,
+      lastInboxOk: parsed?.lastInboxOk === true,
+      lastInboxReason: String(parsed?.lastInboxReason ?? ''),
+      lastCalendarAttemptAt: Number(parsed?.lastCalendarAttemptAt) || 0,
+      lastCalendarOk: parsed?.lastCalendarOk === true,
+      lastCalendarReason: String(parsed?.lastCalendarReason ?? ''),
     };
   } catch {
     // A missing or unreadable cursor is not an error: the next poll simply reads
@@ -598,6 +627,12 @@ export async function runInboxSync(options: InboxSyncOptions): Promise<InboxSync
     lastInboxScanned: fetched,
     inboxCatchUp: complete ? null : catchUp,
     lastCatchUpIncomplete,
+    // Freshness is recorded even when the read FAILED: "I could not read
+    // Outlook" is exactly the fact the assistant must be able to state, and a
+    // stale cursor must never be presented as a fresh read.
+    lastInboxAttemptAt: now,
+    lastInboxOk: !providerFailed,
+    lastInboxReason: providerFailed ? reason : '',
   });
 
   // Operational telemetry — no message content, no Activity rows for polling.
@@ -654,6 +689,15 @@ export interface CalendarBatchRequest {
   maxItems: number;
   cursorStartMs: number;
   cursorEntryId: string;
+  /**
+   * EXPLICIT BOUNDED INTERVAL, when the caller asked for one (chat's calendar
+   * sense: "yesterday", "today so far", an explicit range). Both bounds are
+   * epoch ms; 0/undefined means the forward `daysAhead` window the autonomous
+   * watcher uses, unchanged. The renderer resolves relative phrases to these
+   * bounds deterministically — the provider script never interprets a date.
+   */
+  windowStartMs?: number;
+  windowEndMs?: number;
 }
 
 export interface CalendarBatchResult {
@@ -675,6 +719,12 @@ export interface CalendarSyncOptions {
   daysAhead?: number;
   maxBatches?: number;
   maxItemsPerBatch?: number;
+  /**
+   * An explicit bounded interval instead of the forward window. Used by the
+   * chat-facing calendar sense ("today", "yesterday", an explicit range). The
+   * autonomous watcher never passes this, so its behaviour is unchanged.
+   */
+  window?: { startMs: number; endMs: number };
 }
 
 export interface CalendarSyncOutcome {
@@ -723,7 +773,14 @@ export async function runCalendarSync(options: CalendarSyncOptions): Promise<Cal
   while (batches < maxBatches) {
     let batch: CalendarBatchResult;
     try {
-      batch = await options.fetchBatch({ daysAhead, maxItems, cursorStartMs, cursorEntryId });
+      batch = await options.fetchBatch({
+        daysAhead,
+        maxItems,
+        cursorStartMs,
+        cursorEntryId,
+        windowStartMs: options.window?.startMs,
+        windowEndMs: options.window?.endMs,
+      });
     } catch (e) {
       providerFailed = true;
       reason = `the calendar read failed (${String(e)})`;
@@ -780,10 +837,14 @@ export async function runCalendarSync(options: CalendarSyncOptions): Promise<Cal
 
   // Diagnostic only: the calendar window has no advancing cursor to protect.
   const state = await loadSyncState();
+  const readAt = options.now ?? Date.now();
   await saveSyncState({
     ...state,
-    lastCalendarSyncAt: options.now ?? Date.now(),
+    lastCalendarSyncAt: readAt,
     lastCalendarScanned: seen,
+    lastCalendarAttemptAt: readAt,
+    lastCalendarOk: !providerFailed,
+    lastCalendarReason: providerFailed ? reason : '',
   });
 
   if (batches > 1 || !complete || created > 0) {

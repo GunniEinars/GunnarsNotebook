@@ -27,6 +27,11 @@ import { wasApplied } from './toolOutcome';
 import { explainCloudFailure } from './cloudErrors';
 import { appError } from '../store/useLogStore';
 import { renderWorkingSet, clearWorkingSet, WORKING_SET_CAP } from './workingSet';
+import {
+  buildAtlasSituation,
+  SITUATION_BUDGET_CLOUD,
+  SITUATION_BUDGET_LOCAL,
+} from './assistantSituation';
 import { appLog, appWarn } from '../store/useLogStore';
 import type { TurnIntent, ProjectScopeState, TurnMutationPolicy } from './atlasRuntime';
 import {
@@ -4590,6 +4595,13 @@ User's original request: "${message}"`;
       'update_email',
       'fetch_inbox',
       'log_email',
+      // The chat-facing assistant senses: Outlook calendar read, the
+      // deterministic Outlook → Dagatal sync, the user-invoked communications
+      // review, and the Activity read.
+      'check_calendar',
+      'sync_calendar',
+      'review_communications',
+      'list_atlas_activity',
       'schedule_reminder',
       'list_reminders',
       'link_entities',
@@ -4781,6 +4793,15 @@ DO NOT respond in English or any other language under any circumstances.`;
       }
     }
 
+    // Deterministic assistant state: freshness of each sense, what awaits
+    // analysis or approval, ambiguity, today's Dagatal entries, recorded
+    // Activity. Built from application state (never inferred) and bounded;
+    // empty on any failure, because a prompt is more important than its tail.
+    const situation = await buildAtlasSituation({
+      projectId: activeProjectId,
+      budgetChars: isLocalMode ? SITUATION_BUDGET_LOCAL : SITUATION_BUDGET_CLOUD,
+    });
+
     return buildAtlasChatPrompt({
       mode,
       documentMode: opts?.documentMode,
@@ -4795,6 +4816,7 @@ DO NOT respond in English or any other language under any circumstances.`;
         nextDays,
         currentPage: routingContext.currentPage || undefined,
         liveData,
+        situation: situation || undefined,
         memory,
         crossContext,
         // Ids from this conversation's list_* calls. Tool results never reach

@@ -34,6 +34,9 @@ export function isWriteOperationName(name: string): boolean {
     n.startsWith('log_') ||
     n.startsWith('reschedule_') ||
     n.startsWith('save_') ||
+    // `sync_calendar` creates Dagatal events from Outlook — a write like any
+    // other, and one sandbox mode must block with the rest.
+    n.startsWith('sync_') ||
     n === 'folder_write_file' ||
     n === 'folder_create_directory' ||
     n === 'folder_delete'

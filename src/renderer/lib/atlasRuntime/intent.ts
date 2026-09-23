@@ -50,7 +50,8 @@ export type RegisterId =
   | 'reminder'
   | 'link'
   | 'folder'
-  | 'autonomous';
+  | 'autonomous'
+  | 'atlasActivity';
 
 export type TurnVerb = 'read' | 'write' | 'analyze' | 'converse';
 
@@ -135,7 +136,16 @@ const R = (id: RegisterId, groupKeys: string[], patterns: RegExp[]): RegisterSpe
 export const REGISTERS: RegisterSpec[] = [
   R('project', ['project'], [/verkefn/iu, /\bprojects?\b/i]),
   R('task', ['task'], [/(?<!\p{L})verkþát/iu, /(?<!\p{L})verkþæt/iu, /\btasks?\b/i, /\bto-?dos?\b/i]),
-  R('calendar', ['event'], [/dagatal/iu, /fund(?:ur|inn|i|ar)\b/iu, /\bmeetings?\b/i, /\bcalendar\b/i, /\bevents?\b/i]),
+  R('calendar', ['event', 'check_calendar', 'sync_calendar'], [
+    /dagatal/iu,
+    // Icelandic declines: fundur/fundinn/fundi/fundir/fundum/funda. The old
+    // list missed the plural "fundir"/"fundum" — "hvaða fundir eru á morgun?"
+    // classified as no register at all.
+    /fund(?:ur|inn|i|ir|um|ar|a)\b/iu,
+    /\bmeetings?\b/i,
+    /\bcalendar\b/i,
+    /\bevents?\b/i,
+  ]),
   R('note', ['note'], [/minnispunkt/iu, /glós/iu, /\bnotes?\b/i]),
   R('rfi', ['rfi'], [/fyrirspurn/iu, /upplýsingabeiðn/iu, /\brfi'?s?\b/i, /\brfi-\d+/i]),
   R('risk', ['risk'], [/(?<!\p{L})áhætt/iu, /\brisks?\b/i]),
@@ -151,7 +161,13 @@ export const REGISTERS: RegisterSpec[] = [
   // already read from the mailbox and calendar, with what it understood. It is the
   // correspondence register's read side, so it belongs here rather than riding
   // along unclaimed on every turn.
-  R('email', ['email', 'log_email', 'fetch_inbox', 'communication'], [/tölvupóst/iu, /(?<!\p{L})póst\p{L}*/iu, /\bemails?\b/i, /\binbox\b/i, /\bmail\b/i]),
+  R('email', ['email', 'log_email', 'fetch_inbox', 'communication', 'review_communication'], [
+    /tölvupóst/iu,
+    /(?<!\p{L})póst\p{L}*/iu,
+    /\bemails?\b/i,
+    /\binbox\b/i,
+    /\bmail\b/i,
+  ]),
   R('finance', ['finance_row'], [/fjárhag/iu, /tímayfirlit/iu, /\bfinance\b/i, /\bhours\b/i, /\bbudget\b/i]),
   R(
     'costEstimate',
@@ -205,6 +221,19 @@ export const REGISTERS: RegisterSpec[] = [
     'autonomous',
     ['autonomous_add_goal', 'autonomous_list_goal', 'autonomous_complete_goal', 'autonomous_enable'],
     [/sjálfvirk/iu, /\bautonomous\b/i, /\bgoals?\b/i]
+  ),
+  // "Hvað hefur þú gert í dag?" — the assistant's own record. Its own register
+  // so that a question about Atlas's Activity keeps `list_atlas_activity` in
+  // the turn's subset instead of riding on an unrelated register.
+  R(
+    'atlasActivity',
+    ['atlas_activity'],
+    [
+      /(?<!\p{L})hvað\s+hefur\s+þú\s+gert(?!\p{L})/iu,
+      /(?<!\p{L})hvað\s+hefur\s+atlas\s+gert(?!\p{L})/iu,
+      /\bwhat\s+have\s+you\s+(?:done|been\s+doing)\b/i,
+      /\batlas\s+(?:activity|action\s+log)\b/i,
+    ]
   ),
 ];
 
@@ -417,7 +446,21 @@ export function classifyTurn(message: string): TurnIntent {
     if (anyMatch(spec.patterns, text)) registers.add(spec.id);
   }
 
-  const isWrite = anyMatch(WRITE_PATTERNS, text);
+  // "Hvað er nýtt í morgun?" is the most natural way to ask for a round-up, and
+  // it is a READ. The `nýtt`/`new` patterns exist for "nýtt verkefni" / "new
+  // task" — the bare token also matches the question form, which classified the
+  // single most common assistant question as a CREATE request: the write-kind
+  // constraint then narrowed the tool set and the claim guard stood ready to
+  // accuse a perfectly good answer of not having acted.
+  //
+  // A newness QUESTION negates the newness VERBS only, not the whole message:
+  // the phrase is removed before the write patterns are consulted, so a
+  // compound request ("Hvað er nýtt? Búðu til verkþátt") keeps its real verb
+  // and "Búðu til nýtt verkefni" is unaffected.
+  const newnessQuestion = /(?<!\p{L})(?:hvað\s+(?:er|var)|what(?:'s|\s+is))\s+(?:\p{L}+\s+){0,3}?(?:nýtt?|new)(?!\p{L})/iu.test(text);
+  const writeText = newnessQuestion ? text.replace(/(?<!\p{L})(?:nýtt?|new)(?!\p{L})/giu, ' ') : text;
+
+  const isWrite = anyMatch(WRITE_PATTERNS, writeText);
   const isAnalyze = anyMatch(ANALYZE_PATTERNS, text);
   const isRead = anyMatch(READ_PATTERNS, text);
 
@@ -429,7 +472,7 @@ export function classifyTurn(message: string): TurnIntent {
   // Which write, when the language settles it. Both matching means a compound
   // request ("lokaðu RFI-004 og búðu til verkþátt"), which needs both verbs and
   // must NOT be narrowed — that is the safety valve on this whole idea.
-  const wantsCreate = anyMatch(CREATE_PATTERNS, text);
+  const wantsCreate = anyMatch(CREATE_PATTERNS, writeText);
   const wantsUpdate = anyMatch(UPDATE_PATTERNS, text);
   const wantsDelete = anyMatch(DELETE_PATTERNS, text);
   let writeKind: WriteKind = 'unknown';

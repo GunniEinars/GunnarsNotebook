@@ -67,6 +67,23 @@ export interface CommunicationIntelligenceResult {
   rearmed: number;
   proposalsCreated: number;
   proposalsSuperseded: number;
+  /** Projects the proposals raised in this call belong to (for the one note). */
+  proposalProjectIds: string[];
+  /**
+   * The analysis queue around this call: how many project-scoped messages were
+   * awaiting analysis before it ran, and how many still are after it. The
+   * assistant surface reports these verbatim ("5 analysed now; 7 remain") —
+   * a cap must never be presented as full coverage, so the numbers come from
+   * the queue itself rather than from arithmetic on the caller's side.
+   */
+  analysisQueueBefore: number;
+  analysisQueueAfter: number;
+  /** True when the queue count hit the listing cap (the real total is higher). */
+  analysisQueueCapped: boolean;
+  /**
+   * True when the user explicitly asked for this run. Affects reporting only.
+   */
+  manualTrigger: boolean;
   /**
    * Communications whose meaning is now carried by a validated analysis, by
    * ledger id and by PROVIDER id. The planning prompt uses the provider ids to
@@ -81,6 +98,15 @@ export interface RunCommunicationIntelligenceInput {
   inbox?: InboxPollResult | null;
   calendar?: CalendarPollResult | null;
   now?: number;
+  /**
+   * Analyses allowed in THIS call. Defaults to `MAX_ANALYSES_PER_CYCLE`, which
+   * is what the autonomous loop must keep using — bounded cost per tick. A
+   * user-invoked review passes its own (still bounded) figure, and whatever it
+   * leaves behind is reported as remaining, never silently dropped.
+   */
+  maxAnalyses?: number;
+  /** True when the user explicitly asked for this run (affects reporting only). */
+  manualTrigger?: boolean;
 }
 
 export async function runCommunicationIntelligence(
@@ -98,6 +124,11 @@ export async function runCommunicationIntelligence(
     rearmed: 0,
     proposalsCreated: 0,
     proposalsSuperseded: 0,
+    proposalProjectIds: [],
+    analysisQueueBefore: 0,
+    analysisQueueAfter: 0,
+    analysisQueueCapped: false,
+    manualTrigger: input.manualTrigger === true,
     interpretedIds: [],
     interpretedExternalIds: [],
   };
@@ -163,7 +194,27 @@ export async function runCommunicationIntelligence(
   const knownContacts = await loadKnownContacts(projects);
 
   await associatePending(result, projects, knownContacts);
-  await analyzePending(result, projects);
+  await analyzePending(result, projects, { maxAnalyses: input.maxAnalyses });
+
+  if (result.proposalsCreated > 0 && result.manualTrigger) {
+    // ONE low-noise note per batch, and only when the user actually asked for
+    // this review. The autonomous loop's own alerts are unchanged: it already
+    // has `send_telegram_message`, the daily digest and routine narration, and
+    // a second notification path firing on every cycle is exactly the chatter
+    // this must not become. Fire-and-forget, dynamically imported so this
+    // module keeps no static dependency on the messenger (and therefore on the
+    // chat controller) at import time.
+    const projectsInvolved = new Set(result.proposalProjectIds).size;
+    const text =
+      projectsInvolved > 1
+        ? `New project information: ${result.proposalsCreated} possible updates across ${projectsInvolved} projects are waiting for your approval in Atlas.`
+        : `New project information: ${result.proposalsCreated} possible update${result.proposalsCreated === 1 ? '' : 's'} waiting for your approval in Atlas.`;
+    void import('../autonomousAgent/atlasMessenger')
+      .then((m) => m.deliverAtlasMessage({ text }))
+      .catch(() => {
+        /* the proposal itself is durable; a failed note is not worth an error */
+      });
+  }
 
   if (result.newlyAmbiguous > 0 || result.analyzed > 0 || result.proposalsCreated > 0) {
     appLog('[Communications]', 'Communications processed', {
@@ -387,20 +438,43 @@ async function rearmStaleAnalyses(result: CommunicationIntelligenceResult): Prom
 async function analyzePending(
   result: CommunicationIntelligenceResult,
   projects: ProjectRef[],
+  options: { maxAnalyses?: number } = {},
 ): Promise<void> {
+  const cap = Math.max(1, Math.min(options.maxAnalyses ?? MAX_ANALYSES_PER_CYCLE, 50));
+  const QUEUE_LIST_LIMIT = 50;
   let queue: Communication[] = [];
   try {
-    queue = (await ipc.communication.pendingAnalysis(MAX_ANALYSES_PER_CYCLE)) ?? [];
+    // Listed at the cap, not at the per-call analysis cap: the extra rows are
+    // what "N remain" is counted from. The old query asked for exactly the
+    // batch size, so a caller could never tell whether the queue had drained.
+    queue = (await ipc.communication.pendingAnalysis(QUEUE_LIST_LIMIT)) ?? [];
   } catch (e) {
     appWarn('[Communications]', 'Could not load the analysis queue', { error: String(e) });
     return;
   }
+  result.analysisQueueBefore = queue.length;
+  result.analysisQueueCapped = queue.length >= QUEUE_LIST_LIMIT;
+
+  // ── Local mode: no cloud, no analysis, and no damage to the queue ─────────
+  //
+  // `analyzeCommunication` refuses without a cloud provider, but the queue loop
+  // used to attempt every row anyway: each no-op attempt incremented
+  // `analysisAttempts`, and after three cycles the row was marked `failed` and
+  // never analysed again — a local install permanently lost correspondence it
+  // was only supposed to defer (§47). The queue is left exactly where it is and
+  // the surfaces say it is pending, which is the truth. The queue is listed
+  // FIRST so that "M await analysis" is still reported honestly offline.
+  if (!cloudAvailable()) {
+    result.analysisQueueAfter = queue.length;
+    return;
+  }
+
   await rearmStaleAnalyses(result);
 
   const nameOf = new Map(projects.map((p) => [p.id, p]));
   const now = Date.now();
 
-  for (const communication of queue) {
+  for (const communication of queue.slice(0, cap)) {
     const projectId = communication.projectId;
     if (!projectId) continue;
 
@@ -531,6 +605,7 @@ async function analyzePending(
           reason: `${label} → ${describeValue(action.actionType, action.args)}`.trim(),
         });
         if (raise.created) result.proposalsCreated += 1;
+        if (raise.created) result.proposalProjectIds.push(projectId);
         result.proposalsSuperseded += raise.superseded;
       }
 
@@ -545,6 +620,16 @@ async function analyzePending(
       });
       result.analysisFailed += 1;
     }
+  }
+
+  // The queue as it stands AFTER the batch — the number a manual review must
+  // report ("7 remain") instead of implying the whole backlog was covered.
+  try {
+    const after = (await ipc.communication.pendingAnalysis(QUEUE_LIST_LIMIT)) ?? [];
+    result.analysisQueueAfter = after.length;
+  } catch {
+    // Counting is a nicety; the batch result above is the substance.
+    result.analysisQueueAfter = Math.max(0, queue.length - result.analyzed);
   }
 }
 

@@ -178,6 +178,11 @@ export async function fetchCalendarBatch(request: CalendarBatchRequest): Promise
       maxItems: request.maxItems,
       cursorStartMs: request.cursorStartMs,
       cursorEntryId: request.cursorEntryId,
+      // Explicit bounded interval when the caller asked for one (chat's calendar
+      // sense). `0` means "not set" and leaves the forward window in charge —
+      // the autonomous watcher never sets these, so its read is unchanged.
+      windowStartMs: request.windowStartMs ?? 0,
+      windowEndMs: request.windowEndMs ?? 0,
     });
     if (!raw || raw.ok !== true) {
       return { ok: false, reason: raw?.reason ?? 'the Outlook calendar reader returned nothing', ...empty };

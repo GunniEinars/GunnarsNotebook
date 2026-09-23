@@ -3007,6 +3007,65 @@ routine-skill — all green.
 
 ---
 
+### One assistant, two ways in — the senses chat and the loop now share (v3.65.0)
+
+Reported as a product gap, not a bug: Atlas could read the mailbox and the calendar in
+the autonomous loop and **not in the conversation**. "Hvað er nýtt?", "hvaða fundi á ég
+í dag?" and "bættu þeim sem vantar í Dagatal" were unanswerable in chat — two surfaces
+with different senses, different memories and different verbs. There is now one of each.
+
+- **One calendar sense.** `check_calendar` reads the Outlook calendar on demand through
+  the SAME reader the watcher uses (`scripts/outlook_calendar.ps1`), with an explicit
+  bounded interval plumbed through `outlook_fetch_calendar` (`window_start_ms` /
+  `window_end_ms` — the script always accepted them; Rust never passed them). Relative
+  phrases resolve in TypeScript (`resolveCalendarWindow`): today, today-so-far,
+  tomorrow, yesterday, next/last N days, an explicit ISO range. The model never
+  computes a date. Backward windows are what the forward-only watcher could never
+  answer.
+- **One deterministic sync.** `sync_calendar` computes Outlook − events carrying the
+  same `outlookEntryId` and **previews by default**; `preview: false` (only after the
+  user confirms) creates exactly the missing, project-matched meetings, re-checks the
+  identity immediately before each write, then reads back to verify. A meeting two live
+  projects can claim is ambiguous: reported, never created — especially not against the
+  project on screen. A preview (and a run that created nothing) returns `notApplied`,
+  so no confirmation can be composed on top of it.
+- **One memory.** Every provider read through Atlas — chat's `fetch_inbox`,
+  `check_calendar`, `review_communications`, the watchers' polls — enters the SAME
+  `communications` ledger through `runInboxSync`/`runCalendarSync`, exactly-once on
+  `(provider, externalId)`. A manual read is no longer transient. Loop-then-manual and
+  manual-then-loop both collapse onto one row, one analysis, one proposal.
+- **Review now.** `review_communications` runs the EXISTING pipeline on demand:
+  ledger-first, bounded fresh read, association, the Gemini analysis, findings
+  validation, proposals. The per-invocation cap is reported from the queue itself
+  ("5 analysed; 7 remain") and is never presented as full coverage. In Local mode the
+  read, ingestion and association run and **`analyzePending` leaves the queue
+  untouched** — the old path incremented `analysisAttempts` with no cloud provider and
+  marked live correspondence `failed` after three cycles. No hidden cloud call, and the
+  4B is never asked to stand in for the communications analyzer.
+- **Chat sees what the loop found.** `assistantSituation.ts` builds a bounded block
+  from recorded state — freshness (`lastInboxAttemptAt/Ok/Reason`, written by the syncs
+  themselves; the cursor is a coverage boundary, not a clock), pending analyses and
+  proposals, ambiguity, today's Dagatal entries, recorded Activity — injected into the
+  chat prompt's volatile tail. Memory first, freshness stated, a provider read only
+  when the record cannot answer.
+- **"Hvað hefur þú gert í dag?"** is answered by `list_atlas_activity` from the
+  Activity ledger; an empty period says nothing was recorded rather than inventing a
+  summary.
+- `atlas_behaviour.md` carries the assistant playbook and honesty contract (MEMORY →
+  FRESHNESS → SENSE → INGEST → COMPUTE → ANALYSE → ACT → REPORT; READ ≠ ANALYSED ≠
+  PROPOSED ≠ CREATED). Guards: `calendarSense.test.ts`, `calendarSync.test.ts`,
+  `assistantSensesTools.test.ts`, `assistantSenses.test.ts`, `reviewNow.test.ts`,
+  `assistantSituation.test.ts`, plus `communicationIntelligence.e2e.test.ts`
+  E2E-12/12b/13/14 (manual↔loop dedup, cap disclosure, Local-mode queue survival).
+- **Not changed:** Outlook stays read-only (no send, no reply, no Outlook mutation);
+  Classic Outlook COM remains the only source; Graph and New Outlook remain
+  unsupported. `LOCAL_DIRECTIVE_RESERVE_CHARS` rose 17,000 → 19,500 with
+  `DEFAULT_LOCAL_CONTEXT_CHARS` 19,000 → 21,500 in lockstep (the 2,000-char slack is
+  untouched), and persist v30 raises a stale stored budget.
+
+
+---
+
 ## 6. DEFINITION OF DONE (run every item)
 
 1. **`npx tsc --noEmit` → 0 errors.** A build with TypeScript errors is not a finished build.
@@ -3110,6 +3169,9 @@ routine-skill — all green.
 | `src/renderer/lib/inboxWatcher.ts` | Polls that sense, matches mail to a live project, hands it to the planner. Also owns the digest ticket-ref dedup |
 | `src/renderer/lib/calendarWatcher.ts` | Forward-looking half — polls upcoming Outlook meetings, matches to a project, dedupes via `events.outlook_entry_id` |
 | `src/renderer/lib/projectTextMatch.ts` | The shared five-tier "does this text concern this project" engine both watchers use |
+| `src/renderer/lib/calendarSense.ts` | **The chat-facing calendar sense**: deterministic window resolution, the computed Outlook − Dagatal diff by `outlookEntryId`, preview-first sync. The model never computes a date or a count |
+| `src/renderer/lib/assistantSituation.ts` | The bounded assistant-state block (freshness, pending analyses/proposals, ambiguity, Dagatal, Activity) injected into the chat prompt's volatile tail |
+| `src/renderer/lib/communications/reviewNow.ts` | `review_communications` — the user-invoked run of the EXISTING pipeline, with the cap reported from the queue (never silent truncation) and Local-mode honesty |
 | `src/renderer/lib/workingSet.ts` | Ids from this conversation`s `list_*` calls, injected into the live-context tail so a follow-up turn can address a row |
 | `src/renderer/lib/toolOutcome.ts` | `wasApplied()` — did the tool change anything? **Check before composing any confirmation**; a refused write must never be announced as done |
 | `src/renderer/lib/notebookTemplates.ts` | **All notebook templates + the shared grounding frame.** Never inline a prompt in a component |

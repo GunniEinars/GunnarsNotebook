@@ -71,7 +71,7 @@
 import type { TurnIntent } from './intent';
 
 /** Verb prefixes that change something the user owns. */
-const WRITE_TOOL = /^(create|update|add|log|link|delete|reschedule|schedule|save|set)_/;
+const WRITE_TOOL = /^(create|update|add|log|link|delete|reschedule|schedule|save|set|sync)_/;
 
 export function isWriteTool(name: string): boolean {
   return WRITE_TOOL.test(name);

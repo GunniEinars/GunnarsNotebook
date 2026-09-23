@@ -30,6 +30,7 @@
 import { ipc } from './ipc';
 import { emitDataChanged } from './toolExecutor';
 import { appError } from '../store/useLogStore';
+import { formatTime } from './dateFormat';
 import type { AtlasActivity } from './bindings';
 
 export type ActivityCategory = 'mission' | 'routine' | 'watch' | 'skill' | 'system' | 'communication';
@@ -255,4 +256,50 @@ export async function loadAttentionCount(projectId?: string): Promise<number> {
 export async function acknowledgeActivity(id: string): Promise<void> {
   await ipc.atlasActivity.acknowledge(id);
   emitDataChanged({ type: 'all', action: 'write' });
+}
+
+// ── "What have you done today?" ──────────────────────────────────────────────
+
+export interface ActivityReadWindow {
+  startMs: number;
+  endMs: number;
+  /** e.g. `11.09.2026` — rendered by the caller from its own date resolution. */
+  label: string;
+}
+
+/**
+ * Render recorded Activity for a period. Only recorded rows are ever shown —
+ * an empty result says so rather than inventing a summary from conversation
+ * history, which is the one thing this surface must never do.
+ */
+export function renderActivityForUser(
+  rows: AtlasActivity[],
+  window: ActivityReadWindow,
+  projectNames: Map<string, string> = new Map(),
+  maxRows = 15,
+): string {
+  const inWindow = rows
+    .filter((r) => Number(r.createdAt) >= window.startMs && Number(r.createdAt) <= window.endMs)
+    .sort((a, b) => Number(b.createdAt) - Number(a.createdAt));
+
+  if (inWindow.length === 0) {
+    return `Atlas activity — ${window.label}: nothing recorded. No action or observation was recorded by Atlas in this period.`;
+  }
+
+  const lines = inWindow.slice(0, maxRows).map((row) => {
+    const time = formatTime(row.createdAt, '');
+    const label = activityEventLabel(String(row.eventType ?? ''));
+    const project = row.projectId ? projectNames.get(String(row.projectId)) : '';
+    const summary = String(row.summary ?? '').trim();
+    const title = String(row.title ?? '').trim();
+    const detail = title && summary && !title.includes(summary) ? `${title}: ${summary}` : title || summary;
+    return (
+      `• ${time ? `[${time}] ` : ''}${label}` +
+      (detail ? ` — ${detail}` : '') +
+      (project ? ` (${project})` : '')
+    );
+  });
+
+  const more = inWindow.length > maxRows ? `\n… and ${inWindow.length - maxRows} more.` : '';
+  return `Atlas activity — ${window.label}: ${inWindow.length} recorded.\n${lines.join('\n')}${more}`;
 }

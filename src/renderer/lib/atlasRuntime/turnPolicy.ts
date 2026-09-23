@@ -79,11 +79,13 @@ const PROJECT_SCOPED_GROUP_KEYS: ReadonlySet<string> = new Set(
  * Project-scoped writes whose NAME carries no write prefix, so
  * `isWriteOperationName` does not see them: `reschedule_project` moves task
  * dates across the dependency graph and is a write, and the schedule register
- * already claims its group key explicitly. Kept tiny and named, because the
- * alternative — a hand-kept list of every write — is the drift this repo keeps
- * deleting.
+ * already claims its group key explicitly. `sync_calendar` creates Dagatal
+ * events from Outlook and is a write by the same test — it is also refused on a
+ * review-only turn, which is the correct answer for "show me my meetings".
+ * Kept tiny and named, because the alternative — a hand-kept list of every
+ * write — is the drift this repo keeps deleting.
  */
-const PREFIXLESS_PROJECT_WRITES: ReadonlySet<string> = new Set(['reschedule_project']);
+const PREFIXLESS_PROJECT_WRITES: ReadonlySet<string> = new Set(['reschedule_project', 'sync_calendar']);
 
 /**
  * Is this tool an effect on ONE project's rows?

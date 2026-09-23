@@ -1849,6 +1849,14 @@ pub fn outlook_fetch_inbox(
 /// PAGING: `max_items` is the page size for the forward window; the returned
 /// JSON carries `truncated`/`complete` plus a `(cursor_start_ms, cursor_entry_id)`
 /// continuation, so a dense calendar is read whole rather than capped.
+///
+/// EXPLICIT WINDOW: `window_start_ms`/`window_end_ms` override the forward
+/// `days_ahead` window when both are supplied. The autonomous watcher keeps its
+/// forward window (nothing about its behaviour changes); the chat-facing calendar
+/// sense needs bounded INTERVALS — "today so far", "yesterday", an explicit
+/// range — and the underlying script has always accepted them. The renderer
+/// resolves relative phrases to epoch bounds deterministically; this command
+/// never interprets a date.
 #[command]
 pub fn outlook_fetch_calendar(
     days_ahead: Option<i64>,
@@ -1856,6 +1864,8 @@ pub fn outlook_fetch_calendar(
     cursor_start_ms: Option<i64>,
     cursor_entry_id: Option<String>,
     max_scan: Option<i64>,
+    window_start_ms: Option<i64>,
+    window_end_ms: Option<i64>,
 ) -> Result<serde_json::Value, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -1912,6 +1922,15 @@ pub fn outlook_fetch_calendar(
     }
     if let Some(cursor_id) = cursor_entry_id.as_deref().filter(|s| !s.is_empty()) {
         cmd.arg("-CursorEntryId").arg(cursor_id);
+    }
+    // Explicit bounded interval. Both bounds are required together: a lone start
+    // with no end would silently mean "start here, run to the default forward
+    // horizon", which is not the interval the caller asked for.
+    if let (Some(start), Some(end)) = (window_start_ms, window_end_ms) {
+        if end > start {
+            cmd.arg("-WindowStartMs").arg(start.to_string());
+            cmd.arg("-WindowEndMs").arg(end.to_string());
+        }
     }
 
     #[cfg(windows)]

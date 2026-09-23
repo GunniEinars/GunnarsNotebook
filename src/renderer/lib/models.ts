@@ -274,8 +274,15 @@ export interface ModePolicy {
  * before, and the guard again said so by name: the reserve moved WITH
  * DEFAULT_LOCAL_CONTEXT_CHARS, so the 2,000-char slack above it — the
  * RAG/summary budget — is unchanged.
+ *
+ * Raised 17000 -> 19500 for the assistant-senses pass: the chat catalogue gained
+ * `check_calendar`, `sync_calendar`, `review_communications` and
+ * `list_atlas_activity`, and `atlas_behaviour.md` gained the incoming-information
+ * playbook (memory → freshness → sense → ingest → analyse → report). The
+ * assembled directive measured 18,946 and the guard again named the figure.
+ * Lockstep as always: the slack stays exactly 2,000.
  */
-export const LOCAL_DIRECTIVE_RESERVE_CHARS = 17000;
+export const LOCAL_DIRECTIVE_RESERVE_CHARS = 19500;
 
 /**
  * Default local conversation budget. Must leave room for the directive above
@@ -286,10 +293,10 @@ export const LOCAL_DIRECTIVE_RESERVE_CHARS = 17000;
  * RAG/summary budget, and letting the catalogue eat it would trade the user's
  * documents for tool signatures.
  */
-export const DEFAULT_LOCAL_CONTEXT_CHARS = 19000;
+export const DEFAULT_LOCAL_CONTEXT_CHARS = 21500;
 
 /** Slider bounds in Settings -> AI. Below MIN the directive cannot fit. */
-export const LOCAL_CONTEXT_CHARS_MIN = 14000;
+export const LOCAL_CONTEXT_CHARS_MIN = 16000;
 export const LOCAL_CONTEXT_CHARS_MAX = 23000;
 
 /**

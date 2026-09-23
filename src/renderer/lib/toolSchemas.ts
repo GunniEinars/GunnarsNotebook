@@ -624,6 +624,62 @@ const CHAT_TOOLS: ToolSchema[] = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'check_calendar',
+      description:
+        'Read the OUTLOOK calendar for a period and report what is there. Use for "what meetings do I have today", "what was I in yesterday", "what is next week". Read-only: it never creates or changes anything in Outlook. For each meeting the result states whether it belongs to a project and whether it is already in Dagatal. It does NOT create anything — to add what is missing, use sync_calendar.',
+      parameters: {
+        type: 'object',
+        properties: {
+          range: {
+            type: 'string',
+            enum: ['today', 'today_so_far', 'tomorrow', 'yesterday', 'next_days', 'last_days', 'explicit'],
+            description:
+              'Which period. Default "today". Use "today_so_far" for "so far today", "last_days" for "the last N days", "explicit" with startDate/endDate for a specific range. Never compute dates yourself — the app resolves the period.',
+          },
+          days: {
+            type: 'number',
+            description: 'How many days for next_days / last_days (1–60).',
+          },
+          startDate: { type: 'string', description: 'YYYY-MM-DD, only for range "explicit".' },
+          endDate: { type: 'string', description: 'YYYY-MM-DD, only for range "explicit".' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'sync_calendar',
+      description:
+        'Compare the OUTLOOK calendar for a period with Dagatal and create what is missing. ALWAYS call this first with preview=true (the default) and show the user the computed difference — which meetings are missing and to which project they belong — then ask them to confirm. Only after the user confirms call it again with preview=false. Creation is exactly-once by Outlook identity, so nothing is ever duplicated; a meeting that cannot be safely matched to ONE project is reported, never created against a guessed project. Outlook is only ever READ; nothing is written back to Outlook.',
+      parameters: {
+        type: 'object',
+        properties: {
+          range: {
+            type: 'string',
+            enum: ['today', 'today_so_far', 'tomorrow', 'yesterday', 'next_days', 'last_days', 'explicit'],
+            description: 'Which period to sync. Default "today".',
+          },
+          days: { type: 'number', description: 'How many days for next_days / last_days (1–60).' },
+          startDate: { type: 'string', description: 'YYYY-MM-DD, only for range "explicit".' },
+          endDate: { type: 'string', description: 'YYYY-MM-DD, only for range "explicit".' },
+          preview: {
+            type: 'boolean',
+            description:
+              'Default true — reports the missing meetings without creating anything. Pass false ONLY after the user has confirmed.',
+          },
+          projectId: {
+            type: 'string',
+            description:
+              'Restrict to one project (its id). Omit to sync across all live projects. This filter never guesses: meetings belonging to another project, or to none, are reported and not created here.',
+          },
+        },
+      },
+    },
+  },
 
   // ── Notes ──────────────────────────────────────────────────────────────────
   {
@@ -1925,6 +1981,48 @@ const CHAT_TOOLS: ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'review_communications',
+      description:
+        'Review the mailbox NOW: read recent Outlook mail, record anything new, match it to projects and run the deep analysis that produces proposed project updates for approval. Use when the user asks you to check/read/review their email for new information or to look for changes in RFIs, tasks, risks or deliverables. Prefer list_communications first if the user is asking about what you already know — this tool is for an explicit fresh review. It reports honestly: how many messages were checked, how many were analysed, how many remain queued, and it says plainly when a read failed or when deep analysis is unavailable (Local mode).',
+      parameters: {
+        type: 'object',
+        properties: {
+          freshRead: {
+            type: 'boolean',
+            description:
+              'Default true — read Outlook first. Pass false only to re-run the analysis over what is already on record without touching the mailbox.',
+          },
+          maxAnalyses: {
+            type: 'number',
+            description: 'Cap on deep analyses in this run. Default 12; the remainder stays queued and is reported.',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_atlas_activity',
+      description:
+        'What Atlas actually did or noticed, from the Activity record — use for "what have you done today?", "what did you do yesterday?", "what has Atlas done on this project". Every line is a recorded action or observation; an empty result says nothing was recorded rather than inventing a summary.',
+      parameters: {
+        type: 'object',
+        properties: {
+          range: {
+            type: 'string',
+            enum: ['today', 'yesterday', 'last_days'],
+            description: 'Default "today". Use "last_days" with days for a longer period.',
+          },
+          days: { type: 'number', description: 'For "last_days" (1–60).' },
+          projectId: { type: 'string', description: 'Only this project\u2019s activity.' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'log_email',
       description:
         'File an email into the project Email Register so it becomes part of the project record and can be linked, chased and reported on. Use after fetch_inbox finds something that matters to a project.',
@@ -2475,6 +2573,11 @@ const LOCAL_TOOL_NAMES = new Set([
   'update_event',
   'delete_event',
   'list_events',
+  // The Outlook calendar sense: on-demand read + the deterministic diff/sync.
+  // Local keeps them because they are read/compute-shaped and the offline
+  // assistant must be able to answer "hvaða fundi á ég í dag?" without cloud.
+  'check_calendar',
+  'sync_calendar',
   // Notes
   'create_note',
   'update_note',
@@ -2552,6 +2655,11 @@ const LOCAL_TOOL_NAMES = new Set([
   'update_email',
   'list_emails',
   'list_communications',
+  // The user-invoked review runs the SAME pipeline the loop does; it is cloud-
+  // backed analysis with a visible cap, and on local it reports what remains
+  // pending rather than pretending. `list_atlas_activity` is a ledger read.
+  'review_communications',
+  'list_atlas_activity',
   // ── Acting later, and reasoning about consequence ─────────────────────────
   //
   // "minntu mig á að ítreka þetta á föstudaginn" is a core PM request and the

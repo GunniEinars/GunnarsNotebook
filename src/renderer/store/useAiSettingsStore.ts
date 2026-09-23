@@ -269,7 +269,7 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
     }),
     {
       name: 'gunnars-ai-settings',
-      version: 29, // v29: drop the dead background-agent settings — see below
+      version: 30, // v30: raise a stale localContextChars for the grown directive — see below
       migrate: (persistedState: any, version: number) => {
         const state = { ...AI_SETTINGS_DEFAULTS, ...persistedState };
 
@@ -491,6 +491,22 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
           delete state.backgroundAgentsEnabled;
           delete state.idleThresholdMinutes;
           console.log('[AiSettings] Migrated to v29: dropped dead background-agent settings');
+        }
+
+        // v30: the local context budget must hold the grown Atlas directive. The
+        // assistant-senses pass raised the reserve to 19,500 (the assembled
+        // directive measures 18,946), so an install still sitting on the previous
+        // 19,000 cannot fit it — every local turn would log DIRECTIVE TOO LARGE
+        // and squeeze the history to nothing. Same one-time nudge as v24: raise a
+        // stale value, leave a deliberately larger one alone.
+        if (version < 30) {
+          if (!state.localContextChars || state.localContextChars < DEFAULT_LOCAL_CONTEXT_CHARS) {
+            const prev = state.localContextChars;
+            state.localContextChars = DEFAULT_LOCAL_CONTEXT_CHARS;
+            console.log(
+              `[AiSettings] Migrated to v30: localContextChars ${prev} → ${DEFAULT_LOCAL_CONTEXT_CHARS}`
+            );
+          }
         }
 
         return state;

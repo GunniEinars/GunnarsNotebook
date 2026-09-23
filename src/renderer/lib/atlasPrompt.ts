@@ -81,6 +81,14 @@ export interface AtlasLiveContext {
    * invents them.
    */
   workingSet?: string;
+  /**
+   * The deterministic assistant-state block (`assistantSituation.ts`):
+   * freshness of each sense, pending analyses and proposals, ambiguity,
+   * today's Dagatal entries and recorded Activity. What Atlas already KNOWS,
+   * so "what's new?" can be answered from memory first instead of firing a
+   * provider read — and so a stale or failed sense is never presented as fresh.
+   */
+  situation?: string;
 }
 
 export interface AtlasPromptOptions {
@@ -114,6 +122,10 @@ function buildLiveSection(ctx: AtlasLiveContext): string {
   if (ctx.nextDays) parts.push(`Next 7 days: ${ctx.nextDays}`);
   if (ctx.currentPage) parts.push(`Gunnar is on: ${ctx.currentPage}`);
   if (ctx.liveData?.trim()) parts.push('', ctx.liveData.trim());
+  // Before workingSet and memory: what Atlas already KNOWS about the outside
+  // world decides whether a fresh read is needed at all, and a failed sense
+  // must outrank a recalled decision.
+  if (ctx.situation?.trim()) parts.push('', ctx.situation.trim());
   // Before memory: an id the model is about to write with outranks a recalled
   // decision when the budget squeezes the tail.
   if (ctx.workingSet?.trim()) parts.push('', ctx.workingSet.trim());

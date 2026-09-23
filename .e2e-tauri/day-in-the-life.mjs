@@ -20,6 +20,9 @@
  *   14:00  a deliverable is re-dated  — and the date is what the list returns
  *   15:00  a decoy lookup             — same RFI number elsewhere must not mutate
  *   16:00  Inbox / Activity           — no cross-project leakage
+ *   16:05  "what have you done?"      — answered from the Activity record
+ *   16:10  a refused sync             — an unknown project id is refused, and a
+ *                                        completion claim over it is corrected
  *   16:30  close and restart          — everything important is still there
  *
  * Run: node .e2e-tauri/day-in-the-life.mjs  (needs a release build — see README.md)
@@ -59,6 +62,16 @@ async function fakeQueue(...responses) {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ responses }),
   });
+}
+
+/**
+ * Drop anything still queued. The queue appends and the app consumes one
+ * response per turn — and a `create_*`/`update_*` turn is terminal by design
+ * (no follow-up call), so a summary queued for a turn that never asked for it
+ * leaks into the NEXT chat turn. The step that owns a turn owns its queue.
+ */
+async function fakeReset() {
+  await fetch(`${FAKE_MODEL_BASE}/__test__/reset`, { method: 'POST' });
 }
 
 async function invoke(driver, cmd, args) {
@@ -153,7 +166,15 @@ async function main() {
 
   try {
     console.log('\n[day] ── 07:50  open the application ──');
-    const shellText = await driver.executeScript('return document.body.innerText;');
+    // The mount check in `bootSession` only proves #root has text; the Dashboard
+    // can paint a beat later (WebView2), so this retries rather than racing the
+    // first frame — a flaky startup assertion would fail the whole day.
+    let shellText = '';
+    for (let attempt = 0; attempt < 10; attempt++) {
+      shellText = await driver.executeScript('return document.body.innerText;');
+      if (/Dashboard|Morgun|Atlas/i.test(shellText)) break;
+      await sleep(1000);
+    }
     check(/Dashboard|Morgun|Atlas/i.test(shellText), 'the shell rendered with real content (no white screen)');
     check(await driver.findElements(By.css('header')).then((e) => e.length > 0), 'the app header is present');
 
@@ -307,6 +328,73 @@ async function main() {
     const leaked = (inbox || []).filter((a) => a.projectId === decoy.id);
     check(leaked.length === 0, 'the Inbox projection carries no decoy rows');
 
+    console.log('\n[day] ── 16:05  Atlas reports his own day from the Activity record ──');
+    const activity = await invoke(driver, 'atlas_activity_create', {
+      data: {
+        projectId: project.id,
+        category: 'routine',
+        eventType: 'day.activity_note',
+        severity: 'info',
+        title: 'DAGUR — skráning dagsins',
+        summary: 'Dagurinn skráður í gegnum alvöru keyrslur.',
+      },
+    });
+    check(!!activity?.id, 'an Activity row exists for the assistant to report');
+    await fakeReset();
+    await fakeQueue(
+      'Sæki atburðaskrá dagsins.\n```action\n' +
+      JSON.stringify({ name: 'list_atlas_activity', args: { range: 'today' } }) + '\n```',
+      'Á dagskrá í dag: verkþáttur, RFI og fundargerð skráð í gegnum alvöru keyrslur.',
+    );
+    await openChatAndSend(driver, 'Hvað hefur þú gert í dag?');
+    let assistantDayText = await driver.executeScript('return document.body.innerText;');
+    if (!assistantDayText.includes('Á dagskrá í dag')) {
+      // A failing assertion in a chat-driven step must say WHAT the assistant
+      // answered, or the next person debugging it starts from zero.
+      console.log('[day]   chat tail:', assistantDayText.replace(/\s+/g, ' ').slice(-600));
+    }
+    check(
+      assistantDayText.includes('Á dagskrá í dag'),
+      'Atlas answered "what have you done today" from the Activity ledger'
+    );
+
+    console.log('\n[day] ── 16:10  a refusal is stated as a refusal, and a claim without a tool is corrected ──');
+
+    // (a) The model BOTH claims success and calls sync_calendar with a project id
+    //     that does not exist. The app must refuse it before any provider read,
+    //     and the user must see the refusal — never the model's claim.
+    await fakeReset();
+    await fakeQueue(
+      'Búið — bætti 1 fundi í Dagatal.\n```action\n' +
+      JSON.stringify({ name: 'sync_calendar', args: { range: 'today', preview: false, projectId: 'engin-slik-lid' } }) + '\n```',
+    );
+    await openChatAndSend(driver, 'Bættu fundunum í Dagatal fyrir verkefnið sem ég nefndi.');
+    const refusalText = await driver.executeScript('return document.body.innerText;');
+    if (!/Nothing was changed|no project has the id/.test(refusalText)) {
+      console.log('[day]   chat tail:', refusalText.replace(/\s+/g, ' ').slice(-600));
+    }
+    check(
+      /Nothing was changed|no project has the id/.test(refusalText),
+      'the refused sync said why, in the chat'
+    );
+    // The model's claim was streamed before the app replaced the turn's answer
+    // with the refusal; what the harness can assert is that the REFUSAL is what
+    // the turn concludes with, and that nothing was created. The claim guard
+    // itself is the (b) check below and `claimCheck.test.ts`.
+    const eventsAfterRefusal = await invoke(driver, 'event_list', { projectId: project.id });
+    check((eventsAfterRefusal || []).length === 0, 'the refused sync created no Dagatal event');
+
+    // (b) A completion claim with NO tool call at all is the v3.48.0 shape — the
+    //     one guard that outlives every tool-result check — and must be corrected.
+    await fakeReset();
+    await fakeQueue('Búið — bætti 2 fundum í Dagatal.');
+    await openChatAndSend(driver, 'Bættu fundunum í Dagatal.');
+    const correctedText = await driver.executeScript('return document.body.innerText;');
+    if (!correctedText.includes('Leiðrétting')) {
+      console.log('[day]   chat tail:', correctedText.replace(/\s+/g, ' ').slice(-600));
+    }
+    check(correctedText.includes('Leiðrétting'), 'a fabricated completion claim was corrected, not believed');
+
     console.log('\n[day] ── 16:30  close the app and open it again ──');
     try { await driver.quit(); } catch { /* closing */ }
     try { td.kill(); } catch { /* closing */ }
@@ -330,6 +418,11 @@ async function main() {
     check(minutesAfter.some((m) => m.id === minutes.id), 'the minutes are still there');
     const deliverablesAfter = await invoke(driver, 'deliverable_list', { projectId: project.id });
     check(deliverablesAfter.some((d) => d.id === deliverable.id), 'the deliverable is still there');
+    const activityAfter = await invoke(driver, 'atlas_activity_list', { limit: 200 });
+    check(
+      (activityAfter || []).some((a) => a.id === activity.id),
+      'the Activity the assistant reported survives the restart'
+    );
 
     console.log(`\n[day] ${failures === 0 ? '✅' : '❌'} WORKING-DAY SCENARIO ${failures === 0 ? 'PASSED' : `FAILED (${failures})`} — one session, a full day, one restart, isolated database, real IPC/SQLite/executor, scripted model only.`);
   } catch (err) {
