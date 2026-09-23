@@ -3,7 +3,7 @@
 **Build Date:** 2026-09-23
 **Version:** 3.66.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **2,555/2,555 across 143 files** (5 skipped) · Rust **158/158** (`cargo test --skip export_bindings --test-threads=1`) · `lint:ps1` clean (17 scripts) · eslint **15 errors repo-wide, all pre-existing — 0 new, 0 in any touched file** · **schema v38** (`projects.lifecycle` + audit trio + index; migration tests added, existing rows become Active) · release build via `build.ps1` → NSIS installer `Gunnars Notebook_3.66.0_x64-setup.exe` · **native harness PASSES against the built 3.66.0 binary**
+**Status:** ✅ TypeScript 0 errors · unit suite **2,555/2,555 across 143 files** (5 skipped) · Rust **158/158** (`cargo test --skip export_bindings --test-threads=1`) · `lint:ps1` clean (17 scripts) · eslint **15 errors repo-wide, all pre-existing — 0 new, 0 in any touched file** · **schema v38** (`projects.lifecycle` + audit trio + index; migration tests added, existing rows become Active) · **restore drill re-run against a COPY of the live 50 MB database** (`GNN_DRILL_DB`, three tests) → `69 tables / 6045 rows`, `0 already present, 0 REJECTED`, `migrate-then-restore PASS`, register status distributions preserved · release build via `build.ps1` → NSIS installer `Gunnars Notebook_3.66.0_x64-setup.exe` · **native harness PASSES against the built 3.66.0 binary**, including the new project-lifecycle scenario
 
 ---
 
