@@ -290,6 +290,13 @@ pub struct AppSettings {
     pub foreground_model: Option<String>,
     #[serde(rename = "openaiApiKey")]
     pub openai_api_key: Option<String>,
+    /// DeepSeek Direct credentials (schema v37). Encrypted at rest exactly like
+    /// every other provider key; never in localStorage, logs or diagnostics.
+    #[serde(rename = "deepseekApiKey")]
+    pub deepseek_api_key: Option<String>,
+    /// Canonical DeepSeek model id — `deepseek-flash` (DeepSeek-V4.1-Flash).
+    #[serde(rename = "deepseekModel")]
+    pub deepseek_model: Option<String>,
     #[serde(rename = "llamaServerBinary")]
     pub llama_server_binary: Option<String>,
     #[serde(rename = "ggufModelFolder")]

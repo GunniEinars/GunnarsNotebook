@@ -28,14 +28,24 @@ export interface AiSettings {
    * Cloud provider selection (used when aiProvider is 'hybrid' or 'openrouter').
    * 'openrouter'       = route through OpenRouter (default, backward compatible)
    * 'gemini'           = route directly to Google Gemini API
+   * 'deepseek'         = route directly to DeepSeek (OpenAI-compatible)
    * 'openai-compatible' = custom OpenAI-compatible endpoint (LM Studio, Groq, vLLM, etc.)
    * (Ollama Cloud was removed in v3.15.1 — see cloudProviderFactory.)
    */
-  cloudProvider: 'openrouter' | 'gemini' | 'openai-compatible';
+  cloudProvider: 'openrouter' | 'gemini' | 'deepseek' | 'openai-compatible';
 
   /** Base URL for custom OpenAI-compatible endpoint (e.g. http://localhost:1234/v1 or https://api.openai.com/v1) */
   customEndpointUrl: string;
-  /** API key for custom OpenAI-compatible endpoint (can be empty string for local servers) */
+  /**
+   * API key for the custom OpenAI-compatible endpoint (empty for local servers).
+   *
+   * IN MEMORY ONLY. The durable home is the encrypted `openai_api_key` column in
+   * the settings row; this store field exists so the adapter and the Settings
+   * form have a synchronous value, and it is hydrated from the DB at boot by
+   * `initCloudServicesFromDB`. Persist migration v31 removes any copy an older
+   * build wrote into localStorage — a real key in browser storage is exactly
+   * what the credential rule forbids (can be empty string for local servers).
+   */
   customEndpointApiKey: string;
   /** Model name to send to the custom endpoint (e.g. gpt-4o, llama-3-8b, phi-4) */
   customEndpointModel: string;
@@ -269,7 +279,7 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
     }),
     {
       name: 'gunnars-ai-settings',
-      version: 30, // v30: raise a stale localContextChars for the grown directive — see below
+      version: 31, // v31: clear a persisted custom-endpoint key (durable home is the encrypted settings row)
       migrate: (persistedState: any, version: number) => {
         const state = { ...AI_SETTINGS_DEFAULTS, ...persistedState };
 
@@ -506,6 +516,19 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
             console.log(
               `[AiSettings] Migrated to v30: localContextChars ${prev} → ${DEFAULT_LOCAL_CONTEXT_CHARS}`
             );
+          }
+        }
+
+        // v31: the custom OpenAI-compatible endpoint key must not live in
+        // localStorage. The durable, encrypted home is the settings row's
+        // `openai_api_key` column (`settings_update`/`settings_get`), and boot
+        // hydration puts it back into this store in memory. Deleting the
+        // persisted copy is the point of the migration; the field itself stays
+        // (defaults to '') so the adapter and form keep working.
+        if (version < 31) {
+          if (state.customEndpointApiKey) {
+            state.customEndpointApiKey = '';
+            console.log('[AiSettings] Migrated to v31: removed the custom endpoint key from localStorage');
           }
         }
 

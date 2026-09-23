@@ -222,20 +222,27 @@ describe('cloudProviderFactory — a streamed request reports its real duration'
     expect(src).not.toContain('async () => ({ response: responseText, model })');
   });
 
-  it('both adapters measure wall-clock across the stream', () => {
+  it('every streaming adapter measures wall-clock across the stream', () => {
+    // The count is DERIVED from the record calls themselves, not hard-coded:
+    // this pass added the DeepSeek and OpenAI-compatible adapters, and a guard
+    // pinned to "2" would have to be edited for every new provider — which is
+    // how a guard gets weakened instead of followed. The invariant: every
+    // `recordStreamPerformance` call must be fed a real wall-clock measurement.
+    const recordCalls = src.match(/recordStreamPerformance\(\{/g) ?? [];
+    expect(recordCalls.length).toBeGreaterThanOrEqual(2);
     const started = src.match(/const startedAt = Date\.now\(\);/g) ?? [];
-    expect(started.length).toBe(2);
+    expect(started.length).toBe(recordCalls.length);
     const recorded = src.match(/responseTimeMs: Date\.now\(\) - startedAt/g) ?? [];
-    expect(recorded.length).toBe(2);
+    expect(recorded.length).toBe(recordCalls.length);
   });
 
   it('a stream that threw is recorded once, as a failure', () => {
     // The old shape recorded success from a `finally` and then failure from the
-    // outer catch — two contradictory rows for one request.
+    // outer catch — two contradictory rows for one request. Every record call
+    // carries its captured error, so a throw produces exactly one row.
     const recordCalls = src.match(/recordStreamPerformance\(\{/g) ?? [];
-    expect(recordCalls.length).toBe(2);
     const errorField = src.match(/error: failure,/g) ?? [];
-    expect(errorField.length).toBe(2);
+    expect(errorField.length).toBe(recordCalls.length);
   });
 });
 

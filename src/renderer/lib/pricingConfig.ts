@@ -153,6 +153,45 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
         lastUpdated: '2024-12-26'
     },
 
+    // ── DeepSeek Direct ──────────────────────────────────────────────────────
+    //
+    // `deepseek-flash` = DeepSeek-V4.1-Flash. Pricing is time-of-day: off-peak
+    // is half of peak, and peak is 01:00–04:00 + 06:00–10:00 UTC Mon–Fri. The
+    // entries below are OFF-PEAK, so a peak-hour turn is costed at half its
+    // true price — stated rather than hidden, because a single blended average
+    // would be a fabricated number. Cache-hit input ($0.003/M off-peak) is not
+    // requested or read by the app yet, so input is priced as a cache MISS, the
+    // conservative direction.
+    // Source: https://api-docs.deepseek.com/quick_start/pricing, read 2026-09-23.
+    'deepseek:deepseek-flash': {
+        inputPer1k: 0.00015,
+        outputPer1k: 0.0006,
+        currency: 'USD',
+        lastUpdated: '2026-09-23'
+    },
+
+    // ── Z.ai GLM on OpenRouter ───────────────────────────────────────────────
+    //
+    // The exact PINNED benchmark model. The sibling ids are NOT the same thing:
+    // `~z-ai/glm-flash-latest` is a moving alias and `z-ai/glm-5.3-flash:batch`
+    // is a routing variant. Source:
+    // https://openrouter.ai/api/v1/models, read 2026-09-23.
+    'openrouter:z-ai/glm-5.3-flash': {
+        inputPer1k: 0.00015,
+        outputPer1k: 0.0005,
+        currency: 'USD',
+        lastUpdated: '2026-09-23'
+    },
+    // DeepSeek V4.1 Flash as served BY OpenRouter (the host-difference arm of
+    // the benchmark). Note the OpenRouter id is `deepseek/deepseek-v4.1-flash`;
+    // there is no `deepseek/deepseek-flash` on OpenRouter.
+    'openrouter:deepseek/deepseek-v4.1-flash': {
+        inputPer1k: 0.0001,
+        outputPer1k: 0.0005,
+        currency: 'USD',
+        lastUpdated: '2026-09-23'
+    },
+
     // Ollama Models (Free - no cost)
     // Local main model (llama-server, not Ollama — but keyed under the local provider
     // so cost tracking resolves it explicitly rather than via the cheapest-match fallback).

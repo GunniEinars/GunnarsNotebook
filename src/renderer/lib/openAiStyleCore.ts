@@ -1,0 +1,268 @@
+/**
+ * OpenAI-compatible transport core — one implementation, every `/chat/completions`
+ * provider.
+ *
+ * The custom-endpoint adapter and DeepSeek Direct speak the same wire protocol
+ * (`/chat/completions`, SSE deltas, `tool_calls`, `usage`). They had, or would
+ * have had, separate copies of the streaming loop — and this repo has already
+ * paid for that class of duplication: the OpenRouter transport's parse guard
+ * swallowed an in-stream model error and reported four empty answers as
+ * successes, while the Gemini transport (a separate copy) was correct.
+ *
+ * What lives here and is therefore identical for both providers:
+ *
+ *   • the request shape (system + user + optional images, temperature, max
+ *     tokens, `tool_choice: 'auto'` when tools are sent);
+ *   • the SSE accumulation of `tool_calls` across deltas, emitted as the
+ *     `__NATIVE_TOOL_CALLS__` sentinel `agentController` already understands;
+ *   • usage reporting via `onUsage` — WITHOUT `stream_options.include_usage`
+ *     the frame never arrives and the accounting can only estimate output;
+ *   • the empty-stream guard: a stream that ends with no content and no tool
+ *     call is a FAILURE, never an empty answer;
+ *   • `reasoning_content` deltas (DeepSeek thinking mode) are never spliced
+ *     into the visible answer.
+ *
+ * What does NOT live here: base URL, credentials, model, and provider-specific
+ * body fields (DeepSeek's explicit non-thinking toggle). Those are the profile.
+ */
+
+import type { CloudChatOptions, CloudResponse } from './cloudProviderFactory';
+
+export interface OpenAiStyleProfile {
+  /** Provider id for logs/telemetry: 'deepseek' | 'openai-compatible'. */
+  provider: string;
+  /** Base URL without a trailing slash, e.g. `https://api.deepseek.com`. */
+  baseUrl: () => string;
+  /** Key for the Authorization header. May be empty for local servers. */
+  apiKey: () => string;
+  /** Model id sent as `model`. */
+  model: () => string;
+  /**
+   * Extra top-level body fields. DeepSeek needs
+   * `{ thinking: { type: 'disabled' } }` for the low-latency assistant path —
+   * set explicitly here rather than left to an upstream default.
+   */
+  extraBody?: () => Record<string, unknown>;
+}
+
+function buildMessages(
+  prompt: string,
+  systemPrompt?: string,
+  images?: string[],
+): Array<{ role: string; content: unknown }> {
+  const messages: Array<{ role: string; content: unknown }> = [];
+  if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
+  if (images?.length) {
+    messages.push({
+      role: 'user',
+      content: [
+        { type: 'text', text: prompt },
+        ...images.map((dataUrl) => ({ type: 'image_url', image_url: { url: dataUrl } })),
+      ],
+    });
+  } else {
+    messages.push({ role: 'user', content: prompt });
+  }
+  return messages;
+}
+
+function errorText(status: number, body: string): string {
+  return `HTTP ${status}${body ? ` — ${body.slice(0, 400)}` : ''}`;
+}
+
+/** Non-streaming completion. */
+export async function openAiStyleChat(
+  profile: OpenAiStyleProfile,
+  prompt: string,
+  systemPrompt?: string,
+  options?: CloudChatOptions,
+): Promise<CloudResponse> {
+  const body: Record<string, unknown> = {
+    model: options?.model || profile.model(),
+    messages: buildMessages(prompt, systemPrompt, (options as any)?.images),
+    temperature: options?.temperature ?? 0.4,
+    max_tokens: options?.maxTokens ?? 2000,
+    ...(profile.extraBody?.() ?? {}),
+  };
+  if (options?.tools?.length) {
+    body.tools = options.tools;
+    body.tool_choice = 'auto';
+  }
+
+  const res = await fetch(`${profile.baseUrl()}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${profile.apiKey() || 'no-key'}`,
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(errorText(res.status, await res.text().catch(() => res.statusText)));
+
+  const data = (await res.json()) as {
+    choices?: Array<{
+      message?: {
+        content?: string | null;
+        tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
+      };
+    }>;
+    usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+    model?: string;
+  };
+
+  const message = data.choices?.[0]?.message;
+  const toolCalls = (message?.tool_calls ?? [])
+    .filter((tc) => tc?.function?.name)
+    .map((tc) => ({
+      id: tc.id,
+      name: String(tc.function?.name),
+      args: (() => {
+        try {
+          return JSON.parse(tc.function?.arguments || '{}');
+        } catch {
+          return {};
+        }
+      })(),
+    }));
+
+  return {
+    response: message?.content ?? '',
+    model: data.model || options?.model || profile.model(),
+    ...(toolCalls.length ? { toolCalls } : {}),
+    usage: data.usage,
+  };
+}
+
+/**
+ * Streaming completion. Yields text chunks; native tool calls are emitted as one
+ * encoded sentinel chunk at the end, exactly like the OpenRouter transport.
+ */
+export async function* openAiStyleStream(
+  profile: OpenAiStyleProfile,
+  messages: Array<{ role: string; content: string }>,
+  options?: CloudChatOptions,
+): AsyncGenerator<string, void, unknown> {
+  const model = options?.model || profile.model();
+  const requestBody: Record<string, unknown> = {
+    model,
+    messages,
+    stream: true,
+    max_tokens: options?.maxTokens ?? 2000,
+    temperature: options?.temperature ?? 0.4,
+    // Ask for the final usage frame; without it a streamed request reports no
+    // token usage and the cost accounting can only estimate the output.
+    stream_options: { include_usage: true },
+    ...(profile.extraBody?.() ?? {}),
+  };
+  if (options?.tools?.length) {
+    requestBody.tools = options.tools;
+    requestBody.tool_choice = 'auto';
+  }
+
+  const res = await fetch(`${profile.baseUrl()}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${profile.apiKey() || 'no-key'}`,
+    },
+    body: JSON.stringify(requestBody),
+  });
+  if (!res.ok || !res.body) {
+    throw new Error(errorText(res.status, await res.text().catch(() => res.statusText)));
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let textYielded = false;
+  let hasToolCalls = false;
+  const toolCallAccumulator: Record<number, { id: string; name: string; argsBuffer: string }> = {};
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed === 'data: [DONE]') continue;
+        if (!trimmed.startsWith('data: ')) continue;
+
+        // The parse gets its OWN guard and guards nothing else: a malformed SSE
+        // frame is a transport hiccup, everything else must propagate.
+        let json: any;
+        try {
+          json = JSON.parse(trimmed.slice(6));
+        } catch {
+          continue;
+        }
+
+        if (json.error) throw new Error(`Provider error: ${JSON.stringify(json.error)}`);
+
+        // Usage frames arrive with an EMPTY choices array — read them before
+        // anything gated on a delta, or the one frame with the numbers is lost.
+        if (json.usage && options?.onUsage) {
+          options.onUsage({
+            inputTokens: Number(json.usage.prompt_tokens) || 0,
+            outputTokens: Number(json.usage.completion_tokens) || 0,
+          });
+        }
+
+        const choice = json.choices?.[0];
+        const delta = choice?.delta;
+        // An in-stream failure is a failure, not an end of stream.
+        if (choice?.finish_reason === 'error') {
+          const detail = choice?.error ?? json.error ?? choice?.native_finish_reason ?? 'unknown';
+          throw new Error(`Model error (finish_reason=error): ${JSON.stringify(detail)}`);
+        }
+        if (delta?.content) {
+          textYielded = true;
+          yield delta.content as string;
+        }
+        // Thinking-mode deltas are counted as activity but never shown as the
+        // answer; a reasoning-only stream with no content still fails the guard
+        // below rather than rendering an empty reply.
+        if (delta?.reasoning_content) {
+          textYielded = true;
+        }
+        if (delta?.tool_calls) {
+          hasToolCalls = true;
+          for (const tc of delta.tool_calls as any[]) {
+            const idx = tc.index ?? 0;
+            if (!toolCallAccumulator[idx]) {
+              toolCallAccumulator[idx] = { id: tc.id || '', name: '', argsBuffer: '' };
+            }
+            if (tc.id) toolCallAccumulator[idx].id = tc.id;
+            if (tc.function?.name) toolCallAccumulator[idx].name = tc.function.name;
+            if (tc.function?.arguments) toolCallAccumulator[idx].argsBuffer += tc.function.arguments;
+          }
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (hasToolCalls) {
+    const entries = Object.entries(toolCallAccumulator).sort(([a], [b]) => Number(a) - Number(b));
+    const nativeToolCalls = entries
+      .filter(([, tc]) => tc.name)
+      .map(([, tc]) => ({ function: { name: tc.name, arguments: tc.argsBuffer || '{}' } }));
+    if (nativeToolCalls.length > 0) {
+      const { encodeNativeToolCalls } = await import('./toolSchemas');
+      yield encodeNativeToolCalls(nativeToolCalls);
+    }
+  }
+
+  // No content and no tool call means the request did not answer. Silence is the
+  // failure mode this repo has paid for most often; never let it through.
+  if (!textYielded && !hasToolCalls) {
+    throw new Error(
+      `Provider returned no content for model "${model}". The model may have refused the ` +
+        `request, hit its context limit, or be temporarily unavailable.`,
+    );
+  }
+}

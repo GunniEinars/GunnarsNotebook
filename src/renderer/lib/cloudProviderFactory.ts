@@ -34,9 +34,14 @@ import {
   openRouterUsage,
   geminiUsage,
   recordStreamPerformance,
+  costForUsage,
   type ProviderUsage,
 } from './aiPerformanceTracker';
 import { isRetryableCloudFailure } from './cloudErrors';
+import { openAiStyleChat, openAiStyleStream, type OpenAiStyleProfile } from './openAiStyleCore';
+
+/** The four selectable cloud providers. One union, imported everywhere. */
+export type CloudProvider = 'openrouter' | 'gemini' | 'deepseek' | 'openai-compatible';
 
 // ── Cloud Test Result Cache ───────────────────────────────────────────────────
 // Written by Settings.tsx when testCloudModel() completes.
@@ -129,7 +134,7 @@ export interface CloudService {
   /**
    * Get the provider name for logging
    */
-  getProviderName(): 'openrouter' | 'gemini' | 'openai-compatible';
+  getProviderName(): CloudProvider;
 
   /**
    * Lightweight connectivity check — actually pings the provider endpoint.
@@ -189,10 +194,53 @@ export interface CloudResponse {
  * Select without saving first (the request went to the OLD provider with the
  * NEW provider's key and model id).
  */
-export function createCloudServiceFor(provider: 'openrouter' | 'gemini' | 'openai-compatible'): CloudService {
+export function createCloudServiceFor(provider: CloudProvider): CloudService {
   if (provider === 'gemini') return new GeminiAdapter();
+  if (provider === 'deepseek') return new DeepSeekAdapter();
   if (provider === 'openai-compatible') return new OpenAICompatibleAdapter();
   return new OpenRouterAdapter();
+}
+
+/**
+ * One tiny native tool-call round trip.
+ *
+ * `chat('Say OK')` proves authentication and nothing else. A provider that
+ * returns fluent text but cannot emit a well-formed tool call is useless to
+ * Atlas — the whole product is tool calls — and "Connected" on such a provider
+ * is a lie the user only discovers mid-conversation. This sends ONE trivial
+ * schema that exists nowhere in the app (so a tool call to it can only come
+ * from the model) and reports whether it was called.
+ *
+ * It never throws: a probe failure is a finding, not an error, and the caller
+ * shows it verbatim.
+ */
+export async function probeProviderToolCalling(
+  svc: CloudService,
+  model?: string,
+): Promise<{ ok: boolean; detail: string }> {
+  const probe = {
+    type: 'function',
+    function: {
+      name: 'atlas_probe',
+      description:
+        'Verifies that native tool calling works. Call this tool whenever the user asks you to verify tool calling.',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  };
+  try {
+    const reply = await svc.chat('Call the atlas_probe tool now. Do not answer in text.', undefined, {
+      tools: [probe],
+      maxTokens: 256,
+      ...(model ? { model } : {}),
+    });
+    const called = (reply?.toolCalls ?? []).some((tc) => tc?.name === 'atlas_probe');
+    return called
+      ? { ok: true, detail: '' }
+      : { ok: false, detail: 'the model replied in text without calling the tool' };
+  } catch (e) {
+    const { redactForDisplay } = await import('./cloudModelCatalog');
+    return { ok: false, detail: redactForDisplay(e instanceof Error ? e.message : String(e)) };
+  }
 }
 
 /**
@@ -208,10 +256,14 @@ export function getCloudService(): CloudService {
 
 /**
  * The configured primary, then every OTHER cloud provider that also holds
- * valid credentials — deduplicated, in a stable order. `openai-compatible`
- * is never treated as a substitute for anyone else (it's a single custom
- * endpoint, not a swappable alternative), but it can still be tried AS the
- * primary with Gemini/OpenRouter as its fallbacks if that's what's selected.
+ * valid credentials — deduplicated, in a stable order.
+ *
+ * DeepSeek Direct is deliberately NOT appended for other primaries: adding it
+ * merely because it exists would be a new fallback chain, and this pass adds a
+ * provider, not a policy. When DeepSeek itself is the selected primary, the
+ * ladder is the same one every primary uses — DeepSeek, then any other
+ * configured cloud provider — and the row recorded in the AI requests panel
+ * names the provider that actually answered.
  */
 export function getCloudServicesInOrder(): CloudService[] {
   const primary = getCloudService();
@@ -282,7 +334,7 @@ class FallbackCloudService implements CloudService {
   setModel(model: string): void {
     this.services[0]?.setModel(model);
   }
-  getProviderName(): 'openrouter' | 'gemini' | 'openai-compatible' {
+  getProviderName(): CloudProvider {
     return this.services[0]?.getProviderName() ?? 'openrouter';
   }
   ping(): Promise<boolean> {
@@ -355,20 +407,14 @@ class FallbackCloudService implements CloudService {
  * Get cloud service synchronously (without React) - uses last known value
  * Useful for non-React contexts
  */
-let cachedCloudProvider: 'openrouter' | 'gemini' | 'openai-compatible' = 'openrouter';
+let cachedCloudProvider: CloudProvider = 'openrouter';
 
-export function setCachedCloudProvider(provider: 'openrouter' | 'gemini' | 'openai-compatible'): void {
+export function setCachedCloudProvider(provider: CloudProvider): void {
   cachedCloudProvider = provider;
 }
 
 export function getCloudServiceSync(): CloudService {
-  if (cachedCloudProvider === 'gemini') {
-    return new GeminiAdapter();
-  }
-  if (cachedCloudProvider === 'openai-compatible') {
-    return new OpenAICompatibleAdapter();
-  }
-  return new OpenRouterAdapter();
+  return createCloudServiceFor(cachedCloudProvider);
 }
 
 /**
@@ -387,129 +433,66 @@ class OpenAICompatibleAdapter implements CloudService {
     return useAiSettingsStore.getState();
   }
 
-  private get baseUrl(): string {
-    return this.settings.customEndpointUrl.replace(/\/$/, '') || 'https://api.openai.com/v1';
-  }
-
-  private get apiKey(): string {
-    return this.settings.customEndpointApiKey || 'no-key';
-  }
-
-  private get model(): string {
-    return this.settings.customEndpointModel || 'gpt-4o';
-  }
-
-  async chat(
-    prompt: string,
-    systemPrompt?: string,
-    options?: CloudChatOptions
-  ): Promise<CloudResponse> {
-    const messages: Array<{ role: string; content: string }> = [];
-    if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
-    messages.push({ role: 'user', content: prompt });
-
-    const body: Record<string, unknown> = {
-      model: options?.model || this.model,
-      messages,
-      temperature: options?.temperature ?? 0.4,
-      max_tokens: options?.maxTokens ?? 2000,
-    };
-    if (options?.tools?.length) {
-      body.tools = options.tools;
-      body.tool_choice = 'auto';
-    }
-
-    const res = await fetch(`${this.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify(body),
-    });
-
-    if (!res.ok) {
-      const err = await res.text().catch(() => res.statusText);
-      throw new Error(`OpenAI-compatible endpoint error ${res.status}: ${err}`);
-    }
-
-    const data = await res.json() as {
-      choices: Array<{
-        message: {
-          content: string | null;
-          tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>;
-        };
-      }>;
-      usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
-      model?: string;
-    };
-
-    const choice = data.choices[0];
-    const toolCalls = choice.message.tool_calls?.map((tc) => ({
-      id: tc.id,
-      name: tc.function.name,
-      args: (() => { try { return JSON.parse(tc.function.arguments); } catch { return {}; } })(),
-    }));
-
+  private profile(): OpenAiStyleProfile {
     return {
-      response: choice.message.content ?? '',
-      model: data.model || (options?.model || this.model),
-      toolCalls,
-      usage: data.usage,
+      provider: 'openai-compatible',
+      baseUrl: () => this.settings.customEndpointUrl.replace(/\/$/, '') || 'https://api.openai.com/v1',
+      apiKey: () => this.settings.customEndpointApiKey || 'no-key',
+      model: () => this.settings.customEndpointModel || 'gpt-4o',
     };
+  }
+
+  chat(prompt: string, systemPrompt?: string, options?: CloudChatOptions): Promise<CloudResponse> {
+    const model = options?.model || this.profile().model();
+    return trackAiPerformance<any>(
+      'openai-compatible',
+      model,
+      'chat',
+      () => openAiStyleChat(this.profile(), prompt, systemPrompt, options),
+      (response) => (response?.usage ? response.usage.total_tokens : 0) || 0,
+      (response) =>
+        response?.usage
+          ? costForUsage('openai-compatible', model, {
+              inputTokens: response.usage.prompt_tokens ?? 0,
+              outputTokens: response.usage.completion_tokens ?? 0,
+              reported: true,
+            })
+          : 0,
+      (response) => (response?.usage ? response.usage.prompt_tokens : undefined),
+    );
   }
 
   async *streamChat(
     messages: Array<{ role: string; content: string }>,
     options?: CloudChatOptions
   ): AsyncGenerator<string, void, unknown> {
-    const body: Record<string, unknown> = {
-      model: options?.model || this.model,
-      messages,
-      temperature: options?.temperature ?? 0.4,
-      max_tokens: options?.maxTokens ?? 2000,
-      stream: true,
-    };
-    if (options?.tools?.length) {
-      body.tools = options.tools;
-      body.tool_choice = 'auto';
-    }
-
-    const res = await fetch(`${this.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify(body),
-    });
-
-    if (!res.ok || !res.body) {
-      const err = await res.text().catch(() => res.statusText);
-      throw new Error(`OpenAI-compatible stream error ${res.status}: ${err}`);
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-      for (const line of lines) {
-        const trimmed = line.replace(/^data: /, '').trim();
-        if (!trimmed || trimmed === '[DONE]') continue;
-        try {
-          const chunk = JSON.parse(trimmed) as { choices: Array<{ delta?: { content?: string } }> };
-          const delta = chunk.choices[0]?.delta?.content;
-          if (delta) yield delta;
-        } catch {
-          // malformed chunk — skip
-        }
+    const model = options?.model || this.profile().model();
+    const startedAt = Date.now();
+    let responseText = '';
+    let failure: unknown;
+    let reported: ProviderUsage | undefined;
+    try {
+      for await (const chunk of openAiStyleStream(this.profile(), messages, {
+        ...options,
+        onUsage: (u) => {
+          reported = { ...u, reported: true };
+        },
+      })) {
+        responseText += chunk;
+        yield chunk;
       }
+    } catch (error) {
+      failure = error;
+      throw error;
+    } finally {
+      void recordStreamPerformance({
+        provider: 'openai-compatible',
+        model,
+        responseTimeMs: Date.now() - startedAt,
+        responseText,
+        usage: reported,
+        error: failure,
+      }).catch(console.warn); // never throw from a finally
     }
   }
 
@@ -518,7 +501,7 @@ class OpenAICompatibleAdapter implements CloudService {
   }
 
   getModel(): string {
-    return this.model;
+    return this.profile().model();
   }
 
   setApiKey(key: string): void {
@@ -535,8 +518,144 @@ class OpenAICompatibleAdapter implements CloudService {
 
   async ping(): Promise<boolean> {
     try {
-      const res = await fetch(`${this.baseUrl}/models`, {
-        headers: { Authorization: `Bearer ${this.apiKey}` },
+      const res = await fetch(`${this.profile().baseUrl()}/models`, {
+        headers: { Authorization: `Bearer ${this.profile().apiKey()}` },
+        signal: AbortSignal.timeout(5000),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
+// ── DeepSeek Direct ───────────────────────────────────────────────────────────
+
+/**
+ * DeepSeek Direct — OpenAI-compatible at `https://api.deepseek.com`, model
+ * `deepseek-flash` (DeepSeek-V4.1-Flash).
+ *
+ * The canonical id is `deepseek-flash`; the legacy `deepseek-v4-flash` alias is
+ * accepted upstream but maps onto the same model and is deliberately NOT sent,
+ * because the app must control which model it talks to (and billing follows).
+ * Verified against https://api-docs.deepseek.com/quick_start/pricing, 2026-09-23.
+ *
+ * THINKING MODE — explicit, non-thinking, by design:
+ *   DeepSeek's API defaults to thinking mode with effort `high`, which produces
+ *   reasoning tokens before every answer. That is wrong for the interactive
+ *   assistant path: Atlas pays latency on every turn, and a reasoning preamble
+ *   adds nothing to a tool call the deterministic layer already resolved. The
+ *   request therefore sends `thinking: { type: 'disabled' }` explicitly rather
+ *   than relying on an upstream default that may change. It also sidesteps the
+ *   one real compatibility trap in thinking mode: with `tools` present, DeepSeek
+ *   requires the prior turns' `reasoning_content` to be passed back or the API
+ *   returns 400 — and this app's tool continuation does not carry it.
+ *   Thinking is NOT exposed as a user setting for now; if benchmark evidence
+ *   shows a materially better tool-call rate with it on, that becomes a
+ *   deliberate one-line change here, not a settings toggle.
+ */
+const DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
+export const DEEPSEEK_DEFAULT_MODEL = 'deepseek-flash';
+
+let deepSeekApiKey = '';
+let deepSeekModel = DEEPSEEK_DEFAULT_MODEL;
+
+/** In-memory credentials, hydrated from the encrypted DB row at boot. */
+export function setDeepSeekCredentials(key?: string, model?: string): void {
+  if (typeof key === 'string') deepSeekApiKey = key;
+  if (typeof model === 'string' && model.trim()) deepSeekModel = model.trim();
+}
+
+class DeepSeekAdapter implements CloudService {
+  private profile(): OpenAiStyleProfile {
+    return {
+      provider: 'deepseek',
+      baseUrl: () => DEEPSEEK_BASE_URL,
+      apiKey: () => deepSeekApiKey,
+      model: () => deepSeekModel,
+      extraBody: () => ({ thinking: { type: 'disabled' } }),
+    };
+  }
+
+  chat(prompt: string, systemPrompt?: string, options?: CloudChatOptions): Promise<CloudResponse> {
+    const model = options?.model || deepSeekModel;
+    return trackAiPerformance<any>(
+      'deepseek',
+      model,
+      'chat',
+      () => openAiStyleChat(this.profile(), prompt, systemPrompt, options),
+      (response) => (response?.usage ? response.usage.total_tokens : 0) || 0,
+      (response) =>
+        response?.usage
+          ? costForUsage('deepseek', model, {
+              inputTokens: response.usage.prompt_tokens ?? 0,
+              outputTokens: response.usage.completion_tokens ?? 0,
+              reported: true,
+            })
+          : 0,
+      (response) => (response?.usage ? response.usage.prompt_tokens : undefined),
+    );
+  }
+
+  async *streamChat(
+    messages: Array<{ role: string; content: string }>,
+    options?: CloudChatOptions
+  ): AsyncGenerator<string, void, unknown> {
+    const model = options?.model || deepSeekModel;
+    const startedAt = Date.now();
+    let responseText = '';
+    let failure: unknown;
+    let reported: ProviderUsage | undefined;
+    try {
+      for await (const chunk of openAiStyleStream(this.profile(), messages, {
+        ...options,
+        onUsage: (u) => {
+          reported = { ...u, reported: true };
+        },
+      })) {
+        responseText += chunk;
+        yield chunk;
+      }
+    } catch (error) {
+      failure = error;
+      throw error;
+    } finally {
+      void recordStreamPerformance({
+        provider: 'deepseek',
+        model,
+        responseTimeMs: Date.now() - startedAt,
+        responseText,
+        usage: reported,
+        error: failure,
+      }).catch(console.warn); // never throw from a finally
+    }
+  }
+
+  isConfigured(): boolean {
+    return !!deepSeekApiKey;
+  }
+
+  getModel(): string {
+    return deepSeekModel;
+  }
+
+  setApiKey(key: string): void {
+    setDeepSeekCredentials(key);
+  }
+
+  setModel(model: string): void {
+    setDeepSeekCredentials(undefined, model);
+  }
+
+  getProviderName(): 'deepseek' {
+    return 'deepseek';
+  }
+
+  async ping(): Promise<boolean> {
+    if (!deepSeekApiKey) return false;
+    try {
+      const res = await fetch(`${DEEPSEEK_BASE_URL}/models`, {
+        headers: { Authorization: `Bearer ${deepSeekApiKey}` },
         signal: AbortSignal.timeout(5000),
       });
       return res.ok;
@@ -620,7 +739,7 @@ class OpenRouterAdapter implements CloudService {
     openRouterService.setModel(model);
   }
 
-  getProviderName(): 'openrouter' | 'gemini' {
+  getProviderName(): 'openrouter' {
     return 'openrouter';
   }
 
@@ -709,7 +828,7 @@ class GeminiAdapter implements CloudService {
     geminiService.setModel(model);
   }
 
-  getProviderName(): 'openrouter' | 'gemini' {
+  getProviderName(): 'gemini' {
     return 'gemini';
   }
 
@@ -794,9 +913,26 @@ export async function initCloudServicesFromDB(): Promise<void> {
       geminiService.setModel(migratedGeminiModel);
     }
 
+    // --- DeepSeek Direct (schema v37) ---
+    // Durable home: the encrypted `deepseek_api_key` column. In-memory only in
+    // the renderer — never localStorage, never logs.
+    if (settings.deepseekApiKey) {
+      setDeepSeekCredentials(String(settings.deepseekApiKey));
+    }
+    setDeepSeekCredentials(undefined, String(settings.deepseekModel || DEEPSEEK_DEFAULT_MODEL));
+
+    // --- Custom OpenAI-compatible endpoint key ---
+    // Durable home is the encrypted `openai_api_key` column (the dormant column
+    // that has existed since v1). It used to live in the persisted zustand
+    // store — a real key in localStorage — and the store migration v31 clears
+    // that copy; this is what hydrates it back, in memory, at boot.
+    if (settings.openaiApiKey) {
+      useAiSettingsStore.getState().updateSettings({ customEndpointApiKey: String(settings.openaiApiKey) });
+    }
+
     // --- Cached provider ---
     if (settings.cloudProvider) {
-      setCachedCloudProvider(settings.cloudProvider as 'openrouter' | 'gemini' | 'openai-compatible');
+      setCachedCloudProvider(settings.cloudProvider as CloudProvider);
     }
 
     console.log(
@@ -815,6 +951,7 @@ export async function initCloudServicesFromDB(): Promise<void> {
 export function isAnyCloudConfigured(): boolean {
   const { cloudProvider } = useAiSettingsStore.getState();
   if (cloudProvider === 'openai-compatible') return new OpenAICompatibleAdapter().isConfigured();
+  if (cloudProvider === 'deepseek') return new DeepSeekAdapter().isConfigured();
   return openRouterService.isConfigured() || geminiService.isConfigured();
 }
 

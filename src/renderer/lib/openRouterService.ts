@@ -191,14 +191,10 @@ class OpenRouterService {
 
   setApiKey(key: string) {
     this.apiKey = key;
-    console.log(
-      '[OpenRouterService] API key set | key length:',
-      key?.length ?? 0,
-      '| key prefix:',
-      key?.substring(0, 15) ?? 'N/A',
-      '| stack:',
-      new Error().stack?.split('\n').slice(2, 5).join(' | ')
-    );
+    // Never log the key, not even a prefix: a key fragment is still a key
+    // fragment, and it ends up in the in-app log viewer, console captures and
+    // the user's support screenshots. Presence and length only.
+    console.log('[OpenRouterService] API key set | present:', !!key, '| length:', key?.length ?? 0);
   }
 
   setModel(model: string) {
@@ -371,14 +367,8 @@ class OpenRouterService {
     }
 
     console.log('[OpenRouterService] Streaming request to model:', model);
-    console.log(
-      '[OpenRouterService] API key present:',
-      !!this.apiKey,
-      '| key length:',
-      this.apiKey?.length ?? 0,
-      '| key prefix:',
-      this.apiKey?.substring(0, 10) ?? 'N/A'
-    );
+    // Presence and length only — never a key prefix (see setApiKey).
+    console.log('[OpenRouterService] API key present:', !!this.apiKey, '| length:', this.apiKey?.length ?? 0);
 
     const response = await fetch(`${this.baseUrl}/chat/completions`, {
       method: 'POST',

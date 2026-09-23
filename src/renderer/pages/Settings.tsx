@@ -71,19 +71,19 @@ import { useLogStore, type LogLevel } from '../store/useLogStore';
 import { formatDateTime, formatTime } from '../lib/dateFormat';
 import { explainCloudFailure, isFreeOpenRouterModel } from '../lib/cloudErrors';
 import { formatNumber } from '../lib/currencyFormat';
-
-/** A model offered by the selected cloud provider. */
-interface CloudModelOption {
-  id: string;
-  label: string;
-  free: boolean;
-  /** USD per million prompt tokens, when the provider states it. */
-  promptPerM: number | null;
-}
+import {
+  fetchCloudCatalog,
+  searchCatalog,
+  type CatalogProvider,
+  type CloudModelOption,
+} from '../lib/cloudModelCatalog';
+import {
+  DEEPSEEK_DEFAULT_MODEL,
+  setDeepSeekCredentials,
+  type CloudProvider,
+} from '../lib/cloudProviderFactory';
 
 export type SimpleAIProvider = 'ollama' | 'openrouter' | 'hybrid';
-
-export type CloudProvider = 'openrouter' | 'gemini' | 'openai-compatible';
 
 // ─── Model tier descriptions shown in the UI ──────────────────────────────────
 // labelKey/purposeKey are full 'ns:key' i18n lookup keys, read via t(tier.labelKey)
@@ -126,17 +126,23 @@ export function Settings() {
   // Separate Gemini Direct credentials
   const [geminiApiKey, setGeminiApiKey] = useState('');
   const [geminiModel, setGeminiModel] = useState<string>('gemini-3.1-flash-lite');
+  // Separate DeepSeek Direct credentials (schema v37; key is encrypted in the
+  // settings row, never localStorage).
+  const [deepseekApiKey, setDeepseekApiKey] = useState('');
+  const [deepseekModel, setDeepseekModel] = useState<string>(DEEPSEEK_DEFAULT_MODEL);
   // Custom OpenAI-compatible endpoint
   const [customEndpointUrl, setCustomEndpointUrl] = useState<string>('');
   const [customEndpointApiKey, setCustomEndpointApiKey] = useState<string>('');
   const [customEndpointModel, setCustomEndpointModel] = useState<string>('gpt-4o');
-  // OpenRouter model browser
+  // Cloud model browser (OpenRouter / Gemini / DeepSeek share one catalogue view)
   const [cloudModelOptions, setCloudModelOptions] = useState<CloudModelOption[]>([]);
   const [modelSearch, setModelSearch] = useState('');
   const [fetchingOpenRouterModels, setFetchingOpenRouterModels] = useState(false);
+  /** Set when the last catalogue fetch failed and an older list is being shown. */
+  const [catalogStaleNote, setCatalogStaleNote] = useState<string | null>(null);
   // Cloud model test
   const [testingModel, setTestingModel] = useState(false);
-  const [modelTestResult, setModelTestResult] = useState<'ok' | 'fail' | null>(null);
+  const [modelTestResult, setModelTestResult] = useState<'ok' | 'ok-no-tools' | 'fail' | null>(null);
   const [modelTestDetail, setModelTestDetail] = useState<string | null>(null);
   const [themeState, setThemeState] = useState<'light' | 'dark' | 'system'>(theme);
   const [defaultProjectType, setDefaultProjectType] = useState('construction');
@@ -169,108 +175,69 @@ export function Settings() {
 
 
   /**
-   * Every model the key can reach, not just the free ones.
+   * Fetch the model catalogue for whichever cloud provider is selected.
    *
-   * This returned free models ONLY, so a user holding credit had no way to pick
-   * a paid model from the app — while the free tier is rate-limited per minute
-   * whatever the balance, which is exactly what kept failing. Pricing ships with
-   * the list, so the picker can state the cost instead of hiding the choice.
-   */
-  const fetchOpenRouterModels = async () => {
-    if (!openRouterApiKey) {
-      toast.error(t('settings:apiKeyRequiredTitle'), t('settings:enterOpenRouterKeyFirst'));
-      return;
-    }
-    setFetchingOpenRouterModels(true);
-    try {
-      const res = await fetch('https://openrouter.ai/api/v1/models', {
-        headers: { Authorization: `Bearer ${openRouterApiKey}` },
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
-      const all: CloudModelOption[] = (json.data || [])
-        .map((m: any) => {
-          const prompt = parseFloat(m.pricing?.prompt ?? '1');
-          const completion = parseFloat(m.pricing?.completion ?? '1');
-          return {
-            id: m.id as string,
-            label: (m.name || m.id) as string,
-            // Free means BOTH directions. The old filter used ||, so a model with
-            // free input and PAID output was presented as free.
-            free: prompt === 0 && completion === 0,
-            promptPerM: Number.isFinite(prompt) ? prompt * 1_000_000 : null,
-          };
-        })
-        .sort((a: CloudModelOption, b: CloudModelOption) => a.id.localeCompare(b.id));
-      setCloudModelOptions(all);
-      if (all.length === 0) toast.info(t('settings:noModelsReturnedTitle'), t('settings:keyMayNotHaveAccess'));
-      else
-        toast.success(
-          t('settings:modelsAvailableToastTitle', { n: all.length }),
-          t('settings:paidModelsIncludedDetail')
-        );
-    } catch (e: any) {
-      toast.error(t('settings:fetchFailedTitle'), explainCloudFailure(e));
-    } finally {
-      setFetchingOpenRouterModels(false);
-    }
-  };
-
-  /**
-   * Models this Gemini key can actually call.
+   * Parsing, ordering and caching live in `cloudModelCatalog.ts` — this used to
+   * be two inline fetchers that rendered models in id order with no cache and no
+   * last-good retention. Three consequences: the `~`-prefixed moving aliases
+   * sorted ABOVE the exact models (so a search for "GLM" showed "GLM Flash
+   * Latest" and buried `z-ai/glm-5.3-flash`), a session that fetched before a
+   * model existed never showed it, and a failed refresh could empty the picker.
    *
-   * Without this the user is guessing ids, and the app SILENTLY rewrites retired
-   * 2.5 ids to 3.x on save — so "test gemini-2.5-flash-lite" never tested what
-   * was typed, and a 404 on the substituted id read as "not responding".
+   * `force` backs the Refresh button; a plain call respects the 10-minute cache.
    */
-  const fetchGeminiModels = async () => {
-    if (!geminiApiKey) {
-      toast.error(t('settings:apiKeyRequiredTitle'), t('settings:enterGeminiKeyFirst'));
-      return;
-    }
-    setFetchingOpenRouterModels(true);
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(geminiApiKey)}`
+  const fetchCloudModels = async (force = false) => {
+    const provider: CatalogProvider =
+      cloudProvider === 'gemini' ? 'gemini' : cloudProvider === 'deepseek' ? 'deepseek' : 'openrouter';
+    const key = provider === 'gemini' ? geminiApiKey : provider === 'deepseek' ? deepseekApiKey : openRouterApiKey;
+    if (!key) {
+      toast.error(
+        t('settings:apiKeyRequiredTitle'),
+        provider === 'gemini'
+          ? t('settings:enterGeminiKeyFirst')
+          : provider === 'deepseek'
+            ? t('settings:enterDeepseekKeyFirst')
+            : t('settings:enterOpenRouterKeyFirst'),
       );
-      if (!res.ok) throw new Error(`HTTP ${res.status} - ${await res.text().catch(() => '')}`);
-      const json = await res.json();
-      const all: CloudModelOption[] = (json.models || [])
-        // Only models that can answer a chat turn.
-        .filter((m: any) => (m.supportedGenerationMethods || []).includes('generateContent'))
-        .map((m: any) => ({
-          // Google returns "models/gemini-x"; the API wants the bare id.
-          id: String(m.name || '').split('/').pop() || '',
-          label: m.displayName || m.name,
-          free: false,
-          promptPerM: null,
-        }))
-        .filter((m: CloudModelOption) => m.id)
-        .sort((a: CloudModelOption, b: CloudModelOption) => a.id.localeCompare(b.id));
-      setCloudModelOptions(all);
-      if (all.length === 0) toast.info(t('settings:noUsableModelsTitle'), t('settings:keyReturnedNoChatModels'));
-      else toast.success(t('settings:geminiModelsAvailableToastTitle', { n: all.length }), t('settings:pickOneKeyListsDetail'));
-    } catch (e: any) {
-      toast.error(t('settings:fetchFailedTitle'), explainCloudFailure(e));
+      return;
+    }
+    setFetchingOpenRouterModels(true);
+    setCatalogStaleNote(null);
+    try {
+      const result = await fetchCloudCatalog(provider, { key, force });
+      if (result.models.length > 0) setCloudModelOptions(result.models);
+      if (result.retained) {
+        // The fetch failed but the previous list is still on screen. Saying so
+        // is the difference between "the catalogue is old" and "this model does
+        // not exist".
+        setCatalogStaleNote(t('settings:catalogStaleNote', { reason: result.error ?? '' }));
+        toast.error(t('settings:fetchFailedTitle'), result.error ?? '');
+      } else if (result.models.length === 0) {
+        toast.info(t('settings:noModelsReturnedTitle'), t('settings:keyMayNotHaveAccess'));
+      } else {
+        toast.success(
+          t('settings:modelsAvailableToastTitle', { n: result.models.length }),
+          t('settings:paidModelsIncludedDetail'),
+        );
+      }
     } finally {
       setFetchingOpenRouterModels(false);
     }
   };
-
-  /** Fetch for whichever cloud provider is selected. */
-  const fetchCloudModels = () =>
-    cloudProvider === 'gemini' ? fetchGeminiModels() : fetchOpenRouterModels();
 
   /** The model id the form is currently holding, per provider. */
   const currentCloudModel =
     cloudProvider === 'gemini'
       ? geminiModel
-      : cloudProvider === 'openai-compatible'
-        ? customEndpointModel
-        : openRouterModel;
+      : cloudProvider === 'deepseek'
+        ? deepseekModel
+        : cloudProvider === 'openai-compatible'
+          ? customEndpointModel
+          : openRouterModel;
 
   const setCurrentCloudModel = (id: string) => {
     if (cloudProvider === 'gemini') setGeminiModel(id);
+    else if (cloudProvider === 'deepseek') setDeepseekModel(id);
     else if (cloudProvider === 'openai-compatible') setCustomEndpointModel(id);
     else setOpenRouterModel(id);
     // A new model invalidates the last test result — leaving a green tick next
@@ -281,15 +248,32 @@ export function Settings() {
 
   /** A provider can return 300+ ids; an unfiltered dropdown is unusable. */
   const visibleCloudModels = useMemo(() => {
-    const q = modelSearch.trim().toLowerCase();
-    const matches = q
-      ? cloudModelOptions.filter((m) => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q))
-      : cloudModelOptions;
-    return matches.slice(0, 200);
-  }, [cloudModelOptions, modelSearch]);
+    const matched = searchCatalog(cloudModelOptions, modelSearch);
+    // A saved model that has left the catalogue (retired, renamed, provider
+    // hiccup) must stay selectable — dropping it would silently change what
+    // the app is configured to call.
+    const saved = currentCloudModel?.trim();
+    if (saved && !matched.some((m) => m.id === saved)) {
+      return [{ id: saved, label: saved, free: false, promptPerM: null, alias: false }, ...matched];
+    }
+    return matched;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloudModelOptions, modelSearch, currentCloudModel]);
+
+  // Fetch the catalogue when the provider changes and a key is already present,
+  // so the picker is populated without a manual click. Errors are toasted inside
+  // the fetcher; this is fire-and-forget by design.
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (!providerUsesCloud(aiProvider)) return;
+    if (cloudProvider === 'openai-compatible') return;
+    const hasKey = cloudProvider === 'gemini' ? !!geminiApiKey : cloudProvider === 'deepseek' ? !!deepseekApiKey : !!openRouterApiKey;
+    if (hasKey) void fetchCloudModels(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoaded, cloudProvider, aiProvider]);
 
 
-  const testCloudModel = async () => {
+  const testCloudModel = async (verifyTools = true) => {
     setTestingModel(true);
     setModelTestResult(null);
     setModelTestDetail(null);
@@ -307,7 +291,9 @@ export function Settings() {
         }
       : null;
     try {
-      const { createCloudServiceFor, setCachedCloudTestResult } = await import('../lib/cloudProviderFactory');
+      const { createCloudServiceFor, probeProviderToolCalling, setCachedCloudTestResult } = await import(
+        '../lib/cloudProviderFactory'
+      );
       // An unsaved custom endpoint must be testable too — apply the form's
       // values for the duration of the test and restore them afterwards.
       if (typedCustomEndpoint) {
@@ -323,9 +309,11 @@ export function Settings() {
       const formModel = (
         cloudProvider === 'gemini'
           ? geminiModel
-          : cloudProvider === 'openai-compatible'
-            ? customEndpointModel
-            : openRouterModel
+          : cloudProvider === 'deepseek'
+            ? deepseekModel
+            : cloudProvider === 'openai-compatible'
+              ? customEndpointModel
+              : openRouterModel
       )?.trim();
       if (cloudProvider === 'gemini' && geminiApiKey) {
         const { geminiService } = await import('../lib/geminiService');
@@ -333,6 +321,8 @@ export function Settings() {
       } else if (cloudProvider === 'openrouter' && openRouterApiKey) {
         const { openRouterService } = await import('../lib/openRouterService');
         openRouterService.setApiKey(openRouterApiKey);
+      } else if (cloudProvider === 'deepseek' && deepseekApiKey) {
+        setDeepSeekCredentials(deepseekApiKey, deepseekModel);
       }
 
       const reply = await svc.chat('Say OK', undefined, {
@@ -340,13 +330,29 @@ export function Settings() {
         ...(formModel ? { model: formModel } : {}),
       });
       const ok = !!reply?.response?.trim();
-      setModelTestResult(ok ? 'ok' : 'fail');
-      // Show the provider's actual reason when it returned nothing usable — a
-      // safety block, a MAX_TOKENS truncation and an unreachable model used to
-      // be the same sentence, so the only advice on offer was "try another
-      // model" even when the model was fine.
-      if (!ok) setModelTestDetail(reply?.diagnostic || t('settings:emptyReplyDetail'));
-      setCachedCloudTestResult(ok ? 'ok' : 'fail');
+      if (!ok) {
+        setModelTestResult('fail');
+        // Show the provider's actual reason when it returned nothing usable — a
+        // safety block, a MAX_TOKENS truncation and an unreachable model used to
+        // be the same sentence, so the only advice on offer was "try another
+        // model" even when the model was fine.
+        setModelTestDetail(reply?.diagnostic || t('settings:emptyReplyDetail'));
+        setCachedCloudTestResult('fail');
+        return;
+      }
+
+      // Authentication passed. Now the question that decides whether this
+      // provider can drive Atlas at all: can it emit a native tool call?
+      let toolsOk = true;
+      let toolsDetail = '';
+      if (verifyTools) {
+        const probe = await probeProviderToolCalling(svc, formModel);
+        toolsOk = probe.ok;
+        toolsDetail = probe.detail;
+      }
+      setModelTestResult(toolsOk ? 'ok' : 'ok-no-tools');
+      if (!toolsOk) setModelTestDetail(toolsDetail);
+      setCachedCloudTestResult('ok');
     } catch (e: any) {
       // The reason MUST reach the user. This catch used to be bare `catch {}`,
       // so a 429 rate limit, a 402 out-of-credit, a 404 wrong model id and a dead
@@ -354,7 +360,8 @@ export function Settings() {
       // ID". That sent a user hunting a key problem while the real answer was a
       // free-tier rate limit.
       setModelTestResult('fail');
-      setModelTestDetail(explainCloudFailure(e));
+      const { redactForDisplay } = await import('../lib/cloudModelCatalog');
+      setModelTestDetail(redactForDisplay(explainCloudFailure(e), deepseekApiKey || openRouterApiKey || geminiApiKey));
       const { setCachedCloudTestResult } = await import('../lib/cloudProviderFactory');
       setCachedCloudTestResult('fail');
     } finally {
@@ -376,7 +383,10 @@ export function Settings() {
       const { getCloudService } = await import('../lib/cloudProviderFactory');
       const svc = getCloudService();
       if (svc?.isConfigured?.()) {
-        await testCloudModel();
+        // Plain probe only: this runs on every Settings mount and must not spend
+        // a second request per provider. The tool-calling probe runs when the
+        // user presses Test Model.
+        await testCloudModel(false);
       }
     } catch {
       /* not configured / unavailable — leave tile neutral */
@@ -549,9 +559,17 @@ export function Settings() {
         // Load Gemini Direct credentials
         setGeminiApiKey(settings.geminiApiKey || '');
         setGeminiModel(settings.geminiModel || 'gemini-3.1-flash-lite');
-        // Load custom OpenAI-compatible endpoint settings from Zustand (not Rust DB)
+        // Load DeepSeek Direct credentials (encrypted in the settings row).
+        setDeepseekApiKey(settings.deepseekApiKey || '');
+        setDeepseekModel(settings.deepseekModel || DEEPSEEK_DEFAULT_MODEL);
+        if (settings.deepseekApiKey) {
+          setDeepSeekCredentials(settings.deepseekApiKey, settings.deepseekModel || DEEPSEEK_DEFAULT_MODEL);
+        }
+        // Custom OpenAI-compatible endpoint: URL and model live in Zustand; the
+        // KEY's durable home is the encrypted `openai_api_key` column (the copy
+        // that used to be persisted to localStorage is cleared by persist v31).
         setCustomEndpointUrl(aiSettingsStore.customEndpointUrl || '');
-        setCustomEndpointApiKey(aiSettingsStore.customEndpointApiKey || '');
+        setCustomEndpointApiKey(settings.openaiApiKey || aiSettingsStore.customEndpointApiKey || '');
         setCustomEndpointModel(aiSettingsStore.customEndpointModel || 'gpt-4o');
         setThemeState(settings.theme || 'system');
         setDefaultProjectType(settings.defaultProjectType || 'construction');
@@ -733,6 +751,15 @@ export function Settings() {
         openRouterModel,
         geminiApiKey, // New: separate Gemini key
         geminiModel, // New: separate Gemini model
+        // DeepSeek Direct (schema v37). The key is encrypted by the Rust side
+        // before it touches the database — this payload is the only path it
+        // takes, and it is never written to localStorage or a log.
+        deepseekApiKey,
+        deepseekModel,
+        // The custom endpoint key's durable home is the encrypted
+        // `openai_api_key` column (the dormant v1 column). Persist v31 removed
+        // the copy that used to sit in localStorage.
+        openaiApiKey: customEndpointApiKey,
         foregroundModel: aiDraft.foregroundModel, // Persist main model selection to DB
         theme: themeState as 'light' | 'dark' | 'system',
         defaultProjectType: defaultProjectType as any,
@@ -798,7 +825,12 @@ export function Settings() {
           openRouterService.setApiKey(openRouterApiKey);
           openRouterService.setModel(openRouterModel || 'google/gemini-3.1-flash-lite');
         }
-        setCachedCloudProvider(cloudProvider as 'openrouter' | 'gemini' | 'openai-compatible');
+        if (deepseekApiKey) {
+          setDeepSeekCredentials(deepseekApiKey, deepseekModel || DEEPSEEK_DEFAULT_MODEL);
+        } else {
+          setDeepSeekCredentials(undefined, deepseekModel || DEEPSEEK_DEFAULT_MODEL);
+        }
+        setCachedCloudProvider(cloudProvider);
       }
 
       toast.success(t('settings:settingsSavedTitle'), t('settings:allPreferencesUpdatedDetail'));
@@ -1187,7 +1219,7 @@ export function Settings() {
                     {modelTestResult === 'ok' ? t('settings:cloudAiResponding') : modelTestResult === 'fail' ? t('settings:cloudAiNotResponding') : cloudProvider.toUpperCase()}
                   </p>
                 </div>
-                <Button variant="ghost" size="sm" className="h-6 w-6 p-0 shrink-0" onClick={testCloudModel} disabled={testingModel} title={t('settings:testCloudModelTooltip')}>
+                <Button variant="ghost" size="sm" className="h-6 w-6 p-0 shrink-0" onClick={() => void testCloudModel()} disabled={testingModel} title={t('settings:testCloudModelTooltip')}>
                   <RefreshCw className={`h-2.5 w-2.5 ${testingModel ? 'animate-spin' : ''}`} />
                 </Button>
               </div>
@@ -1324,6 +1356,12 @@ export function Settings() {
                           <span>Google Gemini Direct</span>
                         </div>
                       </SelectItem>
+                      <SelectItem value="deepseek">
+                        <div className="flex items-center gap-2">
+                          <Brain className="h-4 w-4" />
+                          <span>{t('settings:cloudProviderDeepseekOption')}</span>
+                        </div>
+                      </SelectItem>
                       <SelectItem value="openai-compatible">
                         <div className="flex items-center gap-2">
                           <Link2 className="h-4 w-4" />
@@ -1337,7 +1375,9 @@ export function Settings() {
                       ? t('settings:cloudProviderOpenRouterHint')
                       : cloudProvider === 'gemini'
                         ? t('settings:cloudProviderGeminiHint')
-                        : t('settings:cloudProviderCustomHint')}
+                        : cloudProvider === 'deepseek'
+                          ? t('settings:cloudProviderDeepseekHint')
+                          : t('settings:cloudProviderCustomHint')}
                   </p>
                 </div>
               )}
@@ -1349,18 +1389,34 @@ export function Settings() {
                       <Label htmlFor="orApiKey" className="text-xs mb-1 block">
                         {cloudProvider === 'gemini'
                           ? t('settings:geminiApiKeyLabel')
-                          : t('settings:openRouterApiKeyLabel')}
+                          : cloudProvider === 'deepseek'
+                            ? t('settings:deepseekApiKeyLabel')
+                            : t('settings:openRouterApiKeyLabel')}
                       </Label>
                       <Input
                         id="orApiKey"
                         type="password"
-                        value={cloudProvider === 'gemini' ? geminiApiKey : openRouterApiKey}
+                        value={
+                          cloudProvider === 'gemini'
+                            ? geminiApiKey
+                            : cloudProvider === 'deepseek'
+                              ? deepseekApiKey
+                              : openRouterApiKey
+                        }
                         onChange={(e) =>
                           cloudProvider === 'gemini'
                             ? setGeminiApiKey(e.target.value)
-                            : setOpenRouterApiKey(e.target.value)
+                            : cloudProvider === 'deepseek'
+                              ? setDeepseekApiKey(e.target.value)
+                              : setOpenRouterApiKey(e.target.value)
                         }
-                        placeholder={cloudProvider === 'gemini' ? 'AIza...' : 'sk-or-v1-...'}
+                        placeholder={
+                          cloudProvider === 'gemini'
+                            ? 'AIza...'
+                            : cloudProvider === 'deepseek'
+                              ? 'sk-...'
+                              : 'sk-or-v1-...'
+                        }
                         className="h-8 text-xs"
                       />
                     </div>
@@ -1376,7 +1432,7 @@ export function Settings() {
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={fetchCloudModels}
+                          onClick={() => void fetchCloudModels(true)}
                           disabled={fetchingOpenRouterModels}
                           className="h-7 text-[11px]"
                         >
@@ -1389,6 +1445,9 @@ export function Settings() {
                           </span>
                         )}
                       </div>
+                      {catalogStaleNote && (
+                        <p className="text-[10px] leading-snug text-amber-600">{catalogStaleNote}</p>
+                      )}
 
                       {cloudModelOptions.length > 0 && (
                         <>
@@ -1406,6 +1465,14 @@ export function Settings() {
                               {visibleCloudModels.map((m) => (
                                 <SelectItem key={m.id} value={m.id} className="text-xs">
                                   <span className="font-mono">{m.id}</span>
+                                  {/* An alias can be re-pointed upstream without
+                                      this app noticing; the exact pinned id must be
+                                      visually distinguishable from it. */}
+                                  {m.alias && (
+                                    <span className="ml-2 text-[10px] text-muted-foreground">
+                                      {t('settings:movingAliasTag')}
+                                    </span>
+                                  )}
                                   {m.free ? (
                                     <span className="ml-2 text-[10px] text-amber-600">{t('settings:freeRateLimitedTag')}</span>
                                   ) : m.promptPerM != null ? (
@@ -1432,7 +1499,9 @@ export function Settings() {
                         placeholder={
                           cloudProvider === 'gemini'
                             ? t('settings:orTypeModelIdGemini')
-                            : t('settings:orTypeModelIdOpenRouter')
+                            : cloudProvider === 'deepseek'
+                              ? t('settings:orTypeModelIdDeepseek')
+                              : t('settings:orTypeModelIdOpenRouter')
                         }
                         className="h-7 text-[11px] font-mono"
                       />
@@ -1443,7 +1512,7 @@ export function Settings() {
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={testCloudModel}
+                        onClick={() => void testCloudModel()}
                         disabled={testingModel}
                         className="h-7 text-[11px] w-fit"
                       >
@@ -1452,7 +1521,12 @@ export function Settings() {
                       </Button>
                       {modelTestResult === 'ok' && (
                         <span className="text-[11px] text-green-600 font-medium flex items-center gap-1">
-                          {t('settings:modelRespondingText')}
+                          {t('settings:modelRespondingToolsText')}
+                        </span>
+                      )}
+                      {modelTestResult === 'ok-no-tools' && (
+                        <span className="text-[11px] text-amber-600 font-medium flex items-center gap-1">
+                          {t('settings:modelRespondingNoToolsText')}
                         </span>
                       )}
                       {modelTestResult === 'fail' && (
@@ -1463,7 +1537,7 @@ export function Settings() {
                     </div>
                     {/* The actual reason. Without this the user is told to check
                         a key that was never the problem. */}
-                    {modelTestResult === 'fail' && modelTestDetail && (
+                    {(modelTestResult === 'fail' || modelTestResult === 'ok-no-tools') && modelTestDetail && (
                       <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
                         {modelTestDetail}
                       </p>
@@ -1529,7 +1603,7 @@ export function Settings() {
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={testCloudModel}
+                      onClick={() => void testCloudModel()}
                       disabled={testingModel}
                       className="h-7 text-[11px] w-fit"
                     >

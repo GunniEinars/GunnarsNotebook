@@ -32,6 +32,7 @@ import { ipc } from '../../lib/ipc';
 import type { AIModelPerformance, AvailableModel, ModelHealth } from '../../lib/bindings';
 import { formatDateTime, formatTime } from '../../lib/dateFormat';
 import { formatNumber } from '../../lib/currencyFormat';
+import { modelDisplayName, providerDisplayName } from '../../lib/cloudModelCatalog';
 
 // AIModelPerformance, AvailableModel, ModelHealth now imported from lib/bindings (ts-rs).
 
@@ -400,10 +401,12 @@ export function PerformanceMonitor() {
                                                 {formatDateTime(request.timestamp)}
                                             </td>
                                             <td className="p-2 font-medium">
-                                                {request.model_name}
+                                                <div>{modelDisplayName(request.provider, request.model_name)}</div>
+                                                <code className="text-[10px] text-gray-500">{request.model_name}</code>
                                             </td>
                                             <td className="p-2 text-gray-600">
-                                                {request.provider}
+                                                <div>{providerDisplayName(request.provider)}</div>
+                                                <code className="text-[10px] text-gray-400">{request.provider}</code>
                                             </td>
                                             <td className="p-2 text-right font-medium">
                                                 {formatDuration(request.response_time_ms)}

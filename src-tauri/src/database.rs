@@ -2341,6 +2341,42 @@ CREATE INDEX IF NOT EXISTS idx_communications_analysis ON communications(analysi
         println!("[Database] Schema v36 migration complete (communications ledger + proposal source identity)");
     }
 
+    // Schema v37 (cloud provider pass): DeepSeek Direct credentials, and the
+    // durable encrypted home for the custom OpenAI-compatible endpoint key.
+    //
+    // `deepseek_api_key` is the DeepSeek key, encrypted at rest by the same
+    // `encryption.rs` path as every other provider key — never localStorage,
+    // never a log, never source. `deepseek_model` stores the canonical id
+    // (`deepseek-flash`); the legacy `deepseek-v4-flash` alias is deliberately
+    // not used, because an alias can be re-pointed upstream without the app
+    // noticing.
+    //
+    // The custom-endpoint key had been persisted in the renderer's zustand
+    // store, i.e. localStorage. `openai_api_key` has existed (encrypted,
+    // decrypted by `settings_get`, written by `settings_update` from the
+    // `openaiApiKey` payload field) since v1 and was read by nothing — that
+    // dormant column is now the one durable home for it. No second column.
+    if schema_version < 37 {
+        let columns = [
+            "ALTER TABLE settings ADD COLUMN deepseek_api_key TEXT",
+            "ALTER TABLE settings ADD COLUMN deepseek_model TEXT",
+        ];
+        for sql in columns {
+            if let Err(e) = conn.execute_batch(sql) {
+                let msg = e.to_string().to_lowercase();
+                if !msg.contains("duplicate column") {
+                    eprintln!(
+                        "[Database] Schema v37 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                        e
+                    );
+                    return Ok(());
+                }
+            }
+        }
+        let _ = conn.execute_batch("PRAGMA user_version = 37;");
+        println!("[Database] Schema v37 migration complete (DeepSeek Direct credentials)");
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).

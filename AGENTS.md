@@ -3063,6 +3063,70 @@ with different senses, different memories and different verbs. There is now one 
   `DEFAULT_LOCAL_CONTEXT_CHARS` 19,000 → 21,500 in lockstep (the 2,000-char slack is
   untouched), and persist v30 raises a stale stored budget.
 
+---
+
+### DeepSeek Direct, and the OpenRouter model picker was hiding nothing (3.65.1)
+
+A benchmark pass first needed the *models* to be reachable. Two findings, one of them
+the opposite of the report's premise.
+
+**DeepSeek Direct is a first-class provider.** `cloudProvider` gained `'deepseek'`
+(base `https://api.deepseek.com`, canonical id **`deepseek-flash`**, DeepSeek-V4.1-Flash
+— verified against `https://api-docs.deepseek.com/quick_start/pricing`, 2026-09-23). The
+legacy `deepseek-v4-flash` alias is documented and deliberately never sent: the app must
+control which model it bills against.
+
+- **Thinking is explicitly DISABLED** (`thinking: { type: 'disabled' }`) for the
+  assistant path. DeepSeek defaults to thinking with effort `high`, which pays a
+  reasoning preamble on every turn; worse, in thinking mode WITH tools the API requires
+  the prior turns' `reasoning_content` to be echoed back or it returns 400 — and this
+  app's tool continuation does not carry it. Non-thinking removes both problems. One
+  line to change if benchmark evidence ever says otherwise; not a settings toggle.
+- **One transport, shared.** `openAiStyleCore.ts` implements the OpenAI-compatible
+  request/stream/tool-accumulation/usage/empty-stream-guard ONCE; `DeepSeekAdapter` and
+  the custom-endpoint adapter are thin profiles over it. The OpenRouter and Gemini
+  adapters were left untouched.
+- **Credentials:** `deepseek_api_key` + `deepseek_model` columns (schema **v37**),
+  encrypted by the same Rust path as every other provider key. The key is never in
+  localStorage, logs, telemetry or error text; `openRouterService.setApiKey` lost the
+  key-prefix log lines it had (a fragment is still a secret).
+- **The custom-endpoint key moved out of localStorage.** It used to persist in the
+  zustand store; its durable home is now the encrypted, dormant `openai_api_key`
+  column, and persist **v31** clears the stored copy. `redactForDisplay()` strips
+  `sk-`/`AIza`/`Bearer`/`?key=` shapes from anything user-visible.
+- **Test Model tells the truth.** A plain reply earns "✓ Connection OK — tool calling
+  verified" only after a second probe: one trivial schema (`atlas_probe`) sent with
+  `tool_choice: auto`, scored on whether the model actually CALLED it. Text-only →
+  "⚠ tool calling NOT verified". The mount-time auto-test runs the plain probe only.
+- **Fallback is unchanged policy.** When DeepSeek is the selected primary the ladder is
+  the same one every primary uses (DeepSeek → any other configured cloud); for every
+  other primary DeepSeek is NOT appended. The AI-requests panel shows friendly name +
+  canonical provider/model id so fallback attribution is visible.
+
+**The OpenRouter model was never missing.** `z-ai/glm-5.3-flash` IS in the live
+catalogue (`/api/v1/models`, tools=true, 1.31M ctx, $0.15/$0.50 per M — read
+2026-09-23), and the app's inline fetch/parse would have shown it. The real defect was
+**presentation and refresh policy**, three ways: `~`-prefixed moving aliases and
+`:batch` variants sort ABOVE the exact id alphabetically and looked identical, so a
+"GLM" search showed "GLM Flash Latest" and buried the pinned model; the list lived in
+component state and was fetched on demand, so a session that fetched before a model
+existed never showed it; and a failed refresh had no last-good. `cloudModelCatalog.ts`
+now owns parse/order/cache for all three providers — **exact before alias**, an
+"moving alias" tag, a 10-minute cache, a Refresh that forces, last-good retention on
+failure, and the saved model always selectable even when absent from the catalogue.
+Search finds the pinned id from "glm", "glm 5.3", "5.3 flash" and "z.ai".
+
+**The benchmark harness exists and is validated; the live run is blocked on keys.**
+`scripts/benchmarks/atlas-cloud-models/` (corpus of 161 turns, 78 % Icelandic;
+deterministic scorer; report renderer) plus the live runner in
+`atlasCloudBenchmark.test.ts` behind `ATLAS_BENCH_LIVE=1`. It runs the arms against
+the PRODUCTION directive and `getChatTools()` schemas, scores tool selection, args,
+dates, safety (writes on read-only turns, invented ids, malformed calls), latency,
+tokens and cost. `ATLAS_CLOUD_MODEL_BENCHMARK_2026-09.md` records the status: **no
+provider keys were available in this environment, so no live numbers exist** — and the
+harness refuses to invent them. Run it after configuring keys; it rewrites the report.
+Guards: `cloudProviders.test.ts` (22 cases) and the harness's own 11 always-on tests.
+
 
 ---
 
@@ -3145,7 +3209,11 @@ with different senses, different memories and different verbs. There is now one 
 | `src-tauri/src/text.rs` | **Character-safe truncation.** Never cut Icelandic text at a byte offset |
 | `src/renderer/lib/durableState.ts` | **Records go in the database, preferences stay in the browser.** Never add a localStorage key for user data |
 | `src/renderer/lib/routedChat.ts` | **One routed chat turn.** Never hand-write "cloud if configured, else local" again |
-| `src/renderer/lib/cloudProviderFactory.ts` | `getCloudServiceWithFallback()` — cloud-to-cloud-to-local. Keep unwrapped `getCloudService()` for single-provider tests/diagnostics only |
+| `src/renderer/lib/cloudProviderFactory.ts` | `getCloudServiceWithFallback()` — cloud-to-cloud-to-local. Keep unwrapped `getCloudService()` for single-provider tests/diagnostics only. `deepseek` is a first-class `CloudProvider` but is never APPENDED as another primary's fallback |
+| `src/renderer/lib/openAiStyleCore.ts` | The ONE OpenAI-compatible transport (request, SSE accumulation, tool-call sentinel, usage, empty-stream guard). `deepseek` and `openai-compatible` profiles ride it; never a second copy |
+| `src/renderer/lib/cloudModelCatalog.ts` | Model catalogue parse/order/cache for OpenRouter + Gemini + DeepSeek. **Exact before moving alias**, alias tagged, last-good retained, saved model always selectable |
+| `scripts/benchmarks/atlas-cloud-models/` | The cloud-model benchmark: corpus (161 turns, 78 % Icelandic), deterministic scorer, report renderer. Live run behind `ATLAS_BENCH_LIVE=1`; never CI |
+| `ATLAS_CLOUD_MODEL_BENCHMARK_2026-09.md` | The benchmark report. Currently **live run pending provider keys** — the harness refuses to fabricate numbers |
 | `src-tauri/src/scheduled_backup.rs` | Automatic backups. A missed window runs at the next opportunity; failures are shown, not logged |
 | `src-tauri/src/backup.rs` | Whole-database backup/restore, coverage derived from `sqlite_master`. Never hand-list tables |
 | `src/renderer/lib/aiRouting.ts` | **The one cloud-routing policy.** `cloudAvailable()` / `providerUsesCloud()` — never re-derive it |

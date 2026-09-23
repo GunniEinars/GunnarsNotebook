@@ -32,7 +32,7 @@ fn settings_get_raw() -> Result<AppSettings, String> {
     let mut stmt = conn
         .prepare(
             r#"SELECT theme, ai_provider, cloud_provider, open_router_api_key, open_router_model,
-            anthropic_api_key, gemini_api_key, gemini_model, ollama_cloud_model, foreground_model, openai_api_key, llama_server_binary,
+            anthropic_api_key, gemini_api_key, gemini_model, ollama_cloud_model, foreground_model, openai_api_key, deepseek_api_key, deepseek_model, llama_server_binary,
             gguf_model_folder, auto_save, auto_save_interval, default_project_type, date_format,
             time_format, language, strict_local_mode, backup_enabled, backup_frequency,
             backup_location, updated_at FROM settings WHERE id = 1"#,
@@ -52,18 +52,20 @@ fn settings_get_raw() -> Result<AppSettings, String> {
             ollama_cloud_model: row.get(8)?,
             foreground_model: row.get(9)?,
             openai_api_key: row.get(10)?,
-            llama_server_binary: row.get(11)?,
-            gguf_model_folder: row.get(12)?,
-            auto_save: row.get::<_, i32>(13)? != 0,
-            auto_save_interval: row.get(14)?,
-            default_project_type: row.get(15)?,
-            date_format: row.get(16)?,
-            time_format: row.get(17)?,
-            language: row.get(18)?,
-            strict_local_mode: row.get::<_, i32>(19)? != 0,
-            backup_enabled: row.get::<_, i32>(20)? != 0,
-            backup_frequency: row.get(21)?,
-            backup_location: row.get(22)?,
+            deepseek_api_key: row.get(11)?,
+            deepseek_model: row.get(12)?,
+            llama_server_binary: row.get(13)?,
+            gguf_model_folder: row.get(14)?,
+            auto_save: row.get::<_, i32>(15)? != 0,
+            auto_save_interval: row.get(16)?,
+            default_project_type: row.get(17)?,
+            date_format: row.get(18)?,
+            time_format: row.get(19)?,
+            language: row.get(20)?,
+            strict_local_mode: row.get::<_, i32>(21)? != 0,
+            backup_enabled: row.get::<_, i32>(22)? != 0,
+            backup_frequency: row.get(23)?,
+            backup_location: row.get(24)?,
         })
     })
     .map_err(|e| e.to_string())
@@ -82,6 +84,8 @@ fn default_settings() -> AppSettings {
         ollama_cloud_model: None,
         foreground_model: None,
         openai_api_key: None,
+        deepseek_api_key: None,
+        deepseek_model: None,
         llama_server_binary: None,
         gguf_model_folder: None,
         auto_save: true,
@@ -108,6 +112,7 @@ pub fn settings_get() -> Result<AppSettings, String> {
             settings.anthropic_api_key = settings.anthropic_api_key.map(|k| decrypt_field(&k));
             settings.gemini_api_key = settings.gemini_api_key.map(|k| decrypt_field(&k));
             settings.openai_api_key = settings.openai_api_key.map(|k| decrypt_field(&k));
+            settings.deepseek_api_key = settings.deepseek_api_key.map(|k| decrypt_field(&k));
 
             println!(
                 "[Settings] Loaded: theme={}, ai_provider={}, cloud_provider={}",
@@ -200,6 +205,16 @@ pub fn settings_update(data: serde_json::Value) -> Result<AppSettings, String> {
     );
     let openai_api_key = encrypt_new_secret(data.get("openaiApiKey").and_then(|v| v.as_str()))
         .or_else(|| current.openai_api_key.clone());
+    // DeepSeek Direct (schema v37). Same encrypt-on-write path as every other
+    // provider key: a value that looks like our own decrypt sentinel is treated
+    // as "unchanged" and the stored ciphertext is preserved byte-for-byte.
+    let deepseek_api_key = encrypt_new_secret(data.get("deepseekApiKey").and_then(|v| v.as_str()))
+        .or_else(|| current.deepseek_api_key.clone());
+    let deepseek_model = data
+        .get("deepseekModel")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .or(current.deepseek_model);
     let auto_save = data
         .get("autoSave")
         .and_then(|v| v.as_bool())
@@ -246,8 +261,8 @@ pub fn settings_update(data: serde_json::Value) -> Result<AppSettings, String> {
 
     // Update all settings in the database
     database::execute(
-        "UPDATE settings SET theme=?1, ai_provider=?2, cloud_provider=?3, open_router_api_key=?4, open_router_model=?5, anthropic_api_key=?6, gemini_api_key=?7, gemini_model=?8, ollama_cloud_model=?9, foreground_model=?10, openai_api_key=?11, auto_save=?12, auto_save_interval=?13, default_project_type=?14, date_format=?15, time_format=?16, language=?17, backup_enabled=?18, backup_frequency=?19, backup_location=?20, updated_at=?21 WHERE id=1",
-        &[&theme, &ai_provider, &cloud_provider, &open_router_api_key.unwrap_or_default(), &open_router_model.unwrap_or_default(), &anthropic_api_key.unwrap_or_default(), &gemini_api_key.unwrap_or_default(), &gemini_model.unwrap_or_default(), &ollama_cloud_model.unwrap_or_default(), &foreground_model.unwrap_or_default(), &openai_api_key.unwrap_or_default(), &(if auto_save { 1 } else { 0 }).to_string(), &auto_save_interval.to_string(), &default_project_type, &date_format, &time_format, &language, &(if backup_enabled { 1 } else { 0 }).to_string(), &backup_frequency, &backup_location.unwrap_or_default(), &now.to_string()]
+        "UPDATE settings SET theme=?1, ai_provider=?2, cloud_provider=?3, open_router_api_key=?4, open_router_model=?5, anthropic_api_key=?6, gemini_api_key=?7, gemini_model=?8, ollama_cloud_model=?9, foreground_model=?10, openai_api_key=?11, deepseek_api_key=?12, deepseek_model=?13, auto_save=?14, auto_save_interval=?15, default_project_type=?16, date_format=?17, time_format=?18, language=?19, backup_enabled=?20, backup_frequency=?21, backup_location=?22, updated_at=?23 WHERE id=1",
+        &[&theme, &ai_provider, &cloud_provider, &open_router_api_key.unwrap_or_default(), &open_router_model.unwrap_or_default(), &anthropic_api_key.unwrap_or_default(), &gemini_api_key.unwrap_or_default(), &gemini_model.unwrap_or_default(), &ollama_cloud_model.unwrap_or_default(), &foreground_model.unwrap_or_default(), &openai_api_key.unwrap_or_default(), &deepseek_api_key.unwrap_or_default(), &deepseek_model.unwrap_or_default(), &(if auto_save { 1 } else { 0 }).to_string(), &auto_save_interval.to_string(), &default_project_type, &date_format, &time_format, &language, &(if backup_enabled { 1 } else { 0 }).to_string(), &backup_frequency, &backup_location.unwrap_or_default(), &now.to_string()]
     ).map_err(|e| e.to_string())?;
 
     // Invalidate settings cache so next read gets fresh data
