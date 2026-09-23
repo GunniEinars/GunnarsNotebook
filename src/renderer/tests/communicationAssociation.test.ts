@@ -311,3 +311,73 @@ describe('candidate persistence', () => {
     expect(JSON.parse(serializeCandidates(many))).toHaveLength(8);
   });
 });
+
+describe("the project's OWN identification is never discarded for a row reference", () => {
+  /**
+   * The bug this pins, found while adding project lifecycle.
+   *
+   * A mail reading `RE: RFI-031 — Menningarhús` names its project AND cites an
+   * RFI number. Per-project numbering restarts at 001 on every job, so another
+   * live project holding `RFI-031` is the ordinary case rather than a
+   * coincidence — and this module is explicit about what must happen: the
+   * message's own identification decides, and a register reference is consulted
+   * only when no project was named.
+   *
+   * It did not happen. `ASSOCIATION_SIGNAL_STRENGTH` ranked `entity` above
+   * `name`, and `add()` keeps ONE candidate per project — so the name candidate
+   * for the named project was replaced by its entity candidate, the
+   * identification filter found nothing, the decision fell through to the
+   * row-reference branch and the answer came back AMBIGUOUS. A real email naming
+   * its own project was filed as a question for the PM.
+   */
+  it('resolves on the name even when another project holds the same reference', () => {
+    const result = associateCommunication(
+      input({
+        subject: 'RE: RFI-031 — Menningarhús í Skagafirði',
+        body: 'Hér er svarið.',
+        projects: [MENNINGARHUS, OLGERDIN],
+        entityProjects: [
+          { reference: 'RFI-031', projectId: 'A', projectName: 'Menningarhús í Skagafirði' },
+          { reference: 'RFI-031', projectId: 'B', projectName: 'Ölgerðin Borgartúni' },
+        ],
+      }),
+    );
+
+    expect(result.state).toBe('trusted');
+    expect(result.projectId).toBe('A');
+    expect(result.source).toBe('name');
+  });
+
+  it('still refuses when NO project is named — that is where isolation lives', () => {
+    // The same two references with no project name must remain ambiguous. This
+    // pair of assertions is what makes the fix safe: the name decides when there
+    // is one, and nothing decides when there is not.
+    const result = associateCommunication(
+      input({
+        subject: 'RE: RFI-031',
+        body: 'Hér er svarið.',
+        projects: [MENNINGARHUS, OLGERDIN],
+        entityProjects: [
+          { reference: 'RFI-031', projectId: 'A', projectName: 'Menningarhús í Skagafirði' },
+          { reference: 'RFI-031', projectId: 'B', projectName: 'Ölgerðin Borgartúni' },
+        ],
+      }),
+    );
+
+    expect(result.state).toBe('ambiguous');
+    expect(result.projectId).toBeNull();
+  });
+
+  it('lets the project NUMBER decide, above everything else', () => {
+    const result = associateCommunication(
+      input({
+        subject: 'RE: 24018 — kvittun',
+        body: '',
+        projects: [MENNINGARHUS, OLGERDIN],
+      }),
+    );
+    expect(result.state).toBe('trusted');
+    expect(result.projectId).toBe('B');
+    expect(result.source).toBe('number');
+  });
+});

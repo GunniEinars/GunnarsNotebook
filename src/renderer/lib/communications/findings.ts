@@ -25,10 +25,11 @@ import { RFI_STATUSES, RFI_STATUS_ALIASES, isAwaitingResponse } from '../rfiStat
 import { TASK_STATUSES, TASK_STATUS_ALIASES, isTerminalStatus } from '../taskStatus';
 import { resolveCommunicationDate, type ResolvedDate } from './dates';
 import { COMMUNICATION_ACTION_CAPABILITIES, type CommunicationActionType } from './capabilities';
-import { FINDING_KINDS, PROPOSABLE_FINDING_KINDS } from './types';
+import { FINDING_KINDS, PROPOSABLE_FINDING_KINDS, NON_ACTIONABLE_RELATIONS, normalizeRelation } from './types';
 import type {
   Certainty,
   CommunicationFinding,
+  EntityRelation,
   EntityType,
   FindingKind,
 } from './types';
@@ -45,6 +46,8 @@ export interface ValidatedFinding {
   entityLabel?: string;
   evidence: string;
   certainty: Certainty;
+  /** How the message stands to the entity — `related`, `answers`, `contradicts`… */
+  relation: EntityRelation;
   dateText?: string;
   /** `due` | `start` when the register has two dates. */
   dateField?: 'due' | 'start';
@@ -87,6 +90,85 @@ const EVIDENCE_CHECK_CHARS = 24;
 
 const MAX_TITLE_CHARS = 140;
 const MAX_EVIDENCE_CHARS = 400;
+
+/**
+ * Wording that makes a statement TENTATIVE, in both languages the app works in.
+ *
+ * This is the difference between "They expect delivery Friday" and "Delivery is
+ * Friday", and between `Samþykkt, að því gefnu að…` and an approval. Real
+ * construction correspondence hedges constantly and the hedge is load-bearing:
+ * an expected date is not a committed one, and an approval conditional on
+ * something is not an approval.
+ *
+ * Matched on the EVIDENCE the model itself chose, so the model cannot talk its
+ * way past it — if you quote the hedge, you get the hedge's certainty. Word
+ * boundaries are avoided in favour of plain substring matching on stems, because
+ * Icelandic inflects and compounds freely and `\b` is ASCII-only anyway (the
+ * lesson `detectRAGQuery` and `inboxWatcher` each learned).
+ */
+const HEDGE_MARKERS: readonly string[] = [
+  // Icelandic
+  'stefn',        // stefnum á, stefnt að
+  'ætla',         // ætlum að, áætlað
+  'likleg',       // líklega, líklegt
+  'líkleg',
+  'ætti',         // ætti að vera
+  'kann að',
+  'kannski',
+  'vonan',        // vonandi, vonast til
+  'að því gefnu',
+  'gefn',
+  'ef allt gengur',
+  'ræðst af',
+  'bíð',
+  'óviss',
+  'virðist',
+  'hugsan',
+  'mögulega',
+  'kannski',
+  'timabund',     // tímabundið
+  'hafi verið',
+  'var að',
+  // English
+  'expect',
+  'hope',
+  'aim',
+  'intend',
+  'probably',
+  'possibly',
+  'perhaps',
+  'maybe',
+  'should be',
+  'might',
+  'may ',
+  'could',
+  'tentative',
+  'provisional',
+  'subject to',
+  'pending',
+  'assuming',
+  'if all goes',
+  'we believe',
+  'as far as',
+  'not yet',
+  'still waiting',
+  'to be confirmed',
+  'tbc',
+  'tbd',
+  'unsure',
+];
+
+/**
+ * Does this excerpt hedge? Case-insensitive, accent-insensitive on the ASCII
+ * letters only — the Icelandic forms above are listed with their accents, so
+ * matching is on the literal text as written.
+ */
+export function containsHedging(text: string): boolean {
+  const haystack = String(text ?? '').toLowerCase();
+  if (!haystack) return false;
+  return HEDGE_MARKERS.some((marker) => haystack.includes(marker));
+}
+
 
 /**
  * Which statuses an email may legitimately MOVE something to.
@@ -166,8 +248,29 @@ export function validateFindings(input: ValidateFindingsInput): {
       ? (raw.certainty as Certainty)
       : 'uncertain';
 
+    // ── The tentative-language guard ────────────────────────────────────────
+    //
+    // Construction correspondence is full of hedges — "we're aiming for Friday",
+    // "should be ready", "probably next week", "approved, provided that…" — and
+    // a model asked to produce a `confirmed` finding will supply one from that
+    // wording. The failure is silent and expensive: "They expect delivery
+    // Friday" becomes "Delivery is Friday" and a date nobody committed to lands
+    // on a programme.
+    //
+    // So the EVIDENCE decides, not the model. If the excerpt the model itself
+    // chose contains hedging wording, `confirmed` is downgraded to `likely` —
+    // which still permits a proposal (the register gets the update) but stops it
+    // being presented as a settled fact. Deliberately one-directional: a
+    // confident excerpt is never upgraded, because the model's own hesitancy is
+    // information too.
+    const certaintyGuarded: Certainty =
+      certainty === 'confirmed' && containsHedging(evidence) ? 'likely' : certainty;
+
     const candidate = candidateById(input.candidates, raw.entityId);
     const entityType: EntityType | undefined = raw.entityType && candidate ? raw.entityType : candidate?.entityType;
+    // The relation: the model's word when it is one of ours, otherwise the one
+    // its `kind` implies. Never rejected for being unknown — see `normalizeRelation`.
+    const relation = normalizeRelation(raw.relation, kind);
 
     const base: ValidatedFinding = {
       kind,
@@ -176,7 +279,8 @@ export function validateFindings(input: ValidateFindingsInput): {
       entityId: candidate?.id,
       entityLabel: candidate?.label,
       evidence,
-      certainty,
+      certainty: certaintyGuarded,
+      relation,
       dateText: raw.dateText ? clamp(raw.dateText, 80) : undefined,
       dateField: raw.dateField === 'start' ? 'start' : raw.dateField === 'due' ? 'due' : undefined,
       statusText: raw.statusText ? clamp(raw.statusText, 40) : undefined,
@@ -198,7 +302,31 @@ export function validateFindings(input: ValidateFindingsInput): {
       continue;
     }
 
-    if (certainty === 'watch' || certainty === 'uncertain') {
+    // ── Relation gate ───────────────────────────────────────────────────────
+    //
+    // Applies only when there IS an entity to stand in relation to. A message
+    // that is merely related to a row, or that WITHDRAWS an earlier statement
+    // about it, must not become a proposed update — the register holds the
+    // earlier value and a person decides what a retraction means. The finding is
+    // kept and shown with its reason; only the action is withheld.
+    //
+    // A CREATION (`new_action`, `risk_signal`) is deliberately exempt: it has no
+    // candidate row, so "is it merely related to X" is not a question it can
+    // answer, and asking it would silently drop exactly the findings that add new
+    // work. Its guard is its own substance check further down.
+    const targetsExistingRow = !!(candidate && entityType);
+    if (targetsExistingRow && NON_ACTIONABLE_RELATIONS.includes(relation)) {
+      validated.push(
+        degrade(
+          relation === 'contradicts' || relation === 'supersedes'
+            ? `this message ${relation === 'contradicts' ? 'contradicts' : 'supersedes'} what was recorded earlier — it needs a person to decide, it is not an update`
+            : 'the message is related to this item but does not change it',
+        ),
+      );
+      continue;
+    }
+
+    if (certaintyGuarded === 'watch' || certaintyGuarded === 'uncertain') {
       validated.push(degrade('needs your confirmation before it can be a proposed change'));
       continue;
     }

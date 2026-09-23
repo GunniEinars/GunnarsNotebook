@@ -40,6 +40,7 @@ const backend = vi.hoisted(() => {
     risks: [] as Anything[],
     events: [] as Anything[],
     intents: [] as Anything[],
+    entityLinks: [] as Anything[],
     emailIntel: [] as Anything[],
     inbox: [] as Anything[],
     appState: {} as Record<string, string>,
@@ -262,6 +263,47 @@ const backend = vi.hoisted(() => {
       }
       case 'atlas_proposal_get':
         return state.proposals.find((p) => p.id === a.id) ?? null;
+      // ── Thread → entity memory (schema v25 `entity_links`) ────────────────
+      //
+      // Modelled exactly as Rust does it: UNIQUE on the edge, so re-asserting a
+      // link is a no-op. That idempotence is what lets the pipeline remember on
+      // every analysis without accumulating rows, and it is the half of
+      // exactly-once that a thread-scoped test has to be able to prove.
+      case 'entity_link_create': {
+        const data = a.data ?? {};
+        const existing = state.entityLinks.find(
+          (l) =>
+            l.fromType === data.fromType &&
+            l.fromId === data.fromId &&
+            l.toType === data.toType &&
+            l.toId === data.toId &&
+            l.relation === data.relation,
+        );
+        if (existing) return { ...existing };
+        const row: Anything = {
+          id: `link_${state.entityLinks.length + 1}`,
+          projectId: data.projectId ?? null,
+          fromType: data.fromType ?? '',
+          fromId: data.fromId ?? '',
+          toType: data.toType ?? '',
+          toId: data.toId ?? '',
+          relation: data.relation ?? 'affects',
+          note: data.note ?? '',
+          createdAt: now(),
+        };
+        state.entityLinks.push(row);
+        state.writes += 1;
+        return { ...row };
+      }
+      case 'entity_link_list':
+        return state.entityLinks
+          .filter((l) => matches(l, 'projectId', a.projectId))
+          .filter(
+            (l) =>
+              (a.entityType === undefined || l.fromType === a.entityType || l.toType === a.entityType) &&
+              (a.entityId === undefined || l.fromId === a.entityId || l.toId === a.entityId),
+          )
+          .map((l) => ({ ...l }));
       case 'atlas_proposal_list': {
         let rows = [...state.proposals];
         rows = rows.filter((p) => matches(p, 'projectId', a.projectId));
@@ -357,6 +399,7 @@ const backend = vi.hoisted(() => {
     state.risks = [];
     state.events = [];
     state.intents = [];
+    state.entityLinks = [];
     state.emailIntel = [];
     state.appState = {};
     state.calls = [];
@@ -1195,5 +1238,164 @@ describe('Live Communications Intelligence — end to end', () => {
     const after = await runCommunicationIntelligence({});
     expect(after.analyzed).toBe(1);
     expect(backend.state.communications[0].analysisState).toBe('analyzed');
+  });
+
+  // ═══ Project lifecycle ═══════════════════════════════════════════════════
+  //
+  // The distinction the release turns on: RECORDING EVIDENCE is not MANAGING A
+  // PROJECT. A Frozen project's mail is still read and still filed — that is the
+  // audit record, and losing it would blind the ledger — but it produces no
+  // analysis and no proposal until the project is reactivated, whereupon the
+  // SAME idempotent path processes it exactly once.
+
+  it('E2E-15 — a frozen project records evidence but produces no proposal; reactivating analyses it once', async () => {
+    backend.state.projects = [{ ...PROJECT_A, lifecycle: 'frozen' }];
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'rfi_answer',
+          entityType: 'rfi',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000031',
+          evidence: 'Á fullu svarað.',
+          certainty: 'likely',
+          statusText: 'answered',
+        },
+      ]),
+    );
+
+    const whileFrozen = await ingest({
+      entryId: 'frozen-1',
+      subject: 'RE: RFI-031 — Menningarhús',
+      body: 'Á fullu svarað.',
+    });
+
+    // Ingested and associated: the evidence exists.
+    expect(backend.state.communications).toHaveLength(1);
+    expect(backend.state.communications[0].projectId).toBe(PROJECT_A.id);
+    // NOT analysed, NOT proposed — and no cloud call was spent.
+    expect(backend.state.communications[0].analysisState).toBe('pending');
+    expect(whileFrozen.deferred).toBeGreaterThanOrEqual(1);
+    expect(backend.state.proposals).toHaveLength(0);
+    expect(cloud.chatCalls).toBe(0);
+
+    // Reactivated: the backlog drains through the SAME path.
+    backend.state.projects = [{ ...PROJECT_A, lifecycle: 'active' }];
+    const after = await runCommunicationIntelligence({});
+    expect(after.analyzed).toBe(1);
+    expect(backend.state.communications[0].analysisState).toBe('analyzed');
+    expect(backend.state.proposals).toHaveLength(1);
+
+    // Exactly once: another cycle changes nothing.
+    const again = await runCommunicationIntelligence({});
+    expect(again.analyzed).toBe(0);
+    expect(backend.state.proposals).toHaveLength(1);
+  });
+
+  it('E2E-15b — a closed project behaves the same way', async () => {
+    backend.state.projects = [{ ...PROJECT_A, lifecycle: 'closed' }];
+    cloud.replies.push(findingJson([]));
+
+    await ingest({ entryId: 'closed-1', subject: 'Menningarhús — uppgjör', body: 'Hér er yfirferðin.' });
+
+    expect(backend.state.communications).toHaveLength(1);
+    expect(backend.state.communications[0].analysisState).toBe('pending');
+    expect(cloud.chatCalls).toBe(0);
+    expect(backend.state.proposals).toHaveLength(0);
+  });
+
+  it('E2E-16 — a proposal raised while Active cannot be applied after the project is frozen', async () => {
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'rfi_answer',
+          entityType: 'rfi',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000031',
+          evidence: 'Á fullu svarað.',
+          certainty: 'likely',
+          statusText: 'answered',
+        },
+      ]),
+    );
+    await ingest({ entryId: 'freeze-mid', subject: 'RE: RFI-031 — Menningarhús', body: 'Á fullu svarað.' });
+    expect(backend.state.proposals).toHaveLength(1);
+    const proposal = backend.state.proposals[0];
+    expect(proposal.status).toBe('pending');
+
+    // The race the release names: the state was Active when the analysis ran.
+    backend.state.projects = [{ ...PROJECT_A, lifecycle: 'frozen' }];
+    const before = backend.state.rfis[0].status;
+
+    const outcome = await approveAndApplyProposal(proposal.id);
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.status).toBe('expired');
+    expect(outcome.message).toMatch(/frozen/);
+    // The register is untouched — the refusal is a refusal, not a partial write.
+    expect(backend.state.rfis[0].status).toBe(before);
+    // And the proposal is EXPIRED, not deleted: history is preserved, and the
+    // reason is the lifecycle transition rather than a vague "no longer applies".
+    expect(backend.state.proposals[0].status).toBe('expired');
+    expect(backend.state.communications[0].analysisState).toBe('analyzed');
+  });
+
+  it('E2E-17 — thread memory carries the grounded entity into a follow-up that never names it', async () => {
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'rfi_answer',
+          entityType: 'rfi',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000031',
+          evidence: 'Stoðnun á steypu — svarað.',
+          certainty: 'likely',
+          statusText: 'answered',
+        },
+      ]),
+      // The follow-up: no reference, no subject, two content words that only
+      // make sense next to the first message.
+      findingJson([
+        {
+          kind: 'information_only',
+          entityType: 'rfi',
+          entityId: 'aaaaaaaa-0000-4000-8000-000000000031',
+          evidence: 'Structural engineer confirmed.',
+          certainty: 'confirmed',
+        },
+      ]),
+    );
+
+    await ingest({
+      entryId: 'thread-1',
+      conversationId: 'conv-77',
+      subject: 'Stoðnun á steypu — Menningarhús',
+      body: 'Stoðnun á steypu — svarað.',
+    });
+
+    // The link was written from the VALIDATED finding, not from the model's raw
+    // choice — and it is idempotent.
+    expect(backend.state.entityLinks).toHaveLength(1);
+    expect(backend.state.entityLinks[0]).toMatchObject({
+      fromType: 'communication_thread',
+      fromId: 'outlook:conv-77',
+      toType: 'rfi',
+      toId: 'aaaaaaaa-0000-4000-8000-000000000031',
+      projectId: PROJECT_A.id,
+    });
+
+    await runCommunicationIntelligence({
+      inbox: inboxWith({
+        entryId: 'thread-2',
+        conversationId: 'conv-77',
+        subject: 'Svörun',
+        body: 'Structural engineer confirmed.',
+      }),
+    });
+
+    expect(backend.state.communications).toHaveLength(2);
+    // The second message was grounded — the id travelled through thread memory
+    // rather than being invented or dropped.
+    const second = JSON.parse(backend.state.communications[1].analysisJson);
+    expect(second.findings[0].entityId).toBe('aaaaaaaa-0000-4000-8000-000000000031');
+    // Still exactly one link: re-asserting the same edge is a no-op.
+    expect(backend.state.entityLinks).toHaveLength(1);
   });
 });

@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useMemo } from 'react';
+﻿import { useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/card';
 import { providerUsesCloud } from '../lib/aiRouting';
@@ -50,6 +50,7 @@ import { agentController } from '../lib/agentController';
 import { ollamaService } from '../lib/ollamaService';
 import { tauriAdapter } from '../lib/tauriAdapter';
 import { useTheme } from '../components/ThemeProvider';
+import { SettingsToggleRow } from '../components/settings/SettingsToggleRow';
 import { useToast } from '../components/ui/toast';
 import {
   useAiSettingsStore,
@@ -72,9 +73,12 @@ import { formatDateTime, formatTime } from '../lib/dateFormat';
 import { explainCloudFailure, isFreeOpenRouterModel } from '../lib/cloudErrors';
 import { formatNumber } from '../lib/currencyFormat';
 import {
+  browseCatalog,
   fetchCloudCatalog,
   knownModelMetadata,
+  modelCapabilityNote,
   searchCatalog,
+  searchCloudCatalog,
   type CatalogProvider,
   type CloudModelOption,
 } from '../lib/cloudModelCatalog';
@@ -258,11 +262,82 @@ export function Settings() {
       const provider: CatalogProvider =
         cloudProvider === 'gemini' ? 'gemini' : cloudProvider === 'deepseek' ? 'deepseek' : 'openrouter';
       const known = knownModelMetadata(provider, saved);
-      return [{ id: saved, label: known?.label ?? saved, free: false, promptPerM: null, alias: false }, ...matched];
+      return [
+        { id: saved, label: known?.label ?? saved, free: false, promptPerM: null, alias: false, toolCalling: null },
+        ...matched,
+      ];
     }
     return matched;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cloudModelOptions, modelSearch, currentCloudModel]);
+
+  /**
+   * What the catalogue window is holding back.
+   *
+   * OpenRouter passed 450 models, ids sort alphabetically, and every `z-ai/*`
+   * model sits past the display window — so a user who opened the dropdown and
+   * scrolled concluded that GLM 5.3 Flash was not offered. It was: 150 models
+   * down, with nothing on screen saying so. The window stays (455 Radix items is
+   * a sluggish list) but it can no longer be silent.
+   */
+  const cloudModelBrowse = useMemo(
+    () => browseCatalog(cloudModelOptions, modelSearch),
+    [cloudModelOptions, modelSearch],
+  );
+
+  /**
+   * Provider-side search.
+   *
+   * The local catalogue is a snapshot of when it was fetched; a model OpenRouter
+   * added an hour ago is simply not in it. Typing asks the provider directly —
+   * debounced, and guarded by a monotonic sequence so a slow reply to an earlier
+   * keystroke can never overwrite the results of a later one.
+   *
+   * Runs only when the local catalogue has nothing to offer for the query, so
+   * the common case (searching a list already on screen) costs no request.
+   */
+  const searchSeqRef = useRef(0);
+  const [remoteSearchState, setRemoteSearchState] = useState<'idle' | 'searching' | 'done' | 'failed'>('idle');
+  const [remoteSearchError, setRemoteSearchError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (cloudProvider !== 'openrouter') return;
+    const query = modelSearch.trim();
+    if (query.length < 3) {
+      setRemoteSearchState('idle');
+      return;
+    }
+    // Only when the local list cannot answer. `cloudModelOptions` may legitimately
+    // be empty (nothing fetched yet) — that is exactly when asking upstream helps.
+    if (cloudModelOptions.length > 0 && browseCatalog(cloudModelOptions, query).matched > 0) {
+      setRemoteSearchState('idle');
+      return;
+    }
+    const seq = ++searchSeqRef.current;
+    const key = openRouterApiKey;
+    const timer = setTimeout(() => {
+      setRemoteSearchState('searching');
+      void searchCloudCatalog('openrouter', query, { key })
+        .then((res) => {
+          // Stale-response guard: a reply for an older query is discarded.
+          if (seq !== searchSeqRef.current) return;
+          if (res.models.length > 0) setCloudModelOptions(res.models);
+          if (res.error) {
+            setRemoteSearchState('failed');
+            setRemoteSearchError(res.error);
+          } else {
+            setRemoteSearchState('done');
+            setRemoteSearchError(null);
+          }
+        })
+        .catch(() => {
+          if (seq !== searchSeqRef.current) return;
+          setRemoteSearchState('failed');
+        });
+    }, 350);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modelSearch, cloudProvider, isLoaded, cloudModelOptions]);
 
   // Fetch the catalogue when the provider changes and a key is already present,
   // so the picker is populated without a manual click. Errors are toasted inside
@@ -1449,6 +1524,18 @@ export function Settings() {
                           </span>
                         )}
                       </div>
+                      {/* A windowed list must SAY it is windowed. The ids sort
+                          alphabetically, so everything from `z-ai/*` downwards is
+                          outside it — and that is exactly the tail a PM scrolls
+                          looking for a model they were told exists. */}
+                      {cloudModelBrowse.truncated && !modelSearch.trim() && (
+                        <p className="text-[10px] leading-snug text-muted-foreground">
+                          {t('settings:catalogWindowedNote', {
+                            shown: cloudModelBrowse.visible.length,
+                            total: cloudModelBrowse.total,
+                          })}
+                        </p>
+                      )}
                       {catalogStaleNote && (
                         <p className="text-[10px] leading-snug text-amber-600">{catalogStaleNote}</p>
                       )}
@@ -1484,6 +1571,16 @@ export function Settings() {
                                       {t('settings:movingAliasTag')}
                                     </span>
                                   )}
+                                  {/* Atlas needs tool calling on its main model.
+                                      A model the provider says cannot do it is
+                                      MARKED, never hidden — silently dropping it
+                                      is the class of bug this picker exists to
+                                      end, and `Test Model` probes it for real. */}
+                                  {modelCapabilityNote(m) === 'noTools' && (
+                                    <span className="ml-2 text-[10px] text-amber-600">
+                                      {t('settings:noToolCallingTag')}
+                                    </span>
+                                  )}
                                   {m.free ? (
                                     <span className="ml-2 text-[10px] text-amber-600">{t('settings:freeRateLimitedTag')}</span>
                                   ) : m.promptPerM != null ? (
@@ -1502,11 +1599,22 @@ export function Settings() {
                               ))}
                               {visibleCloudModels.length === 0 && (
                                 <div className="px-2 py-1.5 text-[11px] text-muted-foreground">
-                                  {t('settings:noModelsMatchQuery', { query: modelSearch })}
+                                  {remoteSearchState === 'searching'
+                                    ? t('settings:searchingProviderCatalog', { query: modelSearch })
+                                    : remoteSearchState === 'failed'
+                                      ? t('settings:providerSearchFailed', { reason: remoteSearchError ?? '' })
+                                      : t('settings:noModelsMatchQuery', { query: modelSearch })}
                                 </div>
                               )}
                             </SelectContent>
                           </Select>
+                          {/* A provider-side search that found nothing must say
+                              so, rather than looking like a slow render. */}
+                          {visibleCloudModels.length > 0 && remoteSearchState === 'searching' && (
+                            <p className="text-[10px] leading-snug text-muted-foreground">
+                              {t('settings:searchingProviderCatalog', { query: modelSearch })}
+                            </p>
+                          )}
                         </>
                       )}
 
@@ -1812,48 +1920,21 @@ export function Settings() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-sm font-medium">{t('settings:morningBriefLabel')}</div>
-                <div className="text-xs text-muted-foreground">
-                  {t('settings:morningBriefDesc')}
-                </div>
-              </div>
-              <button
-                onClick={() => patchAiDraft({ morningBriefEnabled: !aiDraft.morningBriefEnabled })}
-                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                  aiDraft.morningBriefEnabled ? 'bg-primary' : 'bg-muted'
-                }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                    aiDraft.morningBriefEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                  }`}
-                />
-              </button>
-            </div>
-            <div className="flex items-center justify-between mt-3">
-              <div>
-                <div className="text-sm font-medium">{t('settings:aiEnhancedBriefLabel')}</div>
-                <div className="text-xs text-muted-foreground">
-                  {t('settings:aiEnhancedBriefDesc')}
-                </div>
-              </div>
-              <button
-                onClick={() =>
-                  patchAiDraft({ morningBriefAiSynthesis: !aiDraft.morningBriefAiSynthesis })
-                }
-                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                  aiDraft.morningBriefAiSynthesis ? 'bg-primary' : 'bg-muted'
-                }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                    aiDraft.morningBriefAiSynthesis ? 'translate-x-4' : 'translate-x-0.5'
-                  }`}
-                />
-              </button>
-            </div>
+            <SettingsToggleRow
+              id="morning-brief"
+              label={t('settings:morningBriefLabel')}
+              description={t('settings:morningBriefDesc')}
+              checked={aiDraft.morningBriefEnabled}
+              onCheckedChange={(v) => patchAiDraft({ morningBriefEnabled: v })}
+            />
+            <SettingsToggleRow
+              id="morning-brief-ai"
+              label={t('settings:aiEnhancedBriefLabel')}
+              description={t('settings:aiEnhancedBriefDesc')}
+              checked={aiDraft.morningBriefAiSynthesis}
+              onCheckedChange={(v) => patchAiDraft({ morningBriefAiSynthesis: v })}
+              className="mt-3"
+            />
           </CardContent>
         </Card>
 
@@ -1866,132 +1947,103 @@ export function Settings() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-sm font-medium">{t('settings:enableAutonomousAgentLabel')}</div>
-                <div className="text-xs text-muted-foreground">
-                  {t('settings:enableAutonomousAgentDesc')}
-                </div>
-              </div>
-              <button
-                onClick={() => patchAiDraft({ autonomousAgentEnabled: !aiDraft.autonomousAgentEnabled })}
-                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                  aiDraft.autonomousAgentEnabled ? 'bg-primary' : 'bg-muted'
-                }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                    aiDraft.autonomousAgentEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                  }`}
-                />
-              </button>
-            </div>
+            <SettingsToggleRow
+              id="autonomous-agent"
+              label={t('settings:enableAutonomousAgentLabel')}
+              description={t('settings:enableAutonomousAgentDesc')}
+              checked={aiDraft.autonomousAgentEnabled}
+              onCheckedChange={(v) => patchAiDraft({ autonomousAgentEnabled: v })}
+            />
             {/* Inbox watcher — the one inbound sense. On by default (v3.38.0):
                 a PM who does not read the mail is not doing the job. Still a
                 real toggle — turning it off here stays off. */}
-            <div className="flex items-center justify-between mt-5 pt-4 border-t">
-              <div className="pr-4">
-                <div className="text-sm font-medium">{t('settings:watchInboxLabel')}</div>
-                <div className="text-xs text-muted-foreground">
+            <SettingsToggleRow
+              id="watch-inbox"
+              divided
+              label={t('settings:watchInboxLabel')}
+              description={
+                <>
                   {t('settings:watchInboxDescPart1')}
                   <span className="font-medium"> {t('settings:watchInboxDescClassicOutlook')}</span>
                   {t('settings:watchInboxDescPart2')}
-                </div>
-                <div className="text-xs text-muted-foreground mt-1">
-                  {t('settings:watchInboxDescPart3')}
-                </div>
-              </div>
-              <button
-                onClick={() => patchAiDraft({ inboxWatchEnabled: !aiDraft.inboxWatchEnabled })}
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                  aiDraft.inboxWatchEnabled ? 'bg-primary' : 'bg-muted'
-                }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                    aiDraft.inboxWatchEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                  }`}
-                />
-              </button>
-            </div>
-            {aiDraft.inboxWatchEnabled && (
-              <>
-                <div className="flex items-center justify-between mt-3">
+                  <div className="mt-1">{t('settings:watchInboxDescPart3')}</div>
+                </>
+              }
+              checked={aiDraft.inboxWatchEnabled}
+              onCheckedChange={(v) => patchAiDraft({ inboxWatchEnabled: v })}
+            >
+              {aiDraft.inboxWatchEnabled && (
+                <>
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs text-muted-foreground">
+                      {t('settings:checkEveryLabel')}
+                      <span className="ml-1 font-medium text-foreground">
+                        {t('settings:minutesUnit', { n: aiDraft.inboxWatchMinutes ?? 30 })}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={120}
+                      step={5}
+                      value={aiDraft.inboxWatchMinutes ?? 30}
+                      onChange={(e) => patchAiDraft({ inboxWatchMinutes: Number(e.target.value) })}
+                      className="w-40"
+                      aria-label={t('settings:inboxCheckIntervalAriaLabel')}
+                    />
+                  </div>
+                  {/* Checking and acting are separate budgets, and conflating them
+                      is the obvious reading of two numbers sitting next to each
+                      other. Say it plainly rather than leaving it to be inferred. */}
+                  <p className="text-[11px] text-muted-foreground leading-snug mt-2">
+                    {t('settings:checkingCostsNothingPart1')}{' '}
+                    {t('settings:checkingCostsNothingPart2', {
+                      n: aiDraft.autonomousActionsPerHour,
+                      m: Math.round(60 / Math.max(1, aiDraft.autonomousActionsPerHour)),
+                    })}{' '}
+                    {t('settings:checkingCostsNothingPart3')}
+                  </p>
+                </>
+              )}
+            </SettingsToggleRow>
+            {/* Calendar watcher — the forward-looking half of the inbound
+                sense. On by default (v3.38.0), same reasoning as the inbox
+                watcher above. */}
+            <SettingsToggleRow
+              id="watch-calendar"
+              divided
+              label={t('settings:watchCalendarLabel')}
+              description={
+                <>
+                  {t('settings:watchCalendarDescPart1')}
+                  <span className="font-medium"> {t('settings:watchInboxDescClassicOutlook')}</span>
+                  {t('settings:watchCalendarDescPart2')}
+                </>
+              }
+              checked={aiDraft.calendarWatchEnabled}
+              onCheckedChange={(v) => patchAiDraft({ calendarWatchEnabled: v })}
+            >
+              {aiDraft.calendarWatchEnabled && (
+                <div className="flex items-center justify-between">
                   <div className="text-xs text-muted-foreground">
                     {t('settings:checkEveryLabel')}
                     <span className="ml-1 font-medium text-foreground">
-                      {t('settings:minutesUnit', { n: aiDraft.inboxWatchMinutes ?? 30 })}
+                      {t('settings:minutesUnit', { n: aiDraft.calendarWatchMinutes ?? 60 })}
                     </span>
                   </div>
                   <input
                     type="range"
-                    min={10}
-                    max={120}
-                    step={5}
-                    value={aiDraft.inboxWatchMinutes ?? 30}
-                    onChange={(e) => patchAiDraft({ inboxWatchMinutes: Number(e.target.value) })}
+                    min={15}
+                    max={180}
+                    step={15}
+                    value={aiDraft.calendarWatchMinutes ?? 60}
+                    onChange={(e) => patchAiDraft({ calendarWatchMinutes: Number(e.target.value) })}
                     className="w-40"
-                    aria-label={t('settings:inboxCheckIntervalAriaLabel')}
+                    aria-label={t('settings:calendarCheckIntervalAriaLabel')}
                   />
                 </div>
-                {/* Checking and acting are separate budgets, and conflating them
-                    is the obvious reading of two numbers sitting next to each
-                    other. Say it plainly rather than leaving it to be inferred. */}
-                <p className="text-[11px] text-muted-foreground leading-snug mt-2">
-                  {t('settings:checkingCostsNothingPart1')}{' '}
-                  {t('settings:checkingCostsNothingPart2', {
-                    n: aiDraft.autonomousActionsPerHour,
-                    m: Math.round(60 / Math.max(1, aiDraft.autonomousActionsPerHour)),
-                  })}{' '}
-                  {t('settings:checkingCostsNothingPart3')}
-                </p>
-              </>
-            )}
-            {/* Calendar watcher — the forward-looking half of the inbound
-                sense. On by default (v3.38.0), same reasoning as the inbox
-                watcher above. */}
-            <div className="flex items-center justify-between mt-5 pt-4 border-t">
-              <div className="pr-4">
-                <div className="text-sm font-medium">{t('settings:watchCalendarLabel')}</div>
-                <div className="text-xs text-muted-foreground">
-                  {t('settings:watchCalendarDescPart1')}
-                  <span className="font-medium"> {t('settings:watchInboxDescClassicOutlook')}</span>
-                  {t('settings:watchCalendarDescPart2')}
-                </div>
-              </div>
-              <button
-                onClick={() => patchAiDraft({ calendarWatchEnabled: !aiDraft.calendarWatchEnabled })}
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                  aiDraft.calendarWatchEnabled ? 'bg-primary' : 'bg-muted'
-                }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                    aiDraft.calendarWatchEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                  }`}
-                />
-              </button>
-            </div>
-            {aiDraft.calendarWatchEnabled && (
-              <div className="flex items-center justify-between mt-3">
-                <div className="text-xs text-muted-foreground">
-                  {t('settings:checkEveryLabel')}
-                  <span className="ml-1 font-medium text-foreground">
-                    {t('settings:minutesUnit', { n: aiDraft.calendarWatchMinutes ?? 60 })}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={15}
-                  max={180}
-                  step={15}
-                  value={aiDraft.calendarWatchMinutes ?? 60}
-                  onChange={(e) => patchAiDraft({ calendarWatchMinutes: Number(e.target.value) })}
-                  className="w-40"
-                  aria-label={t('settings:calendarCheckIntervalAriaLabel')}
-                />
-              </div>
-            )}
+              )}
+            </SettingsToggleRow>
 
             <div className="flex items-center gap-2 mt-4 mb-1">
               <p className="text-[11px] text-muted-foreground">

@@ -1,11 +1,127 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-09-22
-**Version:** 3.63.1
+**Build Date:** 2026-09-23
+**Version:** 3.66.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **2,233/2,233 across 122 files** (1 skipped) · Rust **143/143** (`cargo test --skip export_bindings --test-threads=1`) · `lint:ps1` clean (17 scripts) · eslint **15 errors repo-wide, all pre-existing — 0 new, 0 in any touched file** · **no schema change** (backup coverage untouched; restore drill not required and not re-run) · release build via `build.ps1` → NSIS installer `Gunnars Notebook_3.63.1_x64-setup.exe` · **native harness PASSES against the built 3.63.1 binary** · **Jev benchmark run live (67 calls, $0.001966) and REJECTED** — production stays `deterministic → Gemini Flash-Lite` (evidence: `ATLAS_JEV_DECISION_BENCHMARK.md`)
+**Status:** ✅ TypeScript 0 errors · unit suite **2,555/2,555 across 143 files** (5 skipped) · Rust **158/158** (`cargo test --skip export_bindings --test-threads=1`) · `lint:ps1` clean (17 scripts) · eslint **15 errors repo-wide, all pre-existing — 0 new, 0 in any touched file** · **schema v38** (`projects.lifecycle` + audit trio + index; migration tests added, existing rows become Active) · release build via `build.ps1` → NSIS installer `Gunnars Notebook_3.66.0_x64-setup.exe` · **native harness PASSES against the built 3.66.0 binary**
 
 ---
+
+## v3.66.0 (2026-09-23) — project lifecycle, semantic grounding, and a model catalogue you can actually search
+
+A product release with one schema change, five new intelligence capabilities and one long-standing
+discovery bug closed. No new agent, no new memory stack, no second communication database: every
+capability reinforces the existing
+`manual chat + autonomous loop → shared readers → shared ledger → shared analysis → shared proposals → shared authority`
+architecture.
+
+### Project lifecycle — Active / Frozen / Closed
+
+The question "may Atlas manage this project?" now has one answer, in software. Schema **v38** adds
+`lifecycle TEXT NOT NULL DEFAULT 'active'` (+ `lifecycle_changed_at/_by/_note`, `idx_projects_lifecycle`)
+as a NEW axis beside `status`, which keeps its own meaning — collapsing the two would have silently
+un-managed every existing `on_hold` project. Every existing row becomes Active by default.
+
+- `projectLifecycle.ts` owns the vocabulary, the predicate and the refusal sentence;
+  `projectAuthority.ts` reads the row FRESH at every chokepoint because "the user froze it mid-turn"
+  is the race this exists to close. No cache, deliberately.
+- Gated: project-scoped writes in `toolExecutor` (including register updates resolved by NAME, whose
+  project only appears on the resolved row), `observeAllProjects`, the per-project loop, Mission
+  execution, and proposal creation/apply on both the Mission and communication paths.
+- Never gated: reading. A frozen or closed project's registers, correspondence and history stay
+  searchable and explainable.
+- **Evidence is still recorded** for a Frozen/Closed project — association, ledger and thread memory
+  all keep working — while ANALYSIS is deferred (no cloud call is spent) and proposals are refused.
+  Reactivating drains the same pending queue through the same idempotent path, exactly once.
+- UI: a Frozen/Closed badge (Active gets none — a badge on everything says nothing), a banner naming
+  the Atlas consequence, four confirmed transitions with an optional recorded reason, and a lifecycle
+  filter plus search on the projects list so a closed project stays findable rather than hidden.
+
+### Semantic entity grounding — the email that never says “RFI-031”
+
+`collectEntityCandidates` used to admit a row only when the message literally contained its reference
+or its full title, so the ordinary construction email — plainly about a live RFI, naming neither —
+produced an empty candidate list and Atlas reported information only.
+
+- `candidateRanking.ts` scores a project-scoped candidate set lexically: exact identifier, thread
+  memory, label phrase, then token overlap weighted by how rare each shared token is in THAT project.
+  Admission is a rule, not arithmetic — named, thread-linked, or **two shared content words**. One
+  shared word is a coincidence ("required" appears in half of all construction email).
+- Icelandic inflection is handled by a five-character stem, because the register holds `Seinkun` while
+  the email says `seinkað`, and exact token equality silently misses it — a failure that looks like
+  "there is nothing".
+- **Thread → entity memory** is durable in schema v25's existing `entity_links`
+  (`provider:threadId → rfi`), written only from VALIDATED findings, idempotent on the edge, and a
+  PRIOR rather than an override: a thread once grounded to the wrong row cannot out-rank the row the
+  message is demonstrably about.
+- `EntityRelation` (`related | informs | answers | modifies | contradicts | supersedes`) records HOW
+  the message stands to the row — a different question from `FindingKind`. `related`/`informs`/
+  `contradicts`/`supersedes` never become an update, whatever `kind` the model named: "we'll answer
+  tomorrow" is not an answer, and a retraction needs a person to decide.
+- `containsHedging` downgrades `confirmed` to `likely` when the excerpt the model ITSELF chose hedges
+  ("stefnum á", "ætti að vera", "líklega", "expect", "should be"). A hedged statement read as a fact
+  is the worst mistake available here.
+- Retrieval proposes; the model interprets; `findings.ts` validates that the id came from the list and
+  the quote is really in the message; authority decides whether anything becomes a proposal. The
+  canonical-id guarantee is untouched — the model still cannot name a row that does not exist or that
+  belongs to another project.
+
+### Read-only mailbox search — `search_communications`
+
+A bounded read-only query over the SAME `communications` ledger the watchers write, so a message found
+by search is the same row that gets analysed, cited and opened. Criteria: text, sender, subject,
+project, thread, kind, date range, limit — conjunctive, `(timestamp DESC, id DESC)` so a tie group
+cannot split, `LIKE` wildcards escaped with an explicit `ESCAPE '\'`. It never mutates, analyses or
+re-reads the provider, and it says so in its output. Each result carries `[id:…]` (openable in the
+existing source dialog), the body verbatim, and its stored analysis marked as *Atlas read it as*.
+An unusable date is REFUSED rather than dropped; a provider failure is reported as a failure, never as
+"nothing matched".
+
+### Deterministic freshness, and “since we last spoke”
+
+- `freshness.ts` decides from recorded facts (when the provider was last ASKED, whether it ANSWERED,
+  how far coverage reaches) rather than a vibe: `explicit` always reads; `whats-new` may use the record
+  inside a central 5-minute TTL; `since` additionally requires the coverage boundary to REACH the point
+  asked about. The cursor is deliberately not treated as a clock. A failed read never licenses
+  "nothing new".
+- `briefingWatermark.ts` keeps a monotonic `(at, id)` mark per scope — global and per project — in
+  `app_state`, so it is in the database, in the backup and survives a reinstall. It advances on
+  DELIVERY, never on analysis; ties break on ID so a digest hour cannot be re-shown or dropped for
+  ever; scopes do not overwrite each other.
+
+### OpenRouter discovery — the tail of the alphabet
+
+**Measured root cause (live catalogue, 2026-09-23):** `/api/v1/models` returns **455** models and
+`z-ai/glm-5.3-flash` sorts at **index 450**, while the picker windowed the list at
+`DEFAULT_VISIBLE = 300` and said nothing. Opening the dropdown and scrolling could never reach a
+single Z.ai model — GLM was 150 models down, off the bottom, with no indication anything had been
+withheld. `browseCatalog` now returns `{ visible, matched, total, truncated }` and the picker says
+“Showing 300 of 455 models — type to search the rest”; `searchCloudCatalog` asks OpenRouter's own `?q=`
+index (debounced, stale-response-guarded, additive to the cache) so a model added upstream today needs
+no Atlas release to appear; matching is token-normalised across display name, id, author and
+`canonical_slug`, so `GLM`, `GLM 5.3`, `glm-5.3-flash` and `zai` all find it; and LIVE
+`supported_parameters` MARKS a model without tool calling instead of hiding it.
+
+### One Settings toggle, not two
+
+**Virkja sjálfvirkan umboðsmann** was a hand-rolled `<button>` sitting directly beside real Radix
+switches — five copies in two cards, differing in size and, worse, in accessibility: a plain button
+announces as a button, exposes no checked state, has no focus ring and no label association. All five
+now use `SettingsToggleRow`, one row wrapping `ui/switch`, so the semantics are the primitive's.
+
+### A pre-existing association bug, found while testing lifecycle
+
+`ASSOCIATION_SIGNAL_STRENGTH` ranked `entity` (a row reference) ABOVE `name`, and `add()` keeps ONE
+candidate per project — so a mail reading `RE: RFI-031 — Menningarhús` had its name candidate replaced
+by its entity candidate, the `PROJECT_IDENTIFICATION_SOURCES` filter found nothing, the decision fell
+through to the row-reference branch, and the answer came back AMBIGUOUS: a real email naming its own
+project was filed as a question. Per-project numbering restarts at 001, so that is the ordinary shape of
+a real email, not an edge case — and the module's own doc comment states the opposite rule. `entity`
+now ranks below every project-identification source, and `communicationAssociation.test.ts` pins both
+halves: the name decides when there is one, and nothing decides when there is not.
+
+---
+
 
 ## v3.63.1 (2026-09-22) — the reader cap could skip mail
 

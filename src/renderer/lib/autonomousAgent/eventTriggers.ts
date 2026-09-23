@@ -127,7 +127,7 @@ export async function handleDomainEvent(event: DomainEvent, now: number = Date.n
     }
     markHandled(intent.id, event.eventId);
 
-    const inner: IntentRunSummary = { evaluated: 1, fired: 0, expired: 0, failed: 0, messages: [] };
+    const inner: IntentRunSummary = { evaluated: 1, fired: 0, expired: 0, failed: 0, deferred: 0, messages: [] };
     // One event stream, two commitment semantics, ONE evaluator each: a Routine
     // is dispatched to its action cycle, a Mission to the Mission evaluator.
     // Neither path is reimplemented here (Delivery 5 §18 / Delivery 6 §45).

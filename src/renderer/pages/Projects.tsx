@@ -8,13 +8,56 @@ import { DATA_CHANGED_EVENT, DataChangedDetail } from '../lib/toolExecutor';
 import { useToast } from '../components/ui/toast';
 import { tauriAdapter } from '../lib/tauriAdapter';
 import { Button } from '../components/ui/button';
-import { FolderOpen, Plus, Sparkles } from 'lucide-react';
+import { Input } from '../components/ui/input';
+import { FolderOpen, Plus, Search, Sparkles } from 'lucide-react';
 import { NewProjectWithAI } from '../components/project/NewProjectWithAI';
 import { isCompletedTask } from '../lib/taskStatus';
+import { isManageableProject, lifecycleOf } from '../lib/projectLifecycle';
 export interface ProjectTaskStats {
   total: number;
   done: number;
   overdue: number;
+}
+
+/**
+ * The lifecycle views the list page offers.
+ *
+ * `active` is the DEFAULT — and it means "Atlas manages this", which is the
+ * question a PM scanning the page is actually asking. `frozen` and `closed` are
+ * one click away so a project is never hidden for ever; `all` exists for the
+ * "where is that project" case and for someone doing a portfolio review.
+ */
+type LifecycleFilter = 'active' | 'frozen' | 'closed' | 'all';
+const LIFECYCLE_FILTERS: readonly LifecycleFilter[] = ['active', 'frozen', 'closed', 'all'];
+
+function lifecycleFilterLabelKey(value: LifecycleFilter): string {
+  switch (value) {
+    case 'frozen':
+      return 'projectsFilterFrozen';
+    case 'closed':
+      return 'projectsFilterClosed';
+    case 'all':
+      return 'projectsFilterAll';
+    case 'active':
+    default:
+      return 'projectsFilterActive';
+  }
+}
+
+function matchesLifecycleFilter(project: Project, filter: LifecycleFilter): boolean {
+  switch (filter) {
+    case 'all':
+      return true;
+    case 'frozen':
+      return lifecycleOf(project) === 'frozen';
+    case 'closed':
+      return lifecycleOf(project) === 'closed';
+    case 'active':
+    default:
+      // The shared predicate, not a second definition of "live": a frozen or
+      // archived project must not appear in the default view as work in hand.
+      return isManageableProject(project);
+  }
 }
 
 export function Projects() {
@@ -23,8 +66,27 @@ export function Projects() {
   const [aiWizardOpen, setAiWizardOpen] = useState(false);
   const [taskStats, setTaskStats] = useState<Record<string, ProjectTaskStats>>({});
   const [loading, setLoading] = useState(true);
+  const [lifecycleFilter, setLifecycleFilter] = useState<LifecycleFilter>('active');
+  const [search, setSearch] = useState('');
   const navigate = useNavigate();
   const toasts = useToast();
+
+  const countFor = useCallback(
+    (filter: LifecycleFilter) => projects.filter((p) => matchesLifecycleFilter(p, filter)).length,
+    [projects],
+  );
+
+  // Search spans EVERYTHING, deliberately: a name typed into a search box is a
+  // question about where a project is, not a question about live work.
+  const visibleProjects = (() => {
+    const query = search.trim().toLowerCase();
+    const inFilter = projects.filter((p) => matchesLifecycleFilter(p, lifecycleFilter));
+    if (!query) return inFilter;
+    return projects.filter((p) => {
+      const haystack = `${p.name} ${(p as any).projectNr ?? ''} ${p.description ?? ''}`.toLowerCase();
+      return haystack.includes(query);
+    });
+  })();
 
   const loadProjects = useCallback(async () => {
     try {
@@ -132,19 +194,74 @@ export function Projects() {
         </div>
       ) : (
         <section aria-label={t('project:projectsListAriaLabel')}>
-          <ul role="list" className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {projects.map((project) => (
-              <li key={project.id}>
-                <ProjectCard
-                  project={project}
-                  taskStats={taskStats[project.id]}
-                  onClick={() => handleProjectClick(project.id)}
-                  onProjectUpdated={loadProjects}
-                  onProjectDeleted={loadProjects}
-                />
-              </li>
-            ))}
-          </ul>
+          {/* Lifecycle filter and search.
+              A Frozen or Closed project must stay FINDABLE — hiding it would
+              make "where did that project go" a support question — but it must
+              not be counted as live work either. So the default view is Active
+              projects and the others are one click away, rather than the whole
+              portfolio mixed together (which is what made a frozen project look
+              managed). Search is always across everything: someone typing a name
+              is looking for a project, not for live work. */}
+          <div className="mb-4 flex flex-wrap items-center gap-3" data-testid="project-lifecycle-filters">
+            <div className="flex gap-1 rounded-md border p-0.5" role="tablist">
+              {LIFECYCLE_FILTERS.map((value) => (
+                <button
+                  key={value}
+                  role="tab"
+                  aria-selected={lifecycleFilter === value}
+                  onClick={() => setLifecycleFilter(value)}
+                  className={`rounded px-3 py-1 text-xs transition-colors ${
+                    lifecycleFilter === value
+                      ? 'bg-primary text-primary-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {t(`project:${lifecycleFilterLabelKey(value)}`)}
+                  <span className="ml-1 opacity-70">{countFor(value)}</span>
+                </button>
+              ))}
+            </div>
+            <div className="relative ml-auto w-full max-w-xs">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t('project:searchProjectsPlaceholder')}
+                className="h-8 pl-8 text-xs"
+                aria-label={t('project:searchProjectsAriaLabel')}
+              />
+            </div>
+          </div>
+          {visibleProjects.length === 0 ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-lg border border-dashed border-muted-foreground/25 py-10 text-center"
+            >
+              <p className="text-sm text-muted-foreground">
+                {search.trim()
+                  ? t('project:noProjectsMatchSearch', { query: search.trim() })
+                  : t('project:noProjectsInLifecycle')}
+              </p>
+            </div>
+          ) : (
+            <ul role="list" className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+              {visibleProjects.map((project) => (
+                <li key={project.id}>
+                  <ProjectCard
+                    project={project}
+                    taskStats={taskStats[project.id]}
+                    onClick={() => handleProjectClick(project.id)}
+                    onProjectUpdated={loadProjects}
+                    onProjectDeleted={loadProjects}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 

@@ -2377,6 +2377,69 @@ CREATE INDEX IF NOT EXISTS idx_communications_analysis ON communications(analysi
         println!("[Database] Schema v37 migration complete (DeepSeek Direct credentials)");
     }
 
+    // Schema v38 (project lifecycle): the operational axis Atlas authority is
+    // enforced on — Active / Frozen / Closed.
+    //
+    // A NEW column, deliberately, and NOT a reinterpretation of `status`.
+    // `status` already carries real meaning the app renders and the user set
+    // on purpose: `planning` vs `active` is a genuine distinction, `on_hold` is
+    // "paused", and `completed`/`archived`/`cancelled` are descriptive
+    // milestones. Mapping any of those onto "Atlas must not manage this" would
+    // silently switch off autonomous management for projects whose owners never
+    // asked for that — the precise class of surprise this migration exists to
+    // avoid. The two axes are independent: a project can be `planning` and
+    // Active, or `on_hold` and Frozen.
+    //
+    // `lifecycle` defaults to `active` for every existing row, which is the
+    // release's required migration behaviour, and for every future insert that
+    // does not name it. The three audit columns are the "who, when, why" the
+    // product needs to answer for a state change that stops Atlas working: they
+    // are written by `project_lifecycle_set` and never cleared, so history is
+    // preserved rather than overwritten (freezing and closing never delete a
+    // row or its registers).
+    //
+    // The index serves the one query the policy runs constantly — "which
+    // projects may Atlas manage?" — which every loop cycle, watcher poll and
+    // proposal revalidation issues.
+    if schema_version < 38 {
+        let columns = [
+            "ALTER TABLE projects ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'active'",
+            "ALTER TABLE projects ADD COLUMN lifecycle_changed_at INTEGER",
+            "ALTER TABLE projects ADD COLUMN lifecycle_changed_by TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE projects ADD COLUMN lifecycle_note TEXT NOT NULL DEFAULT ''",
+        ];
+        for sql in columns {
+            if let Err(e) = conn.execute_batch(sql) {
+                let msg = e.to_string().to_lowercase();
+                if !msg.contains("duplicate column") {
+                    eprintln!(
+                        "[Database] Schema v38 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                        e
+                    );
+                    return Ok(());
+                }
+            }
+        }
+        if let Err(e) = conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_projects_lifecycle ON projects(lifecycle)",
+        ) {
+            eprintln!(
+                "[Database] Schema v38 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                e
+            );
+            return Ok(());
+        }
+        // Belt and braces: a row that somehow holds a value the normaliser does
+        // not recognise must still be manageable-or-not deterministically rather
+        // than depending on the reader. Anything not `frozen`/`closed` is active.
+        let _ = conn.execute(
+            "UPDATE projects SET lifecycle = 'active' WHERE lifecycle IS NULL OR lifecycle = ''",
+            [],
+        );
+        let _ = conn.execute_batch("PRAGMA user_version = 38;");
+        println!("[Database] Schema v38 migration complete (project lifecycle: active/frozen/closed)");
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).
@@ -2669,6 +2732,79 @@ mod migration_versioning_tests {
                 .unwrap();
             assert_eq!(v, 11, "idempotent migration must not be retried forever");
         }
+    }
+
+    /// Schema v38 — the project lifecycle. Every EXISTING project must become
+    /// Active, and re-running the migration must change nothing.
+    ///
+    /// The default is the whole migration's contract: a project that was being
+    /// managed yesterday is still managed today. An empty or unrecognised value
+    /// would be read by the renderer's policy as Active anyway — but the COLUMN
+    /// is what the index and any future SQL filter looks at, so the stored value
+    /// has to be right rather than merely readable.
+    #[test]
+    fn v38_gives_every_existing_project_the_active_lifecycle() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).expect("migrate");
+
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, description, type, status, start_date, end_date, budget, color, icon, metadata, created_at, updated_at, project_nr, lifecycle)
+             VALUES ('p1', 'Menningarhús', '', 'construction', 'active', 0, 0, 0, '', '', '{}', 0, 0, '24017', 'active'),
+                    ('p2', 'Ölgerðin',      '', 'construction', 'on_hold', 0, 0, 0, '', '', '{}', 0, 0, '24018', 'active');",
+        )
+        .unwrap();
+        // `NOT NULL` is enforced by the schema — proven here rather than assumed,
+        // because a nullable lifecycle would let a NULL reach the policy on a
+        // database where someone edited a row by hand.
+        let null_rejected = conn
+            .execute_batch("UPDATE projects SET lifecycle = NULL WHERE id = 'p1';")
+            .is_err();
+        assert!(null_rejected, "lifecycle must be NOT NULL at the schema level");
+        conn.execute_batch("UPDATE projects SET lifecycle = '' WHERE id = 'p1';")
+            .unwrap();
+
+        // Re-running the v38 block is idempotent and re-normalises the empty value.
+        conn.execute_batch("PRAGMA user_version = 37;").unwrap();
+        run_migrations(&conn).expect("re-migrate");
+
+        let p1: String = conn
+            .query_row("SELECT lifecycle FROM projects WHERE id = 'p1'", [], |r| r.get(0))
+            .unwrap();
+        let p2: String = conn
+            .query_row("SELECT lifecycle FROM projects WHERE id = 'p2'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(p1, "active", "an empty lifecycle must be normalised to active");
+        assert_eq!(p2, "active", "on_hold is a STATUS, never a lifecycle");
+
+        // The audit trio exists and defaults to empty rather than NULL, so the
+        // renderer never has to distinguish "no note" from "the column is absent".
+        let (changed_at, by, note): (Option<i64>, String, String) = conn
+            .query_row(
+                "SELECT lifecycle_changed_at, lifecycle_changed_by, lifecycle_note FROM projects WHERE id = 'p1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert!(changed_at.is_none(), "a project that never changed state has no stamp");
+        assert_eq!(by, "");
+        assert_eq!(note, "");
+    }
+
+    /// The lifecycle index — the query every loop cycle and proposal
+    /// revalidation issues — must exist after migration.
+    #[test]
+    fn v38_creates_the_lifecycle_index() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).expect("migrate");
+
+        let found: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_projects_lifecycle'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(found, 1, "idx_projects_lifecycle must exist");
     }
 
     /// Migrations must be safe to run twice, because that is now what happens

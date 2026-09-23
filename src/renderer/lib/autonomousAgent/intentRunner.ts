@@ -38,6 +38,13 @@ export interface IntentRunSummary {
   fired: number;
   expired: number;
   failed: number;
+  /**
+   * Commitment left exactly where it was because the project it belongs to is
+   * not being managed right now (Frozen / Closed / archived). Deliberately not
+   * folded into `expired` — an expiry is a decision that a commitment is over,
+   * and this is the opposite of a decision.
+   */
+  deferred: number;
   messages: string[];
 }
 
@@ -555,6 +562,7 @@ import {
 import { recordAtlasActivity, resolveActivityForSource } from '../atlasActivity';
 import { proposeMissionAction, expireProposalsForCommitment } from '../actionProposals';
 import { describeImpactDetail, describeMissionAttention } from './missionAttentionText';
+import { isManageableProject, lifecycleOf } from '../projectLifecycle';
 
 /** How often a Mission re-checks itself when no semantic event arrives. */
 const MISSION_FALLBACK_MS = 24 * 60 * 60 * 1000;
@@ -676,10 +684,32 @@ export async function evaluateMission(
 
     // Project lifecycle — identical contract to a scheduled Routine. No
     // reattachment, and no notification (there is no one to tell).
+    //
+    // A Mission is READ-ONLY monitoring until it escalates, and escalating means
+    // raising a proposal. So a Mission on a Frozen or Closed project does not
+    // "end" — ending it would be a permanent decision about a temporary state,
+    // and reactivating the project would find its Missions destroyed. It is
+    // DEFERRED: released back to pending and re-evaluated next cycle, which
+    // costs nothing and resumes automatically when the project is reactivated.
     if (intent.projectId && !(await projectStillExists(intent.projectId))) {
       await end('blocked', intent.missionLastStatus, intent.missionLastImpact, 'Ended — its project no longer exists.', 'expired');
       summary.expired += 1;
       return;
+    }
+    if (intent.projectId) {
+      const lifecycleRow = await tauriAdapter
+        .invoke<any>('project:get', { id: intent.projectId })
+        .catch(() => null);
+      if (lifecycleRow && !isManageableProject(lifecycleRow)) {
+        await ipc.scheduledIntent.release(intent.id).catch(() => {});
+        const state = lifecycleOf(lifecycleRow);
+        appLog(
+          '[Mission]',
+          `Deferred — "${lifecycleRow.name ?? intent.projectId}" is ${state}; Atlas does not manage it`
+        );
+        summary.deferred += 1;
+        return;
+      }
     }
 
     // Target existence, resolved from the TYPE's own entity type — one lookup for
@@ -922,7 +952,7 @@ export async function evaluateMission(
  * replayed events.
  */
 export async function runDueMissions(now: number = Date.now()): Promise<IntentRunSummary> {
-  const summary: IntentRunSummary = { evaluated: 0, fired: 0, expired: 0, failed: 0, messages: [] };
+  const summary: IntentRunSummary = { evaluated: 0, fired: 0, expired: 0, failed: 0, deferred: 0, messages: [] };
 
   await ipc.scheduledIntent.releaseStaleClaims(STALE_CLAIM_MS).catch(() => 0);
 
@@ -953,7 +983,7 @@ export async function runDueMissions(now: number = Date.now()): Promise<IntentRu
 const STALE_CLAIM_MS = 5 * 60_000; // a real claim-to-resolve span is ms, not minutes
 
 export async function runDueIntents(now: number = Date.now()): Promise<IntentRunSummary> {
-  const summary: IntentRunSummary = { evaluated: 0, fired: 0, expired: 0, failed: 0, messages: [] };
+  const summary: IntentRunSummary = { evaluated: 0, fired: 0, expired: 0, failed: 0, deferred: 0, messages: [] };
 
   // Recover any claim a crashed process never released, BEFORE fetching due
   // intents — otherwise a stranded 'claimed' row stays invisible to

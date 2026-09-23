@@ -34,6 +34,8 @@ import { raiseCommunicationProposal } from './proposals';
 import { ingestCalendarMeetings, ingestInboxMessages } from './sync';
 import { ANALYSIS_VERSION, parseStoredAnalysis } from './types';
 import { cloudAvailable } from '../aiRouting';
+import { isTerminalProjectStatus, manageableProjects } from '../projectLifecycle';
+import { loadThreadEntityIds, rememberThreadEntities } from './threadEntityMemory';
 import type { InboxPollResult } from '../inboxWatcher';
 import type { CalendarPollResult } from '../calendarWatcher';
 import type { ProjectRef } from '../projectTextMatch';
@@ -180,10 +182,30 @@ export async function runCommunicationIntelligence(
   }
 
   let projects: ProjectRef[] = [];
+  let analysisEligible = new Set<string>();
   try {
     const all = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
+    // Two pools from one read, and the difference between them is the whole
+    // "evidence vs management" distinction:
+    //
+    //   • `projects` — every project that is not finished with. A Frozen or
+    //     Closed project is still IN this pool, so its mail is still associated,
+    //     still filed in the ledger and still available to its thread memory.
+    //     Excluding it here would blind the record; the release requires the
+    //     opposite.
+    //   • `analysisEligible` — projects Atlas may MANAGE. Only these get
+    //     analysed, and only their findings can become proposals. A deferred
+    //     message stays `pending`, so reactivating the project picks it up
+    //     through this same idempotent path — nothing is lost, nothing is
+    //     duplicated.
+    analysisEligible = new Set(manageableProjects(all).map((p) => p.id));
     projects = all
-      .filter((p) => !['completed', 'archived', 'cancelled'].includes(String(p.status)))
+      // The association pool: a Frozen or Closed project still ACCEPTS evidence
+      // (its mail is filed, its threads keep their memory) — what it does not
+      // accept is management. Excluding it here would blind the ledger; the
+      // management gates live in the pipeline's analysis step and in
+      // `projectAuthority`, not in whether a message can be placed on a project.
+      .filter((p) => !isTerminalProjectStatus(p.status))
       .map((p) => ({ id: p.id, name: p.name, projectNr: p.projectNr }));
   } catch {
     // No projects means no association is possible; everything stays unresolved
@@ -194,7 +216,7 @@ export async function runCommunicationIntelligence(
   const knownContacts = await loadKnownContacts(projects);
 
   await associatePending(result, projects, knownContacts);
-  await analyzePending(result, projects, { maxAnalyses: input.maxAnalyses });
+  await analyzePending(result, projects, { maxAnalyses: input.maxAnalyses, analysisEligible });
 
   if (result.proposalsCreated > 0 && result.manualTrigger) {
     // ONE low-noise note per batch, and only when the user actually asked for
@@ -438,7 +460,7 @@ async function rearmStaleAnalyses(result: CommunicationIntelligenceResult): Prom
 async function analyzePending(
   result: CommunicationIntelligenceResult,
   projects: ProjectRef[],
-  options: { maxAnalyses?: number } = {},
+  options: { maxAnalyses?: number; analysisEligible?: Set<string> } = {},
 ): Promise<void> {
   const cap = Math.max(1, Math.min(options.maxAnalyses ?? MAX_ANALYSES_PER_CYCLE, 50));
   const QUEUE_LIST_LIMIT = 50;
@@ -490,11 +512,36 @@ async function analyzePending(
       continue;
     }
 
+    // A Frozen or Closed project records evidence but generates no analysis and
+    // therefore no proposal (a finding that cannot become an action is still
+    // interpreted meaning, and interpreting it here would spend a cloud call to
+    // produce something the authority layer then refuses). The row stays
+    // `pending`, and reactivating the project re-enters through this same
+    // idempotent path — the release's "missed evidence is processed on
+    // reactivation, exactly once".
+    if (options.analysisEligible && !options.analysisEligible.has(projectId)) {
+      result.deferred += 1;
+      continue;
+    }
+
     const project = nameOf.get(projectId);
 
     try {
       const text = `${communication.subject}\n${communication.bodyText}`;
-      const candidates = await collectEntityCandidates(projectId, text);
+      // ── The grounding chain, in order ─────────────────────────────────────
+      //
+      //   known project  →  thread memory  →  bounded candidate retrieval
+      //                  →  model reasoning →  evidence validation
+      //
+      // The project is already trusted (only `trusted` rows are analysed), so
+      // both retrieval steps are scoped to it and neither can reach another
+      // project's rows. Thread memory is a HINT and is merged INTO the ranked
+      // list rather than replacing it, so a thread that was once grounded to
+      // RFI-031 can never exclude the RFI this message is actually about.
+      const threadEntityIds = await loadThreadEntityIds(communication, projectId);
+      const candidates = await collectEntityCandidates(projectId, text, {
+        threadLinkedIds: threadEntityIds,
+      });
       const thread = await loadThreadContext(communication);
 
       const outcome = await analyzeCommunication({
@@ -566,6 +613,7 @@ async function analyzePending(
           entityLabel: f.entityLabel,
           evidence: f.evidence,
           certainty: f.certainty,
+          relation: f.relation,
           dateText: f.dateText,
           resolvedDateIso: f.date?.iso,
           status: f.status ?? undefined,
@@ -585,6 +633,25 @@ async function analyzePending(
         analysisAt: outcome.analysis.analyzedAt,
       });
       result.analyzed += 1;
+
+      // Thread → entity memory: what this conversation has now been GROUNDED to.
+      //
+      // Written from the VALIDATED findings, never from the model's raw choices
+      // — the id has already been proved to come from this project's candidate
+      // list, and the excerpt has already been proved to be in the message. That
+      // ordering is the whole safety property: memory can only ever carry
+      // forward something the evidence check accepted.
+      //
+      // A merely-related finding links too (it still tells a later message in
+      // the same thread what the conversation is about), which is why this is
+      // `entityId`, not `action` — resolution evidence and topical context are
+      // different things and both belong in the thread's memory.
+      const grounded = validated
+        .filter((f) => f.entityId && f.entityType)
+        .map((f) => ({ entityType: String(f.entityType), entityId: String(f.entityId), label: f.entityLabel }));
+      if (grounded.length > 0) {
+        await rememberThreadEntities(communication, projectId, grounded);
+      }
 
       for (const finding of validated.filter((f) => f.action)) {
         const action = finding.action!;

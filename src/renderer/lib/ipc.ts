@@ -58,7 +58,24 @@ function crud<W>(base: string) {
 }
 
 export const ipc = {
-  project: crud<Project>('project'),
+  project: {
+    ...crud<Project>('project'),
+    /**
+     * Move a project between lifecycle states — Active / Frozen / Closed.
+     *
+     * Deliberately NOT the generic `update`: a state change has to stamp who,
+     * when and why, and Rust refuses to let `project_update` write `lifecycle`
+     * for exactly that reason. This is the one door, so the audit trail cannot
+     * be bypassed by whoever happens to hold the row.
+     */
+    setLifecycle: (id: string, lifecycle: 'active' | 'frozen' | 'closed', options: { changedBy?: string; note?: string } = {}) =>
+      tauriAdapter.invoke<Project>('project_lifecycle_set', {
+        id,
+        lifecycle,
+        changedBy: options.changedBy ?? 'ui',
+        note: options.note ?? '',
+      }),
+  },
   task: crud<Task>('task'),
   note: crud<Note>('note'),
   rfi: crud<Rfi>('rfi'),
@@ -316,6 +333,35 @@ export const ipc = {
       }),
     pendingAnalysis: <T = Communication[]>(limit?: number) =>
       tauriAdapter.invoke<T>('communication_pending_analysis', { limit }),
+    /**
+     * Bounded, read-only search over the ONE communications ledger — the same
+     * rows the watchers write and the evidence dialog opens. Nothing here
+     * mutates, analyses or re-reads the provider.
+     */
+    search: <T = Communication[]>(
+      criteria: {
+        text?: string;
+        sender?: string;
+        subject?: string;
+        projectId?: string;
+        threadId?: string;
+        kind?: 'email' | 'meeting';
+        sinceMs?: number;
+        untilMs?: number;
+        limit?: number;
+      } = {},
+    ) =>
+      tauriAdapter.invoke<T>('communication_search', {
+        text: criteria.text,
+        sender: criteria.sender,
+        subject: criteria.subject,
+        projectId: criteria.projectId,
+        threadId: criteria.threadId,
+        kind: criteria.kind,
+        sinceMs: criteria.sinceMs,
+        untilMs: criteria.untilMs,
+        limit: criteria.limit,
+      }),
     thread: <T = Communication[]>(provider: string, threadId: string, excludeId?: string, limit?: number) =>
       tauriAdapter.invoke<T>('communication_thread', { provider, threadId, excludeId, limit }),
     update: <T = Communication>(id: string, data: Dict) =>

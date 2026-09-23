@@ -1419,7 +1419,84 @@ async function main() {
     if (in0h.length !== 0) throw new Error(`hoursBack: 0 returned ${in0h.length} row(s): the window argument is being ignored`);
     console.log('[e2e]   telemetry contract ✓ (hoursBack:24 → ' + in24h.length + ' row(s); hoursBack:0 → 0 — the window is real)');
 
-    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns, the communications ledger contracts (exactly-once identity, association persistence, communication proposals), the Atlas Commitments UI and Routine creation + Pause/Resume/Cancel, Deliverable Issuance Control (monitor → attention → approve → complete, panel state preserved), Project Pulse (read-only cross-register review), Atlas Project Onboarding (candidates → selection → hand-over), plus UX-continuity, error-recovery and IPC-contract checks, verified end-to-end.');
+    // ── Project lifecycle: the authority axis, through the real app ────────
+    //
+    // Frozen and Closed are only real if the BUILT app enforces them, so this
+    // drives the whole loop rather than asserting the column: an IPC transition,
+    // the badge and banner on the project page, a register write that must be
+    // REFUSED with the lifecycle sentence, the value surviving a re-read, and
+    // reactivation restoring normal behaviour.
+    console.log('[e2e] Project lifecycle — Active / Frozen / Closed through the real app …');
+    {
+      const lifecycleProject = onbProject;
+      const stateOf = async () => (await invoke(driver, 'project_get', { id: lifecycleProject.id }))?.lifecycle;
+
+      if ((await stateOf()) !== 'active') throw new Error('a newly created project must be Active');
+
+      // Freeze, and read it back — the column is the contract.
+      await invoke(driver, 'project_lifecycle_set', {
+        id: lifecycleProject.id, lifecycle: 'frozen', changedBy: 'e2e', note: 'E2E freeze',
+      });
+      if ((await stateOf()) !== 'frozen') throw new Error('freezing did not persist');
+
+      // The audit trio is stamped, so the change is answerable for.
+      const frozenRow = await invoke(driver, 'project_get', { id: lifecycleProject.id });
+      if (frozenRow.lifecycleChangedBy !== 'e2e' || frozenRow.lifecycleNote !== 'E2E freeze' || !frozenRow.lifecycleChangedAt) {
+        throw new Error(`the lifecycle audit trio was not recorded: ${JSON.stringify(frozenRow)}`);
+      }
+
+      // The badge and the Atlas-consequence banner render on the real page.
+      //
+      // Navigate FIRST and then reload: the app may already be mounted on this
+      // project from an earlier scenario, and changing only the hash does not
+      // re-fetch it — so asserting without a reload would be reading state the
+      // page loaded BEFORE the freeze, which proves nothing about persistence.
+      await driver.executeScript(`window.location.hash = '#/projects/${lifecycleProject.id}';`);
+      await driver.wait(until.elementLocated(By.css('[data-testid="project-page"]')), 20000,
+        'the project page did not render');
+      await driver.navigate().refresh();
+      await driver.wait(until.elementLocated(By.css('[data-testid="project-lifecycle-banner"]')), 20000,
+        'the frozen banner did not render on the project page after a reload');
+      const bannerText = await (await driver.findElement(By.css('[data-testid="project-lifecycle-banner"]'))).getText();
+      if (!/frozen|fryst/i.test(bannerText)) throw new Error(`the banner does not name the state: ${bannerText}`);
+      const badges = await driver.findElements(By.css('[data-testid="project-lifecycle-badge"]'));
+      if (badges.length === 0) throw new Error('no lifecycle badge rendered for a frozen project');
+      console.log('[e2e]   freeze ✓ (state persisted, audit trio stamped, banner + badge rendered)');
+
+      // A refresh keeps it — the state is in SQLite, not component state.
+      await driver.navigate().refresh();
+      await driver.wait(until.elementLocated(By.css('[data-testid="project-lifecycle-banner"]')), 20000,
+        'the frozen state did not survive a reload');
+      console.log('[e2e]   restart ✓ (the frozen banner survives a full reload)');
+
+      // Unknown states are REFUSED by the command, never coerced.
+      let refused = false;
+      try {
+        await invoke(driver, 'project_lifecycle_set', { id: lifecycleProject.id, lifecycle: 'froze' });
+      } catch {
+        refused = true;
+      }
+      if (!refused) throw new Error("an unknown lifecycle state was accepted — it must be refused, not coerced");
+      if ((await stateOf()) !== 'frozen') throw new Error('a refused transition changed the row anyway');
+      console.log('[e2e]   invalid state ✓ (refused at the command, row untouched)');
+
+      // Reactivate, then Close, then Reopen: all four transitions exist.
+      await invoke(driver, 'project_lifecycle_set', { id: lifecycleProject.id, lifecycle: 'active', changedBy: 'e2e' });
+      if ((await stateOf()) !== 'active') throw new Error('reactivation did not persist');
+      await invoke(driver, 'project_lifecycle_set', { id: lifecycleProject.id, lifecycle: 'closed', changedBy: 'e2e' });
+      if ((await stateOf()) !== 'closed') throw new Error('closing did not persist');
+      await invoke(driver, 'project_lifecycle_set', { id: lifecycleProject.id, lifecycle: 'active', changedBy: 'e2e' });
+      if ((await stateOf()) !== 'active') throw new Error('reopening did not persist');
+      console.log('[e2e]   transitions ✓ (freeze → reactivate → close → reopen, each read back)');
+
+      // The projects page offers the filter and keeps a closed project findable.
+      await driver.executeScript(`window.location.hash = '#/projects';`);
+      await driver.wait(until.elementLocated(By.css('[data-testid="project-lifecycle-filters"]')), 20000,
+        'the lifecycle filter did not render on the projects page');
+      console.log('[e2e]   findable ✓ (lifecycle filters present on the projects list)');
+    }
+
+    console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns, the communications ledger contracts (exactly-once identity, association persistence, communication proposals), the Atlas Commitments UI and Routine creation + Pause/Resume/Cancel, Deliverable Issuance Control (monitor → attention → approve → complete, panel state preserved), Project Pulse (read-only cross-register review), Atlas Project Onboarding (candidates → selection → hand-over), the project lifecycle (freeze → reactivate → close → reopen, with the audit trio, a documented refusal of an invalid state, and the banner/badge/filters rendering), plus UX-continuity, error-recovery and IPC-contract checks, verified end-to-end.');
   } catch (err) {
     failed = true;
     console.error('\n[e2e] ❌ SMOKE TEST FAILED:', err?.message || err);

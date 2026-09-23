@@ -24,6 +24,8 @@ import {
   type TurnMutationPolicy,
 } from './atlasRuntime/turnPolicy';
 import { isWriteOperationName } from './writePredicate';
+import { blockMutationForProjectId, blockMutationForRow } from './projectAuthority';
+import { manageableProjects, normalizeProjectLifecycle, isManageableProject, isTerminalProjectStatus } from './projectLifecycle';
 import { validateRecurrenceArgs, nextOccurrence, describeRecurrence } from './autonomousAgent/routineRecurrence';
 import { recordAiCreation } from '../store/useAiAuditStore';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
@@ -289,6 +291,20 @@ async function resolveRegisterTarget(opts: {
   }
 
   if (target.kind !== 'resolved') return { ok: false, message: target.message };
+
+  // The row names its project, and the call's own arguments may not have — an
+  // `update_rfi` addressed purely by subject carries no `projectId` at all. The
+  // pre-dispatch gate in `execute()` cannot see this project, so the lifecycle
+  // check has to run here too, on the row the resolution actually produced.
+  // A refusal is the `targetResolution` contract, and it ends with the
+  // `wasApplied()` sentence.
+  const lifecycleBlock = await blockMutationForRow(target.entity);
+  if (lifecycleBlock) {
+    console.log(
+      `[ToolExecutor] BLOCKED update_${entityLabel.toLowerCase()} on ${target.entity.id}: project lifecycle is ${lifecycleBlock.reason}`
+    );
+    return { ok: false, message: lifecycleBlock.content };
+  }
 
   console.log(
     `[ToolExecutor] update_${entityLabel.toLowerCase().replace(/\s+/g, '_')} → "${labelOf(target.entity)}" (${target.entity.id}) via ${target.matchedOn}`
@@ -1332,6 +1348,36 @@ export class ToolExecutor {
         }
       }
 
+      // ── Lifecycle authority — the project-management off switch ──────────
+      //
+      // Placed AFTER project resolution (so a name has become an id) and before
+      // the switch (so no handler can run). This is the application enforcing
+      // the rule, not a prompt asking the model to comply: a frozen project
+      // cannot be written to by any path that reaches this function — chat,
+      // the autonomous loop, Telegram, a proposal, a Mission follow-up.
+      //
+      // Only WRITES are gated. Reading a frozen or closed project is legitimate
+      // and stays allowed; `isWriteOperationName` is the same predicate the
+      // sandbox gate uses, so the two boundaries agree on what a write is.
+      //
+      // The row is read fresh here rather than trusted from the start of the
+      // turn: the freeze may have happened mid-turn, and that is precisely the
+      // race the release requires be closed.
+      if (isProjectScopedTool(toolCall.name) && isWriteOperationName(toolCall.name)) {
+        const targetProjectId =
+          (toolCall.args?.projectId as string | undefined) ||
+          context?.projectId ||
+          context?.lastCreatedProjectId ||
+          undefined;
+        const lifecycleBlock = await blockMutationForProjectId(targetProjectId);
+        if (lifecycleBlock) {
+          console.log(
+            `[ToolExecutor] BLOCKED "${toolCall.name}": project lifecycle is ${lifecycleBlock.reason}`
+          );
+          return { content: lifecycleBlock.content, metadata: lifecycleBlock.metadata };
+        }
+      }
+
       let result: any;
       switch (toolCall.name) {
         // Normalize alias: get_project_tasks -> list_tasks
@@ -1605,16 +1651,76 @@ export class ToolExecutor {
           };
         }
 
-        case 'list_projects':
-          result = await tauriAdapter.invoke<any>('project:list', undefined);
-          if (!result || result.length === 0)
-            return { content: 'No projects found in the system.' };
-          recordListing('project', result.map((p: any) => ({ id: p.id, label: p.name })));
+        case 'list_projects': {
+          // The advertised `status` filter was IGNORED — every call returned the
+          // whole portfolio, so "show me the active projects" was answered with
+          // archived and closed ones mixed in. It is honoured now, and a
+          // `lifecycle` filter is offered alongside it because the two axes are
+          // independent: `status` is the milestone, `lifecycle` is whether Atlas
+          // may manage the project at all.
+          //
+          // Every row states its lifecycle, so the model can TELL a frozen or
+          // closed project without asking — and without assuming that an
+          // unfiltered list means "all manageable".
+          const { status: lpStatus, lifecycle: lpLifecycle } = toolCall.args ?? {};
+          let lpRows: any[] = ((await tauriAdapter.invoke<any>('project:list', undefined)) || []).slice();
+
+          const lpRequested = [
+            lpStatus ? `status=${lpStatus}` : null,
+            lpLifecycle ? `lifecycle=${lpLifecycle}` : null,
+          ].filter(Boolean);
+
+          if (lpStatus) {
+            const wanted = String(lpStatus).trim().toLowerCase().replace(/-/g, '_');
+            lpRows = lpRows.filter(
+              (p) => String(p.status ?? '').trim().toLowerCase().replace(/-/g, '_') === wanted,
+            );
+          }
+          if (lpLifecycle) {
+            // Normalised through the ONE vocabulary, so `Frozen` and `frozen`
+            // and an unrecognised word all behave the way the rest of the app
+            // behaves — an unknown lifecycle is Active, never a silent empty list.
+            const wanted = String(lpLifecycle).trim().toLowerCase();
+            lpRows = lpRows.filter((p) => {
+              const state = normalizeProjectLifecycle(p.lifecycle);
+              if (wanted === 'manageable') return isManageableProject(p);
+              return state === wanted;
+            });
+          }
+
+          if (lpRows.length === 0) {
+            return {
+              content: lpRequested.length
+                ? `No projects match ${lpRequested.join(', ')}.`
+                : 'No projects found in the system.',
+            };
+          }
+
+          recordListing('project', lpRows.map((p: any) => ({ id: p.id, label: p.name })));
+          const lpLines = lpRows.map((p: any) => {
+            const state = normalizeProjectLifecycle(p.lifecycle);
+            // Only a NON-active lifecycle is labelled, and the label says what
+            // it MEANS for Atlas — a bare "frozen" does not tell the model that
+            // writes to it will be refused.
+            const lifecycleNote =
+              state === 'active'
+                ? isTerminalProjectStatus(p.status)
+                  ? ' [Atlas does NOT manage: finished]'
+                  : ''
+                : ` [Atlas does NOT manage: ${state}]`;
+            const nr = p.projectNr ? ` (nr. ${p.projectNr})` : '';
+            return `- ${p.name}${nr} — status: ${p.status ?? 'unknown'}${lifecycleNote} (ID: ${p.id})`;
+          });
           return {
             content:
-              `Found ${result.length} projects:\n` +
-              result.map((p: any) => `- ${p.name} (ID: ${p.id})`).join('\n'),
+              `Found ${lpRows.length} project(s)${
+                lpRequested.length ? ` matching ${lpRequested.join(', ')}` : ''
+              }:\n${lpLines.join('\n')}` +
+              `\nProjects marked "Atlas does NOT manage" remain readable — you may answer questions about them — ` +
+              `but you cannot change their state, and they are not part of what needs attention.`,
           };
+        }
+
 
         case 'list_notes': {
           const { projectId, limit } = toolCall.args;
@@ -5548,7 +5654,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                     const target = f.entityLabel || f.title || '';
                     const value = f.status || f.resolvedDateIso || '';
                     const mark = f.proposed ? 'proposed update awaiting approval' : (f.infoReason || 'information');
-                    return `- ${f.kind}${target ? `: ${target}` : ''}${value ? ` → ${value}` : ''} (${mark})`;
+                    // The relation is shown when it is not the ordinary
+                    // "related": "contradicts" and "supersedes" are the two the
+                    // reader must not miss, and a bare kind list hides them.
+                    const relationNote =
+                      f.relation && f.relation !== 'related' ? ` [${f.relation}]` : '';
+                    return `- ${f.kind}${target ? `: ${target}` : ''}${value ? ` → ${value}` : ''}${relationNote} (${mark})`;
                   })
                   .join('\n    ')}`
               : '';
@@ -5563,6 +5674,134 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               `do NOT re-read the mailbox and do NOT re-log or re-file these messages.`,
           };
         }
+
+        case 'search_communications': {
+          // The read-only mailbox sense. One ledger, one truth: this queries the
+          // SAME `communications` rows `list_communications` renders and the
+          // evidence dialog opens, so a message found here can be quoted, opened
+          // and cited without a second representation existing anywhere.
+          //
+          // Nothing here mutates, analyses or calls the provider. Interpreting a
+          // found message stays where it always was — the pipeline's analyzer and
+          // the proposal authority — reached by asking `review_communications`
+          // or by the background cycle.
+          const scArgs = toolCall.args as Record<string, any>;
+          const scLimit = Math.min(50, Math.max(1, Number(scArgs.limit) || 20));
+
+          // Dates arrive as YYYY-MM-DD from the model and must become epoch ms
+          // bounds. `toIsoDate`'s contract is the reverse direction, so this is
+          // the explicit one: a local-midnight lower bound and an end-of-day
+          // upper bound, because "since 11:00" in a PM's head includes the 11th
+          // hour of that day. An unparseable date is REFUSED rather than
+          // silently dropping the bound — a search that quietly widens to all
+          // time answers a different question than the one asked.
+          const parseDayBound = (raw: unknown, edge: 'start' | 'end'): number | undefined | null => {
+            if (raw === undefined || raw === null || String(raw).trim() === '') return undefined;
+            const text = String(raw).trim();
+            const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+            if (!iso) return null;
+            const y = Number(iso[1]);
+            const m = Number(iso[2]);
+            const d = Number(iso[3]);
+            const start = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
+            if (!Number.isFinite(start)) return null;
+            return edge === 'start' ? start : start + 86_400_000 - 1;
+          };
+
+          const scSince = parseDayBound(scArgs.sinceDate, 'start');
+          const scUntil = parseDayBound(scArgs.untilDate, 'end');
+          if (scSince === null) {
+            return {
+              content: `"${scArgs.sinceDate}" is not a date I can use. Give it as YYYY-MM-DD (for example 2026-09-01). Nothing was changed.`,
+            };
+          }
+          if (scUntil === null) {
+            return {
+              content: `"${scArgs.untilDate}" is not a date I can use. Give it as YYYY-MM-DD (for example 2026-09-30). Nothing was changed.`,
+            };
+          }
+
+          const scKind =
+            scArgs.kind === 'email' || scArgs.kind === 'meeting' ? String(scArgs.kind) : undefined;
+
+          let scRows: any[] = [];
+          try {
+            scRows =
+              (await ipc.communication.search({
+                text: scArgs.text ? String(scArgs.text) : undefined,
+                subject: scArgs.subject ? String(scArgs.subject) : undefined,
+                sender: scArgs.sender ? String(scArgs.sender) : undefined,
+                projectId: scArgs.projectId ? String(scArgs.projectId) : undefined,
+                threadId: scArgs.threadId ? String(scArgs.threadId) : undefined,
+                kind: scKind as 'email' | 'meeting' | undefined,
+                sinceMs: scSince,
+                untilMs: scUntil,
+                limit: scLimit,
+              })) ?? [];
+          } catch (e) {
+            return {
+              content: `The search could not be run — ${String(e)}. Nothing was changed.`,
+              metadata: { isError: true },
+            };
+          }
+
+          const searchProjectNames = new Map<string, string>();
+          try {
+            const projects = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
+            for (const p of projects) searchProjectNames.set(String(p.id), String(p.name ?? ''));
+          } catch {
+            /* a name is a nicety; the row is still answered without it */
+          }
+
+          if (scRows.length === 0) {
+            // "Nothing matched" and "I could not look" are different answers,
+            // and the caller can tell them apart because a failed read returned
+            // above. Say which criteria were applied, so the user can widen them
+            // rather than rephrase blindly.
+            const applied = [
+              scArgs.text ? `text "${scArgs.text}"` : null,
+              scArgs.subject ? `subject "${scArgs.subject}"` : null,
+              scArgs.sender ? `sender "${scArgs.sender}"` : null,
+              scArgs.projectId ? `project ${searchProjectNames.get(String(scArgs.projectId)) ?? scArgs.projectId}` : null,
+              scArgs.kind ? `kind ${scArgs.kind}` : null,
+              scArgs.sinceDate ? `from ${scArgs.sinceDate}` : null,
+              scArgs.untilDate ? `to ${scArgs.untilDate}` : null,
+            ].filter(Boolean);
+            return {
+              content:
+                `No communications match ${applied.length ? applied.join(', ') : 'an empty search'}.\n` +
+                `This is what is on record — messages that arrived but have not been read yet are not here. ` +
+                `If the user expects something recent, refresh the mailbox first, then search again.`,
+            };
+          }
+
+          const scLines = scRows.map((row) => {
+            const when = formatDate(row.timestamp);
+            const who = row.senderName || row.senderEmail || 'unknown sender';
+            const project = row.projectId ? (searchProjectNames.get(String(row.projectId)) ?? '') : '';
+            const scope = project
+              ? `project: ${project}`
+              : row.associationState === 'ambiguous'
+                ? 'PROJECT NOT DECIDED — needs the user to say which project'
+                : 'no project identified';
+            // The stored analysis, when one exists — this is what Atlas already
+            // concluded about the message, and it is marked so a summary is never
+            // mistaken for the message's own words.
+            const analysis = parseStoredAnalysis(row.analysisJson);
+            const understood = analysis?.summary ? `\n    Atlas read it as: ${analysis.summary}` : '';
+            const body = String(row.bodyText ?? '').replace(/\s+/g, ' ').trim();
+            const excerpt = body.length > 240 ? `${body.slice(0, 240)}…` : body;
+            return `• [id:${row.id}] ${when} · ${row.kind} · ${who} · ${scope}\n    "${row.subject}"\n    ${excerpt}${understood}`;
+          });
+
+          return {
+            content:
+              `${scRows.length} communication(s) matched, newest first:\n${scLines.join('\n')}\n\n` +
+              `Each line carries its [id:…] — quote it to open the source, and quote the excerpt, not a paraphrase of it. ` +
+              `These are READ ONLY: searching did not analyse them, and nothing has been changed.`,
+          };
+        }
+
 
         case 'log_email': {
           const leaArgs = toolCall.args as Record<string, any>;
@@ -6390,7 +6629,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
           // Gather cross-project data
           const allProjects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
-          const activeProjects = allProjects.filter((p: any) => p.status === 'active');
+          // "Today's Plan" is written to one of these, so a Frozen or Closed
+          // project must never be chosen — `status === 'active'` alone would
+          // have selected one.
+          const activeProjects = manageableProjects(allProjects);
           const allTasks = (await tauriAdapter.invoke<any>('task:list', {})) || [];
           const todayEvents =
             (await tauriAdapter.invoke<any>('event:list', {

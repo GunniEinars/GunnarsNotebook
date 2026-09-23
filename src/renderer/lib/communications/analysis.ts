@@ -26,7 +26,7 @@ import { buildAtlasAgentPrompt } from '../atlasPrompt';
 import { appWarn } from '../../store/useLogStore';
 import { extractJsonObject } from '../modelJson';
 import { formatDate } from '../dateFormat';
-import { ANALYSIS_VERSION, CERTAINTIES, FINDING_KINDS } from './types';
+import { ANALYSIS_VERSION, CERTAINTIES, ENTITY_RELATIONS, FINDING_KINDS, normalizeRelation } from './types';
 import type { CommunicationAnalysis, CommunicationFinding, CommunicationKind } from './types';
 import type { EntityCandidate } from './entityCandidates';
 
@@ -129,6 +129,7 @@ A finding is:
   "entityId": "<an id COPIED from the candidate list, or \\"\\">",
   "evidence": "<a sentence COPIED WORD FOR WORD from the message>",
   "certainty": one of ${CERTAINTIES.join(' | ')},
+  "relation": one of ${ENTITY_RELATIONS.join(' | ')},
   "dateText": "<the date phrase COPIED WORD FOR WORD, or \\"\\">",
   "dateField": "due" | "start" | "",
   "statusText": "<the status word the message uses, or \\"\\">",
@@ -137,7 +138,7 @@ A finding is:
 }
 
 WHAT EACH KIND MEANS
-- rfi_answer: the message answers, or says it will answer, a question that is tracked as an RFI.
+- rfi_answer: the message answers a question that is tracked as an RFI.
 - deliverable_date_change: a deliverable's planned date moves.
 - task_date_change: a task's date moves or is asked to move.
 - task_status_change: a task becomes done, blocked, in progress or in review.
@@ -147,6 +148,23 @@ WHAT EACH KIND MEANS
 - schedule_impact: the message has a schedule consequence worth knowing.
 - commitment: someone promises something they are not asking you to do.
 - information_only: useful project information with no change.
+
+WHAT EACH RELATION MEANS — and it is NOT the same question as the kind
+- related: on the same subject, but it does not change anything.
+- informs: it adds context or a fact worth knowing, without settling anything.
+- answers: it actually answers the question — it says what to do, or states the
+  outcome. "We will answer this tomorrow" is NOT an answer; it is "related".
+- modifies: it changes a value the record already holds (a date, a status).
+- contradicts: it disputes or withdraws an earlier statement. Not an update —
+  a person has to decide.
+- supersedes: it replaces an earlier statement with a new one. Not an update —
+  a person has to decide.
+
+TENTATIVE LANGUAGE MUST SURVIVE
+"stefnum á", "ætti að vera", "líklega", "vonandi", "að því gefnu að", "expect",
+"probably", "should be", "we aim to" — these are NOT commitments. Quote them, keep
+the hedge in "evidence", and use certainty "likely" or "watch", never "confirmed".
+A hedged statement read as a fact is the worst mistake you can make here.
 
 RULES THAT ARE NOT NEGOTIABLE
 1. "evidence" and "dateText" MUST be copied word for word from the message. Never
@@ -177,6 +195,7 @@ const findingSchema = z.object({
   entityId: z.string().optional(),
   evidence: z.string(),
   certainty: z.string().optional(),
+  relation: z.string().optional(),
   dateText: z.string().optional(),
   dateField: z.string().optional(),
   statusText: z.string().optional(),
@@ -270,6 +289,10 @@ function toFinding(raw: z.infer<typeof findingSchema>): CommunicationFinding {
     certainty: (CERTAINTIES as readonly string[]).includes(String(raw.certainty))
       ? (raw.certainty as CommunicationFinding['certainty'])
       : 'uncertain',
+    // Read loosely here; validation decides. An unknown word DERIVES from the
+    // kind rather than voiding the finding — the relation is a qualifier on a
+    // finding whose action is chosen by `kind`.
+    relation: normalizeRelation(raw.relation, String(raw.kind).trim().toLowerCase() as CommunicationFinding['kind']),
     dateText: raw.dateText ? String(raw.dateText).trim() : undefined,
     dateField:
       raw.dateField === 'start' ? 'start' : raw.dateField === 'due' ? 'due' : undefined,

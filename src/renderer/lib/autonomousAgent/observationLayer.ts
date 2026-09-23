@@ -18,6 +18,7 @@ import { displayEmailUrgency, isActionableEmail, isUrgentEmail } from '../emailS
 import { getProjectProfile } from '../projectProfile';
 import { isAwaitingResponse, isOverdueRfi } from '../rfiStatus';
 import { isOpenDeliverable, isOverdueDeliverable, isOverdueSubmittal } from '../registerStatus';
+import { manageableProjects } from '../projectLifecycle';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -43,11 +44,25 @@ const STALLED_THRESHOLD_MS = WEEK_MS; // 7 days with no update = stalled
 /**
  * Observe all projects — used when a goal has projectId '*' (wildcard).
  * Returns observations sorted by urgency (overdue × 3 + stalled, descending).
+ *
+ * Frozen and Closed projects are NOT observed. Observation feeds the planner,
+ * and a planner that can see a project will eventually act on it — this is the
+ * outermost of the lifecycle gates and the cheapest place to close it. The
+ * inner gates (executionLayer → toolExecutor, proposals, Missions) remain, so
+ * a project frozen mid-cycle is still refused at the moment of the write.
+ *
+ * Unmanageable projects are filtered rather than their observations discarded
+ * after the fact, so no urgency score from a frozen project can influence the
+ * portfolio view either.
  */
 export async function observeAllProjects(): Promise<AgentObservation[]> {
   try {
-    const projects = await tauriAdapter.invoke<Array<{ id: string }>>('project:list', undefined);
-    if (!projects || projects.length === 0) return [];
+    const all = await tauriAdapter.invoke<Array<{ id: string; lifecycle?: string; status?: string }>>(
+      'project:list',
+      undefined,
+    );
+    const projects = manageableProjects(all);
+    if (projects.length === 0) return [];
 
     const observations: AgentObservation[] = [];
     for (const p of projects.slice(0, 15)) {

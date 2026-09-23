@@ -23,6 +23,7 @@
 import { tauriAdapter } from '../tauriAdapter';
 import { normalizeRef, REFERENCE_SOURCES } from '../atlasRuntime/entityPreflight';
 import { extractReferences } from '../atlasRuntime/intent';
+import { rankEntityCandidates, type RankableEntity } from './candidateRanking';
 import type { ProjectRef } from '../projectTextMatch';
 import type { EntityType } from './types';
 
@@ -55,36 +56,6 @@ export const MAX_CANDIDATES_PER_TYPE = 25;
 
 /** At most this many references are resolved per communication. */
 const MAX_REFERENCE_LOOKUPS = 4;
-
-/** A title has to be this long before its appearance means anything (F-29). */
-const MIN_LABEL_CHARS = 8;
-
-/**
- * Collapse separators so `RFI-031`, `RFI 031` and `rfi031` are one comparison, and
- * drop leading zeros inside numbers so `RFI-031` and `RFI-31` are the same
- * reference.
- *
- * Both halves are load-bearing and both were missing at first: the register's own
- * normaliser strips leading zeros (`normalizeRef('RFI-031')` → `RFI-31`) while the
- * extractor PADS them (`RFI-4` → `RFI-004`), so comparing a padded reference to a
- * stripped one matched nothing — and a reference that matches nothing silently
- * turns "this email is about project A" into "no signal", which is exactly the
- * kind of absence that looks like it works.
- */
-function squash(value: string): string {
-  return String(value ?? '')
-    .toLowerCase()
-    .replace(/[\s\-_./]+/g, '')
-    .replace(/\d+/g, (digits) => String(Number(digits)));
-}
-
-function hasLabel(haystack: string, label: string): boolean {
-  if (String(label ?? '').trim().length < MIN_LABEL_CHARS) return false;
-  const norm = squash(label);
-  // A label that collapses to digits alone ("2024") is not an identifier.
-  if (norm.length < 3) return false;
-  return haystack.includes(norm);
-}
 
 async function listRows(channel: string, projectId?: string): Promise<any[]> {
   try {
@@ -150,13 +121,28 @@ export async function resolveReferencesToProjects(
  * SUPPLEMENTS them, because a title is a weaker identifier than a number. The
  * model sees the result and may choose nothing at all.
  */
+/**
+ * Every row of ONE project that could plausibly be what a message is about.
+ *
+ * Reference matches are still exact and still rank highest (the ranker's
+ * `exactIdentifier` signal), but they are no longer the ONLY way in: a row whose
+ * own question/description shares distinctive wording with the message is now
+ * reachable, which is the whole point. See `candidateRanking.ts` for the rule
+ * and the reasoning.
+ *
+ * The result is a SHORTLIST (a handful), not a register dump: showing the model
+ * every open task would be the "dump everything into the prompt" failure this
+ * release explicitly forbids, and would drown the one row that matters.
+ *
+ * `threadLinkedIds` are ids the conversation's own thread memory already
+ * connects to this project — a strong prior that still has to be validated
+ * against the message's evidence before anything is proposed.
+ */
 export async function collectEntityCandidates(
   projectId: string,
   text: string,
+  options: { threadLinkedIds?: string[] } = {},
 ): Promise<EntityCandidate[]> {
-  const haystack = squash(text);
-  const out: EntityCandidate[] = [];
-
   const [rfis, deliverables, tasks, risks] = await Promise.all([
     listRows('rfi:list', projectId),
     listRows('deliverable_list', projectId),
@@ -164,68 +150,110 @@ export async function collectEntityCandidates(
     listRows('risk:list', projectId),
   ]);
 
-  // ── RFI: reference-first, subject-second ─────────────────────────────────
+  // ── Build the pool. Everything is a real row of THIS project; the ranker
+  //    decides which few are worth showing. `searchText` is where the semantics
+  //    live — an RFI's question, a task's description — so it is assembled here
+  //    rather than in the ranker, which stays generic.
+  const pool: RankableEntity[] = [];
+
   for (const r of rfis) {
-    if (out.filter((c) => c.entityType === 'rfi').length >= MAX_CANDIDATES_PER_TYPE) break;
-    const ref = normalizeRef(String(r.rfiNo ?? r.rfiNumber ?? ''));
-    const byRef = ref && haystack.includes(squash(ref));
+    // The label is what the REGISTER shows the user (`RFI-031`), never the
+    // comparison form. `normalizeRef` strips the leading zero for matching, and
+    // showing the model `RFI-31` while the register says `RFI-031` invites a
+    // confirmation that does not match what the PM sees on screen. Identity
+    // matching is unaffected: `squash` folds both spellings to `rfi31`.
+    const ref = String(r.rfiNo ?? r.rfiNumber ?? '').trim();
     const subject = String(r.subject ?? '');
-    if (!byRef && !hasLabel(haystack, subject)) continue;
-    out.push({
+    const label = ref || subject;
+    if (!label) continue;
+    pool.push({
       id: String(r.id),
       entityType: 'rfi',
-      label: ref || subject,
+      label,
       status: String(r.status ?? ''),
       date: typeof r.responseDue === 'number' ? r.responseDue : null,
-      detail: byRef ? subject : '',
+      // The subject is what a person calls it; the question/description is what
+      // it is ABOUT — that second half is what makes the lift-pit email findable.
+      detail: ref && subject ? subject : '',
+      searchText: [subject, r.question, r.description, r.notes, r.specReference]
+        .filter(Boolean)
+        .join(' '),
     });
   }
 
-  // ── Deliverable: code-first, title-second ────────────────────────────────
   for (const d of deliverables) {
-    if (out.filter((c) => c.entityType === 'deliverable').length >= MAX_CANDIDATES_PER_TYPE) break;
     const code = String(d.code ?? '');
-    const byCode = code && haystack.includes(squash(code));
     const title = String(d.title ?? '');
-    if (!byCode && !hasLabel(haystack, title)) continue;
-    out.push({
+    const label = code || title;
+    if (!label) continue;
+    pool.push({
       id: String(d.id),
       entityType: 'deliverable',
-      label: code || title,
+      label,
       status: String(d.status ?? ''),
       date: typeof d.plannedDue === 'number' ? d.plannedDue : null,
       detail: code && title ? title : '',
+      searchText: [title, d.description, d.expectedContent, d.notes, d.discipline]
+        .filter(Boolean)
+        .join(' '),
     });
   }
 
-  // ── Task: title only (a task has no reference number) ────────────────────
   for (const t of tasks) {
-    if (out.filter((c) => c.entityType === 'task').length >= MAX_CANDIDATES_PER_TYPE) break;
     const title = String(t.title ?? '');
-    if (!hasLabel(haystack, title)) continue;
-    out.push({
+    if (!title) continue;
+    pool.push({
       id: String(t.id),
       entityType: 'task',
       label: title,
       status: String(t.status ?? ''),
       date: typeof t.dueDate === 'number' ? t.dueDate : null,
       detail: t.assignee ? `assignee: ${t.assignee}` : '',
+      // The title is the LABEL, so it is not repeated here — counting one shared
+      // word twice would inflate every title match and make the floor meaningless.
+      searchText: [t.description, t.notes, t.phase, t.tags ? String(t.tags) : '']
+        .filter(Boolean)
+        .join(' '),
     });
   }
 
-  // ── Risk: title only ─────────────────────────────────────────────────────
   for (const r of risks) {
-    if (out.filter((c) => c.entityType === 'risk').length >= MAX_CANDIDATES_PER_TYPE) break;
     const title = String(r.title ?? '');
-    if (!hasLabel(haystack, title)) continue;
-    out.push({
+    if (!title) continue;
+    pool.push({
       id: String(r.id),
       entityType: 'risk',
       label: title,
       status: String(r.status ?? ''),
       detail: typeof r.riskScore === 'number' ? `score ${r.riskScore}` : '',
+      // Title is the label — see the task note above.
+      searchText: [r.description, r.cause, r.consequence, r.mitigation, r.category]
+        .filter(Boolean)
+        .join(' '),
     });
   }
 
-  return out;
+  // The thread prior is applied to the pool BEFORE ranking so a linked row only
+  // has to clear a much lower bar — it is a candidate because the conversation
+  // already established it, not because the wording happens to overlap.
+  const threadLinked = new Set(options.threadLinkedIds ?? []);
+  const ranked = rankEntityCandidates(
+    threadLinked.size > 0
+      ? pool.map((e) => (threadLinked.has(e.id) ? { ...e, threadLinked: true } : e))
+      : pool,
+    text,
+  );
+
+  return ranked.map((r) => ({
+    id: r.id,
+    entityType: r.entityType,
+    label: r.label,
+    status: r.status,
+    date: r.date ?? null,
+    // Why it was offered, appended to the human context. The model sees the
+    // REASON as well as the row, which is what lets it judge the relationship
+    // rather than being handed an unexplained id.
+    detail: [r.detail, r.matchedOn ? `matched: ${r.matchedOn}` : ''].filter(Boolean).join(' · '),
+  }));
 }
+

@@ -37,6 +37,21 @@ pub struct Project {
     pub metadata: Option<serde_json::Value>,
     #[serde(rename = "projectNr")]
     pub project_nr: String,
+    /// Operational lifecycle — `active` | `frozen` | `closed`. Schema v38.
+    ///
+    /// This is the axis Atlas AUTHORITY is enforced on, and it is deliberately
+    /// separate from `status` above: `status` is a descriptive milestone the
+    /// user sets, `lifecycle` is an instruction about whether Atlas may manage
+    /// the project at all. Stored as free text like every other status column in
+    /// this schema, and normalised by the renderer's `projectLifecycle.ts`, so
+    /// an unknown value degrades to `active` rather than to a guess.
+    pub lifecycle: String,
+    #[serde(rename = "lifecycleChangedAt")]
+    pub lifecycle_changed_at: Option<i64>,
+    #[serde(rename = "lifecycleChangedBy")]
+    pub lifecycle_changed_by: String,
+    #[serde(rename = "lifecycleNote")]
+    pub lifecycle_note: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]

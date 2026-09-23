@@ -15,6 +15,41 @@ use std::collections::VecDeque;
 // PROJECT COMMANDS
 // ============================================================================
 
+/// Map one `SELECT * FROM projects` row onto the `Project` struct.
+///
+/// ONE mapper, because there were four copy-pasted blocks and every new column
+/// had to be added to all four. Schema v38 added four at once (lifecycle and its
+/// audit trio) — which is four chances to get a positional index wrong in a
+/// function that returns `Result`, so a mistake would compile and then read the
+/// wrong column at runtime. Indices stay positional because `SELECT *` is what
+/// these queries use; the columns are appended by `ALTER TABLE`, so 14..17 are
+/// the v38 block.
+fn project_from_row(row: &rusqlite::Row) -> rusqlite::Result<Project> {
+    Ok(Project {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        description: row.get(2)?,
+        project_type: row.get(3)?,
+        status: row.get(4)?,
+        start_date: row.get(5)?,
+        end_date: row.get(6)?,
+        budget: row.get(7)?,
+        color: row.get(8)?,
+        icon: row.get(9)?,
+        metadata: serde_json::from_str(&row.get::<_, String>(10)?).ok(),
+        created_at: row.get(11)?,
+        updated_at: row.get(12)?,
+        project_nr: row.get::<_, String>(13).unwrap_or_default(),
+        // Defensive like `project_nr`: a database that predates v38 (or a test
+        // fixture built by hand) must still load, and an absent lifecycle is
+        // Active — never "unmanageable".
+        lifecycle: row.get::<_, String>(14).unwrap_or_else(|_| "active".to_string()),
+        lifecycle_changed_at: row.get(15).unwrap_or(None),
+        lifecycle_changed_by: row.get::<_, String>(16).unwrap_or_default(),
+        lifecycle_note: row.get::<_, String>(17).unwrap_or_default(),
+    })
+}
+
 #[command]
 pub fn project_create(data: serde_json::Value) -> Result<Project, String> {
     let now = chrono::Utc::now().timestamp_millis();
@@ -62,11 +97,23 @@ pub fn project_create(data: serde_json::Value) -> Result<Project, String> {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string(),
+        // A new project is Active unless the caller says otherwise. Atlas
+        // management is ON by default — an unmanageable-by-default project would
+        // mean every existing workflow silently stopped, which is the opposite
+        // of the migration rule (existing projects become Active).
+        lifecycle: data
+            .get("lifecycle")
+            .and_then(|v| v.as_str())
+            .unwrap_or("active")
+            .to_string(),
+        lifecycle_changed_at: None,
+        lifecycle_changed_by: String::new(),
+        lifecycle_note: String::new(),
     };
 
     database::execute(
-        "INSERT INTO projects (id, name, description, type, status, start_date, end_date, budget, color, icon, metadata, created_at, updated_at, project_nr) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-        &[&project.id, &project.name, &project.description, &project.project_type, &project.status, &project.start_date, &project.end_date, &project.budget, &project.color, &project.icon, &serde_json::to_string(&project.metadata).unwrap(), &project.created_at, &project.updated_at, &project.project_nr]
+        "INSERT INTO projects (id, name, description, type, status, start_date, end_date, budget, color, icon, metadata, created_at, updated_at, project_nr, lifecycle, lifecycle_changed_at, lifecycle_changed_by, lifecycle_note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+        &[&project.id, &project.name, &project.description, &project.project_type, &project.status, &project.start_date, &project.end_date, &project.budget, &project.color, &project.icon, &serde_json::to_string(&project.metadata).unwrap(), &project.created_at, &project.updated_at, &project.project_nr, &project.lifecycle, &project.lifecycle_changed_at, &project.lifecycle_changed_by, &project.lifecycle_note]
     ).map_err(|e| e.to_string())?;
 
     Ok(project)
@@ -82,24 +129,7 @@ pub fn project_list() -> Result<Vec<Project>, String> {
         .map_err(|e| e.to_string())?;
 
     let rows = stmt
-        .query_map([], |row| {
-            Ok(Project {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                description: row.get(2)?,
-                project_type: row.get(3)?,
-                status: row.get(4)?,
-                start_date: row.get(5)?,
-                end_date: row.get(6)?,
-                budget: row.get(7)?,
-                color: row.get(8)?,
-                icon: row.get(9)?,
-                metadata: serde_json::from_str(&row.get::<_, String>(10)?).ok(),
-                created_at: row.get(11)?,
-                updated_at: row.get(12)?,
-                project_nr: row.get::<_, String>(13).unwrap_or_default(),
-            })
-        })
+        .query_map([], project_from_row)
         .map_err(|e| e.to_string())?;
 
     rows.collect::<Result<Vec<_>, _>>()
@@ -129,24 +159,7 @@ pub fn project_get_by_name(name: &str) -> Result<Option<Project>, String> {
         .map_err(|e| e.to_string())?;
 
     let needle = name.trim();
-    let result = stmt.query_row([&needle], |row| {
-        Ok(Project {
-            id: row.get(0)?,
-            name: row.get(1)?,
-            description: row.get(2)?,
-            project_type: row.get(3)?,
-            status: row.get(4)?,
-            start_date: row.get(5)?,
-            end_date: row.get(6)?,
-            budget: row.get(7)?,
-            color: row.get(8)?,
-            icon: row.get(9)?,
-            metadata: serde_json::from_str(&row.get::<_, String>(10)?).ok(),
-            created_at: row.get(11)?,
-            updated_at: row.get(12)?,
-            project_nr: row.get::<_, String>(13).unwrap_or_default(),
-        })
-    });
+    let result = stmt.query_row([&needle], project_from_row);
 
     match result {
         Ok(project) => Ok(Some(project)),
@@ -164,24 +177,7 @@ pub fn project_get(id: String) -> Result<Option<Project>, String> {
         .prepare("SELECT * FROM projects WHERE id = ?1")
         .map_err(|e| e.to_string())?;
 
-    let result = stmt.query_row([&id], |row| {
-        Ok(Project {
-            id: row.get(0)?,
-            name: row.get(1)?,
-            description: row.get(2)?,
-            project_type: row.get(3)?,
-            status: row.get(4)?,
-            start_date: row.get(5)?,
-            end_date: row.get(6)?,
-            budget: row.get(7)?,
-            color: row.get(8)?,
-            icon: row.get(9)?,
-            metadata: serde_json::from_str(&row.get::<_, String>(10)?).ok(),
-            created_at: row.get(11)?,
-            updated_at: row.get(12)?,
-            project_nr: row.get::<_, String>(13).unwrap_or_default(),
-        })
-    });
+    let result = stmt.query_row([&id], project_from_row);
 
     match result {
         Ok(project) => Ok(Some(project)),
@@ -251,6 +247,16 @@ pub fn project_update(id: String, data: serde_json::Value) -> Result<Project, St
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .unwrap_or(current.project_nr),
+        // The lifecycle and its audit trio are CARRIED, never edited, on this
+        // path. A state change has to stamp who/when/why, and letting a generic
+        // field-merge write `lifecycle` alone would move a project between
+        // authority states with an empty audit trail — and would let any
+        // caller that can reach `project_update` un-freeze a project by
+        // accident. `project_lifecycle_set` is the one door.
+        lifecycle: current.lifecycle,
+        lifecycle_changed_at: current.lifecycle_changed_at,
+        lifecycle_changed_by: current.lifecycle_changed_by,
+        lifecycle_note: current.lifecycle_note,
     };
 
     database::execute(
@@ -259,6 +265,59 @@ pub fn project_update(id: String, data: serde_json::Value) -> Result<Project, St
     ).map_err(|e| e.to_string())?;
 
     Ok(updated)
+}
+
+/// Move a project between lifecycle states — the ONE writer of `lifecycle`.
+///
+/// `active` | `frozen` | `closed`, with `lifecycle_changed_at` /
+/// `lifecycle_changed_by` / `lifecycle_note` stamped alongside. The state is
+/// validated here rather than in the renderer because this command is the
+/// boundary: a typo'd `'froze'` written straight to the column would be read by
+/// the policy as an unknown value, and the whole point of a fail-safe policy is
+/// that it must not have to guess. An unrecognised state is refused, not
+/// coerced — the rule `resolveStatus` established for register vocabularies.
+///
+/// Idempotent: setting the state a project already holds is not an error and
+/// does not rewrite the audit stamp, so a double-click cannot claim a project
+/// was frozen at two different times.
+#[command]
+pub fn project_lifecycle_set(
+    id: String,
+    lifecycle: String,
+    changed_by: Option<String>,
+    note: Option<String>,
+) -> Result<Project, String> {
+    let next = lifecycle.trim().to_lowercase();
+    let allowed = ["active", "frozen", "closed"];
+    if !allowed.contains(&next.as_str()) {
+        return Err(format!(
+            "'{}' is not a project lifecycle state. Valid states: active, frozen, closed.",
+            lifecycle
+        ));
+    }
+
+    let current = project_get(id.clone())?.ok_or("Project not found")?;
+    if current.lifecycle == next {
+        return Ok(current);
+    }
+
+    let now = chrono::Utc::now().timestamp_millis();
+    let by = changed_by.unwrap_or_default();
+    let note_text = note.unwrap_or_default();
+
+    let rows = database::execute(
+        "UPDATE projects SET lifecycle=?1, lifecycle_changed_at=?2, lifecycle_changed_by=?3, lifecycle_note=?4, updated_at=?5 WHERE id=?6",
+        &[&next, &now, &by, &note_text, &now, &id],
+    )
+    .map_err(|e| e.to_string())?;
+
+    // Rows-affected, never assumed — the `project_delete` / `update_task`
+    // lesson: a write that changed nothing must not be reported as a change.
+    if rows == 0 {
+        return Err("Project not found".to_string());
+    }
+
+    project_get(id)?.ok_or_else(|| "Project not found".to_string())
 }
 
 #[command]

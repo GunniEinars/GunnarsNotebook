@@ -23,6 +23,7 @@ import { getCurrentPresence } from './presenceTracking';
 import { deliverToChat } from './atlasMessenger';
 import { sendOsToast } from './osToast';
 import { isAwaitingResponse, isOverdueRfi } from '../rfiStatus';
+import { manageableProjects } from '../projectLifecycle';
 
 const MAX_CACHE_ENTRIES = 200;
 
@@ -488,7 +489,12 @@ export async function generateAgentDailyDigest(
   const priorityLines: string[] = [];
   try {
     const projects: any[] = await tauriAdapter.invoke<any[]>('project:list', undefined).catch(() => []) || [];
-    const activeProjects = projects.filter((p) => p.status === 'active').slice(0, 10);
+    // `manageableProjects` replaces `status === 'active'`: the digest is the
+    // user-facing answer to "what needs my attention", and a Frozen or Closed
+    // project must not appear in it as live work. It also stops a project in
+    // `planning` — genuinely Active, with live overdue work — from being
+    // silently absent.
+    const activeProjects = manageableProjects(projects).slice(0, 10);
 
     for (const proj of activeProjects) {
       const [rfis, risks, cos] = await Promise.all([

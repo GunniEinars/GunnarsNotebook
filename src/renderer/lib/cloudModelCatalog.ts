@@ -42,6 +42,24 @@ export interface CloudModelOption {
    * model — the picker tags it and sorts it after the pinned ids.
    */
   alias: boolean;
+  /**
+   * LIVE capability metadata: does the provider say this model accepts tools?
+   * `null` means the provider stated nothing (never conflate that with `false`).
+   *
+   * Atlas needs tool calling on its main model. This is deliberately a LABEL,
+   * never a filter: the app cannot know better than the catalogue, and silently
+   * dropping a model because of an outdated local table is the class of bug this
+   * release exists to fix. A model without tools is shown, marked, and still
+   * testable — `Test Model` probes the capability for real.
+   */
+  toolCalling: boolean | null;
+  /** The provider's pinned slug, when it publishes one (`canonical_slug`). */
+  canonicalSlug?: string;
+}
+
+/** Why a model is a poor fit for Atlas, or null when nothing is known against it. */
+export function modelCapabilityNote(m: CloudModelOption): 'noTools' | null {
+  return m.toolCalling === false ? 'noTools' : null;
 }
 
 /** `~z-ai/glm-latest`, `z-ai/glm-flash-latest`, `z-ai/glm-5.3-flash:batch` */
@@ -67,19 +85,25 @@ export function parseOpenRouterModel(m: any): CloudModelOption | null {
   const prompt = m?.pricing?.prompt !== undefined ? parseFloat(String(m.pricing.prompt)) : Number.NaN;
   const completion = m?.pricing?.completion !== undefined ? parseFloat(String(m.pricing.completion)) : Number.NaN;
   const priced = Number.isFinite(prompt) && Number.isFinite(completion);
+  // LIVE capability metadata. `supported_parameters` is the provider's own
+  // statement about the model; `null` when the field is absent (a provider that
+  // does not publish one is not a provider that said "no tools").
+  const supported = Array.isArray(m?.supported_parameters) ? (m.supported_parameters as unknown[]).map(String) : null;
+  const canonicalSlug = String(m?.canonical_slug ?? '').trim();
   return {
     id,
     label: String(m?.name || knownModelMetadata('openrouter', id)?.label || id),
     free: priced && prompt === 0 && completion === 0,
     promptPerM: priced ? prompt * 1_000_000 : null,
     alias: isMovingAlias(id),
+    toolCalling: supported ? supported.includes('tools') : null,
+    ...(canonicalSlug ? { canonicalSlug } : {}),
   };
 }
 
 export function parseOpenRouterCatalog(json: any): CloudModelOption[] {
-  return sortCatalog(
-    ((json?.data ?? []) as any[]).map(parseOpenRouterModel).filter((m): m is CloudModelOption => !!m),
-  );
+  const rows: any[] = Array.isArray(json?.data) ? json.data : [];
+  return sortCatalog(rows.map(parseOpenRouterModel).filter((m): m is CloudModelOption => !!m));
 }
 
 // ── Verified known-model metadata ────────────────────────────────────────────
@@ -133,7 +157,7 @@ export function mergeKnownModels(provider: CatalogProvider, models: CloudModelOp
   const present = new Set(merged.map((m) => m.id));
   for (const [id, known] of Object.entries(KNOWN_MODEL_METADATA[provider] ?? {})) {
     if (!present.has(id)) {
-      merged.push({ id, label: known.label, free: false, promptPerM: null, alias: isMovingAlias(id) });
+      merged.push({ id, label: known.label, free: false, promptPerM: null, alias: isMovingAlias(id), toolCalling: null });
     }
   }
   return sortCatalog(merged);
@@ -158,6 +182,9 @@ export function parseDeepSeekCatalog(json: any): CloudModelOption[] {
           // derived from nothing.
           promptPerM: null,
           alias: false,
+          // `/models` states ids only — a model with no stated capability is not
+          // a model without tools, and DeepSeek's own models do call tools.
+          toolCalling: null,
         };
       })
       .filter((m): m is CloudModelOption => !!m),
@@ -177,6 +204,7 @@ export function parseGeminiCatalog(json: any): CloudModelOption[] {
         free: false,
         promptPerM: null,
         alias: false,
+        toolCalling: null,
       }))
       .filter((m) => m.id),
   );
@@ -193,28 +221,124 @@ export function sortCatalog(models: CloudModelOption[]): CloudModelOption[] {
 const DEFAULT_VISIBLE = 300;
 
 /**
+ * Token-normalise a model name or a query so punctuation and case never decide
+ * whether a model is found.
+ *
+ * `Z.ai: GLM 5.3 Flash` → `z.ai glm 5.3 flash`, and so is `z-ai/glm-5.3-flash`,
+ * `glm 5.3 flash` and `GLM5.3Flash` (dots are kept because `5.3` and `53` are
+ * different models).
+ */
+function normalizeModelText(text: string): string {
+  return String(text ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9.]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Does this entry match the query in ANY of the ways a person might type it? */
+export function modelMatchesQuery(m: CloudModelOption, rawQuery: string): boolean {
+  const q = normalizeModelText(rawQuery);
+  if (!q) return true;
+  if (normalizeModelText(m.id).includes(q)) return true;
+  if (normalizeModelText(m.label).includes(q)) return true;
+  // The author/provider half of a slug, so `z.ai` and `z ai` both find every
+  // Z.ai model. A bare `q` already matches the whole id, so this only widens.
+  const author = m.id.includes('/') ? m.id.split('/')[0] : '';
+  if (author && normalizeModelText(author).includes(q)) return true;
+  // The pinned slug, when the provider publishes one — `glm-5.3-flash` should
+  // find `z-ai/glm-5.3-flash-20260918` as well as the moving id.
+  if (m.canonicalSlug && normalizeModelText(m.canonicalSlug).includes(q)) return true;
+  // Separators COLLAPSED: `zai` finds `z-ai`, `glm53flash` finds `glm-5.3-flash`
+  // — while the dot stays significant one tier up, so `5.3` is never confused
+  // with `53` when the user actually typed the point.
+  const squashed = q.replace(/[^a-z0-9]/g, '');
+  if (squashed.length >= 3) {
+    const squash = (t: string) => normalizeModelText(t).replace(/[^a-z0-9]/g, '');
+    // The author alone: `zai` IS `z-ai`, and naming the vendor is how people
+    // narrow a 450-model list. Checked first because it is the narrowest rule.
+    if (author && squash(author) === squashed) return true;
+    if (squashed.length >= 4) {
+      if (squash(m.id).includes(squashed)) return true;
+      if (squash(m.label).includes(squashed)) return true;
+    }
+  }
+  // Last resort: raw case-insensitive substring, so a query containing a
+  // character the tokeniser strips (a colon in `z-ai:glm`) still matches.
+  const raw = String(rawQuery ?? '').trim().toLowerCase();
+  return raw.length > 0 && (m.id.toLowerCase().includes(raw) || m.label.toLowerCase().includes(raw));
+}
+
+/** What `browseCatalog` decided to show, and whether anything was withheld. */
+export interface CatalogBrowse {
+  visible: CloudModelOption[];
+  /** Matches before the display window is applied. */
+  matched: number;
+  /** The whole catalogue, so the UI can say "300 of 455" instead of lying. */
+  total: number;
+  /** True when `matched > visible.length` — NEVER silent. */
+  truncated: boolean;
+}
+
+/**
+ * The list the picker shows.
+ *
+ * This exists because the old path returned `matches.slice(0, 300)` and said
+ * nothing. OpenRouter's catalogue crossed 450 models, ids sort alphabetically,
+ * and every `z-ai/*` model therefore sits past index 440 — so a user who opened
+ * the dropdown and scrolled could never reach `z-ai/glm-5.3-flash`, and 155
+ * models were withheld without a word. That read as "Atlas does not offer GLM".
+ *
+ * The window is kept (455 `<SelectItem>`s is a sluggish dropdown) but it is now
+ * DISCLOSED, and typing searches the whole catalogue rather than the window.
+ */
+export function browseCatalog(models: CloudModelOption[], query: string, limit = DEFAULT_VISIBLE): CatalogBrowse {
+  const matches = models.filter((m) => modelMatchesQuery(m, query));
+  return {
+    visible: matches.slice(0, limit),
+    matched: matches.length,
+    total: models.length,
+    truncated: matches.length > limit,
+  };
+}
+
+/**
  * Search the catalogue the way a PM types. Matching is token-normalised on both
  * sides — punctuation and separators collapse, so "Z.ai GLM 5.3 Flash" finds
  * the label "Z.ai: GLM 5.3 Flash" (the colon stopped a raw substring match) and
  * "z-ai/glm-5.3" finds the id, whatever dashes, slashes or dots were typed.
  */
 export function searchCatalog(models: CloudModelOption[], query: string, limit = DEFAULT_VISIBLE): CloudModelOption[] {
-  const normalize = (text: string) =>
-    String(text ?? '')
-      .toLowerCase()
-      .replace(/[^a-z0-9.]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-  const q = normalize(query);
-  const matches = q
-    ? models.filter(
-        (m) =>
-          normalize(m.id).includes(q) ||
-          normalize(m.label).includes(q) ||
-          m.id.toLowerCase().includes(String(query ?? '').trim().toLowerCase()),
-      )
-    : models;
-  return matches.slice(0, limit);
+  return browseCatalog(models, query, limit).visible;
+}
+
+// ── Merging a remote search into the local catalogue ─────────────────────────
+
+/**
+ * Merge one catalogue into another by id. Incoming entries win — a fresh server
+ * response is newer than what the cache holds — but a field the incoming record
+ * does not state never erases one that was known.
+ */
+export function mergeCatalogOptions(
+  existing: CloudModelOption[],
+  incoming: CloudModelOption[],
+): CloudModelOption[] {
+  const byId = new Map(existing.map((m) => [m.id, m]));
+  for (const m of incoming) {
+    const prior = byId.get(m.id);
+    byId.set(
+      m.id,
+      prior
+        ? {
+            ...prior,
+            ...m,
+            toolCalling: m.toolCalling ?? prior.toolCalling,
+            canonicalSlug: m.canonicalSlug ?? prior.canonicalSlug,
+          }
+        : m,
+    );
+  }
+  return sortCatalog([...byId.values()]);
 }
 
 // ── Diagnostics labels ───────────────────────────────────────────────────────
@@ -302,6 +426,9 @@ export interface CatalogResult {
  * `retained: true` and the reason, because erasing the picker (and with it the
  * user's saved model) on a network blip is how a settings page loses state. An
  * empty result is only ever returned when nothing was ever fetched successfully.
+ *
+ * `force` bypasses the TTL (the Refresh button). `query` asks the PROVIDER to
+ * search — see `searchCloudCatalog`.
  */
 export async function fetchCloudCatalog(
   provider: CatalogProvider,
@@ -312,14 +439,49 @@ export async function fetchCloudCatalog(
     force?: boolean;
   } = {},
 ): Promise<CatalogResult> {
+  return fetchCatalogInternal(provider, { ...options, query: '' });
+}
+
+/**
+ * Provider-side model search — the escape hatch that keeps a model introduced
+ * upstream today from needing an Atlas release tomorrow.
+ *
+ * The local catalogue is a snapshot; OpenRouter's `/api/v1/models?q=` is the
+ * live index. When a query matches nothing locally, asking the provider is the
+ * difference between "this model does not exist" and "this model is newer than
+ * the copy on screen". Results are MERGED into the cache so the model stays
+ * selectable afterwards, and the merge never removes an existing entry.
+ *
+ * The caller owns debounce and staleness (Settings keeps a monotonic request
+ * sequence and ignores any reply that is not the newest one); this function
+ * only reports whether its own request succeeded.
+ */
+export async function searchCloudCatalog(
+  provider: CatalogProvider,
+  query: string,
+  options: { key?: string; fetcher?: typeof fetch } = {},
+): Promise<CatalogResult> {
+  const q = String(query ?? '').trim();
+  if (!q) {
+    const cached = cache.get(provider);
+    return { models: cached?.models ?? [], fresh: false, retained: false, error: null };
+  }
+  return fetchCatalogInternal(provider, { ...options, query: q });
+}
+
+async function fetchCatalogInternal(
+  provider: CatalogProvider,
+  options: { key?: string; fetcher?: typeof fetch; force?: boolean; query: string },
+): Promise<CatalogResult> {
   const cached = cache.get(provider);
-  if (!options.force && cached && Date.now() - cached.at < CACHE_TTL_MS) {
+  const isSearch = options.query.length > 0;
+  if (!isSearch && !options.force && cached && Date.now() - cached.at < CACHE_TTL_MS) {
     return { models: cached.models, fresh: false, retained: false, error: null };
   }
 
   const fetcher = options.fetcher ?? fetch;
   try {
-    const { url, headers } = catalogRequest(provider, options.key);
+    const { url, headers } = catalogRequest(provider, options.key, options.query);
     const res = await fetcher(url, { headers });
     if (!res.ok) {
       const body = await res.text().catch(() => '');
@@ -337,6 +499,13 @@ export async function fetchCloudCatalog(
     // hiccup, a momentary provider outage) is still selectable and still fails
     // honestly at the API if upstream no longer serves it.
     const models = mergeKnownModels(provider, parsed);
+    if (isSearch) {
+      // A search result is ADDITIVE. It must not shrink the picker, and its
+      // `at` stamp must not claim the full catalogue was just re-read.
+      const merged = mergeCatalogOptions(cached?.models ?? [], models);
+      cache.set(provider, { at: cached?.at ?? Date.now(), models: merged, retained: false });
+      return { models: merged, fresh: true, retained: false, error: null };
+    }
     cache.set(provider, { at: Date.now(), models, retained: false });
     return { models, fresh: true, retained: false, error: null };
   } catch (e) {
@@ -351,8 +520,17 @@ export async function fetchCloudCatalog(
 /**
  * The one place a catalogue URL is built. Kept next to the parser so a provider
  * change is one edit, and so a test can assert the canonical base URLs.
+ *
+ * `q` is the provider's own free-text model search. Gemini and DeepSeek publish
+ * no such parameter — for them the search stays local, which is honest because
+ * their catalogues are short and fully fetched (OpenRouter's is neither).
  */
-export function catalogRequest(provider: CatalogProvider, key: string | undefined): { url: string; headers: Record<string, string> } {
+export function catalogRequest(
+  provider: CatalogProvider,
+  key: string | undefined,
+  query = '',
+): { url: string; headers: Record<string, string> } {
+  const q = String(query ?? '').trim();
   switch (provider) {
     case 'gemini':
       return {
@@ -369,7 +547,7 @@ export function catalogRequest(provider: CatalogProvider, key: string | undefine
     case 'openrouter':
     default:
       return {
-        url: 'https://openrouter.ai/api/v1/models',
+        url: `https://openrouter.ai/api/v1/models${q ? `?q=${encodeURIComponent(q)}` : ''}`,
         headers: key ? { Authorization: `Bearer ${key}` } : {},
       };
   }

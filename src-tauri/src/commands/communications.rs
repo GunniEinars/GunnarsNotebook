@@ -315,6 +315,114 @@ pub fn communication_list(
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
+/// Bounded, read-only search over the communications ledger.
+///
+/// This is the ONE mailbox search. It reads the same `communications` table the
+/// watchers write and the evidence dialog opens, so a message Atlas finds by
+/// search is the same row it analyses, cites and can be inspected from — there
+/// is no second index, no second representation, and no way for a search result
+/// to be a message the app cannot otherwise show.
+///
+/// It is a SENSE, not a mutation: nothing here writes, and a message found by
+/// search is not analysed, proposed or applied. Interpretation stays where it
+/// always was (the pipeline's analyzer and the proposal authority).
+///
+/// Every criterion is optional and applied conjunctively. Text matches are
+/// LIKE-based and case-insensitive — SQLite's LIKE is already case-insensitive
+/// for ASCII, and `COLLATE NOCASE` covers the rest of the range SQLite handles.
+/// Icelandic characters are matched by their UTF-8 bytes exactly (SQLite has no
+/// accent folding), which is correct here: a search for "steypa" should not
+/// silently return "steypustöð" matches it was not asked for, and a PM searching
+/// for "þétt" means "þétt".
+///
+/// `since_ms`/`until_ms` bound `timestamp` — for a meeting that is its START
+/// time, which is the ordering the ledger already uses and the one a question
+/// like "what arrived since 11:00?" means.
+///
+/// LIKE wildcards in the QUERY are escaped, so a subject containing `%` cannot
+/// turn a search into a table scan, and `_` cannot act as a single-character
+/// wildcard. `ESCAPE '\'` is declared explicitly — the `atlas_proposal_list`
+/// prefix lookup silently matched nothing for months because an escaped `_`
+/// was sent without one.
+#[command]
+pub fn communication_search(
+    text: Option<String>,
+    sender: Option<String>,
+    subject: Option<String>,
+    project_id: Option<String>,
+    thread_id: Option<String>,
+    kind: Option<String>,
+    since_ms: Option<i64>,
+    until_ms: Option<i64>,
+    limit: Option<i64>,
+) -> Result<Vec<Communication>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    fn like_pattern(raw: &str) -> String {
+        let escaped = raw
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        format!("%{}%", escaped)
+    }
+
+    let mut sql = String::from("SELECT * FROM communications WHERE 1 = 1");
+    let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+
+    if let Some(v) = text.filter(|s| !s.trim().is_empty()) {
+        params.push(Box::new(like_pattern(v.trim())));
+        let i = params.len();
+        sql.push_str(&format!(
+            " AND (subject LIKE ?{i} ESCAPE '\\' OR body_text LIKE ?{i} ESCAPE '\\' OR sender_name LIKE ?{i} ESCAPE '\\' OR sender_email LIKE ?{i} ESCAPE '\\')"
+        ));
+    }
+    if let Some(v) = subject.filter(|s| !s.trim().is_empty()) {
+        params.push(Box::new(like_pattern(v.trim())));
+        sql.push_str(&format!(" AND subject LIKE ?{} ESCAPE '\\'", params.len()));
+    }
+    if let Some(v) = sender.filter(|s| !s.trim().is_empty()) {
+        params.push(Box::new(like_pattern(v.trim())));
+        let i = params.len();
+        sql.push_str(&format!(
+            " AND (sender_name LIKE ?{i} ESCAPE '\\' OR sender_email LIKE ?{i} ESCAPE '\\' OR participants LIKE ?{i} ESCAPE '\\')"
+        ));
+    }
+    if let Some(v) = project_id.filter(|s| !s.trim().is_empty()) {
+        params.push(Box::new(v.trim().to_string()));
+        sql.push_str(&format!(" AND project_id = ?{}", params.len()));
+    }
+    if let Some(v) = thread_id.filter(|s| !s.trim().is_empty()) {
+        params.push(Box::new(v.trim().to_string()));
+        sql.push_str(&format!(" AND thread_id = ?{}", params.len()));
+    }
+    if let Some(v) = kind.filter(|s| !s.trim().is_empty()) {
+        params.push(Box::new(v.trim().to_string()));
+        sql.push_str(&format!(" AND kind = ?{}", params.len()));
+    }
+    if let Some(v) = since_ms {
+        params.push(Box::new(v));
+        sql.push_str(&format!(" AND timestamp >= ?{}", params.len()));
+    }
+    if let Some(v) = until_ms {
+        params.push(Box::new(v));
+        sql.push_str(&format!(" AND timestamp <= ?{}", params.len()));
+    }
+
+    // Newest first, with the id as a tie-break so two messages that share an
+    // instant have a STABLE order — a page boundary on the timestamp alone is
+    // how a digest hour silently drops a message.
+    sql.push_str(" ORDER BY timestamp DESC, id DESC LIMIT ?");
+    params.push(Box::new(limit.unwrap_or(25).clamp(1, 200)));
+
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+    let rows = stmt
+        .query_map(refs.as_slice(), map_communication)
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
 /// The analysis queue: project-scoped communications with no conclusion yet.
 ///
 /// Oldest first on purpose — a backlog drains without starving, and the per-cycle

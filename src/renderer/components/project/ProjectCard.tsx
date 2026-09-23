@@ -13,6 +13,7 @@ import {
 } from '../ui/dropdown-menu';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { EditProjectDialog } from './EditProjectDialog';
+import { ProjectLifecycleBadge, ProjectLifecycleMenuItems } from './ProjectLifecycleActions';
 import { useToast } from '../ui/toast';
 import type { Project } from '@/shared/types';
 import { Calendar, Coins, MoreVertical, Pencil, Trash2, CheckSquare, AlertTriangle } from 'lucide-react';
@@ -144,6 +145,9 @@ export function ProjectCard({
               <div className="flex gap-2 mt-2 flex-wrap" role="list" aria-label={t('project:projectBadgesAriaLabel')}>
                 <Badge variant="secondary">{projectTypeLabels[project.type] || project.type}</Badge>
                 <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
+                {/* Frozen / Closed renders nothing for an Active project — a
+                    badge that appears on every card carries no information. */}
+                <ProjectLifecycleBadge project={project} />
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
@@ -180,6 +184,12 @@ export function ProjectCard({
                     <Pencil className="h-4 w-4 mr-2" aria-hidden="true" />
                     {t('project:editProject')}
                   </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <ProjectLifecycleMenuItems
+                    project={project}
+                    onChanged={onProjectUpdated}
+                    stopPropagation
+                  />
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     onClick={(e) => {

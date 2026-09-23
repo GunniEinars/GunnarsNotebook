@@ -41,6 +41,7 @@ import { PACKAGE_STATUSES, BIDDER_STATUSES } from './procurement/types';
 import { listSkills } from './skills';
 import { DOMAIN_EVENT_TYPES } from './autonomousAgent/domainEvents';
 import { MISSION_KINDS } from './autonomousAgent/missions';
+import { PROJECT_LIFECYCLE_STATES } from './projectLifecycle';
 export interface ToolSchema {
   type: 'function';
   function: {
@@ -184,14 +185,21 @@ const CHAT_TOOLS: ToolSchema[] = [
     type: 'function',
     function: {
       name: 'list_projects',
-      description: 'List all projects',
+      description:
+        'List projects with their status and their Atlas lifecycle. A project whose lifecycle is frozen or closed (or whose status is archived, completed or cancelled) is READABLE but not managed: Atlas cannot change its state, and it is not part of what needs attention. Filter when the question is narrower than the whole portfolio.',
       parameters: {
         type: 'object',
         properties: {
           status: {
             type: 'string',
             enum: [...PROJECT_STATUSES],
-            description: 'Filter by status (optional)',
+            description: 'Filter by the project status milestone (optional)',
+          },
+          lifecycle: {
+            type: 'string',
+            enum: [...PROJECT_LIFECYCLE_STATES, 'manageable'],
+            description:
+              'Filter by Atlas lifecycle — active, frozen or closed. "manageable" returns exactly the projects Atlas can currently manage (optional)',
           },
         },
       },
@@ -1978,6 +1986,40 @@ const CHAT_TOOLS: ToolSchema[] = [
       },
     },
   },
+    {
+      type: 'function',
+      function: {
+        name: 'search_communications',
+        description:
+          'Search the mailbox and calendar record by WHO, WHEN, SUBJECT, BODY TEXT, project or thread. Use this for questions about correspondence you cannot answer from the project record alone: "find the email Arkís sent me about the lift pit last month", "when did Jón first say the delivery would move", "the latest message with X about the drainage". It searches what has been READ AND FILED, newest first, and each result carries its id so it can be opened and quoted. Read-only: it never sends, replies, alters or re-reads the mailbox. If you need correspondence that arrived a moment ago, refresh the inbox first and then search.',
+        parameters: {
+          type: 'object',
+          properties: {
+            text: {
+              type: 'string',
+              description: 'Words to find anywhere in the subject, body, sender name or sender address',
+            },
+            subject: { type: 'string', description: 'Words that must appear in the subject line' },
+            sender: {
+              type: 'string',
+              description: 'A person or address — matches the sender and the other participants',
+            },
+            projectId: { type: 'string', description: 'Restrict to one project' },
+            threadId: {
+              type: 'string',
+              description: 'Restrict to one conversation, when you already know which one',
+            },
+            kind: { type: 'string', enum: ['email', 'meeting'], description: 'Only mail, or only meetings' },
+            sinceDate: {
+              type: 'string',
+              description: 'Earliest date to include, as YYYY-MM-DD (interpreted in local time)',
+            },
+            untilDate: { type: 'string', description: 'Latest date to include, as YYYY-MM-DD' },
+            limit: { type: 'number', description: 'Cap on rows returned. Default 20, max 50.' },
+          },
+        },
+      },
+    },
   {
     type: 'function',
     function: {
@@ -2655,6 +2697,11 @@ const LOCAL_TOOL_NAMES = new Set([
   'update_email',
   'list_emails',
   'list_communications',
+  // Searching the record by who/when/subject is a bounded ledger query, not a
+  // cloud reasoning step — it belongs offline with the rest of the senses. The
+  // 4B is exactly the model that needs "find it for me" rather than being asked
+  // to page through 40 rows of listing.
+  'search_communications',
   // The user-invoked review runs the SAME pipeline the loop does; it is cloud-
   // backed analysis with a visible cap, and on local it reports what remains
   // pending rather than pretending. `list_atlas_activity` is a ledger read.

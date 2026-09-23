@@ -29,6 +29,7 @@ import { tauriAdapter } from './tauriAdapter';
 import { ipc } from './ipc';
 import { formatTime } from './dateFormat';
 import { loadSyncState, type CommunicationSyncState } from './communications/sync';
+import { briefingMarkFor, isAfterMark, unseenItems } from './communications/briefingWatermark';
 import { loadAtlasActivity } from './atlasActivity';
 
 export const SITUATION_BUDGET_CLOUD = 1400;
@@ -58,7 +59,32 @@ export interface SituationInputs {
   todayEvents: SituationEventRow[];
   /** Activity recorded since the start of the local day (bounded). */
   activityToday: SituationActivityRow[];
+  /**
+   * "Since we last spoke" — assembled from the DURABLE watermark, not from a
+   * timestamp in the prompt. `markAt` is when the last briefing was actually
+   * delivered to the user (null = never); `unseen*` are the items that arrived
+   * after it, as recorded facts.
+   */
+  briefing: SituationBriefing;
 }
+
+export interface SituationBriefing {
+  /** When the last briefing was delivered, or null when none ever was. */
+  markAt: number | null;
+  /** Newest unseen messages, bounded — enough to name what changed. */
+  unseenMessages: Array<{ at: number; subject: string }>;
+  /** Total unseen, which may exceed the bounded list. */
+  unseenMessageCount: number;
+  /** Proposed updates raised since the last briefing. */
+  unseenProposals: number;
+}
+
+const EMPTY_BRIEFING: SituationBriefing = {
+  markAt: null,
+  unseenMessages: [],
+  unseenMessageCount: 0,
+  unseenProposals: 0,
+};
 
 function minutesAgo(now: number, at: number): number {
   return Math.max(0, Math.round((now - at) / 60_000));
@@ -149,6 +175,41 @@ export function summarizeSituation(inputs: SituationInputs): string {
       .map((a) => a.title)
       .join('; ');
     lines.push(`Atlas activity today (${inputs.activityToday.length} recorded): ${names}.`);
+  }
+
+  // ── Since we last spoke ────────────────────────────────────────────────
+  //
+  // The one section that answers the PM's most repeated question, and the only
+  // one backed by durable state. It is stated as RECORDED FACT — "3 messages
+  // arrived after the briefing you were given at 08:40" — never as a claim about
+  // what the user knows, and never as "nothing new" unless the ledger is
+  // genuinely empty after the mark AND the mailbox read that produced it
+  // succeeded (the freshness lines above carry that second half; if the read
+  // failed, the model is told the read failed and must not assert emptiness).
+  const briefing = inputs.briefing ?? EMPTY_BRIEFING;
+  if (briefing.markAt === null) {
+    // No briefing has been delivered in this install. Say so rather than
+    // pretending everything is new — "since we last spoke" has no answer yet.
+    lines.push('Since the last briefing: none has been delivered yet, so there is no "since" boundary to compare against.');
+  } else {
+    const ago = minutesAgo(now, briefing.markAt);
+    const agoText = ago < 1 ? 'just now' : ago < 60 ? `${ago} min ago` : `${Math.round(ago / 60)} h ago`;
+    if (briefing.unseenMessageCount === 0 && briefing.unseenProposals === 0) {
+      lines.push(`Since the last briefing (delivered ${agoText}): nothing new has been recorded.`);
+    } else {
+      const parts = [
+        briefing.unseenMessageCount > 0 ? `${briefing.unseenMessageCount} new message(s)` : null,
+        briefing.unseenProposals > 0 ? `${briefing.unseenProposals} new proposed update(s)` : null,
+      ].filter(Boolean);
+      lines.push(`Since the last briefing (delivered ${agoText}): ${parts.join(', ')}.`);
+      if (briefing.unseenMessages.length > 0) {
+        const names = briefing.unseenMessages
+          .slice(0, 3)
+          .map((m) => `"${m.subject}"`)
+          .join('; ');
+        lines.push(`Newest: ${names}.`);
+      }
+    }
   }
 
   if (lines.length === 1) {
@@ -249,7 +310,56 @@ async function defaultLoadInputs(projectId: string | undefined, now: number): Pr
     /* same */
   }
 
-  return { now, sync, pendingAnalysis, pendingAnalysisCapped, pendingProposals, ambiguous, todayEvents, activityToday };
+  const briefing = await loadBriefingInputs(projectId);
+
+  return {
+    now,
+    sync,
+    pendingAnalysis,
+    pendingAnalysisCapped,
+    pendingProposals,
+    ambiguous,
+    todayEvents,
+    activityToday,
+    briefing,
+  };
+}
+
+/**
+ * The "since we last spoke" figures.
+ *
+ * Reads the DURABLE watermark and counts what is recorded after it. Bounded on
+ * both sides: the message list is capped so a long absence cannot blow the
+ * prompt budget, and every failure degrades to "no briefing boundary" rather
+ * than to a claim about what is new.
+ */
+async function loadBriefingInputs(projectId: string | undefined): Promise<SituationBriefing> {
+  try {
+    const mark = await briefingMarkFor(projectId ?? null);
+    const messages =
+      (await ipc.communication.list(projectId, undefined, undefined, undefined, 50)) ?? [];
+    const unseen = unseenItems(
+      messages.map((m) => ({ at: Number(m.timestamp) || 0, id: String(m.id), subject: String(m.subject ?? '') })),
+      mark,
+    );
+    const proposals =
+      (await ipc.atlasProposal.list(projectId, undefined, 50, 'communication')) ?? [];
+    const unseenProposals = proposals.filter((p) =>
+      isAfterMark({ at: Number((p as any).createdAt) || 0, id: String(p.id) }, mark),
+    ).length;
+    return {
+      markAt: mark ? mark.at : null,
+      unseenMessages: unseen
+        .slice()
+        .reverse()
+        .slice(0, 3)
+        .map((m) => ({ at: m.at, subject: m.subject })),
+      unseenMessageCount: unseen.length,
+      unseenProposals,
+    };
+  } catch {
+    return EMPTY_BRIEFING;
+  }
 }
 
 /**

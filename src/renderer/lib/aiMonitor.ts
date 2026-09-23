@@ -28,6 +28,7 @@ import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { formatDate } from './dateFormat';
 import { isOpenTask } from './taskStatus';
+import { isManageableProject, manageableProjects } from './projectLifecycle';
 
 export interface MonitorAlert {
   type: 'overdue' | 'upcoming_deadline' | 'stale_project' | 'morning_brief';
@@ -147,7 +148,9 @@ class AiMonitor {
         (t) => isOpenTask(t) && t.dueDate && t.dueDate < now
       );
       const inProgressTasks = allTasks.filter((t) => t.status === 'in-progress');
-      const activeProjects = projects.filter((p) => p.status === 'active');
+      // The morning brief is an Atlas-managed view: a Frozen or Closed project
+      // is not live work and does not belong in it.
+      const activeProjects = manageableProjects(projects);
 
       // Build morning brief text
       const lines: string[] = [
@@ -318,7 +321,7 @@ Be brief, actionable, and specific. No generic advice. No markdown formatting.`;
       const staleThreshold = now - STALE_PROJECT_DAYS * 24 * 60 * 60 * 1000;
 
       const stale = projects.filter(
-        (p) => p.status === 'active' && p.updatedAt && p.updatedAt < staleThreshold
+        (p) => isManageableProject(p) && p.updatedAt && p.updatedAt < staleThreshold
       );
 
       if (stale.length === 0) return null;

@@ -1440,6 +1440,10 @@ pub fn project_export_doc(
                     created_at: row.get(11)?,
                     updated_at: row.get(12)?,
                     project_nr: row.get::<_, String>(13).unwrap_or_default(),
+                    lifecycle: row.get::<_, String>(14).unwrap_or_else(|_| "active".to_string()),
+                    lifecycle_changed_at: row.get(15).unwrap_or(None),
+                    lifecycle_changed_by: row.get::<_, String>(16).unwrap_or_default(),
+                    lifecycle_note: row.get::<_, String>(17).unwrap_or_default(),
                 })
             },
         )

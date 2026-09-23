@@ -44,6 +44,7 @@ import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { checkRepeat } from './repeatGuard';
 import { runDueIntents, runDueMissions } from './intentRunner';
+import { isManageableProject, lifecycleOf } from '../projectLifecycle';
 import { startEventTriggers, stopEventTriggers } from './eventTriggers';
 import {
   pollInbox,
@@ -662,6 +663,26 @@ class AutonomousAgent {
 
       for (const projectId of projectIds) {
         if (this.isPaused) break;
+
+        // ── 0. Lifecycle authority ────────────────────────────────────────
+        // The loop's own gate. A goal or a watcher trigger can name a project
+        // that has been Frozen or Closed since it was written — goals outlive
+        // lifecycle changes — so the check is made per cycle, per project, not
+        // once when the goal was created. Reading the row fresh is deliberate:
+        // a freeze that lands between two cycles must take effect on the next
+        // one, and `project:get` is a primary-key read.
+        const lifecycleRow = await tauriAdapter
+          .invoke<{ name?: string; lifecycle?: string; status?: string } | null>('project:get', projectId)
+          .catch(() => null);
+        if (lifecycleRow && !isManageableProject(lifecycleRow)) {
+          appLog(
+            '[AutonomousAgent]',
+            `Skipping "${lifecycleRow.name ?? projectId}" — lifecycle is ${lifecycleOf(lifecycleRow)}${
+              lifecycleOf(lifecycleRow) === 'active' ? ` (status: ${lifecycleRow.status ?? 'unknown'})` : ''
+            }; Atlas does not manage it`
+          );
+          continue;
+        }
 
         const projectGoals = activeGoals.filter(
           (g) => g.projectId === projectId || g.projectId === '*'

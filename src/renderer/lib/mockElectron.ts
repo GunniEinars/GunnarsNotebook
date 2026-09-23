@@ -98,6 +98,10 @@ const handlers: Record<string, (input: any) => any> = {
       description: data.description || '',
       type: data.type || 'general',
       status: data.status || 'planning',
+      lifecycle: (data as any).lifecycle || 'active',
+      lifecycleChangedAt: null,
+      lifecycleChangedBy: '',
+      lifecycleNote: '',
       startDate: data.startDate || null,
       endDate: data.endDate || null,
       budget: data.budget || null,
@@ -126,6 +130,45 @@ const handlers: Record<string, (input: any) => any> = {
       storage.projects.splice(index, 1);
       persistMockData();
     }
+  },
+  // Mirrors `project_lifecycle_set` exactly: the three states, an idempotent
+  // no-op on the state already held, and the who/when/why stamp. The dev-only
+  // browser mock and the Rust command must agree — a mock that disagrees
+  // certifies the bug (the `search:global` lesson).
+  'project:lifecycle_set': ({
+    id,
+    lifecycle,
+    changedBy,
+    note,
+  }: {
+    id: string;
+    lifecycle: string;
+    changedBy?: string;
+    note?: string;
+  }) => {
+    const next = String(lifecycle ?? '').trim().toLowerCase();
+    if (!['active', 'frozen', 'closed'].includes(next)) {
+      throw new Error(
+        `'${lifecycle}' is not a project lifecycle state. Valid states: active, frozen, closed.`,
+      );
+    }
+    const index = storage.projects.findIndex((p: Project) => p.id === id);
+    if (index === -1) {
+      throw new Error('Project not found');
+    }
+    const current = storage.projects[index] as Project;
+    if ((current.lifecycle ?? 'active') === next) return current;
+    const now = Date.now();
+    storage.projects[index] = {
+      ...current,
+      lifecycle: next,
+      lifecycleChangedAt: now,
+      lifecycleChangedBy: changedBy ?? '',
+      lifecycleNote: note ?? '',
+      updatedAt: new Date(),
+    };
+    persistMockData();
+    return storage.projects[index];
   },
 
   // Task operations

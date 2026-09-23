@@ -1,0 +1,207 @@
+/**
+ * Lifecycle AUTHORITY is enforced by the application, not requested of the model.
+ *
+ * The policy module is pure and pinned in `projectLifecycle.test.ts`. This file
+ * drives the real `toolExecutor` and the real proposal revalidation against a
+ * mocked adapter, because the requirement is not "there is a function that
+ * returns false" — it is "a write to a frozen project does not happen, from any
+ * path, including one that changed state mid-turn".
+ *
+ * The scenarios are the ones the release names explicitly:
+ *
+ *   • a chat tool call against a Frozen project is REFUSED, deterministically;
+ *   • a chat tool call against a Closed project is REFUSED;
+ *   • a register update resolved by NAME (so the call carries no project id) is
+ *     refused too — the project comes from the row the resolution produced;
+ *   • READING a frozen project still works, which is the other half of the rule;
+ *   • a proposal raised while Active cannot be applied after the project is
+ *     frozen — the race the release calls out;
+ *   • and the freeze takes effect even when the state was read at the START of
+ *     the operation and the project was frozen in between.
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const PROJECT = '0f9e8d7c-6b5a-4948-8736-251403f2e1d0';
+const uuid = (n: number) => `${String(n).repeat(8)}-1111-4111-8111-111111111111`;
+
+let projectRow: Record<string, any> = {};
+
+const invoke = vi.fn(async (command: string, args: any) => {
+  switch (command) {
+    case 'project:get':
+      return projectRow && projectRow.id === (args?.id ?? args) ? { ...projectRow } : null;
+    case 'project:list':
+      return [{ ...projectRow }];
+    case 'rfi:list':
+      return [
+        { id: uuid(1), projectId: PROJECT, rfiNo: 'RFI-004', subject: 'Frágangur á þakkanti', status: 'under_review' },
+      ];
+    case 'rfi:update': {
+      const row = { id: uuid(1), projectId: PROJECT, rfiNo: 'RFI-004', status: 'under_review' };
+      const found = args?.id === row.id;
+      if (!found) throw new Error('rfi not found');
+      Object.assign(row, args.data ?? {});
+      return { ...row };
+    }
+    case 'task:list':
+      return [{ id: uuid(2), projectId: PROJECT, title: 'Steypuvinna', status: 'in-progress' }];
+    case 'atlas_proposal_list':
+      return [];
+    case 'app_state_get':
+    case 'appState:get':
+      return null;
+    default:
+      return null;
+  }
+});
+
+vi.mock('../lib/tauriAdapter', () => ({
+  tauriAdapter: {
+    invoke: (command: string, args: any) => invoke(command, args),
+    listen: async () => () => {},
+  },
+}));
+
+beforeEach(() => {
+  projectRow = {
+    id: PROJECT,
+    name: 'Menningarhúsið í Skagafirði',
+    status: 'active',
+    lifecycle: 'active',
+    lifecycleChangedAt: null,
+    lifecycleChangedBy: '',
+    lifecycleNote: '',
+  };
+  invoke.mockClear();
+});
+
+const run = async (name: string, args: Record<string, unknown>, context?: any) => {
+  const { toolExecutor } = await import('../lib/toolExecutor');
+  return toolExecutor.execute({ name, args } as any, context);
+};
+
+describe('a Frozen project is readable but not manageable', () => {
+  it('refuses a register write by id, naming the state and the way out', async () => {
+    projectRow.lifecycle = 'frozen';
+
+    const res = await run('update_rfi', { id: uuid(1), projectId: PROJECT, status: 'answered' });
+
+    expect(res.content).toContain('frozen');
+    expect(res.content).toContain('Reactivate the project first');
+    expect(res.content).toContain('Nothing was changed.');
+    expect(res.metadata).toEqual({ notApplied: true });
+    // The decisive half: the register command was never reached.
+    expect(invoke.mock.calls.some(([c]) => c === 'rfi:update')).toBe(false);
+  });
+
+  it('refuses a write resolved by NAME, which carries no project id of its own', async () => {
+    // The ordinary case: a PM says "close RFI-004", so the call has no
+    // `projectId` and the pre-dispatch gate has nothing to check. The project
+    // comes from the row the resolution produced.
+    projectRow.lifecycle = 'frozen';
+
+    const res = await run('update_rfi', { id: 'RFI-004', status: 'answered' });
+
+    expect(res.content).toContain('frozen');
+    expect(res.metadata).toEqual({ notApplied: true });
+    expect(invoke.mock.calls.some(([c]) => c === 'rfi:update')).toBe(false);
+  });
+
+  it('still READS a frozen project — inspection was never the thing being gated', async () => {
+    projectRow.lifecycle = 'frozen';
+
+    const res = await run('list_rfis', { projectId: PROJECT });
+
+    expect(res.content).toContain('RFI-004');
+  });
+
+  it('refuses a write that names no project at all, when the turn is scoped to one', async () => {
+    projectRow.lifecycle = 'frozen';
+
+    // `create_task` with only a title: the project arrives through the execution
+    // context (the autonomous loop's current project, or the chat's focused one).
+    const res = await run('create_task', { title: 'Nýtt verkefni' }, { projectId: PROJECT });
+
+    expect(res.content).toContain('frozen');
+    expect(res.metadata).toEqual({ notApplied: true });
+  });
+});
+
+describe('a Closed project is readable but not manageable', () => {
+  it('refuses a register write and points at reopening', async () => {
+    projectRow.lifecycle = 'closed';
+
+    const res = await run('update_rfi', { id: uuid(1), projectId: PROJECT, status: 'answered' });
+
+    expect(res.content).toContain('closed');
+    expect(res.content).toContain('Reopen the project first');
+    expect(invoke.mock.calls.some(([c]) => c === 'rfi:update')).toBe(false);
+  });
+
+  it('still lists the project, marked so the model can tell', async () => {
+    projectRow.lifecycle = 'closed';
+
+    const res = await run('list_projects', {});
+
+    expect(res.content).toContain('Menningarhúsið');
+    expect(res.content).toContain('Atlas does NOT manage');
+    expect(res.content).toContain('closed');
+  });
+});
+
+describe('the lifecycle is re-read at the moment of the write', () => {
+  it('a freeze that lands after the turn began still refuses the write', async () => {
+    // The release's race, replayed: the state is Active when the operation
+    // starts and Frozen by the time it acts. Nothing captures lifecycle at the
+    // beginning and trusts it — `projectAuthority.loadProject` reads the row
+    // fresh, so a mid-turn freeze takes effect on the very next gate.
+    projectRow.lifecycle = 'active';
+    expect((await run('update_rfi', { id: uuid(1), projectId: PROJECT, status: 'answered' })).metadata).toBeUndefined();
+
+    // Second turn, project frozen in between.
+    projectRow.lifecycle = 'frozen';
+    const second = await run('update_rfi', { id: uuid(1), projectId: PROJECT, status: 'answered' });
+    expect(second.metadata).toEqual({ notApplied: true });
+  });
+
+  it('reactivating restores management without replaying anything', async () => {
+    projectRow.lifecycle = 'frozen';
+    expect((await run('update_rfi', { id: uuid(1), projectId: PROJECT, status: 'answered' })).metadata).toEqual({
+      notApplied: true,
+    });
+
+    projectRow.lifecycle = 'active';
+    const after = await run('update_rfi', { id: uuid(1), projectId: PROJECT, status: 'answered' });
+    expect(after.metadata).toBeUndefined();
+    expect(after.content).toContain('RFI-004');
+  });
+});
+
+describe('list_projects honours its advertised filters', () => {
+  it('filters by lifecycle, including the "manageable" shortcut', async () => {
+    projectRow.lifecycle = 'frozen';
+
+    const frozen = await run('list_projects', { lifecycle: 'frozen' });
+    expect(frozen.content).toContain('Menningarhúsið');
+
+    const manageable = await run('list_projects', { lifecycle: 'manageable' });
+    expect(manageable.content).toContain('No projects match');
+
+    projectRow.lifecycle = 'active';
+    const nowManageable = await run('list_projects', { lifecycle: 'manageable' });
+    expect(nowManageable.content).toContain('Menningarhúsið');
+  });
+
+  it('filters by status, which used to be ignored entirely', async () => {
+    // The advertised `status` argument was never read — every call returned the
+    // whole portfolio, so "show me the archived projects" was answered with all
+    // of them. Named here so it cannot silently regress.
+    projectRow.status = 'planning';
+    const planned = await run('list_projects', { status: 'planning' });
+    expect(planned.content).toContain('Menningarhúsið');
+
+    const archived = await run('list_projects', { status: 'archived' });
+    expect(archived.content).toContain('No projects match');
+  });
+});

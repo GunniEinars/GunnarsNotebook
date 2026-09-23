@@ -3317,3 +3317,221 @@ The benchmark could not start on untrustworthy identity/pricing, so this landed 
 | `src-tauri/src/telegram_bot.rs` | Bot polling, two-way approval callbacks, `/status` + `/projects` read path |
 | `.e2e-tauri/smoke.mjs` | Native WebView2 end-to-end harness (`npm run test:e2e:tauri`) |
 | `docs/APP_STATUS.md`, `docs/BUILD_STATUS.md` | Feature matrix / build changelog. **Large + lag the code — grep, don't cat** |
+
+---
+
+### Project lifecycle — Active / Frozen / Closed (3.66.0)
+
+Every Atlas capability in this release is gated on ONE question the application now answers in
+software: **may Atlas manage this project?** Archived/completed projects were already excluded from
+six hand-rolled filters that agreed by coincidence; nothing in the app could express "leave this
+live project alone", and nothing answered the question the release actually needs — may Atlas
+CHANGE it, autonomously, right now.
+
+- **A new column, deliberately, not a reinterpretation of `status`.** `status` is the milestone the
+  user set (`planning | active | on_hold | completed | archived | cancelled`); `lifecycle` is an
+  instruction about authority (`active | frozen | closed`). Schema **v38** adds
+  `lifecycle TEXT NOT NULL DEFAULT 'active'` plus `lifecycle_changed_at / _by / _note` and
+  `idx_projects_lifecycle`. Collapsing the two would have silently switched Atlas off for every
+  existing `on_hold` project — a behaviour change nobody asked for — which is why `on_hold` is NOT
+  terminal while `completed`/`archived`/`cancelled` are.
+- **Every existing project becomes Active.** The column default IS the migration's contract: a
+  project managed yesterday is managed today. A NULL is rejected by the schema; an empty or
+  unrecognised value is normalised to `active` by the migration and read as `active` by the policy.
+- **Authority is the AND of the two axes**, derived in one place
+  ([`projectLifecycle.ts`](src/renderer/lib/projectLifecycle.ts)):
+  `isManageableProject(p) = lifecycle === 'active' && !isTerminalProjectStatus(p.status)`. That is the
+  single replacement for the six duplicated filters, and it is what `observeAllProjects`, the
+  per-project loop, the digest, the morning brief, `Today's Plan` and `list_projects` all now ask.
+- **Unknown is Active.** The fail-safe direction matches `taskStatus.ts`/`riskStatus.ts`: losing a
+  project off Atlas's board is worse than managing one extra, so a typo written straight into the
+  column cannot silently disable management.
+- **A Frozen or Closed project is fully READABLE.** `canRead` is true in every state — registers,
+  correspondence, history, `list_*`, and search all still work. Only mutation, proposals and
+  Missions are refused.
+
+**Lifecycle authority is application-enforced at every chokepoint, and re-read at side-effect
+time.** Nothing trusts a lifecycle captured at the start of an operation:
+
+- [`projectAuthority.ts`](src/renderer/lib/projectAuthority.ts) reads the project row FRESH on every
+  check — no cache, deliberately, because "the user froze it mid-turn" is exactly the race the
+  release calls out. `project:get` is a primary-key read on a local SQLite file.
+- `toolExecutor.execute()` gates every project-scoped WRITE before dispatch (reads are never gated),
+  and `resolveRegisterTarget` gates again on the ROW's project — because `update_rfi` addressed by
+  subject carries no `projectId` at all.
+- `AutonomousAgent.runLoopCycle` skips unmanageable projects per cycle, per project, and
+  `observeAllProjects` filters the portfolio, so no urgency score from a frozen project can influence
+  the plan.
+- `intentRunner` DEFERS a Mission on a Frozen/Closed project rather than ending it — ending would be a
+  permanent decision about a temporary state, and reactivating would find its Missions destroyed.
+  Reminders still fire: a commitment the user asked for is not project management.
+- `actionProposals.revalidateProposal` and `communications/proposals.revalidateCommunicationProposal`
+  re-check at apply time, so **a proposal raised while Active cannot be applied after the project is
+  frozen**. It EXPIRES with a truthful reason (history preserved), and the register is untouched.
+- `reviveFrozenThreadAssociations`… does not exist, and must not: freezing never deletes a row, so
+  thread memory, entity links and the ledger all survive intact.
+
+**Evidence vs management — the distinction the design turns on.** Provider readers keep filing mail
+for a Frozen/Closed project: association still runs, the ledger still records it, thread memory still
+learns. What is withheld is ANALYSIS (`analyzePending` defers it, so no cloud call is spent) and every
+downstream effect. The row stays `pending`, and reactivating the project drains it through the SAME
+idempotent path — once, with no duplicates, because exactly-once lives on
+`(provider, external_id)` and the proposal dedupe key, not on the lifecycle.
+
+**The UI surfaces it honestly:** a `Frozen`/`Closed` badge (nothing for Active — a badge on
+everything says nothing), a banner naming the Atlas consequence, four confirmed transitions
+(Freeze / Close / Reactivate / Reopen) with an optional reason recorded in the audit trio, and a
+lifecycle filter plus search on the projects list so a closed project stays findable rather than
+hidden.
+
+### Semantic entity grounding — the email that never says "RFI-031" (3.66.0)
+
+`collectEntityCandidates` admitted a row only when the message LITERALLY contained its reference or
+its full title. Sound, and useless: the ordinary construction email is about a live question without
+naming it. The canonical case — RFI-031 *"Foundation detail clarification"*, question *"Confirm
+reinforcement arrangement around lift pit"*, answered by *"We checked the lift pit detail … no
+additional bars are required"* — produced an EMPTY candidate list, so the model correctly reported
+information only and the answer sitting in the mailbox was unreachable.
+
+- **The chain, and each part keeps its job:**
+  `known project → thread memory → bounded candidate retrieval → model reasoning → evidence
+  validation → authority`. Retrieval PROPOSES; the model INTERPRETS; `findings.ts` VALIDATES that the
+  chosen id came from the list and that the quote is really in the message; `projectAuthority` decides
+  whether anything may become a proposal. The canonical-id guarantee is untouched: every candidate is
+  a real row of the ONE project the association engine already trusted, so the model still cannot name
+  a row that does not exist or that belongs to another project.
+- **[`candidateRanking.ts`](src/renderer/lib/communications/candidateRanking.ts)** is pure,
+  deterministic and LEXICAL — deliberately not embeddings. The app's vector store is a DOCUMENT index
+  (`chunk_embeddings`, written by the ingest worker); there is no persisted vector for a register row,
+  and building one would mean a second index to keep in step with every write. The signal that
+  discriminates here is lexical: a PM writes "lift pit" and the RFI question says "lift pit".
+- **Admission is a RULE, not arithmetic.** A row is offered when the message NAMES it (exact
+  identifier or full label), when thread memory connects it, or when at least **two content words** are
+  shared. One shared word is a coincidence — "required" appears in half of all construction email —
+  and two is a subject. Scarce tokens are weighted higher, measured by document frequency over the
+  project's own candidate set, computed fresh each call, so no corpus is maintained.
+- **Icelandic inflection is handled** (`STEMMER_CHARS`): the register holds `Seinkun` while the email
+  says `seinkað`; `steypa`/`steypu`/`steypt` are one word wearing four endings. Exact token equality
+  silently missed every one of those, which is a failure that looks like "there is nothing".
+- **Thread → entity memory is durable** (schema v25's `entity_links`, which this codebase built for
+  exactly this) keyed `provider:threadId → rfi`. Written from VALIDATED findings only, never from the
+  model's raw choices, and idempotent on the edge — so re-analysing a message adds nothing. A link is
+  a PRIOR (`threadLinked: 6`, just clearing the floor) and NOT an override: a thread once grounded to
+  the wrong row cannot out-rank the row this message is demonstrably about. Freezing or closing a
+  project does not destroy these edges; historical evidence stays evidence.
+- **A SHORTLIST, never a dump** — a handful across all four registers with a per-type cap, and an
+  empty result stays empty. A ranker that always returns something teaches the model that every
+  message is about something.
+- **`EntityRelation` says HOW the message stands to the row** — `related | informs | answers |
+  modifies | contradicts | supersedes` — which is a different question from `FindingKind` ("what update
+  would this be"). `related`/`informs`/`contradicts`/`supersedes` never become an update, whatever
+  kind the model named: "we'll answer tomorrow" is not an answer, and a retraction needs a person to
+  decide. The relation gate applies only where there IS an entity to relate to — a creation
+  (`new_action`, `risk_signal`) has no candidate row and asking it would silently drop the findings
+  that add new work.
+- **Tentative language survives** (`containsHedging` in `findings.ts`). Real correspondence hedges
+  constantly and the hedge is load-bearing: "við stefnum á föstudag", "ætti að vera tilbúið",
+  "líklega", "að því gefnu að", "expect", "should be". If the excerpt the model ITSELF chose contains
+  hedging wording, `confirmed` is downgraded to `likely` — one-directional, because the model's own
+  hesitancy is information too. A hedged statement read as a fact is the worst mistake available here.
+
+### The mailbox is now searchable — `search_communications` (3.66.0)
+
+Atlas's recent-mail sensing could say what had arrived; it could not answer "find the email Arkís sent
+me about the lift pit last month". `communication_search` is a bounded, READ-ONLY query over the same
+`communications` table the watchers write and the evidence dialog opens — one communication truth, so
+a message found by search is the same row that gets analysed, cited and inspected. There is no second
+index and no second representation.
+
+- Criteria: free text (subject/body/sender), sender, subject, project, thread, kind, a date range and
+  a bounded limit, applied conjunctively with a total ordering `(timestamp DESC, id DESC)` so a tie
+  group cannot split. `LIKE` wildcards in the query are escaped with an explicit `ESCAPE '\'` — an
+  escaped `_` sent without one is how `atlas_proposal_list`'s prefix lookup silently matched nothing.
+- **Nothing here mutates, analyses or re-reads the provider.** Interpreting a found message stays
+  where it always was: `review_communications` and the background cycle. Each result carries its
+  `[id:…]`, its stored analysis marked as *Atlas read it as*, and the body verbatim — so the answer can
+  stay faithful to the words rather than to a paraphrase. Searching does NOT analyse: the output says
+  so.
+- An unusable date is REFUSED rather than dropped — a search that quietly widens to all time answers a
+  different question. A provider failure is reported as a failure, never as "nothing matched".
+
+### Freshness is a decision, not a judgement (3.66.0)
+
+"Check my email now" must always read; "what's new?" may answer from the record; "did anything arrive
+since 11:00?" needs coverage that actually REACHES 11:00. Written out by hand in five places, with
+`reviewNow` having none at all, so a model asked to be honest about staleness had nothing to be honest
+with — and "I checked and there is nothing new" is the sentence a PM acts on.
+
+- [`freshness.ts`](src/renderer/lib/communications/freshness.ts) decides from recorded facts: when the
+  provider was last ASKED, whether it ANSWERED, how far COVERAGE reaches, and how long ago. The cursor
+  is deliberately NOT the clock — while a backlog is paged it stays still for hours, so a mailbox being
+  actively read would look stale.
+- Three intents, three rules: `explicit` always reads; `whats-new` uses the record inside
+  `INTERACTIVE_FRESHNESS_TTL_MS` (5 minutes, ONE constant, because a second copy is how two surfaces
+  start disagreeing); `since` additionally requires the coverage boundary to reach the point asked
+  about.
+- **A failed read never licenses "nothing new."** `covered: false` plus the reason, so the caller
+  states the truth — "I could not read Outlook (last successful read 40 min ago)".
+  `classifyFreshnessIntent` needs BOTH a reading verb and a mail/calendar noun, because "hvað sagði
+  tölvupósturinn?" names the mailbox and asks about a message.
+
+### "Since we last spoke" is durable state (3.66.0)
+
+Not a timestamp sentence in the prompt: that survives no restart, cannot be scoped, and makes the
+model the authority on what the user has seen.
+[`briefingWatermark.ts`](src/renderer/lib/communications/briefingWatermark.ts) stores a monotonic
+`(at, id)` mark per scope — global and per project — in `app_state`, so it is in the database, in the
+backup, and survives a reinstall.
+
+- **It advances on DELIVERY, never on analysis.** `commitBriefing()` is a separate call the caller
+  makes only after the text reached the user; a watermark moved by background work would silently
+  swallow items the user never saw, which is the worst failure this feature could have.
+- **Ties break on ID, not the timestamp.** Several messages at one instant is the ordinary case (a
+  digest hour, a meeting burst), and a timestamp-only boundary either re-shows the group for ever or
+  drops it for ever.
+- **Scopes do not overwrite each other** — a project-scoped briefing must not advance the portfolio
+  mark, or asking about one project would hide everything else.
+- The block renders as RECORDED FACT ("3 new message(s)" since the briefing delivered 2 h ago) and
+  says outright when no briefing has ever been delivered, so "since we last spoke" has no answer yet
+  rather than pretending everything is new.
+
+### OpenRouter model discovery — the tail of the alphabet (3.66.0)
+
+**The root cause, measured against the live catalogue on 2026-09-23:** `/api/v1/models` returns **455**
+models, and `z-ai/glm-5.3-flash` sorts at **index 450**. The picker windowed the list at
+`DEFAULT_VISIBLE = 300` and said nothing, so a user who opened the dropdown and SCROLLED could never
+reach a single Z.ai model — GLM was 150 models down, off the bottom, with no indication anything had
+been withheld. (Typing in the search box above the dropdown always worked; scrolling is what users do.)
+
+- **The window is disclosed.** `browseCatalog` returns `{ visible, matched, total, truncated }` and the
+  picker says "Showing 300 of 455 models — type to search the rest." A silent truncation is what made
+  a present model look absent.
+- **Provider-side search**, so a model introduced upstream today does not need an Atlas release
+  tomorrow: `searchCloudCatalog` asks OpenRouter's own `?q=` index, merges the hits into the cache
+  (additive — a search never shrinks the picker) and is guarded by a monotonic sequence so a slow reply
+  to an earlier keystroke cannot overwrite a later one. It runs only when the local list cannot answer.
+- **Matching is token-normalised on both sides** — display name, id, author and the provider's
+  `canonical_slug` — so `GLM`, `GLM 5.3`, `GLM 5.3 Flash`, `glm-5.3-flash`, `z-ai/glm-5.3-flash` and
+  `zai` all find the pinned model. Dots stay significant one tier up so `5.3` is never read as `53`.
+- **LIVE capability metadata, never a local table.** `supported_parameters` decides `toolCalling`; a
+  model the provider says cannot call tools is MARKED ("no tool calling"), never hidden — silently
+  dropping a model on an outdated local assumption is the class of bug this release exists to fix.
+  `null` means the provider stated nothing, which is not `false`.
+- Regression coverage lives in `cloudProviders.test.ts`: the real canonical slug, all five query
+  forms, the 401-model window case, canonical-slug search, malformed entries, an empty result, an API
+  failure, refresh-after-cache and the stale-response guard — and it asserts the old
+  `matches.slice(0, 300)` really did exclude GLM, so the test cannot go vacuous.
+
+### One Settings toggle, not two (3.66.0)
+
+**Virkja sjálfvirkan umboðsmann** was a bespoke `<button>` with `bg-primary`/`bg-muted` and a
+`translate-x-4` thumb, sitting directly beside real Radix `Switch`es — five copies of it, in two
+cards. It differed in track size (h-5 w-9 vs h-6 w-11), thumb size and travel, and — the part that is
+not cosmetic — accessibility: a plain `<button>` announces as a button, never as a switch, exposes no
+checked state to a screen reader, has no focus ring, and has no label association.
+
+[`SettingsToggleRow`](src/renderer/components/settings/SettingsToggleRow.tsx) is one row: label,
+optional description, children, and `ui/switch`. All five now use it, so the dimensions, states,
+hover, keyboard focus, disabled state and `role="switch"`/`aria-checked`/`<label htmlFor>` semantics
+are the primitive's rather than five copies' — and fixing "the one toggle the user noticed" would have
+left four to drift again, which is how it got that way.

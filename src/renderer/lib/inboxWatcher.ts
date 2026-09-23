@@ -34,6 +34,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
+import { isTerminalProjectStatus } from './projectLifecycle';
 import { appLog } from '../store/useLogStore';
 import { matchTextToProject, type ProjectRef } from './projectTextMatch';
 import {
@@ -352,7 +353,12 @@ export async function pollInbox(options: PollInboxOptions = {}): Promise<InboxPo
   try {
     const all = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
     projects = all
-      .filter((p) => !['completed', 'archived', 'cancelled'].includes(String(p.status)))
+      // The association pool: a Frozen or Closed project still ACCEPTS evidence
+      // (its mail is filed, its threads keep their memory) — what it does not
+      // accept is management. Excluding it here would blind the ledger; the
+      // management gates live in the pipeline's analysis step and in
+      // `projectAuthority`, not in whether a message can be placed on a project.
+      .filter((p) => !isTerminalProjectStatus(p.status))
       .map((p) => ({ id: p.id, name: p.name, projectNr: p.projectNr }));
   } catch {
     projects = [];

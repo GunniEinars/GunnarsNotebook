@@ -102,6 +102,86 @@ export type EntityType = 'rfi' | 'deliverable' | 'task' | 'risk';
 export const ENTITY_TYPES: readonly EntityType[] = ['rfi', 'deliverable', 'task', 'risk'];
 
 /**
+ * HOW a message stands to the entity it is about.
+ *
+ * `FindingKind` says what an update WOULD be; this says what the message IS.
+ * They are not the same question, and collapsing them is what makes an assistant
+ * read "we'll answer the lift-pit question tomorrow" as an answer. The
+ * distinction that carries the money is `contradicts` / `supersedes`: a message
+ * that withdraws an earlier one must be visibly not-an-update, because the
+ * register already holds the earlier value and a silent overwrite loses the fact
+ * that a retraction happened.
+ *
+ * Deliberately NOT a second action vocabulary — it never selects a tool. It maps
+ * ONTO `FindingKind`: `answers` produces `rfi_answer`, `modifies` produces the
+ * date/status kinds, and `related` / `informs` / `contradicts` / `supersedes`
+ * produce no action at all, whatever kind the model named.
+ */
+export type EntityRelation =
+  | 'related'
+  | 'informs'
+  | 'answers'
+  | 'modifies'
+  | 'contradicts'
+  | 'supersedes';
+
+export const ENTITY_RELATIONS: readonly EntityRelation[] = [
+  'related',
+  'informs',
+  'answers',
+  'modifies',
+  'contradicts',
+  'supersedes',
+];
+
+/**
+ * Relations that may never become a proposed update, whatever else is true.
+ *
+ * `related` and `informs` are context rather than a change; `contradicts` and
+ * `supersedes` are a WITHDRAWAL, and turning one into an update would write the
+ * retraction's wording over a value the register should keep until a person
+ * decides. All four are surfaced to the user as information with the reason —
+ * never silently dropped.
+ */
+export const NON_ACTIONABLE_RELATIONS: readonly EntityRelation[] = [
+  'related',
+  'informs',
+  'contradicts',
+  'supersedes',
+];
+
+/** The relation each finding kind implies when the model did not state one. */
+export function deriveRelation(kind: FindingKind): EntityRelation {
+  switch (kind) {
+    case 'rfi_answer':
+      return 'answers';
+    case 'deliverable_date_change':
+    case 'task_date_change':
+    case 'task_status_change':
+      return 'modifies';
+    default:
+      return 'related';
+  }
+}
+
+/**
+ * Read a relation off a model response, or derive it from the kind.
+ *
+ * An unknown value DERIVES rather than rejecting: the relation is a qualifier on
+ * a finding, and refusing the whole finding over a word the model invented would
+ * lose real information for a cosmetic reason. The kind — which is what selects
+ * an action — has already been validated strictly by the caller.
+ */
+export function normalizeRelation(raw: unknown, kind: FindingKind): EntityRelation {
+  const value = String(raw ?? '')
+    .trim()
+    .toLowerCase();
+  return (ENTITY_RELATIONS as readonly string[]).includes(value)
+    ? (value as EntityRelation)
+    : deriveRelation(kind);
+}
+
+/**
  * ONE finding, as the model returns it and as it survives validation.
  *
  * Deliberately carries NO tool name and NO computed date. The model says what it
@@ -119,6 +199,13 @@ export interface CommunicationFinding {
   /** The verbatim excerpt that supports this finding. Never fabricated. */
   evidence: string;
   certainty: Certainty;
+  /**
+   * How this message stands to the entity. Optional on the wire — a model that
+   * omits it gets the relation its `kind` implies — but stated, it is what
+   * separates "an answer" from "a promise to answer" and "a change" from "a
+   * retraction of one".
+   */
+  relation?: EntityRelation;
   /** The date phrase EXACTLY as written ("Thursday", "25. september"). */
   dateText?: string;
   /**
@@ -157,6 +244,8 @@ export interface StoredFinding {
   entityLabel?: string;
   evidence: string;
   certainty: Certainty;
+  /** How the message stands to the entity — see `EntityRelation`. */
+  relation?: EntityRelation;
   dateText?: string;
   /** The app-resolved date (ISO), when one was resolved. */
   resolvedDateIso?: string;
@@ -205,6 +294,10 @@ export function parseStoredAnalysis(json: string | null | undefined): StoredAnal
             entityLabel: typeof f.entityLabel === 'string' ? f.entityLabel : undefined,
             evidence: String(f.evidence ?? ''),
             certainty: (f.certainty ?? 'uncertain') as Certainty,
+            // A stored relation from an older analysis is absent, and deriving
+            // from the kind is exactly how it was produced — so an existing row
+            // reads back as the relation it always meant.
+            relation: normalizeRelation(f.relation, f.kind as FindingKind),
             dateText: typeof f.dateText === 'string' ? f.dateText : undefined,
             resolvedDateIso: typeof f.resolvedDateIso === 'string' ? f.resolvedDateIso : undefined,
             status: typeof f.status === 'string' ? f.status : undefined,

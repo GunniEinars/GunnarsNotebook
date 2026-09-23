@@ -29,6 +29,7 @@ import { tauriAdapter } from '../tauriAdapter';
 import { recordAtlasActivity } from '../atlasActivity';
 import { isAwaitingResponse } from '../rfiStatus';
 import { isTerminalStatus } from '../taskStatus';
+import { projectAuthority } from '../projectLifecycle';
 import type { AtlasActionProposal } from '../bindings';
 import type { CommunicationActionType } from './capabilities';
 import type { EntityType } from './types';
@@ -126,6 +127,30 @@ export async function raiseCommunicationProposal(input: RaiseProposalInput): Pro
   const base: RaiseProposalResult = { created: false, proposalId: null, superseded: 0 };
 
   try {
+    // ── Lifecycle authority, at the PRODUCER ──────────────────────────────
+    //
+    // A Frozen or Closed project produces no ambient proposals. This is the
+    // distinction the release turns on: RECORDING EVIDENCE is not MANAGING A
+    // PROJECT. The message is already in the ledger — it was ingested by the
+    // provider read before anyone asked this question — and it stays there with
+    // its analysis. What it does not do is become a proposed change for a
+    // project Atlas has been told to leave alone.
+    //
+    // Refused rather than silently ignored, so the caller reports a deferral
+    // instead of counting a proposal that never existed.
+    const project = await tauriAdapter
+      .invoke<any>('project:get', { id: input.projectId })
+      .catch(() => null);
+    if (project) {
+      const authority = projectAuthority(project);
+      if (!authority.canCreateProposal) {
+        return {
+          ...base,
+          refused: `recording evidence only — the project is ${authority.reason === 'finished' ? 'archived, completed or cancelled' : authority.reason}`,
+        };
+      }
+    }
+
     const existing =
       (await ipc.atlasProposal.list(undefined, undefined, 200, 'communication', prefix)) ?? [];
 
@@ -232,6 +257,23 @@ export async function revalidateCommunicationProposal(
   if (!proposal.projectId) return { ok: false, reason: 'its project is no longer recorded' };
   const project = await tauriAdapter.invoke<any>('project:get', { id: proposal.projectId }).catch(() => null);
   if (!project) return { ok: false, reason: 'its project no longer exists' };
+
+  // Lifecycle, re-read here as well as in `actionProposals.revalidateProposal`.
+  // That caller checks it too, and the duplication is deliberate: this function
+  // is exported and any future caller gets the gate for free, which is the
+  // whole reason `projectAuthority` is a module rather than a line of code.
+  const authority = projectAuthority(project);
+  if (!authority.canApplyMutation) {
+    return {
+      ok: false,
+      reason:
+        authority.reason === 'frozen'
+          ? 'the project was frozen after this was proposed'
+          : authority.reason === 'closed'
+            ? 'the project was closed after this was proposed'
+            : 'the project was archived, completed or cancelled after this was proposed',
+    };
+  }
 
   let args: Record<string, any> = {};
   try {

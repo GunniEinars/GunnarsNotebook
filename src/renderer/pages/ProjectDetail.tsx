@@ -12,6 +12,11 @@ import { EditProjectDialog } from '../components/project/EditProjectDialog';
 import { EventList } from '../components/calendar/EventList';
 import { CreateEventDialog } from '../components/calendar/CreateEventDialog';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from '../components/ui/dropdown-menu';
 import { GanttChart } from '../components/project/GanttChart';
 import { RFITracker } from '../components/project/RFITracker';
 import { ChangeOrderRegister } from './ChangeOrderRegister';
@@ -76,7 +81,12 @@ import {
   Gavel,
   GitMerge,
   Users,
+  Archive,
+  MoreHorizontal,
+  Snowflake,
 } from 'lucide-react';
+import { ProjectLifecycleBadge, ProjectLifecycleMenuItems } from '../components/project/ProjectLifecycleActions';
+import { lifecycleOf } from '../lib/projectLifecycle';
 import { ScaffoldReviewModal } from '../components/project/ScaffoldReviewModal';
 import { createAndExtractSession, listSessions, type ScaffoldSession } from '../lib/scaffoldSessionService';
 import { formatDate } from '../lib/dateFormat';
@@ -435,7 +445,7 @@ export function ProjectDetail() {
   };
 
   return (
-    <div>
+    <div data-testid="project-page">
       <div className="mb-6">
         <div className="flex items-center justify-between mb-4">
           <Button variant="ghost" onClick={() => navigate('/projects')}>
@@ -472,6 +482,21 @@ export function ProjectDetail() {
               <FileOutput className="mr-2 h-4 w-4" />
               {t('project:pdHandOverButton')}
             </Button>
+            {/* Freeze / Close / Reactivate / Reopen. A dropdown rather than
+                four buttons: these are rare, consequential and mutually
+                exclusive per state, and each one opens a confirmation that
+                spells out the Atlas consequence before it happens. */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm">
+                  <MoreHorizontal className="mr-2 h-4 w-4" />
+                  {t('project:pdLifecycleButton')}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <ProjectLifecycleMenuItems project={project} onChanged={loadProjectData} />
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button
               variant="outline"
               size="sm"
@@ -494,6 +519,7 @@ export function ProjectDetail() {
               <div className="flex gap-2 mb-3">
                 <Badge variant="secondary">{projectTypeLabelKeys[project.type] ? t(projectTypeLabelKeys[project.type]) : project.type}</Badge>
                 <Badge variant={statusInfo.variant}>{statusInfo.labelKey ? t(statusInfo.labelKey) : project.status}</Badge>
+                <ProjectLifecycleBadge project={project} />
               </div>
               {project.description && (
                 <p className="text-muted-foreground">{project.description}</p>
@@ -513,6 +539,28 @@ export function ProjectDetail() {
               <span>{t('project:pdCreatedLabel', { date: formatDate(project.createdAt) })}</span>
             </div>
           </div>
+
+          {/* The Atlas consequence, stated where the state is visible rather
+              than only in the dialog that set it. A PM returning to a frozen
+              project a week later must not have to infer why Atlas is quiet. */}
+          {lifecycleOf(project) !== 'active' && (
+            <div
+              role="status"
+              data-testid="project-lifecycle-banner"
+              className="mt-4 flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed"
+            >
+              {lifecycleOf(project) === 'frozen' ? (
+                <Snowflake className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
+              ) : (
+                <Archive className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
+              )}
+              <span>
+                {lifecycleOf(project) === 'frozen'
+                  ? t('project:lifecycleFrozenBanner')
+                  : t('project:lifecycleClosedBanner')}
+              </span>
+            </div>
+          )}
 
           {/* Quick Stats */}
           <div className="grid grid-cols-4 gap-4 mt-6">

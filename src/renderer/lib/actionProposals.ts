@@ -26,6 +26,7 @@ import { missionEntry, isTerminalMissionStatus, missionTargetLabel } from './aut
 import { recordAtlasActivity } from './atlasActivity';
 import { revalidateCommunicationProposal } from './communications/proposals';
 import { COMMUNICATION_ACTION_LABELS } from './communications/capabilities';
+import { projectAuthority } from './projectLifecycle';
 import type { AtlasActionProposal, ScheduledIntent } from './bindings';
 import type { TaskPriority } from '@/shared/types';
 
@@ -192,6 +193,30 @@ export async function revalidateProposal(
 
   const project = await tauriAdapter.invoke<any>('project:get', { id: proposal.projectId }).catch(() => null);
   if (!project) return { ok: false, reason: 'its project no longer exists' };
+
+  // ── Lifecycle, re-checked at the moment of application ────────────────
+  //
+  // A proposal raised while the project was Active must NOT remain applicable
+  // once it is Frozen or Closed. This is the release's explicit race: analysis
+  // ran while Active, the user froze the project, the analysis finished, and
+  // the proposal would otherwise be applied to a project Atlas has been told to
+  // leave alone. The row is read here rather than trusted from when the
+  // proposal was created — the whole point is that it may have changed since.
+  //
+  // The reason names the state, so the expiry shown to the user is truthful
+  // rather than a vague "no longer applies".
+  const authority = projectAuthority(project);
+  if (!authority.canApplyMutation) {
+    return {
+      ok: false,
+      reason:
+        authority.reason === 'frozen'
+          ? 'the project was frozen after this was proposed'
+          : authority.reason === 'closed'
+            ? 'the project was closed after this was proposed'
+            : 'the project was archived, completed or cancelled after this was proposed',
+    };
+  }
 
   if (proposal.sourceKind === 'communication') {
     const verdict = await revalidateCommunicationProposal(proposal);

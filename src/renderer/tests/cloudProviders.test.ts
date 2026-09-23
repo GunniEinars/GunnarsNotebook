@@ -24,20 +24,25 @@ import {
 import { geminiService } from '../lib/geminiService';
 import { openRouterService } from '../lib/openRouterService';
 import {
+  browseCatalog,
   catalogRequest,
   fetchCloudCatalog,
   getCachedCatalog,
   isMovingAlias,
   knownModelMetadata,
   KNOWN_MODEL_METADATA,
+  mergeCatalogOptions,
   mergeKnownModels,
+  modelCapabilityNote,
   modelDisplayName,
+  modelMatchesQuery,
   parseDeepSeekCatalog,
   parseOpenRouterCatalog,
   parseOpenRouterModel,
   providerDisplayName,
   redactForDisplay,
   searchCatalog,
+  searchCloudCatalog,
   sortCatalog,
   __resetCatalogCache,
   type CloudModelOption,
@@ -56,13 +61,13 @@ const LIB = join(process.cwd(), 'src', 'renderer', 'lib');
 /** A trimmed but REAL-shaped OpenRouter catalogue response (read 2026-09-23). */
 const OPENROUTER_FIXTURE = {
   data: [
-    { id: '~z-ai/glm-latest', name: 'Z.ai: GLM Latest', pricing: { prompt: '0.0000005614', completion: '0.0000017644' } },
-    { id: '~z-ai/glm-flash-latest', name: 'Z.ai: GLM Flash Latest', pricing: { prompt: '0.000000075', completion: '0.00000025' } },
-    { id: 'z-ai/glm-5.3-flash', name: 'Z.ai: GLM 5.3 Flash', pricing: { prompt: '0.00000015', completion: '0.0000005' } },
-    { id: 'z-ai/glm-5.3-flash:batch', name: 'Z.ai: GLM 5.3 Flash (batch)', pricing: { prompt: '0.00000006', completion: '0.0000002' } },
-    { id: 'z-ai/glm-5.2:free', name: 'Z.ai: GLM 5.2 (free)', pricing: { prompt: '0', completion: '0' } },
-    { id: 'google/gemini-3.1-flash-lite', name: 'Google: Gemini 3.1 Flash-Lite', pricing: { prompt: '0.00000025', completion: '0.0000015' } },
-    { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek: DeepSeek V4.1 Flash', pricing: { prompt: '0.0000001', completion: '0.0000005' } },
+    { id: '~z-ai/glm-latest', name: 'Z.ai: GLM Latest', pricing: { prompt: '0.0000005614', completion: '0.0000017644' }, supported_parameters: ['tools', 'temperature'] },
+    { id: '~z-ai/glm-flash-latest', name: 'Z.ai: GLM Flash Latest', pricing: { prompt: '0.000000075', completion: '0.00000025' }, supported_parameters: ['tools', 'temperature'] },
+    { id: 'z-ai/glm-5.3-flash', name: 'Z.ai: GLM 5.3 Flash', canonical_slug: 'z-ai/glm-5.3-flash', pricing: { prompt: '0.00000015', completion: '0.0000005' }, supported_parameters: ['tools', 'tool_choice', 'response_format', 'structured_outputs', 'temperature'] },
+    { id: 'z-ai/glm-5.3-flash:batch', name: 'Z.ai: GLM 5.3 Flash (batch)', pricing: { prompt: '0.00000006', completion: '0.0000002' }, supported_parameters: ['tools'] },
+    { id: 'z-ai/glm-5.2:free', name: 'Z.ai: GLM 5.2 (free)', pricing: { prompt: '0', completion: '0' }, supported_parameters: ['temperature'] },
+    { id: 'google/gemini-3.1-flash-lite', name: 'Google: Gemini 3.1 Flash-Lite', pricing: { prompt: '0.00000025', completion: '0.0000015' }, supported_parameters: ['tools', 'tool_choice'] },
+    { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek: DeepSeek V4.1 Flash', pricing: { prompt: '0.0000001', completion: '0.0000005' }, supported_parameters: ['tools'] },
   ],
 };
 
@@ -285,6 +290,182 @@ describe('OpenRouter catalogue — the exact GLM 5.3 Flash is findable', () => {
     expect(ds.url).toBe('https://api.deepseek.com/models');
     expect(ds.headers.Authorization).toBe('Bearer sk-ds');
     expect(catalogRequest('gemini', 'AIza-x').url).toContain('generativelanguage.googleapis.com');
+  });
+
+  it('builds the provider-side search URL, encoded, and never leaks the key into it', () => {
+    const req = catalogRequest('openrouter', 'sk-or-test', 'z-ai/glm-5.3-flash');
+    expect(req.url).toBe('https://openrouter.ai/api/v1/models?q=z-ai%2Fglm-5.3-flash');
+    expect(req.headers.Authorization).toBe('Bearer sk-or-test');
+    // No query means the plain catalogue URL, unchanged.
+    expect(catalogRequest('openrouter', 'k', '').url).toBe('https://openrouter.ai/api/v1/models');
+  });
+});
+
+describe('OpenRouter catalogue — the browse window must not hide the tail', () => {
+  /**
+   * The live catalogue held 455 models on 2026-09-23 and every `z-ai/*` id sorts
+   * past position 440. The picker windowed the list at 300 and said nothing, so
+   * a user who opened the dropdown and scrolled could never reach
+   * `z-ai/glm-5.3-flash` — the exact reported symptom. These cases pin the
+   * window so it can never be silent again, and pin that typing searches the
+   * WHOLE catalogue rather than the window.
+   */
+  const big = (n: number) => {
+    const filler = Array.from({ length: n }, (_, i) => ({
+      id: `vendor-${String(i).padStart(3, '0')}/model-${i}`,
+      name: `Vendor ${i}`,
+      pricing: { prompt: '0.000001', completion: '0.000002' },
+    }));
+    return { data: [...filler, LIVE_GLM_RECORD] };
+  };
+
+  it('reports the withheld count instead of silently dropping models', () => {
+    const models = parseOpenRouterCatalog(big(400));
+    expect(models.length).toBe(401);
+    const browse = browseCatalog(models, '');
+    expect(browse.visible).toHaveLength(300);
+    expect(browse.matched).toBe(401);
+    expect(browse.total).toBe(401);
+    expect(browse.truncated).toBe(true);
+    // The GLM really is outside the browse window — which is why the disclosure
+    // exists and why the search path below matters.
+    expect(browse.visible.some((m) => m.id === 'z-ai/glm-5.3-flash')).toBe(false);
+  });
+
+  it('typing searches the whole catalogue, not the window', () => {
+    const models = parseOpenRouterCatalog(big(400));
+    const browse = browseCatalog(models, 'GLM 5.3 Flash');
+    expect(browse.visible.some((m) => m.id === 'z-ai/glm-5.3-flash')).toBe(true);
+    expect(browse.truncated).toBe(false);
+  });
+
+  it('a catalogue inside the window is reported as complete', () => {
+    const browse = browseCatalog(parseOpenRouterCatalog(OPENROUTER_FIXTURE), '');
+    expect(browse.truncated).toBe(false);
+    expect(browse.total).toBe(browse.matched);
+  });
+});
+
+describe('OpenRouter search — every way a person types it', () => {
+  const models = () => parseOpenRouterCatalog(OPENROUTER_FIXTURE);
+
+  it('finds the pinned slug from every reasonable human form', () => {
+    for (const query of ['GLM', 'GLM 5.3', 'GLM 5.3 Flash', 'glm-5.3-flash', 'z-ai/glm-5.3-flash', 'z.ai', 'zai']) {
+      expect(
+        searchCatalog(models(), query).some((m) => m.id === 'z-ai/glm-5.3-flash'),
+        `query "${query}" did not find z-ai/glm-5.3-flash`,
+      ).toBe(true);
+    }
+  });
+
+  it('is case- and punctuation-insensitive in both directions', () => {
+    const list = models();
+    const glm = list.find((m) => m.id === 'z-ai/glm-5.3-flash')!;
+    const other = list.find((m) => m.id === 'google/gemini-3.1-flash-lite')!;
+    expect(modelMatchesQuery(glm, 'GLM')).toBe(true);
+    expect(modelMatchesQuery(other, 'GLM')).toBe(false);
+    expect(modelMatchesQuery(glm, 'g.l.m')).toBe(false); // dots are meaningful, not noise
+    expect(modelMatchesQuery(glm, 'GLM5.3FLASH')).toBe(true);
+    expect(modelMatchesQuery(glm, '  glm   5.3   flash  ')).toBe(true);
+    expect(modelMatchesQuery(glm, 'z-ai:glm')).toBe(true); // raw-substring fallback
+  });
+
+  it('matches the provider-published canonical slug too', () => {
+    const withSlug = parseOpenRouterCatalog({
+      data: [
+        LIVE_GLM_RECORD,
+        { id: 'z-ai/glm-5.3-flashx', name: 'Z.ai: GLM 5.3 FlashX', canonical_slug: 'z-ai/glm-5.3-flashx-20260918' },
+      ],
+    });
+    expect(withSlug.find((m) => m.id === 'z-ai/glm-5.3-flashx')!.canonicalSlug).toBe('z-ai/glm-5.3-flashx-20260918');
+    expect(searchCatalog(withSlug, '20260918').map((m) => m.id)).toEqual(['z-ai/glm-5.3-flashx']);
+  });
+
+  it('carries live capability metadata, and unavailability is never a silent filter', () => {
+    const list = models();
+    const glm = list.find((m) => m.id === 'z-ai/glm-5.3-flash')!;
+    expect(glm.toolCalling).toBe(true);
+    expect(modelCapabilityNote(glm)).toBeNull();
+
+    // A model the provider says cannot call tools is STILL LISTED — marked, not
+    // hidden. Silently dropping it would be the class of bug this release fixes.
+    const noTools = parseOpenRouterCatalog({
+      data: [{ id: 'vendor/chat-only', name: 'Chat Only', supported_parameters: ['temperature'], pricing: { prompt: '0', completion: '0' } }],
+    });
+    expect(noTools).toHaveLength(1);
+    expect(modelCapabilityNote(noTools[0])).toBe('noTools');
+    expect(searchCatalog(noTools, 'chat only')).toHaveLength(1);
+
+    // A provider that states nothing is not a provider that said "no".
+    const unstated = parseOpenRouterModel({ id: 'vendor/quiet', name: 'Quiet' })!;
+    expect(unstated.toolCalling).toBeNull();
+    expect(modelCapabilityNote(unstated)).toBeNull();
+  });
+
+  it('treats a malformed or partial catalogue entry as skippable, not fatal', () => {
+    const parsed = parseOpenRouterCatalog({
+      data: [
+        { id: '', name: 'no id' },
+        { name: 'no id either' },
+        null,
+        undefined,
+        { id: 'vendor/ok', name: 'Ok' },
+      ],
+    });
+    expect(parsed.map((m) => m.id)).toEqual(['vendor/ok']);
+    expect(parseOpenRouterCatalog({}).length).toBe(0);
+    expect(parseOpenRouterCatalog({ data: 'not an array' }).length).toBe(0);
+  });
+});
+
+describe('provider-side model search — a model newer than the snapshot', () => {
+  it('queries the provider with q=, and merges the hit into the cache', async () => {
+    const full = vi.fn().mockResolvedValue({ ok: true, json: async () => OPENROUTER_FIXTURE } as any);
+    await fetchCloudCatalog('openrouter', { key: 'k', fetcher: full });
+    expect(getCachedCatalog('openrouter')!.models.some((m) => m.id === 'z-ai/glm-5.3-flash')).toBe(true);
+
+    // A model OpenRouter added AFTER the snapshot was taken: absent locally,
+    // present upstream. Only the provider can answer for it.
+    const search = vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () => ({
+        data: [{ id: 'z-ai/glm-6', name: 'Z.ai: GLM 6', supported_parameters: ['tools'], pricing: { prompt: '0.0000002', completion: '0.0000006' } }],
+      }),
+    }));
+    const res = await searchCloudCatalog('openrouter', 'GLM 6', { key: 'k', fetcher: search as any });
+    expect(String(search.mock.calls[0][0])).toContain('q=GLM%206');
+    expect(res.error).toBeNull();
+    expect(res.models.some((m) => m.id === 'z-ai/glm-6')).toBe(true);
+    // Additive: the earlier catalogue survived the search.
+    expect(res.models.some((m) => m.id === 'google/gemini-3.1-flash-lite')).toBe(true);
+    expect(getCachedCatalog('openrouter')!.models.some((m) => m.id === 'z-ai/glm-6')).toBe(true);
+  });
+
+  it('an empty query does not spend a request', async () => {
+    const fetcher = vi.fn();
+    const res = await searchCloudCatalog('openrouter', '   ', { key: 'k', fetcher: fetcher as any });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(res.models).toEqual([]);
+  });
+
+  it('a failed search leaves the catalogue intact and reports why', async () => {
+    const ok = vi.fn().mockResolvedValue({ ok: true, json: async () => OPENROUTER_FIXTURE } as any);
+    await fetchCloudCatalog('openrouter', { key: 'k', fetcher: ok });
+    const bad = vi.fn().mockRejectedValue(new Error('network down'));
+    const res = await searchCloudCatalog('openrouter', 'GLM 6', { key: 'k', fetcher: bad as any });
+    expect(res.error).toContain('network down');
+    expect(res.retained).toBe(true);
+    expect(getCachedCatalog('openrouter')!.models.length).toBeGreaterThan(0);
+  });
+
+  it('merging preserves fields the incoming record does not state', () => {
+    const merged = mergeCatalogOptions(
+      [{ id: 'a/b', label: 'A B', free: false, promptPerM: 1.5, alias: false, toolCalling: true, canonicalSlug: 'a/b-2026' }],
+      [{ id: 'a/b', label: 'A B', free: false, promptPerM: null, alias: false, toolCalling: null }],
+    );
+    expect(merged).toHaveLength(1);
+    expect(merged[0].toolCalling).toBe(true);
+    expect(merged[0].canonicalSlug).toBe('a/b-2026');
   });
 });
 

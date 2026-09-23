@@ -4592,6 +4592,11 @@ User's original request: "${message}"`;
       'update_procurement_package',
       'list_emails',
       'list_communications',
+      // The read-only mailbox search. Advertised in `toolSchemas.ts` the moment
+      // it existed; without this line the dispatch gate drops every call to it
+      // silently, which is precisely what `toolInvariant.test.ts` exists to
+      // catch.
+      'search_communications',
       'update_email',
       'fetch_inbox',
       'log_email',

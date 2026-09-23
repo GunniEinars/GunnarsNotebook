@@ -271,8 +271,24 @@ const ASSOCIATION_SIGNAL_STRENGTH: Record<AssociationSource, number> = {
   user: 0,
   thread: 5,
   number: 10,
-  entity: 15,
   name: 20,
+  // `entity` sits BELOW every way a message can identify its own PROJECT, and
+  // that placement is load-bearing rather than cosmetic.
+  //
+  // It used to sit at 15 — above `name` — which silently discarded the project's
+  // own identification. `add()` keeps the strongest candidate per project, so a
+  // mail saying "RE: RFI-031 — Menningarhús" produced two candidates for
+  // Menningarhús: `name` (20) and `entity` (15). The entity won, the name was
+  // thrown away, the `PROJECT_IDENTIFICATION_SOURCES` filter below found nothing,
+  // and the decision fell through to the row-reference branch — where `RFI-031`
+  // also existing on another project makes the answer AMBIGUOUS.
+  //
+  // Per-project RFI numbering restarts at 001 on every job, so that is not an
+  // edge case; it is the ordinary shape of a real email. The module's own doc
+  // comment states the rule ("the message's OWN identification of the project"
+  // decides first, and a register reference is consulted only when no project was
+  // named) — the table simply contradicted it. Now it does not.
+  entity: 25,
   abbreviation: 30,
   contact: 40,
   token: 50,

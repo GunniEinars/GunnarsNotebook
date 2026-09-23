@@ -22,6 +22,7 @@ import { isOpenRisk } from '../riskStatus';
 import { loadCommunicationProposals } from './proposals';
 import { parseStoredAnalysis } from './types';
 import { loadLatestProjectPulse } from '../pulseStore';
+import { manageableProjects } from '../projectLifecycle';
 import type { Communication, StoredFinding } from './types';
 
 export interface BriefingChange {
@@ -88,6 +89,12 @@ export async function buildMorningBriefing(now: number = Date.now()): Promise<Mo
 
   const projects = await safeList<any>('project:list', undefined);
   const nameOf = new Map(projects.map((p) => [String(p.id), String(p.name ?? '')]));
+  // Which projects the briefing may speak about as live work. A Frozen or
+  // Closed project's name is still in `nameOf` (so an already-pending proposal
+  // for one can be rendered truthfully rather than as a blank), but it does not
+  // get new attention items raised about it — see the `manageable` filter on
+  // the proposal list below.
+  const manageable = new Set(manageableProjects(projects).map((p) => String(p.id)));
 
   // ── Communications in the window ─────────────────────────────────────────
   let recent: Communication[] = [];
@@ -105,7 +112,14 @@ export async function buildMorningBriefing(now: number = Date.now()): Promise<Mo
   const meetingsProcessed = inWindow.filter((c) => c.kind === 'meeting' && c.timestamp <= now).length;
 
   // ── Pending proposed updates ─────────────────────────────────────────────
-  const proposals = await loadCommunicationProposals({ status: 'pending', limit: 100 });
+  // Filtered to manageable projects: a proposal raised while a project was
+  // Active can still be sitting `pending` when it is frozen or closed, and the
+  // briefing must not keep presenting it as a decision to make. It is not
+  // destroyed — it stays in the ledger and is refused at approval time by
+  // `revalidateProposal` — it is simply not live work any more.
+  const proposals = (await loadCommunicationProposals({ status: 'pending', limit: 100 })).filter(
+    (p) => !p.projectId || manageable.has(String(p.projectId)),
+  );
   const byId = new Map(recent.map((c) => [c.id, c]));
 
   const proposedChanges: BriefingChange[] = proposals.map((p) => {
