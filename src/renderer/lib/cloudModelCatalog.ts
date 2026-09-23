@@ -58,13 +58,20 @@ export function isMovingAlias(id: string): boolean {
 export function parseOpenRouterModel(m: any): CloudModelOption | null {
   const id = String(m?.id ?? '').trim();
   if (!id) return null;
-  const prompt = parseFloat(m?.pricing?.prompt ?? '1');
-  const completion = parseFloat(m?.pricing?.completion ?? '1');
+  // NEVER fabricate a price. This used to read `parseFloat(pricing?.prompt ?? '1')`
+  // — a sentinel meaning "$1 per token" — so any catalogue entry WITHOUT a
+  // pricing block rendered as **$1,000,000/M input**. That is exactly what the
+  // Settings screen showed for `deepseek-flash`, whose provider API publishes no
+  // pricing at all. Missing or unparseable pricing is now `null`, and the UI
+  // says "Pricing unavailable".
+  const prompt = m?.pricing?.prompt !== undefined ? parseFloat(String(m.pricing.prompt)) : Number.NaN;
+  const completion = m?.pricing?.completion !== undefined ? parseFloat(String(m.pricing.completion)) : Number.NaN;
+  const priced = Number.isFinite(prompt) && Number.isFinite(completion);
   return {
     id,
-    label: String(m?.name || id),
-    free: prompt === 0 && completion === 0,
-    promptPerM: Number.isFinite(prompt) ? prompt * 1_000_000 : null,
+    label: String(m?.name || knownModelMetadata('openrouter', id)?.label || id),
+    free: priced && prompt === 0 && completion === 0,
+    promptPerM: priced ? prompt * 1_000_000 : null,
     alias: isMovingAlias(id),
   };
 }
@@ -72,6 +79,88 @@ export function parseOpenRouterModel(m: any): CloudModelOption | null {
 export function parseOpenRouterCatalog(json: any): CloudModelOption[] {
   return sortCatalog(
     ((json?.data ?? []) as any[]).map(parseOpenRouterModel).filter((m): m is CloudModelOption => !!m),
+  );
+}
+
+// ── Verified known-model metadata ────────────────────────────────────────────
+//
+// A VERY small map, only for models the app itself ships or benchmarks, used to
+// supply the human identity (and a pricing summary where the provider API
+// publishes none). Rules, so this cannot grow into a second catalogue:
+//
+//   • a LIVE catalogue record is primary — a known entry never substitutes it;
+//   • a known entry ADDS a model the live list omitted (OpenRouter pages or
+//     provider outages can) and FILLS a missing/raw display label;
+//   • the canonical id remains the source of truth for calls, and an unavailable
+//     model still fails honestly at the API.
+//
+// DeepSeek's `/models` returns ids and nothing else — no display name, no
+// pricing — so without this the picker can only say "deepseek-flash" and can
+// only price it by inventing a number. Verified 2026-09-23 against
+// https://api-docs.deepseek.com (id `deepseek-flash` = DeepSeek-V4.1-Flash) and
+// https://openrouter.ai/api/v1/models (the two other entries' live names).
+export interface KnownModelMetadata {
+  label: string;
+  /** Which pricing presentation the UI should use, when the API publishes none. */
+  pricingSummary?: 'deepseekTiered';
+}
+
+export const KNOWN_MODEL_METADATA: Record<string, Record<string, KnownModelMetadata>> = {
+  deepseek: {
+    'deepseek-flash': { label: 'DeepSeek V4.1 Flash', pricingSummary: 'deepseekTiered' },
+  },
+  openrouter: {
+    'z-ai/glm-5.3-flash': { label: 'Z.ai: GLM 5.3 Flash' },
+    'deepseek/deepseek-v4.1-flash': { label: 'DeepSeek: DeepSeek V4.1 Flash' },
+    'google/gemini-3.1-flash-lite': { label: 'Google: Gemini 3.1 Flash-Lite' },
+  },
+};
+
+export function knownModelMetadata(provider: CatalogProvider, id: string): KnownModelMetadata | null {
+  return KNOWN_MODEL_METADATA[provider]?.[String(id ?? '').trim()] ?? null;
+}
+
+/**
+ * Merge known metadata into a parsed catalogue: add what is missing, fill a raw
+ * label, never replace a live record's own name or price.
+ */
+export function mergeKnownModels(provider: CatalogProvider, models: CloudModelOption[]): CloudModelOption[] {
+  const merged = models.map((m) => {
+    const known = knownModelMetadata(provider, m.id);
+    if (known && (!m.label || m.label === m.id)) return { ...m, label: known.label };
+    return m;
+  });
+  const present = new Set(merged.map((m) => m.id));
+  for (const [id, known] of Object.entries(KNOWN_MODEL_METADATA[provider] ?? {})) {
+    if (!present.has(id)) {
+      merged.push({ id, label: known.label, free: false, promptPerM: null, alias: isMovingAlias(id) });
+    }
+  }
+  return sortCatalog(merged);
+}
+
+/**
+ * One catalogue entry from DeepSeek's `/models` (OpenAI-compatible) response:
+ * `{ data: [{ id, object, owned_by }] }` — ids only, no names, no pricing.
+ */
+export function parseDeepSeekCatalog(json: any): CloudModelOption[] {
+  return sortCatalog(
+    ((json?.data ?? []) as any[])
+      .map((m): CloudModelOption | null => {
+        const id = String(m?.id ?? '').trim();
+        if (!id) return null;
+        return {
+          id,
+          label: knownModelMetadata('deepseek', id)?.label || id,
+          free: false,
+          // DeepSeek publishes time-of-day pricing in its docs, not in this
+          // endpoint; the UI shows the documented summary instead of a number
+          // derived from nothing.
+          promptPerM: null,
+          alias: false,
+        };
+      })
+      .filter((m): m is CloudModelOption => !!m),
   );
 }
 
@@ -104,14 +193,26 @@ export function sortCatalog(models: CloudModelOption[]): CloudModelOption[] {
 const DEFAULT_VISIBLE = 300;
 
 /**
- * Search the catalogue the way a PM types. Matching is on the id AND the
- * display label, case-insensitively, so "glm", "glm 5.3", "5.3 flash" and
- * "z.ai" all reach `z-ai/glm-5.3-flash`.
+ * Search the catalogue the way a PM types. Matching is token-normalised on both
+ * sides — punctuation and separators collapse, so "Z.ai GLM 5.3 Flash" finds
+ * the label "Z.ai: GLM 5.3 Flash" (the colon stopped a raw substring match) and
+ * "z-ai/glm-5.3" finds the id, whatever dashes, slashes or dots were typed.
  */
 export function searchCatalog(models: CloudModelOption[], query: string, limit = DEFAULT_VISIBLE): CloudModelOption[] {
-  const q = String(query ?? '').trim().toLowerCase();
+  const normalize = (text: string) =>
+    String(text ?? '')
+      .toLowerCase()
+      .replace(/[^a-z0-9.]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const q = normalize(query);
   const matches = q
-    ? models.filter((m) => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q))
+    ? models.filter(
+        (m) =>
+          normalize(m.id).includes(q) ||
+          normalize(m.label).includes(q) ||
+          m.id.toLowerCase().includes(String(query ?? '').trim().toLowerCase()),
+      )
     : models;
   return matches.slice(0, limit);
 }
@@ -225,8 +326,17 @@ export async function fetchCloudCatalog(
       throw new Error(`HTTP ${res.status}${body ? ` — ${body.slice(0, 200)}` : ''}`);
     }
     const json = await res.json();
-    const models =
-      provider === 'gemini' ? parseGeminiCatalog(json) : parseOpenRouterCatalog(json);
+    const parsed =
+      provider === 'gemini'
+        ? parseGeminiCatalog(json)
+        : provider === 'deepseek'
+          ? parseDeepSeekCatalog(json)
+          : parseOpenRouterCatalog(json);
+    // The verified known metadata is merged, never substituted: a live record
+    // keeps its own name and price, and a model the live list omitted (a paging
+    // hiccup, a momentary provider outage) is still selectable and still fails
+    // honestly at the API if upstream no longer serves it.
+    const models = mergeKnownModels(provider, parsed);
     cache.set(provider, { at: Date.now(), models, retained: false });
     return { models, fresh: true, retained: false, error: null };
   } catch (e) {

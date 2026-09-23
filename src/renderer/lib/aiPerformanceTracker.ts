@@ -46,6 +46,12 @@ export interface ProviderUsage {
     inputTokens: number;
     outputTokens: number;
     reported: boolean;
+    /**
+     * Input tokens the provider served from its prompt cache, when it reports
+     * the split (DeepSeek: `prompt_cache_hit_tokens`). Absent means unknown —
+     * and an unknown split is priced as a cache MISS, the conservative side.
+     */
+    cacheHitInputTokens?: number;
 }
 
 /**
@@ -185,7 +191,7 @@ async function recordPerformance(data: AiPerformanceData): Promise<void> {
     }
 }
 
-import { getModelPricing, calculateCost } from './pricingConfig';
+import { getModelPricing, calculateCost, deepseekUsageCost } from './pricingConfig';
 
 /**
  * OpenRouter usage → a split, without inventing one where the provider gave
@@ -225,6 +231,18 @@ export function geminiUsage(response: any): ProviderUsage {
 
 /** Price a split against the provider's own input/output rates. */
 export function costForUsage(provider: string, model: string, usage: ProviderUsage): number {
+    // DeepSeek Direct is time-of-day priced (peak/off-peak in UTC) and bills
+    // cache hits separately, so it must not go through the single-rate table —
+    // the timestamp here is the moment the request completed, which is the tier
+    // under which the provider billed it.
+    if (provider === 'deepseek') {
+        return deepseekUsageCost(
+            usage.inputTokens,
+            usage.outputTokens,
+            Date.now(),
+            usage.reported ? usage.cacheHitInputTokens : undefined,
+        ).costUsd;
+    }
     const pricing = getModelPricing(provider, model);
     if (!pricing) return 0;
     return calculateCost(pricing, usage.inputTokens, usage.outputTokens);

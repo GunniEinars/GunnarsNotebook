@@ -73,6 +73,7 @@ import { explainCloudFailure, isFreeOpenRouterModel } from '../lib/cloudErrors';
 import { formatNumber } from '../lib/currencyFormat';
 import {
   fetchCloudCatalog,
+  knownModelMetadata,
   searchCatalog,
   type CatalogProvider,
   type CloudModelOption,
@@ -254,7 +255,10 @@ export function Settings() {
     // the app is configured to call.
     const saved = currentCloudModel?.trim();
     if (saved && !matched.some((m) => m.id === saved)) {
-      return [{ id: saved, label: saved, free: false, promptPerM: null, alias: false }, ...matched];
+      const provider: CatalogProvider =
+        cloudProvider === 'gemini' ? 'gemini' : cloudProvider === 'deepseek' ? 'deepseek' : 'openrouter';
+      const known = knownModelMetadata(provider, saved);
+      return [{ id: saved, label: known?.label ?? saved, free: false, promptPerM: null, alias: false }, ...matched];
     }
     return matched;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1464,7 +1468,14 @@ export function Settings() {
                             <SelectContent className="max-h-72">
                               {visibleCloudModels.map((m) => (
                                 <SelectItem key={m.id} value={m.id} className="text-xs">
-                                  <span className="font-mono">{m.id}</span>
+                                  {/* Human name first, canonical API id underneath:
+                                      the two identities must never be confused,
+                                      and `deepseek-flash` alone tells a user
+                                      nothing about which model it is. */}
+                                  <span className="flex flex-col">
+                                    <span>{m.label}</span>
+                                    <span className="font-mono text-[10px] text-muted-foreground">{m.id}</span>
+                                  </span>
                                   {/* An alias can be re-pointed upstream without
                                       this app noticing; the exact pinned id must be
                                       visually distinguishable from it. */}
@@ -1479,7 +1490,14 @@ export function Settings() {
                                     <span className="ml-2 text-[10px] text-muted-foreground">
                                       {t('settings:pricePerMillionTag', { price: m.promptPerM.toFixed(2) })}
                                     </span>
-                                  ) : null}
+                                  ) : (
+                                    // No price from the provider means UNKNOWN, not
+                                    // free and not $1/token. Never render a number
+                                    // that was not published.
+                                    <span className="ml-2 text-[10px] text-muted-foreground">
+                                      {t('settings:pricingUnavailableTag')}
+                                    </span>
+                                  )}
                                 </SelectItem>
                               ))}
                               {visibleCloudModels.length === 0 && (
@@ -1505,6 +1523,14 @@ export function Settings() {
                         }
                         className="h-7 text-[11px] font-mono"
                       />
+                      {/* DeepSeek publishes time-of-day rates in its docs, not in
+                          its /models API — so the number is STATED with its windows
+                          rather than derived from a field that does not exist. */}
+                      {cloudProvider === 'deepseek' && currentCloudModel.trim() === DEEPSEEK_DEFAULT_MODEL && (
+                        <p className="text-[10px] leading-snug text-muted-foreground">
+                          {t('settings:deepseekPricingSummary')}
+                        </p>
+                      )}
 
                     </div>
                     {/* ── Model test button ── */}

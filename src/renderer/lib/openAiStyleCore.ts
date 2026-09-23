@@ -106,7 +106,14 @@ export async function openAiStyleChat(
         tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
       };
     }>;
-    usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+    usage?: {
+      prompt_tokens: number;
+      completion_tokens: number;
+      total_tokens: number;
+      /** DeepSeek reports the cache split; other providers may not. */
+      prompt_cache_hit_tokens?: number;
+      prompt_cache_miss_tokens?: number;
+    };
     model?: string;
   };
 
@@ -205,9 +212,14 @@ export async function* openAiStyleStream(
         // Usage frames arrive with an EMPTY choices array — read them before
         // anything gated on a delta, or the one frame with the numbers is lost.
         if (json.usage && options?.onUsage) {
+          const cacheHit = Number(json.usage.prompt_cache_hit_tokens);
           options.onUsage({
             inputTokens: Number(json.usage.prompt_tokens) || 0,
             outputTokens: Number(json.usage.completion_tokens) || 0,
+            // Only when the provider actually reported it — an absent split is
+            // unknown, and the cost path prices unknown as a cache miss rather
+            // than assuming a discount.
+            ...(Number.isFinite(cacheHit) ? { cacheHitInputTokens: cacheHit } : {}),
           });
         }
 

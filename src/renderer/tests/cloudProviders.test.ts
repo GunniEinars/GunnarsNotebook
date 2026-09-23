@@ -28,8 +28,13 @@ import {
   fetchCloudCatalog,
   getCachedCatalog,
   isMovingAlias,
+  knownModelMetadata,
+  KNOWN_MODEL_METADATA,
+  mergeKnownModels,
   modelDisplayName,
+  parseDeepSeekCatalog,
   parseOpenRouterCatalog,
+  parseOpenRouterModel,
   providerDisplayName,
   redactForDisplay,
   searchCatalog,
@@ -37,7 +42,13 @@ import {
   __resetCatalogCache,
   type CloudModelOption,
 } from '../lib/cloudModelCatalog';
-import { getModelPricing } from '../lib/pricingConfig';
+import {
+  deepseekRates,
+  deepseekTier,
+  deepseekUsageCost,
+  getModelPricing,
+} from '../lib/pricingConfig';
+import { costForUsage } from '../lib/aiPerformanceTracker';
 import { useAiSettingsStore, AI_SETTINGS_DEFAULTS } from '../store/useAiSettingsStore';
 
 const LIB = join(process.cwd(), 'src', 'renderer', 'lib');
@@ -53,6 +64,22 @@ const OPENROUTER_FIXTURE = {
     { id: 'google/gemini-3.1-flash-lite', name: 'Google: Gemini 3.1 Flash-Lite', pricing: { prompt: '0.00000025', completion: '0.0000015' } },
     { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek: DeepSeek V4.1 Flash', pricing: { prompt: '0.0000001', completion: '0.0000005' } },
   ],
+};
+
+/** The LIVE record for the pinned GLM (trimmed to the fields the app reads). */
+const LIVE_GLM_RECORD = {
+  id: 'z-ai/glm-5.3-flash',
+  canonical_slug: 'z-ai/glm-5.3-flash',
+  name: 'Z.ai: GLM 5.3 Flash',
+  context_length: 1310720,
+  supported_parameters: ['tools', 'tool_choice', 'response_format', 'structured_outputs', 'temperature'],
+  pricing: { prompt: '0.00000015', completion: '0.0000005' },
+};
+
+/** DeepSeek's `/models` shape: ids only — no names, no pricing. */
+const DEEPSEEK_MODELS_FIXTURE = {
+  object: 'list',
+  data: [{ id: 'deepseek-flash', object: 'model', owned_by: 'deepseek' }],
 };
 
 beforeEach(() => {
@@ -289,9 +316,11 @@ describe('credential hygiene', () => {
 
 describe('pricing and diagnostics labels', () => {
   it('prices DeepSeek Direct and the pinned GLM with real, sourced rates', () => {
+    // DeepSeek is time-of-day priced; the static entry is the PEAK, cache-miss
+    // fallback (the highest it can cost), used only by paths with no timestamp.
     const ds = getModelPricing('deepseek', 'deepseek-flash')!;
-    expect(ds.inputPer1k).toBeCloseTo(0.00015, 6); // off-peak cache-miss
-    expect(ds.outputPer1k).toBeCloseTo(0.0006, 6);
+    expect(ds.inputPer1k).toBeCloseTo(0.0003, 6);
+    expect(ds.outputPer1k).toBeCloseTo(0.0012, 6);
     expect(ds.lastUpdated).toBe('2026-09-23');
     const glm = getModelPricing('openrouter', 'z-ai/glm-5.3-flash')!;
     expect(glm.inputPer1k).toBeCloseTo(0.00015, 6);
@@ -321,5 +350,189 @@ describe('sort stability', () => {
       { id: '~z/latest', label: 'z', free: false, promptPerM: null, alias: true },
     ];
     expect(sortCatalog(models).map((m) => m.id)).toEqual(['a/model', 'b/model', '~z/latest']);
+  });
+});
+
+// ── The blocking fix: identity, pricing, catalogue determinism ───────────────
+
+describe('DeepSeek identity — API id and display name are two different things', () => {
+  it('maps deepseek-flash to DeepSeek V4.1 Flash while the outbound id stays the API slug', () => {
+    expect(knownModelMetadata('deepseek', 'deepseek-flash')!.label).toBe('DeepSeek V4.1 Flash');
+    expect(modelDisplayName('deepseek', 'deepseek-flash')).toBe('DeepSeek V4.1 Flash');
+    // The REQUEST id is the API identifier, untouched by any display mapping —
+    // proven in the serialization test above (`body.model === 'deepseek-flash'`).
+    expect(DEEPSEEK_DEFAULT_MODEL).toBe('deepseek-flash');
+  });
+
+  it('parses the real /models shape with no fabricated price and the known label', () => {
+    const models = parseDeepSeekCatalog(DEEPSEEK_MODELS_FIXTURE);
+    expect(models).toHaveLength(1);
+    expect(models[0].id).toBe('deepseek-flash');
+    expect(models[0].label).toBe('DeepSeek V4.1 Flash');
+    // DeepSeek's API publishes no pricing at all — the option must say so with
+    // null, which the UI renders as "Pricing unavailable", not with a number.
+    expect(models[0].promptPerM).toBeNull();
+  });
+
+  it('still offers the known entry when the live catalogue returns nothing', async () => {
+    const result = await fetchCloudCatalog('deepseek', {
+      key: 'k',
+      fetcher: async () => ({ ok: true, json: async () => ({ data: [] }) }) as any,
+    });
+    const entry = result.models.find((m) => m.id === 'deepseek-flash');
+    expect(entry).toBeTruthy();
+    expect(entry!.label).toBe('DeepSeek V4.1 Flash');
+  });
+});
+
+describe('the $1,000,000/M defect', () => {
+  it('a missing or unparseable pricing block can NEVER become a number', () => {
+    // The historical bug: `?? '1'` as a "$1 per token" sentinel × 1e6.
+    expect(parseOpenRouterModel({ id: 'deepseek-flash', object: 'model', owned_by: 'deepseek' })!.promptPerM).toBeNull();
+    expect(parseOpenRouterModel({ id: 'x' })!.promptPerM).toBeNull();
+    expect(parseOpenRouterModel({ id: 'x', pricing: {} })!.promptPerM).toBeNull();
+    expect(parseOpenRouterModel({ id: 'x', pricing: { prompt: 'n/a', completion: 'n/a' } })!.promptPerM).toBeNull();
+    expect(parseOpenRouterModel({ id: 'x', pricing: { prompt: '0', completion: '0' } })!.free).toBe(true);
+  });
+
+  it('the parser no longer contains the sentinel, and the UI has an "unavailable" branch', () => {
+    const catalog = readFileSync(join(LIB, 'cloudModelCatalog.ts'), 'utf8');
+    // The exact call shape is gone (the doc comment may discuss it).
+    expect(catalog).not.toMatch(/m\?\.pricing\?\.prompt \?\? '1'/);
+    const settings = readFileSync(join(process.cwd(), 'src', 'renderer', 'pages', 'Settings.tsx'), 'utf8');
+    expect(settings).toContain('pricingUnavailableTag');
+    expect(settings).toContain('deepseekPricingSummary');
+  });
+});
+
+describe('DeepSeek time-of-day pricing (UTC, peak windows half-open)', () => {
+  const at = (iso: string) => Date.parse(iso);
+
+  it('classifies the peak windows on weekdays only', () => {
+    expect(deepseekTier(at('2026-09-23T00:30:00Z'))).toBe('off-peak'); // Wed before 01:00
+    expect(deepseekTier(at('2026-09-23T01:00:00Z'))).toBe('peak'); // window opens
+    expect(deepseekTier(at('2026-09-23T03:59:59Z'))).toBe('peak');
+    expect(deepseekTier(at('2026-09-23T04:00:00Z'))).toBe('off-peak'); // window closes
+    expect(deepseekTier(at('2026-09-23T06:00:00Z'))).toBe('peak'); // second window
+    expect(deepseekTier(at('2026-09-23T09:59:59Z'))).toBe('peak');
+    expect(deepseekTier(at('2026-09-23T10:00:00Z'))).toBe('off-peak');
+    expect(deepseekTier(at('2026-09-26T02:00:00Z'))).toBe('off-peak'); // Saturday
+    expect(deepseekTier(at('2026-09-27T08:00:00Z'))).toBe('off-peak'); // Sunday
+  });
+
+  it('applies the documented rates per tier', () => {
+    expect(deepseekRates(at('2026-09-23T12:00:00Z'))).toEqual({ inputPer1k: 0.00015, outputPer1k: 0.0006, cacheHitPer1k: 0.000003 });
+    expect(deepseekRates(at('2026-09-23T02:00:00Z'))).toEqual({ inputPer1k: 0.0003, outputPer1k: 0.0012, cacheHitPer1k: 0.000006 });
+  });
+
+  it('costs 1M input + 1M output at the tier that was actually in effect', () => {
+    const offPeak = deepseekUsageCost(1_000_000, 1_000_000, at('2026-09-23T12:00:00Z'));
+    expect(offPeak.tier).toBe('off-peak');
+    expect(offPeak.costUsd).toBeCloseTo(0.75, 5); // 0.15 + 0.60
+    expect(offPeak.estimated).toBe(true); // no cache split reported
+
+    const peak = deepseekUsageCost(1_000_000, 1_000_000, at('2026-09-23T02:00:00Z'));
+    expect(peak.tier).toBe('peak');
+    expect(peak.costUsd).toBeCloseTo(1.5, 5); // 0.30 + 1.20
+  });
+
+  it('bills reported cache hits separately and marks the result exact', () => {
+    const allHit = deepseekUsageCost(1_000_000, 0, at('2026-09-23T12:00:00Z'), 1_000_000);
+    expect(allHit.costUsd).toBeCloseTo(0.003, 5);
+    expect(allHit.estimated).toBe(false);
+
+    const halfHit = deepseekUsageCost(1_000_000, 0, at('2026-09-23T12:00:00Z'), 500_000);
+    expect(halfHit.costUsd).toBeCloseTo(0.000003 * 500 + 0.00015 * 500, 5);
+  });
+
+  it('costForUsage routes DeepSeek through the tiered calculation', () => {
+    const viaHelper = costForUsage('deepseek', 'deepseek-flash', {
+      inputTokens: 1_000,
+      outputTokens: 500,
+      reported: true,
+    });
+    const direct = deepseekUsageCost(1_000, 500, Date.now()).costUsd;
+    expect(viaHelper).toBeCloseTo(direct, 5);
+  });
+});
+
+describe('OpenRouter — the live GLM 5.3 Flash record survives every step', () => {
+  it('is present upstream with Atlas capabilities, and the parser keeps every record', () => {
+    expect(LIVE_GLM_RECORD.supported_parameters).toEqual(
+      expect.arrayContaining(['tools', 'tool_choice', 'response_format']),
+    );
+    expect(LIVE_GLM_RECORD.context_length).toBeGreaterThan(100_000);
+    const input = [LIVE_GLM_RECORD, ...OPENROUTER_FIXTURE.data];
+    const models = parseOpenRouterCatalog({ data: input });
+    // Nothing is dropped positionally or by capability.
+    expect(models).toHaveLength(input.length);
+    expect(models.find((m) => m.id === 'z-ai/glm-5.3-flash')!.alias).toBe(false);
+  });
+
+  it('is findable by every search form, exact and canonical', () => {
+    const models = parseOpenRouterCatalog({ data: [LIVE_GLM_RECORD, ...OPENROUTER_FIXTURE.data] });
+    for (const query of ['glm', 'GLM', 'glm 5.3', '5.3 flash', 'z-ai', 'Z.ai GLM 5.3 Flash']) {
+      expect(
+        searchCatalog(models, query).some((m) => m.id === 'z-ai/glm-5.3-flash'),
+        `query "${query}" did not find the exact model`,
+      ).toBe(true);
+    }
+  });
+
+  it('persists exactly the pinned slug, never an alias', () => {
+    useAiSettingsStore.getState().updateSettings({ openRouterModel: 'z-ai/glm-5.3-flash' });
+    const raw = localStorage.getItem('gunnars-ai-settings') ?? '';
+    expect(raw).toContain('z-ai/glm-5.3-flash');
+    expect(raw).not.toContain('glm-flash-latest');
+    expect(useAiSettingsStore.getState().openRouterModel).toBe('z-ai/glm-5.3-flash');
+  });
+
+  it('a Refresh discovers a newly listed model without an app update', async () => {
+    const newlyListed = {
+      ...LIVE_GLM_RECORD,
+      id: 'z-ai/glm-6.0-flash',
+      name: 'Z.ai: GLM 6.0 Flash',
+    };
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [LIVE_GLM_RECORD] }) } as any)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [LIVE_GLM_RECORD, newlyListed] }) } as any);
+
+    const first = await fetchCloudCatalog('openrouter', { key: 'k', fetcher });
+    expect(first.models.some((m) => m.id === 'z-ai/glm-6.0-flash')).toBe(false);
+
+    const second = await fetchCloudCatalog('openrouter', { key: 'k', fetcher, force: true });
+    expect(second.fresh).toBe(true);
+    expect(second.models.some((m) => m.id === 'z-ai/glm-6.0-flash')).toBe(true);
+  });
+
+  it('makes the OpenRouter DeepSeek V4.1 Flash discoverable too (benchmark arm D)', () => {
+    const models = parseOpenRouterCatalog(OPENROUTER_FIXTURE);
+    expect(searchCatalog(models, 'deepseek').some((m) => m.id === 'deepseek/deepseek-v4.1-flash')).toBe(true);
+  });
+});
+
+describe('known-model merge — additive only', () => {
+  it('never substitutes a live record: its own name and price win', () => {
+    const merged = mergeKnownModels('openrouter', [
+      { id: 'z-ai/glm-5.3-flash', label: 'Z.ai: GLM 5.3 Flash (live name)', free: false, promptPerM: 0.15, alias: false },
+    ]);
+    const entry = merged.find((m) => m.id === 'z-ai/glm-5.3-flash')!;
+    expect(entry.label).toBe('Z.ai: GLM 5.3 Flash (live name)');
+    expect(entry.promptPerM).toBe(0.15);
+  });
+
+  it('fills a raw label and adds a model the live list omitted', () => {
+    const merged = mergeKnownModels('openrouter', [
+      { id: 'z-ai/glm-5.3-flash', label: 'z-ai/glm-5.3-flash', free: false, promptPerM: null, alias: false },
+    ]);
+    expect(merged.find((m) => m.id === 'z-ai/glm-5.3-flash')!.label).toBe('Z.ai: GLM 5.3 Flash');
+    expect(merged.some((m) => m.id === 'google/gemini-3.1-flash-lite')).toBe(true);
+  });
+
+  it('keeps the known registry tiny and id-keyed', () => {
+    for (const provider of Object.keys(KNOWN_MODEL_METADATA)) {
+      expect(Object.keys(KNOWN_MODEL_METADATA[provider]).length).toBeLessThanOrEqual(5);
+    }
   });
 });

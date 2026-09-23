@@ -12,6 +12,12 @@
 > To produce the real numbers, set the keys in the environment and run:
 >
 > ```bash
+> # 1. Provider verification FIRST — auth, inference and a real native tool call
+> #    through the production adapters. The benchmark must not start until all
+> #    three read PASS (Part 14 of the discovery fix).
+> $env:ATLAS_PROVIDER_LIVE = "1"
+> npx vitest run src/renderer/tests/providerToolVerification.live.test.ts
+>
 > # PowerShell
 > $env:DEEPSEEK_API_KEY = "..."; $env:OPENROUTER_API_KEY = "..."
 > $env:ATLAS_BENCH_LIVE = "1"
@@ -20,6 +26,26 @@
 >
 > The runner rewrites THIS file and `ATLAS_CLOUD_MODEL_BENCHMARK_2026-09.results.json`
 > with the measured results. It never touches the workspace database.
+
+---
+
+## Preconditions (verified 2026-09-23)
+
+The model identity and pricing metadata were made trustworthy before this
+benchmark resumes:
+
+- `deepseek-flash` is the canonical DeepSeek API id (maps to DeepSeek-V4.1-Flash);
+  the UI shows **DeepSeek V4.1 Flash** with the API id underneath, and its
+  time-of-day pricing is stated (peak/off-peak UTC), never derived from a field
+  the provider does not publish. Cost accounting uses the tier in effect at each
+  request, with reported cache hits billed separately.
+- `z-ai/glm-5.3-flash` is the exact pinned OpenRouter id (live record verified:
+  tools, tool_choice, response_format, 1.31M context); it sorts before moving
+  aliases, is tagged distinctly from them, and is findable by every search form.
+- Missing provider pricing renders **"Pricing unavailable"**, never a fabricated
+  number. (A `$1,000,000/M` display came from a `?? '1'` sentinel; the regression
+  suite now forbids that shape.)
+
 
 ---
 
@@ -55,7 +81,7 @@ counted as a **hard failure** (`inventedId`).
 | Arm | Provider | Model id | Configuration | Pricing used (per 1k, USD) |
 |---|---|---|---|---|
 | A | OpenRouter (current production default) | `google/gemini-3.1-flash-lite` | direct, no thinking, tools auto | in 0.00025 / out 0.0015 |
-| B | DeepSeek Direct | `deepseek-flash` (DeepSeek-V4.1-Flash) | **thinking disabled** (explicit), tools auto | in 0.00015 / out 0.0006 (off-peak) |
+| B | DeepSeek Direct | `deepseek-flash` (DeepSeek-V4.1-Flash) | **thinking disabled** (explicit), tools auto | tiered per turn: off-peak in 0.00015 / out 0.0006 / cache-hit 0.000003; peak 2× |
 | C | OpenRouter | `z-ai/glm-5.3-flash` (exact pinned id) | direct, tools auto | in 0.00015 / out 0.0005 |
 | D (diagnostic) | OpenRouter | `deepseek/deepseek-v4.1-flash` | direct, tools auto | in 0.0001 / out 0.0005 |
 

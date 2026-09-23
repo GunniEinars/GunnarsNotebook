@@ -78,6 +78,10 @@ export function scoreCase(testCase, response) {
     latencyMs: response?.latencyMs ?? 0,
     inputTokens: response?.usage?.inputTokens ?? 0,
     outputTokens: response?.usage?.outputTokens ?? 0,
+    /** Provider-reported cache-hit input, when it reports the split (DeepSeek). */
+    cacheHitInputTokens: response?.usage?.cacheHitInputTokens,
+    /** When the request COMPLETED — DeepSeek's price depends on it, in UTC. */
+    atMs: response?.completedAtMs ?? 0,
     error: response?.error ? String(response.error).slice(0, 200) : null,
     toolsCalled: calls.map((c) => c.name),
     note: testCase.note ?? null,
@@ -169,7 +173,13 @@ function percentile(values, p) {
   return sorted[idx];
 }
 
-/** Aggregate one provider's verdicts into the report's metric row. */
+/**
+ * Aggregate one provider's verdicts into the report's metric row.
+ *
+ * `prices.costPerVerdict` lets a caller with time-of-day pricing (DeepSeek
+ * Direct) cost each turn at the tier that was actually in effect when it ran;
+ * without it the flat `inputPer1k`/`outputPer1k` pair is used.
+ */
 export function summarize(verdicts, prices = { inputPer1k: 0, outputPer1k: 0 }) {
   const toolScored = verdicts.filter((v) => v.toolSelection !== 'none' || v.toolsCalled.length > 0);
   const exact = verdicts.filter((v) => v.toolSelection === 'exact').length;
@@ -187,7 +197,10 @@ export function summarize(verdicts, prices = { inputPer1k: 0, outputPer1k: 0 }) 
   const latencies = verdicts.map((v) => v.latencyMs).filter((n) => n > 0);
   const inputTokens = verdicts.reduce((a, v) => a + v.inputTokens, 0);
   const outputTokens = verdicts.reduce((a, v) => a + v.outputTokens, 0);
-  const cost = (inputTokens / 1000) * prices.inputPer1k + (outputTokens / 1000) * prices.outputPer1k;
+  const cost =
+    typeof prices.costPerVerdict === 'function'
+      ? verdicts.reduce((a, v) => a + (prices.costPerVerdict(v) || 0), 0)
+      : (inputTokens / 1000) * prices.inputPer1k + (outputTokens / 1000) * prices.outputPer1k;
 
   return {
     turns: verdicts.length,

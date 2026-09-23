@@ -155,17 +155,17 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
 
     // ── DeepSeek Direct ──────────────────────────────────────────────────────
     //
-    // `deepseek-flash` = DeepSeek-V4.1-Flash. Pricing is time-of-day: off-peak
-    // is half of peak, and peak is 01:00–04:00 + 06:00–10:00 UTC Mon–Fri. The
-    // entries below are OFF-PEAK, so a peak-hour turn is costed at half its
-    // true price — stated rather than hidden, because a single blended average
-    // would be a fabricated number. Cache-hit input ($0.003/M off-peak) is not
-    // requested or read by the app yet, so input is priced as a cache MISS, the
-    // conservative direction.
+    // `deepseek-flash` = DeepSeek-V4.1-Flash. Pricing is TIME-OF-DAY, so the
+    // authoritative calculation is `deepseekUsageCost()` below (peak/off-peak
+    // chosen from the request timestamp, cache hits billed separately). This
+    // static entry is the fallback for any code path that has no timestamp, and
+    // it carries the PEAK, CACHE-MISS rates — the highest the model can cost,
+    // so an un-timestamped estimate can only ever be an over-estimate.
+    //
     // Source: https://api-docs.deepseek.com/quick_start/pricing, read 2026-09-23.
     'deepseek:deepseek-flash': {
-        inputPer1k: 0.00015,
-        outputPer1k: 0.0006,
+        inputPer1k: 0.0003,   // peak, cache miss
+        outputPer1k: 0.0012,  // peak
         currency: 'USD',
         lastUpdated: '2026-09-23'
     },
@@ -272,6 +272,84 @@ export function calculateCost(
     const inputCost = (inputTokens / 1000) * pricing.inputPer1k;
     const outputCost = (outputTokens / 1000) * pricing.outputPer1k;
     return Math.round((inputCost + outputCost) * 100000) / 100000; // Round to 5 decimal places
+}
+
+// ── DeepSeek Direct — time-of-day pricing ────────────────────────────────────
+//
+// DeepSeek publishes PEAK / OFF-PEAK rates, not one price. Peak is 01:00–04:00
+// and 06:00–10:00 UTC, Monday–Friday; everything else — including all weekend —
+// is off-peak at half the peak rate. The three rates below are the documented
+// values, per 1k tokens:
+//
+//                    off-peak     peak
+//   cache-hit input  $0.000003    $0.000006
+//   cache-miss input $0.00015     $0.0003
+//   output           $0.0006      $0.0012
+//
+// Source: https://api-docs.deepseek.com/quick_start/pricing, read 2026-09-23.
+// A single fixed rate would be a false statement about one half of every week.
+
+export interface DeepSeekRates {
+    /** USD per 1k input tokens that MISS the cache. */
+    inputPer1k: number;
+    outputPer1k: number;
+    cacheHitPer1k: number;
+}
+
+/** `peak` | `off-peak`, decided in UTC from the request timestamp. */
+export function deepseekTier(atMs: number): 'peak' | 'off-peak' {
+    const d = new Date(atMs);
+    const day = d.getUTCDay(); // 0 Sun … 6 Sat
+    if (day === 0 || day === 6) return 'off-peak';
+    const minutes = d.getUTCHours() * 60 + d.getUTCMinutes();
+    // Windows are half-open: 01:00:00 is peak, 04:00:00 is off-peak again.
+    const inWindow = (startMin: number, endMin: number) => minutes >= startMin && minutes < endMin;
+    return inWindow(60, 240) || inWindow(360, 600) ? 'peak' : 'off-peak';
+}
+
+export function deepseekRates(atMs: number): DeepSeekRates {
+    return deepseekTier(atMs) === 'peak'
+        ? { inputPer1k: 0.0003, outputPer1k: 0.0012, cacheHitPer1k: 0.000006 }
+        : { inputPer1k: 0.00015, outputPer1k: 0.0006, cacheHitPer1k: 0.000003 };
+}
+
+export interface DeepSeekCostBreakdown {
+    costUsd: number;
+    tier: 'peak' | 'off-peak';
+    /**
+     * True when the provider did not report the cache composition, so ALL input
+     * was billed as a cache miss — the honest, conservative direction. Never
+     * present an estimated split as exact.
+     */
+    estimated: boolean;
+}
+
+/**
+ * The one cost calculation for DeepSeek Direct. `cacheHitInputTokens` comes
+ * from the provider's own usage payload (`prompt_cache_hit_tokens`) when it is
+ * present; when it is absent the whole prompt is priced as a miss.
+ */
+export function deepseekUsageCost(
+    inputTokens: number,
+    outputTokens: number,
+    atMs: number,
+    cacheHitInputTokens?: number,
+): DeepSeekCostBreakdown {
+    const rates = deepseekRates(atMs);
+    const input = Math.max(0, Number(inputTokens) || 0);
+    const output = Math.max(0, Number(outputTokens) || 0);
+    const hasCacheInfo = Number.isFinite(cacheHitInputTokens as number);
+    const hit = hasCacheInfo ? Math.max(0, Math.min(Number(cacheHitInputTokens), input)) : 0;
+    const miss = input - hit;
+    const cost =
+        (miss / 1000) * rates.inputPer1k +
+        (hit / 1000) * rates.cacheHitPer1k +
+        (output / 1000) * rates.outputPer1k;
+    return {
+        costUsd: Math.round(cost * 100000) / 100000,
+        tier: deepseekTier(atMs),
+        estimated: !hasCacheInfo,
+    };
 }
 
 /**

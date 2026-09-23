@@ -3127,6 +3127,50 @@ provider keys were available in this environment, so no live numbers exist** —
 harness refuses to invent them. Run it after configuring keys; it rewrites the report.
 Guards: `cloudProviders.test.ts` (22 cases) and the harness's own 11 always-on tests.
 
+---
+
+### The catalogue and pricing metadata had to be trustworthy first (3.65.2)
+
+The benchmark could not start on untrustworthy identity/pricing, so this landed first.
+
+- **The $1,000,000/M defect.** `parseOpenRouterModel` read
+  `parseFloat(pricing?.prompt ?? '1')` — a `1` sentinel meaning "$1 per token" — and
+  multiplied by a million. Any catalogue entry without a pricing block rendered as
+  **$1,000,000/M input**; DeepSeek's `/models` response has no pricing AT ALL, and it
+  was being parsed by the OpenRouter parser. Missing or unparseable pricing is now
+  `null`, the option says **"Pricing unavailable"**, and a regression test forbids the
+  sentinel shape from returning.
+- **DeepSeek identity.** The API id stays `deepseek-flash` (the request id), the UI
+  shows **DeepSeek V4.1 Flash** with the id underneath, and the picker renders name +
+  canonical id for every provider — two identities that must never be confused. A
+  **tiny** verified known-model map (`KNOWN_MODEL_METADATA`, ≤5 ids per provider)
+  supplies the label and the documented pricing, because the provider's endpoint
+  publishes neither. It is **merged, never substituted**: a live record keeps its own
+  name and price, a known entry only fills a raw label or adds a model the live list
+  omitted, and an unavailable model still fails honestly at the API.
+- **DeepSeek's time-of-day pricing is modelled, not flattened.** `deepseekTier()` in
+  UTC (peak = 01:00–04:00 and 06:00–10:00 Mon–Fri, half-open), `deepseekRates()` and
+  `deepseekUsageCost()` in `pricingConfig.ts`; cache hits are billed at the cache rate
+  when the provider reports `prompt_cache_hit_tokens` (the OpenAI-compatible core now
+  captures it), otherwise the whole prompt is priced as a MISS and the result is
+  flagged `estimated`. `costForUsage('deepseek', …)` routes through the tier at the
+  request timestamp, so the AI-requests panel, the benchmark and the docs cannot
+  disagree; the benchmark runner costs each turn at the tier that was in effect.
+- **OpenRouter search normalisation.** `searchCatalog` matches token-normalised on
+  both sides, so "Z.ai GLM 5.3 Flash" finds the label "Z.ai: GLM 5.3 Flash" (the
+  colon used to stop a raw substring match) and `z-ai/glm-5.3` finds the id whatever
+  separators were typed. The exact record was re-verified live (tools, tool_choice,
+  response_format, 1.31M ctx) and `deepseek/deepseek-v4.1-flash` is discoverable too.
+- **The live verification gate.** `providerToolVerification.live.test.ts`
+  (`ATLAS_PROVIDER_LIVE=1` + keys) runs each candidate through its REAL production
+  adapter: auth → inference → `probeProviderToolCalling` → a full native tool
+  round-trip on `list_atlas_activity`, parsed from the `NATIVE_TOOL_CALLS_SENTINEL`
+  that production parses. The benchmark must not resume until all three pass.
+- Guards: `cloudProviders.test.ts` now 40 cases (identity mapping, the sentinel
+  regression, UTC tier boundaries, cache-billing maths, live-record survival, search
+  forms, exact-slug persistence, refresh discovery, additive merge), plus the
+  verification harness's always-on arm checks.
+
 
 ---
 

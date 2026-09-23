@@ -27,6 +27,7 @@
 import { describe, it, expect } from 'vitest';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { deepseekUsageCost } from '../lib/pricingConfig';
 
 // The harness lives outside the renderer build; it is plain ESM data + pure
 // functions with no declarations, so the import is expected to be untyped.
@@ -264,16 +265,36 @@ async function runArm(arm: any, systemPrompt: string, tools: any[]) {
         toolCalls,
         malformed,
         usage: json.usage
-          ? { inputTokens: Number(json.usage.prompt_tokens) || 0, outputTokens: Number(json.usage.completion_tokens) || 0 }
+          ? {
+              inputTokens: Number(json.usage.prompt_tokens) || 0,
+              outputTokens: Number(json.usage.completion_tokens) || 0,
+              // DeepSeek reports the cache split; absent means unknown and is
+              // priced as a cache miss.
+              ...(Number.isFinite(Number(json.usage.prompt_cache_hit_tokens))
+                ? { cacheHitInputTokens: Number(json.usage.prompt_cache_hit_tokens) }
+                : {}),
+            }
           : null,
       };
     } catch (e) {
       response = { toolCalls: [], malformed: 0, usage: null, error: e instanceof Error ? e.message : String(e) };
     }
     response.latencyMs = Date.now() - startedAt;
+    response.completedAtMs = Date.now();
     verdicts.push(scoreCase(testCase, response));
   }
-  const summary = summarize(verdicts, arm.pricing);
+  const summary = summarize(verdicts, {
+    ...arm.pricing,
+    // DeepSeek Direct is priced by the UTC tier in effect at each turn, with
+    // cache hits billed separately — the same function the app uses, so the
+    // benchmark and the AI-requests panel cannot disagree about a cost.
+    ...(arm.provider === 'deepseek'
+      ? {
+          costPerVerdict: (v: any) =>
+            deepseekUsageCost(v.inputTokens, v.outputTokens, v.atMs || Date.now(), v.cacheHitInputTokens).costUsd,
+        }
+      : {}),
+  });
   (summary as any).totalTokens = `${summary.inputTokens} / ${summary.outputTokens}`;
   return { ...arm, verdicts, summary };
 }

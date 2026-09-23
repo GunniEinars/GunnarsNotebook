@@ -82,6 +82,8 @@
   "selectModelPlaceholder": "Select model",
   "freeRateLimitedTag": "free · rate-limited",
   "movingAliasTag": "moving alias",
+  "pricingUnavailableTag": "Pricing unavailable",
+  "deepseekPricingSummary": "Input $0.15/M off-peak · $0.30/M peak — output $0.60/M off-peak · $1.20/M peak — cache hit $0.003/M off-peak · $0.006/M peak (UTC; peak Mon–Fri 01:00–04:00 and 06:00–10:00).",
   "pricePerMillionTag": "${{price}}/M in",
   "orTypeModelIdGemini": "or type a model id, e.g. gemini-3.1-flash-lite",
   "orTypeModelIdDeepseek": "or type a model id, e.g. deepseek-flash",
