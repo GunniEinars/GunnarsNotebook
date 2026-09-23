@@ -178,6 +178,81 @@ describe('the lifecycle is re-read at the moment of the write', () => {
   });
 });
 
+describe('an UNRECOGNISED lifecycle value fails CLOSED', () => {
+  // The value is injected at the lowest layer this suite can reach — the row the
+  // adapter hands the application, which is exactly what a typo in the column (or
+  // a hand-edited backup) produces. 3.66.0 read it as Active and managed the
+  // project; that is the defect these cases exist to prevent returning.
+  it('refuses a write by id, and says the state is unrecognised rather than inventing one', async () => {
+    projectRow.lifecycle = 'froze';
+
+    const res = await run('update_rfi', { id: uuid(1), projectId: PROJECT, status: 'answered' });
+
+    expect(res.content).toContain('unrecognised project state');
+    expect(res.content).toContain('Nothing was changed.');
+    expect(res.metadata).toEqual({ notApplied: true });
+    // Never claim it is frozen or closed: the user never set that.
+    expect(res.content).not.toContain('frozen');
+    expect(res.content).not.toContain('closed');
+    expect(invoke.mock.calls.some(([c]) => c === 'rfi:update')).toBe(false);
+  });
+
+  it('refuses a write resolved by NAME, which carries no project id', async () => {
+    projectRow.lifecycle = 'froze';
+
+    const res = await run('update_rfi', { id: 'RFI-004', status: 'answered' });
+
+    expect(res.content).toContain('unrecognised project state');
+    expect(invoke.mock.calls.some(([c]) => c === 'rfi:update')).toBe(false);
+  });
+
+  it('refuses a create scoped to the project through the execution context', async () => {
+    projectRow.lifecycle = 'froze';
+
+    const res = await run('create_task', { title: 'Nýtt verkefni' }, { projectId: PROJECT });
+
+    expect(res.metadata).toEqual({ notApplied: true });
+  });
+
+  it('still READS the project, and lists it marked for recovery', async () => {
+    projectRow.lifecycle = 'froze';
+
+    const listed = await run('list_rfis', { projectId: PROJECT });
+    expect(listed.content).toContain('RFI-004');
+
+    // An unmanageable project must stay FINDABLE — the visibility half of
+    // failing closed, and how a user notices the typo at all.
+    const projects = await run('list_projects', {});
+    expect(projects.content).toContain('Menningarhúsið');
+    expect(projects.content).toContain('unrecognised lifecycle value');
+    expect(projects.content).toContain('Atlas does NOT manage');
+
+    // …and it is filterable, so nobody has to hunt for it in "All".
+    const filtered = await run('list_projects', { lifecycle: 'unknown' });
+    expect(filtered.content).toContain('Menningarhúsið');
+    const manageable = await run('list_projects', { lifecycle: 'manageable' });
+    expect(manageable.content).toContain('No projects match');
+  });
+
+  it('logs the diagnostic once, not on every read', async () => {
+    const { __resetLifecycleDiagnostics } = await import('../lib/projectAuthority');
+    __resetLifecycleDiagnostics();
+    const { useLogStore } = await import('../store/useLogStore');
+    useLogStore.getState().clear();
+    projectRow.lifecycle = 'froze';
+
+    await run('list_rfis', { projectId: PROJECT });
+    await run('list_rfis', { projectId: PROJECT });
+    await run('list_projects', {});
+
+    const lifecycleEntries = useLogStore.getState().entries.filter((e) => e.tag === '[ProjectLifecycle]');
+    expect(lifecycleEntries.length).toBe(1);
+    expect(lifecycleEntries[0].level).toBe('warn');
+    expect(lifecycleEntries[0].message).toContain('froze');
+    expect(lifecycleEntries[0].message).toContain('Menningarhúsið');
+  });
+});
+
 describe('list_projects honours its advertised filters', () => {
   it('filters by lifecycle, including the "manageable" shortcut', async () => {
     projectRow.lifecycle = 'frozen';

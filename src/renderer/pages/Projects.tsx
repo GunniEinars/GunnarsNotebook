@@ -27,8 +27,8 @@ export interface ProjectTaskStats {
  * one click away so a project is never hidden for ever; `all` exists for the
  * "where is that project" case and for someone doing a portfolio review.
  */
-type LifecycleFilter = 'active' | 'frozen' | 'closed' | 'all';
-const LIFECYCLE_FILTERS: readonly LifecycleFilter[] = ['active', 'frozen', 'closed', 'all'];
+type LifecycleFilter = 'active' | 'frozen' | 'closed' | 'unknown' | 'all';
+const LIFECYCLE_FILTERS: readonly LifecycleFilter[] = ['active', 'frozen', 'closed', 'unknown', 'all'];
 
 function lifecycleFilterLabelKey(value: LifecycleFilter): string {
   switch (value) {
@@ -36,6 +36,11 @@ function lifecycleFilterLabelKey(value: LifecycleFilter): string {
       return 'projectsFilterFrozen';
     case 'closed':
       return 'projectsFilterClosed';
+    case 'unknown':
+      // An unrecognised stored value has its own view so the project is
+      // FINDABLE while it is unmanageable — the "visible for recovery" half of
+      // failing closed.
+      return 'projectsFilterUnknown';
     case 'all':
       return 'projectsFilterAll';
     case 'active':
@@ -52,6 +57,8 @@ function matchesLifecycleFilter(project: Project, filter: LifecycleFilter): bool
       return lifecycleOf(project) === 'frozen';
     case 'closed':
       return lifecycleOf(project) === 'closed';
+    case 'unknown':
+      return lifecycleOf(project) === 'unknown';
     case 'active':
     default:
       // The shared predicate, not a second definition of "live": a frozen or

@@ -1494,6 +1494,95 @@ async function main() {
       await driver.wait(until.elementLocated(By.css('[data-testid="project-lifecycle-filters"]')), 20000,
         'the lifecycle filter did not render on the projects page');
       console.log('[e2e]   findable ✓ (lifecycle filters present on the projects list)');
+
+      // ── An UNRECOGNISED value, injected at the PERSISTENCE LAYER ─────────
+      //
+      // The command refuses `froze` above, so this is the other way such a
+      // value reaches the column: a typo written straight into SQLite, or a
+      // hand-edited backup restored onto a fresh install. The 3.66.0 policy read
+      // it as Active and would manage the project; 3.66.1 fails CLOSED, and it
+      // must do so without silently repairing the row (a user has to be able to
+      // SEE what went wrong).
+      {
+        const { execFileSync } = await import('node:child_process');
+        const dbPath = TEMP_DB;
+        // The app holds its own connection; PySQLite can still write the file.
+        try {
+          execFileSync('python', [
+            '-c',
+            `import sqlite3,sys
+con = sqlite3.connect(r"${dbPath}")
+con.execute("UPDATE projects SET lifecycle='froze' WHERE id=?", ("${lifecycleProject.id}",))
+con.commit()
+row = con.execute("SELECT lifecycle FROM projects WHERE id=?", ("${lifecycleProject.id}",)).fetchone()
+con.close()
+sys.exit(0 if row and row[0]=='froze' else 3)`,
+          ]);
+        } catch (e) {
+          throw new Error(`could not inject an unrecognised lifecycle at the persistence layer: ${e?.message ?? e}`);
+        }
+        console.log('[e2e]   injected lifecycle="froze" directly into SQLite');
+
+        // The app must NOT coerce it on read: a reload simply re-reads the row.
+        await driver.navigate().refresh();
+        await sleep(2500);
+        const stillFroze = await invoke(driver, 'project_get', { id: lifecycleProject.id });
+        if (String(stillFroze?.lifecycle) !== 'froze') {
+          throw new Error(`the app repaired an unrecognised lifecycle to "${stillFroze?.lifecycle}" — an unmanageable row must stay visible and unamended`);
+        }
+
+        // Visible for recovery: the project page says what is wrong and what to do.
+        await driver.executeScript(`window.location.hash = '#/projects/${lifecycleProject.id}';`);
+        await driver.wait(until.elementLocated(By.css('[data-testid="project-lifecycle-banner"]')), 20000,
+          'an unrecognised lifecycle did not render the warning banner (it must be visible, never silent)');
+        await driver.wait(async () => {
+          const t = await (await driver.findElement(By.css('[data-testid="project-lifecycle-banner"]'))).getText();
+          return /unrecognised|Unknown state|óþekkt/i.test(t);
+        }, 15000, 'the banner did not name the unrecognised state');
+        const unknownBadge = await driver.executeScript(`
+          const b=[...document.querySelectorAll('[data-testid="project-lifecycle-badge"]')].map(e=>e.innerText).join(' ');
+          return b;`);
+        if (!/unknown|óþekkt/i.test(unknownBadge)) {
+          throw new Error(`an unrecognised lifecycle rendered no distinguishing badge (got "${unknownBadge}")`);
+        }
+
+        // Findable: the projects list has a dedicated filter for exactly this
+        // state, so nobody has to hunt for the row that went unmanageable.
+        await driver.executeScript(`window.location.hash = '#/projects';`);
+        await driver.wait(until.elementLocated(By.css('[data-testid="project-lifecycle-filters"]')), 20000);
+        const tabs = await driver.executeScript(`
+          return [...document.querySelectorAll('[data-testid="project-lifecycle-filters"] [role="tab"]')].map(t=>t.innerText.replace(/\\n/g,' ').trim());`);
+        console.log(`[e2e]   lifecycle filter tabs: ${JSON.stringify(tabs)}`);
+        const clicked = await driver.executeScript(`
+          const buttons=[...document.querySelectorAll('[data-testid="project-lifecycle-filters"] [role="tab"]')];
+          const hit=buttons.find(b=>/unknown|óþekkt/i.test(b.innerText||''));
+          if(!hit) return null;
+          hit.click();
+          return hit.innerText.replace(/\\n/g,' ').trim();`);
+        if (!clicked) throw new Error(`the projects page offers no filter for an unrecognised lifecycle state (tabs: ${JSON.stringify(tabs)})`);
+        console.log(`[e2e]   clicked the unknown-state filter: ${JSON.stringify(clicked)}`);
+        let listed = '';
+        try {
+          await driver.wait(async () => {
+            try {
+              listed = await driver.executeScript('return document.body.innerText;');
+              return listed.includes(lifecycleProject.name);
+            } catch {
+              return false;
+            }
+          }, 15000, 'the project did not appear under the unknown-state filter');
+        } catch {
+          const cards = await driver.executeScript(`
+            return [...document.querySelectorAll('a[href*="/projects/"]')].map(a=>a.innerText.split('\\n')[0]).slice(0,12);`);
+          throw new Error(
+            `a project with an unrecognised lifecycle is not findable from the projects list (cards: ${JSON.stringify(cards)})`,
+          );
+        }
+        console.log('[e2e]   unrecognised lifecycle ✓ (refused-at-command stays refused, injected value fails closed: kept, badged, banner, filterable)');
+
+        // Put it back so the rest of the harness sees a normal project.
+        await invoke(driver, 'project_lifecycle_set', { id: lifecycleProject.id, lifecycle: 'active', changedBy: 'e2e' });
+      }
     }
 
     console.log('\n[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns, the communications ledger contracts (exactly-once identity, association persistence, communication proposals), the Atlas Commitments UI and Routine creation + Pause/Resume/Cancel, Deliverable Issuance Control (monitor → attention → approve → complete, panel state preserved), Project Pulse (read-only cross-register review), Atlas Project Onboarding (candidates → selection → hand-over), the project lifecycle (freeze → reactivate → close → reopen, with the audit trio, a documented refusal of an invalid state, and the banner/badge/filters rendering), plus UX-continuity, error-recovery and IPC-contract checks, verified end-to-end.');

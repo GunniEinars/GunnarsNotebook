@@ -24,8 +24,8 @@ import {
   type TurnMutationPolicy,
 } from './atlasRuntime/turnPolicy';
 import { isWriteOperationName } from './writePredicate';
-import { blockMutationForProjectId, blockMutationForRow } from './projectAuthority';
-import { manageableProjects, normalizeProjectLifecycle, isManageableProject, isTerminalProjectStatus } from './projectLifecycle';
+import { blockMutationForProjectId, blockMutationForRow, reportLifecycleDiagnostics } from './projectAuthority';
+import { manageableProjects, lifecycleOf, isManageableProject, isTerminalProjectStatus } from './projectLifecycle';
 import { validateRecurrenceArgs, nextOccurrence, describeRecurrence } from './autonomousAgent/routineRecurrence';
 import { recordAiCreation } from '../store/useAiAuditStore';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
@@ -75,7 +75,8 @@ import {
   syncCalendarWindow,
 } from './calendarSense';
 import { reviewCommunicationsNow, renderReviewNow } from './communications/reviewNow';
-import { ingestInboxMessages } from './communications/sync';
+import { ingestInboxMessages, loadSyncState } from './communications/sync';
+import { isProviderSearchWarranted, searchProviderMailbox } from './communications/providerSearch';
 import { formatDate, formatTime } from './dateFormat';
 import { isOpenTask, isCompletedTask } from './taskStatus';
 import { formatCurrency } from './currencyFormat';
@@ -1665,6 +1666,12 @@ export class ToolExecutor {
           const { status: lpStatus, lifecycle: lpLifecycle } = toolCall.args ?? {};
           let lpRows: any[] = ((await tauriAdapter.invoke<any>('project:list', undefined)) || []).slice();
 
+          // An unrecognised lifecycle value is diagnosed here as well as at the
+          // write gate: a typo in the column is otherwise invisible — the
+          // project simply stops being managed — and the portfolio listing is
+          // where a user or the model would look. Deduped per row per session.
+          reportLifecycleDiagnostics(lpRows);
+
           const lpRequested = [
             lpStatus ? `status=${lpStatus}` : null,
             lpLifecycle ? `lifecycle=${lpLifecycle}` : null,
@@ -1679,12 +1686,12 @@ export class ToolExecutor {
           if (lpLifecycle) {
             // Normalised through the ONE vocabulary, so `Frozen` and `frozen`
             // and an unrecognised word all behave the way the rest of the app
-            // behaves — an unknown lifecycle is Active, never a silent empty list.
+            // behaves — an unknown lifecycle filters as `unknown` (and is never
+            // manageable), never as a silent empty list.
             const wanted = String(lpLifecycle).trim().toLowerCase();
             lpRows = lpRows.filter((p) => {
-              const state = normalizeProjectLifecycle(p.lifecycle);
               if (wanted === 'manageable') return isManageableProject(p);
-              return state === wanted;
+              return lifecycleOf(p) === wanted;
             });
           }
 
@@ -1698,7 +1705,7 @@ export class ToolExecutor {
 
           recordListing('project', lpRows.map((p: any) => ({ id: p.id, label: p.name })));
           const lpLines = lpRows.map((p: any) => {
-            const state = normalizeProjectLifecycle(p.lifecycle);
+            const state = lifecycleOf(p);
             // Only a NON-active lifecycle is labelled, and the label says what
             // it MEANS for Atlas — a bare "frozen" does not tell the model that
             // writes to it will be refused.
@@ -1707,7 +1714,7 @@ export class ToolExecutor {
                 ? isTerminalProjectStatus(p.status)
                   ? ' [Atlas does NOT manage: finished]'
                   : ''
-                : ` [Atlas does NOT manage: ${state}]`;
+                : ` [Atlas does NOT manage: ${state === 'unknown' ? 'unrecognised lifecycle value' : state}]`;
             const nr = p.projectNr ? ` (nr. ${p.projectNr})` : '';
             return `- ${p.name}${nr} — status: ${p.status ?? 'unknown'}${lifecycleNote} (ID: ${p.id})`;
           });
@@ -2332,17 +2339,26 @@ export class ToolExecutor {
           const scopeBlocked = checkScopeBlocksWrite(context);
           if (scopeBlocked) return scopeBlocked;
 
-          // eslint-disable-next-line prefer-const
           // `targetName` is destructured OUT, never left in the spread: these
           // three handlers build their payload by spreading the remaining args,
           // unlike the seven register updates which whitelist each field — so a
           // lookup alias left in would be written onto the row as data.
+          //
+          // `let`, not `const`: `projectId` is REASSIGNED below once the row is
+          // resolved (`projectId = target.entity.id`). `prefer-const` reports
+          // per-variable (on `_needsProjectLookup`/`projectTargetName`/
+          // `projectData`, which are never reassigned) and a destructuring
+          // declaration cannot be partly const, so the rule is disabled for the
+          // declaration rather than splitting a pattern the payload spread
+          // depends on.
+          /* eslint-disable prefer-const */
           let {
             id: projectId,
             _needsProjectLookup,
             targetName: projectTargetName,
             ...projectData
           } = toolCall.args;
+          /* eslint-enable prefer-const */
 
           // Same rule as update_task: resolve the row positively or refuse.
           // "Most recently updated project" as a fallback meant an unresolved
@@ -3718,7 +3734,10 @@ export class ToolExecutor {
         }
 
         case 'update_event': {
-          // eslint-disable-next-line prefer-const
+          // `eventId` is reassigned below once the row is resolved; see the
+          // `update_project` note — `prefer-const` reports per variable and a
+          // destructuring declaration cannot be partly const.
+          /* eslint-disable prefer-const */
           let {
             id: eventId,
             _needsEventLookup,
@@ -3726,6 +3745,7 @@ export class ToolExecutor {
             targetName: eventTargetName,
             ...eventData
           } = toolCall.args;
+          /* eslint-enable prefer-const */
 
           // Same rule as update_task: resolve the row positively or refuse. The
           // fallback here was "most recently updated event", with the same
@@ -5754,6 +5774,92 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           }
 
           if (scRows.length === 0) {
+            // ── The ledger could not answer. Ask the PROVIDER. ────────────────
+            //
+            // "Find the email Arkís sent me about the drainage issue three
+            // months ago" is exactly the mail that was never ingested, so no
+            // stored row can match it — and reporting "nothing matched" there is
+            // indistinguishable from "there is no such email". This is a reader,
+            // not a second store: the same script, the same ingestion path, the
+            // same ledger, so a message found here and later seen by the
+            // ordinary poll is ONE row.
+            const criteria = {
+              text: scArgs.text ? String(scArgs.text) : undefined,
+              subject: scArgs.subject ? String(scArgs.subject) : undefined,
+              from: scArgs.sender ? String(scArgs.sender) : undefined,
+              sinceMs: scSince ?? undefined,
+              untilMs: scUntil ?? undefined,
+              limit: scLimit,
+            };
+            let providerCoverageNote = '';
+            if (isProviderSearchWarranted(criteria)) {
+              // Coverage check: if the question is about a point OLDER than the
+              // record's coverage boundary, the record could not have answered
+              // even if the mail were known. The cursor is a coverage boundary,
+              // not a clock (freshness.ts).
+              let warranted = true;
+              try {
+                const state = await loadSyncState();
+                if (scSince && Number(state.lastInboxSyncAt) > scSince && Number(state.lastInboxSyncAt) > 0) {
+                  warranted = false;
+                  providerCoverageNote =
+                    `\nThe record already covers back to ${formatDate(Number(state.lastInboxSyncAt))}, which is earlier ` +
+                    `than ${scArgs.sinceDate} — so mail in the window you asked about HAS been read, and none of it matches.`;
+                }
+              } catch {
+                /* no state row: a search is the honest way to find out */
+              }
+
+              if (warranted) {
+                const search = await searchProviderMailbox(criteria);
+                if (search.ok && search.communications.length > 0) {
+                  // Same answer path as a ledger hit: canonical rows, [id:…],
+                  // and the explicit statement that nothing was interpreted.
+                  const applied = [
+                    scArgs.text ? `text "${scArgs.text}"` : null,
+                    scArgs.subject ? `subject "${scArgs.subject}"` : null,
+                    scArgs.sender ? `sender "${scArgs.sender}"` : null,
+                  ].filter(Boolean);
+                  const lines = search.communications.map((row) => {
+                    const when = formatDate(Number(row.timestamp));
+                    const who = row.senderName || row.senderEmail || 'unknown sender';
+                    const body = String(row.bodyText ?? '').replace(/\s+/g, ' ').trim();
+                    const excerpt = body.length > 240 ? `${body.slice(0, 240)}…` : body;
+                    return `• [id:${row.id}] ${when} · ${who}\n    "${row.subject}"\n    ${excerpt}`;
+                  });
+                  return {
+                    content:
+                      `The communications record had nothing, so the MAILBOX was searched (${applied.join(', ') || 'all mail'}). ` +
+                      `${search.found} message(s) matched; ${search.created} were not on record before and are now stored, ` +
+                      `${search.alreadyKnown} were already recorded.\n${lines.join('\n')}\n\n` +
+                      (search.complete
+                        ? 'The whole window the mailbox could enumerate was walked.'
+                        : `The walk stopped early (${search.incompleteReason}), so more may exist.`) +
+                      ` These are READ ONLY and NOT yet interpreted: the text above is the message itself, nothing has been concluded from it, ` +
+                      `and no project register was touched. If the user wants it acted on, it goes through a review and a proposal.\n` +
+                      `Nothing was changed.`,
+                  };
+                }
+                if (!search.ok) {
+                  // A failed read is never "nothing matched".
+                  return {
+                    content:
+                      `Nothing matches ${scArgs.text ? `"${scArgs.text}"` : 'those criteria'} on the communications record, ` +
+                      `and the mailbox itself could NOT be searched (${search.reason}). ` +
+                      `This is a failed read, not a confirmed absence — say so rather than concluding there is no such message. ` +
+                      `Nothing was changed.`,
+                  };
+                }
+                // The provider answered and genuinely has nothing.
+                return {
+                  content:
+                    `No communications match the criteria on record OR in the mailbox itself ` +
+                    `(${search.complete ? 'the whole window was searched' : `the walk stopped early: ${search.incompleteReason}`}). ` +
+                    `This is what a search can establish. Nothing was changed.`,
+                };
+              }
+            }
+
             // "Nothing matched" and "I could not look" are different answers,
             // and the caller can tell them apart because a failed read returned
             // above. Say which criteria were applied, so the user can widen them
@@ -5769,8 +5875,9 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             ].filter(Boolean);
             return {
               content:
-                `No communications match ${applied.length ? applied.join(', ') : 'an empty search'}.\n` +
-                `This is what is on record — messages that arrived but have not been read yet are not here. ` +
+                `No communications match ${applied.length ? applied.join(', ') : 'an empty search'}.` +
+                providerCoverageNote +
+                `\nThis is what is on record — messages that arrived but have not been read yet are not here. ` +
                 `If the user expects something recent, refresh the mailbox first, then search again.`,
             };
           }

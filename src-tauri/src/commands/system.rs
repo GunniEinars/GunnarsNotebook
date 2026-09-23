@@ -717,7 +717,6 @@ pub fn task_move(id: String, kanban_column: String, sort_order: i32) -> Result<b
 /// is in the backup the day it is created.
 #[command]
 pub async fn export_backup(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    use std::io::Write;
     use tauri_plugin_dialog::DialogExt;
 
     // Build the envelope BEFORE opening the dialog, so a failure is reported
@@ -745,22 +744,11 @@ pub async fn export_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
         Some(path) => {
             let path_str = path.to_string();
 
-            let json_string = serde_json::to_string_pretty(&backup_data)
-                .map_err(|e| format!("Failed to serialize backup: {}", e))?;
-
-            // Write to a temporary file and rename. An interrupted write must
-            // not leave a truncated file where a good backup used to be.
-            let tmp_path = format!("{}.part", path_str);
-            {
-                let mut file = std::fs::File::create(&tmp_path)
-                    .map_err(|e| format!("Failed to create backup file: {}", e))?;
-                file.write_all(json_string.as_bytes())
-                    .map_err(|e| format!("Failed to write backup: {}", e))?;
-                file.sync_all()
-                    .map_err(|e| format!("Failed to flush backup to disk: {}", e))?;
-            }
-            std::fs::rename(&tmp_path, &path_str)
-                .map_err(|e| format!("Failed to finalise backup file: {}", e))?;
+            // The ONE production writer (`backup::write_backup_file`): pretty
+            // JSON to a `.part` file, flushed and renamed, so an interrupted
+            // write cannot leave a truncated file where a good backup used to
+            // be. The restore drill drives this exact function, not a copy of it.
+            crate::backup::write_backup_file(&path_str, &backup_data)?;
 
             // Site photos and documents are real user content that no amount of
             // SQL recovers. They ride in a sibling folder rather than base64 in
@@ -1692,6 +1680,13 @@ pub fn trace_clear() -> Result<(), String> {
 /// is the page size, and the returned JSON carries `truncated`/`complete` plus a
 /// `(cursor_time_ms, cursor_entry_id)` continuation the caller feeds back in. A
 /// page cap can therefore never skip mail; see `scripts/outlook_inbox.ps1`.
+///
+/// PROVIDER-SIDE SEARCH: `search_text` / `from_text` / `subject_text` filter the
+/// same window walk (every word must appear in the relevant fields, case
+/// insensitive). This is what answers "find the email about the drainage issue
+/// from three months ago" when the message was never ingested, so no stored
+/// record can match it. Read-only, and the caller ingests the result through the
+/// SAME path as any other read — one ledger, one identity.
 #[command]
 pub fn outlook_fetch_inbox(
     hours_back: Option<i64>,
@@ -1702,6 +1697,9 @@ pub fn outlook_fetch_inbox(
     cursor_entry_id: Option<String>,
     max_scan: Option<i64>,
     unread_only: Option<bool>,
+    search_text: Option<String>,
+    from_text: Option<String>,
+    subject_text: Option<String>,
 ) -> Result<serde_json::Value, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -1783,6 +1781,19 @@ pub fn outlook_fetch_inbox(
 
     if unread_only.unwrap_or(false) {
         cmd.arg("-UnreadOnly");
+    }
+
+    // Provider-side search filters. Passed as separate arguments (never
+    // concatenated into a command line) so a phrase containing spaces or quotes
+    // reaches the script verbatim.
+    for (flag, value) in [
+        ("-SearchText", search_text.as_deref()),
+        ("-FromText", from_text.as_deref()),
+        ("-SubjectText", subject_text.as_deref()),
+    ] {
+        if let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) {
+            cmd.arg(flag).arg(v);
+        }
     }
 
     #[cfg(windows)]

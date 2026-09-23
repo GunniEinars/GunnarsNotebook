@@ -152,6 +152,26 @@ describe('2. the message never says RFI-031 but matches its question', () => {
   });
 });
 
+describe('2b. a HEAVY paraphrase still grounds, and a change of subject does not', () => {
+  it('finds the row from a sentence that shares only the subject matter', async () => {
+    // The ordinary construction email: no reference number, different words,
+    // the same question underneath. Two shared content words (stemmed) are the
+    // admission rule; the inflection differs on purpose ("reinforcement" vs the
+    // register's "reinforcement arrangement", "pit" vs "lift pit").
+    const paraphrase =
+      'The engineer looked at the pit reinforcement and says the layout on the drawing is fine.';
+    const candidates = await collect(paraphrase);
+    expect(candidates.map((c) => c.id)).toContain(RFI_031);
+  });
+
+  it('offers NOTHING for an email about a different subject', async () => {
+    // The asymmetry that keeps the shortlist honest: a ranker that always
+    // returns something teaches the model that every message is about a row.
+    const candidates = await collect('Invoice 4471 is attached for the September works. Regards, Arkís.');
+    expect(candidates).toHaveLength(0);
+  });
+});
+
 describe('3. a same-thread follow-up inherits the entity as a strong candidate', () => {
   it('offers it even when the follow-up shares almost no wording', async () => {
     // Thread memory, written from a previous VALIDATED finding, is a prior — the

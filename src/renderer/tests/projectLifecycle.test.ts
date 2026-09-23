@@ -28,11 +28,13 @@ import {
   isTerminalProjectStatus,
   lifecycleActionTarget,
   lifecycleBadgeVariant,
+  lifecycleDiagnostic,
   lifecycleLabelKey,
   lifecycleOf,
   lifecycleRefusal,
+  hasUnknownLifecycle,
   manageableProjects,
-  normalizeProjectLifecycle,
+  parseProjectLifecycle,
   projectAuthority,
 } from '../lib/projectLifecycle';
 
@@ -43,20 +45,37 @@ describe('the lifecycle vocabulary', () => {
   });
 
   it('normalises what a hand-written database might hold', () => {
-    expect(normalizeProjectLifecycle('Frozen')).toBe('frozen');
-    expect(normalizeProjectLifecycle('  CLOSED ')).toBe('closed');
-    expect(normalizeProjectLifecycle('active')).toBe('active');
+    expect(parseProjectLifecycle('Frozen')).toBe('frozen');
+    expect(parseProjectLifecycle('  CLOSED ')).toBe('closed');
+    expect(parseProjectLifecycle('active')).toBe('active');
+    expect(lifecycleOf({ lifecycle: 'Frozen' })).toBe('frozen');
   });
 
-  it('reads an UNKNOWN value as active — losing a project off Atlas is worse', () => {
-    // The fail-safe direction is deliberate and matches taskStatus/riskStatus: a
-    // typo written straight into the column, or a future state this build does
-    // not know, must not silently switch Atlas off for a live project.
-    expect(normalizeProjectLifecycle('froze')).toBe('active');
-    expect(normalizeProjectLifecycle('')).toBe('active');
-    expect(normalizeProjectLifecycle(null)).toBe('active');
-    expect(normalizeProjectLifecycle(undefined)).toBe('active');
-    expect(normalizeProjectLifecycle('on_hold')).toBe('active'); // a STATUS, not a lifecycle
+  it('FAILS CLOSED: an unrecognised value is `unknown`, never Active', () => {
+    // 3.66.0 read an unrecognised value as Active, by analogy with
+    // taskStatus/riskStatus. That analogy does not hold on an AUTHORITY
+    // boundary: a value that cannot be shown to mean "manage this" must not
+    // grant permission. The three states this build owns are recognised; a typo
+    // is not silently promoted to the one state that authorises writes.
+    expect(lifecycleOf({ lifecycle: 'froze' })).toBe('unknown');
+    expect(lifecycleOf({ lifecycle: 'on_hold' })).toBe('unknown'); // a STATUS, not a lifecycle
+    expect(lifecycleOf({ lifecycle: 'ACTIVE!' })).toBe('unknown');
+    expect(hasUnknownLifecycle({ lifecycle: 'froze' })).toBe(true);
+    expect(hasUnknownLifecycle({ lifecycle: 'active' })).toBe(false);
+    // Absent/empty is the SCHEMA's default (NOT NULL DEFAULT 'active') and the
+    // v38 migration's contract for a legacy row — that one case stays Active.
+    expect(lifecycleOf({ lifecycle: '' })).toBe('active');
+    expect(lifecycleOf({ lifecycle: null })).toBe('active');
+    expect(lifecycleOf({ lifecycle: undefined })).toBe('active');
+    expect(lifecycleOf({})).toBe('active');
+  });
+
+  it('diagnoses an unrecognised value for the log, and says nothing otherwise', () => {
+    expect(lifecycleDiagnostic({ lifecycle: 'active' }, 'X')).toBe('');
+    const text = lifecycleDiagnostic({ lifecycle: 'froze' }, 'Menningarhúsið');
+    expect(text).toContain('"froze"');
+    expect(text).toContain('Menningarhúsið');
+    expect(text).toContain('will not manage');
   });
 
   it('treats the finished statuses as terminal and `on_hold`/`planning` as not', () => {

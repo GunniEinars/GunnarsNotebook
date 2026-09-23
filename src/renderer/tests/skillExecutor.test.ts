@@ -24,7 +24,7 @@ const projectSkill: SkillDefinition<{ n: number }, { doubled: number }> = {
   execute: async (input) => ({ doubled: input.n * 2 }),
 };
 
-const globalSkill: SkillDefinition<{}, { ok: true }> = {
+const globalSkill: SkillDefinition<Record<string, never>, { ok: true }> = {
   id: 'global_fake',
   version: 1,
   name: 'Global Fake',
@@ -107,7 +107,7 @@ describe('runSkill — input validation', () => {
 
 describe('runSkill — execution and output failures', () => {
   it('execution_failed when execute() throws a plain error', async () => {
-    const throwing: SkillDefinition<{}, {}> = {
+    const throwing: SkillDefinition<Record<string, never>, Record<string, never>> = {
       ...globalSkill,
       id: 'throwing',
       execute: async () => {
@@ -124,7 +124,7 @@ describe('runSkill — execution and output failures', () => {
   });
 
   it('invalid_output when execute() self-reports via the "invalid_output:" prefix', async () => {
-    const selfRejecting: SkillDefinition<{}, {}> = {
+    const selfRejecting: SkillDefinition<Record<string, never>, Record<string, never>> = {
       ...globalSkill,
       id: 'self_rejecting',
       execute: async () => {
@@ -141,7 +141,7 @@ describe('runSkill — execution and output failures', () => {
   });
 
   it('invalid_output — defense in depth — when execute() returns a value that fails the declared outputSchema without throwing', async () => {
-    const misbehaving: SkillDefinition<{}, { ok: true }> = {
+    const misbehaving: SkillDefinition<Record<string, never>, { ok: true }> = {
       ...globalSkill,
       id: 'misbehaving',
       execute: async () => ({ ok: false }) as any, // violates outputSchema's z.literal(true)

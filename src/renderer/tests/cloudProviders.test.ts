@@ -466,6 +466,10 @@ describe('provider-side model search — a model newer than the snapshot', () =>
     expect(merged).toHaveLength(1);
     expect(merged[0].toolCalling).toBe(true);
     expect(merged[0].canonicalSlug).toBe('a/b-2026');
+    // A record that states no price must not blank the price a prior record
+    // carried — the defect that made a provider-search hit "unprice" the model
+    // the user had already selected.
+    expect(merged[0].promptPerM).toBe(1.5);
   });
 });
 
@@ -576,12 +580,22 @@ describe('the $1,000,000/M defect', () => {
     expect(parseOpenRouterModel({ id: 'x', pricing: { prompt: '0', completion: '0' } })!.free).toBe(true);
   });
 
-  it('the parser no longer contains the sentinel, and the UI has an "unavailable" branch', () => {
+  it('the parser no longer contains the sentinel, and the UI tells the two unknown-price cases apart', () => {
     const catalog = readFileSync(join(LIB, 'cloudModelCatalog.ts'), 'utf8');
     // The exact call shape is gone (the doc comment may discuss it).
     expect(catalog).not.toMatch(/m\?\.pricing\?\.prompt \?\? '1'/);
+    // The price rendering moved into the picker component with the fix for the
+    // live defect: an un-hydrated id must NOT be rendered as "the provider
+    // published no pricing", because those are different facts.
+    const picker = readFileSync(
+      join(process.cwd(), 'src', 'renderer', 'components', 'settings', 'ModelPicker.tsx'),
+      'utf8',
+    );
+    expect(picker).toContain('modelPricingNotHydrated');
+    expect(picker).toContain('modelPricingNotPublished');
+    expect(picker).toContain('formatPricePerMillion');
     const settings = readFileSync(join(process.cwd(), 'src', 'renderer', 'pages', 'Settings.tsx'), 'utf8');
-    expect(settings).toContain('pricingUnavailableTag');
+    expect(settings).toContain('ModelPicker');
     expect(settings).toContain('deepseekPricingSummary');
   });
 });

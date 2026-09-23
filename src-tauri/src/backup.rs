@@ -305,6 +305,35 @@ pub fn companion_dir(backup_path: &str) -> std::path::PathBuf {
     parent.join(format!("{}-files", stem))
 }
 
+/// Write an envelope to disk through the ONE production writer.
+///
+/// Extracted from `export_backup` so the file the user actually gets is the
+/// file the drill tests: a drill that re-implemented the write ("serialize it
+/// pretty, drop a `.part` file, rename") would keep passing while the shipped
+/// path wrote something else. The two properties it exists for:
+///
+///   • atomic-ish: written to `<path>.part` and renamed, so an interrupted
+///     write cannot leave a truncated file where a good backup used to be;
+///   • flushed to disk (`sync_all`) before the rename, so the rename cannot
+///     publish a file whose contents are still in the page cache.
+pub fn write_backup_file(path: &str, data: &Value) -> Result<(), String> {
+    use std::io::Write;
+
+    let json_string =
+        serde_json::to_string_pretty(data).map_err(|e| format!("Failed to serialize backup: {}", e))?;
+    let tmp_path = format!("{}.part", path);
+    {
+        let mut file =
+            std::fs::File::create(&tmp_path).map_err(|e| format!("Failed to create backup file: {}", e))?;
+        file.write_all(json_string.as_bytes())
+            .map_err(|e| format!("Failed to write backup: {}", e))?;
+        file.sync_all()
+            .map_err(|e| format!("Failed to flush backup to disk: {}", e))?;
+    }
+    std::fs::rename(&tmp_path, path).map_err(|e| format!("Failed to finalise backup file: {}", e))?;
+    Ok(())
+}
+
 /// Copy `photos/` and `library/` out of the app data dir, next to the backup.
 pub fn export_files(app_data: &std::path::Path, backup_path: &str) -> FileCopySummary {
     let dest_root = companion_dir(backup_path);
@@ -1536,6 +1565,214 @@ mod restore_drill {
         );
 
         println!("[drill] PASS — the exported file restores completely and is idempotent");
+    }
+
+    /// THE FULL ROUND TRIP, THROUGH THE FILES THE APP ACTUALLY WRITES.
+    ///
+    /// The two drills above cover the in-memory round trip and a user-supplied
+    /// backup file. Neither produces one: 3.66.0's release notes recorded the
+    /// practical gap — "the exported-backup half was skipped because the
+    /// required input was not available" — so the artifact that leaves the app
+    /// was never proved to restore. This closes it end to end and automatically:
+    ///
+    ///   copy of a real DB → `collect` → `write_backup_file` (the SAME function
+    ///   `export_backup` calls) → the JSON **read back off disk** → `restore`
+    ///   into a fresh migrated database.
+    ///
+    /// It also asserts what a recovery must not lose: the lifecycle column v38
+    /// added, the register status distributions, communications and proposals
+    /// when the source has them, idempotency, zero rejections — and, last, that
+    /// the SOURCE file is byte-identical afterwards, because a drill that
+    /// mutates the copy it was pointed at teaches the wrong lesson.
+    ///
+    /// ```text
+    /// GNN_DRILL_DB=/path/to/copy.db cargo test backup::restore_drill -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "needs GNN_DRILL_DB pointing at a COPY of a real database"]
+    fn the_apps_own_export_writes_a_file_that_restores_completely() {
+        let Some(src) = open_source() else {
+            eprintln!("GNN_DRILL_DB not set — skipping");
+            return;
+        };
+        let source_path = std::env::var("GNN_DRILL_DB").unwrap();
+        let hash_before = std::fs::read(&source_path)
+            .map(|b| (b.len(), b.iter().fold(0u64, |acc, x| acc.wrapping_mul(31).wrapping_add(*x as u64))))
+            .expect("read the source copy");
+
+        let src_tables = table_names(&src);
+        let envelope = super::collect(&src).expect("collect");
+        let carried: Vec<String> = envelope["tables"].as_object().expect("tables").keys().cloned().collect();
+        let rows = envelope["rowCount"].as_u64().unwrap_or(0);
+        assert!(rows > 0, "a real database exported zero rows");
+        println!("[drill] exported {} tables / {} rows", carried.len(), rows);
+
+        // ── Write it exactly the way the app does, then read the FILE back ────
+        let dir = std::env::temp_dir().join(format!("gn-backup-drill-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create drill dir");
+        let backup_path = dir.join("gunnars-backup-drill.json");
+        let backup_str = backup_path.to_string_lossy().to_string();
+        super::write_backup_file(&backup_str, &envelope).expect("write through the production writer");
+
+        let raw = std::fs::read_to_string(&backup_path).expect("read the written file back");
+        assert!(
+            !std::path::Path::new(&format!("{}.part", backup_str)).exists(),
+            "the .part file was left behind — the rename did not happen"
+        );
+        let on_disk: serde_json::Value = serde_json::from_str(&raw).expect("parse the written file");
+        assert!(super::is_v2(&on_disk), "the writer did not produce a v2 envelope");
+
+        // The header must agree with the body OF THE FILE, not of the value that
+        // produced it — that is the whole point of reading it back.
+        let file_tables = on_disk["tables"].as_object().expect("tables");
+        let file_rows: u64 = file_tables
+            .values()
+            .map(|v| v.as_array().map(|a| a.len() as u64).unwrap_or(0))
+            .sum();
+        assert_eq!(
+            file_rows,
+            on_disk["rowCount"].as_u64().unwrap_or(0),
+            "the file's own header disagrees with its own body"
+        );
+        assert_eq!(file_tables.len() as u64, on_disk["tableCount"].as_u64().unwrap_or(0));
+        println!("[drill] the file on disk agrees with itself: {} tables / {} rows", file_tables.len(), file_rows);
+
+        // ── Restore it into a fresh, fully migrated database FILE ─────────────
+        let dst_path = dir.join("restored.db");
+        let _ = std::fs::remove_file(&dst_path);
+        let dst = Connection::open(&dst_path).expect("open a destination database");
+        crate::database::run_migrations(&dst).expect("migrate the destination");
+        dst.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+
+        let summary = super::restore(&dst, &on_disk).expect("restore");
+        println!(
+            "[drill] restored {} rows ({} already present, {} REJECTED)",
+            summary.inserted, summary.skipped, summary.failed
+        );
+        for f in &summary.failures {
+            println!("[drill]   rejected: {}", f);
+        }
+        assert_eq!(
+            summary.failed, 0,
+            "the restore REJECTED rows — a real recovery would lose them:\n  {}",
+            summary.failures.join("\n  ")
+        );
+        assert!(
+            summary.missing_tables.is_empty(),
+            "this build has no schema for: {:?}",
+            summary.missing_tables
+        );
+
+        // Per-table parity between the SOURCE COPY and the restored database.
+        let mut mismatches = Vec::new();
+        for t in &carried {
+            let before = count(&src, t);
+            let after = count(&dst, t);
+            if before != after {
+                mismatches.push(format!("{}: {} → {}", t, before, after));
+            } else if before > 0 {
+                println!("[drill]   {:<30} {} rows", t, before);
+            }
+        }
+        assert!(mismatches.is_empty(), "row counts changed across the round trip:\n  {}", mismatches.join("\n  "));
+
+        // ── The columns the release added must be carried, not defaulted ──────
+        if src_tables.iter().any(|t| t == "projects") {
+            let mut stmt = src
+                .prepare("SELECT COALESCE(lifecycle, '(null)'), COUNT(*) FROM projects GROUP BY 1 ORDER BY 1")
+                .expect("read source lifecycles");
+            let before: Vec<(String, i64)> = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            let mut stmt2 = dst
+                .prepare("SELECT COALESCE(lifecycle, '(null)'), COUNT(*) FROM projects GROUP BY 1 ORDER BY 1")
+                .expect("read restored lifecycles");
+            let after: Vec<(String, i64)> = stmt2
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            assert_eq!(before, after, "projects.lifecycle distribution changed across the round trip");
+            println!("[drill] projects.lifecycle preserved: {:?}", after);
+        }
+
+        // Register status distributions — verbatim, whatever vocabulary the live
+        // database happens to hold. Normalising one on the way through is how a
+        // register reads "0 open" on a project with live rows.
+        for (table, col) in [
+            ("rfis", "status"),
+            ("project_risks", "status"),
+            ("change_orders", "status"),
+            ("project_deliverables", "status"),
+            ("tasks", "status"),
+        ] {
+            if !carried.iter().any(|t| t == table) || count(&src, table) == 0 {
+                continue;
+            }
+            let mut stmt = src
+                .prepare(&format!("SELECT \"{}\", COUNT(*) FROM \"{}\" GROUP BY 1 ORDER BY 1", col, table))
+                .unwrap();
+            let before: Vec<(String, i64)> = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            let mut stmt2 = dst
+                .prepare(&format!("SELECT \"{}\", COUNT(*) FROM \"{}\" GROUP BY 1 ORDER BY 1", col, table))
+                .unwrap();
+            let after: Vec<(String, i64)> = stmt2
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            assert_eq!(before, after, "{}.{} distribution changed", table, col);
+            println!("[drill] {}.{} preserved: {:?}", table, col, after);
+        }
+
+        // Communications and proposals, when the source has them: the ledger's
+        // exactly-once identity lives in a UNIQUE index that a restore must not
+        // fight, and a proposal's dedupe key is what stops a re-analysis from
+        // raising the same decision twice.
+        for table in ["communications", "atlas_action_proposals", "entity_links", "atlas_activity"] {
+            if !carried.iter().any(|t| t == table) {
+                continue;
+            }
+            let n = count(&src, table);
+            assert_eq!(count(&dst, table), n, "{} lost rows in the round trip", table);
+            println!("[drill]   {:<30} {} rows", table, n);
+        }
+
+        // ── Restoring again changes nothing (except config singletons) ────────
+        let again = super::restore(&dst, &on_disk).expect("second restore");
+        let replaced: u64 = again
+            .tables
+            .iter()
+            .filter(|(t, _, _, _)| super::REPLACE_ON_RESTORE.contains(&t.as_str()))
+            .map(|(_, i, _, _)| *i)
+            .sum();
+        assert_eq!(
+            again.inserted - replaced,
+            0,
+            "a second restore inserted {} non-config rows — it is not idempotent",
+            again.inserted - replaced
+        );
+
+        // ── The source copy is untouched ──────────────────────────────────────
+        let hash_after = std::fs::read(&source_path)
+            .map(|b| (b.len(), b.iter().fold(0u64, |acc, x| acc.wrapping_mul(31).wrapping_add(*x as u64))))
+            .expect("re-read the source copy");
+        assert_eq!(hash_before, hash_after, "the drill modified the database it was pointed at");
+
+        // Clean up the scratch material this test created.
+        let _ = std::fs::remove_file(&backup_path);
+        let _ = std::fs::remove_file(&dst_path);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        println!(
+            "[drill] PASS — the app's own export restores completely, idempotently, with 0 rejected rows"
+        );
     }
 
     #[test]

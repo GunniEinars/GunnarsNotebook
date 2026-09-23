@@ -153,13 +153,45 @@ describe('the result is citable and honest', () => {
   it('says WHICH criteria found nothing, so the user can widen them', async () => {
     rows = [];
     const res = await run({ text: 'kaffi', sender: 'enginn', sinceDate: '2026-01-01' });
-    expect(res.content).toContain('No communications match');
-    expect(res.content).toContain('text "kaffi"');
-    expect(res.content).toContain('sender "enginn"');
-    expect(res.content).toContain('from 2026-01-01');
+    // The record has nothing, so the MAILBOX is searched too (3.66.1) — and
+    // this fixture's reader cannot answer, which is a FAILED READ, never
+    // "there is no such email". Both facts are stated.
+    expect(res.content).toMatch(/could NOT be searched|No communications match/);
+    expect(res.content).toContain('failed read');
     // Ambiguity between "nothing matched" and "could not look" is the honesty
-    // contract: this branch is the former and says so.
+    // contract: this branch is the latter and says so.
+    expect(res.content).toContain('Nothing was changed.');
+  });
+
+  it('searches the MAILBOX when the record has nothing, and says which found it', async () => {
+    rows = [];
+    // A reader that answers with an empty, COMPLETE walk: the honest "the
+    // mailbox has no such message", which an incomplete walk could not support.
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const original = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (channel: string, args: any) => {
+      if (channel === 'outlook_fetch_inbox') {
+        return { ok: true, messages: [], complete: true, truncated: false, incomplete: false, cursorTimeMs: 0, cursorEntryId: '' };
+      }
+      return original(channel, args);
+    });
+    const res = await toolExecutor.execute({ name: 'search_communications', args: { text: 'kaffi' } } as any);
+    invoke.mockImplementation(original);
+
+    expect(res.content).toContain('No communications match the criteria on record OR in the mailbox itself');
+    expect(res.content).toContain('the whole window was searched');
+    expect(res.content).toContain('Nothing was changed.');
+  });
+
+  it('says which criteria were applied when it searched only the record', async () => {
+    rows = [];
+    const res = await run({ kind: 'email', projectId: 'p-1' });
+    // No text/sender/subject criteria means no mailbox walk is warranted — a
+    // bare "list everything" must not become a bounded sweep of the mailbox.
+    expect(res.content).toContain('No communications match');
+    expect(res.content).toContain('kind email');
     expect(res.content).toContain('not been read yet');
+    expect(res.content).toContain('refresh the mailbox first');
   });
 
   it('reports a provider failure as a failure, not as an empty result', async () => {

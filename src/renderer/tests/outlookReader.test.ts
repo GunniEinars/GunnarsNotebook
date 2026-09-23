@@ -242,6 +242,54 @@ describe.skipIf(!isWindows)('scripts/outlook_inbox.ps1 paging', () => {
     },
     120_000,
   );
+
+  it(
+    'PROVIDER SEARCH: filters the window by text, sender and subject, token-wise and case-insensitively',
+    () => {
+      const rows: MailRow[] = [
+        { entryId: 'E-DRAIN', receivedAt: BASE, subject: 'Frárennsli við suðurhlið', body: 'Við skoðuðum frárennslið.', unread: true },
+        { entryId: 'E-STEYPA', receivedAt: BASE + MINUTE, subject: 'Steypa — spurning', body: 'Hvenær kemur steypan?', unread: true },
+        { entryId: 'E-ARKIS', receivedAt: BASE + 2 * MINUTE, subject: 'Fundargerð', body: 'Arkís sendi yfirferð.', unread: true },
+      ];
+      const fixture = writeMailFixture(dir, 'mail-search.json', rows);
+      const window = ['-SinceMs', String(BASE - MINUTE), '-UntilMs', String(BASE + 10 * MINUTE)];
+
+      const byText = runReader(INBOX, fixture, [...window, '-SearchText', 'frárennsli']);
+      expect(byText.count).toBe(1);
+      expect(String((byText.messages ?? [])[0].entryId)).toBe('E-DRAIN');
+      // Case-insensitive, and the participant's own name in the BODY matches too.
+      expect(runReader(INBOX, fixture, [...window, '-SearchText', 'FRÁRENNSLI']).count).toBe(1);
+      expect(runReader(INBOX, fixture, [...window, '-SearchText', 'arkís']).count).toBe(1);
+
+      // Token-wise: every word must appear, in any order, so a paraphrase finds
+      // the message rather than requiring the exact phrase.
+      expect(runReader(INBOX, fixture, [...window, '-SearchText', 'yfirferð arkís ']).count).toBe(1);
+      expect(runReader(INBOX, fixture, [...window, '-SearchText', 'arkís steypa']).count).toBe(0);
+
+      // Subject and sender are their own criteria.
+      expect(runReader(INBOX, fixture, [...window, '-SubjectText', 'steypa']).count).toBe(1);
+      expect(runReader(INBOX, fixture, [...window, '-SubjectText', 'fundargerð']).count).toBe(1);
+
+      // A search that matches nothing is empty and COMPLETE — the caller may
+      // report "the mailbox has no such message", which an incomplete walk
+      // could not support.
+      const none = runReader(INBOX, fixture, [...window, '-SearchText', 'hljóðeinangrun']);
+      expect(none.count).toBe(0);
+      expect(none.complete).toBe(true);
+      expect(none.windowCount).toBe(3); // still the whole window, nothing skipped
+
+      // A search still pages honestly: 2 matches through a 1-item page.
+      const p1 = runReader(INBOX, fixture, [...window, '-SearchText', 'e', '-MaxItems', '1']);
+      expect(p1.count).toBe(1);
+      expect(p1.truncated).toBe(true);
+      const p2 = runReader(INBOX, fixture, [
+        ...window, '-SearchText', 'e', '-MaxItems', '1',
+        '-CursorTimeMs', String(p1.cursorTimeMs), '-CursorEntryId', String(p1.cursorEntryId),
+      ]);
+      expect(String((p2.messages ?? [])[0].entryId)).not.toBe(String((p1.messages ?? [])[0].entryId));
+    },
+    120_000,
+  );
 });
 
 describe.skipIf(!isWindows)('scripts/outlook_calendar.ps1 paging', () => {

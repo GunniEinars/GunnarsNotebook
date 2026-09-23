@@ -3255,7 +3255,10 @@ The benchmark could not start on untrustworthy identity/pricing, so this landed 
 | `src/renderer/lib/routedChat.ts` | **One routed chat turn.** Never hand-write "cloud if configured, else local" again |
 | `src/renderer/lib/cloudProviderFactory.ts` | `getCloudServiceWithFallback()` — cloud-to-cloud-to-local. Keep unwrapped `getCloudService()` for single-provider tests/diagnostics only. `deepseek` is a first-class `CloudProvider` but is never APPENDED as another primary's fallback |
 | `src/renderer/lib/openAiStyleCore.ts` | The ONE OpenAI-compatible transport (request, SSE accumulation, tool-call sentinel, usage, empty-stream guard). `deepseek` and `openai-compatible` profiles ride it; never a second copy |
-| `src/renderer/lib/cloudModelCatalog.ts` | Model catalogue parse/order/cache for OpenRouter + Gemini + DeepSeek. **Exact before moving alias**, alias tagged, last-good retained, saved model always selectable |
+| `src/renderer/lib/cloudModelCatalog.ts` | Model catalogue parse/order/cache for OpenRouter + Gemini + DeepSeek. **Exact before moving alias**, alias tagged, last-good retained, saved model always selectable. 3.66.1: ONE canonical model object with both price directions, context, modalities and `metadataSource` — an un-hydrated row says so rather than claiming "pricing unavailable" |
+| `src/renderer/components/settings/ModelPicker.tsx` | **The ONE model-selection surface.** Popover + cmdk combobox with the search INSIDE the dropdown, searching the WHOLE catalogue and limiting only the render ("Show more"), plus a metadata card and an advanced manual-id disclosure. A raw id typed somewhere can no longer masquerade as a catalogue entry |
+| `src/renderer/lib/communications/providerSearch.ts` | **Provider-backed mailbox search** — the ledger is searched first; when it cannot answer, the same Outlook reader is walked with `-SearchText`/`-FromText`/`-SubjectText` over a bounded window, and what it finds is ingested through the SAME exactly-once path. Never advances the sync cursor, never interprets |
+| `src/renderer/components/ai/AtlasSourceLinks.tsx` | **Chat → source.** Extracts the `[id:…]` contract from an answer, asks the ONE ledger whether each id IS a communication, and opens the existing `CommunicationDetailDialog`. Renders nothing without a source; labels are subjects, never ids |
 | `scripts/benchmarks/atlas-cloud-models/` | The cloud-model benchmark: corpus (161 turns, 78 % Icelandic), deterministic scorer, report renderer. Live run behind `ATLAS_BENCH_LIVE=1`; never CI |
 | `ATLAS_CLOUD_MODEL_BENCHMARK_2026-09.md` | The benchmark report. Currently **live run pending provider keys** — the harness refuses to fabricate numbers |
 | `src-tauri/src/scheduled_backup.rs` | Automatic backups. A missed window runs at the next opportunity; failures are shown, not logged |
@@ -3535,3 +3538,216 @@ optional description, children, and `ui/switch`. All five now use it, so the dim
 hover, keyboard focus, disabled state and `role="switch"`/`aria-checked`/`<label htmlFor>` semantics
 are the primitive's rather than five copies' — and fixing "the one toggle the user noticed" would have
 left four to drift again, which is how it got that way.
+
+---
+
+## 3.66.1 — the corrective pass: reproduce in the BUILT app, then fix the source of truth
+
+3.66.0's own notes claimed the OpenRouter search was fixed. It was not, and the reason matters:
+**the fix had only ever been proved in helper tests.** `searchCatalog()` was correct — the live
+catalogue was fetched, `z-ai/glm-5.3-flash` was in it, and the pure function matched every spelling
+of it. The user, at the keyboard, could not find GLM, and the price of the model they finally
+selected read **"Verð ekki tiltækt"**. So this pass began by driving the REAL WebView2 application
+through WebDriver and typing into the REAL controls
+(`.e2e-tauri/settings-model-picker.mjs`), and only then opened the code.
+
+### What the built app actually did (measured, not inferred)
+
+Typing into the *filter field above the dropdown* worked — every one of `glm`, `GLM 5.3 Flash`,
+`glm-5.3-flash` narrowed the list to GLM models **with the provider's price attached**. The defect
+was in the other three things the section offered:
+
+1. **The picker itself could not be typed into.** It was a Radix `Select`, whose typeahead only
+   jumps to an item whose text *starts with* the keystrokes. Across 457 models, typing `glm` moves
+   the highlight and filters nothing — which a user reads as "GLM is not offered".
+2. **A second, unlabelled text field silently fabricated a model.** `or type a model id…` was a
+   controlled input bound straight to the store's model id, so every keystroke BECAME the selected
+   model. Typing `glm` there produced a catalogue entry called **`glm`** with no metadata; pasting
+   `z-ai/glm-5.3-flash` produced the right *label* (from the known-model map) and the same
+   **"Pricing unavailable"** — because the row was rebuilt from the id alone.
+3. **The selected model lost its price whenever it fell outside the filtered list.** The
+   "keep a saved model selectable" fallback re-created the current model as
+   `{ id, label, promptPerM: null }`, so *any* search query made an already-priced selection read as
+   unpriced. That is the exact "Verð ekki tiltækt" the user reported, on a model OpenRouter prices
+   at $0.15/M in / $0.50/M out.
+
+None of this was the 300-model window. The window was real (`z-ai/*` sorts past index 400, which is
+why scrolling never reached it) but the *search corpus was already the whole catalogue* — 3.66.0's
+own fix — and the failures lived in the interaction, not the corpus. **The lesson: a pure function
+passing is not a feature working. Drive the built app.**
+
+### The fix
+
+- **[`cloudModelCatalog.ts`](src/renderer/lib/cloudModelCatalog.ts) is ONE canonical model
+  representation**, used by browse, local search, provider search, saved settings, restart
+  hydration, price display and the model test: `id`, `label`, `author`, `free`,
+  `promptPerM`/`completionPerM` (both directions, USD/1M), `contextLength`, modalities,
+  `toolCalling` (live `supported_parameters`, `null` = the provider stated nothing),
+  `canonicalSlug`, and `metadataSource` (`provider` | `known` | `selected`).
+  **`metadataSource` is what makes an honest price possible**: a row that was never hydrated says
+  so, and only a row whose provider record carried no usable price is described that way. Four
+  states are kept apart — `0` (free), `null` (nothing stated), missing (not hydrated), invalid
+  (unparseable) — and `formatPricePerMillion` preserves significant digits rather than rounding
+  `$0.0625` up to `$0.063`. No `Intl`, for the `dateFormat.ts`/`currencyFormat.ts` reason.
+- **Search first, limit for rendering afterwards.** `rankCatalogMatches` scores the WHOLE
+  catalogue in tiers (exact id → exact label → raw substring → normalised phrase → author →
+  all-tokens → token prefixes → squashed), and `browseCatalog` applies the display window to the
+  RESULT. Separators and case collapse on both sides; **version dots do not** (`5.3` ≠ `53`), and
+  the squashed tier is length-gated at 4 so `g.l.m` does not match GLM.
+- **`ModelPicker.tsx` replaces the three stacked fields** with one labelled combobox
+  (Popover + cmdk `Command`, `shouldFilter={false}` so the ONE search implementation owns
+  matching): a search input *inside* the dropdown, keyboard navigation, **"Show more"** so the
+  entire catalogue is reachable without knowing what to type, and a metadata card showing the
+  provider's own input/output price, context and tool support. The raw id field moved behind an
+  **"Enter a model id manually"** disclosure, where typing an id can no longer masquerade as a
+  catalogue entry.
+- **Hydration**: a saved model that is not in the cache is resolved through the provider's own
+  search (`hydrateModelFromProvider`), merged into the catalogue, and rendered with its real price;
+  only a genuine provider miss leaves the row marked un-hydrated.
+- **Cache semantics are unchanged and still additive**: TTL, manual refresh, last-good retained on
+  failure, a provider search merges and never shrinks the list, and a stale reply cannot replace a
+  newer query (monotonic sequence, tested).
+- Guards: `modelPicker.test.tsx` (18 cases — a 420-model fixture with every `z-ai/*` entry past
+  position 300, all eight query forms, both prices, show-more, provider-search-only-when-needed,
+  stale-reply rejection, restart hydration) and the native
+  `.e2e-tauri/settings-model-picker.mjs`, which types character by character into the final binary.
+
+### Provider-backed mailbox search — the ledger is not the mailbox
+
+`search_communications` could only ever answer "what does Atlas already know?". *"Find the email
+Arkís sent me about the drainage issue three months ago"* is exactly the mail that was never
+ingested, so the honest-looking **"nothing matched"** was indistinguishable from "there is no such
+email" — the most misleading answer available.
+
+- The ledger is still searched FIRST. When it cannot answer, the search becomes a **bounded
+  provider read**: `scripts/outlook_inbox.ps1` gained `-SearchText`/`-FromText`/`-SubjectText`
+  (every whitespace-separated word must appear, ordinal case-insensitive), threaded through
+  `outlook_fetch_inbox` → `fetchInboxBatch` → **[`communications/providerSearch.ts`](src/renderer/lib/communications/providerSearch.ts)**.
+- **One reader, one ledger, one identity.** Found messages go through the SAME
+  `ingestInboxMessages`, so the same `(provider, externalId)` exactly-once rule applies: a message
+  found by search and later seen by the ordinary poll is ONE row, repeated searches create nothing,
+  and the result is read back from `communications` by id — the canonical row the evidence dialog
+  opens and a proposal cites.
+- **The sync cursor is not touched.** A search proves nothing about coverage; the coverage
+  invariant belongs to the catch-up state machine alone.
+- **Nothing is interpreted**, and the answer says so: "READ ONLY and NOT yet interpreted … no
+  project register was touched. Nothing was changed." A failed read is reported as a failed read,
+  never as an absence.
+- Guards: `outlookReader.test.ts` drives the real script's filters through `-FixturePath`, and
+  `communicationIntelligence.e2e.test.ts` E2E-18/19 prove find → ingest once → repeat → the later
+  poll still sees one row, with the source text intact.
+
+### Chat → source: "Skoða heimild"
+
+An answer that cited `[id:…]` could not be checked from the conversation — the evidence dialog was
+reachable from the proposal cards and the communications panel, and nowhere else.
+[`AtlasSourceLinks.tsx`](src/renderer/components/ai/AtlasSourceLinks.tsx) extracts the id contract,
+asks the ONE ledger whether each id **is** a communication (a task id resolves to nothing and
+renders nothing — the shape of the string is not trusted), and opens the EXISTING
+`CommunicationDetailDialog`. Labels are subjects, never raw ids; lookups are cached per session;
+nothing is rewritten, added to the prose, or invented. Mounted in both chat surfaces. Guard:
+`atlasSourceLinks.test.tsx`.
+
+### An unknown lifecycle FAILS CLOSED (reversed from 3.66.0)
+
+3.66.0 mapped an unrecognised `lifecycle` value to **Active**, by analogy with `taskStatus.ts`
+("losing a project off Atlas's board is worse than managing one extra"). The analogy is wrong on an
+**authority boundary**: an unknown value cannot be shown to mean "the user authorised Atlas to
+manage this project", so it must not grant that authority. A permissive default is the direction
+that corrupts records.
+
+- `projectLifecycle.ts` now separates `parseProjectLifecycle` (strict, `null` on anything else)
+  from `lifecycleOf`, which returns `'unknown'` for a present-but-unrecognised value.
+  **`null`/`''` still read as Active** — that is the NOT NULL DEFAULT and the v38 migration's own
+  contract for a legacy row, not a guess.
+- `projectAuthority()` groups `unknown` with frozen/closed for every permission and differs only in
+  the reason, so a new permission cannot accidentally be granted to an unrecognised state.
+  `canRead` stays true everywhere: the project remains readable, listed, filterable (a dedicated
+  **"Unknown state"** filter and a warning badge + banner), and *never managed*.
+- A diagnostic is logged once per offending row per session (`[ProjectLifecycle] Unrecognised
+  lifecycle value …`) from both the write gate and `list_projects`, because the alternative is
+  "Atlas silently stopped managing Ölgerðin".
+- Guards: `projectLifecycle.test.ts` (fail-closed vocabulary + diagnostic) and
+  `projectLifecycleAuthority.test.ts`, which injects `lifecycle: 'froze'` at the row the adapter
+  hands the app and proves every path refuses — write by id, write by name, create scoped through
+  the execution context — while reads and listings still work.
+- The NATIVE harness injects the same value at the true persistence layer (a restore of a
+  hand-edited backup, i.e. how such a value can actually enter) and asserts the app refuses to
+  manage the project.
+
+### Lifecycle-deferred evidence is reported as DEFERRED
+
+`reviewNow` counted a Frozen/Closed project's held-back evidence in the same `deferred` number as a
+not-yet-started meeting, and narrated both as *"future meeting(s) left until they start"* — so a
+deliberately deferred item read as unexplained unfinished work, with nowhere to look. The pipeline
+now tracks `deferredLifecycle` + `deferredLifecycleProjectIds` separately, and the review names the
+projects and states outright that the evidence is stored, will be interpreted on reactivation, and
+that this is not a failure. Guards: `reviewNow.test.ts`, E2E-15.
+
+### The backup drill now exports a real file
+
+Every backup test passed while the artifact the user actually gets was never proved to restore —
+3.66.0's notes recorded exactly that gap ("the exported-backup half was skipped"), and the drill's
+JSON arm needed a file nobody produced. `backup::write_backup_file` is now the ONE production
+writer (`.part` → `sync_all` → rename) that `export_backup` calls, and a third ignored drill runs
+the whole path against a **copy** of the real database:
+
+> `collect` → `write_backup_file` → **read the JSON back off disk** → restore into a fresh migrated
+> database → per-table parity, `projects.lifecycle` distribution, register status distributions,
+> communications/proposals/entity_links/activity counts, idempotent second restore, **zero rejected
+> rows**, and the source copy byte-identical afterwards.
+
+```bash
+GNN_DRILL_DB=/path/to/copy.db cargo test backup::restore_drill -- --ignored --nocapture --test-threads=1
+```
+
+### A partial list must never pass as the catalogue — found *after* the fix, by the acceptance run
+
+The first native acceptance run of 3.66.1 typed every query correctly, selected GLM 5.3 Flash
+with its real price, and then failed one assertion: **after leaving Settings and coming back, the
+model section showed "6 available"** instead of 458, the selected row fell back to a placeholder,
+and that placeholder claimed *"The provider published no usable pricing for this model"* about a
+model OpenRouter prices — the very sentence this release exists to delete, in a new disguise.
+
+One layer below the picker:
+
+- The picker hydrates a saved model **as soon as it mounts**, before the catalogue arrives. That
+  search hit OpenRouter's `?q=z-ai/glm-5.3-flash` and wrote a 5-entry cache entry **stamped
+  `Date.now()`** — i.e. a partial list claiming to be a fresh full catalogue.
+- The ordinary fetch that followed took the "cache is fresh" shortcut (no TTL check can tell the
+  difference) and returned those five models as everything the provider offers, for ten minutes.
+
+`CacheEntry.partial` fixes it: a search result may still be MERGED (additive, never shrinking), but
+it can never satisfy the freshness window, and an entry seeded by a search keeps `at = 0` unless a
+real catalogue read gave it one. `modelCatalogCache.test.ts` pins the exact sequence — and the
+"cold-cache search then ordinary fetch" case **failed with `expected 5 to be greater than 400`**
+before the fix, which is how the cause was confirmed rather than guessed.
+
+The placeholder was lying for the same reason in a second direction: `PriceRow` treated every
+non-`selected` row as a provider record. Only `metadataSource === 'provider'` may say "the provider
+published no usable pricing"; `known` (our own small verified map) and `selected` are
+**not hydrated yet**, and now say exactly that.
+
+**The lesson, twice in one release: a green helper test proves the function, not the interaction —
+and the acceptance run is the only thing that exercises the ORDER those functions run in.**
+
+### Lint is green, not "green except"
+
+The 15 ESLint errors 3.66.0 reported as pre-existing were real and are fixed (four `let`→`const`,
+one unescaped entity, six `{}` types in a test, one generator stub that fails before yielding —
+disabled with a comment that explains why the shape is the point). `npm run lint` exits 0 with
+0 errors; the 2,226 warnings are the repository's standing `no-explicit-any` count and are not
+suppressed. `npm run lint:ps1` stays clean: every PowerShell addition is ASCII.
+
+### Every Settings switch had no id — the label pointed at nothing
+
+The native acceptance harness asks the DOM for `role="switch"`, `aria-checked`, `data-state` AND
+the id, rather than trusting the component's source — and the id came back **empty on all six
+switches**. `ui/switch.tsx` destructured `id` out of props and then dropped it, so
+`SettingsToggleRow`'s `<label htmlFor>` (added in 3.66.0, documented as the reason the shared row
+is an accessibility improvement) associated with nothing: a click on the label did not toggle, and
+a screen reader announced an unnamed switch. Forwarded now, with `settingsToggleRow.test.tsx`
+asserting the id reaches the DOM and that the label resolves to the control. **The lesson is the
+same one 3.66.0 learned about the picker: a shared component that LOOKS right is not a component
+whose DOM is right.**
+

@@ -19,23 +19,70 @@
  *     good list with an error toast; the app's own saved model id was not
  *     guaranteed to stay selectable.
  *
- * The rules here are presentation and cache policy only — no key, no request
- * logic leaking into components (the fetchers stay next to their URLs, but the
- * PARSING, ORDERING and RETENTION are pure and unit-tested against a fixture
- * that mirrors the real OpenRouter response).
+ * ── THE 3.66.1 CORRECTION (measured in the BUILT app, not in a helper) ───────
+ *
+ * The 3.66.0 note above was correct about the *list*, and wrong about the
+ * *interaction*. Driving the real WebView2 app proved:
+ *
+ *  • Typing into the filter above the dropdown did search the whole catalogue —
+ *    so the search corpus was already right;
+ *  • the picker itself could not be typed into at all (a Radix `Select`
+ *    typeahead jumps to an item whose text STARTS with the keystrokes, and with
+ *    457 items that reads as "glm finds nothing"), which is what a user does;
+ *  • a second, unlabelled text field in the same 384 px card ("or type a model
+ *    id…") accepted anything and silently FABRICATED a catalogue entry with no
+ *    metadata, so `glm` became a phantom model called "glm" and pasting the full
+ *    slug produced the right label with **"Pricing unavailable"** — a lie about
+ *    a model OpenRouter prices at $0.15/M;
+ *  • the selected model's own row was rebuilt with `promptPerM: null` whenever
+ *    it fell outside the *filtered* list, so an ordinary search query made the
+ *    already-priced selection read as unpriced.
+ *
+ * One canonical representation now serves every path (browse, local search,
+ * provider search, saved settings, restart hydration, price display, the model
+ * test), and **metadata is never invented and never dropped**: a model that is
+ * in the catalogue keeps its provider record; a model that is not yet hydrated
+ * says so rather than claiming the provider published no price.
  *
  * Ordering rule: **exact models before aliases, then by id.** An alias can be
  * re-pointed upstream without the app noticing, which is precisely what a
  * benchmark must not tolerate; the picker says which is which.
  */
 
+/** Where a model row's metadata came from — the difference between "unknown" and "unpriced". */
+export type ModelMetadataSource =
+  /** The provider's own catalogue record. */
+  | 'provider'
+  /** The small verified map below (a provider that publishes no metadata). */
+  | 'known'
+  /** Typed by the user / restored from settings and not yet hydrated. */
+  | 'selected';
+
 export interface CloudModelOption {
   id: string;
   label: string;
+  /** The vendor half of the slug (`z-ai`), also used for author search. */
+  author: string;
   /** Free in BOTH directions — a model with free input and paid output is not free. */
   free: boolean;
-  /** USD per 1M input tokens, when the catalogue states it. */
+  /** USD per 1M input tokens, when the provider states it. `null` = not stated. */
   promptPerM: number | null;
+  /** USD per 1M output tokens, when the provider states it. `null` = not stated. */
+  completionPerM: number | null;
+  /**
+   * True when the provider's payload carried a pricing block whose numbers
+   * parsed. `false` means the metadata was never hydrated OR the provider
+   * publishes none — the UI must not present those as "the provider said it is
+   * unavailable", because those are different facts.
+   */
+  pricingStated: boolean;
+  /** Context window in tokens, when stated (OpenRouter publishes this). */
+  contextLength: number | null;
+  /** Input/output modalities, bounded, when stated. */
+  inputModalities: string[];
+  outputModalities: string[];
+  /** Bounded provider description, for the model summary card. */
+  description: string;
   /**
    * A moving alias (`~`-prefixed, or a `-latest` name) or a non-default routing
    * variant (`:batch`). Selectable, but never silently substituted for an exact
@@ -55,6 +102,8 @@ export interface CloudModelOption {
   toolCalling: boolean | null;
   /** The provider's pinned slug, when it publishes one (`canonical_slug`). */
   canonicalSlug?: string;
+  /** Provenance of the row — see `ModelMetadataSource`. */
+  metadataSource: ModelMetadataSource;
 }
 
 /** Why a model is a poor fit for Atlas, or null when nothing is known against it. */
@@ -72,32 +121,94 @@ export function isMovingAlias(id: string): boolean {
   return /(^|[-_.])latest($|[-_.])/i.test(bare);
 }
 
+/** The vendor half of an OpenRouter slug (`z-ai`), or `''`. */
+export function authorOf(id: string): string {
+  const raw = String(id ?? '');
+  return raw.includes('/') ? raw.split('/')[0] : '';
+}
+
+/**
+ * Parse one provider price into USD per 1M tokens.
+ *
+ * Four states, deliberately kept apart:
+ *   `0`          → a legitimate zero (a free model) — returns 0;
+ *   missing      → returns `null` (the caller decides what to say);
+ *   `null`/empty → `null`;
+ *   unparseable  → `null` (never NaN, never a fabricated number).
+ *
+ * The `?? '1'` sentinel this replaces turned a missing block into
+ * **$1,000,000/M** — the defect 3.65.2 fixed and this function pins.
+ */
+export function pricePerMillion(raw: unknown): number | null {
+  if (raw === undefined || raw === null) return null;
+  const text = String(raw).trim();
+  if (text === '') return null;
+  const value = Number.parseFloat(text);
+  if (!Number.isFinite(value) || value < 0) return null;
+  return value * 1_000_000;
+}
+
+/** A positively-stated price block, where every number parsed. */
+function pricingStatedIn(m: any): boolean {
+  const prompt = pricePerMillion(m?.pricing?.prompt);
+  const completion = pricePerMillion(m?.pricing?.completion);
+  return prompt !== null && completion !== null;
+}
+
+/**
+ * USD per 1M tokens, rendered deterministically — no `Intl`, for the same reason
+ * `dateFormat.ts` and `currencyFormat.ts` do not ask it: WebView2 can ship
+ * trimmed ICU data and `Intl.NumberFormat` then silently renders the machine's
+ * locale. Provider prices are quoted in dollars, so the symbol is `$`.
+ *
+ * Significant digits are PRESERVED rather than rounded to a fixed width
+ * (`$0.0625` stays `$0.0625`, not `$0.063`) and never fewer than two decimals
+ * (`$0.10`, `$1.20`) — rounding a price up is a wrong number on a settings
+ * screen, and `$0.1` reads as a typo.
+ */
+export function formatPricePerMillion(value: number | null): string {
+  if (value === null || !Number.isFinite(value) || value < 0) return '—';
+  const [whole, fractionRaw] = value.toFixed(6).split('.');
+  let fraction = (fractionRaw ?? '').replace(/0+$/, '');
+  while (fraction.length < 2) fraction += '0';
+  return `$${whole}.${fraction}`;
+}
+
 /** One catalogue entry from OpenRouter's `/api/v1/models` shape. */
 export function parseOpenRouterModel(m: any): CloudModelOption | null {
   const id = String(m?.id ?? '').trim();
   if (!id) return null;
-  // NEVER fabricate a price. This used to read `parseFloat(pricing?.prompt ?? '1')`
-  // — a sentinel meaning "$1 per token" — so any catalogue entry WITHOUT a
-  // pricing block rendered as **$1,000,000/M input**. That is exactly what the
-  // Settings screen showed for `deepseek-flash`, whose provider API publishes no
-  // pricing at all. Missing or unparseable pricing is now `null`, and the UI
-  // says "Pricing unavailable".
-  const prompt = m?.pricing?.prompt !== undefined ? parseFloat(String(m.pricing.prompt)) : Number.NaN;
-  const completion = m?.pricing?.completion !== undefined ? parseFloat(String(m.pricing.completion)) : Number.NaN;
-  const priced = Number.isFinite(prompt) && Number.isFinite(completion);
+  const prompt = pricePerMillion(m?.pricing?.prompt);
+  const completion = pricePerMillion(m?.pricing?.completion);
+  const stated = pricingStatedIn(m);
   // LIVE capability metadata. `supported_parameters` is the provider's own
   // statement about the model; `null` when the field is absent (a provider that
   // does not publish one is not a provider that said "no tools").
   const supported = Array.isArray(m?.supported_parameters) ? (m.supported_parameters as unknown[]).map(String) : null;
   const canonicalSlug = String(m?.canonical_slug ?? '').trim();
+  const context = Number(m?.context_length);
+  const inputModalities = Array.isArray(m?.architecture?.input_modalities)
+    ? (m.architecture.input_modalities as unknown[]).map(String).filter(Boolean)
+    : [];
+  const outputModalities = Array.isArray(m?.architecture?.output_modalities)
+    ? (m.architecture.output_modalities as unknown[]).map(String).filter(Boolean)
+    : [];
   return {
     id,
     label: String(m?.name || knownModelMetadata('openrouter', id)?.label || id),
-    free: priced && prompt === 0 && completion === 0,
-    promptPerM: priced ? prompt * 1_000_000 : null,
+    author: authorOf(id),
+    free: stated && prompt === 0 && completion === 0,
+    promptPerM: prompt,
+    completionPerM: completion,
+    pricingStated: stated,
+    contextLength: Number.isFinite(context) && context > 0 ? context : null,
+    inputModalities,
+    outputModalities,
+    description: String(m?.description ?? '').trim(),
     alias: isMovingAlias(id),
     toolCalling: supported ? supported.includes('tools') : null,
     ...(canonicalSlug ? { canonicalSlug } : {}),
+    metadataSource: 'provider',
   };
 }
 
@@ -145,6 +256,32 @@ export function knownModelMetadata(provider: CatalogProvider, id: string): Known
 }
 
 /**
+ * A row for a model id the catalogue does not currently hold — a saved model
+ * whose provider refresh failed, or an id the user typed. Marked `selected` so
+ * NO surface can claim the provider published (or withheld) a price for it:
+ * it has simply not been hydrated yet.
+ */
+export function placeholderModel(provider: CatalogProvider, id: string): CloudModelOption {
+  const known = knownModelMetadata(provider, id);
+  return {
+    id,
+    label: known?.label || id,
+    author: authorOf(id),
+    free: false,
+    promptPerM: null,
+    completionPerM: null,
+    pricingStated: false,
+    contextLength: null,
+    inputModalities: [],
+    outputModalities: [],
+    description: '',
+    alias: isMovingAlias(id),
+    toolCalling: null,
+    metadataSource: known ? 'known' : 'selected',
+  };
+}
+
+/**
  * Merge known metadata into a parsed catalogue: add what is missing, fill a raw
  * label, never replace a live record's own name or price.
  */
@@ -157,7 +294,7 @@ export function mergeKnownModels(provider: CatalogProvider, models: CloudModelOp
   const present = new Set(merged.map((m) => m.id));
   for (const [id, known] of Object.entries(KNOWN_MODEL_METADATA[provider] ?? {})) {
     if (!present.has(id)) {
-      merged.push({ id, label: known.label, free: false, promptPerM: null, alias: isMovingAlias(id), toolCalling: null });
+      merged.push({ ...placeholderModel(provider, id), label: known.label });
     }
   }
   return sortCatalog(merged);
@@ -174,14 +311,12 @@ export function parseDeepSeekCatalog(json: any): CloudModelOption[] {
         const id = String(m?.id ?? '').trim();
         if (!id) return null;
         return {
-          id,
+          ...placeholderModel('deepseek', id),
           label: knownModelMetadata('deepseek', id)?.label || id,
-          free: false,
           // DeepSeek publishes time-of-day pricing in its docs, not in this
           // endpoint; the UI shows the documented summary instead of a number
           // derived from nothing.
-          promptPerM: null,
-          alias: false,
+          metadataSource: knownModelMetadata('deepseek', id) ? 'known' : 'provider',
           // `/models` states ids only — a model with no stated capability is not
           // a model without tools, and DeepSeek's own models do call tools.
           toolCalling: null,
@@ -197,15 +332,16 @@ export function parseGeminiCatalog(json: any): CloudModelOption[] {
     ((json?.models ?? []) as any[])
       // Only models that can answer a chat turn.
       .filter((m: any) => (m?.supportedGenerationMethods || []).includes('generateContent'))
-      .map((m: any) => ({
+      .map((m: any) => {
         // Google returns "models/gemini-x"; the API wants the bare id.
-        id: String(m.name || '').split('/').pop() || '',
-        label: String(m.displayName || m.name || ''),
-        free: false,
-        promptPerM: null,
-        alias: false,
-        toolCalling: null,
-      }))
+        const id = String(m.name || '').split('/').pop() || '';
+        return {
+          ...placeholderModel('gemini', id),
+          id,
+          label: String(m.displayName || m.name || ''),
+          metadataSource: 'provider' as const,
+        };
+      })
       .filter((m) => m.id),
   );
 }
@@ -228,7 +364,7 @@ const DEFAULT_VISIBLE = 300;
  * `glm 5.3 flash` and `GLM5.3Flash` (dots are kept because `5.3` and `53` are
  * different models).
  */
-function normalizeModelText(text: string): string {
+export function normalizeModelText(text: string): string {
   return String(text ?? '')
     .toLowerCase()
     .replace(/[^a-z0-9.]+/g, ' ')
@@ -236,37 +372,103 @@ function normalizeModelText(text: string): string {
     .trim();
 }
 
+/** Separators collapsed entirely — `zai` ↔ `z-ai`, `glm53flash` ↔ `glm-5.3-flash`. */
+function squashModelText(text: string): string {
+  return normalizeModelText(text).replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * How well a record matches, as an ordered tier (lower is better), or `null`.
+ *
+ * The tiers exist so the picker can put the model a human actually named at the
+ * TOP of a 20-row result rather than wherever `Array.filter` happened to leave
+ * it:
+ *
+ *   0  exact id / canonical slug / display label
+ *   1  raw case-insensitive substring of the query in the id or label
+ *   2  normalised phrase containment (punctuation-insensitive)
+ *   3  the query names the author (`zai` → `z-ai`)
+ *   4  every query token appears somewhere
+ *   5  a token-prefix match (`glm 5.3 fl` → `glm 5.3 flash`)
+ *   6  fully squashed containment (last resort, shortest query length 3)
+ */
+export function rankTierOf(m: CloudModelOption, rawQuery: string): number | null {
+  const q = normalizeModelText(rawQuery);
+  if (!q) return 0;
+  const raw = String(rawQuery ?? '').trim().toLowerCase();
+
+  const idNorm = normalizeModelText(m.id);
+  const labelNorm = normalizeModelText(m.label);
+  const slugNorm = m.canonicalSlug ? normalizeModelText(m.canonicalSlug) : '';
+  const authorNorm = normalizeModelText(m.author);
+
+  // 0 — the user typed exactly this model.
+  if (idNorm === q || labelNorm === q || (slugNorm && slugNorm === q)) return 0;
+  if (raw && (m.id.toLowerCase() === raw || String(m.canonicalSlug ?? '').toLowerCase() === raw)) return 0;
+
+  // 1 — raw substring, so a query containing a character the tokeniser strips
+  // (a colon in `z-ai:glm`) still matches.
+  if (raw.length > 0 && (m.id.toLowerCase().includes(raw) || m.label.toLowerCase().includes(raw))) return 1;
+
+  // 2 — normalised phrase.
+  if (idNorm.includes(q) || labelNorm.includes(q) || (slugNorm && slugNorm.includes(q))) return 2;
+
+  // 3 — the author alone: `zai` IS `z-ai`, and naming the vendor is how people
+  // narrow a 450-model list.
+  const squashed = squashModelText(q);
+  if (authorNorm && squashed.length >= 2 && squashModelText(authorNorm) === squashed) return 3;
+
+  // 4 — every token present, in any order (`flash glm` finds GLM 5.3 Flash).
+  const tokens = q.split(' ').filter(Boolean);
+  if (tokens.length > 1) {
+    const haystack = `${idNorm} ${labelNorm} ${authorNorm} ${slugNorm}`;
+    if (tokens.every((t) => haystack.includes(t))) return 4;
+  }
+
+  // 5 — token prefixes, so an unfinished word still narrows.
+  if (tokens.length >= 1 && tokens.every((t) => t.length >= 2)) {
+    const words = `${idNorm} ${labelNorm} ${authorNorm} ${slugNorm}`.split(' ');
+    if (tokens.every((t) => words.some((w) => w.startsWith(t)))) return 5;
+  }
+
+  // 6 — squashed containment: `glm53flash` finds `glm-5.3-flash`. Deliberately
+  // last and length-gated at 4+, because it is the only tier that ignores the
+  // difference between `5.3` and `53` — and a 3-character squashed query like
+  // `g.l.m` must NOT match GLM, exactly as the pre-3.66 rule had it.
+  if (squashed.length >= 4) {
+    if (squashModelText(m.id).includes(squashed)) return 6;
+    if (squashModelText(m.label).includes(squashed)) return 6;
+  }
+
+  return null;
+}
+
 /** Does this entry match the query in ANY of the ways a person might type it? */
 export function modelMatchesQuery(m: CloudModelOption, rawQuery: string): boolean {
-  const q = normalizeModelText(rawQuery);
-  if (!q) return true;
-  if (normalizeModelText(m.id).includes(q)) return true;
-  if (normalizeModelText(m.label).includes(q)) return true;
-  // The author/provider half of a slug, so `z.ai` and `z ai` both find every
-  // Z.ai model. A bare `q` already matches the whole id, so this only widens.
-  const author = m.id.includes('/') ? m.id.split('/')[0] : '';
-  if (author && normalizeModelText(author).includes(q)) return true;
-  // The pinned slug, when the provider publishes one — `glm-5.3-flash` should
-  // find `z-ai/glm-5.3-flash-20260918` as well as the moving id.
-  if (m.canonicalSlug && normalizeModelText(m.canonicalSlug).includes(q)) return true;
-  // Separators COLLAPSED: `zai` finds `z-ai`, `glm53flash` finds `glm-5.3-flash`
-  // — while the dot stays significant one tier up, so `5.3` is never confused
-  // with `53` when the user actually typed the point.
-  const squashed = q.replace(/[^a-z0-9]/g, '');
-  if (squashed.length >= 3) {
-    const squash = (t: string) => normalizeModelText(t).replace(/[^a-z0-9]/g, '');
-    // The author alone: `zai` IS `z-ai`, and naming the vendor is how people
-    // narrow a 450-model list. Checked first because it is the narrowest rule.
-    if (author && squash(author) === squashed) return true;
-    if (squashed.length >= 4) {
-      if (squash(m.id).includes(squashed)) return true;
-      if (squash(m.label).includes(squashed)) return true;
-    }
+  return rankTierOf(m, rawQuery) !== null;
+}
+
+/**
+ * Rank the WHOLE catalogue for a query. The corpus is every model the app has —
+ * the display window is applied to the RESULT, never to the corpus.
+ */
+export function rankCatalogMatches(models: CloudModelOption[], query: string): CloudModelOption[] {
+  const q = String(query ?? '').trim();
+  if (!q) return [...models];
+  const scored: Array<{ m: CloudModelOption; tier: number; index: number }> = [];
+  for (let index = 0; index < models.length; index++) {
+    const tier = rankTierOf(models[index], q);
+    if (tier === null) continue;
+    scored.push({ m: models[index], tier, index });
   }
-  // Last resort: raw case-insensitive substring, so a query containing a
-  // character the tokeniser strips (a colon in `z-ai:glm`) still matches.
-  const raw = String(rawQuery ?? '').trim().toLowerCase();
-  return raw.length > 0 && (m.id.toLowerCase().includes(raw) || m.label.toLowerCase().includes(raw));
+  scored.sort((a, b) => {
+    if (a.tier !== b.tier) return a.tier - b.tier;
+    // Within a tier: an exact model beats an alias, then alphabetical id —
+    // the same ordering `sortCatalog` gives the unfiltered list.
+    if (a.m.alias !== b.m.alias) return a.m.alias ? 1 : -1;
+    return a.m.id.localeCompare(b.m.id);
+  });
+  return scored.map((s) => s.m);
 }
 
 /** What `browseCatalog` decided to show, and whether anything was withheld. */
@@ -283,19 +485,20 @@ export interface CatalogBrowse {
 /**
  * The list the picker shows.
  *
- * This exists because the old path returned `matches.slice(0, 300)` and said
- * nothing. OpenRouter's catalogue crossed 450 models, ids sort alphabetically,
- * and every `z-ai/*` model therefore sits past index 440 — so a user who opened
- * the dropdown and scrolled could never reach `z-ai/glm-5.3-flash`, and 155
- * models were withheld without a word. That read as "Atlas does not offer GLM".
+ * SEARCH FIRST, LIMIT FOR RENDERING AFTERWARDS. The window exists because 457
+ * `<Item>`s is a sluggish list; it must never define the corpus. Queries are
+ * answered from the ENTIRE catalogue and ranked, and only then cut to `limit`
+ * — the previous `matches.slice(0, 300)` said nothing and is why a user who
+ * scrolled could never reach `z-ai/glm-5.3-flash`.
  *
- * The window is kept (455 `<SelectItem>`s is a sluggish dropdown) but it is now
- * DISCLOSED, and typing searches the whole catalogue rather than the window.
+ * The caller grows `limit` for "Show more", so the whole catalogue stays
+ * reachable for someone who does not know what to search for; `truncated` and
+ * the counts tell them it is windowed.
  */
 export function browseCatalog(models: CloudModelOption[], query: string, limit = DEFAULT_VISIBLE): CatalogBrowse {
-  const matches = models.filter((m) => modelMatchesQuery(m, query));
+  const matches = rankCatalogMatches(models, query);
   return {
-    visible: matches.slice(0, limit),
+    visible: matches.slice(0, Math.max(1, limit)),
     matched: matches.length,
     total: models.length,
     truncated: matches.length > limit,
@@ -310,6 +513,16 @@ export function browseCatalog(models: CloudModelOption[], query: string, limit =
  */
 export function searchCatalog(models: CloudModelOption[], query: string, limit = DEFAULT_VISIBLE): CloudModelOption[] {
   return browseCatalog(models, query, limit).visible;
+}
+
+/** The catalogue entry for an id, exactly or case-insensitively. */
+export function findCatalogModel(models: CloudModelOption[], id: string): CloudModelOption | null {
+  const wanted = String(id ?? '').trim();
+  if (!wanted) return null;
+  const exact = models.find((m) => m.id === wanted);
+  if (exact) return exact;
+  const lower = wanted.toLowerCase();
+  return models.find((m) => m.id.toLowerCase() === lower) ?? null;
 }
 
 // ── Merging a remote search into the local catalogue ─────────────────────────
@@ -332,8 +545,20 @@ export function mergeCatalogOptions(
         ? {
             ...prior,
             ...m,
+            // A row that has not been hydrated in this response must not erase
+            // metadata an earlier one carried. Pricing is the case that matters:
+            // a bare id from a provider search would otherwise blank a price.
+            promptPerM: m.pricingStated ? m.promptPerM : prior.promptPerM,
+            completionPerM: m.pricingStated ? m.completionPerM : prior.completionPerM,
+            pricingStated: m.pricingStated || prior.pricingStated,
+            contextLength: m.contextLength ?? prior.contextLength,
+            description: m.description || prior.description,
+            label: m.label && m.label !== m.id ? m.label : prior.label,
             toolCalling: m.toolCalling ?? prior.toolCalling,
             canonicalSlug: m.canonicalSlug ?? prior.canonicalSlug,
+            inputModalities: (m.inputModalities ?? []).length ? m.inputModalities : prior.inputModalities,
+            outputModalities: (m.outputModalities ?? []).length ? m.outputModalities : prior.outputModalities,
+            metadataSource: m.metadataSource === 'provider' ? 'provider' : prior.metadataSource,
           }
         : m,
     );
@@ -386,7 +611,6 @@ export function modelDisplayName(provider: string, model: string): string {
   return id;
 }
 
-
 // ── Cache ────────────────────────────────────────────────────────────────────
 
 export type CatalogProvider = 'openrouter' | 'gemini' | 'deepseek';
@@ -396,6 +620,22 @@ interface CacheEntry {
   models: CloudModelOption[];
   /** True when this list is the last successful fetch, not a fresh one. */
   retained: boolean;
+  /**
+   * True when the list was seeded by a provider SEARCH rather than by reading
+   * the whole catalogue.
+   *
+   * Found in the BUILT app, and it is the same failure this release exists to
+   * fix, one layer down: the picker hydrates its saved model as soon as it
+   * mounts — before the catalogue arrives — and that search used to write a
+   * 5-entry cache stamped `Date.now()`. The ordinary fetch that followed then
+   * took the "cache is fresh" shortcut and returned those five models as the
+   * ENTIRE catalogue for ten minutes: an empty picker, a selected model that no
+   * longer resolved, and a false "the provider published no usable pricing".
+   *
+   * A partial list may still be merged (it is additive and never shrinks), but
+   * it can never satisfy the freshness window.
+   */
+  partial: boolean;
 }
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
@@ -469,13 +709,38 @@ export async function searchCloudCatalog(
   return fetchCatalogInternal(provider, { ...options, query: q });
 }
 
+/**
+ * Hydrate ONE model id that the current catalogue does not hold — a saved model
+ * after a provider refresh, or a model discovered upstream today. Asks the
+ * provider's own search for the exact id, merges the result into the cache, and
+ * returns the record when the provider knows it. `null` means the provider did
+ * not answer with that model, which is honest: the row stays `selected` and no
+ * price is claimed.
+ */
+export async function hydrateModelFromProvider(
+  provider: CatalogProvider,
+  id: string,
+  options: { key?: string; fetcher?: typeof fetch } = {},
+): Promise<CloudModelOption | null> {
+  const wanted = String(id ?? '').trim();
+  if (!wanted) return null;
+  // OpenRouter's search is the only provider-side model index this app uses;
+  // Gemini's list is complete and DeepSeek's is tiny, so their cache is the
+  // whole truth and a miss is a real miss.
+  if (provider !== 'openrouter') return null;
+  const res = await searchCloudCatalog(provider, wanted, options);
+  return findCatalogModel(res.models, wanted);
+}
+
 async function fetchCatalogInternal(
   provider: CatalogProvider,
   options: { key?: string; fetcher?: typeof fetch; force?: boolean; query: string },
 ): Promise<CatalogResult> {
   const cached = cache.get(provider);
   const isSearch = options.query.length > 0;
-  if (!isSearch && !options.force && cached && Date.now() - cached.at < CACHE_TTL_MS) {
+  // A PARTIAL (search-seeded) cache is never "fresh": only a full catalogue read
+  // may answer the freshness question. See `CacheEntry.partial`.
+  if (!isSearch && !options.force && cached && !cached.partial && Date.now() - cached.at < CACHE_TTL_MS) {
     return { models: cached.models, fresh: false, retained: false, error: null };
   }
 
@@ -500,13 +765,20 @@ async function fetchCatalogInternal(
     // honestly at the API if upstream no longer serves it.
     const models = mergeKnownModels(provider, parsed);
     if (isSearch) {
-      // A search result is ADDITIVE. It must not shrink the picker, and its
-      // `at` stamp must not claim the full catalogue was just re-read.
+      // A search result is ADDITIVE. It must not shrink the picker, and it must
+      // not claim the full catalogue was just re-read: the entry stays PARTIAL
+      // and keeps whatever timestamp the last real read gave it (0 when there
+      // has never been one), so it can never satisfy the freshness window.
       const merged = mergeCatalogOptions(cached?.models ?? [], models);
-      cache.set(provider, { at: cached?.at ?? Date.now(), models: merged, retained: false });
+      cache.set(provider, {
+        at: cached && !cached.partial ? cached.at : 0,
+        models: merged,
+        retained: false,
+        partial: true,
+      });
       return { models: merged, fresh: true, retained: false, error: null };
     }
-    cache.set(provider, { at: Date.now(), models, retained: false });
+    cache.set(provider, { at: Date.now(), models, retained: false, partial: false });
     return { models, fresh: true, retained: false, error: null };
   } catch (e) {
     const reason = redactForDisplay(e instanceof Error ? e.message : String(e), options.key);

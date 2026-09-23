@@ -271,6 +271,11 @@ describe('getCloudServiceWithFallback — one bounded retry for transient faults
       yield 'gem-chunk-1';
       yield 'gem-chunk-2';
     });
+    // A provider that fails on the REQUEST, before yielding anything — which is
+    // the only shape that may fall back without splicing two providers' output
+    // together. `require-yield` is wrong for this stub: the point IS that no
+    // chunk is produced before the failure.
+    // eslint-disable-next-line require-yield
     openRouter.streamChat.mockImplementation(async function* () {
       throw new Error('OpenRouter model error (finish_reason=error): "unknown"');
     });

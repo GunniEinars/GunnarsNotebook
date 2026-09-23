@@ -30,4 +30,29 @@ Object.defineProperty(window, '__TAURI__', {
   writable: true,
 });
 
+// ── Browser APIs jsdom does not implement, needed by the Radix primitives and
+// cmdk that the real components are built from. Without these, rendering a
+// Popover-based component throws "ResizeObserver is not defined" and the test
+// fails for a reason that has nothing to do with the component.
+if (!('ResizeObserver' in globalThis)) {
+  class ResizeObserverStub {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  Object.defineProperty(globalThis, 'ResizeObserver', { value: ResizeObserverStub, writable: true });
+}
+if (!Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {};
+}
+if (!Element.prototype.hasPointerCapture) {
+  Element.prototype.hasPointerCapture = () => false;
+}
+if (!Element.prototype.releasePointerCapture) {
+  Element.prototype.releasePointerCapture = () => {};
+}
+if (!Element.prototype.setPointerCapture) {
+  Element.prototype.setPointerCapture = () => {};
+}
+
 

@@ -42,6 +42,7 @@ import { useNotebookResultStore } from '../../store/useNotebookResultStore';
 import { useDebugStore, RequestRoute, RequestMode } from '../../store/useDebugStore';
 import { KnowledgeBaseDocument } from '@/shared/types';
 import { ConfirmDialog } from '../ui/confirm-dialog';
+import { AtlasSourceLinks } from '../ai/AtlasSourceLinks';
 
 import { useAiConversationStore } from '../../store/useAiConversationStore';
 
@@ -1656,6 +1657,11 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                         ? formatMessageWithCitations(message.content, message.documentReferences)
                         : message.content}
                     </div>
+
+                    {/* An answer that cites a recorded communication gets the
+                        same click as the global chat: straight into the one
+                        evidence dialog. Renders nothing without a source. */}
+                    {message.role === 'assistant' && <AtlasSourceLinks content={message.content} />}
 
                     {/* Display generated image if present */}
                     {message.metadata?.imagePath && (

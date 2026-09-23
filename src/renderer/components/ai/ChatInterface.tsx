@@ -35,6 +35,7 @@ import type { ToolCall } from '@/shared/types';
 import { useAiConversationStore } from '../../store/useAiConversationStore';
 import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
 import { ApprovalCard } from './ApprovalCard';
+import { AtlasSourceLinks } from './AtlasSourceLinks';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { MODELS } from '../../lib/models';
 import { formatTime } from '../../lib/dateFormat';
@@ -781,6 +782,13 @@ export function ChatInterface() {
               >
                 <CardContent className="p-3">
                   <p className="text-sm whitespace-pre-wrap">{message.content}</p>
+
+                  {/* The provenance half of an answer: an id the answer cites
+                      that resolves to a recorded communication gets a click
+                      straight into the SAME evidence dialog the proposal cards
+                      and the communications panel use. Renders nothing when
+                      there is no source to show. */}
+                  {message.role === 'assistant' && <AtlasSourceLinks content={message.content} />}
 
                   {/* Atlas asked for a decision while the user was at their desk */}
                   {typeof message.metadata?.approvalId === 'string' && (

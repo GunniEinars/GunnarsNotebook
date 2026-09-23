@@ -52,6 +52,17 @@
 export const PROJECT_LIFECYCLE_STATES = ['active', 'frozen', 'closed'] as const;
 export type ProjectLifecycleState = (typeof PROJECT_LIFECYCLE_STATES)[number];
 
+/**
+ * What reading the lifecycle column can produce.
+ *
+ * `unknown` is NOT a fourth state a project can be put into — the command
+ * refuses anything outside the three (see `project_lifecycle_set`). It is the
+ * outcome for a value that is present but unrecognised: a typo written straight
+ * into the column, a value from a future vocabulary this build does not know,
+ * or a hand-edited backup. It is read-only and unmanageable, never Active.
+ */
+export type ProjectLifecycleOutcome = ProjectLifecycleState | 'unknown';
+
 /** A new project, and every project that predates schema v38, is Active. */
 export const DEFAULT_PROJECT_LIFECYCLE: ProjectLifecycleState = 'active';
 
@@ -73,23 +84,64 @@ export interface LifecycleCarrier {
 /**
  * Read the lifecycle off a row.
  *
- * `on-hold`/`on_hold` are the same project-status spellings the boot migration
- * folds; they are NOT lifecycle values and never have been. An unrecognised
- * value is Active — see the fail-safe note above — with one exception: the two
- * states this module owns are matched on a trimmed lowercase form so a hand-
- * written `'Frozen'` still freezes rather than silently managing.
+ * ── FAIL-CLOSED, CORRECTED IN 3.66.1 ────────────────────────────────────────
+ *
+ * 3.66.0 mapped an unrecognised value to Active, reasoning by analogy with
+ * `taskStatus.ts` ("losing a project off Atlas's board is worse than managing
+ * one extra"). The analogy is wrong HERE, because this is not a display
+ * predicate — it is an AUTHORITY boundary. An unknown value cannot be shown to
+ * mean "the user authorised Atlas to manage this project", so it must not grant
+ * that authority. A default that grants permission is the permissive direction,
+ * and it is the one that can silently corrupt a contractual record.
+ *
+ * The fail-safe direction is therefore inverted for this module, deliberately:
+ *
+ *   • `null` / `undefined` / `''` → **active**. The column is NOT NULL with an
+ *     `active` default and the v38 migration normalises empty values, so this is
+ *     the migration's own contract for a legacy row — not a guess.
+ *   • `frozen` / `closed` (any case, trimmed) → that state.
+ *   • anything else, including a typo → **unknown**: readable, visible for
+ *     recovery, and never managed.
+ *
+ * The asymmetry still protects the user: an unknown value renders a warning
+ * badge and refuses Atlas's writes, so the project is never silently dropped
+ * from the app — it is simply not TOUCHED until a human sets it.
  */
-export function normalizeProjectLifecycle(raw: string | null | undefined): ProjectLifecycleState {
+export function parseProjectLifecycle(raw: string | null | undefined): ProjectLifecycleState | null {
   const value = String(raw ?? '')
     .trim()
     .toLowerCase();
-  if (value === 'frozen') return 'frozen';
-  if (value === 'closed') return 'closed';
-  return 'active';
+  if (value === 'active' || value === 'frozen' || value === 'closed') return value;
+  return null;
 }
 
-export function lifecycleOf(project: LifecycleCarrier | null | undefined): ProjectLifecycleState {
-  return normalizeProjectLifecycle(project?.lifecycle);
+export function lifecycleOf(project: LifecycleCarrier | null | undefined): ProjectLifecycleOutcome {
+  const text = String(project?.lifecycle ?? '').trim();
+  // Absent/empty is the schema's own default, not an unrecognised value.
+  if (text === '') return 'active';
+  return parseProjectLifecycle(text) ?? 'unknown';
+}
+
+/** The row holds a lifecycle value this build does not recognise. */
+export function hasUnknownLifecycle(project: LifecycleCarrier | null | undefined): boolean {
+  return lifecycleOf(project) === 'unknown';
+}
+
+/**
+ * The diagnostic for an unrecognised value — what it was, and what it means.
+ * `''` when the value is recognised, so a caller can use it as a guard.
+ *
+ * Written for the in-app log: a typo'd column is otherwise invisible (the
+ * project simply stops being managed), and "Atlas silently stopped managing
+ * Ölgerðin" is exactly the kind of failure that must be answerable.
+ */
+export function lifecycleDiagnostic(project: LifecycleCarrier | null | undefined, label?: string): string {
+  if (!hasUnknownLifecycle(project)) return '';
+  const named = label ? `"${label}"` : 'a project';
+  return (
+    `Unrecognised lifecycle value ${JSON.stringify(String(project?.lifecycle ?? ''))} on ${named} — ` +
+    `Atlas will not manage it until it is set to active, frozen or closed.`
+  );
 }
 
 export function isFrozenProject(project: LifecycleCarrier | null | undefined): boolean {
@@ -137,7 +189,7 @@ export function manageableProjects<T extends LifecycleCarrier>(projects: T[] | n
 // ── The policy ───────────────────────────────────────────────────────────────
 
 export interface ProjectAuthority {
-  state: ProjectLifecycleState;
+  state: ProjectLifecycleOutcome;
   /** Always true. Reading a frozen or closed project is legitimate. */
   canRead: boolean;
   /** May Atlas manage the project — observe it, act on it, advance its work. */
@@ -150,12 +202,22 @@ export interface ProjectAuthority {
   canMissionExecute: boolean;
   /** Why not, in the user's language-neutral terms; `''` when nothing blocks. */
   reason: string;
+  /**
+   * True only for an unrecognised stored value. Kept apart from the three
+   * states because the remedy differs: a human has to set the column, and the
+   * surfaces say so.
+   */
+  unknownLifecycle: boolean;
 }
 
 /**
  * The one authority decision. Derives every permission from the same two facts,
  * which is the point: `canApplyMutation` cannot drift away from `canManage`
  * because neither is computed independently.
+ *
+ * UNKNOWN FAILS CLOSED — it is grouped with frozen/closed for every permission
+ * and only differs in the reason, so a new permission added here cannot
+ * accidentally be granted to an unrecognised state.
  */
 export function projectAuthority(project: LifecycleCarrier | null | undefined): ProjectAuthority {
   const state = lifecycleOf(project);
@@ -168,6 +230,7 @@ export function projectAuthority(project: LifecycleCarrier | null | undefined): 
       canApplyMutation: false,
       canMissionExecute: false,
       reason: 'frozen',
+      unknownLifecycle: false,
     };
   }
   if (state === 'closed') {
@@ -179,6 +242,20 @@ export function projectAuthority(project: LifecycleCarrier | null | undefined): 
       canApplyMutation: false,
       canMissionExecute: false,
       reason: 'closed',
+      unknownLifecycle: false,
+    };
+  }
+  if (state === 'unknown') {
+    // The authority boundary. An unrecognised value never authorises anything.
+    return {
+      state,
+      canRead: true,
+      canManage: false,
+      canCreateProposal: false,
+      canApplyMutation: false,
+      canMissionExecute: false,
+      reason: 'unknown',
+      unknownLifecycle: true,
     };
   }
   if (isTerminalProjectStatus(project?.status)) {
@@ -193,6 +270,7 @@ export function projectAuthority(project: LifecycleCarrier | null | undefined): 
       canApplyMutation: false,
       canMissionExecute: false,
       reason: 'finished',
+      unknownLifecycle: false,
     };
   }
   return {
@@ -203,6 +281,7 @@ export function projectAuthority(project: LifecycleCarrier | null | undefined): 
     canApplyMutation: true,
     canMissionExecute: true,
     reason: '',
+    unknownLifecycle: false,
   };
 }
 
@@ -229,6 +308,10 @@ export function lifecycleRefusal(reason: string, projectName?: string): string {
       return `${named} is closed — Atlas does not manage it and cannot change project state. Reopen the project first. Nothing was changed.`;
     case 'finished':
       return `${named} is finished (archived, completed or cancelled) — Atlas does not manage it and cannot change project state. Nothing was changed.`;
+    case 'unknown':
+      // Not "it is frozen" — the value is unrecognised, and saying otherwise
+      // would be inventing a state the user never set.
+      return `${named} has an unrecognised project state, so Atlas does not manage it and cannot change anything. Set it to Active, Frozen or Closed on the project page, then ask again. Nothing was changed.`;
     default:
       return `${named} is not open for Atlas management. Nothing was changed.`;
   }
@@ -258,12 +341,16 @@ export function blockProjectMutation(
 // ── Presentation ─────────────────────────────────────────────────────────────
 
 /** i18n key for the lifecycle badge. Full `ns:key` form (the LOOKUP_MAP shape). */
-export function lifecycleLabelKey(state: ProjectLifecycleState): string | null {
+export function lifecycleLabelKey(state: ProjectLifecycleOutcome): string | null {
   switch (state) {
     case 'frozen':
       return 'project:lifecycleFrozen';
     case 'closed':
       return 'project:lifecycleClosed';
+    case 'unknown':
+      // An unrecognised value MUST be visible: it is the only way a user finds
+      // out why Atlas stopped managing a project.
+      return 'project:lifecycleUnknown';
     case 'active':
     default:
       // Active is the ordinary state and is NOT badged on every card — a badge
@@ -273,12 +360,14 @@ export function lifecycleLabelKey(state: ProjectLifecycleState): string | null {
 }
 
 /** Badge variant per state, matching the register badge vocabulary. */
-export function lifecycleBadgeVariant(state: ProjectLifecycleState): 'default' | 'secondary' | 'outline' | 'destructive' {
+export function lifecycleBadgeVariant(state: ProjectLifecycleOutcome): 'default' | 'secondary' | 'outline' | 'destructive' {
   switch (state) {
     case 'frozen':
       return 'secondary';
     case 'closed':
       return 'outline';
+    case 'unknown':
+      return 'destructive';
     case 'active':
     default:
       return 'default';

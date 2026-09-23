@@ -1,9 +1,23 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.62.1
-**Last Updated:** 2026-09-21
+**Version:** 3.66.1
+**Last Updated:** 2026-09-23
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2,100/2,100 across 112 files (1 skipped) · `lint:ps1` clean · release build PASS via `build.ps1` · all FIVE native harnesses PASS (`atlas-e2e` 24 scenarios; `cloud-seam-regression`; plus continuity, recovery and IPC-contract checks in the smoke gate)
+**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2,598/2,598 across 146 files (5 skipped) · Rust 158/158 · `lint:ps1` clean · eslint 0 errors · restore drills 4/4 against a COPY of the live database (now including the app's own export writer) · release build PASS via `build.ps1` · native model-picker acceptance PASS against the built binary
+
+> **v3.66.1 (2026-09-23) — the corrective pass: prove it in the BUILT app, then fix the source of
+> truth.** The OpenRouter fix in 3.66.0 was certified by helper tests and disproved by a user at the
+> keyboard. Driving the real WebView2 app found the causes: the picker could not be typed into
+> (Radix `Select` typeahead jumps rather than filters), a second unlabelled field fabricated a
+> catalogue entry from whatever was typed, and the selected model lost its real price whenever it
+> fell outside the filtered list — the "Verð ekki tiltækt" on a model OpenRouter prices. One
+> canonical model object now serves browse, search, provider search, saved settings, restart
+> hydration and the model test, with `metadataSource` keeping "not hydrated" apart from "no price
+> published". Alongside it: provider-backed **mailbox search** for mail that was never ingested
+> (same reader, same exactly-once ledger), **chat → source** ("Heimildir" opens the existing evidence
+> dialog), an unrecognised project lifecycle **fails closed** (readable, visible, never managed),
+> lifecycle-deferred evidence reported as deliberately deferred, and the backup drill now exercises
+> the writer the app actually uses. Details: `docs/BUILD_STATUS.md` and `AGENTS.md` → 3.66.1.
 
 > **v3.62.1 (2026-09-21) — product polish: the user does not lose their place.** A patch release fixing
 > one root cause behind three symptoms. The Dashboard, the project page and the deliverables register

@@ -84,6 +84,7 @@ import {
   Archive,
   MoreHorizontal,
   Snowflake,
+  AlertTriangle,
 } from 'lucide-react';
 import { ProjectLifecycleBadge, ProjectLifecycleMenuItems } from '../components/project/ProjectLifecycleActions';
 import { lifecycleOf } from '../lib/projectLifecycle';
@@ -551,13 +552,17 @@ export function ProjectDetail() {
             >
               {lifecycleOf(project) === 'frozen' ? (
                 <Snowflake className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
+              ) : lifecycleOf(project) === 'unknown' ? (
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
               ) : (
                 <Archive className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
               )}
               <span>
                 {lifecycleOf(project) === 'frozen'
                   ? t('project:lifecycleFrozenBanner')
-                  : t('project:lifecycleClosedBanner')}
+                  : lifecycleOf(project) === 'unknown'
+                    ? t('project:lifecycleUnknownBanner')
+                    : t('project:lifecycleClosedBanner')}
               </span>
             </div>
           )}

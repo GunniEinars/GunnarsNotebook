@@ -18,9 +18,11 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
+import { appWarn } from '../store/useLogStore';
 import type { Project } from './bindings';
 import {
   blockProjectMutation,
+  lifecycleDiagnostic,
   projectAuthority,
   type ProjectAuthority,
 } from './projectLifecycle';
@@ -33,17 +35,57 @@ export interface AuthorityRefusal {
   metadata: { notApplied: true };
 }
 
+/**
+ * An unrecognised lifecycle value is diagnosed ONCE per project per session.
+ *
+ * The refusal itself is per-action and always shown; the LOG line would
+ * otherwise repeat on every read and write of the same row, which is how a real
+ * warning gets scrolled away. Keyed on the project id AND the offending value,
+ * so a value that changes is reported again.
+ */
+const reportedLifecycleValues = new Map<string, string>();
+
+export function __resetLifecycleDiagnostics(): void {
+  reportedLifecycleValues.clear();
+}
+
+function reportUnknownLifecycle(project: Project | null): void {
+  if (!project) return;
+  const diagnostic = lifecycleDiagnostic(project, String(project.name ?? ''));
+  if (!diagnostic) return;
+  const key = String(project.id);
+  const value = String(project.lifecycle ?? '');
+  if (reportedLifecycleValues.get(key) === value) return;
+  reportedLifecycleValues.set(key, value);
+  appWarn('[ProjectLifecycle]', diagnostic);
+}
+
+/**
+ * Diagnose a whole LIST of rows.
+ *
+ * The write gate alone would only ever report a project the user happened to
+ * write to — so the project a typo actually froze would stay silent until an
+ * action was refused. `list_projects` is where a user (and the model) sees the
+ * portfolio, so it reports there too; the per-project/value dedup keeps it to
+ * one line per offending row per session.
+ */
+export function reportLifecycleDiagnostics(rows: Array<Project | null | undefined> | null | undefined): void {
+  for (const row of rows ?? []) reportUnknownLifecycle((row as Project) ?? null);
+}
+
 /** Read one project row. Returns null when it does not exist. */
 export async function loadProject(projectId: string | null | undefined): Promise<Project | null> {
   const id = String(projectId ?? '').trim();
   if (!id) return null;
   try {
     const project = await tauriAdapter.invoke<Project | null>('project:get', id);
+    reportUnknownLifecycle(project ?? null);
     return project ?? null;
   } catch {
-    // A read failure is NOT "the project is fine". Treat it as unknown, which
-    // `projectAuthority` reads as Active — the same asymmetry the vocabulary
-    // uses, so a database hiccup cannot lock a user out of their own project.
+    // A read failure is NOT "the project is fine" and NOT "the lifecycle is
+    // unknown" — it is a missing answer, and it cannot be acted on. A failed
+    // read therefore proceeds (a database hiccup must not lock a user out of
+    // their own project); a READ value that is unrecognised does not.
     return null;
   }
 }

@@ -158,7 +158,7 @@ export function AtlasCommitmentsSection() {
       {state === 'error' && (
         <div className="flex items-start gap-1.5 rounded-lg border border-red-500/30 bg-red-500/5 p-2.5">
           <AlertCircle className="h-3.5 w-3.5 text-red-400 mt-0.5 shrink-0" />
-          <p className="text-xs text-red-300">Could not load Atlas's scheduled commitments.</p>
+          <p className="text-xs text-red-300">Could not load Atlas&apos;s scheduled commitments.</p>
         </div>
       )}
 

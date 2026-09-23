@@ -279,6 +279,11 @@ export async function fetchInboxBatch(request: InboxBatchRequest): Promise<Inbox
       cursorTimeMs: request.cursorTimeMs,
       cursorEntryId: request.cursorEntryId,
       unreadOnly: false,
+      // Provider-side search filters (omitted for an ordinary window read).
+      ...(request.searchText?.trim() ? { searchText: request.searchText.trim() } : {}),
+      ...(request.fromText?.trim() ? { fromText: request.fromText.trim() } : {}),
+      ...(request.subjectText?.trim() ? { subjectText: request.subjectText.trim() } : {}),
+      ...(request.maxScan ? { maxScan: request.maxScan } : {}),
     });
     if (!raw || raw.ok !== true) {
       return { ok: false, reason: raw?.reason ?? 'the Outlook reader returned nothing', ...empty };

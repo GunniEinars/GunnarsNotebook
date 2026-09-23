@@ -1,6 +1,6 @@
-import { useState } from 'react';
+﻿import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Archive, PlayCircle, Snowflake, Unlock } from 'lucide-react';
+import { Archive, PlayCircle, Snowflake, AlertTriangle, Unlock } from 'lucide-react';
 
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
@@ -46,6 +46,8 @@ export function ProjectLifecycleBadge({ project }: { project: Project }) {
     >
       {state === 'frozen' ? (
         <Snowflake className="h-3 w-3" aria-hidden="true" />
+      ) : state === 'unknown' ? (
+        <AlertTriangle className="h-3 w-3" aria-hidden="true" />
       ) : (
         <Archive className="h-3 w-3" aria-hidden="true" />
       )}

@@ -34,6 +34,8 @@ function pipelineResult(overrides: Partial<CommunicationIntelligenceResult> = {}
     analyzed: 0,
     analysisFailed: 0,
     deferred: 0,
+    deferredLifecycle: 0,
+    deferredLifecycleProjectIds: [],
     rearmed: 0,
     proposalsCreated: 0,
     proposalsSuperseded: 0,
@@ -166,6 +168,37 @@ describe('review now — counts, caps and states', () => {
     expect(synced).toBe(false);
     expect(review.readAttempted).toBe(false);
     expect(renderReviewNow(review)).toContain('not attempted');
+  });
+
+  it('reports lifecycle-deferred evidence as DELIBERATE, with the project named', async () => {
+    // The defect: a message held back because its project is Frozen or Closed
+    // was counted in the same `deferred` number as a not-yet-started meeting,
+    // and then narrated as "future meeting(s)" — so a deliberately deferred
+    // item read as unexplained unfinished work with nowhere to look.
+    const review = await reviewCommunicationsNow({
+      freshRead: false,
+      pipeline: async () =>
+        pipelineResult({
+          analysisQueueBefore: 3,
+          analysisQueueAfter: 3,
+          analyzed: 0,
+          deferred: 1, // a future meeting
+          deferredLifecycle: 2,
+          deferredLifecycleProjectIds: ['p-frozen'],
+        }),
+    });
+
+    expect(review.deferred).toBe(1);
+    expect(review.deferredLifecycle).toBe(2);
+    expect(review.deferredLifecycleProjects.length).toBe(1);
+
+    const text = renderReviewNow(review);
+    expect(text).toContain('future meeting');
+    expect(text).toContain('2 message(s) were deliberately NOT analysed');
+    expect(text).toContain('Frozen or Closed');
+    expect(text).toContain('not a failure');
+    // The two facts must not be collapsed into one number.
+    expect(text).not.toMatch(/2 future meeting/);
   });
 });
 

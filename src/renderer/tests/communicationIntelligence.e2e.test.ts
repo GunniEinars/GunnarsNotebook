@@ -136,10 +136,29 @@ const backend = vi.hoisted(() => {
       // through the SAME `runInboxSync` the autonomous watcher uses, so this is
       // the one seam that proves the two share a memory.
       case 'outlook_fetch_inbox': {
+        if ((state as any).inboxFailure) {
+          return { ok: false, reason: 'Outlook is not running', messages: [], complete: false };
+        }
         const all: Anything[] = (state as any).inbox ?? [];
         const since = Number(a.sinceMs) || 0;
         const until = Number(a.untilMs) || Number.MAX_SAFE_INTEGER;
-        const eligible = all
+        // PROVIDER-SIDE SEARCH, mirrored from scripts/outlook_inbox.ps1: every
+        // whitespace-separated word of each given phrase must appear in the
+        // relevant fields (case-insensitive). A mock that ignored these would
+        // certify a search that filters nothing.
+        const tokenMatch = (haystack: string, query: unknown): boolean => {
+          const q = String(query ?? '').trim().toLowerCase();
+          if (!q) return true;
+          const text = String(haystack ?? '').toLowerCase();
+          return q.split(/\s+/).every((token) => text.includes(token));
+        };
+        const filtered = all.filter((m) => {
+          if (!tokenMatch(`${m.subject ?? ''} ${m.senderName ?? ''} ${m.senderEmail ?? ''} ${m.body ?? ''}`, a.searchText)) return false;
+          if (!tokenMatch(`${m.senderName ?? ''} ${m.senderEmail ?? ''}`, a.fromText)) return false;
+          if (!tokenMatch(String(m.subject ?? ''), a.subjectText)) return false;
+          return true;
+        });
+        const eligible = filtered
           .filter((m) => Number(m.receivedAt) >= since && Number(m.receivedAt) <= until)
           .sort((x, y) => y.receivedAt - x.receivedAt || String(y.entryId).localeCompare(String(x.entryId)));
         const max = Number(a.maxItems) || 25;
@@ -156,6 +175,26 @@ const backend = vi.hoisted(() => {
           cursorEntryId: page.length ? page[page.length - 1].entryId : '',
           hoursBack: 24,
         };
+      }
+      // The ledger search, mirrored from Rust `communication_search`: criteria
+      // are conjunctive, LIKE-style substring matching, ordered newest-first.
+      case 'communication_search': {
+        const has = (haystack: unknown, needle: unknown) => {
+          const q = String(needle ?? '').trim().toLowerCase();
+          if (!q) return true;
+          return String(haystack ?? '').toLowerCase().includes(q);
+        };
+        let rows = [...state.communications];
+        if (a.text) rows = rows.filter((c) => has(c.subject, a.text) || has(c.bodyText, a.text) || has(c.senderName, a.text) || has(c.senderEmail, a.text));
+        if (a.subject) rows = rows.filter((c) => has(c.subject, a.subject));
+        if (a.sender) rows = rows.filter((c) => has(c.senderName, a.sender) || has(c.senderEmail, a.sender));
+        if (a.projectId) rows = rows.filter((c) => c.projectId === a.projectId);
+        if (a.threadId) rows = rows.filter((c) => c.threadId === a.threadId);
+        if (a.kind) rows = rows.filter((c) => c.kind === a.kind);
+        if (Number(a.sinceMs) > 0) rows = rows.filter((c) => Number(c.timestamp) >= Number(a.sinceMs));
+        if (Number(a.untilMs) > 0) rows = rows.filter((c) => Number(c.timestamp) <= Number(a.untilMs));
+        rows.sort((x, y) => Number(y.timestamp) - Number(x.timestamp) || String(y.id).localeCompare(String(x.id)));
+        return rows.slice(0, Number(a.limit) || 20).map((c) => ({ ...c }));
       }
       case 'communication_update': {
         const row = state.communications.find((c) => c.id === a.id);
@@ -1272,9 +1311,14 @@ describe('Live Communications Intelligence — end to end', () => {
     // Ingested and associated: the evidence exists.
     expect(backend.state.communications).toHaveLength(1);
     expect(backend.state.communications[0].projectId).toBe(PROJECT_A.id);
-    // NOT analysed, NOT proposed — and no cloud call was spent.
+    // NOT analysed, NOT proposed — and no cloud call was spent. The deferral is
+    // LIFECYCLE-deferred: counted apart from a not-yet-started meeting, because
+    // the two mean opposite things to the user (wait for the meeting vs. wait
+    // for a human to reactivate a project).
     expect(backend.state.communications[0].analysisState).toBe('pending');
-    expect(whileFrozen.deferred).toBeGreaterThanOrEqual(1);
+    expect(whileFrozen.deferredLifecycle).toBeGreaterThanOrEqual(1);
+    expect(whileFrozen.deferredLifecycleProjectIds).toContain(PROJECT_A.id);
+    expect(whileFrozen.deferred).toBe(0);
     expect(backend.state.proposals).toHaveLength(0);
     expect(cloud.chatCalls).toBe(0);
 
@@ -1336,6 +1380,109 @@ describe('Live Communications Intelligence — end to end', () => {
     // reason is the lifecycle transition rather than a vague "no longer applies".
     expect(backend.state.proposals[0].status).toBe('expired');
     expect(backend.state.communications[0].analysisState).toBe('analyzed');
+  });
+
+  // ═══ Provider-backed mailbox search ══════════════════════════════════════
+  //
+  // The acceptance case the release names: the provider holds an older email
+  // that was NEVER ingested, so no stored row can match it, and the ledger-only
+  // search could only answer "nothing matched" — indistinguishable from "there
+  // is no such email". The search drives the SAME reader and the SAME ingestion
+  // path, so the message gets the same canonical identity as any other read.
+
+  it('E2E-18 — a mailbox search finds mail the ledger never had, stores it ONCE, and stays inspectable', async () => {
+    // Older than any recent read: 80 days back, inside the 90-day search window.
+    const older = {
+      entryId: 'ENTRY-DRAIN-OLD',
+      conversationId: 'THREAD-DRAIN',
+      receivedAt: RECEIVED - 80 * 86_400_000,
+      subject: 'Frárennsli vid sudurhlid',
+      senderName: 'Arkís ehf',
+      senderEmail: 'arkis@arkis.is',
+      body: 'Vid skodudum frárennsli vid sudurhlid. Engar vidbotar endurbætur þarf.',
+    };
+    (backend.state as any).inbox = [older];
+    expect(backend.state.communications).toHaveLength(0);
+    const writesBefore = backend.state.writes;
+
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const first = await toolExecutor.execute({
+      name: 'search_communications',
+      args: { text: 'sudurhlid' },
+    } as any);
+
+    // 1. The provider was actually searched (the ledger could not answer)…
+    expect(first.content).toContain('MAILBOX was searched');
+    // 2. …and the found message is now on the ledger, exactly once, with a
+    //    canonical id the answer can be cited by.
+    expect(backend.state.communications).toHaveLength(1);
+    const stored = backend.state.communications[0];
+    expect(stored.provider).toBe('outlook');
+    expect(stored.externalId).toBe('ENTRY-DRAIN-OLD');
+    expect(first.content).toContain(`[id:${stored.id}]`);
+    expect(first.content).toContain('Engar vidbotar endurbætur');
+    // 3. READ, never interpreted: nothing was analysed, nothing was applied.
+    expect(stored.analysisState).toBe('pending');
+    expect(cloud.chatCalls).toBe(0);
+    expect(backend.state.proposals).toHaveLength(0);
+    expect(backend.state.writes).toBe(writesBefore);
+    expect(first.content).toContain('NOT yet interpreted');
+    expect(first.content).toContain('Nothing was changed.');
+
+    // 4. Repeating the search duplicates NOTHING — and now answers from the
+    //    record, which is the cheaper and canonical path.
+    const second = await toolExecutor.execute({
+      name: 'search_communications',
+      args: { text: 'sudurhlid' },
+    } as any);
+    expect(backend.state.communications).toHaveLength(1);
+    expect(second.content).not.toContain('MAILBOX was searched');
+    expect(second.content).toContain(`[id:${stored.id}]`);
+
+    // 5. A later ordinary reader read of the same message still sees ONE row.
+    cloud.replies.push(findingJson([]));
+    const cycle = await runCommunicationIntelligence({
+      inbox: inboxWith({
+        entryId: 'ENTRY-DRAIN-OLD',
+        conversationId: 'THREAD-DRAIN',
+        receivedAt: older.receivedAt,
+        subject: older.subject,
+        senderName: older.senderName,
+        senderEmail: older.senderEmail,
+        body: older.body,
+      }),
+    });
+    expect(cycle.created).toBe(0);
+    expect(backend.state.communications).toHaveLength(1);
+    // The canonical row survived, with its source text intact — which is what
+    // the evidence dialog opens and what a proposal would cite.
+    expect(backend.state.communications[0].id).toBe(stored.id);
+    expect(backend.state.communications[0].bodyText).toContain('Engar vidbotar endurbætur');
+  });
+
+  it('E2E-19 — a mailbox search that finds nothing says so honestly, and a failed read never reads as absence', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+
+    // The mailbox answers, and genuinely holds nothing matching.
+    (backend.state as any).inbox = [];
+    const empty = await toolExecutor.execute({
+      name: 'search_communications',
+      args: { text: 'hljóđeinangrun' },
+    } as any);
+    expect(empty.content).toMatch(/No communications match/);
+    expect(empty.content).toContain('Nothing was changed.');
+
+    // The provider FAILS. That is a failed read, never "there is no such mail".
+    (backend.state as any).inboxFailure = true;
+    const failed = await toolExecutor.execute({
+      name: 'search_communications',
+      args: { text: 'hljóđeinangrun' },
+    } as any);
+    expect(failed.content).toContain('could NOT be searched');
+    expect(failed.content).toMatch(/failed read/i);
+    expect(failed.content).not.toMatch(/No communications match/);
+    expect(failed.content).toContain('Nothing was changed.');
+    (backend.state as any).inboxFailure = false;
   });
 
   it('E2E-17 — thread memory carries the grounded entity into a follow-up that never names it', async () => {

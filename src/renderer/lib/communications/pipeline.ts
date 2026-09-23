@@ -65,6 +65,19 @@ export interface CommunicationIntelligenceResult {
   analysisFailed: number;
   /** Not-yet-started meetings, left pending by design (analysed after they begin). */
   deferred: number;
+  /**
+   * Evidence deferred by the project's lifecycle — a Frozen or Closed project
+   * records mail but generates no analysis.
+   *
+   * Kept APART from `deferred` because the two look identical in a count and
+   * mean opposite things to the user: one is "wait until the meeting starts",
+   * the other is "nothing will happen here until you reactivate the project".
+   * A single number made a deliberately deferred item look like unexplained
+   * unfinished work, and made the lifecycle case read as "future meeting".
+   */
+  deferredLifecycle: number;
+  /** Distinct projects whose evidence this run deferred by lifecycle. */
+  deferredLifecycleProjectIds: string[];
   /** Rows re-queued because they carry an older `ANALYSIS_VERSION`. */
   rearmed: number;
   proposalsCreated: number;
@@ -123,6 +136,8 @@ export async function runCommunicationIntelligence(
     analyzed: 0,
     analysisFailed: 0,
     deferred: 0,
+    deferredLifecycle: 0,
+    deferredLifecycleProjectIds: [],
     rearmed: 0,
     proposalsCreated: 0,
     proposalsSuperseded: 0,
@@ -520,7 +535,10 @@ async function analyzePending(
     // idempotent path — the release's "missed evidence is processed on
     // reactivation, exactly once".
     if (options.analysisEligible && !options.analysisEligible.has(projectId)) {
-      result.deferred += 1;
+      result.deferredLifecycle += 1;
+      if (!result.deferredLifecycleProjectIds.includes(projectId)) {
+        result.deferredLifecycleProjectIds.push(projectId);
+      }
       continue;
     }
 

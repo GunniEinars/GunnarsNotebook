@@ -86,6 +86,15 @@ export interface ReviewNowResult {
   analysisFailed: number;
   /** Not-yet-started meetings, deliberately left for after they begin. */
   deferred: number;
+  /**
+   * Evidence deliberately deferred because its project is Frozen or Closed.
+   * Reported separately from `deferred`: one waits for a meeting to start, the
+   * other waits for a human to reactivate a project, and a single count made
+   * both read as unexplained unfinished work.
+   */
+  deferredLifecycle: number;
+  /** Distinct projects the lifecycle deferred evidence for, with their names. */
+  deferredLifecycleProjects: Array<{ id: string; name: string }>;
   /** Still awaiting analysis after this run (>= the real total when capped). */
   remaining: number;
   /** True when the queue length hit the listing cap, so `remaining` is a floor. */
@@ -110,6 +119,8 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
   let newCommunications = 0;
   let refreshed = 0;
   let inbox: InboxPollResult | null = null;
+  /** Project names for the lifecycle-deferred report, read once. */
+  const projectNames = new Map<string, string>();
 
   if (freshRead) {
     readAttempted = true;
@@ -182,6 +193,8 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
       analyzed: 0,
       analysisFailed: 0,
       deferred: 0,
+      deferredLifecycle: 0,
+      deferredLifecycleProjects: [],
       remaining: 0,
       remainingCapped: false,
       proposalsCreated: 0,
@@ -197,6 +210,17 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
     ambiguousCount = (await ipc.communication.list(undefined, 'ambiguous', undefined, undefined, 50))?.length ?? 0;
   } catch {
     /* the review itself succeeded; a count is a nicety */
+  }
+
+  // Names for the lifecycle-deferred report. A count without a project name
+  // tells the user work is stuck somewhere and not where.
+  if (result.deferredLifecycleProjectIds.length > 0) {
+    try {
+      const projects = (await ipc.project.list()) ?? [];
+      for (const p of projects) projectNames.set(String(p.id), String((p as any).name ?? ''));
+    } catch {
+      /* the ids are still reported; only the names are a nicety */
+    }
   }
 
   appLog('[ReviewNow]', 'User-invoked communications review complete', {
@@ -228,6 +252,11 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
     analyzed: result.analyzed,
     analysisFailed: result.analysisFailed,
     deferred: result.deferred,
+    deferredLifecycle: result.deferredLifecycle,
+    deferredLifecycleProjects: result.deferredLifecycleProjectIds.map((id) => ({
+      id,
+      name: projectNames.get(id) ?? '',
+    })),
     remaining: result.analysisQueueAfter,
     remainingCapped: result.analysisQueueCapped,
     proposalsCreated: result.proposalsCreated,
@@ -273,6 +302,21 @@ export function renderReviewNow(r: ReviewNowResult): string {
     lines.push(`• ${r.analyzed} message(s) analysed.`);
   } else {
     lines.push('• No project message was awaiting deep analysis.');
+  }
+
+  // Lifecycle deferral gets its own sentence, with the project NAMED. Calling
+  // it "remaining" (or "future meetings") told the user work was unfinished
+  // when it was deliberately not started, and left them nowhere to look.
+  if (r.deferredLifecycle > 0) {
+    const names = r.deferredLifecycleProjects
+      .map((p) => p.name || p.id)
+      .filter(Boolean)
+      .join(', ');
+    lines.push(
+      `• ${r.deferredLifecycle} message(s) were deliberately NOT analysed because their project is Frozen or Closed` +
+        (names ? ` (${names})` : '') +
+        ' — the evidence is stored and will be interpreted once the project is reactivated. This is not a failure and nothing is missing.',
+    );
   }
 
   if (r.remaining > 0) {

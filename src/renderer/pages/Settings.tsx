@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useMemo, useRef } from 'react';
+﻿import { useState, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/card';
 import { providerUsesCloud } from '../lib/aiRouting';
@@ -73,15 +73,12 @@ import { formatDateTime, formatTime } from '../lib/dateFormat';
 import { explainCloudFailure, isFreeOpenRouterModel } from '../lib/cloudErrors';
 import { formatNumber } from '../lib/currencyFormat';
 import {
-  browseCatalog,
   fetchCloudCatalog,
-  knownModelMetadata,
-  modelCapabilityNote,
-  searchCatalog,
-  searchCloudCatalog,
+  mergeCatalogOptions,
   type CatalogProvider,
   type CloudModelOption,
 } from '../lib/cloudModelCatalog';
+import { ModelPicker } from '../components/settings/ModelPicker';
 import {
   DEEPSEEK_DEFAULT_MODEL,
   setDeepSeekCredentials,
@@ -141,7 +138,6 @@ export function Settings() {
   const [customEndpointModel, setCustomEndpointModel] = useState<string>('gpt-4o');
   // Cloud model browser (OpenRouter / Gemini / DeepSeek share one catalogue view)
   const [cloudModelOptions, setCloudModelOptions] = useState<CloudModelOption[]>([]);
-  const [modelSearch, setModelSearch] = useState('');
   const [fetchingOpenRouterModels, setFetchingOpenRouterModels] = useState(false);
   /** Set when the last catalogue fetch failed and an older list is being shown. */
   const [catalogStaleNote, setCatalogStaleNote] = useState<string | null>(null);
@@ -251,93 +247,18 @@ export function Settings() {
     setModelTestDetail(null);
   };
 
-  /** A provider can return 300+ ids; an unfiltered dropdown is unusable. */
-  const visibleCloudModels = useMemo(() => {
-    const matched = searchCatalog(cloudModelOptions, modelSearch);
-    // A saved model that has left the catalogue (retired, renamed, provider
-    // hiccup) must stay selectable — dropping it would silently change what
-    // the app is configured to call.
-    const saved = currentCloudModel?.trim();
-    if (saved && !matched.some((m) => m.id === saved)) {
-      const provider: CatalogProvider =
-        cloudProvider === 'gemini' ? 'gemini' : cloudProvider === 'deepseek' ? 'deepseek' : 'openrouter';
-      const known = knownModelMetadata(provider, saved);
-      return [
-        { id: saved, label: known?.label ?? saved, free: false, promptPerM: null, alias: false, toolCalling: null },
-        ...matched,
-      ];
-    }
-    return matched;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cloudModelOptions, modelSearch, currentCloudModel]);
+  /** A provider can return 300+ ids; the picker searches the WHOLE catalogue. */
+  const cloudModelProvider: CatalogProvider =
+    cloudProvider === 'gemini' ? 'gemini' : cloudProvider === 'deepseek' ? 'deepseek' : 'openrouter';
 
-  /**
-   * What the catalogue window is holding back.
-   *
-   * OpenRouter passed 450 models, ids sort alphabetically, and every `z-ai/*`
-   * model sits past the display window — so a user who opened the dropdown and
-   * scrolled concluded that GLM 5.3 Flash was not offered. It was: 150 models
-   * down, with nothing on screen saying so. The window stays (455 Radix items is
-   * a sluggish list) but it can no longer be silent.
-   */
-  const cloudModelBrowse = useMemo(
-    () => browseCatalog(cloudModelOptions, modelSearch),
-    [cloudModelOptions, modelSearch],
-  );
+  /** The credential for the ON-SCREEN provider — the picker's searches use it. */
+  const cloudModelApiKey =
+    cloudProvider === 'gemini' ? geminiApiKey : cloudProvider === 'deepseek' ? deepseekApiKey : openRouterApiKey;
 
-  /**
-   * Provider-side search.
-   *
-   * The local catalogue is a snapshot of when it was fetched; a model OpenRouter
-   * added an hour ago is simply not in it. Typing asks the provider directly —
-   * debounced, and guarded by a monotonic sequence so a slow reply to an earlier
-   * keystroke can never overwrite the results of a later one.
-   *
-   * Runs only when the local catalogue has nothing to offer for the query, so
-   * the common case (searching a list already on screen) costs no request.
-   */
-  const searchSeqRef = useRef(0);
-  const [remoteSearchState, setRemoteSearchState] = useState<'idle' | 'searching' | 'done' | 'failed'>('idle');
-  const [remoteSearchError, setRemoteSearchError] = useState<string | null>(null);
-  useEffect(() => {
-    if (!isLoaded) return;
-    if (cloudProvider !== 'openrouter') return;
-    const query = modelSearch.trim();
-    if (query.length < 3) {
-      setRemoteSearchState('idle');
-      return;
-    }
-    // Only when the local list cannot answer. `cloudModelOptions` may legitimately
-    // be empty (nothing fetched yet) — that is exactly when asking upstream helps.
-    if (cloudModelOptions.length > 0 && browseCatalog(cloudModelOptions, query).matched > 0) {
-      setRemoteSearchState('idle');
-      return;
-    }
-    const seq = ++searchSeqRef.current;
-    const key = openRouterApiKey;
-    const timer = setTimeout(() => {
-      setRemoteSearchState('searching');
-      void searchCloudCatalog('openrouter', query, { key })
-        .then((res) => {
-          // Stale-response guard: a reply for an older query is discarded.
-          if (seq !== searchSeqRef.current) return;
-          if (res.models.length > 0) setCloudModelOptions(res.models);
-          if (res.error) {
-            setRemoteSearchState('failed');
-            setRemoteSearchError(res.error);
-          } else {
-            setRemoteSearchState('done');
-            setRemoteSearchError(null);
-          }
-        })
-        .catch(() => {
-          if (seq !== searchSeqRef.current) return;
-          setRemoteSearchState('failed');
-        });
-    }, 350);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modelSearch, cloudProvider, isLoaded, cloudModelOptions]);
+  /** Provider-side search results are merged into the catalogue, never replacing it. */
+  const mergeDiscoveredModels = (discovered: CloudModelOption[]) => {
+    setCloudModelOptions((prev) => mergeCatalogOptions(prev, discovered));
+  };
 
   // Fetch the catalogue when the provider changes and a key is already present,
   // so the picker is populated without a manual click. Errors are toasted inside
@@ -1463,7 +1384,7 @@ export function Settings() {
 
               {/* ── Cloud model config (shown for openrouter AND hybrid) ──── */}
               {providerUsesCloud(aiProvider) && (
-                  <div className="grid gap-3 p-3 rounded-lg bg-primary/5 border border-primary/20 max-w-sm">
+                  <div className="grid gap-3 p-3 rounded-lg bg-primary/5 border border-primary/20 max-w-lg">
                     <div>
                       <Label htmlFor="orApiKey" className="text-xs mb-1 block">
                         {cloudProvider === 'gemini'
@@ -1500,146 +1421,32 @@ export function Settings() {
                       />
                     </div>
                     <div className="grid gap-1.5">
-                      <Label className="text-xs">
-                        {aiProvider === 'hybrid' ? t('settings:heavySynthesisModelLabel') : t('settings:modelLabelGeneric')}
-                      </Label>
-                      {/* One picker for every provider. Fetch lists what the KEY can
-                          actually reach: the Gemini list used to be hardcoded and
-                          still offered retired 2.5 ids, and OpenRouter's showed free
-                          models only, so a user with credit could not pick a paid one. */}
-                      <div className="flex items-center gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => void fetchCloudModels(true)}
-                          disabled={fetchingOpenRouterModels}
-                          className="h-7 text-[11px]"
-                        >
-                          <RefreshCw className={`h-3 w-3 mr-1 ${fetchingOpenRouterModels ? 'animate-spin' : ''}`} />
-                          {fetchingOpenRouterModels ? t('common:loading') : cloudModelOptions.length > 0 ? t('settings:refreshListButton') : t('settings:fetchAvailableModelsButton')}
-                        </Button>
-                        {cloudModelOptions.length > 0 && (
-                          <span className="text-[10px] text-muted-foreground">
-                            {t('settings:modelsAvailableCount', { n: cloudModelOptions.length })}
-                          </span>
-                        )}
-                      </div>
-                      {/* A windowed list must SAY it is windowed. The ids sort
-                          alphabetically, so everything from `z-ai/*` downwards is
-                          outside it — and that is exactly the tail a PM scrolls
-                          looking for a model they were told exists. */}
-                      {cloudModelBrowse.truncated && !modelSearch.trim() && (
-                        <p className="text-[10px] leading-snug text-muted-foreground">
-                          {t('settings:catalogWindowedNote', {
-                            shown: cloudModelBrowse.visible.length,
-                            total: cloudModelBrowse.total,
-                          })}
-                        </p>
-                      )}
-                      {catalogStaleNote && (
-                        <p className="text-[10px] leading-snug text-amber-600">{catalogStaleNote}</p>
-                      )}
-
-                      {cloudModelOptions.length > 0 && (
-                        <>
-                          <Input
-                            value={modelSearch}
-                            onChange={(e) => setModelSearch(e.target.value)}
-                            placeholder={t('settings:filterModelsPlaceholder')}
-                            className="h-7 text-[11px]"
-                          />
-                          <Select value={currentCloudModel} onValueChange={setCurrentCloudModel}>
-                            <SelectTrigger className="h-8 text-xs">
-                              <SelectValue placeholder={t('settings:selectModelPlaceholder')} />
-                            </SelectTrigger>
-                            <SelectContent className="max-h-72">
-                              {visibleCloudModels.map((m) => (
-                                <SelectItem key={m.id} value={m.id} className="text-xs">
-                                  {/* Human name first, canonical API id underneath:
-                                      the two identities must never be confused,
-                                      and `deepseek-flash` alone tells a user
-                                      nothing about which model it is. */}
-                                  <span className="flex flex-col">
-                                    <span>{m.label}</span>
-                                    <span className="font-mono text-[10px] text-muted-foreground">{m.id}</span>
-                                  </span>
-                                  {/* An alias can be re-pointed upstream without
-                                      this app noticing; the exact pinned id must be
-                                      visually distinguishable from it. */}
-                                  {m.alias && (
-                                    <span className="ml-2 text-[10px] text-muted-foreground">
-                                      {t('settings:movingAliasTag')}
-                                    </span>
-                                  )}
-                                  {/* Atlas needs tool calling on its main model.
-                                      A model the provider says cannot do it is
-                                      MARKED, never hidden — silently dropping it
-                                      is the class of bug this picker exists to
-                                      end, and `Test Model` probes it for real. */}
-                                  {modelCapabilityNote(m) === 'noTools' && (
-                                    <span className="ml-2 text-[10px] text-amber-600">
-                                      {t('settings:noToolCallingTag')}
-                                    </span>
-                                  )}
-                                  {m.free ? (
-                                    <span className="ml-2 text-[10px] text-amber-600">{t('settings:freeRateLimitedTag')}</span>
-                                  ) : m.promptPerM != null ? (
-                                    <span className="ml-2 text-[10px] text-muted-foreground">
-                                      {t('settings:pricePerMillionTag', { price: m.promptPerM.toFixed(2) })}
-                                    </span>
-                                  ) : (
-                                    // No price from the provider means UNKNOWN, not
-                                    // free and not $1/token. Never render a number
-                                    // that was not published.
-                                    <span className="ml-2 text-[10px] text-muted-foreground">
-                                      {t('settings:pricingUnavailableTag')}
-                                    </span>
-                                  )}
-                                </SelectItem>
-                              ))}
-                              {visibleCloudModels.length === 0 && (
-                                <div className="px-2 py-1.5 text-[11px] text-muted-foreground">
-                                  {remoteSearchState === 'searching'
-                                    ? t('settings:searchingProviderCatalog', { query: modelSearch })
-                                    : remoteSearchState === 'failed'
-                                      ? t('settings:providerSearchFailed', { reason: remoteSearchError ?? '' })
-                                      : t('settings:noModelsMatchQuery', { query: modelSearch })}
-                                </div>
-                              )}
-                            </SelectContent>
-                          </Select>
-                          {/* A provider-side search that found nothing must say
-                              so, rather than looking like a slow render. */}
-                          {visibleCloudModels.length > 0 && remoteSearchState === 'searching' && (
-                            <p className="text-[10px] leading-snug text-muted-foreground">
-                              {t('settings:searchingProviderCatalog', { query: modelSearch })}
-                            </p>
-                          )}
-                        </>
-                      )}
-
-                      {/* Always available, list or no list — paste any id and test it. */}
-                      <Input
+                      {/* One picker for every provider. It searches the WHOLE
+                          catalogue (the render window only limits rows on
+                          screen), the dropdown itself is typeable, and the
+                          selected model's metadata card shows the provider's
+                          own numbers. The separate raw-id field is now the
+                          "manual id" disclosure inside the picker, so a typed
+                          id can no longer masquerade as a catalogue entry. */}
+                      <ModelPicker
+                        provider={cloudModelProvider}
+                        models={cloudModelOptions}
                         value={currentCloudModel}
-                        onChange={(e) => setCurrentCloudModel(e.target.value)}
-                        placeholder={
-                          cloudProvider === 'gemini'
-                            ? t('settings:orTypeModelIdGemini')
-                            : cloudProvider === 'deepseek'
-                              ? t('settings:orTypeModelIdDeepseek')
-                              : t('settings:orTypeModelIdOpenRouter')
+                        onChange={setCurrentCloudModel}
+                        label={
+                          aiProvider === 'hybrid' ? t('settings:heavySynthesisModelLabel') : undefined
                         }
-                        className="h-7 text-[11px] font-mono"
+                        onRefresh={() => void fetchCloudModels(true)}
+                        refreshing={fetchingOpenRouterModels}
+                        staleNote={catalogStaleNote}
+                        apiKey={cloudModelApiKey}
+                        onModelsDiscovered={mergeDiscoveredModels}
+                        pricingNote={
+                          cloudProvider === 'deepseek' && currentCloudModel.trim() === DEEPSEEK_DEFAULT_MODEL
+                            ? t('settings:deepseekPricingSummary')
+                            : null
+                        }
                       />
-                      {/* DeepSeek publishes time-of-day rates in its docs, not in
-                          its /models API — so the number is STATED with its windows
-                          rather than derived from a field that does not exist. */}
-                      {cloudProvider === 'deepseek' && currentCloudModel.trim() === DEEPSEEK_DEFAULT_MODEL && (
-                        <p className="text-[10px] leading-snug text-muted-foreground">
-                          {t('settings:deepseekPricingSummary')}
-                        </p>
-                      )}
-
                     </div>
                     {/* ── Model test button ── */}
                     <div className="flex items-center gap-2 pt-1">

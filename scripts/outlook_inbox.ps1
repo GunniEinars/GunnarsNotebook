@@ -55,6 +55,14 @@
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File outlook_inbox.ps1 [-HoursBack 24] [-MaxItems 25] [-UnreadOnly]
 #   powershell -ExecutionPolicy Bypass -File outlook_inbox.ps1 -SinceMs <ms> -UntilMs <ms> -CursorTimeMs <ms> -CursorEntryId <id>
+#   powershell -ExecutionPolicy Bypass -File outlook_inbox.ps1 -HoursBack 2160 -SearchText "drainage" -FromText "arkis"
+#
+# The last form is PROVIDER-SIDE SEARCH: the same window walk, filtered to items
+# whose subject/sender/body contain every word of the given phrases. It exists
+# because a ledger search can only find mail that was ingested, and "find the
+# email about X from three months ago" is exactly the mail that was not. The
+# result is ingested through the normal path by the caller, so a found message
+# gets the same canonical identity as any other read.
 #
 # Test seam: -FixturePath <json> reads messages from a JSON file instead of
 # Outlook (the app never passes it). The paging logic under it is the real one.
@@ -67,6 +75,21 @@ param(
     [long]$CursorTimeMs = 0,
     [string]$CursorEntryId = '',
     [switch]$UnreadOnly,
+    # --- PROVIDER-SIDE SEARCH (read-only) ------------------------------------
+    # A bounded search over the SAME window enumeration this reader already
+    # walks. Added for the case ledger search cannot answer: "find the email
+    # Arkis sent me about the drainage issue three months ago" - mail that was
+    # never ingested, so no stored record can match it. The window is the
+    # bound; -SearchText reads each item's Body (only when given), which is why
+    # the caller keeps both the window and MaxScan modest.
+    #
+    # Matching is case-insensitive and token-wise: every whitespace-separated
+    # word must appear somewhere in the respective field, so "lift pit" matches
+    # the sentence "the pit for the lift" rather than requiring the phrase.
+    # Still strictly READ-ONLY: no send, move, delete or mark-as-read.
+    [string]$SearchText = '',
+    [string]$FromText = '',
+    [string]$SubjectText = '',
     [int]$BodyChars = 3000,
     [int]$MaxScan = 50000,
     [string]$FixturePath = ''
@@ -103,6 +126,58 @@ function Test-AfterCursor($ms, $entryId) {
         return ([System.String]::CompareOrdinal([string]$entryId, [string]$CursorEntryId) -lt 0)
     }
     return $false
+}
+
+# --- Search matching -----------------------------------------------------------
+# Every whitespace-separated token must appear (ordinal, case-insensitive) in the
+# concatenated haystack a caller asked about. Ordinal comparison matters: a
+# culture-aware IndexOf would treat an accented letter and its plain form as
+# equal in some cultures and not others, so the same search would match
+# different mail on different machines.
+function Test-TokensMatch([string]$haystack, [string]$query) {
+    if ([string]::IsNullOrWhiteSpace($query)) { return $true }
+    if ($null -eq $haystack) { return $false }
+    $text = $haystack.ToLowerInvariant()
+    foreach ($token in ($query.ToLowerInvariant() -split '\s+')) {
+        if ([string]::IsNullOrEmpty($token)) { continue }
+        if ($text.IndexOf($token, [System.StringComparison]::Ordinal) -lt 0) { return $false }
+    }
+    return $true
+}
+
+# The same rules over either shape this script walks: a fixture row (normalized
+# camelCase fields) or a live Outlook item (COM property names).
+function Test-FixtureRowMatches($row) {
+    if (-not (Test-TokensMatch ([string]$row.subject) $SubjectText)) { return $false }
+    if (-not (Test-TokensMatch ("{0} {1}" -f [string]$row.senderName, [string]$row.senderEmail) $FromText)) { return $false }
+    if (-not (Test-TokensMatch ("{0} {1} {2}" -f [string]$row.subject, [string]$row.senderName, [string]$row.body) $SearchText)) { return $false }
+    return $true
+}
+
+function Test-MailItemMatches($mail) {
+    if (-not [string]::IsNullOrWhiteSpace($SubjectText)) {
+        $subject = ''
+        try { $subject = [string]$mail.Subject } catch { $subject = '' }
+        if (-not (Test-TokensMatch $subject $SubjectText)) { return $false }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($FromText)) {
+        $from = ''
+        try { $from = "{0} {1}" -f [string]$mail.SenderName, [string]$mail.SenderEmailAddress } catch { $from = '' }
+        if (-not (Test-TokensMatch $from $FromText)) { return $false }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($SearchText)) {
+        $subject = ''
+        $from = ''
+        $body = ''
+        try { $subject = [string]$mail.Subject } catch { }
+        try { $from = [string]$mail.SenderName } catch { }
+        # Body is only touched when the caller asked for a text search; reading
+        # it for every item of an ordinary poll would make polling slower for
+        # no benefit.
+        try { $body = [string]$mail.Body } catch { }
+        if (-not (Test-TokensMatch ("{0} {1} {2}" -f $subject, $from, $body) $SearchText)) { return $false }
+    }
+    return $true
 }
 
 # --- Source -------------------------------------------------------------------
@@ -229,6 +304,7 @@ try {
                 if ($null -ne $item.row.unread) { $unread = [bool]$item.row.unread }
                 if (-not $unread) { continue }
             }
+            if (-not (Test-FixtureRowMatches $item.row)) { continue }
             [void]$script:Current.items.Add($item)
         }
     } else {
@@ -267,6 +343,8 @@ try {
                 try { $unread = $mail.UnRead } catch { $unread = $true }
                 if (-not $unread) { continue }
             }
+
+            if (-not (Test-MailItemMatches $mail)) { continue }
 
             [void]$script:Current.items.Add([pscustomobject]@{ ms = $ms; entryId = $entryId; row = $mail })
         }
@@ -407,6 +485,11 @@ try {
         cursorEntryId  = [string]$cursorOutId
         newestMs       = [int64]$newestMs
         oldestMs       = [int64]$oldestMs
+        # Echoed so a caller (and the release notes) can prove what was asked
+        # for; no message content is ever echoed outside `messages`.
+        searchText     = [string]$SearchText
+        fromText       = [string]$FromText
+        subjectText    = [string]$SubjectText
         messages       = $messages
     })
 }

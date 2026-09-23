@@ -1,13 +1,125 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-23
-**Version:** 3.66.0
+**Version:** 3.66.1
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **2,555/2,555 across 143 files** (5 skipped) · Rust **158/158** (`cargo test --skip export_bindings --test-threads=1`) · `lint:ps1` clean (17 scripts) · eslint **15 errors repo-wide, all pre-existing — 0 new, 0 in any touched file** · **schema v38** (`projects.lifecycle` + audit trio + index; migration tests added, existing rows become Active) · **restore drill re-run against a COPY of the live 50 MB database** (`GNN_DRILL_DB`, three tests) → `69 tables / 6045 rows`, `0 already present, 0 REJECTED`, `migrate-then-restore PASS`, register status distributions preserved · release build via `build.ps1` → NSIS installer `Gunnars Notebook_3.66.0_x64-setup.exe` · **native harness PASSES against the built 3.66.0 binary**, including the new project-lifecycle scenario
+**Status:** ✅ TypeScript 0 errors · unit suite **2,598/2,598 across 146 files** (5 skipped) · Rust **158/158** (`cargo test --skip export_bindings --test-threads=1`) · `lint:ps1` clean · eslint **0 errors** (2,240 standing `no-explicit-any` warnings) · **schema v38** · **restore drills 4/4 against a COPY of the live 50 MB database**, now including the artifact the app itself writes (`collect → write_backup_file → read back off disk → restore`): `69 tables / 6,087 rows, 0 rejected, 0 already present`, `projects.lifecycle` + every register status distribution preserved, idempotent, source copy byte-identical · release build via `build.ps1` → NSIS installer `Gunnars Notebook_3.66.1_x64-setup.exe` · **native harness + model-picker acceptance PASS against the built 3.66.1 binary**
+
+---
+
+## v3.66.1 (2026-09-23) — the corrective pass: OpenRouter discovery proved in the BUILT app
+
+3.66.0 claimed the OpenRouter search was fixed. Its helper tests agreed; the user at the keyboard
+did not. This release begins with the real thing — driving the built WebView2 application through
+WebDriver, typing into the real controls — and fixes what that found. No new agent, no second
+mailbox, no second ledger: every fix reinforces the existing architecture.
+
+### What the built app actually did
+
+- Typing into the *filter field above* the dropdown worked (every spelling of GLM narrowed with its
+  price), so the search **corpus** was already the whole catalogue.
+- The **picker itself could not be typed into** — a Radix `Select` typeahead only jumps to items
+  whose text *starts with* the keystrokes, so across 457 models `glm` looked like "not offered".
+- A second unlabelled field (`or type a model id…`) **fabricated a catalogue entry** from whatever
+  was typed: `glm` became a model called "glm" with no metadata, and pasting the full slug produced
+  the right name with a false **"Verð ekki tiltækt"**.
+- The selected model lost its real price whenever it fell outside the *filtered* list — which any
+  search query causes. That is the exact "pricing unavailable" the user reported, on a model
+  OpenRouter prices at $0.15/M in / $0.50/M out.
+
+### The fix
+
+- **One canonical model representation** (`cloudModelCatalog.ts`): id, label, author, both price
+  directions (USD/1M), context, modalities, live `toolCalling`, `canonicalSlug` and
+  **`metadataSource`** — so an un-hydrated row says *that*, and only a provider record with no
+  usable price is described as unpriced. `formatPricePerMillion` preserves significant digits
+  (`$0.0625`, not `$0.063`); no `Intl`.
+- **Search the whole catalogue, limit only the RENDER**: `rankCatalogMatches` tiers exact id →
+  exact label → raw substring → normalised phrase → author → all-tokens → token prefixes →
+  squashed (`g.l.m` does NOT match; `5.3` ≠ `53`).
+- **`ModelPicker.tsx`** (Popover + cmdk) replaces the three stacked controls: one labelled
+  combobox with search *inside* the dropdown, keyboard navigation, **"Show more"** so all 457 are
+  reachable without typing, and a metadata card showing the provider's own numbers. The raw id
+  field is now an **advanced disclosure**, not a second search box.
+- **Hydration**: a saved model missing from the catalogue is resolved through the provider's own
+  search and merged; only a genuine provider miss leaves it marked un-hydrated.
+- Guards: `modelPicker.test.tsx` (18 cases, a 420-model fixture with `z-ai/*` past position 300)
+  and `.e2e-tauri/settings-model-picker.mjs`, which types `g`,`l`,`m` into the final binary.
+
+### Provider-backed mailbox search
+
+`search_communications` can now find mail that was **never ingested** — the only kind that answers
+"the email Arkís sent me about the drainage issue three months ago". The ledger is searched first;
+when it cannot answer, the same reader (`-SearchText`/`-FromText`/`-SubjectText`) is walked over a
+bounded window, and what it finds goes through the SAME `ingestInboxMessages` exactly-once path, so
+it gets the same canonical id, is never duplicated by a later poll, and is never interpreted by
+the search itself. E2E-18/19 + nine reader-level filter cases.
+
+### Chat → source
+
+`AtlasSourceLinks` turns the `[id:…]` an answer already carries into a **"Heimildir"** chip that
+opens the existing `CommunicationDetailDialog` — the ledger is asked whether the id *is* a
+communication (a task id renders nothing), labels are subjects, and lookups are cached per session.
+Mounted in both chat surfaces. Guard: `atlasSourceLinks.test.tsx`.
+
+### An unrecognised project lifecycle FAILS CLOSED
+
+3.66.0 read an unknown `lifecycle` value as **Active**. That is the wrong direction on an authority
+boundary: a value that cannot be shown to mean "manage this" must not grant permission. `lifecycleOf`
+now returns `'unknown'` (only `null`/`''` — the schema default — still reads Active), every
+permission in `projectAuthority()` is denied for it, a dedicated diagnostic is logged once per row
+per session, and the UI shows a badge, a banner and an **"Unknown state"** filter so the project
+stays findable. The native harness injects `lifecycle='froze'` **directly into SQLite** (how a typo
+or a hand-edited backup enters) and proves the app neither repairs nor manages it.
+
+### Lifecycle-deferred evidence is reported as DEFERRED
+
+`reviewNow` no longer folds a Frozen/Closed project's held-back evidence into the same count as a
+not-yet-started meeting (which it then narrated as "future meeting(s)"). It reports
+`deferredLifecycle` with the project names, and states that the evidence is stored, will be
+interpreted on reactivation, and that this is not a failure.
+
+### The backup drill exports a real file
+
+`backup::write_backup_file` is the ONE production writer (`.part` → `sync_all` → rename) that
+`export_backup` uses, and a new ignored drill drives the whole path against a **copy** of the real
+database — `collect → write → read the JSON back off disk → restore into a fresh migrated DB` —
+asserting per-table parity, the lifecycle distribution, register status distributions, the
+communications/proposals/entity_links/activity counts, idempotency, **zero rejected rows**, and that
+the source file is byte-identical afterwards. 3.66.0's notes recorded this half as skipped.
+
+### Lint is green
+
+The 15 ESLint errors reported as "pre-existing" are fixed (`let`→`const` ×4 — with the reason the
+destructure cannot be partly const — an unescaped entity, six `{}` types, one generator stub whose
+shape IS the point). `npm run lint` exits 0 with 0 errors.
+
+### Two more defects the native acceptance run caught, after the fix
+
+Both were invisible to the helper tests and both would have shipped:
+
+- **A partial list passed as the catalogue.** The picker hydrates a saved model as soon as it
+  mounts — before the catalogue arrives — and that provider search (`?q=z-ai/glm-5.3-flash`) wrote
+  a 5-entry cache entry stamped as a FRESH FULL CATALOGUE. Leaving Settings and returning therefore
+  showed **"6 available"** instead of 458, with the selected row reduced to a placeholder. A search
+  result may still be merged (additive, never shrinking) but can never satisfy the freshness
+  window: `CacheEntry.partial`. `modelCatalogCache.test.ts` replays the exact sequence, and the
+  cold-cache case failed with `expected 5 to be greater than 400` before the fix.
+- **Every Settings switch had no id.** `ui/switch.tsx` destructured `id` out of props and dropped
+  it, so `SettingsToggleRow`'s `<label htmlFor>` pointed at nothing — a click on the label did not
+  toggle and a screen reader announced an unnamed switch. Forwarded now, guarded by
+  `settingsToggleRow.test.tsx`, which asks the DOM the same questions the native harness does.
+- The placeholder also stopped claiming "the provider published no usable pricing" for a row that
+  was merely not hydrated: only a `provider` record may say that.
 
 ---
 
 ## v3.66.0 (2026-09-23) — project lifecycle, semantic grounding, and a model catalogue you can actually search
+
+> **Superseded in part by v3.66.1.** The OpenRouter section below describes what the source did;
+> driving the built binary showed the user could still not find GLM by typing, and that the
+> selected model could render a false "pricing unavailable". The cause and the fix are in the
+> v3.66.1 entry above — that half of this entry should not be relied on.
 
 A product release with one schema change, five new intelligence capabilities and one long-standing
 discovery bug closed. No new agent, no new memory stack, no second communication database: every

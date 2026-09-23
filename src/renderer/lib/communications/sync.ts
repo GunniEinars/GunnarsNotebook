@@ -245,6 +245,18 @@ export interface InboxBatchRequest {
   /** Continuation: return only what is strictly older than this (time, id) pair. */
   cursorTimeMs: number;
   cursorEntryId: string;
+  /**
+   * PROVIDER-SIDE SEARCH, when the caller is looking for something specific
+   * rather than reading the window. Every word must appear (case-insensitive)
+   * in the relevant fields. Omitted/empty for an ordinary read — and a reader
+   * that does not implement it simply ignores it, since the filters are
+   * conjunctive and an unknown field cannot make a match broader.
+   */
+  searchText?: string;
+  fromText?: string;
+  subjectText?: string;
+  /** Bound on the reader's own enumeration, when a caller wants a tighter one. */
+  maxScan?: number;
 }
 
 /**
