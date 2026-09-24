@@ -1097,18 +1097,27 @@ export class AgentController {
       return response;
     }
 
+    // The turn's classification, computed ONCE at the top of the path and
+    // reused by the fast-path gate below, routing, tool selection, the row
+    // preflight and the claim check. A second call on the same text would risk
+    // two consumers disagreeing about the same turn (`atlasRuntime.test.ts`
+    // pins the call count, and the deterministic paths classify separately
+    // because they run before this variable exists and return before it is
+    // used — two consumers over an identical pure input).
+    const cleanMessage = this.extractCleanMessage(message);
+    const turnIntent = classifyTurn(cleanMessage);
+
     // 1b. Direct CRUD — regex-matched create commands with explicit names.
     // Handles "create [type] project called X", "add task called X", etc.
     // No LLM involved — saves 15-25 s of CPU classification per request.
     //
     // …unless the request is about a durable WORK PRODUCT. The regex cannot see
     // the difference between "add a task called X" and "add an item to the
-    // checklist in the document", and a fast path that fired on the second would
-    // create a task for a document edit — found by the native Part 28, where
-    // "Bættu öryggisatriði við gátlistann í skjalinu" was answered instantly by
-    // the CRUD path and the chat never reached the model.
-    const earlyIntent = classifyTurn(this.extractCleanMessage(message));
-    const earlyCapability = routeCapability(this.extractCleanMessage(message), earlyIntent, {});
+    // checklist in the document", and a fast path that fired on the second
+    // would create a task for a document edit — found by the native Part 28,
+    // where "Bættu öryggisatriði við gátlistann í skjalinu" was answered
+    // instantly by the CRUD path and the chat never reached the model.
+    const earlyCapability = routeCapability(cleanMessage, turnIntent, {});
     const capabilityNeedsModel =
       earlyCapability.target === 'create_artifact' ||
       earlyCapability.target === 'edit_artifact' ||
@@ -1177,7 +1186,7 @@ export class AgentController {
     const context = await this.getContext(conversationId, projectId);
 
     // 4. Push current user message to history (clean — strips doc context preambles)
-    const cleanMessage = this.extractCleanMessage(message);
+    //    (`cleanMessage` was computed once at the top of this path.)
     context.history.push({ role: 'user' as const, kind: 'user', content: cleanMessage });
     await this.saveContext(context);
 
@@ -1240,9 +1249,11 @@ export class AgentController {
     // failed safely and uselessly. `routeTurn` scores the SHAPE of the work
     // instead: multi-step, documents, analysis, length, cross-register.
     //
-    // `turnIntent` is computed once here and reused for tool selection and
-    // entity preflight, so the classification cost is paid a single time.
-    const turnIntent = classifyTurn(cleanMessage);
+    // `turnIntent` was computed once at the top of this path (it gates the
+    // deterministic fast path), so the classification cost is paid a single
+    // time and every consumer — routing, tool selection, entity preflight, the
+    // mutation policy, the write envelope and the claim check — reads the SAME
+    // answer. Two calls over one message is how two consumers drift.
 
     // What this turn may change, derived from the user's own message — never
     // from the model. Threaded into every tool call the turn makes so a

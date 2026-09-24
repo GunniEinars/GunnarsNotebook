@@ -3,7 +3,7 @@
 **Build Date:** 2026-09-24
 **Version:** 3.69.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **2,929 passed across 170 files** (5 skipped) · Rust **171/171** (`cargo test --skip export_bindings --test-threads=1`, 7 ignored drills including the v40 real-database migration drill, run separately against a COPY) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,376 standing `no-explicit-any` warnings) · schema **v40** · release build via `build.ps1` → `gunnars-notebook.exe` + NSIS installer `Gunnars Notebook_3.69.0_x64-setup.exe` · **native on the built 3.69.0 binary: Atlas suite 28 scenarios 0 failures — including Parts 26-29, the verified-confirmation styling, the write-authority fan-out guard, the artifact workspace with a real branded DOCX publish, and create-the-missing-tasks convergence** · DeepSweep 1,530 canonical findings, 0 requiring review (`docs/deepsweep-ledger-2026-09-24-atlas-workspace.csv`)
+**Status:** ✅ TypeScript 0 errors · unit suite **2,941 passed across 171 files** (5 skipped) · Rust **171/171** (`cargo test --skip export_bindings --test-threads=1`, 7 ignored drills including the v40 real-database migration drill, run separately against a COPY) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,376 standing `no-explicit-any` warnings) · schema **v40** · release build via `build.ps1` → `gunnars-notebook.exe` + NSIS installer `Gunnars Notebook_3.69.0_x64-setup.exe` · **native on the built 3.69.0 binary: Atlas suite 28 scenarios / 254 assertions, 0 failures — including Parts 26-29, the verified-confirmation styling, the write-authority fan-out guard, the artifact workspace with a real branded DOCX publish, and create-the-missing-tasks convergence** · DeepSweep 1,530 canonical findings, 0 requiring review (`docs/deepsweep-ledger-2026-09-24-atlas-workspace.csv`)
 
 ---
 
@@ -85,7 +85,7 @@ print path. Output: `%TEMP%/gn-artifact-qa/`.
 **Gates:** tsc 0 · 2,929 unit tests passing (5 skipped, 171 files) · Rust 171 passing (7 ignored) ·
 eslint 0 errors · `lint:ps1` 17 clean · v40 migration drill on a COPY of the real 50 MB database
 (2 projects / 84 tasks / 35 RFIs / 38 notes / 30 communications, zero row loss, re-init idempotent) ·
-native Atlas suite 28 scenarios / 0 failures on the built binary · DeepSweep 1,530 findings, 0
+native Atlas suite 28 scenarios / 254 assertions / 0 failures on the built binary · DeepSweep 1,530 findings, 0
 requiring review.
 
 Details: `CLAUDE.md` → 3.69.0 · architecture: `docs/ATLAS_ARTIFACT_ARCHITECTURE.md`.
