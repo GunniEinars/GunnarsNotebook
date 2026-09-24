@@ -219,6 +219,21 @@ export interface CommunicationFinding {
   /** A task/risk title for a NEW item (`new_action`, `risk_signal`). */
   title?: string;
   description?: string;
+  /**
+   * The obligation this message leaves OPEN, when one exists that no register
+   * already represents (v3.67.0).
+   *
+   * The model may only NAME a kind and an owner from a bounded vocabulary and
+   * COPY a due phrase; `findings.ts` validates both and the app resolves the
+   * date. A loop is dropped entirely when the finding raised an action — the
+   * canonical register the action writes IS the obligation, and a parallel loop
+   * would be the second task system this release forbids.
+   */
+  loop?: {
+    kind: string;
+    owner?: string;
+    dueText?: string;
+  };
 }
 
 /** Everything one analysis produced, as stored in `communications.analysis_json`. */
@@ -256,6 +271,14 @@ export interface StoredFinding {
   infoReason?: string;
   /** True when a proposed update was raised from this finding. */
   proposed?: boolean;
+  /**
+   * The open loop this finding created, if any (v3.67.0). Stored so the UI and
+   * a later analysis can see WHICH attention item a message produced.
+   */
+  loopKind?: string;
+  loopOwner?: string;
+  loopDueIso?: string;
+  loopId?: string;
 }
 
 export interface StoredAnalysis {
@@ -269,8 +292,11 @@ export interface StoredAnalysis {
  * Bump when the PROMPT, the finding vocabulary or the validation rules change
  * materially: a stored analysis carrying an older version is re-analysed rather
  * than trusted (§34). Never bumped for a comment or a cosmetic tweak.
+ *
+ * lci-2 (3.67.0): findings can carry the bounded `loop` clause that produces an
+ * open loop, so every lci-1 conclusion is re-derived rather than left without it.
  */
-export const ANALYSIS_VERSION = 'lci-1';
+export const ANALYSIS_VERSION = 'lci-2';
 
 /**
  * Parse a STORED analysis. Returns null for anything that is not well-formed — a
@@ -305,6 +331,10 @@ export function parseStoredAnalysis(json: string | null | undefined): StoredAnal
             description: typeof f.description === 'string' ? f.description : undefined,
             infoReason: typeof f.infoReason === 'string' ? f.infoReason : undefined,
             proposed: f.proposed === true,
+            loopKind: typeof f.loopKind === 'string' ? f.loopKind : undefined,
+            loopOwner: typeof f.loopOwner === 'string' ? f.loopOwner : undefined,
+            loopDueIso: typeof f.loopDueIso === 'string' ? f.loopDueIso : undefined,
+            loopId: typeof f.loopId === 'string' ? f.loopId : undefined,
           }))
       : [];
     if (!version && findings.length === 0 && !summary) return null;

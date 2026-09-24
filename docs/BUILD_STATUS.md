@@ -1,9 +1,109 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-09-23
-**Version:** 3.66.1
+**Build Date:** 2026-09-24
+**Version:** 3.67.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **2,598/2,598 across 146 files** (5 skipped) · Rust **158/158** (`cargo test --skip export_bindings --test-threads=1`) · `lint:ps1` clean · eslint **0 errors** (2,240 standing `no-explicit-any` warnings) · **schema v38** · **restore drills 4/4 against a COPY of the live 50 MB database**, now including the artifact the app itself writes (`collect → write_backup_file → read back off disk → restore`): `69 tables / 6,087 rows, 0 rejected, 0 already present`, `projects.lifecycle` + every register status distribution preserved, idempotent, source copy byte-identical · release build via `build.ps1` → NSIS installer `Gunnars Notebook_3.66.1_x64-setup.exe` · **native harness + model-picker acceptance PASS against the built 3.66.1 binary**
+**Status:** ✅ TypeScript 0 errors · unit suite **2,703/2,703 across 154 files** (5 skipped) · Rust **162/162** (`cargo test --skip export_bindings --test-threads=1`, 6 ignored drills) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,293 standing `no-explicit-any` warnings) · **schema v39** · **migration + restore drills against a COPY of the live database** (v38 → v39 in place with every canonical count unchanged; backup round-trip 4/4, 0 rejected rows) · release build via `build.ps1` → `gunnars-notebook.exe` (24.8 MB) + NSIS installer `Gunnars Notebook_3.67.0_x64-setup.exe` · **native harness ✅, 24-scenario Atlas suite ✅, model-picker ✅, and the real Harpa acceptance ✅ against the built 3.67.0 binary and the live mailbox (read-only, cold start, no date given)**
+
+---
+
+## v3.67.0 (2026-09-24)
+
+# Assistant memory, relationship intelligence, and real Outlook retrieval
+
+**Build Date:** 2026-09-24
+**Version:** 3.67.0
+**Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
+**Status:** ✅ TypeScript 0 errors · 2,703 unit tests passing (5 skipped, 154 files) · 162 Rust tests passing (6 ignored drills) · ESLint 0 errors · `lint:ps1` 17 scripts clean · native smoke ✅ · 24-scenario Atlas suite ✅ · model-picker acceptance ✅ · **real Harpa acceptance passed against the built application and the live mailbox (read-only, cold start, no date given)**
+
+This release began with a real failure, reproduced against the real mailbox before a line of code
+was written, and ends with the built application answering the exact question that failed.
+
+### The request that failed
+
+> "Harpa Steinunn sendi mér email varðandi m-húsið og brunahólfun í kjallara. Hvað þarf ég að vita?"
+
+The message existed, was in the Inbox, and was never found. Four independent causes, each measured
+against the live mailbox:
+
+| # | Cause | Evidence |
+|---|---|---|
+| 1 | **One shot** — one criteria set, one window, and `search_communications` never entered the chat's follow-up loop (its trigger was a `list_*` name prefix) | The live transcript: three attempts, no second search, then "the mailbox was not read" |
+| 2 | **Flattened clues** — person + project + topic as ONE string, and the reader ANDs every word; the mail says **"M-hús"**, the user says **"m-húsið"** | `-SearchText "m-húsið brunahólfun í kjallara"` → 0; `-FromText "Harpa Steinunn" -SearchText "brunahólfun"` → the mail |
+| 3 | **A 90-day default window** — the mail was **126 days old** | The same sender search over the default window → 0, reported as complete |
+| 4 | **A coverage gate that suppressed the provider read** (`lastInboxSyncAt > sinceDate`), then described a LATER date as "earlier" | With "Það var sent 20.5.2026" supplied, the mailbox was not read — and Atlas said so |
+
+Plus `GetDefaultFolder(6)`: Inbox only, no subfolders, no Archive.
+
+### What was built
+
+- **`lib/assistant/`** — the memory layer ABOVE the canonical world: identity resolution
+  (`identity.ts`, an exact address beats name text; it never invents one), project aliases
+  (`projectAliases.ts`, one project per key, user-only replacement), open loops (`openLoops.ts`),
+  conversation focus (`workingMemory.ts`), the bounded context bundle (`contextEngine.ts`) and the
+  progressive search (`progressiveSearch.ts`).
+- **Schema v39** — `assistant_open_loops` (occurrence-scoped `dedupe_key`; terminal states never
+  reopened by an evidence refresh) and `assistant_alias` (provenance; a user confirmation may move
+  a mapping, observed evidence may not). Both are dumped and restored by the existing derived
+  backup coverage.
+- **The Icelandic definite-article fold** in `projectTextMatch.ts` — "m-húsið" now resolves to
+  "Menningarhús" through the canonical engine; accents are never stripped.
+- **Progressive provider retrieval** — clues stay separate; windows widen from a date hint out to
+  730 days; passes go person+topic → person → topic → alias → subject → reference → the same
+  across subfolders and Archive; bounded at 12 passes / 80 messages / 12 000 scanned / 150 s, and
+  every bound is REPORTED.
+- **Coverage as data** — `providerRead`, `complete`, `incompleteReason`, pages, scanned, window,
+  folders — plus `metadata.insufficientEvidence`, which is what makes the chat's follow-up loop
+  continue instead of ending the turn. A search that FOUND something also enters the loop, so the
+  turn composes an answer instead of ending with the raw tool block (measured before the fix).
+- **Open loops from validated findings only**, never beside a proposal, never from a hedged
+  certainty below `likely`; `waiting_on` resolves when a LATER message in the SAME thread arrives
+  from the party waited on; canonical completion resolves the rest; everything else needs a person.
+- **Contact and team grounding** — canonical contact membership joined the association pipeline's
+  signal set (a `contact`-tier signal, never an identification: people work on several projects),
+  and the context engine merges canonical contacts with observed senders per project.
+- **Outlook folder scope** — `-IncludeSubfolders` / `-IncludeArchive`, merged into ONE
+  `(ms desc, entryId desc)` total order with the boundary tie group buffered whole. Verified live
+  against the machine's Online Archive.
+
+### Acceptance against the built app
+
+`node .e2e-tauri/atlas-acceptance-harpa.mjs` drives the release binary against a COPY of the real
+database (real configuration, real encrypted provider key; conversation history cleared so the run
+is a TRUE cold start) and the real mailbox, read-only:
+
+- Turn 1 (53.1 s) found the message **without a date** — **9 pages / ~3 754 items scanned over the
+  last 365 days** — named Harpa and the topic, stored it exactly once, wrote the conversation
+  focus, and closed with the "Það sem þú þarft að vita" synthesis: the decision, that nothing was
+  required, what remains uncertain, and the risk of treating the answer as formal approval.
+- "Þarf ég að svara henni?" → no reply needed, with the excerpt and its id.
+- "Var einhver deadline?" → none in that message, plus the related mail that does mention timing.
+- "Tengist þetta einhverju opnu máli hjá okkur?" → nothing recorded; honest about what is not known.
+- "Hvað hefur breyst síðan við töluðum síðast?" → a grounded list of what actually changed.
+- No register (RFI/task/risk) was mutated by the whole sequence; every Harpa message exists exactly
+  once.
+
+### Guards
+
+`assistantIdentity` / `assistantProjectAliases` / `assistantOpenLoops` / `assistantWorkingMemory` /
+`assistantProgressiveSearch` (the Harpa request replayed through the real strategy against a
+provider mock with the reader's AND semantics) / `assistantContextEngine` / `assistantTools` /
+`communicationSearch` (the tool contract: separate clues, whole-day date bounds, coverage honesty,
+citation), Rust `commands::assistant_memory::tests`, the ignored `migration_drill_real_database`
+(real DB copy: v39 in place, counts unchanged) and the ignored `backup::restore_drill` (4/4, 0
+rejected rows), plus E2E-20/21/22 (loop creation with the hedge preserved, thread-reply resolution,
+no loop beside a proposal, contact membership as a signal).
+
+### Residual limitations (stated, not hidden)
+
+- The model still echoes the tool block before its synthesis on the first turn; the synthesis is
+  complete and closes the answer, but the block is longer than it needs to be.
+- A long UUID can be mistyped by the model in prose (one truncated id was observed); the source
+  link resolves nothing rather than linking to the wrong row.
+- Outlook remains the only live source: Graph/OAuth is still not implemented, and Classic Outlook
+  COM is required (new Outlook has no COM surface).
+- Observed project aliases are learned only from association-grade evidence; anything less asks.
+
 
 ---
 

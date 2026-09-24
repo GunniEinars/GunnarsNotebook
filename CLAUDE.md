@@ -4074,3 +4074,153 @@ asserting the id reaches the DOM and that the label resolves to the control. **T
 same one 3.66.0 learned about the picker: a shared component that LOOKS right is not a component
 whose DOM is right.**
 
+---
+
+## 3.67.0 — assistant memory, relationship intelligence, and real Outlook retrieval
+
+The release that made Atlas behave like a person who works on Gunnar's projects: it knows who
+people are, remembers what shorthand means, searches its own record before the mailbox, keeps a
+small working focus for the conversation, and remembers what is still unresolved — always with the
+canonical evidence attached. **Memory sits ABOVE the canonical world, never beside it.**
+
+### The real Outlook failure, reproduced and fixed
+
+The live request was, verbatim:
+
+> "Harpa Steinunn sendi mér email varðandi m-húsið og brunahólfun í kjallara. Hvað þarf ég að vita?"
+
+The message existed, was in the Inbox, and was never found. Reproduced against the real mailbox
+(read-only) before anything was written; **four independent causes**, each verified live:
+
+1. **One shot.** The old handler ran exactly ONE criteria set over ONE window. A failed first
+   search ended the turn — `search_communications` never even entered the follow-up loop, because
+   the loop's trigger was a `list_*` tool name and `search_communications` does not start with it.
+2. **Flattened clues.** Person + project + topic arrived as one string, and the reader requires
+   every word (AND semantics). The mail's subject says **"RE: M-hús, brunahólfun í kjallara"** —
+   "m-húsið" (what Gunnar types) is not in it, so one absent word emptied the search. Measured:
+   `-SearchText "m-húsið brunahólfun í kjallara"` → 0; `-FromText "Harpa Steinunn" -SearchText
+   "brunahólfun"` → the mail.
+3. **A 90-day default window.** The mail was **126 days old**; nothing looked back far enough and
+   the empty result was reported as complete. Measured: the same sender search over the default
+   window → 0.
+4. **A coverage gate that suppressed the provider read.** `search_communications` skipped the
+   mailbox walk whenever `lastInboxSyncAt > sinceDate` — which is nearly always — and then said
+   the record "already covers back to" a date LATER than the one asked about. With the date
+   supplied ("Það var sent 20.5.2026") this is exactly what happened: Atlas told the user the
+   mailbox had not been freshly searched, because it had not been.
+
+Plus the scope limit: `GetDefaultFolder(6)` — Inbox only, no subfolders, no Archive.
+
+### What replaced it
+
+- **[`lib/assistant/`](src/renderer/lib/assistant/)** is the memory layer. It is NOT a second
+  source of truth: no generic memory table, no vector store. Memory types are responsibilities:
+  - **canonical world** — projects, contacts, registers, communications: still truth, queried
+    directly; the context engine renders from it and never copies it.
+  - **episodic** — derived at read time from `communications`, `atlas_activity`, proposals and
+    the calendar; every episode keeps its source id.
+  - **relationship** — canonical joins where they exist (`contact → project`, `thread → project`,
+    `meeting → project`) and `entity_links` (v25) for derived edges; provenance on everything.
+  - **working** — [`workingMemory.ts`](src/renderer/lib/assistant/workingMemory.ts): a small,
+    conversation-scoped focus (project, person, topic, the communication under discussion,
+    resolved entities) in `app_state` under `assistant_focus_v1:<conversationId>`, TTL 12 h,
+    merged — never replaced — so "Þarf ég að svara henni?" does not re-search from zero.
+  - **open loops** — `assistant_open_loops` (schema **v39**): unresolved obligations no register
+    already represents. Created ONLY from findings that survived `findings.ts` AND earned no
+    proposal (a proposal's row IS the obligation — no parallel task system), never from a hedged
+    certainty below `likely`, and never without a source id and a verbatim excerpt.
+  - **attention** — the existing briefing watermark, unchanged: a watermark advances on DELIVERY,
+    never on analysis.
+  - **procedural** — deterministic: tool contracts, `atlas_behaviour.md`, user-confirmed aliases.
+    There is no self-modifying prompt memory.
+- **One progressive search, deterministic widening** —
+  [`progressiveSearch.ts`](src/renderer/lib/assistant/progressiveSearch.ts). Clues stay SEPARATE
+  (person / topic / projectAlias / subject / entityRef / dateHint / window). The ledger is
+  searched with each clue as its own criteria; when that is not enough the mailbox is walked in
+  passes from most specific to broadest (person+topic → person → topic → alias → subject →
+  reference → the same again across subfolders + Archive) across window tiers (hint ±1 day →
+  ±1 week → 90 → 365 → 730 days), stopping as soon as the shortlist is strong. Bounded on every
+  axis: 12 passes, 80 messages, 3 pages each, 12 000 scanned, 150 s wall clock — and reaching a
+  bound is REPORTED, never silent.
+- **Coverage is a fact, not an inference** — every result carries `providerRead`, `complete`,
+  `incompleteReason`, pages, items scanned, the window and the folders walked, so "nothing
+  matched" is only ever said over a search that reached its floor. A failed read is reported as a
+  failed read.
+- **The person, resolved** — [`identity.ts`](src/renderer/lib/assistant/identity.ts): an exact
+  email address beats any name text; full-name match; then observed sender identities from the
+  ledger. Two candidates are `ambiguous` and surfaced with distinguishing detail; an unknown
+  address resolves to nothing. **It never invents an address.** Canonical contact membership is
+  also joined into the association pipeline's signal set (`loadKnownContacts`) — a `contact`-tier
+  signal that records "this probably concerns X" and is never an identification on its own, because
+  people work on several projects at once (E2E-22 proves both halves).
+- **The shorthand, understood** — `projectTextMatch.ts` gained the Icelandic definite-article
+  fold (`húsið` → `hús`), so **"m-húsið" now matches "Menningarhús"** through the canonical
+  engine itself, and "M-hús" in a subject always did. `assistant_alias` (v39) is only for
+  shorthands the engine cannot derive; one alias maps to at most ONE project, and only a `user`
+  confirmation may move an existing mapping (Rust-enforced). Observed aliases are learned only
+  when ≥2 messages independently place the token on the same project.
+- **The bounded assistant loop** — the chat's follow-up loop now triggers on STRUCTURED
+  insufficiency (`metadata.insufficientEvidence`) as well as on listings; the EVIDENCE-RETURNING
+  reads (`search_communications`, `list_open_loops`, `fetch_inbox`, `check_calendar`,
+  `review_communications`, `list_communications`) also enter it, because a search that FOUND the
+  message has not answered anything yet — the live acceptance produced the raw tool block as the
+  reply until this was added. The loop is told exactly what "insufficient" means and what to try
+  next, told to answer in prose rather than paste the tool output, and bounded by both an iteration
+  cap and a 90-second budget. A failed first search is not the end of the turn.
+- **The context engine** — [`contextEngine.ts`](src/renderer/lib/assistant/contextEngine.ts)
+  assembles the smallest useful bundle (focus, project + lifecycle authority, people merged from
+  canonical contacts and observed senders, aliases, open loops, recent correspondence POINTERS)
+  and injects it into the prompt's volatile tail. Bounded (1 800 chars cloud / 700 local), cached
+  20 s, degrades to '' rather than throwing.
+- **`list_open_loops` / `resolve_open_loop` / `add_project_alias`** — the read and the two
+  deliberate writes. Resolving a loop passes the SAME `blockMutationForProjectId` gate as every
+  project write, so a Frozen/Closed project's loops are deferred, not managed.
+- **Outlook scope** — `outlook_inbox.ps1` gained `-IncludeSubfolders` and `-IncludeArchive`
+  (top-level "Archive" folders on any store; verified live against the machine's Online Archive).
+  Deleted Items and Junk are siblings of the Inbox, so the walk cannot reach them. Paging was
+  rewritten to merge per-folder buffers into ONE total order `(ms desc, entryId desc)` with the
+  boundary tie group buffered whole — so a page break can never split a timestamp group across
+  folders, and `outlookReader.test.ts` (100 at one timestamp, cross-process continuation) stays
+  the gate.
+- **Open-loop lifecycle** — `waiting_on` resolves when a LATER message in the SAME thread
+  arrives from the party waited on (deterministic, evidence recorded); loops whose canonical row
+  finishes resolve against the row; everything else needs a person. Nothing is ever closed
+  because it "looks finished".
+
+### The acceptance, against the built application
+
+[`.e2e-tauri/atlas-acceptance-harpa.mjs`](.e2e-tauri/atlas-acceptance-harpa.mjs) drives the
+release binary against a COPY of the real database (real configuration, real encrypted provider
+key; the copy's conversation history is **cleared** so the run is a true cold start) and the real
+mailbox, read-only. The exact request, **no date given**: found on the **365-day tier** (9 pages /
+~3 754 items scanned), stored once, focus written, and the answer closed with the
+"það sem þú þarft að vita" synthesis (the decision, nothing required, the uncertainty, the risk of
+treating it as formal approval). The four follow-ups reused the focus without duplicating anything,
+and **no register was mutated by the whole sequence**. Measured: turn 1 53 s, the whole sequence
+82 s.
+
+### Guards added
+
+`assistantIdentity` / `assistantProjectAliases` / `assistantOpenLoops` / `assistantWorkingMemory`
+/ `assistantProgressiveSearch` (the Harpa request replayed end-to-end through the real strategy
+with a provider mock that mirrors the reader's AND semantics) / `assistantContextEngine` /
+`assistantTools` (tool wiring + lifecycle gate) / `communicationSearch` (the tool contract:
+separate clues, whole-day date bounds, coverage honesty, citation), plus Rust
+`commands::assistant_memory::tests` (idempotent migration, upsert dedupe, alias conflict rules) and
+the ignored `migration_drill_real_database` (a COPY of the real database: v39 in place, every count
+unchanged, both new tables present). `communicationIntelligence.e2e.test.ts` gained E2E-20/21/22
+(loop creation with the hedge preserved, thread-reply resolution, no loop beside a proposal, and
+contact membership as a signal).
+The local directive reserve rose 19 500 → 22 000 with `DEFAULT_LOCAL_CONTEXT_CHARS` 21 500 →
+24 000 in lockstep (persist v32 raises a stale stored budget) — the 2 000-char slack above the
+reserve, which IS the RAG budget, is unchanged.
+
+### What this release deliberately did NOT build
+
+No generic vector memory (the relational model is more valuable), no second agent, no
+model-owned authority: the model decides WHICH candidate answers the question; the application
+decides whether a provider search is required, whether coverage is sufficient, whether a project
+is manageable, whether a proposal is required, and whether an id is real. **Do not add a
+"memory" table that flattens truth, evidence and decay into one rules set — that is how a memory
+becomes a second source of truth.**
+

@@ -51,7 +51,11 @@ export type RegisterId =
   | 'link'
   | 'folder'
   | 'autonomous'
-  | 'atlasActivity';
+  | 'atlasActivity'
+  // v3.67.0: unresolved obligations and waits ("hvað er ég að bíða eftir?").
+  // Its own register so that question keeps `list_open_loops` in the subset
+  // instead of riding on whichever register happened to classify.
+  | 'openLoop';
 
 export type TurnVerb = 'read' | 'write' | 'analyze' | 'converse';
 
@@ -233,6 +237,23 @@ export const REGISTERS: RegisterSpec[] = [
       /(?<!\p{L})hvað\s+hefur\s+atlas\s+gert(?!\p{L})/iu,
       /\bwhat\s+have\s+you\s+(?:done|been\s+doing)\b/i,
       /\batlas\s+(?:activity|action\s+log)\b/i,
+    ]
+  ),
+  // Open loops — what is still unresolved. A question like "hvað er ég að bíða
+  // eftir?" is its own register so `list_open_loops` stays in the subset rather
+  // than depending on the email register's patterns happening to match.
+  R(
+    'openLoop',
+    ['open_loop', 'resolve_open_loop'],
+    [
+      // bíða/bíð/bíður/bíðum — a stem is right here: every form means waiting,
+      // and the register only decides which TOOLS are offered, never a write.
+      /(?<!\p{L})bíð\p{L}*/iu,
+      /\bwait(?:ing|s)?\b/i,
+      /\bopen\s+loops?\b/i,
+      /óleyst/iu,
+      /(?<!\p{L})vantar(?!\p{L})/iu,
+      /\bunresolved\b/i,
     ]
   ),
 ];

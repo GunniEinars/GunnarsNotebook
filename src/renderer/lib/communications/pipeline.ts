@@ -36,10 +36,17 @@ import { ANALYSIS_VERSION, parseStoredAnalysis } from './types';
 import { cloudAvailable } from '../aiRouting';
 import { isTerminalProjectStatus, manageableProjects } from '../projectLifecycle';
 import { loadThreadEntityIds, rememberThreadEntities } from './threadEntityMemory';
+import {
+  createLoopsFromFindings,
+  listOpenLoops,
+  reconcileLoopsWithCanonicalState,
+  resolveOpenLoop,
+  waitingLoopsResolvedBy,
+} from '../assistant/openLoops';
 import type { InboxPollResult } from '../inboxWatcher';
 import type { CalendarPollResult } from '../calendarWatcher';
 import type { ProjectRef } from '../projectTextMatch';
-import type { AssociationState, Communication, StoredAnalysis } from './types';
+import type { CommunicationFinding, AssociationState, Communication, StoredAnalysis } from './types';
 
 /**
  * Cloud calls per cycle. Flash-Lite is cheap, but "cheap" multiplied by an
@@ -82,6 +89,10 @@ export interface CommunicationIntelligenceResult {
   rearmed: number;
   proposalsCreated: number;
   proposalsSuperseded: number;
+  /** Open loops created from validated findings this run (v3.67.0). */
+  openLoopsCreated: number;
+  /** Open loops resolved by evidence or by their canonical row finishing. */
+  openLoopsResolved: number;
   /** Projects the proposals raised in this call belong to (for the one note). */
   proposalProjectIds: string[];
   /**
@@ -141,6 +152,8 @@ export async function runCommunicationIntelligence(
     rearmed: 0,
     proposalsCreated: 0,
     proposalsSuperseded: 0,
+    openLoopsCreated: 0,
+    openLoopsResolved: 0,
     proposalProjectIds: [],
     analysisQueueBefore: 0,
     analysisQueueAfter: 0,
@@ -233,6 +246,20 @@ export async function runCommunicationIntelligence(
   await associatePending(result, projects, knownContacts);
   await analyzePending(result, projects, { maxAnalyses: input.maxAnalyses, analysisEligible });
 
+  // Open loops whose canonical row has finished. Scoped to projects Atlas may
+  // MANAGE: for a Frozen or Closed project the loops are deferred, not resolved
+  // (release Part N — evidence is preserved, management is deferred).
+  for (const projectId of analysisEligible) {
+    try {
+      result.openLoopsResolved += await reconcileLoopsWithCanonicalState(projectId);
+    } catch (e) {
+      appWarn('[Communications]', 'Open-loop reconciliation failed for one project', {
+        projectId,
+        error: String(e),
+      });
+    }
+  }
+
   if (result.proposalsCreated > 0 && result.manualTrigger) {
     // ONE low-noise note per batch, and only when the user actually asked for
     // this review. The autonomous loop's own alerts are unchanged: it already
@@ -287,15 +314,49 @@ async function loadKnownContacts(projects: ProjectRef[]): Promise<Map<string, st
     return knownContactsCache.map;
   }
   const knownContacts = new Map<string, string[]>();
+  const add = (projectId: string, who: string) => {
+    const value = who.trim();
+    if (!projectId || !value) return;
+    const list = knownContacts.get(projectId) ?? [];
+    if (!list.includes(value)) list.push(value);
+    knownContacts.set(projectId, list);
+  };
   try {
     for (const p of projects) {
       const emails =
         (await tauriAdapter.invoke<any[]>('emailIntel:list', { projectId: p.id }).catch(() => [])) || [];
-      const senders = emails.map((e) => String(e.senderEmail || e.senderName || '').trim()).filter(Boolean);
-      if (senders.length) knownContacts.set(p.id, senders);
+      for (const e of emails) {
+        add(p.id, String(e.senderEmail || ''));
+        add(p.id, String(e.senderName || ''));
+      }
     }
   } catch {
     /* correspondence history is a bonus signal, not a requirement */
+  }
+  // CANONICAL CONTACT MEMBERSHIP, like the correspondence history above: a
+  // person linked to a project is a real signal for mail they send. It is a
+  // `contact` tier signal and never an identification on its own (see
+  // `association.ts`) — people work on several projects at once — so the
+  // rule the release forbids ("sender belongs to X, therefore this mail is X")
+  // is not what this adds.
+  try {
+    const contacts = (await tauriAdapter.invoke<any[]>('contact:list', {}).catch(() => [])) || [];
+    for (const c of contacts) {
+      const projectsJson = (() => {
+        try {
+          const parsed = JSON.parse(String(c.projects ?? '[]'));
+          return Array.isArray(parsed) ? parsed.filter((x: unknown) => typeof x === 'string') : [];
+        } catch {
+          return [] as string[];
+        }
+      })();
+      for (const projectId of projectsJson) {
+        add(String(projectId), String(c.email ?? ''));
+        add(String(projectId), String(c.name ?? ''));
+      }
+    }
+  } catch {
+    /* contact membership is a bonus signal, not a requirement */
   }
   knownContactsCache = { at: Date.now(), map: knownContacts };
   return knownContacts;
@@ -620,6 +681,66 @@ async function analyzePending(
         });
       }
 
+      // ── Open loops: the obligation no register already represents ─────────
+      //
+      // Created from the VALIDATED findings only, never the model's raw output,
+      // and only for findings that earned no action — a finding that raised a
+      // proposal is represented by the row that proposal will write (release
+      // Part AD: no parallel task systems). Creation is idempotent on
+      // (project, kind, communication), so re-analysis re-asserts one row.
+      const findingRows = validated.map((f) => ({
+        finding: {
+          kind: f.kind,
+          entityType: f.entityType,
+          entityId: f.entityId,
+          evidence: f.evidence,
+          certainty: f.certainty,
+          ...(f.loop
+            ? { loop: { kind: f.loop.kind, owner: f.loop.owner, dueText: f.loop.dueText } }
+            : {}),
+        } as CommunicationFinding,
+        certainty: f.certainty,
+        evidence: f.evidence,
+        entityType: f.entityType,
+        entityId: f.entityId,
+        hasAction: !!f.action,
+        loop: f.loop,
+      }));
+      let createdLoops: Awaited<ReturnType<typeof createLoopsFromFindings>> = [];
+      try {
+        createdLoops = await createLoopsFromFindings({
+          communication: {
+            id: communication.id,
+            projectId,
+            timestamp: communication.timestamp,
+            senderName: communication.senderName,
+            senderEmail: communication.senderEmail,
+            threadId: communication.threadId,
+          },
+          findings: findingRows,
+        });
+      } catch (e) {
+        appWarn('[Communications]', 'Open-loop creation failed for one communication', {
+          id: communication.id,
+          error: String(e),
+        });
+      }
+      const loopIdByKey = new Map(createdLoops.map((l) => [`${l.kind}|${l.sourceId}`, l.id]));
+      result.openLoopsCreated += createdLoops.length;
+
+      // A reply in a thread Atlas was WAITING on ends the wait — deterministic,
+      // evidence-backed, and exactly what "waiting" meant. Every other kind
+      // resolves through a person or through its canonical row (release Part M:
+      // nothing is silently closed because a model thinks it is probably done).
+      try {
+        result.openLoopsResolved += await resolveWaitingLoopsForCommunication(communication, projectId);
+      } catch (e) {
+        appWarn('[Communications]', 'Waiting-loop resolution failed for one communication', {
+          id: communication.id,
+          error: String(e),
+        });
+      }
+
       const stored: StoredAnalysis = {
         summary: outcome.analysis.summary,
         analyzedAt: outcome.analysis.analyzedAt,
@@ -639,6 +760,14 @@ async function analyzePending(
           description: f.description,
           infoReason: f.infoReason,
           proposed: !!f.action,
+          ...(f.loop
+            ? {
+                loopKind: f.loop.kind,
+                loopOwner: f.loop.owner,
+                loopDueIso: f.loop.dueDate?.iso,
+                loopId: loopIdByKey.get(`${f.loop.kind}|${communication.id}`),
+              }
+            : {}),
         })),
       };
 
@@ -731,6 +860,56 @@ function describeValue(actionType: string, args: Record<string, unknown>): strin
   }
   if (actionType === 'create_task' || actionType === 'create_risk') return 'new item';
   return '';
+}
+
+/**
+ * End the waits this communication answers.
+ *
+ * "Waiting for Harpa" is resolved by a LATER message in the same thread from
+ * Harpa — a fact, not an opinion. The loop's source message is loaded so the
+ * thread identity can be compared, which is what keeps an unrelated message
+ * from closing an obligation it never touched.
+ */
+async function resolveWaitingLoopsForCommunication(
+  communication: Communication,
+  projectId: string,
+): Promise<number> {
+  if (!communication.threadId) return 0;
+  const loops = await listOpenLoops({ projectId, limit: 50 });
+  const waiting = loops.filter((l) => l.kind === 'waiting_on');
+  if (waiting.length === 0) return 0;
+
+  const enriched: Array<(typeof waiting)[number] & { sourceThreadId?: string }> = [];
+  for (const loop of waiting) {
+    let sourceThreadId = '';
+    if (loop.sourceId) {
+      try {
+        const source = await ipc.communication.get(loop.sourceId);
+        sourceThreadId = String(source?.threadId ?? '');
+      } catch {
+        sourceThreadId = '';
+      }
+    }
+    enriched.push({ ...loop, sourceThreadId });
+  }
+
+  const hits = waitingLoopsResolvedBy(enriched, {
+    threadId: String(communication.threadId ?? ''),
+    senderName: communication.senderName,
+    senderEmail: communication.senderEmail,
+    timestamp: communication.timestamp,
+    communicationId: communication.id,
+  });
+  let resolved = 0;
+  for (const hit of hits) {
+    const updated = await resolveOpenLoop(hit.loop.id, {
+      state: 'resolved',
+      note: `answered in the same conversation by ${communication.senderName || communication.senderEmail}`,
+      sourceId: hit.evidenceId,
+    });
+    if (updated) resolved += 1;
+  }
+  return resolved;
 }
 
 /** Previous messages in the same thread, for context only. */

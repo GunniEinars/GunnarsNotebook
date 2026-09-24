@@ -409,6 +409,14 @@ export const AUTONOMOUS_TOOL_WHITELIST = new Set([
   // analysis, so without this the cycle would see "already read by the
   // communications review" and have no way to ask what was concluded.
   'list_communications',
+  // v3.67.0: the loop's own record of unresolved obligations. It may READ them
+  // (a stuck cycle escalates more usefully when it can see what it is already
+  // waiting on) and may SEARCH correspondence for the evidence behind one.
+  // Deliberately NOT `resolve_open_loop` or `remember_project_alias`: resolution
+  // is a person's decision, and aliases are learned from a user confirmation —
+  // neither may drift unattended.
+  'list_open_loops',
+  'search_communications',
 ]);
 
 /** Sorted array of all whitelisted tool names — importable for prompt building */

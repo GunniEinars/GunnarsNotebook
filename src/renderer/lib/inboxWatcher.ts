@@ -270,6 +270,7 @@ export async function fetchInboxBatch(request: InboxBatchRequest): Promise<Inbox
     complete: false,
     cursorTimeMs: 0,
     cursorEntryId: '',
+    foldersWalked: [] as string[],
   };
   try {
     const raw = await tauriAdapter.invoke<any>('outlook_fetch_inbox', {
@@ -284,6 +285,10 @@ export async function fetchInboxBatch(request: InboxBatchRequest): Promise<Inbox
       ...(request.fromText?.trim() ? { fromText: request.fromText.trim() } : {}),
       ...(request.subjectText?.trim() ? { subjectText: request.subjectText.trim() } : {}),
       ...(request.maxScan ? { maxScan: request.maxScan } : {}),
+      // Folder scope, only when a caller asked for it — the Inbox alone stays
+      // the default for every ordinary read.
+      ...(request.includeSubfolders ? { includeSubfolders: true } : {}),
+      ...(request.includeArchive ? { includeArchive: true } : {}),
     });
     if (!raw || raw.ok !== true) {
       return { ok: false, reason: raw?.reason ?? 'the Outlook reader returned nothing', ...empty };
@@ -297,6 +302,9 @@ export async function fetchInboxBatch(request: InboxBatchRequest): Promise<Inbox
       complete: raw.complete === true,
       cursorTimeMs: Number(raw.cursorTimeMs) || 0,
       cursorEntryId: String(raw.cursorEntryId ?? ''),
+      // The folders this read actually walked (v3.67.0). Reported so a search
+      // can SAY how far it looked instead of implying the whole mailbox.
+      foldersWalked: Array.isArray(raw.foldersWalked) ? raw.foldersWalked.map(String) : [],
     };
   } catch (e) {
     return { ok: false, reason: String(e), ...empty };

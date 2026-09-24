@@ -75,8 +75,20 @@ import {
   syncCalendarWindow,
 } from './calendarSense';
 import { reviewCommunicationsNow, renderReviewNow } from './communications/reviewNow';
-import { ingestInboxMessages, loadSyncState } from './communications/sync';
-import { isProviderSearchWarranted, searchProviderMailbox } from './communications/providerSearch';
+import { ingestInboxMessages } from './communications/sync';
+// `providerSearch.ts` is no longer called from here: the progressive search
+// owns provider retrieval now (it widens deterministically and reports
+// coverage). The module itself stays — `searchProviderMailbox` is still the
+// bounded single-pass reader the e2e suite drives, and a second caller must not
+// grow a second policy.
+import {
+  progressiveCommunicationSearch,
+  renderSearchOutcome,
+  type CommunicationSearchClues,
+} from './assistant/progressiveSearch';
+import { loadFocus, rememberFocus } from './assistant/workingMemory';
+import { listOpenLoops, resolveOpenLoop } from './assistant/openLoops';
+import { rememberAlias } from './assistant/projectAliases';
 import { formatDate, formatTime } from './dateFormat';
 import { isOpenTask, isCompletedTask } from './taskStatus';
 import { formatCurrency } from './currencyFormat';
@@ -5696,40 +5708,37 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         case 'search_communications': {
-          // The read-only mailbox sense. One ledger, one truth: this queries the
-          // SAME `communications` rows `list_communications` renders and the
-          // evidence dialog opens, so a message found here can be quoted, opened
-          // and cited without a second representation existing anywhere.
+          // The read-only mailbox sense, made GOAL-DIRECTED (v3.67.0).
           //
-          // Nothing here mutates, analyses or calls the provider. Interpreting a
-          // found message stays where it always was — the pipeline's analyzer and
-          // the proposal authority — reached by asking `review_communications`
-          // or by the background cycle.
-          const scArgs = toolCall.args as Record<string, any>;
+          // The old handler ran ONE criteria set over ONE window and reported
+          // "nothing matched" when it missed — which is how the real Harpa email
+          // was never found. `progressiveCommunicationSearch` resolves the
+          // person, the project (definite-article fold included), searches the
+          // ledger with each clue as its own criterion, then walks the provider
+          // in widening passes and window tiers, ranks every candidate with its
+          // reasons, and reports its COVERAGE. This handler is the thin shell:
+          // dates, project resolution, the working-memory update, and the text.
+          const scArgs = (toolCall.args ?? {}) as Record<string, any>;
           const scLimit = Math.min(50, Math.max(1, Number(scArgs.limit) || 20));
 
-          // Dates arrive as YYYY-MM-DD from the model and must become epoch ms
-          // bounds. `toIsoDate`'s contract is the reverse direction, so this is
-          // the explicit one: a local-midnight lower bound and an end-of-day
-          // upper bound, because "since 11:00" in a PM's head includes the 11th
-          // hour of that day. An unparseable date is REFUSED rather than
-          // silently dropping the bound — a search that quietly widens to all
-          // time answers a different question than the one asked.
-          const parseDayBound = (raw: unknown, edge: 'start' | 'end'): number | undefined | null => {
+          // YYYY-MM-DD → epoch ms. An unparseable date is REFUSED rather than
+          // silently dropped — a search that quietly widens to all time answers
+          // a different question. `untilDate` becomes the END of its day, so
+          // "until 2026-09-30" includes everything that happened on the 30th.
+          const DAY_MS = 86_400_000;
+          const parseDay = (raw: unknown): number | null | undefined => {
             if (raw === undefined || raw === null || String(raw).trim() === '') return undefined;
             const text = String(raw).trim();
             const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
             if (!iso) return null;
-            const y = Number(iso[1]);
-            const m = Number(iso[2]);
-            const d = Number(iso[3]);
-            const start = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
-            if (!Number.isFinite(start)) return null;
-            return edge === 'start' ? start : start + 86_400_000 - 1;
+            const start = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]), 0, 0, 0, 0).getTime();
+            return Number.isFinite(start) ? start : null;
           };
-
-          const scSince = parseDayBound(scArgs.sinceDate, 'start');
-          const scUntil = parseDayBound(scArgs.untilDate, 'end');
+          const scSince = parseDay(scArgs.sinceDate);
+          const scUntilRaw = parseDay(scArgs.untilDate);
+          const scUntil =
+            scUntilRaw === undefined || scUntilRaw === null ? scUntilRaw : scUntilRaw + DAY_MS - 1;
+          const scHint = parseDay(scArgs.dateHint ?? scArgs.date);
           if (scSince === null) {
             return {
               content: `"${scArgs.sinceDate}" is not a date I can use. Give it as YYYY-MM-DD (for example 2026-09-01). Nothing was changed.`,
@@ -5740,24 +5749,86 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               content: `"${scArgs.untilDate}" is not a date I can use. Give it as YYYY-MM-DD (for example 2026-09-30). Nothing was changed.`,
             };
           }
+          if (scHint === null) {
+            return {
+              content: `"${scArgs.dateHint}" is not a date I can use. Give it as YYYY-MM-DD (for example 2026-05-20). Nothing was changed.`,
+            };
+          }
 
-          const scKind =
-            scArgs.kind === 'email' || scArgs.kind === 'meeting' ? String(scArgs.kind) : undefined;
+          // ── Part Z: a date for a message ALREADY under discussion ─────────
+          //
+          // The follow-up "Það var sent 20.5.2026" must reuse the canonical
+          // communication the conversation already identified — never ingest it
+          // again. The tolerance is two days, so a timezone edge or a mis-typed
+          // day still finds the same row.
+          const scConversationId = String((context as any)?.sessionId ?? '');
+          const scFocus = scConversationId ? await loadFocus(scConversationId) : null;
+          if (scHint && scFocus?.communicationId) {
+            try {
+              const existing = await ipc.communication.get(scFocus.communicationId);
+              if (existing && Math.abs(Number(existing.timestamp) - scHint) <= 48 * 3_600_000) {
+                const when = formatDate(Number(existing.timestamp));
+                const who = existing.senderName || existing.senderEmail || 'unknown sender';
+                const body = String(existing.bodyText ?? '').replace(/\s+/g, ' ').trim();
+                const excerpt = body.length > 300 ? `${body.slice(0, 300)}…` : body;
+                return {
+                  content:
+                    `That date matches the message already under discussion — no new search and no duplicate record was needed.\n` +
+                    `• [id:${existing.id}] ${when} · ${who}\n    "${existing.subject}"\n    ${excerpt}\n\n` +
+                    `Read from the communications record; nothing was changed.`,
+                  metadata: {
+                    coverage: { providerRead: false, complete: true, incompleteReason: '', pages: 0, itemsScanned: 0, window: { sinceMs: 0, untilMs: 0 }, windowLabel: 'the identified communication', foldersWalked: [] },
+                    candidateCount: 1,
+                    sufficientEvidence: true,
+                    sourceIds: [existing.id],
+                  },
+                };
+              }
+            } catch {
+              /* a focus that no longer reads is not an error; search normally */
+            }
+          }
 
-          let scRows: any[] = [];
+          // ── Project: id, name, or a remembered alias ──────────────────────
+          //
+          // A shorthand is NOT a failure to resolve — it is exactly what the
+          // progressive search resolves (canonical fold first, then the alias
+          // store). So a `projectAlias`/`projectName` that does not match a
+          // project by name is handed to the search as a clue instead of
+          // refusing the whole turn; only an explicitly WRONG projectId is a
+          // refusal, because an id is a claim about a row.
+          const scProjectRes = await resolveProjectRef(
+            scArgs.projectId,
+            scArgs.projectId ? undefined : (scArgs.projectName as string | undefined),
+            context,
+          );
+          const scAliasClue =
+            scArgs.projectAlias ?? scArgs.alias ?? (scProjectRes.ok ? undefined : (scArgs.projectName as string | undefined));
+          if (!scProjectRes.ok && !scAliasClue) {
+            return { content: scProjectRes.message, metadata: { notApplied: true } };
+          }
+          const scProjectId = scProjectRes.ok ? scProjectRes.id : undefined;
+
+          const scClues: CommunicationSearchClues = {
+            // `sender` is the pre-3.67 spelling of `person`, kept working so an
+            // old conversation or skill cannot silently search nothing.
+            person: scArgs.person ?? scArgs.sender,
+            topic: scArgs.topic ?? scArgs.text,
+            subject: scArgs.subject,
+            projectId: scProjectId,
+            projectAlias: scArgs.projectAlias ?? scArgs.alias,
+            entityRef: scArgs.entityRef,
+            threadId: scArgs.threadId,
+            dateHintMs: scHint ?? undefined,
+            sinceMs: scSince ?? undefined,
+            untilMs: scUntil ?? undefined,
+            forceProvider: scArgs.forceMailbox === true,
+            limit: scLimit,
+          };
+
+          let scOutcome;
           try {
-            scRows =
-              (await ipc.communication.search({
-                text: scArgs.text ? String(scArgs.text) : undefined,
-                subject: scArgs.subject ? String(scArgs.subject) : undefined,
-                sender: scArgs.sender ? String(scArgs.sender) : undefined,
-                projectId: scArgs.projectId ? String(scArgs.projectId) : undefined,
-                threadId: scArgs.threadId ? String(scArgs.threadId) : undefined,
-                kind: scKind as 'email' | 'meeting' | undefined,
-                sinceMs: scSince,
-                untilMs: scUntil,
-                limit: scLimit,
-              })) ?? [];
+            scOutcome = await progressiveCommunicationSearch(scClues);
           } catch (e) {
             return {
               content: `The search could not be run — ${String(e)}. Nothing was changed.`,
@@ -5765,151 +5836,190 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             };
           }
 
-          const searchProjectNames = new Map<string, string>();
-          try {
-            const projects = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
-            for (const p of projects) searchProjectNames.set(String(p.id), String(p.name ?? ''));
-          } catch {
-            /* a name is a nicety; the row is still answered without it */
+          // ── Working memory: what this conversation is now about ───────────
+          //
+          // A follow-up ("Þarf ég að svara henni?") must be answerable without
+          // re-running the search. Pointer + labels only — the canonical row is
+          // the source of truth and the prompt tells the model to read it.
+          if (scConversationId) {
+            const topCandidate = scOutcome.candidates[0]?.communication;
+            const topIsCanonical = topCandidate && !String(topCandidate.id).startsWith('provider:');
+            const resolvedProjectId = scProjectId ?? scOutcome.resolvedProjects[0]?.id;
+            const resolvedProjectName = scOutcome.resolvedProjects.find((p) => p.id === resolvedProjectId)?.name;
+            await rememberFocus(scConversationId, {
+              projectId: resolvedProjectId,
+              projectName: resolvedProjectName,
+              personName: scOutcome.resolvedPerson?.name ?? (scClues.person ? String(scClues.person) : undefined),
+              personContactId: scOutcome.resolvedPerson?.contactId,
+              personEmail: scOutcome.resolvedPerson?.email,
+              topic: scClues.topic ?? scClues.subject,
+              communicationId: topIsCanonical ? String(topCandidate.id) : undefined,
+              communicationSubject: topIsCanonical ? String(topCandidate.subject ?? '') : undefined,
+              communicationThreadId: topIsCanonical ? String(topCandidate.threadId ?? '') : undefined,
+              source: 'search',
+            });
           }
 
-          if (scRows.length === 0) {
-            // ── The ledger could not answer. Ask the PROVIDER. ────────────────
-            //
-            // "Find the email Arkís sent me about the drainage issue three
-            // months ago" is exactly the mail that was never ingested, so no
-            // stored row can match it — and reporting "nothing matched" there is
-            // indistinguishable from "there is no such email". This is a reader,
-            // not a second store: the same script, the same ingestion path, the
-            // same ledger, so a message found here and later seen by the
-            // ordinary poll is ONE row.
-            const criteria = {
-              text: scArgs.text ? String(scArgs.text) : undefined,
-              subject: scArgs.subject ? String(scArgs.subject) : undefined,
-              from: scArgs.sender ? String(scArgs.sender) : undefined,
-              sinceMs: scSince ?? undefined,
-              untilMs: scUntil ?? undefined,
-              limit: scLimit,
-            };
-            let providerCoverageNote = '';
-            if (isProviderSearchWarranted(criteria)) {
-              // Coverage check: if the question is about a point OLDER than the
-              // record's coverage boundary, the record could not have answered
-              // even if the mail were known. The cursor is a coverage boundary,
-              // not a clock (freshness.ts).
-              let warranted = true;
-              try {
-                const state = await loadSyncState();
-                if (scSince && Number(state.lastInboxSyncAt) > scSince && Number(state.lastInboxSyncAt) > 0) {
-                  warranted = false;
-                  providerCoverageNote =
-                    `\nThe record already covers back to ${formatDate(Number(state.lastInboxSyncAt))}, which is earlier ` +
-                    `than ${scArgs.sinceDate} — so mail in the window you asked about HAS been read, and none of it matches.`;
-                }
-              } catch {
-                /* no state row: a search is the honest way to find out */
-              }
+          return {
+            content: renderSearchOutcome(scOutcome, scClues),
+            metadata: {
+              coverage: scOutcome.coverage,
+              candidateCount: scOutcome.candidates.length,
+              sufficientEvidence: scOutcome.sufficientEvidence,
+              // The structured signal the bounded continuation loop reads: a
+              // failed first search is NOT the end of the turn.
+              insufficientEvidence: !scOutcome.sufficientEvidence,
+              sourceIds: scOutcome.candidates.map((c) => String(c.communication.id)),
+            },
+          };
+        }
 
-              if (warranted) {
-                const search = await searchProviderMailbox(criteria);
-                if (search.ok && search.communications.length > 0) {
-                  // Same answer path as a ledger hit: canonical rows, [id:…],
-                  // and the explicit statement that nothing was interpreted.
-                  const applied = [
-                    scArgs.text ? `text "${scArgs.text}"` : null,
-                    scArgs.subject ? `subject "${scArgs.subject}"` : null,
-                    scArgs.sender ? `sender "${scArgs.sender}"` : null,
-                  ].filter(Boolean);
-                  const lines = search.communications.map((row) => {
-                    const when = formatDate(Number(row.timestamp));
-                    const who = row.senderName || row.senderEmail || 'unknown sender';
-                    const body = String(row.bodyText ?? '').replace(/\s+/g, ' ').trim();
-                    const excerpt = body.length > 240 ? `${body.slice(0, 240)}…` : body;
-                    return `• [id:${row.id}] ${when} · ${who}\n    "${row.subject}"\n    ${excerpt}`;
-                  });
-                  return {
-                    content:
-                      `The communications record had nothing, so the MAILBOX was searched (${applied.join(', ') || 'all mail'}). ` +
-                      `${search.found} message(s) matched; ${search.created} were not on record before and are now stored, ` +
-                      `${search.alreadyKnown} were already recorded.\n${lines.join('\n')}\n\n` +
-                      (search.complete
-                        ? 'The whole window the mailbox could enumerate was walked.'
-                        : `The walk stopped early (${search.incompleteReason}), so more may exist.`) +
-                      ` These are READ ONLY and NOT yet interpreted: the text above is the message itself, nothing has been concluded from it, ` +
-                      `and no project register was touched. If the user wants it acted on, it goes through a review and a proposal.\n` +
-                      `Nothing was changed.`,
-                  };
-                }
-                if (!search.ok) {
-                  // A failed read is never "nothing matched".
-                  return {
-                    content:
-                      `Nothing matches ${scArgs.text ? `"${scArgs.text}"` : 'those criteria'} on the communications record, ` +
-                      `and the mailbox itself could NOT be searched (${search.reason}). ` +
-                      `This is a failed read, not a confirmed absence — say so rather than concluding there is no such message. ` +
-                      `Nothing was changed.`,
-                  };
-                }
-                // The provider answered and genuinely has nothing.
-                return {
-                  content:
-                    `No communications match the criteria on record OR in the mailbox itself ` +
-                    `(${search.complete ? 'the whole window was searched' : `the walk stopped early: ${search.incompleteReason}`}). ` +
-                    `This is what a search can establish. Nothing was changed.`,
-                };
-              }
-            }
+        case 'list_open_loops': {
+          // What is still unresolved — obligations, waits, decisions and
+          // deadlines that no canonical register already covers. Read-only.
+          const lolArgs = (toolCall.args ?? {}) as Record<string, any>;
+          const lolProjectRes = await resolveProjectRef(lolArgs.projectId, lolArgs._projectName, context);
+          if (!lolProjectRes.ok) return { content: lolProjectRes.message, metadata: { notApplied: true } };
+          const lolLimit = Math.min(100, Math.max(1, Number(lolArgs.limit) || 30));
+          const lolRows = await listOpenLoops({
+            projectId: lolProjectRes.id,
+            includeTerminal: lolArgs.includeResolved === true,
+            limit: lolLimit,
+          });
 
-            // "Nothing matched" and "I could not look" are different answers,
-            // and the caller can tell them apart because a failed read returned
-            // above. Say which criteria were applied, so the user can widen them
-            // rather than rephrase blindly.
-            const applied = [
-              scArgs.text ? `text "${scArgs.text}"` : null,
-              scArgs.subject ? `subject "${scArgs.subject}"` : null,
-              scArgs.sender ? `sender "${scArgs.sender}"` : null,
-              scArgs.projectId ? `project ${searchProjectNames.get(String(scArgs.projectId)) ?? scArgs.projectId}` : null,
-              scArgs.kind ? `kind ${scArgs.kind}` : null,
-              scArgs.sinceDate ? `from ${scArgs.sinceDate}` : null,
-              scArgs.untilDate ? `to ${scArgs.untilDate}` : null,
-            ].filter(Boolean);
+          if (lolRows.length === 0) {
             return {
               content:
-                `No communications match ${applied.length ? applied.join(', ') : 'an empty search'}.` +
-                providerCoverageNote +
-                `\nThis is what is on record — messages that arrived but have not been read yet are not here. ` +
-                `If the user expects something recent, refresh the mailbox first, then search again.`,
+                `No ${lolArgs.includeResolved === true ? '' : 'unresolved '}open loops` +
+                `${lolProjectRes.id ? ' for this project' : ''}. ` +
+                `Loops come from validated correspondence analysis — nothing has been read as an outstanding obligation.`,
             };
           }
 
-          const scLines = scRows.map((row) => {
-            const when = formatDate(row.timestamp);
-            const who = row.senderName || row.senderEmail || 'unknown sender';
-            const project = row.projectId ? (searchProjectNames.get(String(row.projectId)) ?? '') : '';
-            const scope = project
-              ? `project: ${project}`
-              : row.associationState === 'ambiguous'
-                ? 'PROJECT NOT DECIDED — needs the user to say which project'
-                : 'no project identified';
-            // The stored analysis, when one exists — this is what Atlas already
-            // concluded about the message, and it is marked so a summary is never
-            // mistaken for the message's own words.
-            const analysis = parseStoredAnalysis(row.analysisJson);
-            const understood = analysis?.summary ? `\n    Atlas read it as: ${analysis.summary}` : '';
-            const body = String(row.bodyText ?? '').replace(/\s+/g, ' ').trim();
-            const excerpt = body.length > 240 ? `${body.slice(0, 240)}…` : body;
-            return `• [id:${row.id}] ${when} · ${row.kind} · ${who} · ${scope}\n    "${row.subject}"\n    ${excerpt}${understood}`;
+          const lolProjectNames = new Map<string, string>();
+          try {
+            const projects = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
+            for (const p of projects) lolProjectNames.set(String(p.id), String(p.name ?? ''));
+          } catch {
+            /* a name is a nicety */
+          }
+
+          const lolLines = lolRows.map((l) => {
+            const project = l.projectId ? lolProjectNames.get(l.projectId) ?? '' : '';
+            const owner = l.ownerName ? ` · owner ${l.ownerName}` : '';
+            const waiting = l.waitingOnName ? ` · waiting on ${l.waitingOnName}` : '';
+            const due = l.dueAt ? ` · due ${formatDate(Number(l.dueAt))}` : '';
+            const entity = l.canonicalEntityId ? ` · about ${l.canonicalEntityType}:${l.canonicalEntityId}` : '';
+            const quote = l.sourceQuote ? `\n    "${String(l.sourceQuote).slice(0, 200)}"` : '';
+            return `• [id:${l.id}] ${l.kind}/${l.state}${project ? ` · ${project}` : ''}${owner}${waiting}${due}${entity}\n    ${l.summary}${quote}`;
           });
 
           return {
             content:
-              `${scRows.length} communication(s) matched, newest first:\n${scLines.join('\n')}\n\n` +
-              `Each line carries its [id:…] — quote it to open the source, and quote the excerpt, not a paraphrase of it. ` +
-              `These are READ ONLY: searching did not analyse them, and nothing has been changed.`,
+              `${lolRows.length} open loop(s), most urgent first:\n${lolLines.join('\n')}\n\n` +
+              `Each carries its evidence excerpt and its [id:…]. Quote the excerpt, never a paraphrase. ` +
+              `A loop is closed only when the user says so (resolve_open_loop) or when its canonical row finishes — never by assumption.`,
           };
         }
 
+        case 'resolve_open_loop': {
+          const rolArgs = (toolCall.args ?? {}) as Record<string, any>;
+          const rolId = String(rolArgs.id ?? '').trim();
+          if (!rolId) {
+            return {
+              content: 'Which loop? I need its id — list the open loops first and pick one. Nothing was changed.',
+            };
+          }
+          const rolRow = await ipc.assistantOpenLoop.get(rolId).catch(() => null);
+          if (!rolRow) {
+            return {
+              content: `No open loop with id ${rolId}. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          const rolStateRaw = String(rolArgs.state ?? 'resolved').trim();
+          const rolState = (['resolved', 'deferred', 'open'] as const).find((s) => s === rolStateRaw);
+          if (!rolState) {
+            return {
+              content: `"${rolStateRaw}" is not a state I can set. Use resolved, deferred or open. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          // Lifecycle authority: a loop on a Frozen/Closed project is DEFERRED,
+          // not managed. The gate is the same one every project write passes.
+          if (rolRow.projectId) {
+            const block = await blockMutationForProjectId(rolRow.projectId);
+            if (block) return { content: block.content, metadata: block.metadata };
+          }
+          const rolUpdated = await resolveOpenLoop(rolId, {
+            state: rolState === 'open' ? 'open' : rolState,
+            note: rolArgs.note ? String(rolArgs.note) : 'resolved by the user',
+            sourceId: 'user',
+          });
+          if (!rolUpdated) {
+            return {
+              content: `The loop could not be updated. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          return {
+            content:
+              `Open loop [id:${rolUpdated.id}] (${rolUpdated.kind}) is now ${rolUpdated.state}: "${rolUpdated.summary}". ` +
+              (rolUpdated.resolutionNote ? `Note: ${rolUpdated.resolutionNote}. ` : ''),
+          };
+        }
 
+        case 'add_project_alias': {
+          // An alias is only written from a USER confirmation. The tool refuses
+          // to guess: with no resolvable project it asks instead of storing a
+          // bad mapping, and Rust refuses to let an alias silently move between
+          // projects (only a later user confirmation may replace one).
+          const rpaArgs = (toolCall.args ?? {}) as Record<string, any>;
+          const rpaAlias = String(rpaArgs.alias ?? '').trim();
+          if (!rpaAlias) {
+            return { content: 'What should I remember? Give me the shorthand and the project. Nothing was changed.' };
+          }
+          const rpaProjectRes = await resolveProjectRef(
+            rpaArgs.projectId,
+            rpaArgs.projectName ?? rpaArgs._projectName,
+            context,
+          );
+          if (!rpaProjectRes.ok) return { content: rpaProjectRes.message, metadata: { notApplied: true } };
+          if (!rpaProjectRes.id) {
+            return {
+              content:
+                `I could not tell which project "${rpaAlias}" means, so I have remembered nothing. ` +
+                `Name the project and I will keep the shorthand. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          let rpaProjectName = '';
+          try {
+            const projectRow = await ipc.project.get(rpaProjectRes.id);
+            rpaProjectName = String(projectRow?.name ?? '');
+          } catch {
+            /* the id is enough for the message */
+          }
+          const rpaStored = await rememberAlias({
+            projectId: rpaProjectRes.id,
+            alias: rpaAlias,
+            source: 'user',
+            evidence: rpaArgs.evidence ? String(rpaArgs.evidence) : 'confirmed by the user in conversation',
+          });
+          if (!rpaStored) {
+            return {
+              content:
+                `"${rpaAlias}" is already remembered for another project, and only your own confirmation can move it. ` +
+                `Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          return {
+            content:
+              `Remembered: "${rpaStored.alias}" means ${rpaProjectName || rpaStored.projectId}. ` +
+              `It will be used for searching and for understanding what you mean, and it never replaces the project's real name.`,
+          };
+        }
         case 'log_email': {
           const leaArgs = toolCall.args as Record<string, any>;
           const leaProjectRes = await resolveProjectRef(leaArgs.projectId, leaArgs._projectName, context);

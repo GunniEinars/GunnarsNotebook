@@ -102,7 +102,15 @@ const MIN_TOKEN_CHARS = 3;
 /**
  * Normalise to comparison tokens: lowercase, letters/digits/dot only, and
  * separated. Dots survive so `a-402` and `5.3` stay one token rather than two.
+ *
+ * EXPORTED because the communication-search ranking must use the SAME token
+ * rule as the entity ranking — two copies of "what counts as a word" is exactly
+ * the drift `taskStatus.ts` and `riskStatus.ts` exist to prevent.
  */
+export function contentTokens(text: string): string[] {
+  return tokenize(text);
+}
+
 function tokenize(text: string): string[] {
   return String(text ?? '')
     .toLowerCase()
@@ -135,8 +143,12 @@ function squash(text: string): string {
  * and `pits` are not merged but two `pit`s are.
  */
 const STEMMER_CHARS = 5;
-function stem(token: string): string {
+/** Exported for the same reason as `contentTokens`: one stemmer, one rule. */
+export function stemToken(token: string): string {
   return token.length > STEMMER_CHARS ? token.slice(0, STEMMER_CHARS) : token;
+}
+function stem(token: string): string {
+  return stemToken(token);
 }
 
 /** The scored signals, in the order they are considered. */

@@ -210,6 +210,10 @@ const READ_ONLY_TOOLS = new Set([
   'list_procurement', 'list_coordination', 'list_contacts', 'list_deliverables',
   'list_emails', 'list_meeting_minutes', 'list_links', 'list_reminders',
   'list_photos', 'list_finance_rows', 'list_knowledge_bases',
+  // v3.67.0 reads: correspondence search + the unresolved-work list. Both are
+  // pure reads — narrating them as actions would be exactly the noise this
+  // allowlist exists to prevent.
+  'search_communications', 'list_communications', 'list_open_loops',
   'get_project_context', 'get_knowledge_base', 'get_dashboard_insights',
   'summarize_project', 'check_schedule', 'whats_next',
   'search_knowledge', 'search_knowledge_base', 'search_notes', 'global_search',

@@ -606,6 +606,11 @@ describe('tool selection — coverage, so nothing goes silently unreachable', ()
     'watch_for_event',
     // A Mission targets whichever entity its registry entry names. Delivery 6.
     'create_mission',
+    // A shorthand is confirmed in whatever conversation the user happens to be
+    // having ("já, m-húsið er Menningarhús") — it belongs to no register, and
+    // `selectTools` treats an unclaimed key as undroppable, which is exactly
+    // right for it. v3.67.0.
+    'add_project_alias',
   ];
 
   it('every advertised tool is claimed by a register, in the floor, or knowingly cross-cutting', () => {

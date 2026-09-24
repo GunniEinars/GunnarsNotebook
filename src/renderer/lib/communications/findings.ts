@@ -35,6 +35,7 @@ import type {
 } from './types';
 import type { EntityCandidate } from './entityCandidates';
 import type { ProposalField } from './proposals';
+import { readFindingLoop, type ValidatedLoop } from '../assistant/openLoops';
 
 /** A finding that survived validation, with whatever action it earned. */
 export interface ValidatedFinding {
@@ -67,6 +68,13 @@ export interface ValidatedFinding {
   } | null;
   /** Why it is information only — shown to the user, never hidden. */
   infoReason?: string;
+  /**
+   * The obligation this finding leaves open, when the model stated one and it
+   * survived validation. CLEARED when the finding earned an action: the row the
+   * action writes is the obligation, and a parallel loop would be a second task
+   * system (release Part AD).
+   */
+  loop: ValidatedLoop | null;
 }
 
 export interface ValidateFindingsInput {
@@ -286,6 +294,11 @@ export function validateFindings(input: ValidateFindingsInput): {
       statusText: raw.statusText ? clamp(raw.statusText, 40) : undefined,
       title: raw.title ? clamp(raw.title, MAX_TITLE_CHARS) : undefined,
       description: raw.description ? clamp(raw.description, 400) : undefined,
+      // The bounded loop clause, read against the message's own timestamp. An
+      // unrecognised kind drops it (an unrenderable attention item is worse than
+      // none); an unrecognised owner degrades to `unknown`; an unresolvable due
+      // phrase keeps its words but carries no date.
+      loop: readFindingLoop(raw, input.timestamp),
       action: null,
     };
 
@@ -420,6 +433,9 @@ export function validateFindings(input: ValidateFindingsInput): {
     if (claimed.has(claim)) continue;
     claimed.add(claim);
     base.action = action;
+    // The action IS the representation of this obligation now — a loop beside
+    // it would be the parallel task system the release forbids.
+    base.loop = null;
     validated.push(base);
   }
 

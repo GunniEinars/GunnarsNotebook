@@ -1,9 +1,30 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.66.1
-**Last Updated:** 2026-09-23
+**Version:** 3.67.0
+**Last Updated:** 2026-09-24
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2,598/2,598 across 146 files (5 skipped) · Rust 158/158 · `lint:ps1` clean · eslint 0 errors · restore drills 4/4 against a COPY of the live database (now including the app's own export writer) · release build PASS via `build.ps1` · native model-picker acceptance PASS against the built binary
+**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2,703/2,703 across 154 files (5 skipped) · Rust 162/162 · `lint:ps1` 17 scripts clean · eslint 0 errors · schema v39 · release build 3.67.0 with the native smoke, the 24-scenario Atlas suite, the model-picker acceptance and the real Harpa acceptance all passing against the built binary
+
+> **v3.67.0 (2026-09-24) — assistant memory, relationship intelligence, and real Outlook retrieval.**
+> The release that makes Atlas behave like a person who works on Gunnar's projects. It began with a
+> real failure — "Harpa Steinunn sendi mér email varðandi m-húsið og brunahólfun í kjallara. Hvað
+> þarf ég að vita?" — reproduced against the live mailbox before anything was written: ONE criteria
+> set over a 90-day window, with person + project + topic flattened into a single string the mail
+> could never contain (it says "M-hús"; the user says "m-húsið"), and a coverage check that then
+> suppressed the mailbox read entirely. Now: a memory layer ABOVE the canonical world (identity
+> resolution from contacts and observed senders, user-confirmed project aliases, a
+> conversation-scoped working focus, open loops with evidence and provenance, a bounded context
+> bundle) and a progressive search that keeps the clues SEPARATE, widens deterministically from a
+> date hint out to 730 days, walks sender → topic → subfolders/archive, ranks every candidate with
+> its reasons, and reports its COVERAGE so "nothing matched" is only ever said over a search that
+> reached its floor. The Icelandic definite-article fold makes "m-húsið" resolve to "Menningarhús"
+> through the canonical engine. Unresolved obligations become first-class open loops — created only
+> from validated findings, never beside a proposal, never from a hedge — and a `waiting_on` loop
+> closes when a later message in the same thread arrives from the party waited on. Schema v39
+> (`assistant_open_loops`, `assistant_alias`). Acceptance: the built app, the real mailbox, a cold
+> start and NO date given → found on the 365-day tier, stored exactly once, answered with the
+> "það sem þú þarft að vita" synthesis, and no register touched. Details: `docs/BUILD_STATUS.md`
+> and `AGENTS.md` → 3.67.0.
 
 > **v3.66.1 (2026-09-23) — the corrective pass: prove it in the BUILT app, then fix the source of
 > truth.** The OpenRouter fix in 3.66.0 was certified by helper tests and disproved by a user at the

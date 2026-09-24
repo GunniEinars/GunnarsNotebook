@@ -1687,6 +1687,12 @@ pub fn trace_clear() -> Result<(), String> {
 /// from three months ago" when the message was never ingested, so no stored
 /// record can match it. Read-only, and the caller ingests the result through the
 /// SAME path as any other read — one ledger, one identity.
+/// Folder scope (v3.67.0): `include_subfolders` walks the Inbox's descendant
+/// folders, where Outlook rules file mail; `include_archive` adds any
+/// top-level "Archive" folder a store exposes. Deleted Items and Junk are NEVER
+/// included, whatever these say — they are siblings of the Inbox, not children,
+/// so a walk that starts at the Inbox cannot reach them. Both default off: an
+/// ordinary window read must not pay for a wider walk.
 #[command]
 pub fn outlook_fetch_inbox(
     hours_back: Option<i64>,
@@ -1700,6 +1706,8 @@ pub fn outlook_fetch_inbox(
     search_text: Option<String>,
     from_text: Option<String>,
     subject_text: Option<String>,
+    include_subfolders: Option<bool>,
+    include_archive: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -1781,6 +1789,16 @@ pub fn outlook_fetch_inbox(
 
     if unread_only.unwrap_or(false) {
         cmd.arg("-UnreadOnly");
+    }
+
+    // Folder scope. Inbox-only remains the default; a caller that knows the mail
+    // may have been filed asks for more. Deleted Items and Junk are excluded in
+    // the script itself, not here.
+    if include_subfolders.unwrap_or(false) {
+        cmd.arg("-IncludeSubfolders");
+    }
+    if include_archive.unwrap_or(false) {
+        cmd.arg("-IncludeArchive");
     }
 
     // Provider-side search filters. Passed as separate arguments (never

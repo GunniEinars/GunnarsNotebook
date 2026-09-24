@@ -280,19 +280,47 @@ describe('the follow-up loop can actually act', () => {
     'utf8'
   );
   const loop = src.slice(src.indexOf('PHASE 3: ITERATIVE TOOL LOOP'));
+  // 3.67.0 added the insufficiency branch and the time budget ahead of the
+  // call, so the window grew with the code. It is a window, not a position.
+  const LOOP_WINDOW = 7000;
 
   it('gives the follow-up the turn\'s real tool catalogue', () => {
     // buildAtlasAgentPrompt is identity + a role string and carries no tools at
     // all — asking for an action while advertising nothing to act with.
-    expect(loop.slice(0, 5000)).toContain("finalSystemPrompt");
+    expect(loop.slice(0, LOOP_WINDOW)).toContain("finalSystemPrompt");
     // The CALL, not the word — the comment above the fix names it deliberately.
-    expect(loop.slice(0, 5000)).not.toContain("buildAtlasAgentPrompt(");
+    expect(loop.slice(0, LOOP_WINDOW)).not.toContain("buildAtlasAgentPrompt(");
   });
 
   it('runs the follow-up on the model the turn was routed to', () => {
     // Hardcoding ollamaService handed a cloud turn's write step to the 4B — the
     // slowest, weakest model in the system, for the part that performs the write.
-    expect(loop.slice(0, 5000)).toContain("if (useCloud)");
+    expect(loop.slice(0, LOOP_WINDOW)).toContain("if (useCloud)");
+  });
+
+  it('continues when a retrieval tool reports INSUFFICIENT evidence (3.67.0)', () => {
+    // The whole point of the bounded loop: a failed first search is not the end
+    // of the turn. `search_communications` never starts with `list_`, so before
+    // this the live Harpa turn never even entered the follow-up loop.
+    expect(loop).toContain('insufficientEvidence');
+    expect(loop).toContain('resultMetadata');
+    // And the follow-up is TOLD what to do about it rather than left to guess.
+    expect(loop).toContain('INSUFFICIENT EVIDENCE');
+    // Bounded: an iteration cap AND a wall-clock budget, so a struggling model
+    // cannot keep the turn open indefinitely.
+    expect(loop).toContain('MAX_TOOL_ITERATIONS');
+    expect(loop).toContain('LOOP_TIME_BUDGET_MS');
+  });
+
+  it('continues after a SEARCH THAT FOUND SOMETHING — the turn still owes a synthesis (3.67.0)', () => {
+    // Measured in the live acceptance: with the loop trigger limited to `list_*`
+    // and insufficiency, turn 1's reply was the raw tool block, because nothing
+    // asked the model to compose an answer from what it had found.
+    expect(loop).toContain('EVIDENCE_READS');
+    expect(loop).toContain("'search_communications'");
+    expect(loop).toContain('hasEvidenceRead');
+    // And the follow-up prompt forbids pasting the tool block.
+    expect(loop).toContain('Do NOT paste or repeat the tool result blocks');
   });
 });
 

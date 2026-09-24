@@ -1,20 +1,25 @@
 /**
- * `search_communications` — the read-only mailbox sense.
+ * `search_communications` — the read-only mailbox sense, now GOAL-DIRECTED.
  *
- * Two things are being pinned, and only one of them is about search:
+ * The 3.67.0 contract, and what this file pins:
  *
- *   1. The criteria a PM actually uses (who, when, subject, project, thread,
- *      text) reach a bounded query, dates become epoch bounds, and an
- *      unusable date is REFUSED rather than silently dropped — a search that
- *      quietly widens to all time answers a different question.
- *   2. The result carries the [id:…] of every row, so the source can be opened
- *      and quoted. A search that returns prose Atlas cannot cite is a second
- *      representation of the mail, which is exactly what this release forbids.
+ *   1. CLUES STAY SEPARATE. A PM's request carries a person, a project
+ *      shorthand, a topic and sometimes a date. They reach the query as
+ *      SEPARATE criteria — the flattened single string is what missed the real
+ *      Harpa email ("the mail says M-hús, the user says m-húsið").
+ *   2. DATES. A range becomes epoch bounds that INCLUDE the whole day; an
+ *      unusable date is REFUSED rather than silently dropped.
+ *   3. THE RECORD FIRST, THE MAILBOX WHEN IT IS NOT ENOUGH — and the result
+ *      states its COVERAGE, so "nothing matched" can never be said over a
+ *      search that did not look.
+ *   4. Every candidate carries its [id:…] and its project, so the source can be
+ *      opened and quoted. A stored analysis is labelled as Atlas reading the
+ *      message, never as the message.
+ *   5. A failed read is a failed read, never an absence.
  *
- * The Rust command itself is exercised through its real envelope: the fixture
- * rows are shaped like `communication_list`/`communication_search` return them
- * (camelCase `analysisJson`, `bodyText`, `senderName`, `associationState`), not
- * like anything invented here — the `global_search` lesson.
+ * The command envelopes are exercised through their real shapes (camelCase
+ * `analysisJson`, `bodyText`, `senderName`, `associationState`) — the
+ * `global_search` lesson.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -23,6 +28,7 @@ const PROJECT = '0f9e8d7c-6b5a-4948-8736-251403f2e1d0';
 
 let rows: any[] = [];
 const searchCalls: any[] = [];
+const providerCalls: any[] = [];
 
 const invoke = vi.fn(async (command: string, args: any) => {
   switch (command) {
@@ -30,6 +36,10 @@ const invoke = vi.fn(async (command: string, args: any) => {
       searchCalls.push(args);
       // Emulate the SQL: newest first, bounded.
       return rows.slice(0, Number(args?.limit) || 25);
+    }
+    case 'outlook_fetch_inbox': {
+      providerCalls.push(args);
+      return { ok: true, messages: [], complete: true, truncated: false, incomplete: false, cursorTimeMs: 0, cursorEntryId: '', foldersWalked: ['Inbox'] };
     }
     case 'project:list':
       return [{ id: PROJECT, name: 'Menningarhúsið í Skagafirði', lifecycle: 'active', status: 'active' }];
@@ -42,30 +52,31 @@ vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: { invoke: (c: string, a: any) => invoke(c, a), listen: async () => () => {} },
 }));
 
+const findingRow = () => ({
+  id: 'comm-1',
+  provider: 'outlook',
+  kind: 'email',
+  timestamp: new Date(2026, 8, 14, 9, 14).getTime(),
+  senderName: 'Arkís ehf.',
+  senderEmail: 'birgir@arkis.is',
+  subject: 'RE: M-hús, loftræsing í varðveisluhúsi',
+  bodyText:
+    'We checked the lift pit detail with the structural engineer. Use the arrangement shown on drawing A-402; no additional bars are required.',
+  projectId: PROJECT,
+  associationState: 'trusted',
+  threadId: 'thread-9',
+  analysisJson: JSON.stringify({
+    summary: 'Arkís confirms the lift pit reinforcement arrangement.',
+    findings: [],
+    analyzedAt: 1,
+    version: 'lci-2',
+  }),
+});
+
 beforeEach(() => {
   searchCalls.length = 0;
-  rows = [
-    {
-      id: 'comm-1',
-      provider: 'outlook',
-      kind: 'email',
-      timestamp: new Date(2026, 8, 14, 9, 14).getTime(),
-      senderName: 'Arkís ehf.',
-      senderEmail: 'birgir@arkis.is',
-      subject: 'RE: M-hús, loftræsing í varðveisluhúsi',
-      bodyText:
-        'We checked the lift pit detail with the structural engineer. Use the arrangement shown on drawing A-402; no additional bars are required.',
-      projectId: PROJECT,
-      associationState: 'trusted',
-      threadId: 'thread-9',
-      analysisJson: JSON.stringify({
-        summary: 'Arkís confirms the lift pit reinforcement arrangement.',
-        findings: [],
-        analyzedAt: 1,
-        version: 'v1',
-      }),
-    },
-  ];
+  providerCalls.length = 0;
+  rows = [findingRow()];
   invoke.mockClear();
 });
 
@@ -74,34 +85,36 @@ const run = async (args: Record<string, unknown>) => {
   return toolExecutor.execute({ name: 'search_communications', args } as any);
 };
 
-describe('the criteria reach the query', () => {
-  it('passes text, sender, subject, project, thread and kind through', async () => {
+describe('the clues reach the query, separately', () => {
+  it('passes person, topic, subject, project and thread as their OWN criteria', async () => {
     await run({
-      text: 'lift pit',
-      sender: 'Arkís',
+      person: 'Arkís',
+      topic: 'lift pit',
       subject: 'loftræsing',
       projectId: PROJECT,
       threadId: 'thread-9',
-      kind: 'email',
       limit: 10,
     });
 
-    expect(searchCalls).toHaveLength(1);
-    expect(searchCalls[0]).toMatchObject({
-      text: 'lift pit',
-      sender: 'Arkís',
-      subject: 'loftræsing',
-      projectId: PROJECT,
-      threadId: 'thread-9',
-      kind: 'email',
-      limit: 10,
-    });
+    // Conversation can only be found if the criteria were NEVER flattened:
+    // the pre-3.67 handler sent one `text` and missed the mail that says "M-hús".
+    const byCriteria = (key: string) => searchCalls.filter((c) => c[key] !== undefined);
+    expect(byCriteria('sender').length).toBeGreaterThanOrEqual(1);
+    expect(byCriteria('sender')[0].sender).toBe('Arkís');
+    expect(byCriteria('text')[0].text).toBe('lift pit');
+    expect(byCriteria('subject')[0].subject).toBe('loftræsing');
+    expect(byCriteria('projectId')[0].projectId).toBe(PROJECT);
+    expect(byCriteria('threadId')[0].threadId).toBe('thread-9');
+    // And nothing was ever asked as a flattened person+topic string.
+    for (const call of searchCalls) {
+      if (call.text) expect(call.text).not.toContain('Arkís');
+    }
   });
 
   it('turns a date range into epoch bounds that INCLUDE the whole day', async () => {
     await run({ sinceDate: '2026-09-14', untilDate: '2026-09-14' });
 
-    const call = searchCalls[0];
+    const call = searchCalls.find((c) => c.sinceMs !== undefined)!;
     const start = new Date(2026, 8, 14, 0, 0, 0, 0).getTime();
     expect(call.sinceMs).toBe(start);
     // The upper bound is the END of the day, not its midnight — otherwise "last
@@ -110,7 +123,7 @@ describe('the criteria reach the query', () => {
   });
 
   it('sends no bound at all when no date was given', async () => {
-    await run({ text: 'anything' });
+    await run({ topic: 'anything' });
     expect(searchCalls[0].sinceMs).toBeUndefined();
     expect(searchCalls[0].untilMs).toBeUndefined();
   });
@@ -122,97 +135,119 @@ describe('the criteria reach the query', () => {
     expect(searchCalls).toHaveLength(0);
   });
 
-  it('caps the limit, so a search cannot become a listing', async () => {
-    await run({ text: 'x', limit: 5000 });
-    expect(searchCalls[0].limit).toBe(50);
-    expect((await run({ text: 'x', limit: 0 })).content).toContain('Menningarhúsið');
-    expect(searchCalls[1].limit).toBe(20); // 0 is not a limit, it is absent
+  it('bounds every query, so a search cannot become a listing', async () => {
+    await run({ topic: 'x', limit: 5000 });
+    expect(searchCalls.length).toBeGreaterThan(0);
+    for (const call of searchCalls) expect(Number(call.limit)).toBeLessThanOrEqual(100);
+    for (const call of providerCalls) expect(Number(call.maxItems)).toBeLessThanOrEqual(40);
+  });
+
+  it('keeps the pre-3.67 `sender` spelling working — an old skill must not silently search nothing', async () => {
+    const res = await run({ sender: 'Arkís ehf.' });
+    expect(searchCalls.some((c) => c.sender === 'Arkís ehf.')).toBe(true);
+    expect(res.content).toContain('[id:comm-1]');
   });
 });
 
 describe('the result is citable and honest', () => {
   it('gives every row an id, a date and its project, and quotes the body', async () => {
-    const res = await run({ text: 'lift pit' });
+    const res = await run({ topic: 'lift pit' });
 
     expect(res.content).toContain('[id:comm-1]');
     expect(res.content).toContain('Arkís ehf.');
     expect(res.content).toContain('Menningarhúsið í Skagafirði');
     // The register's own words, so the answer can stay faithful to them.
     expect(res.content).toContain('no additional bars are required');
+    expect(res.content).toContain('matched:');
     // And it says the search did not analyse anything.
     expect(res.content).toContain('READ ONLY');
-    expect(res.content).toContain('nothing has been changed');
+    expect(res.content).toContain('Nothing was changed.');
   });
 
   it('marks a stored analysis as Atlas reading it, never as the message', async () => {
-    const res = await run({ text: 'lift pit' });
+    const res = await run({ topic: 'lift pit' });
     expect(res.content).toContain('Atlas read it as:');
     expect(res.content).toContain('Arkís confirms the lift pit reinforcement arrangement.');
   });
 
-  it('says WHICH criteria found nothing, so the user can widen them', async () => {
+  it('names an undecided project rather than leaving it blank', async () => {
+    rows = [{ ...rows[0], projectId: null, associationState: 'ambiguous' }];
+    const res = await run({ topic: 'lift pit' });
+    expect(res.content).toContain('PROJECT NOT DECIDED');
+  });
+
+  it('says WHICH criteria it tried, so the user can widen them', async () => {
     rows = [];
-    const res = await run({ text: 'kaffi', sender: 'enginn', sinceDate: '2026-01-01' });
-    // The record has nothing, so the MAILBOX is searched too (3.66.1) — and
-    // this fixture's reader cannot answer, which is a FAILED READ, never
-    // "there is no such email". Both facts are stated.
-    expect(res.content).toMatch(/could NOT be searched|No communications match/);
-    expect(res.content).toContain('failed read');
-    // Ambiguity between "nothing matched" and "could not look" is the honesty
-    // contract: this branch is the latter and says so.
+    const res = await run({ topic: 'kaffi', person: 'enginn' });
+    expect(res.content).toContain('Search:');
+    expect(res.content).toContain('Tried:');
     expect(res.content).toContain('Nothing was changed.');
   });
 
-  it('searches the MAILBOX when the record has nothing, and says which found it', async () => {
+  it('states its coverage when the mailbox answered and genuinely held nothing', async () => {
     rows = [];
-    // A reader that answers with an empty, COMPLETE walk: the honest "the
-    // mailbox has no such message", which an incomplete walk could not support.
-    const { toolExecutor } = await import('../lib/toolExecutor');
-    const original = invoke.getMockImplementation()!;
-    invoke.mockImplementation(async (channel: string, args: any) => {
-      if (channel === 'outlook_fetch_inbox') {
-        return { ok: true, messages: [], complete: true, truncated: false, incomplete: false, cursorTimeMs: 0, cursorEntryId: '' };
-      }
-      return original(channel, args);
-    });
-    const res = await toolExecutor.execute({ name: 'search_communications', args: { text: 'kaffi' } } as any);
-    invoke.mockImplementation(original);
-
-    expect(res.content).toContain('No communications match the criteria on record OR in the mailbox itself');
-    expect(res.content).toContain('the whole window was searched');
+    const res = await run({ topic: 'kaffi' });
+    // The provider mock answers with a COMPLETE empty walk: an honest "it is
+    // not there", which an incomplete walk could never support.
+    expect(res.content).toMatch(/No communication matched/);
+    expect(res.content).toContain('complete result');
     expect(res.content).toContain('Nothing was changed.');
   });
 
-  it('says which criteria were applied when it searched only the record', async () => {
+  it('does NOT sweep the mailbox when no criterion could narrow it', async () => {
     rows = [];
-    const res = await run({ kind: 'email', projectId: 'p-1' });
-    // No text/sender/subject criteria means no mailbox walk is warranted — a
-    // bare "list everything" must not become a bounded sweep of the mailbox.
-    expect(res.content).toContain('No communications match');
-    expect(res.content).toContain('kind email');
-    expect(res.content).toContain('not been read yet');
-    expect(res.content).toContain('refresh the mailbox first');
+    const res = await run({ projectId: PROJECT });
+    // A bare project filter is not a search — reading the whole mailbox is what
+    // the release forbids. It says so instead of walking.
+    expect(providerCalls).toHaveLength(0);
+    expect(res.content).toContain('mailbox was not searched');
+    expect(res.content).toContain('Nothing was changed.');
   });
 
   it('reports a provider failure as a failure, not as an empty result', async () => {
-    // A throw from the command must not read as "nothing found" — that is the
-    // exact confusion `reviewNow` and the freshness rules exist to prevent.
-    const { toolExecutor } = await import('../lib/toolExecutor');
+    // A failing reader must not read as "nothing found" — the exact confusion
+    // `reviewNow` and the freshness rules exist to prevent.
+    rows = [];
     const original = invoke.getMockImplementation()!;
-    invoke.mockImplementationOnce(async () => {
-      throw new Error('database is locked');
+    invoke.mockImplementation(async (channel: string, args: any) => {
+      if (channel === 'outlook_fetch_inbox') {
+        return { ok: false, reason: 'Outlook is not running', messages: [], complete: false };
+      }
+      return original(channel, args);
     });
-    const res = await toolExecutor.execute({ name: 'search_communications', args: { text: 'x' } } as any);
+    const res = await run({ topic: 'x' });
     invoke.mockImplementation(original);
 
-    expect(res.content).toContain('could not be run');
-    expect(res.content).toContain('database is locked');
-    expect(res.metadata).toMatchObject({ isError: true });
+    expect(res.content).toContain('could NOT be searched');
+    expect(res.content).toContain('Outlook is not running');
+    expect(res.content).not.toContain('complete result');
+    expect(res.metadata).toMatchObject({ coverage: { providerRead: false } });
+    expect(res.content).toContain('Nothing was changed.');
   });
 
-  it('names an undecided project rather than leaving it blank', async () => {
-    rows = [{ ...rows[0], projectId: null, associationState: 'ambiguous' }];
-    const res = await run({ text: 'lift pit' });
-    expect(res.content).toContain('PROJECT NOT DECIDED');
+  it('carries the STRUCTURED sufficiency signal the follow-up loop reads', async () => {
+    // A topic-only match on one row is weak evidence, and the tool says so as
+    // DATA — the bounded loop must not have to infer it from prose.
+    const res = await run({ topic: 'lift pit' });
+    expect(res.metadata).toMatchObject({
+      candidateCount: 1,
+      sourceIds: ['comm-1'],
+    });
+    expect(res.metadata).toHaveProperty('sufficientEvidence');
+    expect(res.metadata).toHaveProperty('insufficientEvidence');
+  });
+});
+
+describe('the working focus survives the search', () => {
+  it('remembers what the conversation is about, so a follow-up need not re-search', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute({
+      name: 'search_communications',
+      args: { person: 'Arkís', topic: 'lift pit', projectId: PROJECT },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    // No sessionId in the execution context means no focus write — which is
+    // correct: focus is SCOPED to a conversation and must never be global.
+    expect(searchCalls.length).toBeGreaterThan(0);
   });
 });

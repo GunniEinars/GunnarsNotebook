@@ -41,6 +41,8 @@ const backend = vi.hoisted(() => {
     events: [] as Anything[],
     intents: [] as Anything[],
     entityLinks: [] as Anything[],
+    openLoops: [] as Anything[],
+    contacts: [] as Anything[],
     emailIntel: [] as Anything[],
     inbox: [] as Anything[],
     appState: {} as Record<string, string>,
@@ -343,6 +345,86 @@ const backend = vi.hoisted(() => {
               (a.entityId === undefined || l.fromId === a.entityId || l.toId === a.entityId),
           )
           .map((l) => ({ ...l }));
+      // ── Assistant memory (schema v39) — open loops ───────────────────────
+      //
+      // Modelled exactly as Rust does it: UNIQUE `dedupe_key`, so re-analysing
+      // the same message re-asserts one row, and a terminal state is never
+      // reopened by an evidence refresh. That is the exactly-once property the
+      // loop tests exist to prove.
+      case 'assistant_open_loop_upsert': {
+        const data = a.data ?? {};
+        if (!data.sourceId || !data.summary) throw new Error('evidence is required');
+        const existing = state.openLoops.find((l) => l.dedupeKey === data.dedupeKey);
+        if (existing) {
+          existing.lastEvidenceAt = now();
+          existing.updatedAt = now();
+          return { ...existing };
+        }
+        const row: Anything = {
+          id: `loop_${state.openLoops.length + 1}`,
+          projectId: data.projectId ?? null,
+          kind: data.kind,
+          state: data.state ?? 'open',
+          summary: data.summary,
+          detail: data.detail ?? '',
+          ownerKind: data.ownerKind ?? 'unknown',
+          ownerContactId: data.ownerContactId ?? null,
+          ownerName: data.ownerName ?? '',
+          waitingOnContactId: data.waitingOnContactId ?? null,
+          waitingOnName: data.waitingOnName ?? '',
+          dueAt: data.dueAt ?? null,
+          canonicalEntityType: data.canonicalEntityType ?? '',
+          canonicalEntityId: data.canonicalEntityId ?? '',
+          sourceKind: data.sourceKind ?? 'communication',
+          sourceId: data.sourceId,
+          sourceQuote: data.sourceQuote ?? '',
+          sourceAt: data.sourceAt ?? null,
+          dedupeKey: data.dedupeKey,
+          createdAt: now(),
+          updatedAt: now(),
+          lastEvidenceAt: now(),
+          resolvedAt: null,
+          resolutionSourceId: null,
+          resolutionNote: '',
+        };
+        state.openLoops.push(row);
+        state.writes += 1;
+        return { ...row };
+      }
+      case 'assistant_open_loop_list': {
+        let rows = [...state.openLoops];
+        if (a.projectId) rows = rows.filter((l) => l.projectId === a.projectId);
+        if (a.state) rows = rows.filter((l) => l.state === a.state);
+        if (a.includeTerminal !== true) {
+          rows = rows.filter((l) => l.state !== 'resolved' && l.state !== 'superseded');
+        }
+        return rows.slice(0, a.limit ?? 50).map((l) => ({ ...l }));
+      }
+      case 'assistant_open_loop_get':
+        return state.openLoops.find((l) => l.id === a.id) ?? null;
+      case 'assistant_open_loop_update': {
+        const row = state.openLoops.find((l) => l.id === a.id);
+        if (!row) throw new Error('no open loop with that id');
+        const data = a.data ?? {};
+        if (data.state) {
+          row.state = data.state;
+          if (data.state === 'resolved' || data.state === 'superseded') row.resolvedAt = now();
+        }
+        if (data.resolutionNote !== undefined) row.resolutionNote = data.resolutionNote;
+        if (data.resolutionSourceId !== undefined) row.resolutionSourceId = data.resolutionSourceId;
+        row.updatedAt = now();
+        state.writes += 1;
+        return { ...row };
+      }
+      case 'assistant_alias_upsert':
+        return { id: 'alias_1', ...(a.data ?? {}) };
+      case 'assistant_alias_list':
+        return [];
+      // Canonical contact membership (v3.67.0): the association pipeline reads
+      // it as a SIGNAL — who a person works with is real, and people work on
+      // several projects, so it never identifies a project on its own.
+      case 'contact:list':
+        return state.contacts.map((c) => ({ ...c }));
       case 'atlas_proposal_list': {
         let rows = [...state.proposals];
         rows = rows.filter((p) => matches(p, 'projectId', a.projectId));
@@ -439,6 +521,8 @@ const backend = vi.hoisted(() => {
     state.events = [];
     state.intents = [];
     state.entityLinks = [];
+    state.openLoops = [];
+    state.contacts = [];
     state.emailIntel = [];
     state.appState = {};
     state.calls = [];
@@ -491,7 +575,7 @@ vi.mock('../lib/aiRouting', async (importOriginal) => ({
 
 // ── Imports (after the mocks) ────────────────────────────────────────────────
 
-import { runCommunicationIntelligence, resolveCommunicationProject } from '../lib/communications/pipeline';
+import { runCommunicationIntelligence, resolveCommunicationProject, clearKnownContactCache } from '../lib/communications/pipeline';
 import { reviewCommunicationsNow, renderReviewNow } from '../lib/communications/reviewNow';
 import { approveAndApplyProposal, denyProposal } from '../lib/actionProposals';
 import { buildMorningBriefing } from '../lib/communications/briefing';
@@ -570,6 +654,9 @@ describe('Live Communications Intelligence — end to end', () => {
   beforeEach(() => {
     seedProjects();
     cloud.reset();
+    // The known-contacts map is cached per TTL in the pipeline (it rarely
+    // moves); a test that seeds contacts must not inherit another test's map.
+    clearKnownContactCache();
   });
 
   it('§51/E2E-1 — the same message ingested twice is ONE record, analysed once, with one proposal (§5, §33)', async () => {
@@ -1412,7 +1499,9 @@ describe('Live Communications Intelligence — end to end', () => {
     } as any);
 
     // 1. The provider was actually searched (the ledger could not answer)…
-    expect(first.content).toContain('MAILBOX was searched');
+    //    3.67.0 states the COVERAGE rather than a "MAILBOX was searched" flag:
+    //    the walk's pages, items and window are the honest version of that.
+    expect(first.content).toMatch(/Mailbox walked: \d+ page\(s\)/);
     // 2. …and the found message is now on the ledger, exactly once, with a
     //    canonical id the answer can be cited by.
     expect(backend.state.communications).toHaveLength(1);
@@ -1426,18 +1515,20 @@ describe('Live Communications Intelligence — end to end', () => {
     expect(cloud.chatCalls).toBe(0);
     expect(backend.state.proposals).toHaveLength(0);
     expect(backend.state.writes).toBe(writesBefore);
-    expect(first.content).toContain('NOT yet interpreted');
+    expect(first.content).toContain('not yet interpreted');
     expect(first.content).toContain('Nothing was changed.');
 
-    // 4. Repeating the search duplicates NOTHING — and now answers from the
-    //    record, which is the cheaper and canonical path.
+    // 4. Repeating the search duplicates NOTHING. The row is re-found (the
+    //    record's evidence is topic-only, which the search deliberately treats
+    //    as weak enough to confirm against the provider) and the canonical id
+    //    is the same one — exactly-once is what this asserts.
     const second = await toolExecutor.execute({
       name: 'search_communications',
       args: { text: 'sudurhlid' },
     } as any);
     expect(backend.state.communications).toHaveLength(1);
-    expect(second.content).not.toContain('MAILBOX was searched');
     expect(second.content).toContain(`[id:${stored.id}]`);
+    expect(second.content).toContain('Nothing was changed.');
 
     // 5. A later ordinary reader read of the same message still sees ONE row.
     cloud.replies.push(findingJson([]));
@@ -1469,7 +1560,8 @@ describe('Live Communications Intelligence — end to end', () => {
       name: 'search_communications',
       args: { text: 'hljóđeinangrun' },
     } as any);
-    expect(empty.content).toMatch(/No communications match/);
+    expect(empty.content).toMatch(/No communication matched/);
+    expect(empty.content).toContain('complete result');
     expect(empty.content).toContain('Nothing was changed.');
 
     // The provider FAILS. That is a failed read, never "there is no such mail".
@@ -1479,10 +1571,146 @@ describe('Live Communications Intelligence — end to end', () => {
       args: { text: 'hljóđeinangrun' },
     } as any);
     expect(failed.content).toContain('could NOT be searched');
-    expect(failed.content).toMatch(/failed read/i);
-    expect(failed.content).not.toMatch(/No communications match/);
+    expect(failed.content).not.toContain('complete result');
     expect(failed.content).toContain('Nothing was changed.');
     (backend.state as any).inboxFailure = false;
+  });
+
+  it('E2E-20 — a validated finding raises an open loop with its hedge intact, and a later reply in the thread closes it', async () => {
+    // The commitment is HEDGED ("we aim to send it Friday") and must stay that
+    // way: the excerpt is the evidence, and nothing may upgrade it to a firm
+    // promise. The loop records WHO we are waiting on and WHY.
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'commitment',
+          evidence: 'Við stefnum á að senda uppfærða skýrslu á föstudag.',
+          certainty: 'likely',
+          loop: { kind: 'waiting_on', owner: 'them' },
+        },
+      ]),
+    );
+
+    const first = await ingest({
+      entryId: 'ENTRY-LOOP-1',
+      conversationId: 'THREAD-LOOP',
+      subject: 'RE: 24017 Menningarhús — brunahólfun',
+      body: 'Við stefnum á að senda uppfærða skýrslu á föstudag.',
+    });
+
+    expect(first.openLoopsCreated).toBe(1);
+    expect(backend.state.openLoops).toHaveLength(1);
+    const loop = backend.state.openLoops[0];
+    expect(loop.kind).toBe('waiting_on');
+    expect(loop.state).toBe('waiting');
+    expect(loop.projectId).toBe(PROJECT_A.id);
+    expect(loop.waitingOnName).toBe('Jón Jónsson');
+    // The hedge survives, word for word — the release's fidelity rule.
+    expect(loop.sourceQuote).toContain('stefnum');
+    expect(loop.sourceId).toBe(backend.state.communications[0].id);
+
+    // Exactly once: the same message seen again creates no second loop.
+    const again = await ingest({
+      entryId: 'ENTRY-LOOP-1',
+      conversationId: 'THREAD-LOOP',
+      subject: 'RE: 24017 Menningarhús — brunahólfun',
+      body: 'Við stefnum á að senda uppfærða skýrslu á föstudag.',
+    });
+    expect(again.created).toBe(0);
+    expect(again.openLoopsCreated).toBe(0);
+    expect(backend.state.openLoops).toHaveLength(1);
+
+    // The answer arrives: a LATER message in the SAME conversation from the
+    // party we were waiting on. That is a fact, not an opinion — the wait is
+    // over, and the loop records WHAT closed it.
+    cloud.replies.push(findingJson([{ kind: 'information_only', evidence: 'Hér er skýrslan.' }]));
+    const second = await ingest({
+      entryId: 'ENTRY-LOOP-2',
+      conversationId: 'THREAD-LOOP',
+      receivedAt: RECEIVED + 3_600_000,
+      subject: 'RE: 24017 Menningarhús — brunahólfun',
+      body: 'Hér er uppfærða skýrslan.',
+    });
+
+    expect(second.openLoopsResolved).toBeGreaterThanOrEqual(1);
+    const resolved = backend.state.openLoops[0];
+    expect(resolved.state).toBe('resolved');
+    expect(resolved.resolvedAt).toBeTruthy();
+    expect(resolved.resolutionSourceId).toBe(backend.state.communications[1].id);
+    expect(resolved.resolutionNote).toContain('Jón Jónsson');
+  });
+
+  it('E2E-21 — a finding that raised a PROPOSAL creates no loop: the register row is the obligation', async () => {
+    cloud.replies.push(
+      findingJson([
+        {
+          kind: 'new_action',
+          title: 'Senda uppfærða skýrslu',
+          evidence: 'Geturðu sent uppfærðu skýrsluna?',
+          certainty: 'confirmed',
+          // Even with a loop attached, the proposal is the representation.
+          loop: { kind: 'needs_response', owner: 'user' },
+        },
+      ]),
+    );
+    const result = await ingest({
+      entryId: 'ENTRY-LOOP-3',
+      conversationId: 'THREAD-LOOP-3',
+      subject: 'RE: 24017 Menningarhús — skýrsla',
+      body: 'Geturðu sent uppfærðu skýrsluna?',
+    });
+    expect(result.proposalsCreated).toBeGreaterThanOrEqual(1);
+    expect(result.openLoopsCreated).toBe(0);
+    expect(backend.state.openLoops).toHaveLength(0);
+  });
+
+  it('E2E-22 — canonical contact membership is a SIGNAL, never an identification', async () => {
+    // A person linked to exactly one project writes a mail that names NO
+    // project: no number, no name, no abbreviation, no reference. Membership is
+    // real evidence about who this is — and it must not be enough to start
+    // proposing changes to that project's records, because people work on
+    // several projects at once (release Part I).
+    backend.state.contacts = [
+      {
+        id: 'contact-1',
+        name: 'Jón Jónsson',
+        // The SAME address the message carries — an address is an identity,
+        // and a name-only match would be the fuzzier claim.
+        email: 'jon@verkis.is',
+        company: 'Arkís',
+        isInternal: false,
+        projects: JSON.stringify([PROJECT_A.id]),
+      },
+    ];
+
+    cloud.replies.push(findingJson([{ kind: 'information_only', evidence: 'Skýrslan er komin.' }]));
+    const result = await ingest({
+      entryId: 'ENTRY-CONTACT-1',
+      conversationId: 'THREAD-CONTACT',
+      subject: 'Skýrslan',
+      body: 'Hér er skýrslan sem þú baðst um.',
+    });
+
+    const row = backend.state.communications.find((c) => c.externalId === 'ENTRY-CONTACT-1');
+    expect(row).toBeTruthy();
+    expect(result.examined).toBeGreaterThanOrEqual(1);
+    // Recorded, with the reason, and NOT trusted.
+    expect(row!.associationState).toBe('unresolved');
+    expect(row!.associationEvidence).toContain('Jón Jónsson');
+    expect(row!.projectId).toBeNull();
+
+    // The very same sender, when the mail NAMES the project, is trusted — the
+    // text is the identification, the membership was the hint.
+    cloud.replies.push(findingJson([{ kind: 'information_only', evidence: 'Framvinda.' }]));
+    await ingest({
+      entryId: 'ENTRY-CONTACT-2',
+      conversationId: 'THREAD-CONTACT-2',
+      subject: `RE: ${PROJECT_A.projectNr} Menningarhús — framvinda`,
+      body: 'Staðan á verkinu.',
+    });
+    const named = backend.state.communications.find((c) => c.externalId === 'ENTRY-CONTACT-2');
+    expect(named!.associationState).toBe('trusted');
+    expect(named!.projectId).toBe(PROJECT_A.id);
   });
 
   it('E2E-17 — thread memory carries the grounded entity into a follow-up that never names it', async () => {

@@ -1991,32 +1991,101 @@ const CHAT_TOOLS: ToolSchema[] = [
       function: {
         name: 'search_communications',
         description:
-          'Search the mailbox and calendar record by WHO, WHEN, SUBJECT, BODY TEXT, project or thread. Use this for questions about correspondence you cannot answer from the project record alone: "find the email Arkís sent me about the lift pit last month", "when did Jón first say the delivery would move", "the latest message with X about the drainage". It searches what has been READ AND FILED, newest first, and each result carries its id so it can be opened and quoted. Read-only: it never sends, replies, alters or re-reads the mailbox. If you need correspondence that arrived a moment ago, refresh the inbox first and then search.',
+          'Find correspondence: search the record AND, when that is not enough, the Outlook mailbox itself — automatically widening (sender → topic → subfolders/archive, 90 days → 2 years) until it finds something or can honestly say it did not. Separate the clues: put the PERSON in `person`, the PROJECT shorthand in `projectAlias`, the SUBJECT MATTER in `topic`. NEVER pack them into one string — "Harpa Steinunn m-húsið brunahólfun" fails because the mail says "M-hús", not "m-húsið", while the separate clues find it. A date the user gives ("sent 20.5.2026") goes in `dateHint` as YYYY-MM-DD and is used approximately, never as an exact filter. Read-only: it never sends, replies or alters the mailbox; messages it finds are stored once as evidence with their [id:…] and NOT interpreted.',
         parameters: {
           type: 'object',
           properties: {
+            person: {
+              type: 'string',
+              description: 'WHO — a name or address exactly as the user said it ("Harpa Steinunn", "harpa@verkis.is")',
+            },
+            topic: {
+              type: 'string',
+              description: 'WHAT ABOUT — the subject matter in the user\'s own words ("brunahólfun í kjallara")',
+            },
+            projectAlias: {
+              type: 'string',
+              description: 'A project shorthand the user used ("m-húsið", "G9", "Menningarhús") — resolved, never guessed',
+            },
+            projectId: { type: 'string', description: 'A project id, when it is already known' },
+            entityRef: {
+              type: 'string',
+              description: 'A register reference the user named ("RFI-031") — a strong hint, not a filter',
+            },
+            threadId: { type: 'string', description: 'Restrict to one conversation, when it is already known' },
+            dateHint: {
+              type: 'string',
+              description:
+                'A date the user gave for the message, as YYYY-MM-DD. Searched approximately (±1 day, then ±1 week) — never an exact filter.',
+            },
+            sinceDate: { type: 'string', description: 'Earliest date to include, YYYY-MM-DD' },
+            untilDate: { type: 'string', description: 'Latest date to include, YYYY-MM-DD' },
             text: {
               type: 'string',
-              description: 'Words to find anywhere in the subject, body, sender name or sender address',
+              description: 'Legacy free text; treated as additional topic words',
             },
             subject: { type: 'string', description: 'Words that must appear in the subject line' },
-            sender: {
-              type: 'string',
-              description: 'A person or address — matches the sender and the other participants',
+            forceMailbox: {
+              type: 'boolean',
+              description: 'Skip the record and search the mailbox itself (rare — use when the user insists it exists)',
             },
-            projectId: { type: 'string', description: 'Restrict to one project' },
-            threadId: {
-              type: 'string',
-              description: 'Restrict to one conversation, when you already know which one',
-            },
-            kind: { type: 'string', enum: ['email', 'meeting'], description: 'Only mail, or only meetings' },
-            sinceDate: {
-              type: 'string',
-              description: 'Earliest date to include, as YYYY-MM-DD (interpreted in local time)',
-            },
-            untilDate: { type: 'string', description: 'Latest date to include, as YYYY-MM-DD' },
             limit: { type: 'number', description: 'Cap on rows returned. Default 20, max 50.' },
           },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'list_open_loops',
+        description:
+          'What is still UNRESOLVED: obligations, waits, decisions and deadlines that no task/RFI/risk already covers, each with its evidence excerpt and its [id:…]. Use for "hvað er ég að bíða eftir?", "hvað vantar?", "hvað er óleyst?", "what am I waiting on?". Pass a projectId to scope it; default is the live project. Resolved history only when includeResolved is true.',
+        parameters: {
+          type: 'object',
+          properties: {
+            projectId: { type: 'string', description: 'Only this project. Omit for every project.' },
+            includeResolved: { type: 'boolean', description: 'Include resolved and superseded loops (history).' },
+            limit: { type: 'number', description: 'Cap on rows. Default 30, max 100.' },
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'resolve_open_loop',
+        description:
+          'Close, defer or reopen ONE open loop the user asked about — "þetta er búið", "ekki fylgja þessu eftir". Requires the loop id from list_open_loops or from the assistant context. NEVER resolve a loop the user did not name: a loop closed by assumption is worse than one left open, and a note is recorded either way.',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: 'The loop id (the value after [id:…])' },
+            state: {
+              type: 'string',
+              enum: ['resolved', 'deferred', 'open'],
+              description: 'resolved = done; deferred = hold without acting; open = reopen',
+            },
+            note: { type: 'string', description: 'Why, in the user\'s own words when they gave a reason' },
+          },
+          required: ['id'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'add_project_alias',
+        description:
+          'Remember that a shorthand the user uses means ONE project ("m-húsið" = Menningarhús). Use ONLY after the user confirmed the meaning in this conversation ("já, m-húsið er Menningarhús"). Never infer an alias from a guess — if the meaning is uncertain, ask first. An alias can be moved between projects only by a confirmation like this.',
+        parameters: {
+          type: 'object',
+          properties: {
+            alias: { type: 'string', description: 'The shorthand as the user writes it ("m-húsið")' },
+            projectId: { type: 'string', description: 'The project it means' },
+            projectName: { type: 'string', description: 'Or the project by name' },
+            evidence: { type: 'string', description: 'What the user said, when they gave a reason' },
+          },
+          required: ['alias'],
         },
       },
     },
@@ -2702,6 +2771,14 @@ const LOCAL_TOOL_NAMES = new Set([
   // 4B is exactly the model that needs "find it for me" rather than being asked
   // to page through 40 rows of listing.
   'search_communications',
+  // Assistant memory (v3.67.0). Reading unresolved work offline is the point of
+  // the feature; closing one and remembering a confirmed alias are small,
+  // evidence-guarded writes that a 4B does well — and the whole release is
+  // about local not being a downgrade. `search_communications` above is what a
+  // local turn needs to FIND the source the loops point at.
+  'list_open_loops',
+  'resolve_open_loop',
+  'add_project_alias',
   // The user-invoked review runs the SAME pipeline the loop does; it is cloud-
   // backed analysis with a visible cap, and on local it reports what remains
   // pending rather than pretending. `list_atlas_activity` is a ledger read.

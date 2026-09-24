@@ -44,6 +44,45 @@ export function normalizeText(s: string): string {
 }
 
 /**
+ * Fold the Icelandic DEFINITE ARTICLE off a word, for comparison only.
+ *
+ * "húsið" and "hús" are one word wearing the article — a suffix in Icelandic,
+ * not a separate word — and both get typed: the project's canonical name is
+ * "Menningarhús í Skagafirði" while Gunnar says "m-húsið" and mail says "M-hús".
+ * Without the fold the abbreviation rule reads "húsið" against the project
+ * token "menningarhús", fails, and the very shorthand this release exists for
+ * silently matches nothing (verified live: the Harpa mail's subject is
+ * "RE: M-hús, brunahólfun í kjallara" and the user's phrase is "m-húsið").
+ *
+ * Accents are NEVER stripped — "M-hus" is not "M-hús" until proven otherwise,
+ * the same rule `teamRollup.ts` applies to people's names. Only the article is
+ * removed, and only when enough word remains to keep it a word.
+ */
+const DEFINITE_SUFFIXES = ['ið', 'inn', 'ins', 'num', 'nni', 'nar', 'nir', 'sins'];
+
+export function foldDefiniteWord(word: string): string {
+  const lower = word.toLowerCase();
+  for (const suffix of DEFINITE_SUFFIXES) {
+    // Keep at least three characters of the word ("húsið" → "hús"); anything
+    // shorter is not a word with an article, it is a word that happens to end
+    // in those letters.
+    if (lower.length >= suffix.length + 3 && lower.endsWith(suffix)) {
+      return lower.slice(0, -suffix.length);
+    }
+  }
+  return lower;
+}
+
+/** `normalizeText`, with each word's definite article folded off. */
+export function normalizeTextFolded(s: string): string {
+  return normalizeText(s)
+    .split(' ')
+    .filter(Boolean)
+    .map(foldDefiniteWord)
+    .join(' ');
+}
+
+/**
  * Distinctive words from a project name, for a looser match than the full name.
  *
  * "Menningarhúsið í Skagafirði" is rarely typed in full in a subject line —
@@ -133,6 +172,9 @@ export function matchAllTextToProjects(
   // room without pulling in a footer/disclaimer block, which can legitimately
   // name other projects and cause a false match.
   const haystack = `${normalizeText(subject)} ${normalizeText(body).slice(0, MATCH_BODY_CHARS)}`;
+  // The same haystack with each word's definite article folded off, so
+  // "Menningarhúsið"/"m-húsið" compare against the canonical "Menningarhús".
+  const haystackFolded = `${normalizeTextFolded(subject)} ${normalizeTextFolded(body).slice(0, MATCH_BODY_CHARS)}`;
   const out: ProjectTextCandidate[] = [];
   for (const p of projects) {
     // 1. Project number — the strongest signal, and how Verkís actually files things.
@@ -144,7 +186,8 @@ export function matchAllTextToProjects(
 
     // 2. Full project name.
     const full = normalizeText(p.name);
-    if (full.length >= 4 && haystack.includes(full)) {
+    const fullFolded = normalizeTextFolded(p.name);
+    if (full.length >= 4 && (haystack.includes(full) || haystackFolded.includes(fullFolded))) {
       out.push({ projectId: p.id, projectName: p.name, matchedOn: 'project name', tier: 'name' });
       continue;
     }
@@ -156,19 +199,25 @@ export function matchAllTextToProjects(
     // from the MIDDLE of the compound ("menningar-HÚS-ið"), not the end. So
     // instead: pull "<letter> <word>" shapes out of the text and ask whether
     // any project token both starts with that letter and contains that word.
+    // Run over both haystacks so "m húsið" (folded to "m hús") matches too.
     let abbreviated = false;
-    for (const [, initial, rest] of haystack.matchAll(ABBREV_RE)) {
-      for (const token of projectTokens(p.name)) {
-        if (token.length >= 6 && token.startsWith(initial) && token.includes(rest)) {
-          out.push({
-            projectId: p.id,
-            projectName: p.name,
-            matchedOn: `"${initial}-${rest}" (abbreviation of "${token}")`,
-            tier: 'abbreviation',
-          });
-          abbreviated = true;
-          break;
+    for (const source of haystackFolded === haystack ? [haystack] : [haystack, haystackFolded]) {
+      for (const [, initial, rest] of source.matchAll(ABBREV_RE)) {
+        for (const rawToken of projectTokens(p.name)) {
+          const folded = foldDefiniteWord(rawToken);
+          const forms = folded === rawToken ? [rawToken] : [rawToken, folded];
+          if (forms.some((token) => token.length >= 6 && token.startsWith(initial) && token.includes(rest))) {
+            out.push({
+              projectId: p.id,
+              projectName: p.name,
+              matchedOn: `"${initial}-${rest}" (abbreviation of "${rawToken}")`,
+              tier: 'abbreviation',
+            });
+            abbreviated = true;
+            break;
+          }
         }
+        if (abbreviated) break;
       }
       if (abbreviated) break;
     }
@@ -192,12 +241,13 @@ export function matchAllTextToProjects(
 
     // 5. A distinctive word from the name. Recorded, never the sole basis for a
     //    trusted association — see `association.ts`.
-    for (const token of projectTokens(p.name)) {
-      if (haystack.includes(token)) {
+    for (const rawToken of projectTokens(p.name)) {
+      const folded = foldDefiniteWord(rawToken);
+      if (haystack.includes(rawToken) || haystackFolded.includes(folded)) {
         out.push({
           projectId: p.id,
           projectName: p.name,
-          matchedOn: `"${token}"`,
+          matchedOn: `"${rawToken}"`,
           tier: 'token',
         });
         break;

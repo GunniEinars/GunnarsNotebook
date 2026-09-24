@@ -151,7 +151,13 @@ beforeEach(() => {
       eventType: 'communication.entity_linked',
       title: 'An email was linked to this project',
       summary: 'An email was linked to this project: "Svör við RFI-031".',
-      createdAt: Date.now() - 3_600_000,
+      // Anchored to local noon today for the same reason `meeting()` is: a
+      // fixture one hour in the past falls OUTSIDE "today" when the suite runs
+      // just after midnight, and the test then reads as a broken feature.
+      createdAt: (() => {
+        const d = new Date();
+        return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12, 0, 0, 0).getTime();
+      })(),
     },
   ];
   state.appState = {};

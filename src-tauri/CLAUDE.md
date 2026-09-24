@@ -170,3 +170,25 @@ Rules:
 
 Only the notes-based pattern that remains is **Tilkynning** — it lives in `change_orders.notes` JSON
 with `subtype:'tilkynning'`. Re-serialize the entire metadata blob on every save, never partially.
+
+### v39 — assistant memory (`commands/assistant_memory.rs`)
+
+Two tables, and they are the only new persistence of the 3.67.0 assistant-memory release. Neither
+duplicates the canonical world:
+
+- **`assistant_open_loops`** — an unresolved obligation no register already represents ("waiting
+  for Harpa to confirm", "Gunnar must answer by Friday"). `dedupe_key` is UNIQUE and occurrence
+  scoped (`project|kind|communication`), so re-analysing the same message re-asserts ONE row; a
+  terminal row is never reopened by an evidence refresh. `kind` and `state` are validated against
+  the const vocabularies in the module — an unknown value is REFUSED, the `resolveStatus` rule.
+  The module's tests replay the idempotency and the refusal.
+- **`assistant_alias`** — a shorthand → ONE canonical project, with provenance (`user` |
+  `observed` | `field`). At most one project per `alias_key`, enforced in the upsert: an observed
+  alias that would MOVE an existing mapping is refused, and a `user` confirmation replaces it
+  while preserving the superseded mapping in the evidence text. A bare unique index could not
+  express that rule, so `alias_key` is indexed but not unique.
+
+Both are dumped and restored like every other table (backup coverage is derived from
+`sqlite_master`), and `migration_drill_real_database` (ignored by default) migrates a COPY of a
+real database and asserts the counts are unchanged and the write path works. **Never point it at
+the original file.**

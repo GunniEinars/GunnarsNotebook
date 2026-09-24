@@ -281,8 +281,17 @@ export interface ModePolicy {
  * playbook (memory → freshness → sense → ingest → analyse → report). The
  * assembled directive measured 18,946 and the guard again named the figure.
  * Lockstep as always: the slack stays exactly 2,000.
+ *
+ * Raised 19500 -> 22000 for the assistant-memory pass (3.67.0): the local
+ * catalogue gained `search_communications`, `list_open_loops`,
+ * `resolve_open_loop` and `add_project_alias`, and `atlas_behaviour.md` gained
+ * the "finding one thing, and remembering it" playbook (clue separation, the
+ * "hvað þarf ég að vita?" order, follow-ups, open loops, aliases). The assembled
+ * directive measured 21,443 and the guard named it. The slack above the reserve
+ * is STILL exactly 2,000 — the local model's RAG budget is not what pays for
+ * the catalogue.
  */
-export const LOCAL_DIRECTIVE_RESERVE_CHARS = 19500;
+export const LOCAL_DIRECTIVE_RESERVE_CHARS = 22000;
 
 /**
  * Default local conversation budget. Must leave room for the directive above
@@ -293,11 +302,11 @@ export const LOCAL_DIRECTIVE_RESERVE_CHARS = 19500;
  * RAG/summary budget, and letting the catalogue eat it would trade the user's
  * documents for tool signatures.
  */
-export const DEFAULT_LOCAL_CONTEXT_CHARS = 21500;
+export const DEFAULT_LOCAL_CONTEXT_CHARS = 24000;
 
 /** Slider bounds in Settings -> AI. Below MIN the directive cannot fit. */
-export const LOCAL_CONTEXT_CHARS_MIN = 16000;
-export const LOCAL_CONTEXT_CHARS_MAX = 23000;
+export const LOCAL_CONTEXT_CHARS_MIN = 18000;
+export const LOCAL_CONTEXT_CHARS_MAX = 26000;
 
 /**
  * LOCAL MODE POLICY — qwen3.5:4b on CPU

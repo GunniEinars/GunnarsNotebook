@@ -28,7 +28,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
-import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance, Communication, CommunicationUpsertResult } from './bindings';
+import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance, Communication, CommunicationUpsertResult, AssistantOpenLoop, AssistantAlias } from './bindings';
 
 type Dict = Record<string, unknown>;
 
@@ -380,5 +380,39 @@ export const ipc = {
     list: <T = EntityLink[]>(entityType?: string, entityId?: string, projectId?: string) =>
       tauriAdapter.invoke<T>('entity_link_list', { entityType, entityId, projectId }),
     delete: (id: string) => tauriAdapter.invoke<boolean>('entity_link_delete', { id }),
+  },
+
+  /**
+   * Assistant memory (schema v39) — open loops and project aliases.
+   *
+   * Not the generic `crud` surface: neither is addressed by a single id alone.
+   * Open loops dedupe on `dedupeKey` and are listed by project/state; aliases
+   * dedupe on (aliasKey, projectId) and the Rust command owns the
+   * one-project-per-alias rule. Explicit wrappers, so the shapes cannot drift.
+   */
+  assistantOpenLoop: {
+    upsert: <T = AssistantOpenLoop>(data: Dict) =>
+      tauriAdapter.invoke<T>('assistant_open_loop_upsert', { data }),
+    get: <T = AssistantOpenLoop | null>(id: string) =>
+      tauriAdapter.invoke<T>('assistant_open_loop_get', { id }),
+    list: <T = AssistantOpenLoop[]>(
+      criteria: { projectId?: string; state?: string; includeTerminal?: boolean; limit?: number } = {},
+    ) =>
+      tauriAdapter.invoke<T>('assistant_open_loop_list', {
+        projectId: criteria.projectId,
+        state: criteria.state,
+        includeTerminal: criteria.includeTerminal,
+        limit: criteria.limit,
+      }),
+    update: <T = AssistantOpenLoop>(id: string, data: Dict) =>
+      tauriAdapter.invoke<T>('assistant_open_loop_update', { id, data }),
+    delete: (id: string) => tauriAdapter.invoke<boolean>('assistant_open_loop_delete', { id }),
+  },
+
+  assistantAlias: {
+    upsert: <T = AssistantAlias>(data: Dict) => tauriAdapter.invoke<T>('assistant_alias_upsert', { data }),
+    list: <T = AssistantAlias[]>(projectId?: string, limit?: number) =>
+      tauriAdapter.invoke<T>('assistant_alias_list', { projectId, limit }),
+    delete: (id: string) => tauriAdapter.invoke<boolean>('assistant_alias_delete', { id }),
   },
 };

@@ -542,6 +542,15 @@ fn main() {
             commands::entity_link_create,
             commands::entity_link_list,
             commands::entity_link_delete,
+            // Assistant memory (schema v39) — open loops and project aliases.
+            commands::assistant_open_loop_upsert,
+            commands::assistant_open_loop_get,
+            commands::assistant_open_loop_list,
+            commands::assistant_open_loop_update,
+            commands::assistant_open_loop_delete,
+            commands::assistant_alias_upsert,
+            commands::assistant_alias_list,
+            commands::assistant_alias_delete,
             commands::outlook_fetch_inbox,
             commands::outlook_fetch_calendar,
             // Contact Registry commands (schema v17)

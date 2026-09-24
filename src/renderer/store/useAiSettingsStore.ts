@@ -279,7 +279,7 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
     }),
     {
       name: 'gunnars-ai-settings',
-      version: 31, // v31: clear a persisted custom-endpoint key (durable home is the encrypted settings row)
+      version: 32, // v32 (3.67.0): raise a stale localContextChars for the grown directive
       migrate: (persistedState: any, version: number) => {
         const state = { ...AI_SETTINGS_DEFAULTS, ...persistedState };
 
@@ -529,6 +529,21 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
           if (state.customEndpointApiKey) {
             state.customEndpointApiKey = '';
             console.log('[AiSettings] Migrated to v31: removed the custom endpoint key from localStorage');
+          }
+        }
+
+        // v32 (3.67.0): the assistant-memory pass raised the local directive
+        // reserve to 22,000 (measured 21,443), so a stored budget below the new
+        // default cannot fit the directive and every local turn would log
+        // DIRECTIVE TOO LARGE. Same one-time nudge as v24/v30: raise a stale
+        // value, leave a deliberately larger one alone.
+        if (version < 32) {
+          if (!state.localContextChars || state.localContextChars < DEFAULT_LOCAL_CONTEXT_CHARS) {
+            const prev = state.localContextChars;
+            state.localContextChars = DEFAULT_LOCAL_CONTEXT_CHARS;
+            console.log(
+              `[AiSettings] Migrated to v32: localContextChars ${prev} → ${DEFAULT_LOCAL_CONTEXT_CHARS}`
+            );
           }
         }
 

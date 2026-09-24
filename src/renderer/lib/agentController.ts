@@ -32,6 +32,11 @@ import {
   SITUATION_BUDGET_CLOUD,
   SITUATION_BUDGET_LOCAL,
 } from './assistantSituation';
+import {
+  buildAssistantContext,
+  CONTEXT_BUDGET_CLOUD as ASSISTANT_CONTEXT_BUDGET_CLOUD,
+  CONTEXT_BUDGET_LOCAL as ASSISTANT_CONTEXT_BUDGET_LOCAL,
+} from './assistant/contextEngine';
 import { appLog, appWarn } from '../store/useLogStore';
 import type { TurnIntent, ProjectScopeState, TurnMutationPolicy } from './atlasRuntime';
 import {
@@ -1261,6 +1266,9 @@ export class AgentController {
       userMessage: cleanMessage,
       intent: turnIntent,
       mutationPolicy: turnMutationPolicy,
+      // The conversation's own id: working memory is SCOPED to it, so one
+      // project's transient context can never leak into another conversation.
+      conversationId: convId,
     });
 
     // Optionally add RAG context for document queries
@@ -2332,31 +2340,76 @@ export class AgentController {
       // ── PHASE 3: ITERATIVE TOOL LOOP ──────────────────────────────
       // If the model called tools that return IDs or lists, give it a chance
       // to follow up (e.g., "list tasks → update one of them").
-      // Only runs for local mode (4B models need the loop) and only up to 3 iterations.
+      //
+      // v3.67.0: the loop is also the "a failed first search is NOT the end of
+      // the turn" half of the assistant loop. A tool that reports STRUCTURED
+      // insufficiency (`metadata.insufficientEvidence`) gets one bounded chance
+      // to broaden or to say honestly what was covered — the model never has to
+      // infer whether its own search was complete from prose.
       const MAX_TOOL_ITERATIONS = 3;
+      const LOOP_TIME_BUDGET_MS = 90_000;
+      const loopStartedAt = Date.now();
       let iteration = 0;
       const toolResultsForLoop = confirmParts; // Results from the initial execution
 
       while (iteration < MAX_TOOL_ITERATIONS && executedToolCalls.length > 0 && !signal?.aborted) {
+        if (Date.now() - loopStartedAt > LOOP_TIME_BUDGET_MS) {
+          appWarn('[Atlas]', 'Tool follow-up loop reached its time budget', {
+            iteration,
+          });
+          break;
+        }
         // Check if the tool results suggest a follow-up is needed
         // (e.g., listing items that the user then wants to modify)
         const hasListResult = executedToolCalls.some(
           (tc) => tc.name.startsWith('list_') || tc.name.startsWith('get_project')
         );
+        // v3.67.0: the EVIDENCE-RETURNING reads join the trigger set. A search
+        // that FOUND the message has not answered anything yet — the turn still
+        // owes the user a synthesis, and without this the reply was the raw
+        // tool block (measured in the live acceptance). The loop is bounded
+        // (3 iterations, 90 s) and its prompt now says to answer in prose.
+        const EVIDENCE_READS = new Set([
+          'search_communications',
+          'list_open_loops',
+          'fetch_inbox',
+          'check_calendar',
+          'review_communications',
+          'list_communications',
+        ]);
+        const hasEvidenceRead = executedToolCalls.some((tc) => EVIDENCE_READS.has(tc.name));
         const hasCreateResult = executedToolCalls.some(
           (tc) => tc.name.startsWith('create_') || tc.name.startsWith('update_')
         );
+        // The STRUCTURED sufficiency signal from a retrieval tool. Prose is not
+        // evidence, and a tool name prefix is not a search: `search_communications`
+        // never starts with `list_`, so before this a search that found nothing
+        // never even entered the loop — which is exactly the live failure.
+        const insufficientEvidence = executedToolCalls.some(
+          (tc) => (tc.resultMetadata as Record<string, unknown> | undefined)?.insufficientEvidence === true
+        );
 
-        // Only iterate if we did a read (list/get) — the user might want to act on the results
-        // Don't iterate after create/update — those are terminal actions
-        if (!hasListResult || hasCreateResult) break;
+        // Iterate after a read (the user might act on the results, or the
+        // results need composing into an answer). Never after a create/update —
+        // those are terminal actions.
+        const retrievalNeedsFollowUp = hasListResult || hasEvidenceRead || insufficientEvidence;
+        if (!retrievalNeedsFollowUp || hasCreateResult) break;
 
         iteration++;
         console.log(`[AgentController] Tool iteration ${iteration}: checking for follow-up`);
 
         // Build a follow-up prompt asking the model what to do with the results
-        const followUpPrompt = `Based on the results above, do you need to take any further action? If so, use the appropriate tool. If not, just respond with a brief summary.
-
+        const followUpPrompt = `Based on the results above, answer the user's question in your own words. If a further action is genuinely needed, use the appropriate tool; otherwise reply with a brief summary.
+Do NOT paste or repeat the tool result blocks — quote at most the one excerpt you rely on, then say what it means.
+${
+  insufficientEvidence
+    ? `
+The last search reported INSUFFICIENT EVIDENCE. Its result text states exactly what it searched and how far coverage reached. Do NOT invent a message and do NOT claim it does not exist. Either:
+  1. search AGAIN with different clues (separate the person, the topic and the projectAlias; use fetch_inbox if the mail just arrived; use forceMailbox to insist), or
+  2. say what was searched and ask the user ONE useful question (a project, a person, or a rough date).
+If the tool result already names strong candidates, answer from them instead.`
+    : ''
+}
 Tool results so far:
 ${toolResultsForLoop.join('\n')}
 
@@ -4597,6 +4650,11 @@ User's original request: "${message}"`;
       // silently, which is precisely what `toolInvariant.test.ts` exists to
       // catch.
       'search_communications',
+      // Assistant memory (v3.67.0): what is unresolved, closing one the user
+      // named, and remembering a shorthand they confirmed.
+      'list_open_loops',
+      'resolve_open_loop',
+      'add_project_alias',
       'update_email',
       'fetch_inbox',
       'log_email',
@@ -4703,6 +4761,8 @@ DO NOT respond in English or any other language under any circumstances.`;
       intent?: TurnIntent;
       /** What this turn may change — see `atlasRuntime/turnPolicy.ts`. */
       mutationPolicy?: TurnMutationPolicy;
+      /** The conversation id — the scope of the assistant's working memory. */
+      conversationId?: string;
     }
   ): Promise<string> {
     const { date, time, tomorrow, dayOfWeek, nextDays } = getCurrentDateTime();
@@ -4807,6 +4867,18 @@ DO NOT respond in English or any other language under any circumstances.`;
       budgetChars: isLocalMode ? SITUATION_BUDGET_LOCAL : SITUATION_BUDGET_CLOUD,
     });
 
+    // The assistant MEMORY bundle (v3.67.0): the conversation's working focus,
+    // the project's people and aliases, its open loops and pointers to recent
+    // correspondence — assembled deterministically from canonical rows, never
+    // dumped. This is what makes a follow-up ("Þarf ég að svara henni?") work
+    // without re-running the search, and what tells the model what is still
+    // UNRESOLVED before it decides anything.
+    const assistantContext = await buildAssistantContext({
+      projectId: activeProjectId,
+      conversationId: opts?.conversationId,
+      budgetChars: isLocalMode ? ASSISTANT_CONTEXT_BUDGET_LOCAL : ASSISTANT_CONTEXT_BUDGET_CLOUD,
+    });
+
     return buildAtlasChatPrompt({
       mode,
       documentMode: opts?.documentMode,
@@ -4822,6 +4894,7 @@ DO NOT respond in English or any other language under any circumstances.`;
         currentPage: routingContext.currentPage || undefined,
         liveData,
         situation: situation || undefined,
+        assistantContext: assistantContext || undefined,
         memory,
         crossContext,
         // Ids from this conversation's list_* calls. Tool results never reach

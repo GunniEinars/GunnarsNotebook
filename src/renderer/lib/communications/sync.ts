@@ -257,6 +257,15 @@ export interface InboxBatchRequest {
   subjectText?: string;
   /** Bound on the reader's own enumeration, when a caller wants a tighter one. */
   maxScan?: number;
+  /**
+   * FOLDER SCOPE. Off by default: the Inbox alone is the cheap path, and an
+   * ordinary window read must not pay for a wider walk. A caller that knows the
+   * mail may have been filed (a deliberate search that found nothing) asks for
+   * more. Deleted Items and Junk are unreachable whatever this says — the
+   * reader starts at the Inbox, and those are its siblings, not its children.
+   */
+  includeSubfolders?: boolean;
+  includeArchive?: boolean;
 }
 
 /**
@@ -277,6 +286,13 @@ export interface InboxBatchResult {
   complete: boolean;
   cursorTimeMs: number;
   cursorEntryId: string;
+  /**
+   * The folders this read actually walked (v3.67.0). `['Inbox']` for an
+   * ordinary poll; subfolders and archive only when a caller asked for them.
+   * Reported so a search can say how far it looked — a coverage claim without
+   * the folders behind it is the "50 recent emails" defect in another costume.
+   */
+  foldersWalked: string[];
 }
 
 export interface IngestResult {

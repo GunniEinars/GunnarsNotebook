@@ -89,6 +89,14 @@ export interface AtlasLiveContext {
    * provider read — and so a stale or failed sense is never presented as fresh.
    */
   situation?: string;
+  /**
+   * The assistant MEMORY bundle (`assistant/contextEngine.ts`, v3.67.0): the
+   * conversation's working focus, the project's people, its aliases, its open
+   * loops and pointers to recent correspondence. Canonical ids and labels —
+   * never message bodies. Sits immediately after `situation` so the model reads
+   * "what is known" and "what is unresolved" before it decides to search.
+   */
+  assistantContext?: string;
 }
 
 export interface AtlasPromptOptions {
@@ -126,6 +134,10 @@ function buildLiveSection(ctx: AtlasLiveContext): string {
   // world decides whether a fresh read is needed at all, and a failed sense
   // must outrank a recalled decision.
   if (ctx.situation?.trim()) parts.push('', ctx.situation.trim());
+  // The memory bundle, before the working set: knowing WHO and WHAT is under
+  // discussion is what lets a follow-up ("Þarf ég að svara henni?") avoid a
+  // second search, and it carries the open loops a listing cannot.
+  if (ctx.assistantContext?.trim()) parts.push('', ctx.assistantContext.trim());
   // Before memory: an id the model is about to write with outranks a recalled
   // decision when the budget squeezes the tail.
   if (ctx.workingSet?.trim()) parts.push('', ctx.workingSet.trim());

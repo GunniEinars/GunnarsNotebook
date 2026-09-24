@@ -2,6 +2,8 @@
 export type { AIModelPerformance } from './AIModelPerformance';
 export type { AppSettings } from './AppSettings';
 export type { Asset } from './Asset';
+export type { AssistantAlias } from './AssistantAlias';
+export type { AssistantOpenLoop } from './AssistantOpenLoop';
 export type { AtlasActionProposal } from './AtlasActionProposal';
 export type { AtlasActivity } from './AtlasActivity';
 export type { AtlasMemory } from './AtlasMemory';

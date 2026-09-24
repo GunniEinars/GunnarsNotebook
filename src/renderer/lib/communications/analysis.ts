@@ -134,7 +134,8 @@ A finding is:
   "dateField": "due" | "start" | "",
   "statusText": "<the status word the message uses, or \\"\\">",
   "title": "<a short title, only for new_action and risk_signal>",
-  "description": "<one sentence, only for new_action and risk_signal>"
+  "description": "<one sentence, only for new_action and risk_signal>",
+  "loop": {"kind": "<see OPEN LOOPS>", "owner": "user" | "them" | "unknown", "dueText": "<copied date phrase or \\"\\">"}
 }
 
 WHAT EACH KIND MEANS
@@ -159,6 +160,32 @@ WHAT EACH RELATION MEANS — and it is NOT the same question as the kind
   a person has to decide.
 - supersedes: it replaces an earlier statement with a new one. Not an update —
   a person has to decide.
+
+OPEN LOOPS — the obligation a message leaves unresolved
+The "loop" field is how you say that this message leaves something OUTSTANDING
+that no task, RFI, risk or deliverable in this project already covers. Include
+it ONLY when the message itself states an obligation and nothing else here
+represents it. Otherwise omit it entirely.
+- kind is one of:
+  needs_response     the sender expects an answer from us.
+  waiting_on         we are waiting for the sender (or someone) to deliver.
+  decision_needed    a person must choose something.
+  follow_up          something should be checked or chased later.
+  commitment         someone promises to do something themselves.
+  deadline           a stated due date for something already in flight.
+  blocked            something cannot proceed until a dependency clears.
+  needs_classification  it matters but no one has decided what it is.
+- owner: "user" when WE owe the next step, "them" when THEY do, "unknown"
+  otherwise. Never guess: "unknown" is a real answer.
+- dueText: the due phrase COPIED WORD FOR WORD ("before Friday", "fyrir
+  föstudag"), or "". NEVER compute a date.
+Rules for loops, and they are strict:
+- A sentence that merely informs creates NO loop. "The meeting was moved" is
+  information, not an obligation.
+- A hedged promise ("we aim to send it Friday") is still a loop — include it,
+  and quote the hedge in "evidence" so its certainty is carried, not upgraded.
+- Do NOT create a loop for work you already reported as new_action, risk_signal
+  or an update to an existing row: the record is the obligation.
 
 TENTATIVE LANGUAGE MUST SURVIVE
 "stefnum á", "ætti að vera", "líklega", "vonandi", "að því gefnu að", "expect",
@@ -201,6 +228,13 @@ const findingSchema = z.object({
   statusText: z.string().optional(),
   title: z.string().optional(),
   description: z.string().optional(),
+  loop: z
+    .object({
+      kind: z.string(),
+      owner: z.string().optional(),
+      dueText: z.string().optional(),
+    })
+    .optional(),
 });
 
 const analysisSchema = z.object({
@@ -299,5 +333,16 @@ function toFinding(raw: z.infer<typeof findingSchema>): CommunicationFinding {
     statusText: raw.statusText ? String(raw.statusText).trim() : undefined,
     title: raw.title ? String(raw.title).trim() : undefined,
     description: raw.description ? String(raw.description).trim() : undefined,
+    // Read loosely; `readFindingLoop` validates the vocabulary and resolves the
+    // date against the message's own timestamp.
+    ...(raw.loop && typeof raw.loop === 'object' && String(raw.loop.kind ?? '').trim()
+      ? {
+          loop: {
+            kind: String(raw.loop.kind).trim().toLowerCase(),
+            owner: raw.loop.owner ? String(raw.loop.owner).trim().toLowerCase() : undefined,
+            dueText: raw.loop.dueText ? String(raw.loop.dueText).trim() : undefined,
+          },
+        }
+      : {}),
   };
 }

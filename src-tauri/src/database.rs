@@ -2440,6 +2440,82 @@ CREATE INDEX IF NOT EXISTS idx_communications_analysis ON communications(analysi
         println!("[Database] Schema v38 migration complete (project lifecycle: active/frozen/closed)");
     }
 
+    // Schema v39 (assistant memory): the two genuinely new persistence shapes
+    // of Atlas 3.67.0 — open loops and project aliases.
+    //
+    // Neither duplicates the canonical world. An open loop is an unresolved
+    // obligation that no register already represents; one that IS represented
+    // carries the canonical row's id instead of a pseudo-task. A project alias
+    // points AT a canonical project, and is the only place shorthand can live
+    // without becoming a second set of project names.
+    //
+    // `assistant_open_loops.dedupe_key` is UNIQUE: re-analysing the same message
+    // re-asserts the same row rather than creating a second one, which is the
+    // exactly-once property every memory write in this release needs. Terminal
+    // states are never reopened by an evidence refresh (see the command module).
+    //
+    // `assistant_alias.alias_key` is deliberately NOT unique on its own — the
+    // command enforces at most one project per key and lets a USER correction
+    // replace an earlier mapping, which a bare unique index could not express.
+    // Both tables are dumped by the backup automatically (coverage is derived
+    // from `sqlite_master`) and restored additively like every other record.
+    if schema_version < 39 {
+        let sql = "CREATE TABLE IF NOT EXISTS assistant_open_loops (
+            id TEXT PRIMARY KEY,
+            project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL DEFAULT 'follow_up',
+            state TEXT NOT NULL DEFAULT 'open',
+            summary TEXT NOT NULL DEFAULT '',
+            detail TEXT NOT NULL DEFAULT '',
+            owner_kind TEXT NOT NULL DEFAULT 'unknown',
+            owner_contact_id TEXT,
+            owner_name TEXT NOT NULL DEFAULT '',
+            waiting_on_contact_id TEXT,
+            waiting_on_name TEXT NOT NULL DEFAULT '',
+            due_at INTEGER,
+            canonical_entity_type TEXT NOT NULL DEFAULT '',
+            canonical_entity_id TEXT NOT NULL DEFAULT '',
+            source_kind TEXT NOT NULL DEFAULT 'communication',
+            source_id TEXT NOT NULL,
+            source_quote TEXT NOT NULL DEFAULT '',
+            source_at INTEGER,
+            dedupe_key TEXT NOT NULL UNIQUE,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            last_evidence_at INTEGER,
+            resolved_at INTEGER,
+            resolution_source_id TEXT,
+            resolution_note TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_open_loops_project ON assistant_open_loops(project_id, state);
+        CREATE INDEX IF NOT EXISTS idx_open_loops_state_due ON assistant_open_loops(state, due_at);
+        CREATE INDEX IF NOT EXISTS idx_open_loops_entity ON assistant_open_loops(canonical_entity_type, canonical_entity_id);
+        CREATE INDEX IF NOT EXISTS idx_open_loops_owner ON assistant_open_loops(owner_contact_id);
+        CREATE TABLE IF NOT EXISTS assistant_alias (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            alias TEXT NOT NULL DEFAULT '',
+            alias_key TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT 'user',
+            evidence TEXT NOT NULL DEFAULT '',
+            source_communication_id TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            UNIQUE(alias_key, project_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_aliases_key ON assistant_alias(alias_key);
+        CREATE INDEX IF NOT EXISTS idx_aliases_project ON assistant_alias(project_id);";
+        if let Err(e) = conn.execute_batch(sql) {
+            eprintln!(
+                "[Database] Schema v39 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                e
+            );
+            return Ok(());
+        }
+        let _ = conn.execute_batch("PRAGMA user_version = 39;");
+        println!("[Database] Schema v39 migration complete (assistant memory: open loops, project aliases)");
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).

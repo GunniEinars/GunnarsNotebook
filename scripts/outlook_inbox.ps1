@@ -33,9 +33,17 @@
 # window could NOT be fully enumerated. The caller must not advance its safe
 # cursor on such a batch. A cap is always reported, never silent.
 #
-# The walk stops as soon as a full page is buffered and one more qualifying
-# item has been seen, so a deep catch-up does not re-enumerate the whole window
-# on every batch. `scanned` is the number of items visited in this call.
+# ---------------------------------------------------------------------------
+# FOLDER SCOPE - the Inbox is the default, never the whole store
+# ---------------------------------------------------------------------------
+# By default only the Inbox is read, exactly as before. -IncludeSubfolders adds
+# the Inbox's descendant folders (where Outlook rules put things), and
+# -IncludeArchive adds any top-level "Archive" folder a store exposes. Deleted
+# Items and Junk are siblings of the Inbox under the store root, so a walk that
+# starts at the Inbox can never reach them whatever switch is passed. Each
+# source is walked with its own buffer, and the buffers are merged into the ONE
+# total order before the page is cut - so paging across folders is exactly as
+# lossless as paging within one.
 #
 # Three traps this inherits from a working Outlook integration on this machine,
 # each of which caused a real failure:
@@ -56,11 +64,12 @@
 #   powershell -ExecutionPolicy Bypass -File outlook_inbox.ps1 [-HoursBack 24] [-MaxItems 25] [-UnreadOnly]
 #   powershell -ExecutionPolicy Bypass -File outlook_inbox.ps1 -SinceMs <ms> -UntilMs <ms> -CursorTimeMs <ms> -CursorEntryId <id>
 #   powershell -ExecutionPolicy Bypass -File outlook_inbox.ps1 -HoursBack 2160 -SearchText "drainage" -FromText "arkis"
+#   powershell -ExecutionPolicy Bypass -File outlook_inbox.ps1 -HoursBack 2160 -FromText "harpa" -IncludeSubfolders -IncludeArchive
 #
-# The last form is PROVIDER-SIDE SEARCH: the same window walk, filtered to items
-# whose subject/sender/body contain every word of the given phrases. It exists
-# because a ledger search can only find mail that was ingested, and "find the
-# email about X from three months ago" is exactly the mail that was not. The
+# The last two forms are PROVIDER-SIDE SEARCH: the same window walk, filtered to
+# items whose subject/sender/body contain every word of the given phrases. It
+# exists because a ledger search can only find mail that was ingested, and "find
+# the email about X from three months ago" is exactly the mail that was not. The
 # result is ingested through the normal path by the caller, so a found message
 # gets the same canonical identity as any other read.
 #
@@ -75,6 +84,12 @@ param(
     [long]$CursorTimeMs = 0,
     [string]$CursorEntryId = '',
     [switch]$UnreadOnly,
+    # --- FOLDER SCOPE (read-only, off by default) -----------------------------
+    # The Inbox alone is the default and stays the cheap path. Subfolders are
+    # where Outlook rules file mail, and a store may expose an Archive folder;
+    # both were invisible to a reader that only looked at the Inbox root.
+    [switch]$IncludeSubfolders,
+    [switch]$IncludeArchive,
     # --- PROVIDER-SIDE SEARCH (read-only) ------------------------------------
     # A bounded search over the SAME window enumeration this reader already
     # walks. Added for the case ledger search cannot answer: "find the email
@@ -180,13 +195,20 @@ function Test-MailItemMatches($mail) {
     return $true
 }
 
-# --- Source -------------------------------------------------------------------
-# Pass 1 needs only (ms, entryId) per item - cheap even on a large mailbox.
-# Pass 2 enriches the <= MaxItems page with the full message body.
+# --- Sources -------------------------------------------------------------------
+# One entry per folder (or the fixture). `row` is a normalized fixture row on the
+# fixture path, and the live COM MailItem otherwise; pass 2 reads whichever it
+# is, so a found message is enriched from the folder it actually came from.
+#
+# Pass 1 needs only (ms, entryId) per item - cheap even on a large mailbox. Each
+# source is buffered to MaxItems+1 qualifying items or its window floor,
+# whichever comes first, and the buffers are merged into ONE total order. A
+# source that stopped at the cap has at least MaxItems+1 qualifying items, so
+# the globally newest MaxItems cannot include an item that a capped source left
+# unseen - which is what keeps a multi-folder page as lossless as a single one.
 
 $startedByUs = $false
-$script:MailItems = $null
-$fixtureRows = @()
+$script:Sources = New-Object System.Collections.ArrayList
 
 if ($FixturePath) {
     # Test seam: an array of normalized message objects. ConvertFrom-Json on a
@@ -195,7 +217,9 @@ if ($FixturePath) {
     $raw = Get-Content -LiteralPath $FixturePath -Raw -Encoding UTF8
     if ($raw -and $raw.Trim().Length -gt 0) {
         $parsed = $raw | ConvertFrom-Json
-        foreach ($r in $parsed) { $fixtureRows += $r }
+        $rows = New-Object System.Collections.ArrayList
+        foreach ($r in $parsed) { [void]$rows.Add($r) }
+        [void]$script:Sources.Add([pscustomobject]@{ name = 'fixture'; rows = $rows })
     }
 } else {
     # --- Ensure classic Outlook is up, bounded so we never hang the caller ----
@@ -232,219 +256,229 @@ try {
         $outlook = New-Object -ComObject Outlook.Application
         $ns = $outlook.GetNamespace('MAPI')
         $inbox = $ns.GetDefaultFolder(6)     # 6 = olFolderInbox
-        $script:MailItems = $inbox.Items
-        $script:MailItems.Sort('[ReceivedTime]', $true)   # newest first
+        [void]$script:Sources.Add([pscustomobject]@{ name = 'Inbox'; folder = $inbox })
+
+        if ($IncludeSubfolders) {
+            # Inbox descendants only, breadth-first, depth-bounded. Deleted Items
+            # and Junk are SIBLINGS of the Inbox under the store root, so this
+            # walk cannot reach them whatever it is asked to do.
+            $queue = New-Object System.Collections.Queue
+            try { foreach ($f in $inbox.Folders) { $queue.Enqueue($f) } } catch { }
+            $guard = 0
+            while ($queue.Count -gt 0 -and $guard -lt 200) {
+                $guard++
+                $f = $queue.Dequeue()
+                $name = ''
+                try { $name = [string]$f.FolderPath } catch { $name = [string]$f.Name }
+                [void]$script:Sources.Add([pscustomobject]@{ name = $name; folder = $f })
+                try { foreach ($child in $f.Folders) { $queue.Enqueue($child) } } catch { }
+            }
+        }
+
+        if ($IncludeArchive) {
+            # A top-level store folder whose name contains "Archive" - the shape
+            # both Classic Outlook and Exchange online archives produce. Missing
+            # is normal and is not an error: the walk simply has fewer sources.
+            try {
+                foreach ($store in $ns.Stores) {
+                    try {
+                        $root = $store.GetRootFolder()
+                        foreach ($f in $root.Folders) {
+                            if ($f.Name -like '*Archive*') {
+                                [void]$script:Sources.Add([pscustomobject]@{ name = [string]$f.FolderPath; folder = $f })
+                            }
+                        }
+                    } catch { }
+                }
+            } catch { }
+        }
     }
 
-    # -- Pass 1: buffer the newest page as whole timestamp groups -------------
-    # `groups` holds closed runs of equal timestamps, newest first, each sorted
-    # by EntryID descending. `current` is the run still being buffered. The walk
-    # stops once `accumulated` reaches a full page AND one more qualifying item
-    # proves there is a remainder (truncated), or at the window floor.
-    $script:Groups = New-Object System.Collections.ArrayList
-    $script:Current = $null
-    $script:Accumulated = 0
+    # -- Pass 1: buffer each source, then merge into one total order ----------
+    $script:Buffered = New-Object System.Collections.ArrayList
+    $foldersWalked = New-Object System.Collections.ArrayList
     $visited = 0
     $windowCount = 0
     $skippedNoId = 0
-    $truncated = $false
     $incomplete = $false
-    $reachedFloor = $false
+    $allReachedFloor = $true
 
-    function Close-CurrentGroup {
-        if ($null -eq $script:Current) { return }
-        $items = @($script:Current.items)
-        if ($items.Count -gt 1) {
-            $cmp = [System.Comparison[object]]{
-                param($x, $y)
-                return (-1 * [System.String]::CompareOrdinal([string]$x.entryId, [string]$y.entryId))
+    foreach ($source in $script:Sources) {
+        [void]$foldersWalked.Add([string]$source.name)
+        $buffer = New-Object System.Collections.ArrayList
+        $capped = $false
+        $hitScanBound = $false
+        # The cap is on the MERGE, so it may not cut a tie group: within one
+        # timestamp the walk order is arbitrary (fixture order, COM tie order),
+        # and the total order is only known after the merge. Buffer the whole
+        # boundary group, then stop once the group closes.
+        $full = $false
+        $lastMs = [int64]0
+
+        if ($FixturePath) {
+            $walk = New-Object System.Collections.ArrayList
+            foreach ($row in $source.rows) {
+                if ($null -eq $row) { continue }
+                [void]$walk.Add([pscustomobject]@{
+                    ms      = [int64]$row.receivedAt
+                    entryId = [string]$row.entryId
+                    row     = $row
+                })
             }
-            [Array]::Sort($items, $cmp)
+            # Newest first; equal timestamps are contiguous and are re-sorted by
+            # id in the merge below, so this pre-sort only has to be total on ms.
+            $walkArr = @($walk | Sort-Object -Property @{ Expression = { $_.ms }; Descending = $true })
+
+            foreach ($item in $walkArr) {
+                $visited++
+                if ($visited -gt $MaxScan) { $incomplete = $true; $hitScanBound = $true; break }
+                if ($item.ms -gt $script:UntilResolved) { continue }
+                if ($item.ms -lt $script:SinceResolved) { break }
+                $windowCount++
+                if ([string]::IsNullOrEmpty($item.entryId)) { $skippedNoId++; continue }
+                if (-not (Test-AfterCursor $item.ms $item.entryId)) { continue }
+                if ($UnreadOnly) {
+                    $unread = $true
+                    if ($null -ne $item.row.unread) { $unread = [bool]$item.row.unread }
+                    if (-not $unread) { continue }
+                }
+                if (-not (Test-FixtureRowMatches $item.row)) { continue }
+                if ($full -and $item.ms -ne $lastMs) { break }
+                [void]$buffer.Add($item)
+                $lastMs = $item.ms
+                if ($buffer.Count -gt $MaxItems) { $full = $true }
+            }
+        } else {
+            $items = $source.folder.Items
+            $items.Sort('[ReceivedTime]', $true)   # newest first
+
+            foreach ($mail in $items) {
+                $visited++
+                if ($visited -gt $MaxScan) { $incomplete = $true; $hitScanBound = $true; break }
+
+                # Calendar responses and non-mail items have no ReceivedTime.
+                $received = $null
+                try { $received = $mail.ReceivedTime } catch { continue }
+                if (-not $received) { continue }
+                $ms = [int64]([DateTimeOffset]$received).ToUnixTimeMilliseconds()
+
+                # Sorted newest-first, so the first item past the floor ends this
+                # source's scan.
+                if ($ms -gt $script:UntilResolved) { continue }
+                if ($ms -lt $script:SinceResolved) { break }
+                $windowCount++
+
+                $entryId = ''
+                try { $entryId = [string]$mail.EntryID } catch { $entryId = '' }
+                if ([string]::IsNullOrEmpty($entryId)) { $skippedNoId++; continue }
+
+                if (-not (Test-AfterCursor $ms $entryId)) { continue }
+
+                if ($UnreadOnly) {
+                    $unread = $true
+                    try { $unread = $mail.UnRead } catch { $unread = $true }
+                    if (-not $unread) { continue }
+                }
+
+                if (-not (Test-MailItemMatches $mail)) { continue }
+                if ($full -and $ms -ne $lastMs) { break }
+
+                [void]$buffer.Add([pscustomobject]@{ ms = $ms; entryId = $entryId; row = $mail })
+                $lastMs = $ms
+                if ($buffer.Count -gt $MaxItems) { $full = $true }
+            }
         }
-        $script:Current.items = $items
-        [void]$script:Groups.Add($script:Current)
-        $script:Accumulated += $items.Count
-        $script:Current = $null
+
+        $capped = $full
+
+        # A source that was neither capped nor cut by the enumeration bound saw
+        # everything it has in the window - including an empty folder, whose
+        # loop ends naturally with nothing older to find.
+        if ($capped -or $hitScanBound) { $allReachedFloor = $false }
+
+        foreach ($b in $buffer) { [void]$script:Buffered.Add($b) }
+        if ($incomplete) { break }
     }
 
-    if ($FixturePath) {
-        # Normalize the fixture rows into the same (ms, entryId) walk shape.
-        $walk = New-Object System.Collections.ArrayList
-        foreach ($row in $fixtureRows) {
-            if ($null -eq $row) { continue }
-            [void]$walk.Add([pscustomobject]@{
-                ms      = [int64]$row.receivedAt
-                entryId = [string]$row.entryId
-                row     = $row
-            })
+    # Merge every source's buffer into ONE total order: (ms desc, entryId desc).
+    if ($script:Buffered.Count -gt 1) {
+        $merged = $script:Buffered.ToArray()
+        $cmp = [System.Comparison[object]]{
+            param($x, $y)
+            if ($x.ms -ne $y.ms) { if ($x.ms -gt $y.ms) { return -1 } else { return 1 } }
+            return (-1 * [System.String]::CompareOrdinal([string]$x.entryId, [string]$y.entryId))
         }
-        # Newest first; equal timestamps are contiguous and are re-sorted by id
-        # inside Close-CurrentGroup, so this pre-sort only has to be total on ms.
-        $walkArr = @($walk | Sort-Object -Property @{ Expression = { $_.ms }; Descending = $true })
-
-        foreach ($item in $walkArr) {
-            $visited++
-            if ($visited -gt $MaxScan) { $incomplete = $true; break }
-            if ($item.ms -gt $script:UntilResolved) { continue }
-            if ($item.ms -lt $script:SinceResolved) { $reachedFloor = $true; break }
-            $windowCount++
-            if ([string]::IsNullOrEmpty($item.entryId)) { $skippedNoId++; continue }
-            if (-not (Test-AfterCursor $item.ms $item.entryId)) { continue }
-
-            if ($null -ne $script:Current -and $script:Current.ms -ne $item.ms) {
-                Close-CurrentGroup
-                if ($script:Accumulated -ge $MaxItems) { $truncated = $true; break }
-            }
-            if ($null -eq $script:Current) {
-                if ($script:Accumulated -ge $MaxItems) { $truncated = $true; break }
-                $script:Current = [pscustomobject]@{ ms = $item.ms; items = (New-Object System.Collections.ArrayList) }
-            }
-            if ($UnreadOnly) {
-                $unread = $true
-                if ($null -ne $item.row.unread) { $unread = [bool]$item.row.unread }
-                if (-not $unread) { continue }
-            }
-            if (-not (Test-FixtureRowMatches $item.row)) { continue }
-            [void]$script:Current.items.Add($item)
-        }
-    } else {
-        foreach ($mail in $script:MailItems) {
-            $visited++
-            if ($visited -gt $MaxScan) { $incomplete = $true; break }
-
-            # Calendar responses and non-mail items have no ReceivedTime.
-            $received = $null
-            try { $received = $mail.ReceivedTime } catch { continue }
-            if (-not $received) { continue }
-            $ms = [int64]([DateTimeOffset]$received).ToUnixTimeMilliseconds()
-
-            # Sorted newest-first, so the first item past the floor ends the scan.
-            if ($ms -gt $script:UntilResolved) { continue }
-            if ($ms -lt $script:SinceResolved) { $reachedFloor = $true; break }
-            $windowCount++
-
-            $entryId = ''
-            try { $entryId = [string]$mail.EntryID } catch { $entryId = '' }
-            if ([string]::IsNullOrEmpty($entryId)) { $skippedNoId++; continue }
-
-            if (-not (Test-AfterCursor $ms $entryId)) { continue }
-
-            if ($null -ne $script:Current -and $script:Current.ms -ne $ms) {
-                Close-CurrentGroup
-                if ($script:Accumulated -ge $MaxItems) { $truncated = $true; break }
-            }
-            if ($null -eq $script:Current) {
-                if ($script:Accumulated -ge $MaxItems) { $truncated = $true; break }
-                $script:Current = [pscustomobject]@{ ms = $ms; items = (New-Object System.Collections.ArrayList) }
-            }
-
-            if ($UnreadOnly) {
-                $unread = $true
-                try { $unread = $mail.UnRead } catch { $unread = $true }
-                if (-not $unread) { continue }
-            }
-
-            if (-not (Test-MailItemMatches $mail)) { continue }
-
-            [void]$script:Current.items.Add([pscustomobject]@{ ms = $ms; entryId = $entryId; row = $mail })
-        }
+        [Array]::Sort($merged, $cmp)
+        $script:Buffered = $merged
     }
 
-    if (-not $truncated -and -not $incomplete) {
-        # The enumeration ended on its own or at the window floor: every
-        # qualifying item in the window is buffered.
-        Close-CurrentGroup
-        $reachedFloor = $true
-    }
-    if ($script:Accumulated -gt $MaxItems) { $truncated = $true }
-    $complete = ($reachedFloor -and -not $truncated -and -not $incomplete)
-
-    # -- Cut the page from the buffered groups, newest first ------------------
+    # -- Cut the page, newest first -------------------------------------------
     $page = New-Object System.Collections.ArrayList
-    foreach ($group in $script:Groups) {
-        foreach ($t in $group.items) {
-            if ($page.Count -ge $MaxItems) { break }
-            [void]$page.Add($t)
-        }
+    foreach ($t in $script:Buffered) {
         if ($page.Count -ge $MaxItems) { break }
+        [void]$page.Add($t)
     }
+    $truncated = ($script:Buffered.Count -gt $page.Count)
 
-    # -- Pass 2: enrich the page with the full message payload ----------------
+    # -- Pass 2: enrich the page from the source it came from -----------------
     $messages = New-Object System.Collections.ArrayList
     $returned = New-Object System.Collections.ArrayList   # (ms, entryId) in page order
     $newestMs = [int64]0
     $oldestMs = [int64]0
 
-    if ($page.Count -gt 0 -and $FixturePath) {
-        foreach ($t in $page) {
+    foreach ($t in $page) {
+        if ($FixturePath) {
             [void]$messages.Add($t.row)
             [void]$returned.Add($t)
+            continue
         }
-    } elseif ($page.Count -gt 0) {
-        $wanted = New-Object 'System.Collections.Generic.HashSet[string]'
-        foreach ($t in $page) { [void]$wanted.Add([string]$t.entryId) }
-        $byId = @{}
-        foreach ($mail in $script:MailItems) {
-            if ($wanted.Count -eq 0) { break }
-            $entryId = ''
-            try { $entryId = [string]$mail.EntryID } catch { continue }
-            if (-not $wanted.Contains($entryId)) { continue }
 
-            $received = $null
-            try { $received = $mail.ReceivedTime } catch { continue }
-            if (-not $received) { continue }
+        $mail = $t.row
+        $received = $null
+        try { $received = $mail.ReceivedTime } catch { $truncated = $true; break }
+        if (-not $received) { $truncated = $true; break }
 
-            $body = ''
-            try { $body = [string]$mail.Body } catch { $body = '' }
-            $body = ($body -replace "`r`n|`n|`r", ' ').Trim()
-            if ($body.Length -gt $BodyChars) { $body = $body.Substring(0, $BodyChars) }
+        $body = ''
+        try { $body = [string]$mail.Body } catch { $body = '' }
+        $body = ($body -replace "`r`n|`n|`r", ' ').Trim()
+        if ($body.Length -gt $BodyChars) { $body = $body.Substring(0, $BodyChars) }
 
-            $senderEmail = ''
-            try {
-                $senderEmail = [string]$mail.SenderEmailAddress
-                # Exchange senders come back as an X.500 DN, which is useless to a
-                # human and to matching. Resolve to SMTP when we can.
-                if ($senderEmail -like '/O=*') {
-                    try { $senderEmail = [string]$mail.Sender.GetExchangeUser().PrimarySmtpAddress } catch { }
-                }
-            } catch { $senderEmail = '' }
-
-            $attachmentNames = @()
-            try {
-                foreach ($a in $mail.Attachments) { $attachmentNames += [string]$a.FileName }
-            } catch { }
-
-            # ConversationID is the provider's own thread identity. It is what lets
-            # a confirmed thread association be inherited by later messages instead
-            # of re-asking the same question. Read-only, like everything else here.
-            $conversationId = ''
-            try { $conversationId = [string]$mail.ConversationID } catch { $conversationId = '' }
-
-            $byId[$entryId] = [pscustomobject]@{
-                entryId      = $entryId
-                conversationId = $conversationId
-                receivedAt   = [int64]([DateTimeOffset]$received).ToUnixTimeMilliseconds()
-                receivedText = $received.ToString('dd.MM.yyyy HH:mm', $Invariant)
-                senderName   = [string]$mail.SenderName
-                senderEmail  = $senderEmail
-                toRecipients = [string]$mail.To
-                subject      = [string]$mail.Subject
-                body         = $body
-                unread       = [bool]$mail.UnRead
-                hasAttachments = ($attachmentNames.Count -gt 0)
-                attachments  = $attachmentNames
+        $senderEmail = ''
+        try {
+            $senderEmail = [string]$mail.SenderEmailAddress
+            # Exchange senders come back as an X.500 DN, which is useless to a
+            # human and to matching. Resolve to SMTP when we can.
+            if ($senderEmail -like '/O=*') {
+                try { $senderEmail = [string]$mail.Sender.GetExchangeUser().PrimarySmtpAddress } catch { }
             }
-            [void]$wanted.Remove($entryId)
-        }
+        } catch { $senderEmail = '' }
 
-        # Emit in page order. If an item cannot be enriched, drop it and every
-        # item after it and keep `truncated` true, so the continuation cursor can
-        # never step over a row that was not actually returned.
-        foreach ($t in $page) {
-            if (-not $byId.ContainsKey([string]$t.entryId)) { $truncated = $true; break }
-            [void]$messages.Add($byId[[string]$t.entryId])
-            [void]$returned.Add($t)
-        }
+        $attachmentNames = @()
+        try {
+            foreach ($a in $mail.Attachments) { $attachmentNames += [string]$a.FileName }
+        } catch { }
+
+        # ConversationID is the provider's own thread identity. It is what lets
+        # a confirmed thread association be inherited by later messages instead
+        # of re-asking the same question. Read-only, like everything else here.
+        $conversationId = ''
+        try { $conversationId = [string]$mail.ConversationID } catch { $conversationId = '' }
+
+        [void]$messages.Add([pscustomobject]@{
+            entryId      = [string]$t.entryId
+            conversationId = $conversationId
+            receivedAt   = [int64]([DateTimeOffset]$received).ToUnixTimeMilliseconds()
+            receivedText = $received.ToString('dd.MM.yyyy HH:mm', $Invariant)
+            senderName   = [string]$mail.SenderName
+            senderEmail  = $senderEmail
+            toRecipients = [string]$mail.To
+            subject      = [string]$mail.Subject
+            body         = $body
+            unread       = [bool]$mail.UnRead
+            hasAttachments = ($attachmentNames.Count -gt 0)
+            attachments  = $attachmentNames
+        })
+        [void]$returned.Add($t)
     }
 
     if ($returned.Count -gt 0) {
@@ -463,10 +497,10 @@ try {
         $cursorOutId = [string]$last.entryId
     }
 
-    # Coverage is complete only when the enumeration reached the window floor,
-    # nothing was cut by MaxScan, and no remainder was proven. An empty page over
-    # an exhausted window is a valid complete read, not a gap.
-    $complete = ($reachedFloor -and -not $incomplete -and -not $truncated)
+    # Coverage is complete only when every source reached its floor, nothing was
+    # cut by MaxScan, and no remainder was proven. An empty page over an
+    # exhausted window is a valid complete read, not a gap.
+    $complete = ($allReachedFloor -and -not $incomplete -and -not $truncated)
 
     Write-Result ([pscustomobject]@{
         ok             = $true
@@ -485,6 +519,7 @@ try {
         cursorEntryId  = [string]$cursorOutId
         newestMs       = [int64]$newestMs
         oldestMs       = [int64]$oldestMs
+        foldersWalked  = @($foldersWalked)
         # Echoed so a caller (and the release notes) can prove what was asked
         # for; no message content is ever echoed outside `messages`.
         searchText     = [string]$SearchText

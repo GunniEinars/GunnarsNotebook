@@ -1,0 +1,230 @@
+/**
+ * WORKING MEMORY — what this conversation is about, right now.
+ *
+ * WHY IT EXISTS
+ *
+ * A follow-up ("Þarf ég að svara henni?", "Var einhver deadline?") is about the
+ * person and the message the PREVIOUS turn established. Conversation history
+ * stores prose, tool results never become messages, and re-running the whole
+ * search on every follow-up is both slow and unnecessary. So the assistant keeps
+ * a SMALL, conversation-scoped focus record: project, person, topic, the
+ * communication under discussion, and any canonical entities already resolved.
+ *
+ * WHAT IT IS NOT
+ *
+ * It is not conversation memory and not a second record: the source of truth for
+ * "what did she want" remains the canonical communication row the focus points
+ * AT. The focus is a pointer plus a couple of labels — recoverable evidence,
+ * never a paraphrase. The release is explicit: context must be recoverable from
+ * canonical evidence, not hallucinated conversation memory.
+ *
+ * SCOPE AND RETENTION
+ *
+ *   • Conversation-scoped by key (`assistant_focus_v1:<conversationId>`), so one
+ *     project's transient context can never leak into another conversation.
+ *   • Bounded: fixed fields, no message bodies, no history.
+ *   • Replaceable and clearable; a TTL keeps a stale focus from outliving its
+ *     own working day.
+ *   • Persisted in `app_state` (the database), so a restart keeps the thread of
+ *     the conversation the user is literally still having.
+ */
+
+import { tauriAdapter } from '../tauriAdapter';
+import { appWarn } from '../../store/useLogStore';
+
+export const FOCUS_KEY_PREFIX = 'assistant_focus_v1:';
+/** A focus older than this is not "what we are talking about now". */
+export const FOCUS_TTL_MS = 12 * 60 * 60 * 1000;
+
+export interface AssistantFocusEntity {
+  type: string;
+  id: string;
+  label?: string;
+}
+
+export interface AssistantFocus {
+  conversationId: string;
+  updatedAt: number;
+  projectId?: string;
+  projectName?: string;
+  personName?: string;
+  personContactId?: string;
+  personEmail?: string;
+  /** What the conversation is about, in a few words — never a message body. */
+  topic?: string;
+  /** The canonical communication under discussion — a POINTER, not a copy. */
+  communicationId?: string;
+  communicationSubject?: string;
+  /**
+   * The provider thread that message belongs to. A follow-up can narrow a search
+   * to the same conversation with it, and it is what a "waiting on a reply"
+   * resolution is judged against — so the model is given it, not left to guess.
+   */
+  communicationThreadId?: string;
+  /** Canonical rows already resolved for this conversation. */
+  entities: AssistantFocusEntity[];
+  /** Where the focus came from — inspectable. */
+  source: 'search' | 'tool' | 'project' | 'user';
+}
+
+function keyFor(conversationId: string): string {
+  return `${FOCUS_KEY_PREFIX}${conversationId}`;
+}
+
+function emptyFocus(conversationId: string): AssistantFocus {
+  return { conversationId, updatedAt: 0, entities: [], source: 'search' };
+}
+
+function parseFocus(raw: string | null, conversationId: string): AssistantFocus | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (String(parsed.conversationId ?? '') !== conversationId) return null;
+    const updatedAt = Number(parsed.updatedAt) || 0;
+    if (!updatedAt || Date.now() - updatedAt > FOCUS_TTL_MS) return null;
+    const focus: AssistantFocus = {
+      conversationId,
+      updatedAt,
+      projectId: typeof parsed.projectId === 'string' ? parsed.projectId : undefined,
+      projectName: typeof parsed.projectName === 'string' ? parsed.projectName : undefined,
+      personName: typeof parsed.personName === 'string' ? parsed.personName : undefined,
+      personContactId: typeof parsed.personContactId === 'string' ? parsed.personContactId : undefined,
+      personEmail: typeof parsed.personEmail === 'string' ? parsed.personEmail : undefined,
+      topic: typeof parsed.topic === 'string' ? parsed.topic : undefined,
+      communicationId: typeof parsed.communicationId === 'string' ? parsed.communicationId : undefined,
+      communicationSubject:
+        typeof parsed.communicationSubject === 'string' ? parsed.communicationSubject : undefined,
+      communicationThreadId:
+        typeof parsed.communicationThreadId === 'string' ? parsed.communicationThreadId : undefined,
+      entities: Array.isArray(parsed.entities)
+        ? parsed.entities
+            .filter((e: any) => e && typeof e.id === 'string' && typeof e.type === 'string')
+            .slice(0, 8)
+        : [],
+      source: ['search', 'tool', 'project', 'user'].includes(parsed.source) ? parsed.source : 'search',
+    };
+    // An intentionally CLEARED focus (all fields empty) reads as no focus at
+    // all, so a caller checking `if (focus)` is not told there is context when
+    // there is none.
+    const hasContent =
+      focus.projectId || focus.personName || focus.communicationId || focus.topic || focus.entities.length > 0;
+    return hasContent ? focus : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The current focus, or null when there is none (or it is stale). */
+export async function loadFocus(conversationId: string): Promise<AssistantFocus | null> {
+  if (!conversationId) return null;
+  try {
+    const raw = await tauriAdapter.invoke<string | null>('appState:get', { key: keyFor(conversationId) });
+    return parseFocus(raw, conversationId);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Merge an update into the focus.
+ *
+ * MERGE, never replace: a search that resolves a person must not erase the
+ * project the conversation already established. A field set to `undefined` is
+ * left alone; an explicit `''` clears it.
+ */
+export async function rememberFocus(
+  conversationId: string,
+  patch: Partial<Omit<AssistantFocus, 'conversationId' | 'updatedAt' | 'entities'>> & {
+    entities?: AssistantFocusEntity[];
+  },
+): Promise<AssistantFocus | null> {
+  if (!conversationId) return null;
+  try {
+    const existing = (await loadFocus(conversationId)) ?? emptyFocus(conversationId);
+    const next: AssistantFocus = { ...existing, updatedAt: Date.now() };
+    for (const field of [
+      'projectId',
+      'projectName',
+      'personName',
+      'personContactId',
+      'personEmail',
+      'topic',
+      'communicationId',
+      'communicationSubject',
+      'communicationThreadId',
+      'source',
+    ] as const) {
+      const value = patch[field];
+      if (value === undefined) continue;
+      if (value === '') {
+        delete (next as any)[field];
+      } else {
+        (next as any)[field] = value;
+      }
+    }
+    if (patch.entities) {
+      const merged = [...existing.entities];
+      for (const e of patch.entities) {
+        if (!e || !e.id || !e.type) continue;
+        if (!merged.some((m) => m.type === e.type && m.id === e.id)) merged.push(e);
+      }
+      next.entities = merged.slice(-8);
+    }
+    await tauriAdapter.invoke('appState:set', { key: keyFor(conversationId), value: JSON.stringify(next) });
+    return next;
+  } catch (e) {
+    appWarn('[Assistant]', 'Could not persist the conversation focus', { error: String(e) });
+    return null;
+  }
+}
+
+/** Clear the focus — used when a search resolution turns out to be wrong. */
+export async function clearFocus(conversationId: string): Promise<void> {
+  if (!conversationId) return;
+  try {
+    await tauriAdapter.invoke('appState:set', {
+      key: keyFor(conversationId),
+      value: JSON.stringify({ ...emptyFocus(conversationId), updatedAt: Date.now() }),
+    });
+  } catch {
+    /* clearing is best-effort; a stale focus expires on its own */
+  }
+}
+
+/**
+ * The focus as a bounded prompt block.
+ *
+ * IDS ONLY plus labels: the model is told what is under discussion and where to
+ * look it up, never handed a paraphrase it could mistake for the evidence.
+ */
+export function renderFocusForContext(focus: AssistantFocus | null): string {
+  if (!focus || (!focus.projectId && !focus.personName && !focus.communicationId && !focus.topic)) {
+    return '';
+  }
+  const parts: string[] = [];
+  if (focus.projectName || focus.projectId) {
+    parts.push(`project ${focus.projectName ?? focus.projectId}`);
+  }
+  if (focus.personName) {
+    parts.push(
+      `person ${focus.personName}${focus.personEmail ? ` <${focus.personEmail}>` : ''}${
+        focus.personContactId ? ` (contact ${focus.personContactId})` : ''
+      }`,
+    );
+  }
+  if (focus.topic) parts.push(`about "${focus.topic}"`);
+  if (focus.communicationId) {
+    parts.push(
+      `source [id:${focus.communicationId}]${focus.communicationSubject ? ` "${focus.communicationSubject.slice(0, 80)}"` : ''}${
+        focus.communicationThreadId ? ` (thread ${focus.communicationThreadId})` : ''
+      }`,
+    );
+  }
+  const entities = focus.entities
+    .slice(0, 4)
+    .map((e) => `${e.type}:${e.id}${e.label ? ` (${e.label})` : ''}`)
+    .join(', ');
+  const line = `Working focus of this conversation: ${parts.join('; ')}.${entities ? ` Related: ${entities}.` : ''}`;
+  return line.length > 600 ? `${line.slice(0, 597)}…` : line;
+}
