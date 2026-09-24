@@ -35,7 +35,8 @@ export type WorkingSetKind =
   | 'procurement bidder'
   | 'deliverable'
   | 'contact'
-  | 'cost estimate';
+  | 'cost estimate'
+  | 'artifact';
 
 export interface WorkingSetEntry {
   id: string;
@@ -51,6 +52,7 @@ const HEADING: Record<WorkingSetKind, string> = {
   rfi: 'RFIs',
   risk: 'Risks',
   'change order': 'Change orders',
+  artifact: 'Artifacts',
   submittal: 'Submittals',
   transmittal: 'Transmittals',
   'coordination interface': 'Coordination interfaces',
@@ -182,5 +184,6 @@ function kindSlug(kind: WorkingSetKind): string {
     case 'deliverable': return 'deliverables';
     case 'contact': return 'contacts';
     case 'cost estimate': return 'cost_estimates';
+    case 'artifact': return 'artifacts';
   }
 }

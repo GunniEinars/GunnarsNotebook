@@ -89,7 +89,13 @@ export {
 } from './writeEnvelope';
 export type { WriteAuthorityEnvelope, WriteAuthorityCheck } from './writeEnvelope';
 
-// 3.69.0 — app-generated verified confirmations ("✓ Task created — X"), which
+// 3.69.0 — the app-generated verified confirmations ("✓ Task created — X"), which
 // exist only on the response metadata channel a model cannot write to.
 export { buildVerifiedConfirmation } from './verifiedConfirmation';
 export type { VerifiedConfirmation } from './verifiedConfirmation';
+
+// 3.69.0 — which product capability does this request need? The user describes
+// the outcome; the router decides chat answer / artifact / publication /
+// register write / retrieval / intake, so they never choose a destination.
+export { routeCapability, renderCapabilityForPrompt, sectionRefIn } from './capability';
+export type { CapabilityTarget, CapabilityDecision, SurfaceContext, ArtifactDirective } from './capability';

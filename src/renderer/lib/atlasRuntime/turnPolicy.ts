@@ -68,6 +68,10 @@ const PROJECT_SCOPED_REGISTERS: ReadonlySet<RegisterId> = new Set<RegisterId>([
   'costEstimate',
   'photo',
   'schedule',
+  // 3.69.0 — a durable work product is a project's row like any other: creating,
+  // editing or publishing one is a project-scoped write, so a review turn is
+  // refused it exactly like `create_rfi`.
+  'artifact',
 ]);
 
 /** Every group key that belongs to a project-scoped register. */

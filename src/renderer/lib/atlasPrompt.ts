@@ -66,6 +66,14 @@ export interface AtlasLiveContext {
   time: string;
   nextDays: string;
   currentPage?: string;
+  /**
+   * What this turn is trying to ACCOMPLISH and which capability that requires
+   * (`atlasRuntime/capability.ts`, 3.69.0). Rendered near the top of the tail
+   * because it is the instruction most likely to change what the model does
+   * with the rest of the context — above all, it forbids asking the user which
+   * page a durable work product should live in.
+   */
+  capability?: string;
   /** Compressed workspace snapshot (projects, tasks, events). */
   liveData?: string;
   /** Recalled Atlas memories, already formatted. */
@@ -129,6 +137,9 @@ function buildLiveSection(ctx: AtlasLiveContext): string {
   );
   if (ctx.nextDays) parts.push(`Next 7 days: ${ctx.nextDays}`);
   if (ctx.currentPage) parts.push(`Gunnar is on: ${ctx.currentPage}`);
+  // The router's decision, before the data: WHAT this turn is for outranks what
+  // is known, because it decides which part of the known world to use.
+  if (ctx.capability?.trim()) parts.push('', ctx.capability.trim());
   if (ctx.liveData?.trim()) parts.push('', ctx.liveData.trim());
   // Before workingSet and memory: what Atlas already KNOWS about the outside
   // world decides whether a fresh read is needed at all, and a failed sense

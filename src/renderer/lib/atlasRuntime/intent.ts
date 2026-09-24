@@ -55,7 +55,9 @@ export type RegisterId =
   // v3.67.0: unresolved obligations and waits ("hvað er ég að bíða eftir?").
   // Its own register so that question keeps `list_open_loops` in the subset
   // instead of riding on whichever register happened to classify.
-  | 'openLoop';
+  | 'openLoop'
+  // 3.69.0: durable authored work products (`artifacts` + revisions).
+  | 'artifact';
 
 export type TurnVerb = 'read' | 'write' | 'analyze' | 'converse';
 
@@ -256,6 +258,45 @@ export const REGISTERS: RegisterSpec[] = [
       /\bunresolved\b/i,
     ]
   ),
+  // Durable, authored work products (ATLAS_ARTIFACT_ARCHITECTURE.md, 3.69.0).
+  // Its own register so "build me an execution plan" keeps the artifact tools
+  // in the turn's subset — and so the write envelope knows an artifact write is
+  // inside the request's authority. The vocabulary is precise on purpose: a
+  // loose pattern here would claim half the language, and the register decides
+  // which registers a write may touch.
+  R(
+    'artifact',
+    [
+      'artifact',
+      'edit_artifact',
+      'publish_artifact',
+      'read_artifact',
+      // `toolGroupKey` strips `create_` and singularises a trailing `s`, so
+      // both helper verbs arrive here in singular form.
+      'extract_artifact_action',
+      'artifact_task',
+    ],
+    [
+      /(?<!\p{L})(?:framkvæmda|verklýsing|vinnu)áætlun(?!\p{L})/iu,
+      /(?<!\p{L})vinnuskjal(?!\p{L})/iu,
+      /\bartifact\b/i,
+      /\bexecution\s+plans?\b/i,
+      /\bproject\s+briefs?\b/i,
+      /\brisk\s+reviews?\b/i,
+      /\bweekly\s+reports?\b/i,
+      /(?<!\p{L})minnisblað(?!\p{L})/iu,
+      /(?<!\p{L})greinargerð(?!\p{L})/iu,
+      /(?<!\p{L})skýrsl(?!\p{L})/iu,
+      /\breports?\b/i,
+      /\bcheck\s?lists?\b/i,
+      /(?<!\p{L})gátlist(?!\p{L})/iu,
+      // Structural editing language: the same register, because "add a
+      // responsibility column" is only actionable against an authored document.
+      /\b(?:section|paragraph|outline|heading)\b/i,
+      /(?<!\p{L})(?:hlut|kafl|málsgrein|efnisyfirlit)\p{L}*/iu,
+      /(?<!\p{L})dálk\p{L}*/iu,
+    ]
+  ),
 ];
 
 /** Every group key any register claims — used by the coverage guard. */
@@ -306,7 +347,10 @@ const WRITE_PATTERNS: RegExp[] = [
  */
 const CREATE_PATTERNS: RegExp[] = [
   /(?<!\p{L})(?:búðu\s+til|búa\s+til|stofn|skrá|nýtt|nýja|nýjan|nýr|nýja)\p{L}*/iu,
-  /(?<!\p{L})bæta?\s+við(?!\p{L})/iu,
+  // "Bættu við verkþætti" is how adding to a register is asked in Icelandic and
+  // the earlier `bæta?\s+við` missed every imperative form ("bættu", "bætir",
+  // "bæti"). It is a CREATE: something that did not exist now does.
+  /(?<!\p{L})bæt(?:a|tu|ir|i|um|ist)?\s+við(?!\p{L})/iu,
   // "bókaðu fund" — booking a meeting brings a new calendar entry into
   // existence; it is a create, not an update to an existing one.
   /(?<!\p{L})bóka\p{L}*/iu,
