@@ -2477,9 +2477,9 @@ User's original request: "${message}"`;
           let followUpRaw: string;
           if (useCloud) {
             // tools: [] — every other cloud call in this file passes this
-            // explicitly, and this one was the exception. Without it,
-            // openRouterService.chat() defaults an omitted `tools` to a
-            // stale, hand-written 6-tool legacy list (createOpenRouterTools:
+            // explicitly, and this one was the exception. (Since 3.68.0 an
+            // omitted `tools` means none; before that, openRouterService.chat()
+            // defaulted it to a stale, hand-written 6-tool legacy list (createOpenRouterTools:
             // create_task/create_note/create_event/update_task/delete_task/
             // show_result — predating toolSchemas.ts, carrying no write-kind
             // constraint and no relation to what THIS follow-up needs). This

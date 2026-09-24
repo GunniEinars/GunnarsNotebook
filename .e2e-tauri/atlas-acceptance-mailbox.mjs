@@ -43,6 +43,7 @@
 
 import { spawn, execSync } from 'node:child_process';
 import { existsSync, copyFileSync, writeFileSync } from 'node:fs';
+import { neutraliseOutbound as neutraliseCopy } from './neutralise-outbound.mjs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
@@ -100,11 +101,12 @@ function preflight() {
  * opened for writing by the test instance.
  */
 function copyRealDatabase() {
-  if (argDb > -1) return WORK_DB;
+  if (argDb > -1) { neutraliseCopy(WORK_DB, (m) => console.log(`[acceptance] ${m}`)); return WORK_DB; }
   for (const suffix of ['', '-wal', '-shm']) {
     const from = REAL_DB + suffix;
     if (existsSync(from)) copyFileSync(from, WORK_DB + suffix);
   }
+  neutraliseCopy(WORK_DB, (m) => console.log(`[acceptance] ${m}`));
   // TRUE COLD START. The copied database still holds the earlier conversation —
   // the one where the date WAS eventually supplied — and a model that can read
   // it would "find" the mail through history rather than through the search.
@@ -201,6 +203,67 @@ async function ledgerState(driver) {
   return { communications: communications ?? [], loops: loops ?? [], focus };
 }
 
+/**
+ * WHERE a turn's time goes, privacy-safe. WebView2's driver log flattens a
+ * console object to the word "Object", so the search's own timing fields never
+ * reached the report. This wraps console.log in the page and keeps ONLY numeric
+ * and boolean fields of `[Assistant]`/`[Atlas]` entries, with the message cut
+ * at its first dash (fixed wording, never a subject, sender or body).
+ */
+async function installTimingCapture(driver) {
+  await driver.executeScript(`
+    if (window.__gnnTimingsInstalled) return;
+    window.__gnnTimingsInstalled = true;
+    window.__gnnTimings = [];
+    window.__gnnParseFailures = [];
+    const wrap = (orig) => function (...args) {
+      try {
+        const head = String(args[0] ?? '');
+        // The raw action a turn failed to parse — it can carry real names, so it
+        // goes to the TEMP report only (like replyTexts), never to stdout.
+        if (head.startsWith('[AgentController] Found action block but failed to parse')) {
+          window.__gnnParseFailures.push(String(args[1] ?? '').slice(0, 400));
+        }
+        if (/^\\[(Assistant|Atlas)\\]/.test(head)) {
+          const row = { at: Date.now(), msg: head.split(' — ')[0].slice(0, 70) };
+          const data = args[1];
+          if (data && typeof data === 'object') {
+            for (const [k, v] of Object.entries(data)) {
+              if (typeof v === 'number' || typeof v === 'boolean') row[k] = v;
+            }
+          }
+          window.__gnnTimings.push(row);
+        }
+      } catch { /* observability must never break the app */ }
+      return orig.apply(this, args);
+    };
+    console.log = wrap(console.log);
+    console.warn = wrap(console.warn);
+  `);
+}
+
+async function drainTimings(driver) {
+  return (await driver.executeScript('const t = window.__gnnTimings || []; window.__gnnTimings = []; return t;')) ?? [];
+}
+
+async function drainParseFailures(driver) {
+  return (await driver.executeScript('const t = window.__gnnParseFailures || []; window.__gnnParseFailures = []; return t;')) ?? [];
+}
+
+/** Every model call since `sinceMs`, from the AI-requests ledger: counts and durations only. */
+async function modelCallsSince(driver, sinceMs) {
+  const rows = (await invoke(driver, 'ai_performance_list', { hoursBack: 2 }).catch(() => [])) ?? [];
+  return rows
+    .filter((r) => Number(r.timestamp) >= sinceMs)
+    .sort((a, b) => Number(a.timestamp) - Number(b.timestamp))
+    .map((r) => ({
+      provider: String(r.provider ?? ''),
+      ms: Number(r.response_time_ms ?? r.responseTimeMs ?? 0),
+      promptTokens: r.prompt_tokens ?? r.promptTokens ?? null,
+      ok: !!r.success,
+    }));
+}
+
 async function registerCounts(driver) {
   const [rfis, tasks, risks] = await Promise.all([
     invoke(driver, 'rfi_list', {}).catch(() => []),
@@ -247,10 +310,6 @@ async function main() {
     await sleep(2500);
     const caps = new Capabilities();
     caps.set('tauri:options', { application: APP_EXE });
-    // The search logs privacy-safe timings (ms and counts only) to the console;
-    // capturing the browser log is how this run reports WHERE the time went.
-    caps.set('ms:loggingPrefs', { browser: 'ALL' });
-    caps.set('goog:loggingPrefs', { browser: 'ALL' });
     caps.setBrowserName('wry');
     driver = await new Builder()
       .withCapabilities(caps)
@@ -276,6 +335,8 @@ async function main() {
     const idsBefore = new Set(before.communications.map((c) => String(c.id)));
 
     await openChat(driver);
+    await installTimingCapture(driver);
+    await drainTimings(driver);
 
     for (const turn of TURNS) {
       console.log(`[acceptance] turn "${turn.id}": ${turn.text}`);
@@ -283,8 +344,19 @@ async function main() {
       await sendChatMessage(driver, turn.text);
       const reply = await lastAssistantMessageText(driver);
       const elapsed = Date.now() - started;
-      report.turns.push({ id: turn.id, text: turn.text, elapsedMs: elapsed, replyLength: reply.length });
-      report.replyTexts.push({ id: turn.id, reply });
+      const timings = await drainTimings(driver);
+      const modelCalls = await modelCallsSince(driver, started);
+      const parseFailures = await drainParseFailures(driver);
+      report.turns.push({ id: turn.id, text: turn.text, elapsedMs: elapsed, replyLength: reply.length, timings, modelCalls });
+      report.replyTexts.push({ id: turn.id, reply, parseFailures });
+      if (parseFailures.length) console.log(`[acceptance]   ${parseFailures.length} action block(s) failed to parse (raw text in the temp report)`);
+      const modelMs = modelCalls.reduce((s, c) => s + c.ms, 0);
+      console.log(`[acceptance]   timing: ${(elapsed / 1000).toFixed(1)} s wall · ${modelCalls.length} model call(s) ` +
+        `[${modelCalls.map((c) => `${(c.ms / 1000).toFixed(1)}s${c.promptTokens ? `/${c.promptTokens}tok` : ''}`).join(', ')}] = ${(modelMs / 1000).toFixed(1)} s`);
+      for (const t of timings) {
+        const { at, msg, ...nums } = t;
+        if (Object.keys(nums).length) console.log(`[acceptance]   ${msg} ${JSON.stringify(nums)}`);
+      }
 
       const lower = reply.toLowerCase();
       if (turn.id === 'request') {
@@ -348,16 +420,6 @@ async function main() {
     report.finalCommunications = final.communications.length;
     report.finalLoops = final.loops.length;
 
-    try {
-      const entries = await driver.manage().logs().get('browser');
-      report.searchTimings = entries
-        .map((e) => String(e.message ?? ''))
-        .filter((m) => /Mailbox searched \(progressive\)|answered from the ledger/.test(m))
-        .slice(-6);
-    } catch (e) {
-      report.searchTimings = `unavailable: ${e?.message ?? e}`;
-    }
-    console.log(`[acceptance] search timings: ${JSON.stringify(report.searchTimings)}`);
     report.finishedAt = new Date().toISOString();
     writeFileSync(REPORT_PATH, JSON.stringify(report, null, 2), 'utf8');
     console.log(`[acceptance] report written: ${REPORT_PATH}`);

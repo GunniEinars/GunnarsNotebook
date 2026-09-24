@@ -19,6 +19,25 @@
 
 import { ToolCall } from '@/shared/types';
 import { MODELS } from './models';
+import { reasoningEffortForRequest } from './cloudModelCatalog';
+import { appLog } from '../store/useLogStore';
+
+const reasoningBoundLogged = new Set<string>();
+
+/**
+ * Bound a reasoning model to its lowest published effort — see
+ * `boundedReasoningEffort`. Leaves the body untouched for a model that does not
+ * reason by default, is already at its floor, or whose profile is unknown.
+ */
+async function applyReasoningBound(requestBody: Record<string, unknown>, model: string): Promise<void> {
+  const effort = await reasoningEffortForRequest(model);
+  if (!effort) return;
+  requestBody.reasoning = { effort };
+  if (!reasoningBoundLogged.has(model)) {
+    reasoningBoundLogged.add(model);
+    appLog('[OpenRouterService]', `Reasoning bounded to "${effort}" for ${model} (its default reasons more)`);
+  }
+}
 
 export interface OpenRouterResponse {
   response: string;
@@ -64,124 +83,6 @@ export interface OpenRouterTool {
       required?: string[];
     };
   };
-}
-
-/**
- * Convert ROUTE_REGISTRY actions to OpenRouter tools format
- */
-export function createOpenRouterTools(): OpenRouterTool[] {
-  return [
-    {
-      type: 'function',
-      function: {
-        name: 'create_task',
-        description: 'Create a new task in the project management system',
-        parameters: {
-          type: 'object',
-          properties: {
-            title: { type: 'string', description: 'Task title' },
-            description: { type: 'string', description: 'Task description' },
-            priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
-            status: { type: 'string', enum: ['todo', 'in-progress', 'review', 'blocked', 'done'] },
-            dueDate: { type: 'string', description: 'Due date in ISO format' },
-            projectId: { type: 'string', description: 'Project ID to associate with' },
-          },
-          required: ['title'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'create_event',
-        description: 'Create a calendar event or meeting',
-        parameters: {
-          type: 'object',
-          properties: {
-            title: { type: 'string', description: 'Event title' },
-            description: { type: 'string', description: 'Event description' },
-            startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
-            startTime: {
-              type: 'string',
-              description: 'Start time in HH:MM 24-hour format (e.g., "14:00" for 2pm)',
-            },
-            endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
-            endTime: {
-              type: 'string',
-              description: 'End time in HH:MM 24-hour format (e.g., "15:00" for 3pm)',
-            },
-            location: { type: 'string', description: 'Event location' },
-            projectId: { type: 'string', description: 'Project ID to associate with' },
-            attendees: { type: 'array', items: { type: 'string' } },
-          },
-          required: ['title', 'startDate', 'startTime'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'create_note',
-        description: 'Create a note or document',
-        parameters: {
-          type: 'object',
-          properties: {
-            title: { type: 'string', description: 'Note title' },
-            content: { type: 'string', description: 'Note content' },
-            projectId: { type: 'string', description: 'Project ID to associate with' },
-          },
-          required: ['title', 'content'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'update_task',
-        description: 'Update an existing task',
-        parameters: {
-          type: 'object',
-          properties: {
-            id: { type: 'string', description: 'Task ID' },
-            title: { type: 'string' },
-            description: { type: 'string' },
-            priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
-            status: { type: 'string', enum: ['todo', 'in-progress', 'review', 'blocked', 'done'] },
-          },
-          required: ['id'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'delete_task',
-        description: 'Delete a task',
-        parameters: {
-          type: 'object',
-          properties: {
-            id: { type: 'string', description: 'Task ID to delete' },
-          },
-          required: ['id'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'show_result',
-        description: 'Display detailed results to the user in the Results panel',
-        parameters: {
-          type: 'object',
-          properties: {
-            title: { type: 'string', description: 'Result title' },
-            content: { type: 'string', description: 'Detailed content to display' },
-          },
-          required: ['title', 'content'],
-        },
-      },
-    },
-  ];
 }
 
 class OpenRouterService {
@@ -254,14 +155,16 @@ class OpenRouterService {
       requestBody.max_tokens = options.maxTokens;
     }
 
-    // Enable native function calling for tool parity with local model.
-    // Only inject tools when the caller explicitly wants them (non-empty array) or hasn't
-    // opted out (undefined). An empty array [] means "no tools" — caller is asking for plain text.
-    const tools = options?.tools !== undefined ? options.tools : createOpenRouterTools();
+    // Native tools only when the caller passes them. An omitted `tools` used to
+    // inject a hand-written 6-tool legacy list (create_task/create_note/…) into
+    // every call — including JSON-only extraction (mail analysis, Skills, the
+    // planner), which were then offered write tools they must never call.
+    const tools = options?.tools ?? [];
     if (tools.length > 0) {
       requestBody.tools = tools;
       requestBody.tool_choice = 'auto';
     }
+    await applyReasoningBound(requestBody, model);
 
     console.log('[OpenRouterService] Sending request to model:', model);
 
@@ -365,6 +268,7 @@ class OpenRouterService {
       requestBody.tools = options.tools;
       requestBody.tool_choice = 'auto';
     }
+    await applyReasoningBound(requestBody, model);
 
     console.log('[OpenRouterService] Streaming request to model:', model);
     // Presence and length only — never a key prefix (see setApiKey).

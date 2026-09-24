@@ -38,6 +38,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
+import { neutraliseOutbound } from './neutralise-outbound.mjs';
 
 const { Builder, Capabilities, By, until } = seleniumPkg;
 
@@ -119,6 +120,7 @@ async function main() {
   mkdirSync(WORK, { recursive: true });
   // ALWAYS a copy. The app opens read-write; the original is never touched.
   await copyFile(REAL_DB, TEMP_DB);
+  neutraliseOutbound(TEMP_DB, (m) => console.log(`[lci-live] ${m}`));
 
   let td = null;
   let driver = null;

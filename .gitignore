@@ -79,6 +79,8 @@ src-tauri/resources/models/*.gguf
 
 # Tauri WebDriver harness — downloaded native driver + artifacts (see .e2e-tauri/README.md)
 .e2e-tauri/driver/
+# Screenshots the harnesses write on every run (settings-model-picker.mjs) — evidence, not source
+.e2e-tauri/out-*.png
 
 # Kilo Code workspace (local tooling, second node_modules tree)
 .kilo/

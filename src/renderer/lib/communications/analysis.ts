@@ -247,6 +247,42 @@ function parseModelJson(raw: string): unknown {
   return extractJsonObject(raw);
 }
 
+/** The output budget for one analysis. A real reply measured 39–191 tokens. */
+export const ANALYSIS_MAX_TOKENS = 900;
+
+/**
+ * A reply that could not be used, with its CAUSE. The stored error used to be
+ * "the reply was not the expected JSON shape" for every failure, which hid the
+ * real one on the live mailbox: every failing reply had used exactly the
+ * 900-token budget (a reasoning model thinking at maximum effort), and the
+ * identical retry was cut off the same way. Only counts and schema paths are
+ * recorded — never the reply text.
+ */
+export class UnusableReplyError extends Error {
+  constructor(message: string, readonly truncated: boolean) {
+    super(message);
+    this.name = 'UnusableReplyError';
+  }
+}
+
+export function describeUnusableReply(
+  raw: string,
+  parsed: unknown,
+  issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>,
+  completionTokens: number | undefined,
+): UnusableReplyError {
+  if (typeof completionTokens === 'number' && completionTokens >= ANALYSIS_MAX_TOKENS) {
+    return new UnusableReplyError(
+      `the reply was cut off at the ${ANALYSIS_MAX_TOKENS}-token output limit (${raw.length} chars of text)`,
+      true,
+    );
+  }
+  if (parsed === null) return new UnusableReplyError(`the reply held no JSON object (${raw.length} chars)`, false);
+  const first = issues[0];
+  const where = first ? `${first.path.map(String).join('.') || '(root)'}: ${first.message}` : 'unknown';
+  return new UnusableReplyError(`the reply was not the expected JSON shape (${where})`, false);
+}
+
 export function buildAnalysisPrompt(packet: AnalysisPacket): { system: string; user: string } {
   return {
     // Composed from the ONE identity (`buildAtlasAgentPrompt`), never a fresh
@@ -277,11 +313,12 @@ export async function analyzeCommunication(input: AnalysisInput): Promise<Analys
 
   const call = async (prompt: string): Promise<CommunicationAnalysis> => {
     const cloud = getCloudServiceWithFallback();
-    const response = await cloud.chat(prompt, system, { temperature: 0.1, maxTokens: 900 });
-    const parsed = parseModelJson(String(response?.response ?? ''));
+    const response = await cloud.chat(prompt, system, { temperature: 0.1, maxTokens: ANALYSIS_MAX_TOKENS });
+    const raw = String(response?.response ?? '');
+    const parsed = parseModelJson(raw);
     const shaped = analysisSchema.safeParse(parsed);
     if (!shaped.success) {
-      throw new Error('the reply was not the expected JSON shape');
+      throw describeUnusableReply(raw, parsed, shaped.error.issues, response?.usage?.completion_tokens);
     }
     return {
       summary: String(shaped.data.summary ?? '').slice(0, 400),
@@ -294,6 +331,14 @@ export async function analyzeCommunication(input: AnalysisInput): Promise<Analys
   try {
     return { ok: true, analysis: await call(user) };
   } catch (first) {
+    // A reply cut off at the output limit is not a model that "answered in
+    // prose": the same request would be cut off the same way (measured — every
+    // truncated first attempt on the live mailbox was followed by a truncated
+    // retry). Leave it queued for the next cycle instead of paying twice.
+    if (first instanceof UnusableReplyError && first.truncated) {
+      appWarn('[Communications]', 'Analysis reply was cut off at the output limit', { error: first.message });
+      return { ok: false, error: String(first), retryable: true };
+    }
     // ONE bounded retry: a model that answered in prose can still answer in JSON.
     try {
       const retry = await call(

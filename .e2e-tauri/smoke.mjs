@@ -902,8 +902,10 @@ async function main() {
       const els = await driver.findElements(commitSel);
       if (els.length === 0) return false;
       commitText = await els[0].getText();
-      return commitText.length > 0;
-    }, 20000, 'the Mission did not render in Atlas Commitments');
+      // Wait for the settled row, not the first frame of the panel's expand
+      // animation — the date line is exposed after the label line.
+      return commitText.includes('AF-102') && /monitoring/i.test(commitText) && /due/i.test(commitText);
+    }, 20000, 'the Mission did not render in Atlas Commitments').catch(() => {});
     if (!commitText.includes('AF-102')) throw new Error(`commitment row missing the deliverable: ${JSON.stringify(commitText)}`);
     if (!/monitoring/i.test(commitText)) throw new Error(`commitment row missing the outcome state: ${JSON.stringify(commitText)}`);
     if (!/due/i.test(commitText)) throw new Error(`commitment row missing the date it works to: ${JSON.stringify(commitText)}`);

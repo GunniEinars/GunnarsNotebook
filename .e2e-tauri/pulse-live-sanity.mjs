@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
+import { neutraliseOutbound } from './neutralise-outbound.mjs';
 
 const { Builder, Capabilities, By, until } = seleniumPkg;
 
@@ -68,6 +69,7 @@ async function main() {
     const src = `${REAL_DB}${suffix}`;
     if (existsSync(src)) copyFileSync(src, `${TEMP_DB}${suffix}`);
   }
+  neutraliseOutbound(TEMP_DB, (m) => console.log(`[pulse-live] ${m}`));
   console.log(`[pulse-live] working on a COPY of the database at ${WORK} (the original is never opened)`);
 
   let td = null;

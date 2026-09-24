@@ -2162,15 +2162,19 @@ async function scenarioRfiResolutionControl(driver) {
   );
   if ((await driver.findElements(By.css('[data-testid="atlas-commitments-section"]'))).length === 0) await panelHeader.click();
   const commitSel = By.css(`[data-testid="atlas-commitment-row"][data-intent-id="${missionMain.id}"]`);
+  // The panel expands from height 0 (framer-motion), and WebDriver's getText()
+  // omits whatever is still clipped — the row's first line (label + outcome)
+  // is exposed before its second (project · date). Keep reading until the row
+  // has settled rather than asserting on the first partial frame.
   let commitText = '';
-  for (let i = 0; i < 24 && !commitText; i++) {
+  for (let i = 0; i < 24 && !/due/i.test(commitText); i++) {
     const els = await driver.findElements(commitSel);
     if (els.length) commitText = await els[0].getText();
-    else await sleep(500);
+    if (!/due/i.test(commitText)) await sleep(500);
   }
   check(scenario, /RFI-031/.test(commitText), `Commitments shows the RFI label ("${commitText.replace(/\s+/g, ' ').slice(0, 60)}")`);
   check(scenario, /monitoring/i.test(commitText), 'Commitments shows the Monitoring outcome');
-  check(scenario, /due/i.test(commitText), 'Commitments shows the response date it works to');
+  check(scenario, /due/i.test(commitText), `Commitments shows the response date it works to ("${commitText.replace(/\s+/g, ' ').slice(-40)}")`);
 
   // ── 4. ANALYSIS UNAVAILABLE (requirement 30) ──────────────────────────
   // Nothing queued, so both bounded attempts fail validation: the analytical

@@ -21,6 +21,12 @@
  * `.kilo/worktrees/**` (an agent worktree = a second checkout) is counted
  * separately as duplicates rather than mixed into the canonical result.
  *
+ * Files over the 200 KiB gate are scanned TOO, as scope `editor-only`: the
+ * workspace sweep skips them, but the editor flags a file when it is opened —
+ * `agentController.ts` (221 KB) showed findings in the IDE that the first
+ * 3.68.0 ledger never listed, because only its smaller worktree copy was under
+ * the gate. A ledger that omits what the user sees is not a reconciliation.
+ *
  * Usage:
  *   node scripts/deepsweep-scan.mjs [--bundle <extension.js>] [--csv <out.csv>]
  */
@@ -166,8 +172,7 @@ const files = [];
     } else {
       if (EXCLUDE.some((g) => mm(rel, g))) continue;
       if (SKIP_NAMES.has(name) || SKIP_REGEX.some((re) => re.test(name))) continue;
-      if (st.size > MAX_FILE_SIZE) continue;
-      files.push(rel);
+      files.push({ rel, scope: st.size > MAX_FILE_SIZE ? 'editor-only' : 'workspace' });
     }
   }
 })(REPO);
@@ -185,7 +190,7 @@ function looksGenerated(text) {
 
 // ── 3. Match ────────────────────────────────────────────────────────────────
 const findings = [];
-for (const rel of files) {
+for (const { rel, scope } of files) {
   const applicable = compiled.filter((r) => r.globs.some((g) => mm(rel, g)));
   if (!applicable.length) continue;
   let text;
@@ -209,6 +214,7 @@ for (const rel of files) {
         match: m[0].replace(/\s+/g, ' ').slice(0, 60),
         worktree: rel.startsWith('.kilo/worktrees/'),
         tracked: tracked.has(rel),
+        scope,
       });
     }
   }
@@ -219,6 +225,7 @@ const canonical = findings.filter((f) => !f.worktree);
 const by = (arr, key) => arr.reduce((acc, f) => ((acc[f[key]] = (acc[f[key]] ?? 0) + 1), acc), {});
 console.log(`DeepSweep rescan — ${compiled.length} rules (${agentRules.length} agent + ${codeRules.length} code), ${files.length} candidate files`);
 console.log(`findings: ${findings.length} total, ${canonical.length} canonical, ${findings.length - canonical.length} worktree duplicates`);
+console.log('canonical by scope:', by(canonical, 'scope'), '— editor-only = files over the 200 KiB workspace gate');
 console.log('canonical by severity:', by(canonical, 'severity'));
 console.log('canonical by rule:', by(canonical, 'rule'));
 
@@ -231,6 +238,9 @@ console.log('canonical by rule:', by(canonical, 'rule'));
 function classify(f) {
   if (f.worktree) return ['DUPLICATE', 'Byte-identical copy in an agent worktree (a second checkout); same root cause as the canonical file.'];
   const file = f.file;
+  if (/^\.e2e-tauri\/driver\//.test(file)) {
+    return ['THIRD-PARTY-DOWNLOAD', 'The downloaded msedgedriver bundle (git-ignored vendor files); never tracked, never shipped.'];
+  }
   if (/\.md$/i.test(file)) return ['DOCUMENTATION-ONLY', 'Prose in a Markdown document; not executable, not loaded at runtime.'];
   if (/(^|\/)tests\/|\.test\.tsx?$|^\.e2e-tauri\//.test(file) || (file === 'src-tauri/src/encryption.rs' && f.rule === 'DS-SEC-007')) {
     return ['TEST-ONLY', 'Test fixture, negative-test canary or native-harness test double; never shipped in the app.'];
@@ -246,11 +256,16 @@ function classify(f) {
 
 if (CSV_OUT) {
   const q = (s) => `"${String(s).replace(/"/g, '""')}"`;
-  const rows = ['rule_id,severity,category,file,line,column,matched_construct_60,tracked,worktree,class,disposition'];
+  const rows = ['rule_id,severity,category,file,line,column,matched_construct_60,tracked,worktree,class,disposition,scope'];
+  let vendor = 0;
   for (const f of findings) {
     const [cls, why] = classify(f);
-    rows.push([f.rule, f.severity, f.category, q(f.file), f.line, f.column, q(f.match), f.tracked ? 'yes' : 'no', f.worktree ? 'yes' : 'no', cls, q(why)].join(','));
+    // Counted above, not listed: git-ignored vendor text would bury the ledger.
+    if (cls === 'THIRD-PARTY-DOWNLOAD') { vendor++; continue; }
+    rows.push([f.rule, f.severity, f.category, q(f.file), f.line, f.column, q(f.match), f.tracked ? 'yes' : 'no', f.worktree ? 'yes' : 'no', cls, q(why), f.scope].join(','));
   }
+  const classes = by(findings.filter((f) => !f.worktree).map((f) => ({ ...f, cls: classify(f)[0] })), 'cls');
+  console.log('canonical by class:', classes);
   writeFileSync(CSV_OUT, rows.join('\n') + '\n');
-  console.log(`ledger written: ${CSV_OUT}`);
+  console.log(`ledger written: ${CSV_OUT} (${vendor} THIRD-PARTY-DOWNLOAD finding(s) counted, not listed)`);
 }

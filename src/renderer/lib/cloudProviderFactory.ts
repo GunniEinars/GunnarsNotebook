@@ -38,6 +38,7 @@ import {
   type ProviderUsage,
 } from './aiPerformanceTracker';
 import { isRetryableCloudFailure } from './cloudErrors';
+import { prewarmReasoningProfile } from './cloudModelCatalog';
 import { openAiStyleChat, openAiStyleStream, type OpenAiStyleProfile } from './openAiStyleCore';
 
 /** The four selectable cloud providers. One union, imported everywhere. */
@@ -886,6 +887,9 @@ export async function initCloudServicesFromDB(): Promise<void> {
         .replace('google/gemini-2.5-flash-lite', 'google/gemini-3.1-flash-lite')
         .replace('google/gemini-2.5-flash', 'google/gemini-3.5-flash');
       openRouterService.setModel(correctedORModel);
+      // Learn the model's reasoning profile before the first request needs it,
+      // so a reasoning model is bounded from the start (see `boundedReasoningEffort`).
+      void prewarmReasoningProfile(correctedORModel);
     }
 
     // --- Gemini Direct ---

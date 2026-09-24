@@ -100,10 +100,80 @@ export interface CloudModelOption {
    * testable — `Test Model` probes the capability for real.
    */
   toolCalling: boolean | null;
+  /**
+   * LIVE reasoning profile from the provider's own record (`reasoning`). `null`
+   * or absent when the provider states none. Read by `boundedReasoningEffort`.
+   */
+  reasoning?: ReasoningProfile | null;
   /** The provider's pinned slug, when it publishes one (`canonical_slug`). */
   canonicalSlug?: string;
   /** Provenance of the row — see `ModelMetadataSource`. */
   metadataSource: ModelMetadataSource;
+}
+
+/**
+ * How a model reasons, as OpenRouter publishes it per model.
+ *
+ * WHY THIS EXISTS (3.68.0, measured on the live mailbox): the configured model
+ * `z-ai/glm-5.3-flash` publishes `mandatory: true, default_effort: "max"`. A
+ * request that says nothing about reasoning therefore runs at MAXIMUM effort: a
+ * trivial synthetic email spent 749 of 792 completion tokens reasoning (8.6 s),
+ * every real mail analysis hit its 900-token cap with no JSON left, and chat
+ * streams spent the whole 4,096-token budget thinking and returned "no content"
+ * after 45–115 s. The same request at `effort: "low"` took 0.85 s with 0
+ * reasoning tokens. The documented default, Gemini 3.1 Flash-Lite, publishes
+ * `default_effort: "minimal"`, which is why this never showed before.
+ */
+export interface ReasoningProfile {
+  /** Reasoning cannot be switched off (`enabled: false` is a 400). */
+  mandatory: boolean;
+  /** The model reasons when a request says nothing about it. */
+  defaultEnabled: boolean;
+  /** Effort levels the provider says it accepts, as published. */
+  supportedEfforts: string[];
+  /** The effort applied when a request says nothing. */
+  defaultEffort: string | null;
+}
+
+export function parseReasoningProfile(raw: unknown): ReasoningProfile | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  return {
+    mandatory: r.mandatory === true,
+    defaultEnabled: r.default_enabled === true,
+    supportedEfforts: Array.isArray(r.supported_efforts) ? r.supported_efforts.map(String).filter(Boolean) : [],
+    defaultEffort: typeof r.default_effort === 'string' && r.default_effort ? r.default_effort : null,
+  };
+}
+
+/** Lowest first. OpenRouter maps an effort a model does not list to its nearest one (measured). */
+export const REASONING_EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+/**
+ * The effort Atlas asks for, or `null` to leave the request untouched.
+ *
+ * Atlas's cloud work is bounded by design — a latency-budgeted chat turn, a
+ * JSON extraction with a small output cap — so a model that reasons by default
+ * is asked for its LOWEST published effort, exactly as the local think block is
+ * capped (`--reasoning-budget`). Two cases are deliberately left alone:
+ *
+ *  - a model that does NOT reason by default: sending any effort would switch
+ *    reasoning ON (on Anthropic it also collides with a small `max_tokens`);
+ *  - a model already at its floor (Gemini 3.1 Flash-Lite, default `minimal`):
+ *    its requests stay byte-identical to before. Asking it for `low` measured
+ *    114 reasoning tokens where its default spends none.
+ */
+export function boundedReasoningEffort(profile: ReasoningProfile | null | undefined): string | null {
+  if (!profile) return null;
+  if (!profile.mandatory && !profile.defaultEnabled) return null;
+  const rank = (effort: string): number => {
+    const i = (REASONING_EFFORT_ORDER as readonly string[]).indexOf(effort);
+    return i === -1 ? Number.POSITIVE_INFINITY : i;
+  };
+  const listed = profile.supportedEfforts.filter((e) => rank(e) !== Number.POSITIVE_INFINITY).sort((a, b) => rank(a) - rank(b));
+  const lowest = listed[0] ?? 'minimal';
+  if (profile.defaultEffort && rank(profile.defaultEffort) <= rank(lowest)) return null;
+  return lowest;
 }
 
 /** Why a model is a poor fit for Atlas, or null when nothing is known against it. */
@@ -207,6 +277,7 @@ export function parseOpenRouterModel(m: any): CloudModelOption | null {
     description: String(m?.description ?? '').trim(),
     alias: isMovingAlias(id),
     toolCalling: supported ? supported.includes('tools') : null,
+    reasoning: parseReasoningProfile(m?.reasoning),
     ...(canonicalSlug ? { canonicalSlug } : {}),
     metadataSource: 'provider',
   };
@@ -555,6 +626,7 @@ export function mergeCatalogOptions(
             description: m.description || prior.description,
             label: m.label && m.label !== m.id ? m.label : prior.label,
             toolCalling: m.toolCalling ?? prior.toolCalling,
+            reasoning: m.reasoning ?? prior.reasoning ?? null,
             canonicalSlug: m.canonicalSlug ?? prior.canonicalSlug,
             inputModalities: (m.inputModalities ?? []).length ? m.inputModalities : prior.inputModalities,
             outputModalities: (m.outputModalities ?? []).length ? m.outputModalities : prior.outputModalities,
@@ -647,6 +719,8 @@ export function getCachedCatalog(provider: CatalogProvider): CacheEntry | null {
 
 export function __resetCatalogCache(): void {
   cache.clear();
+  reasoningLookups.clear();
+  reasoningLookupFailedAt.clear();
 }
 
 export interface CatalogResult {
@@ -730,6 +804,81 @@ export async function hydrateModelFromProvider(
   if (provider !== 'openrouter') return null;
   const res = await searchCloudCatalog(provider, wanted, options);
   return findCatalogModel(res.models, wanted);
+}
+
+// ── Reasoning bound at request time ─────────────────────────────────────────
+
+/** How long a request waits for a model's profile before going out unbounded. */
+const REASONING_LOOKUP_WAIT_MS = 2500;
+/** A failed lookup is not retried on every request — a dead catalogue must not tax each call. */
+const REASONING_LOOKUP_RETRY_MS = 5 * 60 * 1000;
+const reasoningLookups = new Map<string, Promise<void>>();
+const reasoningLookupFailedAt = new Map<string, number>();
+
+function providerRecordFor(id: string): CloudModelOption | null {
+  const known = findCatalogModel(cache.get('openrouter')?.models ?? [], id);
+  return known && known.metadataSource === 'provider' ? known : null;
+}
+
+/**
+ * Start learning `model`'s reasoning profile — ONE model, from the public
+ * catalogue, deduplicated, fire-and-forget. Called where cloud services are
+ * initialised (boot and every page load), so the first requests find it. The
+ * Settings picker fills the same cache whenever the user changes model. A
+ * failed lookup is not retried for `REASONING_LOOKUP_RETRY_MS`.
+ */
+export function prewarmReasoningProfile(model: string, options: { fetcher?: typeof fetch } = {}): Promise<void> {
+  const id = String(model ?? '').trim();
+  if (!id || providerRecordFor(id)) return Promise.resolve();
+  const existing = reasoningLookups.get(id);
+  if (existing) return existing;
+  const failedAt = reasoningLookupFailedAt.get(id);
+  if (failedAt !== undefined && Date.now() - failedAt < REASONING_LOOKUP_RETRY_MS) return Promise.resolve();
+  const pending = hydrateModelFromProvider('openrouter', id, { fetcher: options.fetcher })
+    .then((found) => {
+      if (!found || found.metadataSource !== 'provider') reasoningLookupFailedAt.set(id, Date.now());
+    })
+    .catch(() => {
+      reasoningLookupFailedAt.set(id, Date.now());
+    })
+    .finally(() => {
+      reasoningLookups.delete(id);
+    });
+  reasoningLookups.set(id, pending);
+  return pending;
+}
+
+/**
+ * The reasoning effort an OpenRouter request for `model` should carry, or `null`
+ * to send nothing. READS the catalogue cache; it never starts a fetch itself —
+ * a request path that reaches for the network implicitly is how a unit test (or
+ * an offline session) ends up waiting on a catalogue it never asked for. When a
+ * prewarm for this model is already in flight it waits at most
+ * `REASONING_LOOKUP_WAIT_MS` for it.
+ *
+ * Every miss degrades to `null`: the request goes out exactly as it did before
+ * this existed. A slow catalogue must never hold a chat turn hostage.
+ */
+export async function reasoningEffortForRequest(
+  model: string,
+  options: { waitMs?: number } = {},
+): Promise<string | null> {
+  const id = String(model ?? '').trim();
+  if (!id) return null;
+  const cached = providerRecordFor(id);
+  if (cached) return boundedReasoningEffort(cached.reasoning);
+  const pending = reasoningLookups.get(id);
+  if (!pending) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    pending,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, options.waitMs ?? REASONING_LOOKUP_WAIT_MS);
+    }),
+  ]);
+  if (timer !== undefined) clearTimeout(timer);
+  const hydrated = providerRecordFor(id);
+  return hydrated ? boundedReasoningEffort(hydrated.reasoning) : null;
 }
 
 async function fetchCatalogInternal(

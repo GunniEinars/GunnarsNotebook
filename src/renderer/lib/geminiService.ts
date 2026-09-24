@@ -96,125 +96,6 @@ export interface GeminiTool {
   };
 }
 
-/**
- * Convert ROUTE_REGISTRY actions to Gemini tools format
- * Same as OpenRouter tools for consistency
- */
-export function createGeminiTools(): GeminiTool[] {
-  return [
-    {
-      type: 'function',
-      function: {
-        name: 'create_task',
-        description: 'Create a new task in the project management system',
-        parameters: {
-          type: 'object',
-          properties: {
-            title: { type: 'string', description: 'Task title' },
-            description: { type: 'string', description: 'Task description' },
-            priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
-            status: { type: 'string', enum: ['todo', 'in-progress', 'review', 'blocked', 'done'] },
-            dueDate: { type: 'string', description: 'Due date in ISO format' },
-            projectId: { type: 'string', description: 'Project ID to associate with' },
-          },
-          required: ['title'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'create_event',
-        description: 'Create a calendar event or meeting',
-        parameters: {
-          type: 'object',
-          properties: {
-            title: { type: 'string', description: 'Event title' },
-            description: { type: 'string', description: 'Event description' },
-            startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
-            startTime: {
-              type: 'string',
-              description: 'Start time in HH:MM 24-hour format (e.g., "14:00" for 2pm)',
-            },
-            endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
-            endTime: {
-              type: 'string',
-              description: 'End time in HH:MM 24-hour format (e.g., "15:00" for 3pm)',
-            },
-            location: { type: 'string', description: 'Event location' },
-            projectId: { type: 'string', description: 'Project ID to associate with' },
-            attendees: { type: 'array', items: { type: 'string' } },
-          },
-          required: ['title', 'startDate', 'startTime'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'create_note',
-        description: 'Create a note or document',
-        parameters: {
-          type: 'object',
-          properties: {
-            title: { type: 'string', description: 'Note title' },
-            content: { type: 'string', description: 'Note content' },
-            projectId: { type: 'string', description: 'Project ID to associate with' },
-          },
-          required: ['title', 'content'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'update_task',
-        description: 'Update an existing task',
-        parameters: {
-          type: 'object',
-          properties: {
-            id: { type: 'string', description: 'Task ID' },
-            title: { type: 'string' },
-            description: { type: 'string' },
-            priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
-            status: { type: 'string', enum: ['todo', 'in-progress', 'review', 'blocked', 'done'] },
-          },
-          required: ['id'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'delete_task',
-        description: 'Delete a task',
-        parameters: {
-          type: 'object',
-          properties: {
-            id: { type: 'string', description: 'Task ID to delete' },
-          },
-          required: ['id'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'show_result',
-        description: 'Display detailed results to the user in the Results panel',
-        parameters: {
-          type: 'object',
-          properties: {
-            title: { type: 'string', description: 'Result title' },
-            content: { type: 'string', description: 'Detailed content to display' },
-          },
-          required: ['title', 'content'],
-        },
-      },
-    },
-  ];
-}
-
 class GeminiService {
   private apiKey: string | null = null;
   private model: string = 'gemini-3.1-flash-lite'; // Default: current free-tier-friendly flash-lite (2.5 line is previous-gen)
@@ -268,8 +149,11 @@ class GeminiService {
     }
     contents.push({ role: 'user', parts: userParts });
 
-    // Prepare tools if enabled. Empty array [] = caller opted out → no tools in request.
-    const tools = options?.tools !== undefined ? options.tools : createGeminiTools();
+    // Native tools only when the caller passes them. An omitted `tools` used to
+    // inject a hand-written 6-tool legacy list (create_task/create_note/…) into
+    // every call — including JSON-only extraction (mail analysis, Skills, the
+    // planner), which were then offered write tools they must never call.
+    const tools = options?.tools ?? [];
 
     // Build request body for Gemini API — system prompt goes in system_instruction
     const requestBody: Record<string, unknown> = {
@@ -438,10 +322,9 @@ class GeminiService {
       contents.unshift({ role: 'user', parts: [{ text: '.' }] });
     }
 
-    // Enable native function calling when tools are provided.
-    // Matches chat() behavior: undefined → inject defaults; [] → no tools; non-empty → use as-is.
-    // Convert OpenAI-compatible schemas to Gemini's functionDeclarations format.
-    const toolsToUse = options?.tools !== undefined ? options.tools : createGeminiTools();
+    // Enable native function calling only when tools are provided (same rule as
+    // chat()). Convert OpenAI-compatible schemas to Gemini's functionDeclarations format.
+    const toolsToUse = options?.tools ?? [];
 
     const requestBody: Record<string, unknown> = {
       ...(systemInstruction && { system_instruction: systemInstruction }),
