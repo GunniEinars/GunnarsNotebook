@@ -34,6 +34,11 @@ export function isWriteOperationName(name: string): boolean {
     n.startsWith('log_') ||
     n.startsWith('reschedule_') ||
     n.startsWith('save_') ||
+    // `resolve_open_loop` (v3.67.0) closes, defers or reopens a persistent
+    // assistant-memory row. A state-changing verb with no write prefix is
+    // exactly the shape this predicate exists to catch: sandbox mode must
+    // block it like any other write.
+    n.startsWith('resolve_') ||
     // `sync_calendar` creates Dagatal events from Outlook — a write like any
     // other, and one sandbox mode must block with the rest.
     n.startsWith('sync_') ||

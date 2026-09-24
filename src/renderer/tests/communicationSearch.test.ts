@@ -135,6 +135,17 @@ describe('the clues reach the query, separately', () => {
     expect(searchCalls).toHaveLength(0);
   });
 
+  it('REFUSES a well-shaped but impossible date — never rolls it over', async () => {
+    // The review found a hand-rolled parser here that turned 2026-02-31 into
+    // 3 March while the comment above it promised a refusal. The shared strict
+    // parser round-trips the fields, so the promise holds.
+    const res = await run({ sinceDate: '2026-02-31' });
+    expect(res.content).toContain('not a date I can use');
+    expect(searchCalls).toHaveLength(0);
+    const res2 = await run({ dateHint: '2026-13-45' });
+    expect(res2.content).toContain('not a date I can use');
+  });
+
   it('bounds every query, so a search cannot become a listing', async () => {
     await run({ topic: 'x', limit: 5000 });
     expect(searchCalls.length).toBeGreaterThan(0);

@@ -40,7 +40,7 @@ import type { Communication, Project } from '../bindings';
 import type { AssistantAlias, AssistantOpenLoop } from '../bindings';
 import { contactProjectIds } from './progressiveSearch';
 import { loadFocus, renderFocusForContext, type AssistantFocus } from './workingMemory';
-import { activeLoops, renderOpenLoopsForContext } from './openLoops';
+import { renderOpenLoopsForContext } from './openLoops';
 import { loadProjectAliases, renderAliasLine } from './projectAliases';
 
 export const CONTEXT_BUDGET_CLOUD = 1800;
@@ -180,11 +180,6 @@ interface ContextCacheEntry {
 const CACHE_TTL_MS = 20_000;
 let cache: ContextCacheEntry | null = null;
 
-/** Test seam. */
-export function __resetAssistantContextCache(): void {
-  cache = null;
-}
-
 export interface BuildAssistantContextOptions {
   projectId?: string;
   conversationId?: string;
@@ -299,12 +294,4 @@ export async function buildAssistantContext(options: BuildAssistantContextOption
     appWarn('[Assistant]', 'Could not assemble the assistant context', { error: String(e) });
     return '';
   }
-}
-
-/** The active loops, newest first — the read half of `list_open_loops`. */
-export async function loadActiveLoops(projectId?: string, includeTerminal = false): Promise<AssistantOpenLoop[]> {
-  const rows = await ipc.assistantOpenLoop
-    .list({ projectId, includeTerminal, limit: 100 })
-    .catch(() => [] as AssistantOpenLoop[]);
-  return includeTerminal ? rows : activeLoops(rows);
 }

@@ -344,6 +344,14 @@ pub fn communication_list(
 /// wildcard. `ESCAPE '\'` is declared explicitly — the `atlas_proposal_list`
 /// prefix lookup silently matched nothing for months because an escaped `_`
 /// was sent without one.
+/// Exact provider identities to read back, when the caller knows them
+/// (v3.67.0).
+///
+/// A search that just stored a message needs THAT row, not "the newest 200 in
+/// the window": with a wide window the found message can sit below the row
+/// limit, so the assistant displayed it as "not yet on the record" and could
+/// not cite it. Combined with the window this filter makes the read-back
+/// primary-key-shaped.
 #[command]
 pub fn communication_search(
     text: Option<String>,
@@ -355,6 +363,7 @@ pub fn communication_search(
     since_ms: Option<i64>,
     until_ms: Option<i64>,
     limit: Option<i64>,
+    external_ids: Option<Vec<String>>,
 ) -> Result<Vec<Communication>, String> {
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
@@ -407,6 +416,27 @@ pub fn communication_search(
     if let Some(v) = until_ms {
         params.push(Box::new(v));
         sql.push_str(&format!(" AND timestamp <= ?{}", params.len()));
+    }
+    // Exact provider identities, when the caller knows them. Combined with the
+    // window this is a primary-key-shaped read of the rows just found, so a
+    // wide window with many newer rows cannot push the found message out of
+    // the result. An empty list is "no filter" — never "match nothing".
+    if let Some(ids) = external_ids.filter(|v| !v.is_empty()) {
+        let cleaned: Vec<String> = ids
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .take(200)
+            .collect();
+        if !cleaned.is_empty() {
+            let placeholders: Vec<String> = (0..cleaned.len())
+                .map(|i| format!("?{}", params.len() + i + 1))
+                .collect();
+            for id in cleaned {
+                params.push(Box::new(id));
+            }
+            sql.push_str(&format!(" AND external_id IN ({})", placeholders.join(", ")));
+        }
     }
 
     // Newest first, with the id as a tie-break so two messages that share an

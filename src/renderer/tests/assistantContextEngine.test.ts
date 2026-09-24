@@ -20,7 +20,7 @@ import type { AssistantOpenLoop } from '../lib/bindings';
 
 const contact = (over: Record<string, unknown>) => ({
   id: 'c-1',
-  name: 'Harpa Steinunn Steingrímsdóttir',
+  name: 'Harpa Steinunn Jónsdóttir',
   email: 'harpa@verkis.is',
   company: 'Verkís',
   isInternal: true,
@@ -35,7 +35,7 @@ describe('people on a project', () => {
       [{ name: 'Heimir Freyr Hauksson', email: 'heimir@arkis.is', count: 4 }],
       'p-mhus',
     );
-    expect(people.map((p) => p.name)).toEqual(['Harpa Steinunn Steingrímsdóttir', 'Heimir Freyr Hauksson']);
+    expect(people.map((p) => p.name)).toEqual(['Harpa Steinunn Jónsdóttir', 'Heimir Freyr Hauksson']);
     expect(people[0].source).toBe('contact');
     expect(people[1].source).toBe('observed');
     expect(people[1].count).toBe(4);
@@ -47,7 +47,7 @@ describe('people on a project', () => {
       [{ name: 'Ólafur', email: 'olafur@olgerdin.is', count: 9, projectIds: ['p-other'] }],
       'p-mhus',
     );
-    expect(people.map((p) => p.name)).toEqual(['Harpa Steinunn Steingrímsdóttir']);
+    expect(people.map((p) => p.name)).toEqual(['Harpa Steinunn Jónsdóttir']);
   });
 
   it('deduplicates by address — the canonical contact wins', () => {
@@ -84,7 +84,7 @@ describe('the assembled block', () => {
       focus: {
         conversationId: 'conv-1',
         updatedAt: Date.now(),
-        personName: 'Harpa Steinunn Steingrímsdóttir',
+        personName: 'Harpa Steinunn Jónsdóttir',
         communicationId: 'comm-1',
         entities: [],
         source: 'search',
@@ -99,16 +99,16 @@ describe('the assembled block', () => {
       aliases: [
         { id: 'a-1', projectId: 'p-mhus', alias: 'm-húsið', aliasKey: 'mhús', source: 'user', evidence: '', sourceCommunicationId: null, createdAt: 1, updatedAt: 1 },
       ] as any,
-      people: [{ name: 'Harpa Steinunn Steingrímsdóttir', email: 'harpa@verkis.is', source: 'contact', isInternal: true }],
+      people: [{ name: 'Harpa Steinunn Jónsdóttir', email: 'harpa@verkis.is', source: 'contact', isInternal: true }],
       loops: [loop],
-      episodes: [{ id: 'comm-1', timestamp: MAY_REF, sender: 'Harpa Steinunn Steingrímsdóttir', subject: 'RE: M-hús, brunahólfun í kjallara' }],
+      episodes: [{ id: 'comm-1', timestamp: MAY_REF, sender: 'Harpa Steinunn Jónsdóttir', subject: 'RE: M-hús, brunahólfun í kjallara' }],
       manageable: true,
     });
     expect(text).toContain('## Assistant context');
     expect(text).toContain('Menningarhús í Skagafirði');
     expect(text).toContain('25150001');
     expect(text).toContain('m-húsið');
-    expect(text).toContain('Harpa Steinunn Steingrímsdóttir');
+    expect(text).toContain('Harpa Steinunn Jónsdóttir');
     expect(text).toContain('[decision_needed]');
     expect(text).toContain('[id:comm-1]');
     expect(text).toContain('please confirm before Friday');

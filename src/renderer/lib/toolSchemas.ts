@@ -22,6 +22,7 @@
 // `resubmit` where the register renders `revise_resubmit`, change orders were
 // offered `cancelled` where the register renders `withdrawn`, and risks were
 // missing `mitigating` — the one status riskStatus.ts exists to handle.
+import { OPEN_LOOP_USER_STATES } from './assistant/openLoops';
 import { RFI_STATUSES } from './rfiStatus';
 import { TASK_STATUSES } from './taskStatus';
 import { DELIVERABLE_STATUSES } from '@/shared/types';
@@ -2062,7 +2063,10 @@ const CHAT_TOOLS: ToolSchema[] = [
             id: { type: 'string', description: 'The loop id (the value after [id:…])' },
             state: {
               type: 'string',
-              enum: ['resolved', 'deferred', 'open'],
+              // Spread from the module that owns the vocabulary. A hand-typed
+              // enum here is how `toolSchemas` came to advertise a status no
+              // register could render (the RFI/submittal/change-order drift).
+              enum: [...OPEN_LOOP_USER_STATES],
               description: 'resolved = done; deferred = hold without acting; open = reopen',
             },
             note: { type: 'string', description: 'Why, in the user\'s own words when they gave a reason' },

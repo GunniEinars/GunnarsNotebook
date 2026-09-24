@@ -61,11 +61,13 @@ import {
   type PersonIdentityResult,
 } from './identity';
 import {
+  aliasKeyFor,
   aliasesMentionedIn,
   loadProjectAliases,
   rememberAlias,
   shouldLearnObservedAlias,
 } from './projectAliases';
+import { blockMutationForProjectId } from '../projectAuthority';
 
 /** How far back a search reaches without a date hint, in widening tiers. */
 export const LOOKBACK_TIERS_DAYS = [90, 365, 730] as const;
@@ -371,6 +373,35 @@ export function resolveClueProject(
   return out;
 }
 
+/**
+ * A register reference ("RFI-031") as a matching LABEL — never a row claim.
+ *
+ * The reference is matched as text (in the ledger and in ranking). Resolving it
+ * to an actual row needs IPC, and the turn-level `entityPreflight` already does
+ * that for the user's own message; doing it again here would either duplicate
+ * that work or pretend to an authority this module does not have. What the clue
+ * must NOT do is nothing — that was the review finding.
+ */
+export function parseEntityRef(raw: string): { type: string; id: string; label: string } | null {
+  const text = String(raw ?? '').trim();
+  if (!text || text.length > 40) return null;
+  const prefix = /^(rfi|fyrirspurn|change[\s-]?order|\bco\b|risk|áhætta|submittal|transmittal|deliverable|afurð)/i.exec(text);
+  const typeMap: Record<string, string> = {
+    rfi: 'rfi',
+    fyrirspurn: 'rfi',
+    co: 'change_order',
+    risk: 'risk',
+    áhætta: 'risk',
+    submittal: 'submittal',
+    transmittal: 'transmittal',
+    deliverable: 'deliverable',
+    afurð: 'deliverable',
+  };
+  const key = prefix ? prefix[1].toLowerCase().replace(/[\s-]/g, '') : '';
+  const type = key === 'changeorder' ? 'change_order' : typeMap[key] ?? '';
+  return { type, id: '', label: text };
+}
+
 export function resolveClues(clues: CommunicationSearchClues, world: AssistantWorld): ResolvedClues {
   const personQuery = String(clues.person ?? '').trim() || undefined;
   const identity = personQuery
@@ -384,6 +415,7 @@ export function resolveClues(clues: CommunicationSearchClues, world: AssistantWo
     personKeys: keys.filter(Boolean),
     projectId: projects.length === 1 ? projects[0].id : undefined,
     projectVia: projects.length === 1 ? projects[0].via : undefined,
+    entity: clues.entityRef ? (parseEntityRef(String(clues.entityRef)) ?? undefined) : undefined,
   };
 }
 
@@ -670,6 +702,15 @@ export function buildLedgerPasses(clues: CommunicationSearchClues, resolved: Res
   if (clues.threadId) {
     passes.push({ label: 'ledger: thread', criteria: bound({ threadId: clues.threadId }) });
   }
+  // A reference the caller named ("RFI-031") is worth a LEDGER pass: the row
+  // that names it is on record even when the mailbox no longer holds it, and
+  // the module advertises the clue as a strong signal.
+  if (clues.entityRef) {
+    passes.push({
+      label: `ledger: reference "${clues.entityRef}"`,
+      criteria: bound({ text: String(clues.entityRef) }),
+    });
+  }
   // A bare date range is still a question a PM asks ("what arrived last week?"),
   // and the RECORD can answer it without touching the mailbox. Only the ledger
   // is read on this pass — a bare range must never become a mailbox sweep.
@@ -774,6 +815,7 @@ async function runProviderPass(
   window: { sinceMs: number; untilMs: number; label: string },
   clues: CommunicationSearchClues,
   state: ProviderRunState,
+  deadlineMs: number,
 ): Promise<{ added: number; complete: boolean; ok: boolean; reason: string }> {
   const fetchBatch = clues.fetchBatch ?? fetchInboxBatch;
   let cursorTimeMs = 0;
@@ -786,6 +828,15 @@ async function runProviderPass(
   for (let page = 0; page < MAX_PAGES_PER_PASS; page++) {
     if (state.messages.length >= MAX_PROVIDER_MESSAGES) {
       reason = 'the search reached its own message ceiling';
+      break;
+    }
+    // The turn's wall clock is checked BEFORE each reader call, not only
+    // between passes: one page is a fresh PowerShell + COM process that can
+    // enumerate thousands of items and read every body, so a pass started just
+    // under the budget could otherwise overshoot it by minutes inside a
+    // synchronous tool call.
+    if (Date.now() > deadlineMs) {
+      reason = 'the search reached its own time budget';
       break;
     }
     let batch: InboxBatchResult;
@@ -857,7 +908,14 @@ async function runProviderPass(
   return { added, complete, ok, reason };
 }
 
-/** Read the canonical rows back out of the ledger by provider identity. */
+/**
+ * Read the canonical rows back out of the ledger by provider identity.
+ *
+ * Filtered BY the identities found, not by "newest 200 in the window": a search
+ * over a 730-day window can find a message that sits below any plausible row
+ * limit, and displaying a STORED message as "not yet on the record" (uncitable,
+ * unopenable) is the "failure reads as an absence" defect in a new costume.
+ */
 async function readBackByExternalIds(ids: string[], window: { sinceMs: number; untilMs: number }): Promise<Communication[]> {
   if (ids.length === 0) return [];
   try {
@@ -865,6 +923,7 @@ async function readBackByExternalIds(ids: string[], window: { sinceMs: number; u
       (await ipc.communication.search({
         sinceMs: window.sinceMs,
         untilMs: window.untilMs,
+        externalIds: ids.slice(0, 200),
         limit: 200,
       })) ?? [];
     const wanted = new Set(ids);
@@ -975,18 +1034,19 @@ export async function progressiveCommunicationSearch(
   let passCount = 0;
   let strongFound = false;
   const startedAt = Date.now();
+  const deadlineMs = startedAt + SEARCH_TIME_BUDGET_MS;
 
   outer: for (const window of windows) {
     for (const pass of passes) {
       if (passCount >= MAX_PROVIDER_PASSES) break outer;
       if (providerMessages.length >= MAX_PROVIDER_MESSAGES) break outer;
-      if (Date.now() - startedAt > SEARCH_TIME_BUDGET_MS) {
+      if (Date.now() > deadlineMs) {
         stopReason = 'the search reached its own time budget';
         break outer;
       }
       passCount += 1;
       const before = state.messages.length;
-      const run = await runProviderPass(pass, window, clues, state);
+      const run = await runProviderPass(pass, window, clues, state, deadlineMs);
       const added = state.messages.length - before;
       strategies.push(
         `mailbox: ${pass.label} in ${window.label} → ${added}${run.ok ? '' : ` (failed: ${run.reason})`}`,
@@ -1147,8 +1207,15 @@ export function provisionalRow(m: InboxMessage): Communication {
 
 /**
  * Learn an observed alias from provider evidence, without ever blocking the
- * search: at least two messages must name the token AND the canonical engine
- * must independently place every one of them on the same project.
+ * search.
+ *
+ * The evidence rule is exact: at least two DIFFERENT messages must **name the
+ * token** AND the canonical engine must independently place every one of them
+ * on the same project. Requiring the token is the whole point — a set of
+ * messages that merely concern one project is not evidence about a shorthand
+ * for it, and an observed alias is a PRIOR the search consults before the
+ * canonical engine, so a wrong mapping permanently hijacks that shorthand
+ * (only a user confirmation can move one).
  */
 async function learnAliasFromEvidence(
   clues: CommunicationSearchClues,
@@ -1160,18 +1227,30 @@ async function learnAliasFromEvidence(
   if (!token || token.length < 3) return;
   const project = world.projects.find((p) => p.id === projectId);
   if (!project) return;
-  const placements = messages.map((m) => {
+
+  const tokenKey = aliasKeyFor(token);
+  if (!tokenKey) return;
+  const mentioning = messages.filter(
+    (m) => aliasKeyFor(`${m.subject ?? ''} ${m.body ?? ''}`).includes(tokenKey),
+  );
+  if (mentioning.length < 2) return;
+
+  const placements = mentioning.map((m) => {
     const matches = matchAllTextToProjects(m.subject, m.body ?? '', m.senderEmail, m.senderName, [project]);
     const strong = matches.find((c) => c.tier === 'number' || c.tier === 'name' || c.tier === 'abbreviation');
     return { projectId: strong ? projectId : null, communicationId: m.entryId };
   });
   const decision = shouldLearnObservedAlias({ token, placements });
   if (!decision) return;
+  // A Frozen or Closed project is not managed, and that includes learning a new
+  // shorthand pointing at it — the SAME authority rule the other writes pass.
+  const authority = await blockMutationForProjectId(decision.projectId);
+  if (authority) return;
   await rememberAlias({
     projectId: decision.projectId,
     alias: token,
     source: 'observed',
-    evidence: `seen in ${placements.length} messages that name this project`,
+    evidence: `seen in ${placements.length} messages that name it and place it on this project`,
   });
 }
 

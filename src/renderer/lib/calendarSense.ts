@@ -91,8 +91,15 @@ function addDays(ms: number, n: number): number {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n).getTime();
 }
 
-/** Strict `YYYY-MM-DD` → local midnight. Refuses anything else. */
-function parseIsoDay(text: string): number | null {
+/**
+ * Strict `YYYY-MM-DD` → local midnight. Refuses anything else.
+ *
+ * EXPORTED because it is the ONE strict ISO-day parser: the communications
+ * search's date bounds use it too (a third hand-rolled parser accepted
+ * `2026-02-31` and silently searched from 3 March, while its own comment
+ * promised a refusal).
+ */
+export function parseIsoDay(text: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text ?? '').trim());
   if (!m) return null;
   const y = Number(m[1]);

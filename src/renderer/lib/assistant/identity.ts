@@ -6,11 +6,13 @@
  *
  * "Harpa Steinunn sendi mér email …" names a person, and the assistant must
  * answer which real person that is before it can search anything intelligently:
- * a contact that is Verkís staff and already corresponds on one project is a
- * strong project signal, and an exact email address is the strongest one. The
- * live failure that motivated this release could not resolve Harpa at all —
- * there was no contact row, and the search never learned that the mailbox holds
- * `Harpa Steinunn Steingrímsdóttir <harpa@verkis.is>`.
+ * a contact that already corresponds on one project is a strong project signal,
+ * and an exact email address is the strongest one. The live failure that
+ * motivated this release could not resolve its sender at all — there was no
+ * contact row, and the search never learned who the mailbox knew.
+ *
+ * (Examples here are synthetic: a fictional name and address. The live
+ * mailbox's actual identity does not belong in tracked source.)
  *
  * WHAT IT WILL NOT DO
  *
@@ -25,7 +27,7 @@
  *   1. An email in the query must match a contact email or an observed sender
  *      email EXACTLY (case-insensitive) — the canonical identity.
  *   2. The full name, compared with the Icelandic definite-article fold so
- *      "Harpa Steinunn" finds "Harpa Steinunn Steingrímsdóttir" without
+ *      "Harpa Steinunn" finds "Harpa Steinunn Jónsdóttir" without
  *      accent-stripping, and every query token must match a name token.
  *   3. Falls back to observed senders when no contact matches.
  *
@@ -135,6 +137,24 @@ function tokensContained(queryTokens: string[], name: string): boolean {
   if (queryTokens.length === 0) return false;
   const nameParts = nameTokens(name).map(foldDefinite);
   return queryTokens.every((q) => nameParts.includes(foldDefinite(q)));
+}
+
+/**
+ * Do two written names plausibly denote the SAME person?
+ *
+ * Token equality (with the article folded), in EITHER direction — "Harpa"
+ * against "Harpa Steinunn Jónsdóttir" holds; "Anna" against "Jóhanna"
+ * does not. This is the rule the waiting-loop resolution uses, because the
+ * substring version it replaced (`"jóhanna".includes("anna")`) closes a live
+ * obligation when a stranger with a longer name replies.
+ */
+export function personNamesLikelySame(a: string, b: string): boolean {
+  const ta = nameTokens(a);
+  const tb = nameTokens(b);
+  if (ta.length === 0 || tb.length === 0) return false;
+  const fa = ta.map(foldDefinite);
+  const fb = tb.map(foldDefinite);
+  return fa.every((t) => fb.includes(t)) || fb.every((t) => fa.includes(t));
 }
 
 function dedupeByIdentity(people: ResolvedPerson[]): ResolvedPerson[] {

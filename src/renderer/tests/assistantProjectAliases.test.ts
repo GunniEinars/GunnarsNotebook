@@ -14,7 +14,6 @@ import { describe, it, expect } from 'vitest';
 import {
   aliasKeyFor,
   aliasesMentionedIn,
-  resolveAliases,
   shouldLearnObservedAlias,
   MIN_ALIAS_CHARS,
 } from '../lib/assistant/projectAliases';
@@ -65,21 +64,6 @@ describe('finding an alias in a sentence', () => {
     // "G9" inside "Hönnunarfundur G9 2026" is not matched by substring — too
     // short to be certain, and a wrong alias is worse than none.
     expect(aliasesMentionedIn('þetta er um g9 fundinn okkar', rows)).toHaveLength(0);
-  });
-
-  it('resolves to exactly one project, never a blend', () => {
-    const rows = [
-      alias({ id: 'a-1', projectId: 'p-mhus', alias: 'm-húsið', aliasKey: 'mhús' }),
-      alias({ id: 'a-2', projectId: 'p-other', alias: 'mh', aliasKey: 'mh' }),
-    ];
-    const r = resolveAliases('varðandi m-húsið', rows);
-    expect(r.state).toBe('resolved');
-    expect(r.projectId).toBe('p-mhus');
-    expect(r.alias?.id).toBe('a-1');
-  });
-
-  it('nothing found is "none", not a guess', () => {
-    expect(resolveAliases('um einhverja aðra möppu', [alias({})]).state).toBe('none');
   });
 });
 

@@ -2,10 +2,12 @@
  * Person identity resolution — WHO is this?
  *
  * The live failure that motivated the release: "Harpa Steinunn sendi mér email"
- * and nothing in the app knew that the mailbox holds
- * `Harpa Steinunn Steingrímsdóttir <hsts@verkis.is>`. These tests pin the
+ * and nothing in the app knew who the mailbox's sender was. These tests pin the
  * resolution rules and, just as important, the two things it must NEVER do:
  * invent an address, or pick one of two plausible people.
+ *
+ * The fixtures are SYNTHETIC — a fictional patronymic and address. The live
+ * mailbox's actual identity is deliberately not in this repository.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -20,8 +22,8 @@ import {
 const CONTACTS = [
   {
     id: 'c-1',
-    name: 'Harpa Steinunn Steingrímsdóttir',
-    email: 'hsts@verkis.is',
+    name: 'Harpa Steinunn Jónsdóttir',
+    email: 'harpa@verkis.is',
     company: 'Verkís',
     isInternal: true,
     projectIds: ['p-mhus'],
@@ -38,7 +40,7 @@ const CONTACTS = [
 ];
 
 const OBSERVED = [
-  { name: 'Harpa Steinunn Steingrímsdóttir', email: 'hsts@verkis.is', projectIds: ['p-mhus'], count: 3 },
+  { name: 'Harpa Steinunn Jónsdóttir', email: 'harpa@verkis.is', projectIds: ['p-mhus'], count: 3 },
   { name: 'Jón Einarsson', email: 'jon@verkis.is', projectIds: ['p-olgerdin'], count: 12 },
 ];
 
@@ -57,17 +59,17 @@ describe('the fold that makes Icelandic definite forms comparable', () => {
 
 describe('an exact email is the identity', () => {
   it('resolves to the canonical contact', () => {
-    const r = resolvePersonIdentity('Harpa Steinunn <hsts@verkis.is>', CONTACTS, OBSERVED);
+    const r = resolvePersonIdentity('Harpa Steinunn <harpa@verkis.is>', CONTACTS, OBSERVED);
     expect(r.state).toBe('resolved');
     if (r.state !== 'resolved') return;
     expect(r.person.contactId).toBe('c-1');
     expect(r.person.source).toBe('contact');
     expect(r.person.projectIds).toEqual(['p-mhus']);
-    expect(r.person.evidence).toContain('hsts@verkis.is');
+    expect(r.person.evidence).toContain('harpa@verkis.is');
   });
 
   it('finds an address inside a longer query', () => {
-    expect(emailInQuery('frá hsts@verkis.is um m-húsið')).toBe('hsts@verkis.is');
+    expect(emailInQuery('frá harpa@verkis.is um m-húsið')).toBe('harpa@verkis.is');
   });
 
   it('an unknown address resolves NOTHING — it is a key, not an identity', () => {
@@ -80,13 +82,13 @@ describe('an exact email is the identity', () => {
     expect(r.state).toBe('resolved');
     if (r.state !== 'resolved') return;
     // Exactly the canonical address, never a synthesised "harpa@…".
-    expect(r.person.email).toBe('hsts@verkis.is');
+    expect(r.person.email).toBe('harpa@verkis.is');
   });
 });
 
 describe('names, the conservative way', () => {
   it('resolves a two-token name against a three-token contact', () => {
-    const contacts = [{ id: 'c-9', name: 'Harpa Steinunn Steingrímsdóttir', email: '', projectIds: [] }];
+    const contacts = [{ id: 'c-9', name: 'Harpa Steinunn Jónsdóttir', email: '', projectIds: [] }];
     const r = resolvePersonIdentity('Harpa Steinunn', contacts, []);
     expect(r.state).toBe('resolved');
     if (r.state !== 'resolved') return;
@@ -108,7 +110,7 @@ describe('names, the conservative way', () => {
     expect(r.state).toBe('resolved');
     if (r.state !== 'resolved') return;
     expect(r.person.source).toBe('observed');
-    expect(r.person.email).toBe('hsts@verkis.is');
+    expect(r.person.email).toBe('harpa@verkis.is');
     expect(r.person.projectIds).toEqual(['p-mhus']);
   });
 
@@ -128,13 +130,13 @@ describe('names, the conservative way', () => {
 
   it('tokenises punctuation away but keeps accents', () => {
     expect(nameTokens('Harpa Steinunn,')).toEqual(['harpa', 'steinunn']);
-    expect(nameTokens('Steingrímsdóttir')).toEqual(['steingrímsdóttir']);
+    expect(nameTokens('Jónsdóttir')).toEqual(['jónsdóttir']);
   });
 });
 
 describe('search keys', () => {
   it('returns the address first, then the name — most precise first', () => {
     const identity = resolvePersonIdentity('Harpa Steinunn', CONTACTS, OBSERVED);
-    expect(personSearchKeys('Harpa Steinunn', identity)).toEqual(['hsts@verkis.is', 'Harpa Steinunn Steingrímsdóttir']);
+    expect(personSearchKeys('Harpa Steinunn', identity)).toEqual(['harpa@verkis.is', 'Harpa Steinunn Jónsdóttir']);
   });
 });

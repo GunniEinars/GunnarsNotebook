@@ -43,6 +43,7 @@ import {
   resolveOpenLoop,
   waitingLoopsResolvedBy,
 } from '../assistant/openLoops';
+import type { AssistantOpenLoop } from '../bindings';
 import type { InboxPollResult } from '../inboxWatcher';
 import type { CalendarPollResult } from '../calendarWatcher';
 import type { ProjectRef } from '../projectTextMatch';
@@ -93,6 +94,13 @@ export interface CommunicationIntelligenceResult {
   openLoopsCreated: number;
   /** Open loops resolved by evidence or by their canonical row finishing. */
   openLoopsResolved: number;
+  /**
+   * Projects whose correspondence was analysed this run. Open-loop
+   * reconciliation reads canonical rows and is therefore scoped to exactly
+   * these — running it for the whole portfolio on every cycle was repeat work
+   * with nothing to reconcile.
+   */
+  analysedProjectIds: string[];
   /** Projects the proposals raised in this call belong to (for the one note). */
   proposalProjectIds: string[];
   /**
@@ -154,6 +162,7 @@ export async function runCommunicationIntelligence(
     proposalsSuperseded: 0,
     openLoopsCreated: 0,
     openLoopsResolved: 0,
+    analysedProjectIds: [],
     proposalProjectIds: [],
     analysisQueueBefore: 0,
     analysisQueueAfter: 0,
@@ -246,10 +255,13 @@ export async function runCommunicationIntelligence(
   await associatePending(result, projects, knownContacts);
   await analyzePending(result, projects, { maxAnalyses: input.maxAnalyses, analysisEligible });
 
-  // Open loops whose canonical row has finished. Scoped to projects Atlas may
-  // MANAGE: for a Frozen or Closed project the loops are deferred, not resolved
-  // (release Part N — evidence is preserved, management is deferred).
-  for (const projectId of analysisEligible) {
+  // Open loops whose canonical row has finished. Two bounds, both deliberate:
+  // only projects whose correspondence was ANALYSED this run (a project with no
+  // new evidence has nothing that could have completed), and only those Atlas
+  // may MANAGE — for a Frozen or Closed project the loops are deferred, not
+  // resolved (release Part N — evidence is preserved, management is deferred).
+  const reconcileTargets = result.analysedProjectIds.filter((id) => analysisEligible.has(id));
+  for (const projectId of reconcileTargets) {
     try {
       result.openLoopsResolved += await reconcileLoopsWithCanonicalState(projectId);
     } catch (e) {
@@ -540,6 +552,9 @@ async function analyzePending(
 ): Promise<void> {
   const cap = Math.max(1, Math.min(options.maxAnalyses ?? MAX_ANALYSES_PER_CYCLE, 50));
   const QUEUE_LIST_LIMIT = 50;
+  // One set of caches per RUN: the waiting-loop listing and each loop's source
+  // thread are otherwise re-fetched for every message in the batch.
+  const waitingCaches = newWaitingLoopCaches();
   let queue: Communication[] = [];
   try {
     // Listed at the cap, not at the per-call analysis cap: the extra rows are
@@ -727,13 +742,16 @@ async function analyzePending(
       }
       const loopIdByKey = new Map(createdLoops.map((l) => [`${l.kind}|${l.sourceId}`, l.id]));
       result.openLoopsCreated += createdLoops.length;
+      if (projectId && !result.analysedProjectIds.includes(projectId)) {
+        result.analysedProjectIds.push(projectId);
+      }
 
       // A reply in a thread Atlas was WAITING on ends the wait — deterministic,
       // evidence-backed, and exactly what "waiting" meant. Every other kind
       // resolves through a person or through its canonical row (release Part M:
       // nothing is silently closed because a model thinks it is probably done).
       try {
-        result.openLoopsResolved += await resolveWaitingLoopsForCommunication(communication, projectId);
+        result.openLoopsResolved += await resolveWaitingLoopsForCommunication(communication, projectId, waitingCaches);
       } catch (e) {
         appWarn('[Communications]', 'Waiting-loop resolution failed for one communication', {
           id: communication.id,
@@ -869,29 +887,57 @@ function describeValue(actionType: string, args: Record<string, unknown>): strin
  * Harpa — a fact, not an opinion. The loop's source message is loaded so the
  * thread identity can be compared, which is what keeps an unrelated message
  * from closing an obligation it never touched.
+ *
+ * The two caches are per-BATCH, not per-message: without them a run analysing
+ * twelve communications re-listed the project's loops twelve times and issued
+ * one full-row read per waiting loop per message (hundreds of sequential IPC
+ * calls of pure repeat work, on every cycle).
  */
+interface WaitingLoopCaches {
+  /** projectId → the project's live waiting_on loops, enriched with their source thread. */
+  waitingByProject: Map<string, Array<AssistantOpenLoop & { sourceThreadId?: string }>>;
+  /** communication id → its thread id. */
+  threadByCommunication: Map<string, string>;
+}
+
+function newWaitingLoopCaches(): WaitingLoopCaches {
+  return { waitingByProject: new Map(), threadByCommunication: new Map() };
+}
+
 async function resolveWaitingLoopsForCommunication(
   communication: Communication,
   projectId: string,
+  caches: WaitingLoopCaches,
 ): Promise<number> {
   if (!communication.threadId) return 0;
-  const loops = await listOpenLoops({ projectId, limit: 50 });
-  const waiting = loops.filter((l) => l.kind === 'waiting_on');
-  if (waiting.length === 0) return 0;
 
-  const enriched: Array<(typeof waiting)[number] & { sourceThreadId?: string }> = [];
-  for (const loop of waiting) {
-    let sourceThreadId = '';
-    if (loop.sourceId) {
-      try {
-        const source = await ipc.communication.get(loop.sourceId);
-        sourceThreadId = String(source?.threadId ?? '');
-      } catch {
-        sourceThreadId = '';
+  let enriched = caches.waitingByProject.get(projectId);
+  if (!enriched) {
+    const loops = await listOpenLoops({ projectId, limit: 50 });
+    const waiting = loops.filter((l) => l.kind === 'waiting_on');
+    enriched = [];
+    for (const loop of waiting) {
+      let sourceThreadId = '';
+      if (loop.sourceId) {
+        if (!caches.threadByCommunication.has(loop.sourceId)) {
+          let thread = '';
+          try {
+            const source = await ipc.communication.get(loop.sourceId);
+            thread = String(source?.threadId ?? '');
+          } catch {
+            thread = '';
+          }
+          // A source that cannot be read is remembered as '' so the failure is
+          // not re-paid for every message in the batch.
+          caches.threadByCommunication.set(loop.sourceId, thread);
+        }
+        sourceThreadId = caches.threadByCommunication.get(loop.sourceId) ?? '';
       }
+      enriched.push({ ...loop, sourceThreadId });
     }
-    enriched.push({ ...loop, sourceThreadId });
+    caches.waitingByProject.set(projectId, enriched);
   }
+  if (enriched.length === 0) return 0;
 
   const hits = waitingLoopsResolvedBy(enriched, {
     threadId: String(communication.threadId ?? ''),
@@ -907,7 +953,15 @@ async function resolveWaitingLoopsForCommunication(
       note: `answered in the same conversation by ${communication.senderName || communication.senderEmail}`,
       sourceId: hit.evidenceId,
     });
-    if (updated) resolved += 1;
+    if (updated) {
+      resolved += 1;
+      // A resolved loop must not be offered to the next message in the batch.
+      const list = caches.waitingByProject.get(projectId) ?? [];
+      caches.waitingByProject.set(
+        projectId,
+        list.filter((l) => l.id !== hit.loop.id),
+      );
+    }
   }
   return resolved;
 }

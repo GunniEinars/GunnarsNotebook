@@ -35,10 +35,12 @@
  *
  * INVALIDATION
  *
- * Deleting the project deletes its aliases (FK cascade); `forgetAlias` removes
- * one directly. Canonical data always wins: if the canonical name and an alias
- * ever disagree, name-matching is what the search does, and the alias only adds
- * a candidate.
+ * Deleting the project deletes its aliases (FK cascade). A person's later
+ * confirmation REPLACES a mapping (one key, one project), and that is currently
+ * the only way an alias moves or disappears — there is deliberately no
+ * delete-shaped tool, because removing a memory row is not something a model
+ * should be offered; when a UI action for it exists it belongs beside the
+ * project's own settings, not in the assistant's tool catalogue.
  */
 
 import { ipc } from '../ipc';
@@ -97,26 +99,6 @@ export function aliasesMentionedIn(text: string, aliases: AssistantAlias[]): Ass
   return out;
 }
 
-/**
- * The alias decision when a piece of text (a subject, or the user's own words)
- * mentions nothing the canonical engine recognised.
- */
-export interface AliasResolution {
-  state: 'resolved' | 'none';
-  projectId?: string;
-  alias?: AssistantAlias;
-}
-
-export function resolveAliases(text: string, aliases: AssistantAlias[]): AliasResolution {
-  const matches = aliasesMentionedIn(text, aliases);
-  if (matches.length === 0) return { state: 'none' };
-  // One key maps to one project by construction (Rust enforces it), so two
-  // matches are two DIFFERENT aliases — pick the longest, which is the most
-  // specific one, and never blend them.
-  const best = [...matches].sort((a, b) => b.aliasKey.length - a.aliasKey.length)[0];
-  return { state: 'resolved', projectId: best.projectId, alias: best };
-}
-
 export async function loadProjectAliases(projectId?: string): Promise<AssistantAlias[]> {
   try {
     return (await ipc.assistantAlias.list(projectId)) ?? [];
@@ -160,14 +142,6 @@ export async function rememberAlias(input: RememberAliasInput): Promise<Assistan
       reason: String(e),
     });
     return null;
-  }
-}
-
-export async function forgetAlias(id: string): Promise<void> {
-  try {
-    await ipc.assistantAlias.delete(id);
-  } catch (e) {
-    appWarn('[Assistant]', 'Could not remove an alias', { id, error: String(e) });
   }
 }
 

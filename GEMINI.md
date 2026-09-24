@@ -3257,7 +3257,7 @@ The benchmark could not start on untrustworthy identity/pricing, so this landed 
 | `src/renderer/lib/openAiStyleCore.ts` | The ONE OpenAI-compatible transport (request, SSE accumulation, tool-call sentinel, usage, empty-stream guard). `deepseek` and `openai-compatible` profiles ride it; never a second copy |
 | `src/renderer/lib/cloudModelCatalog.ts` | Model catalogue parse/order/cache for OpenRouter + Gemini + DeepSeek. **Exact before moving alias**, alias tagged, last-good retained, saved model always selectable. 3.66.1: ONE canonical model object with both price directions, context, modalities and `metadataSource` — an un-hydrated row says so rather than claiming "pricing unavailable" |
 | `src/renderer/components/settings/ModelPicker.tsx` | **The ONE model-selection surface.** Popover + cmdk combobox with the search INSIDE the dropdown, searching the WHOLE catalogue and limiting only the render ("Show more"), plus a metadata card and an advanced manual-id disclosure. A raw id typed somewhere can no longer masquerade as a catalogue entry |
-| `src/renderer/lib/communications/providerSearch.ts` | **Provider-backed mailbox search** — the ledger is searched first; when it cannot answer, the same Outlook reader is walked with `-SearchText`/`-FromText`/`-SubjectText` over a bounded window, and what it finds is ingested through the SAME exactly-once path. Never advances the sync cursor, never interprets |
+| `src/renderer/lib/assistant/progressiveSearch.ts` | **The ONE provider-backed mailbox search** — the ledger is searched first with each clue as its own criterion; when that is not enough the same Outlook reader is walked in widening passes, and what it finds is ingested through the SAME exactly-once path. Never advances the sync cursor, never interprets. The older single-pass `communications/providerSearch.ts` was deleted in 3.67.0 — it encoded the 90-day one-shot policy the live failure disproved |
 | `src/renderer/components/ai/AtlasSourceLinks.tsx` | **Chat → source.** Extracts the `[id:…]` contract from an answer, asks the ONE ledger whether each id IS a communication, and opens the existing `CommunicationDetailDialog`. Renders nothing without a source; labels are subjects, never ids |
 | `scripts/benchmarks/atlas-cloud-models/` | The cloud-model benchmark: corpus (161 turns, 78 % Icelandic), deterministic scorer, report renderer. Live run behind `ATLAS_BENCH_LIVE=1`; never CI |
 | `ATLAS_CLOUD_MODEL_BENCHMARK_2026-09.md` | The benchmark report. Currently **live run pending provider keys** — the harness refuses to fabricate numbers |
@@ -3622,7 +3622,7 @@ email" — the most misleading answer available.
 - The ledger is still searched FIRST. When it cannot answer, the search becomes a **bounded
   provider read**: `scripts/outlook_inbox.ps1` gained `-SearchText`/`-FromText`/`-SubjectText`
   (every whitespace-separated word must appear, ordinal case-insensitive), threaded through
-  `outlook_fetch_inbox` → `fetchInboxBatch` → **[`communications/providerSearch.ts`](src/renderer/lib/communications/providerSearch.ts)**.
+  `outlook_fetch_inbox` → `fetchInboxBatch` → **`communications/providerSearch.ts`** (deleted in 3.67.0 and replaced by [`assistant/progressiveSearch.ts`](src/renderer/lib/assistant/progressiveSearch.ts), which widens the window and separates the clues).
 - **One reader, one ledger, one identity.** Found messages go through the SAME
   `ingestInboxMessages`, so the same `(provider, externalId)` exactly-once rule applies: a message
   found by search and later seen by the ordinary poll is ONE row, repeated searches create nothing,
@@ -3863,6 +3863,48 @@ Plus the scope limit: `GetDefaultFolder(6)` — Inbox only, no subfolders, no Ar
   arrives from the party waited on (deterministic, evidence recorded); loops whose canonical row
   finishes resolve against the row; everything else needs a person. Nothing is ever closed
   because it "looks finished".
+
+### The review pass that landed with it
+
+A six-track review of the release's own diff (security, performance, business logic, deploy
+safety, duplication, dead code) found seventeen issues; all were fixed in the same release:
+
+- **Privacy.** A test fixture carried the live mailbox's real address (and the real patronymic in
+  three files). Fixtures are now synthetic; the live identity is not in tracked source, and the
+  acceptance harness keeps it only in its temp report.
+- **`resolve_open_loop` was invisible to `writePredicate`.** A state-changing verb with no write
+  prefix slipped past the sandbox gate and the review-turn project-write gate; `resolve_` is now
+  a recognised write, with the sandbox test extended.
+- **Follow-up writes were invisible to `appliedTools`.** The loop now records `wasApplied()`, so a
+  write performed while composing an answer can no longer be reported as fabricated.
+- **Read-back by window instead of by identity.** `communication_search` gained an `externalIds`
+  filter, so a message found in a 730-day window can never render as "not yet on the record"
+  because newer rows filled the limit.
+- **Observed aliases required the token.** `learnAliasFromEvidence` counted placements from every
+  message the search returned; it now demands that at least two messages NAME the token, and the
+  observed write passes the project's lifecycle authority.
+- **A person's `deferred`/`blocked` loop state survives re-analysis.** The `lci-2` re-arm
+  re-asserts every stored finding, so the refresh used to undo a deliberate hold.
+- **The reference clue works.** `entityRef` is resolved to a matching label AND gets a ledger
+  pass — before this it contributed nothing and queried nothing.
+- **Waiting-loop names match by token, not substring.** "Jóhanna" no longer closes a wait on
+  "Anna" (the substring rule did, and terminal loops never reopen).
+- **Deliverable-linked loops reconcile.** They stayed open for ever after `delivered`.
+- **One search policy.** The dead single-pass `communications/providerSearch.ts` was deleted
+  rather than left beside the progressive search.
+- **One strict ISO-day parser.** The search's hand-rolled parser accepted `2026-02-31` and
+  silently searched from 3 March; `calendarSense.parseIsoDay` now serves both callers.
+- **The time budget is enforced inside a pass**, not only between passes.
+- **The focus is written only for a UNIQUE project**, so an ambiguous multi-project search does
+  not hand the next twelve hours of follow-ups a project the user never settled on.
+- **Waiting-loop resolution is cached per batch**, and reconciliation runs only for projects whose
+  correspondence was analysed this run.
+- **Two same-kind loops in one message stay two rows** (the dedupe key gained a short excerpt
+  discriminator), so a summary can never disagree with its own quoted evidence.
+- **Aliases obey lifecycle authority** like every other project-keyed write.
+- **Dead surface removed:** `forgetAlias`/`resolveAliases`/`clearFocus`/`loadActiveLoops`/
+  `__resetAssistantContextCache`/`OPEN_LOOP_STATES`, the barrel `index.ts`, and both unreachable
+  delete commands; the open-loop STATE enum is now spread from its module instead of retyped.
 
 ### The acceptance, against the built application
 

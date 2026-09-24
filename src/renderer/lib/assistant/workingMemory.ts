@@ -179,19 +179,6 @@ export async function rememberFocus(
   }
 }
 
-/** Clear the focus — used when a search resolution turns out to be wrong. */
-export async function clearFocus(conversationId: string): Promise<void> {
-  if (!conversationId) return;
-  try {
-    await tauriAdapter.invoke('appState:set', {
-      key: keyFor(conversationId),
-      value: JSON.stringify({ ...emptyFocus(conversationId), updatedAt: Date.now() }),
-    });
-  } catch {
-    /* clearing is best-effort; a stale focus expires on its own */
-  }
-}
-
 /**
  * The focus as a bounded prompt block.
  *

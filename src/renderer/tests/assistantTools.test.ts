@@ -214,6 +214,14 @@ describe('add_project_alias', () => {
     expect(res.content).toContain('What should I remember?');
     expect(aliasUpserts).toHaveLength(0);
   });
+
+  it('does NOT extend a FROZEN project — the same gate as every other write', async () => {
+    lifecycle = 'frozen';
+    const res = await run('add_project_alias', { alias: 'm-húsið', projectId: PROJECT });
+    expect(res.content.toLowerCase()).toContain('frozen');
+    expect(aliasUpserts).toHaveLength(0);
+    lifecycle = 'active';
+  });
 });
 
 describe('the loop tools are advertised and gated', () => {

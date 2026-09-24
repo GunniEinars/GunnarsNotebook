@@ -349,6 +349,8 @@ export const ipc = {
         sinceMs?: number;
         untilMs?: number;
         limit?: number;
+        /** Exact provider identities to read back (v3.67.0). */
+        externalIds?: string[];
       } = {},
     ) =>
       tauriAdapter.invoke<T>('communication_search', {
@@ -360,6 +362,7 @@ export const ipc = {
         kind: criteria.kind,
         sinceMs: criteria.sinceMs,
         untilMs: criteria.untilMs,
+        externalIds: criteria.externalIds,
         limit: criteria.limit,
       }),
     thread: <T = Communication[]>(provider: string, threadId: string, excludeId?: string, limit?: number) =>
@@ -406,13 +409,11 @@ export const ipc = {
       }),
     update: <T = AssistantOpenLoop>(id: string, data: Dict) =>
       tauriAdapter.invoke<T>('assistant_open_loop_update', { id, data }),
-    delete: (id: string) => tauriAdapter.invoke<boolean>('assistant_open_loop_delete', { id }),
   },
 
   assistantAlias: {
     upsert: <T = AssistantAlias>(data: Dict) => tauriAdapter.invoke<T>('assistant_alias_upsert', { data }),
     list: <T = AssistantAlias[]>(projectId?: string, limit?: number) =>
       tauriAdapter.invoke<T>('assistant_alias_list', { projectId, limit }),
-    delete: (id: string) => tauriAdapter.invoke<boolean>('assistant_alias_delete', { id }),
   },
 };

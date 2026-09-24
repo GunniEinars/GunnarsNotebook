@@ -2550,6 +2550,14 @@ User's original request: "${message}"`;
                 args: toolCall.args,
                 resultMetadata: toolResult.metadata,
               });
+              // The main path records `appliedTools` from `wasApplied()`; this
+              // loop did not, so a write that genuinely applied while answering
+              // a follow-up was invisible to `checkTurnClaim` — which could then
+              // report a REAL change as fabricated/unapplied. The loop runs after
+              // every evidence read now, so that path is common, not exotic.
+              if (wasApplied(toolResult.content || '', toolResult.metadata)) {
+                appliedTools.push(toolCall.name);
+              }
               this.logToolOperation(
                 convId,
                 toolCall.name,

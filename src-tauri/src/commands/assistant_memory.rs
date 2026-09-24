@@ -25,11 +25,13 @@
 //! DEDUP AND CORRECTION
 //!
 //! An open loop is identified by `dedupe_key` (UNIQUE). The key is occurrence
-//! scoped: project + kind + the evidence that raised it. Re-analysing the same
-//! message therefore re-asserts the same row instead of creating a second one,
-//! and the same obligation stated in a NEW message is honestly a new occurrence.
-//! A resolved row is never silently reopened by a re-analysis of the evidence
-//! that resolved it.
+//! scoped: project + kind + the source message + a short discriminator of the
+//! finding's own evidence (the renderer builds it in `openLoopDedupeKey`), so
+//! two distinct same-kind obligations inside ONE message stay two rows whose
+//! summaries and quotes agree, while re-analysing the same message re-asserts
+//! the same row instead of creating a second one. A resolved row is never
+//! silently reopened by a re-analysis of the evidence that resolved it, and a
+//! REFRESH never overwrites a `deferred`/`blocked` state a person set.
 //!
 //! An alias maps to at most ONE project per key — that is enforced here rather
 //! than left to a reader, because two mappings for one alias is exactly the
@@ -220,9 +222,18 @@ pub fn assistant_open_loop_upsert(data: serde_json::Value) -> Result<AssistantOp
             )
             .map_err(|e| e.to_string())?;
         } else {
+            // `deferred` and `blocked` are USER decisions, not derived state: a
+            // re-analysis of the same message is not evidence that the decision
+            // changed (the ANALYSIS_VERSION re-arm path re-asserts every stored
+            // finding, so this refresh is routine). Everything else tracks the
+            // finding again — `open` ↔ `waiting` is the finding's own business.
+            let next_state = match row.state.as_str() {
+                "deferred" | "blocked" => row.state.clone(),
+                _ => state.clone(),
+            };
             conn.execute(
                 "UPDATE assistant_open_loops SET last_evidence_at = ?1, updated_at = ?1, summary = ?2, state = ?3 WHERE id = ?4",
-                rusqlite::params![now, summary, state, row.id],
+                rusqlite::params![now, summary, next_state, row.id],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -421,8 +432,13 @@ pub fn assistant_open_loop_update(id: String, data: serde_json::Value) -> Result
 
 /// Remove a loop. Only used for invalidation (evidence retracted, project
 /// deleted); resolution is a STATE, not a delete, so the history stays.
-#[command]
-pub fn assistant_open_loop_delete(id: String) -> Result<bool, String> {
+///
+/// Deliberately NOT a Tauri command: nothing reaches it (resolution is the
+/// model-facing operation, and a delete path no UI can reach is dead surface).
+/// Kept as an internal helper because deletion semantics belong beside the
+/// table they describe until a caller exists.
+#[allow(dead_code)]
+fn assistant_open_loop_delete_internal(id: String) -> Result<bool, String> {
     database::execute("DELETE FROM assistant_open_loops WHERE id = ?1", &[&id])
         .map_err(|e| e.to_string())?;
     Ok(true)
@@ -610,8 +626,9 @@ pub fn assistant_alias_list(project_id: Option<String>, limit: Option<i64>) -> R
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
-#[command]
-pub fn assistant_alias_delete(id: String) -> Result<bool, String> {
+/// Same reasoning as the loop delete above: no caller, so not a command.
+#[allow(dead_code)]
+fn assistant_alias_delete_internal(id: String) -> Result<bool, String> {
     database::execute("DELETE FROM assistant_alias WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
     Ok(true)
 }
@@ -678,6 +695,69 @@ mod tests {
             // The SAME evidence seen again must not resurrect it.
             let third = assistant_open_loop_upsert(data).unwrap();
             assert_eq!(third.state, "resolved", "a terminal row stays terminal");
+        });
+    }
+
+    /// A state a PERSON set is not evidence, and a re-analysis is not a reason
+    /// to undo it. The `lci-2` version bump re-asserts every stored finding, so
+    /// this refresh path runs for the whole ledger — a lost `deferred` would be
+    /// routine, not exotic (found in review).
+    #[test]
+    fn a_user_set_state_survives_re_analysis() {
+        with_db("loop-refresh", || {
+            seed_project("p1");
+            let deferred = assistant_open_loop_upsert(serde_json::json!({
+                "projectId": "p1",
+                "kind": "follow_up",
+                "summary": "Chase the drawing",
+                "ownerKind": "user",
+                "sourceId": "comm-1",
+                "sourceAt": 10,
+                "dedupeKey": "p1|follow_up|comm-1|chase-the-drawing"
+            }))
+            .unwrap();
+            let held = assistant_open_loop_update(
+                deferred.id.clone(),
+                serde_json::json!({ "state": "deferred", "resolutionNote": "on hold until the tender" }),
+            )
+            .unwrap();
+            assert_eq!(held.state, "deferred");
+
+            // Re-analysis of the SAME evidence.
+            let refreshed = assistant_open_loop_upsert(serde_json::json!({
+                "projectId": "p1",
+                "kind": "follow_up",
+                "summary": "Chase the drawing",
+                "ownerKind": "user",
+                "sourceId": "comm-1",
+                "sourceAt": 10,
+                "dedupeKey": "p1|follow_up|comm-1|chase-the-drawing"
+            }))
+            .unwrap();
+            assert_eq!(refreshed.state, "deferred", "a person's hold is not undone by evidence");
+
+            // A finding-owned state still tracks the finding.
+            let open = assistant_open_loop_upsert(serde_json::json!({
+                "projectId": "p1",
+                "kind": "commitment",
+                "summary": "They send Friday",
+                "sourceId": "comm-2",
+                "sourceAt": 20,
+                "dedupeKey": "p1|commitment|comm-2|send-friday"
+            }))
+            .unwrap();
+            assert_eq!(open.state, "open");
+            let waiting = assistant_open_loop_upsert(serde_json::json!({
+                "projectId": "p1",
+                "kind": "commitment",
+                "state": "waiting",
+                "summary": "They send Friday",
+                "sourceId": "comm-2",
+                "sourceAt": 20,
+                "dedupeKey": "p1|commitment|comm-2|send-friday"
+            }))
+            .unwrap();
+            assert_eq!(waiting.state, "waiting", "finding-owned state keeps tracking");
         });
     }
 

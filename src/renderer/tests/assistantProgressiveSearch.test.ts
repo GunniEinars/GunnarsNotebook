@@ -54,8 +54,8 @@ const INBOX = [
     entryId: 'E-1',
     conversationId: 'THREAD-BRUNI',
     receivedAt: MAY_20,
-    senderName: 'Harpa Steinunn Steingrímsdóttir',
-    senderEmail: 'harpa.steinunn@verkis.is',
+    senderName: 'Harpa Steinunn Jónsdóttir',
+    senderEmail: 'harpa@verkis.is',
     toRecipients: '[{"name":"Heimir Freyr Hauksson"}]',
     subject: 'RE: M-hús, brunahólfun í kjallara',
     body: 'Já, það ætti að vera í lagi. Við skoðuðum brunahólfun í kjallara og hún stenst kröfur.',
@@ -67,8 +67,8 @@ const INBOX = [
     entryId: 'E-2',
     conversationId: 'THREAD-SKYRSLA',
     receivedAt: MAY_21A,
-    senderName: 'Harpa Steinunn Steingrímsdóttir',
-    senderEmail: 'harpa.steinunn@verkis.is',
+    senderName: 'Harpa Steinunn Jónsdóttir',
+    senderEmail: 'harpa@verkis.is',
     toRecipients: '[{"name":"Birgir Teitsson"}]',
     subject: 'M-hús - Brunaskýrsla - brunavarnartexti og brunavarnaruppdrættir',
     body: 'Hér eru innsiglaðir uppdrættir.',
@@ -80,8 +80,8 @@ const INBOX = [
     entryId: 'E-3',
     conversationId: 'THREAD-BRUNI',
     receivedAt: MAY_21B,
-    senderName: 'Harpa Steinunn Steingrímsdóttir',
-    senderEmail: 'harpa.steinunn@verkis.is',
+    senderName: 'Harpa Steinunn Jónsdóttir',
+    senderEmail: 'harpa@verkis.is',
     toRecipients: '[{"name":"Birgir Teitsson"}]',
     subject: 'RE: M-hús - Brunaskýrsla - brunavarnartexti og brunavarnaruppdrættir',
     body: 'Viðbót: uppfærð skýrsla fylgir.',
@@ -242,8 +242,8 @@ const world: AssistantWorld = {
   contacts: [],
   observed: [
     {
-      name: 'Harpa Steinunn Steingrímsdóttir',
-      email: 'harpa.steinunn@verkis.is',
+      name: 'Harpa Steinunn Jónsdóttir',
+      email: 'harpa@verkis.is',
       projectIds: [],
       count: 3,
     },
@@ -276,7 +276,7 @@ describe('the Harpa request, exactly as it was asked', () => {
 
     // 1. The person was resolved from the OBSERVED mailbox identity (no contact
     //    row exists — the live case).
-    expect(outcome.resolvedPerson?.email).toBe('harpa.steinunn@verkis.is');
+    expect(outcome.resolvedPerson?.email).toBe('harpa@verkis.is');
     expect(outcome.resolvedPerson?.name).toContain('Harpa Steinunn');
 
     // 2. "m-húsið" was understood as Menningarhús through the definite-article
@@ -287,7 +287,7 @@ describe('the Harpa request, exactly as it was asked', () => {
     expect(outcome.candidates.length).toBeGreaterThan(0);
     const top = outcome.candidates[0].communication;
     expect(top.subject).toContain('brunahólfun');
-    expect(top.senderEmail).toBe('harpa.steinunn@verkis.is');
+    expect(top.senderEmail).toBe('harpa@verkis.is');
 
     // 4. It was stored exactly once, and read back canonically. The search is
     //    BOUNDED: it stops widening as soon as the shortlist is strong, so only
@@ -314,7 +314,7 @@ describe('the Harpa request, exactly as it was asked', () => {
     });
     // The person resolved to an exact mailbox address, and that is what the
     // sender pass used — not a name the mail might spell differently.
-    expect(outcome.strategies.some((s) => s.startsWith('mailbox: from "harpa.steinunn@verkis.is"'))).toBe(true);
+    expect(outcome.strategies.some((s) => s.startsWith('mailbox: from "harpa@verkis.is"'))).toBe(true);
     // And the alias, which the mail does not contain ("M-hús", not "m-húsið"),
     // found nothing on its own — exactly the live defect, visible in the trail.
     expect(outcome.strategies.some((s) => s.includes('alias "m-húsið"') && s.endsWith('→ 0'))).toBe(true);
@@ -328,8 +328,8 @@ describe('the Harpa request, exactly as it was asked', () => {
       identity: {
         state: 'resolved',
         person: {
-          name: 'Harpa Steinunn Steingrímsdóttir',
-          email: 'harpa.steinunn@verkis.is',
+          name: 'Harpa Steinunn Jónsdóttir',
+          email: 'harpa@verkis.is',
           projectIds: [],
           evidence: '',
           source: 'observed',
@@ -380,7 +380,7 @@ describe('the Harpa request, exactly as it was asked', () => {
     const firstMailbox = outcome.strategies.find((s) => s.startsWith('mailbox:'));
     expect(firstMailbox).toContain('around the date you gave');
     // By her resolved ADDRESS, not her name — the identity resolver's whole point.
-    expect(firstMailbox).toContain('harpa.steinunn@verkis.is');
+    expect(firstMailbox).toContain('harpa@verkis.is');
     // The message the user meant is the oldest of the three, and the hint is
     // what pinned the window that reaches it.
     expect(outcome.candidates[0].communication.timestamp).toBe(MAY_20);
@@ -425,8 +425,8 @@ describe('coverage is reported, never inferred', () => {
         bodyText: 'Brunahólfun í kjallara er í lagi.',
         timestamp: MAY_20,
         endTimestamp: null,
-        senderName: 'Harpa Steinunn Steingrímsdóttir',
-        senderEmail: 'harpa.steinunn@verkis.is',
+        senderName: 'Harpa Steinunn Jónsdóttir',
+        senderEmail: 'harpa@verkis.is',
         participants: '[]',
         projectId: PROJECT_ID,
         associationState: 'trusted',
@@ -500,11 +500,11 @@ describe('the provider passes', () => {
   it('most specific first, broadened scope last', () => {
     const passes = buildProviderPasses(
       { person: 'Harpa Steinunn', topic: 'brunahólfun' },
-      { personKeys: ['harpa.steinunn@verkis.is', 'Harpa Steinunn Steingrímsdóttir'] },
+      { personKeys: ['harpa@verkis.is', 'Harpa Steinunn Jónsdóttir'] },
     );
-    expect(passes[0].fromText).toBe('harpa.steinunn@verkis.is');
+    expect(passes[0].fromText).toBe('harpa@verkis.is');
     expect(passes[0].searchText).toBe('brunahólfun');
-    expect(passes[1].fromText).toBe('harpa.steinunn@verkis.is');
+    expect(passes[1].fromText).toBe('harpa@verkis.is');
     expect(passes[1].searchText).toBeUndefined();
     const widened = passes.filter((p) => p.includeArchive);
     expect(widened.length).toBeGreaterThan(0);
@@ -565,8 +565,8 @@ describe('ranking, as arithmetic with named reasons', () => {
   const identity = {
     state: 'resolved',
     person: {
-      name: 'Harpa Steinunn Steingrímsdóttir',
-      email: 'harpa.steinunn@verkis.is',
+      name: 'Harpa Steinunn Jónsdóttir',
+      email: 'harpa@verkis.is',
       projectIds: [],
       evidence: '',
       source: 'observed',
@@ -578,7 +578,7 @@ describe('ranking, as arithmetic with named reasons', () => {
     const ranked = rankCommunications(
       [
         row({ id: 'by-name', senderName: 'Harpa Steinunn' }),
-        row({ id: 'by-email', senderName: 'H. S.', senderEmail: 'harpa.steinunn@verkis.is' }),
+        row({ id: 'by-email', senderName: 'H. S.', senderEmail: 'harpa@verkis.is' }),
       ],
       { identity: identity as any, personQuery: 'Harpa Steinunn' },
     );
@@ -618,7 +618,7 @@ describe('ranking, as arithmetic with named reasons', () => {
     // (Guarding the boundary: search never upgrades meaning; certainty is the
     // analysis layer's job and is validated there.)
     const ranked = rankCommunications(
-      [row({ id: 'x', senderName: 'Harpa Steinunn Steingrímsdóttir', senderEmail: 'harpa.steinunn@verkis.is', subject: 'M-hús' })],
+      [row({ id: 'x', senderName: 'Harpa Steinunn Jónsdóttir', senderEmail: 'harpa@verkis.is', subject: 'M-hús' })],
       {
         identity: identity as any,
         personQuery: 'Harpa Steinunn',
@@ -636,5 +636,46 @@ describe('a provider-only row is honestly marked', () => {
     const p = provisionalRow({ entryId: 'E-1', subject: 'x' } as any);
     expect(String(p.id)).toBe('provider:E-1');
     expect(p.externalId).toBe('E-1');
+  });
+});
+
+describe('the review fixes hold', () => {
+  it('an observed alias is NOT learned from messages that never name the token', async () => {
+    // Two messages found by the person/topic passes do not make a shorthand:
+    // the evidence for an alias is that messages NAME it. The old code counted
+    // placements from every returned message, so a wrong mapping could be
+    // learned permanently (only a user confirmation may move one).
+    const outcome = await search({
+      person: 'Harpa Steinunn',
+      topic: 'brunahólfun',
+      projectAlias: 'GXR', // never appears in any fixture message
+    });
+    expect(outcome.candidates.length).toBeGreaterThan(0);
+    const aliasCalls = invoke.mock.calls.filter((c) => c[0] === 'assistant_alias_upsert');
+    expect(aliasCalls).toHaveLength(0);
+  });
+
+  it('the read-back asks for the EXACT identities it found', async () => {
+    await search({ person: 'Harpa Steinunn', topic: 'brunahólfun' });
+    const readBack = invoke.mock.calls.filter(
+      (c) => c[0] === 'communication_search' && Array.isArray(c[1]?.externalIds) && c[1].externalIds.length > 0,
+    );
+    // The search must not rely on "the newest 200 rows": a wide window can push
+    // a found message below any row limit, which rendered a STORED message as
+    // "not yet on the record".
+    expect(readBack.length).toBeGreaterThan(0);
+    expect(readBack[0][1].externalIds).toContain('E-1');
+  });
+
+  it('a register reference becomes a matching label AND a ledger pass', async () => {
+    const { parseEntityRef } = await import('../lib/assistant/progressiveSearch');
+    expect(parseEntityRef('RFI-031')).toMatchObject({ type: 'rfi', label: 'RFI-031' });
+    expect(parseEntityRef('')).toBeNull();
+
+    const { buildLedgerPasses, resolveClues } = await import('../lib/assistant/progressiveSearch');
+    const resolved = resolveClues({ entityRef: 'RFI-031' }, world);
+    expect(resolved.entity?.label).toBe('RFI-031');
+    const passes = buildLedgerPasses({ entityRef: 'RFI-031' }, resolved);
+    expect(passes.some((p) => p.criteria.text === 'RFI-031')).toBe(true);
   });
 });

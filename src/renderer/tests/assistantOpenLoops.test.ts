@@ -126,7 +126,10 @@ describe('creating loops from validated findings', () => {
       sourceQuote: 'Please confirm the basement compartmentation before Friday.',
       dueAt: 1,
     });
-    expect(upserts[0].dedupeKey).toBe('p-mhus|decision_needed|comm-1');
+    // The key carries a short discriminator of the finding's own excerpt, so
+    // two same-kind obligations in one message stay two rows whose summaries
+    // and quotes agree (the review found the old key collapsing them).
+    expect(upserts[0].dedupeKey.startsWith('p-mhus|decision_needed|comm-1|')).toBe(true);
   });
 
   it('NEVER stores a hedged obligation as a firm one', async () => {
@@ -340,5 +343,116 @@ describe('the dedupe identity is occurrence-scoped', () => {
     expect(a).toBe(openLoopDedupeKey({ projectId: 'p', kind: 'commitment', sourceId: 'c1' }));
     expect(a).not.toBe(openLoopDedupeKey({ projectId: 'p', kind: 'commitment', sourceId: 'c2' }));
     expect(a).not.toBe(openLoopDedupeKey({ projectId: 'q', kind: 'commitment', sourceId: 'c1' }));
+  });
+
+  it('TWO same-kind obligations in one message are two identities', () => {
+    // Without the discriminator they collapsed into a single row whose summary
+    // came from the second finding and whose quoted evidence came from the
+    // first — a chimera the review caught.
+    const first = openLoopDedupeKey({
+      projectId: 'p',
+      kind: 'decision_needed',
+      sourceId: 'c1',
+      evidence: 'Please confirm whether we may use EI60 by Friday.',
+    });
+    const second = openLoopDedupeKey({
+      projectId: 'p',
+      kind: 'decision_needed',
+      sourceId: 'c1',
+      evidence: 'Also decide whether the lift shaft needs a second inspection.',
+    });
+    expect(first).not.toBe(second);
+    // And the SAME finding re-analysed is still the same row.
+    expect(
+      openLoopDedupeKey({
+        projectId: 'p',
+        kind: 'decision_needed',
+        sourceId: 'c1',
+        evidence: 'Please confirm whether we may use EI60 by Friday.',
+      }),
+    ).toBe(first);
+  });
+});
+
+describe('resolution never closes on a DIFFERENT person', () => {
+  const loop2 = (over: Record<string, unknown>) =>
+    ({
+      id: 'loop-x',
+      projectId: 'p-mhus',
+      kind: 'waiting_on',
+      state: 'waiting',
+      summary: 'Waiting for Anna',
+      waitingOnName: 'Anna',
+      ownerName: '',
+      sourceKind: 'communication',
+      sourceId: 'comm-1',
+      sourceAt: REFERENCE,
+      sourceQuote: '',
+      canonicalEntityType: '',
+      canonicalEntityId: '',
+      dedupeKey: 'k',
+      ...over,
+    }) as unknown as AssistantOpenLoop;
+
+  it('"Jóhanna" replying does NOT satisfy a wait on "Anna"', () => {
+    // The substring rule this replaced (`"jóhanna".includes("anna")`) closed a
+    // live obligation when a stranger with a longer name replied, and terminal
+    // loops are never reopened by evidence.
+    const hits = waitingLoopsResolvedBy(
+      [{ ...loop2({}), sourceThreadId: 'T1' }],
+      {
+        threadId: 'T1',
+        senderName: 'Jóhanna Sigurðardóttir',
+        senderEmail: 'johanna@x.is',
+        timestamp: REFERENCE + 1000,
+        communicationId: 'comm-2',
+      },
+    );
+    expect(hits).toHaveLength(0);
+  });
+
+  it('a shortened display name still satisfies the wait', () => {
+    const hits = waitingLoopsResolvedBy(
+      [{ ...loop2({ waitingOnName: 'Harpa Steinunn' }), sourceThreadId: 'T1' }],
+      {
+        threadId: 'T1',
+        senderName: 'Harpa Steinunn Jónsdóttir',
+        senderEmail: 'harpa@verkis.is',
+        timestamp: REFERENCE + 1000,
+        communicationId: 'comm-3',
+      },
+    );
+    expect(hits).toHaveLength(1);
+  });
+});
+
+describe('a canonical DELIVERABLE closes its loop too', () => {
+  it('delivered / approved / cancelled resolve; in progress does not', async () => {
+    const { reconcileLoopsWithCanonicalState } = await import('../lib/assistant/openLoops');
+    const rows: any[] = [
+      {
+        id: 'loop-d1',
+        projectId: 'p',
+        kind: 'follow_up',
+        state: 'open',
+        summary: 'Chase the drawing',
+        canonicalEntityType: 'deliverable',
+        canonicalEntityId: 'del-1',
+      },
+    ];
+    const update = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, args: any) => {
+      if (command === 'assistant_open_loop_list') return rows;
+      if (command === 'deliverable_get') return { id: args.id, title: 'Teikning', status: deliverableStatus };
+      if (command === 'assistant_open_loop_update') return { ...rows[0], state: args.data.state };
+      return update ? update(command, args) : null;
+    });
+    let deliverableStatus = 'in_progress';
+    let resolved = await reconcileLoopsWithCanonicalState('p');
+    expect(resolved).toBe(0);
+    deliverableStatus = 'delivered';
+    resolved = await reconcileLoopsWithCanonicalState('p');
+    expect(resolved).toBe(1);
+    if (update) invoke.mockImplementation(update);
   });
 });

@@ -120,6 +120,11 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
       'create_task', 'update_risk', 'delete_note', 'rename_notebook',
       'link_entities', 'unlink_knowledge_base_from_project', 'send_telegram_message',
       'folder_write_file', 'folder_create_directory', 'folder_delete',
+      // v3.67.0 additions. `resolve_open_loop` mutates persistent assistant
+      // memory while carrying no write prefix — the exact shape this predicate
+      // exists to catch, and the one the review found the sandbox gate missing.
+      'add_bidder', 'log_email', 'reschedule_project', 'sync_calendar',
+      'resolve_open_loop', 'add_project_alias',
     ]) {
       expect(isWriteOperationName(name), name).toBe(true);
     }
@@ -127,7 +132,10 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
 
   it('does not match read tools', async () => {
     const { isWriteOperationName } = await import('../lib/toolExecutor');
-    for (const name of ['list_tasks', 'get_project', 'search_knowledge_base', 'global_search']) {
+    for (const name of [
+      'list_tasks', 'get_project', 'search_knowledge_base', 'global_search',
+      'search_communications', 'list_open_loops',
+    ]) {
       expect(isWriteOperationName(name), name).toBe(false);
     }
   });

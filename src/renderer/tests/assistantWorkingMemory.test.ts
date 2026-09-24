@@ -48,8 +48,8 @@ describe('the focus merges rather than replaces', () => {
       source: 'project',
     });
     await rememberFocus('conv-1', {
-      personName: 'Harpa Steinunn Steingrímsdóttir',
-      personEmail: 'harpa.steinunn@verkis.is',
+      personName: 'Harpa Steinunn Jónsdóttir',
+      personEmail: 'harpa@verkis.is',
       topic: 'brunahólfun í kjallara',
       communicationId: 'comm-1',
       communicationSubject: 'RE: M-hús, brunahólfun í kjallara',
@@ -102,10 +102,13 @@ describe('scope is enforced by the conversation id', () => {
     expect(await loadFocus('conv-1')).toBeNull();
   });
 
-  it('clearing leaves an empty focus, not a broken one', async () => {
-    await rememberFocus('conv-1', { personName: 'Harpa' });
-    await clearFocus('conv-1');
-    expect(await loadFocus('conv-1')).toBeNull();
+  it('clearing is not a tool the assistant has — a focus is replaced, never unset', async () => {
+    // The reviewed release removed `clearFocus`: nothing called it, and a
+    // conversation's focus is corrected by the NEXT resolution (merge, not
+    // reset), so an exported "clear" invited an unreachable recovery path. The
+    // module must not grow it back without a caller.
+    const memory = await import('../lib/assistant/workingMemory');
+    expect('clearFocus' in memory).toBe(false);
   });
 });
 
@@ -113,15 +116,15 @@ describe('the prompt block', () => {
   it('renders pointers and ids — never a paraphrase of the message', async () => {
     await rememberFocus('conv-1', {
       projectName: 'Menningarhús í Skagafirði',
-      personName: 'Harpa Steinunn Steingrímsdóttir',
-      personEmail: 'harpa.steinunn@verkis.is',
+      personName: 'Harpa Steinunn Jónsdóttir',
+      personEmail: 'harpa@verkis.is',
       topic: 'brunahólfun í kjallara',
       communicationId: 'comm-1',
       entities: [{ type: 'rfi', id: 'rfi-31', label: 'RFI-031' }],
     });
     const text = renderFocusForContext(await loadFocus('conv-1'));
     expect(text).toContain('Menningarhús');
-    expect(text).toContain('Harpa Steinunn Steingrímsdóttir');
+    expect(text).toContain('Harpa Steinunn Jónsdóttir');
     expect(text).toContain('[id:comm-1]');
     expect(text).toContain('brunahólfun');
     expect(text).toContain('rfi:rfi-31');

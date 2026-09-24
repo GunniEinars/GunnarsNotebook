@@ -76,11 +76,10 @@ import {
 } from './calendarSense';
 import { reviewCommunicationsNow, renderReviewNow } from './communications/reviewNow';
 import { ingestInboxMessages } from './communications/sync';
-// `providerSearch.ts` is no longer called from here: the progressive search
-// owns provider retrieval now (it widens deterministically and reports
-// coverage). The module itself stays — `searchProviderMailbox` is still the
-// bounded single-pass reader the e2e suite drives, and a second caller must not
-// grow a second policy.
+// Provider retrieval has ONE implementation: `assistant/progressiveSearch`.
+// The older single-pass `communications/providerSearch.ts` was deleted with
+// this release — it encoded the 90-day one-shot policy the live failure
+// disproved, and leaving it beside the new search is how two policies drift.
 import {
   progressiveCommunicationSearch,
   renderSearchOutcome,
@@ -89,6 +88,9 @@ import {
 import { loadFocus, rememberFocus } from './assistant/workingMemory';
 import { listOpenLoops, resolveOpenLoop } from './assistant/openLoops';
 import { rememberAlias } from './assistant/projectAliases';
+// The ONE strict ISO-day parser. It round-trips the parsed date back through
+// its fields, so `2026-02-31` is REFUSED instead of silently becoming 3 March.
+import { parseIsoDay } from './calendarSense';
 import { formatDate, formatTime } from './dateFormat';
 import { isOpenTask, isCompletedTask } from './taskStatus';
 import { formatCurrency } from './currencyFormat';
@@ -5726,13 +5728,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // a different question. `untilDate` becomes the END of its day, so
           // "until 2026-09-30" includes everything that happened on the 30th.
           const DAY_MS = 86_400_000;
+          // Shared with check_calendar / sync_calendar. A second parser here had
+          // weaker validation: `2026-02-31` rolled over to 3 March while the
+          // comment above promised a refusal.
           const parseDay = (raw: unknown): number | null | undefined => {
             if (raw === undefined || raw === null || String(raw).trim() === '') return undefined;
-            const text = String(raw).trim();
-            const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-            if (!iso) return null;
-            const start = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]), 0, 0, 0, 0).getTime();
-            return Number.isFinite(start) ? start : null;
+            return parseIsoDay(String(raw));
           };
           const scSince = parseDay(scArgs.sinceDate);
           const scUntilRaw = parseDay(scArgs.untilDate);
@@ -5844,7 +5845,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (scConversationId) {
             const topCandidate = scOutcome.candidates[0]?.communication;
             const topIsCanonical = topCandidate && !String(topCandidate.id).startsWith('provider:');
-            const resolvedProjectId = scProjectId ?? scOutcome.resolvedProjects[0]?.id;
+            // Only a UNIQUE project becomes the durable focus. When the clues
+            // named several, the search deliberately refuses to choose; writing
+            // one of them as the conversation's project for 12 h would hand
+            // every follow-up a project the user never settled on.
+            const resolvedProjectId =
+              scProjectId ?? (scOutcome.resolvedProjects.length === 1 ? scOutcome.resolvedProjects[0].id : undefined);
             const resolvedProjectName = scOutcome.resolvedProjects.find((p) => p.id === resolvedProjectId)?.name;
             await rememberFocus(scConversationId, {
               projectId: resolvedProjectId,
@@ -5985,6 +5991,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             context,
           );
           if (!rpaProjectRes.ok) return { content: rpaProjectRes.message, metadata: { notApplied: true } };
+          // A Frozen or Closed project is not managed — and that includes
+          // learning a new shorthand pointing at it. Same gate as every other
+          // project-keyed write (`resolve_open_loop` in this release); aliases
+          // on such projects are READ, never extended.
           if (!rpaProjectRes.id) {
             return {
               content:
@@ -5993,6 +6003,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               metadata: { notApplied: true },
             };
           }
+          // A Frozen or Closed project is not managed — and that includes
+          // learning a new shorthand pointing at it. Same gate as every other
+          // project-keyed write in this release; aliases on such projects are
+          // READ, never extended.
+          const rpaBlock = await blockMutationForProjectId(rpaProjectRes.id);
+          if (rpaBlock) return { content: rpaBlock.content, metadata: rpaBlock.metadata };
           let rpaProjectName = '';
           try {
             const projectRow = await ipc.project.get(rpaProjectRes.id);

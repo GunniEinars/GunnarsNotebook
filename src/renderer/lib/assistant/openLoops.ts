@@ -46,6 +46,7 @@
  */
 
 import { ipc } from '../ipc';
+import { tauriAdapter } from '../tauriAdapter';
 import type { AssistantOpenLoop } from '../bindings';
 import { appWarn } from '../../store/useLogStore';
 import type { CommunicationFinding, Certainty } from '../communications/types';
@@ -56,6 +57,8 @@ import { resolveCommunicationDate } from '../communications/dates';
 import { isAwaitingResponse } from '../rfiStatus';
 import { isTerminalStatus } from '../taskStatus';
 import { isClosedRisk } from '../riskStatus';
+import { isOpenDeliverable } from '../registerStatus';
+import { personNamesLikelySame } from './identity';
 
 /** The bounded kind vocabulary — mirrors the Rust constraint exactly. */
 export type OpenLoopKind =
@@ -81,14 +84,20 @@ export const OPEN_LOOP_KINDS: readonly OpenLoopKind[] = [
 
 export type OpenLoopState = 'open' | 'waiting' | 'blocked' | 'deferred' | 'resolved' | 'superseded';
 
-export const OPEN_LOOP_STATES: readonly OpenLoopState[] = [
-  'open',
-  'waiting',
-  'blocked',
-  'deferred',
-  'resolved',
-  'superseded',
-];
+/**
+ * The states a PERSON (through `resolve_open_loop`) may set, and therefore the
+ * enum the tool schema spreads rather than retypes.
+ *
+ * `waiting` and `blocked` are the finding's own vocabulary — they describe what
+ * the evidence says — so a user does not set them by hand; `superseded` belongs
+ * to the supersession path. A hand-typed enum in `toolSchemas` is exactly how
+ * the register schemas came to advertise values no page could render.
+ *
+ * (The full six-state vocabulary lives in Rust, which is the table's owner;
+ * this constant is the USER-facing subset the schema needs, so there is no
+ * second full copy to drift.)
+ */
+export const OPEN_LOOP_USER_STATES = ['resolved', 'deferred', 'open'] as const;
 
 /** Terminal, and NOT the inverse of open: `deferred` is live-but-held. */
 export const OPEN_LOOP_TERMINAL_STATES: readonly OpenLoopState[] = ['resolved', 'superseded'];
@@ -193,13 +202,27 @@ export interface UpsertOpenLoopInput {
  * The dedupe identity. Occurrence-scoped on purpose: the same evidence is one
  * row however often it is analysed, and the same obligation stated in a NEW
  * message is honestly a new occurrence.
+ *
+ * The `discriminator` (a short, normalised slice of the finding's own excerpt)
+ * is what keeps TWO same-kind obligations inside ONE message as two rows whose
+ * summaries and quotes agree; without it they collapsed into one row whose
+ * summary came from the second finding and whose evidence came from the first.
  */
 export function openLoopDedupeKey(input: {
   projectId?: string;
   kind: OpenLoopKind;
   sourceId: string;
+  /** The finding's excerpt, when two same-kind loops must stay distinct. */
+  evidence?: string;
 }): string {
-  return [input.projectId ?? '', input.kind, input.sourceId].join('|');
+  const discriminator = input.evidence
+    ? String(input.evidence)
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40)
+    : '';
+  return [input.projectId ?? '', input.kind, input.sourceId, discriminator].join('|');
 }
 
 export async function upsertOpenLoop(input: UpsertOpenLoopInput): Promise<AssistantOpenLoop | null> {
@@ -295,6 +318,7 @@ export async function createLoopsFromFindings(input: {
         projectId: communication.projectId ?? undefined,
         kind: loop.kind,
         sourceId: communication.id,
+        evidence: row.evidence,
       }),
     });
     if (stored) created.push(stored);
@@ -331,12 +355,11 @@ export function waitingLoopsResolvedBy(
       // And genuinely LATER than the request: an earlier message in the thread
       // did not answer anything.
       if (Number(l.sourceAt) > 0 && arrival.timestamp <= Number(l.sourceAt)) return false;
-      const waited = (l.waitingOnName ?? '').toLowerCase().trim();
-      if (!waited) return false;
-      // The waited-on party is named; the arrival comes from someone whose name
-      // contains it (or vice versa, for a shortened display name).
-      const sender = arrival.senderName.toLowerCase().trim();
-      return waited.length >= 3 && sender.length >= 3 && (sender.includes(waited) || waited.includes(sender));
+      const waited = (l.waitingOnName ?? '').trim();
+      if (waited.length < 3 || arrival.senderName.trim().length < 3) return false;
+      // Token equality via the identity module — NEVER substring containment,
+      // which resolves a wait on "Anna" when "Jóhanna" replies in the thread.
+      return personNamesLikelySame(waited, arrival.senderName);
     })
     .map((l) => ({ loop: l, evidenceId: arrival.communicationId }));
 }
@@ -372,6 +395,22 @@ export async function reconcileLoopsWithCanonicalState(projectId?: string): Prom
         const row = await ipc.risk.get(id);
         terminal = !!row && isClosedRisk(row as unknown as { status: string });
         label = `risk "${(row as any)?.title ?? id}" is ${(row as any)?.status}`;
+      } else if (type === 'deliverable') {
+        // `deliverable` is a first-class EntityType and loop creation stores it
+        // verbatim — without this branch a deliverable-linked loop stayed open
+        // for ever after `delivered`/`approved`/`cancelled`, contradicting the
+        // module's own contract.
+        const row = (await tauriAdapter.invoke<any>('deliverable_get', { id })) as any;
+        terminal = !!row && !isOpenDeliverable({ status: String(row.status ?? '') });
+        label = `deliverable "${row?.title ?? id}" is ${row?.status}`;
+      } else {
+        // An entity kind this reconciler cannot judge is NOT a silent pass —
+        // the loop stays open (safe), but the omission is visible in the log.
+        appWarn('[Assistant]', 'Open-loop reconciliation does not know this entity type', {
+          loopId: loop.id,
+          entityType: type,
+        });
+        continue;
       }
     } catch {
       // A row that cannot be read is NOT evidence of completion.
