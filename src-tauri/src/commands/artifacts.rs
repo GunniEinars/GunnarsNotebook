@@ -113,6 +113,12 @@ pub const ARTIFACT_ENTITY_TYPES: &[&str] = &[
     "contact",
     "cost_estimate",
     "source",
+    // The project itself. `contextBuilder` records the project row in every
+    // source manifest (the document is grounded in its project), and a link to
+    // the project is meaningful in a brief. Its absence here made every
+    // Atlas-created artifact refuse with "source manifest entry 1 names an
+    // unknown source type" — caught by the native Part 28, not by a fixture.
+    "project",
 ];
 
 pub const ARTIFACT_SOURCE_TYPES: &[&str] = &["source", "communication", "note"];

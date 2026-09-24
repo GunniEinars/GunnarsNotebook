@@ -52,7 +52,11 @@ export type EntityType =
   | 'note'
   | 'contact'
   | 'cost_estimate'
-  | 'source';
+  | 'source'
+  // The project itself — `contextBuilder` records the project row in every
+  // source manifest. Kept in step with `ARTIFACT_ENTITY_TYPES` in
+  // `src-tauri/src/commands/artifacts.rs`, which is the last gate.
+  | 'project';
 
 export type SourceType = 'source' | 'communication' | 'note';
 
@@ -199,6 +203,7 @@ const ENTITY_TYPES: ReadonlySet<string> = new Set<EntityType>([
   'contact',
   'cost_estimate',
   'source',
+  'project',
 ]);
 
 export function isEntityType(value: unknown): value is EntityType {

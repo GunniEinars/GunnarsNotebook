@@ -295,7 +295,9 @@ async function navigateToProject(driver, projectId, projectName) {
 
 // ── Scenario assertions helper ──────────────────────────────────────────
 let failures = [];
+let assertionCount = 0;
 function check(scenario, condition, message) {
+  assertionCount += 1;
   if (!condition) {
     failures.push(`[${scenario}] ${message}`);
     console.error(`[atlas-e2e]   \u274c ${scenario}: ${message}`);
@@ -2688,7 +2690,242 @@ async function main() {
     }, 60000, 'app UI did not mount within 60s');
     console.log('[atlas-e2e] UI mounted \u2713\n');
 
-    const scenarios = [
+    // ════════════════════════════════════════════════════════════════════════
+// Part 28 — the artifact workspace (3.69.0). The whole journey through the REAL
+// controls: a project chat request creates a structured work product, the
+// Notebook workspace lists and opens it, a manual edit autosaves, and Publish
+// produces a real branded DOCX, files it in the project's document library and
+// records the publication — with the artifact read back.
+async function scenarioArtifactWorkspace(driver) {
+  const scenario = 'Part 28 — artifact workspace: create, edit, publish';
+  const project = await invoke(driver, 'project_create', {
+    data: { name: 'E2E Atlas — Artifact Project', status: 'active' },
+  });
+  const kb = await invoke(driver, 'knowledgebase_create', {
+    data: { name: 'E2E Artifact KB', description: 'e2e' },
+  });
+  await invoke(driver, 'project_link_knowledge_base', { projectId: project.id, knowledgeBaseId: kb.id });
+
+  await navigateToProject(driver, project.id, project.name);
+  await openAtlasPanel(driver);
+
+  // ── 1. Atlas creates the work product from a project-chat request ──────
+  await fakeReset();
+  await fakeQueue(
+    'Building the plan now.\n```action\n' +
+      JSON.stringify({
+        name: 'create_artifact',
+        args: {
+          projectId: project.id,
+          title: 'E2E — Framkvæmdaáætlun',
+          artifactType: 'execution_plan',
+          blocks: [
+            { id: 'h1', type: 'heading', level: 1, text: 'Prework' },
+            { id: 'p1', type: 'paragraph', text: 'Kanna aðstæður fyrir niðurrif.' },
+            { id: 'c1', type: 'checklist', items: [{ id: 'i1', text: 'Panta steypu', checked: false }] },
+          ],
+        },
+      }) +
+      '\n```',
+    'The draft is ready.'
+  );
+  await sendChatMessage(driver, 'Búðu til framkvæmdaáætlun fyrir þetta verkefni');
+
+  const replyText = await lastAssistantMessageText(driver).catch(() => '');
+  const created = (await invoke(driver, 'artifact_list', { projectId: project.id })) || [];
+  if (!created.length) {
+    console.log(`[atlas-e2e] Part 28 diagnostics: reply was "${String(replyText).slice(0, 300)}"`);
+    console.log(`[atlas-e2e] Part 28 diagnostics: artifact_list returned ${JSON.stringify(created).slice(0, 200)}`);
+  }
+  const artifact = created.find((a) => String(a.title).includes('E2E — Framkvæmdaáætlun'));
+  check(scenario, !!artifact, 'the work product exists in the right project');
+  if (!artifact) return;
+  check(scenario, artifact?.artifactType === 'execution_plan', 'the artifact type was honoured');
+  check(scenario, artifact?.currentRevisionNumber === 1, 'it starts at revision 1');
+
+  const detail = await invoke(driver, 'artifact_get', { id: artifact.id });
+  check(scenario, Array.isArray(detail?.revision?.blocks) && detail.revision.blocks.length === 3,
+    'the structured blocks round-trip — not a text blob');
+  check(scenario, detail?.revision.blocks.some((b) => b.type === 'checklist'), 'the checklist survived the write');
+
+  // ── 2. The workspace opens it through the real UI ─────────────────────
+  await driver.executeScript(`window.location.hash = '#/notebook';`);
+  await sleep(1200);
+  const tab = await driver.findElements(By.css('[data-testid="nb-artifacts-tab"]'));
+  check(scenario, tab.length === 1, 'the Notebook has a work-product tab');
+  await driver.executeScript(
+    `document.querySelector('[data-testid="nb-artifacts-tab"]').click();`
+  );
+  await sleep(900);
+  const rows = await driver.findElements(By.css('[data-testid="artifact-list-item"]'));
+  check(scenario, rows.length >= 1, 'the workspace lists the project\'s work products');
+  await driver.executeScript(`document.querySelector('[data-testid="artifact-list-item"]').click();`);
+  await sleep(900);
+  const blocks = await driver.findElements(By.css('[data-testid="artifact-block"]'));
+  check(scenario, blocks.length >= 1, 'opening it renders the structured blocks');
+
+  // ── 3. A manual edit autosaves into the current revision ──────────────
+  const paragraph = await driver.findElements(By.css('[data-testid="artifact-block"][data-block-type="paragraph"] textarea'));
+  if (paragraph.length) {
+    await paragraph[0].click();
+    await driver.executeScript(
+      `const t = document.querySelector('[data-testid="artifact-block"][data-block-type="paragraph"] textarea');
+       const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+       setter.call(t, 'Kanna aðstæður fyrir niðurrif og loka af vinnusvæðinu.');
+       t.dispatchEvent(new Event('input', { bubbles: true }));`
+    );
+    await sleep(2500); // autosave debounce is 1.5s
+    const afterEdit = await invoke(driver, 'artifact_get', { id: artifact.id });
+    const revisionsAfterEdit = await invoke(driver, 'artifact_revision_list', { artifactId: artifact.id });
+    const editedText = (afterEdit?.revision?.blocks || []).find((b) => b.type === 'paragraph')?.text || '';
+    check(scenario, editedText.includes('loka af vinnusvæðinu'),
+      'the human edit persisted — one artifact, no separate "AI draft"');
+    check(scenario, afterEdit?.summary?.currentRevisionNumber === 1,
+      `typing is not a revision: autosave updates the current one in place (got revision ${afterEdit?.summary?.currentRevisionNumber}, ${(revisionsAfterEdit || []).length} revision rows)`);
+  } else {
+    check(scenario, false, 'the paragraph editor was not reachable');
+  }
+
+  // ── 4. Publish: real bytes, real library file, real record, read back ──
+  const publishButton = await driver.findElements(By.css('[data-testid="artifact-publish"]'));
+  check(scenario, publishButton.length === 1, 'the workspace offers Publish');
+  const tPublishStart = Date.now();
+  await driver.executeScript(`document.querySelector('[data-testid="artifact-publish"]').click();`);
+  let publishMs = 0;
+  for (let i = 0; i < 40; i++) {
+    await sleep(250);
+    const seen = await invoke(driver, 'artifact_publication_list', { artifactId: artifact.id });
+    if (seen && seen.length) {
+      publishMs = Date.now() - tPublishStart;
+      break;
+    }
+  }
+
+  const publications = (await invoke(driver, 'artifact_publication_list', { artifactId: artifact.id })) || [];
+  check(scenario, publications.length === 1, 'exactly one publication was recorded');
+  check(scenario, publications[0]?.documentRevision === '01', 'the first formal document is revision 01');
+  check(scenario, publications[0]?.revisionNumber === 1, 'it is linked to the artifact revision it rendered');
+  check(scenario, Number(publications[0]?.bytes || 0) > 5000, 'real DOCX bytes were produced');
+
+  // ── Phase 16 timing, measured in the built app ─────────────────────────
+  const tIpcCreate = Date.now();
+  const timingArtifact = await invoke(driver, 'artifact_create', {
+    data: {
+      projectId: project.id,
+      title: 'E2E — Tímatökun',
+      artifactType: 'checklist',
+      blocks: [{ id: 'h1', type: 'heading', level: 1, text: 'Tímatökun' }],
+    },
+  });
+  const ipcCreateMs = Date.now() - tIpcCreate;
+  const tIpcRevise = Date.now();
+  await invoke(driver, 'artifact_update', {
+    data: {
+      id: timingArtifact.summary.id,
+      blocks: [{ id: 'h1', type: 'heading', level: 1, text: 'Tímatökun — endurskoðuð' }],
+      changeSummary: 'Timing probe',
+    },
+  });
+  const ipcReviseMs = Date.now() - tIpcRevise;
+  console.log(
+    `[atlas-e2e] Part 28 timing: publish(incl. DOCX render + library + record + read-back) ${publishMs}ms · artifact_create IPC ${ipcCreateMs}ms · artifact_update(revision) IPC ${ipcReviseMs}ms`
+  );
+
+  const afterPublish = await invoke(driver, 'artifact_get', { id: artifact.id });
+  check(scenario, afterPublish?.summary?.status === 'published', 'the artifact reads back as published');
+  check(scenario, afterPublish?.summary?.publishedDocumentId === publications[0]?.documentId,
+    'the artifact is linked to the document that was filed');
+
+  const library = await invoke(driver, 'knowledgebase_list_library_files', { knowledgeBaseId: kb.id });
+  const files = Array.isArray(library) ? library : library?.files || [];
+  check(scenario, files.length >= 1, 'the document file is on disk in the project library');
+  const verified = await driver.findElements(By.css('[data-verified="true"]'));
+  check(scenario, verified.length >= 1, 'publishing produced a verified confirmation');
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// Part 29 — canonical action extraction from an artifact (3.69.0, Journey 4).
+// The document's text authorises NOTHING; the user's request does. The app
+// computes which actions are missing, creates exactly those, and a repeat run
+// creates zero.
+async function scenarioArtifactActionExtraction(driver) {
+  const scenario = 'Part 29 — create the missing tasks from a document';
+  const project = await invoke(driver, 'project_create', {
+    data: { name: 'E2E Atlas — Extraction Project', status: 'active' },
+  });
+
+  // One of the three actions already has a task; two are new.
+  await invoke(driver, 'task_create', {
+    data: { projectId: project.id, title: 'Panta steypu fyrir þakkant', status: 'todo' },
+  });
+
+  const artifact = await invoke(driver, 'artifact_create', {
+    data: {
+      projectId: project.id,
+      title: 'E2E — Gátlisti framkvæmdar',
+      artifactType: 'checklist',
+      blocks: [
+        { id: 'h1', type: 'heading', level: 1, text: 'Aðgerðir' },
+        {
+          id: 'c1',
+          type: 'checklist',
+          items: [
+            { id: 'i1', text: 'Panta steypu fyrir þakkant', checked: false },
+            { id: 'i2', text: 'Staðfesta steypumót við brunahólfun', checked: false },
+            { id: 'i3', text: 'Tryggja öryggi á vinnusvæði', checked: false },
+          ],
+        },
+      ],
+    },
+  });
+  check(scenario, artifact?.summary?.id, 'the fixture artifact exists');
+
+  await navigateToProject(driver, project.id, project.name);
+  await openAtlasPanel(driver);
+
+  // The preview is READ-ONLY — it computes the difference and creates nothing.
+  await fakeReset();
+  await fakeQueue(
+    'Checking.\n```action\n' +
+      JSON.stringify({ name: 'extract_artifact_actions', args: { id: artifact.summary.id } }) +
+      '\n```',
+    'Here is what I found.'
+  );
+  await sendChatMessage(driver, 'Hvaða aðgerðir eru í gátlistanum?');
+  const before = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+  check(scenario, before.length === 1, 'the read-only extraction created nothing');
+
+  // The write half: only the MISSING ones.
+  await fakeReset();
+  await fakeQueue(
+    'Creating them.\n```action\n' +
+      JSON.stringify({ name: 'create_artifact_tasks', args: { id: artifact.summary.id } }) +
+      '\n```',
+    'Done.'
+  );
+  await sendChatMessage(driver, 'Búðu til verkþætti fyrir aðgerðirnar sem vantar');
+  const afterCreate = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+  const titles = afterCreate.map((t) => String(t.title));
+  check(scenario, afterCreate.length === 3, `exactly the two missing tasks were created (now ${afterCreate.length})`);
+  check(scenario, titles.some((t) => t.includes('Staðfesta steypumót')), 'the first missing action became a task');
+  check(scenario, titles.some((t) => t.includes('Tryggja öryggi')), 'the second missing action became a task');
+  const duplicates = titles.filter((t) => t.includes('Panta steypu'));
+  check(scenario, duplicates.length === 1, 'the already-represented action was NOT duplicated');
+
+  // Repeat: zero additional.
+  await fakeReset();
+  await fakeQueue(
+    'Checking again.\n```action\n' +
+      JSON.stringify({ name: 'create_artifact_tasks', args: { id: artifact.summary.id } }) +
+      '\n```',
+    'Nothing further.'
+  );
+  await sendChatMessage(driver, 'Búðu til verkþætti fyrir aðgerðirnar sem vantar');
+  const afterRepeat = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+  check(scenario, afterRepeat.length === 3, 'a repeat run creates ZERO additional tasks');
+}
+
+const scenarios = [
       ['Part 4 — active-project read', scenarioActiveProjectRead],
       ['Part 5 — project-scoped create', scenarioProjectScopedCreate],
       ['Part 6 — update by human reference', scenarioUpdateByReference],
@@ -2715,9 +2952,19 @@ async function main() {
       ['Part 25 — Project Pulse: read-only cross-register review, grounded refs, weekly schedule', scenarioProjectPulse],
       ['Part 26 — verified confirmations: app-generated styling, unforgeable by prose (3.69.0)', scenarioVerifiedConfirmation],
       ['Part 27 — write authority envelope: one named target cannot fan out (3.69.0)', scenarioWriteEnvelope],
+      ['Part 28 — artifact workspace: create from chat, edit, real publish (3.69.0)', scenarioArtifactWorkspace],
+      ['Part 29 — create the missing tasks from a document, then zero (3.69.0)', scenarioArtifactActionExtraction],
     ];
 
-    for (const [label, fn] of scenarios) {
+    // A debugging seam: `GNN_E2E_ONLY` runs the scenarios whose label contains
+    // the substring, so one part can be re-run in ~90s instead of the full
+    // suite. Deliberately a substring of the LABEL, never an index — an index
+    // silently selects a different scenario when the list changes.
+    const only = process.env.GNN_E2E_ONLY;
+    const selected = only ? scenarios.filter(([label]) => label.includes(only)) : scenarios;
+    if (only) console.log(`[atlas-e2e] GNN_E2E_ONLY="${only}" -> ${selected.length} scenario(s)`);
+
+    for (const [label, fn] of selected) {
       console.log(`[atlas-e2e] --- ${label} ---`);
       await fn(driver);
       console.log('');
@@ -2726,7 +2973,7 @@ async function main() {
     if (failures.length > 0) {
       throw new Error(`${failures.length} assertion(s) failed:\n  - ${failures.join('\n  - ')}`);
     }
-    console.log(`[atlas-e2e] \u2705 ATLAS E2E SUITE PASSED — ${scenarios.length} scenarios, real desktop app, real IPC/SQLite/prompt-assembly/target-resolution/claimCheck, deterministic model boundary only.`);
+    console.log(`[atlas-e2e] \u2705 ATLAS E2E SUITE PASSED — ${scenarios.length} scenarios, ${assertionCount} assertions, real desktop app, real IPC/SQLite/prompt-assembly/target-resolution/claimCheck, deterministic model boundary only.`);
   } catch (err) {
     hardFailure = err;
     console.error('\n[atlas-e2e] \u274c ATLAS E2E SUITE FAILED:', err?.message || err);

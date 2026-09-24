@@ -1,9 +1,29 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.68.1
+**Version:** 3.69.0
 **Last Updated:** 2026-09-24
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · unit suite **2,790 passed across 158 files** (5 skipped) · Rust **163/163** (`cargo test --skip export_bindings --test-threads=1`, 6 ignored drills) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,348 standing `no-explicit-any` warnings) · schema v39 · release build via `build.ps1` from commit `1f6b724` → `gunnars-notebook.exe` (24.8 MB) + NSIS installer `Gunnars Notebook_3.68.1_x64-setup.exe` · **native on the built 3.68.1 binary: lifecycle acceptance 39/0, smoke 54/0, 24-scenario Atlas suite 213/0, model picker 35/0, working day 36/0, real-mailbox acceptance 17/17 (read-only, cold start, no date given)** · DeepSweep 204 canonical findings, 0 requiring review
+**Build Readiness:** ✅ TypeScript 0 errors · unit suite **2,929 passed across 170 files** (5 skipped) · Rust **171/171** (`cargo test --skip export_bindings --test-threads=1`, 7 ignored drills incl. the v40 real-database migration drill run against a COPY) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,376 standing `no-explicit-any` warnings) · schema **v40** · release build via `build.ps1` → `gunnars-notebook.exe` + NSIS installer `Gunnars Notebook_3.69.0_x64-setup.exe` · **native on the built 3.69.0 binary: Atlas suite 28 scenarios / 0 failures (Parts 26-29 new: verified-confirmation styling, write-authority fan-out guard, artifact workspace with a real branded DOCX publish, task-extraction convergence)** · DeepSweep 1,530 canonical findings, 0 requiring review
+
+> **v3.69.0 (2026-09-24) — the Atlas project workspace: the user describes the outcome; Atlas routes the capability.**
+> New in this release: durable STRUCTURED work products (execution plans, meeting minutes, risk
+> reviews, checklists) with stable block ids, tables as rows and cells, addressable checklist items,
+> recoverable revisions and a source manifest of the project records each revision was grounded in.
+> A capability router (`atlasRuntime/capability.ts`) decides — before inference — whether a request is
+> a chat answer, a review of rough material, an artifact to create or edit, a publication, a canonical
+> register write or a retrieval, so the user is never asked "which page would you like?". The model
+> edits through a bounded patch vocabulary and never regenerates a document to change one section; a
+> large edit is computed by the app and shown as a PREVIEW the user applies. Artifact content is NOT
+> canonical truth: entity links store ids and resolve live labels, and "create the missing tasks"
+> created exactly 2 of 3 with a repeat run creating zero. Publishing renders the branded Verkís DOCX
+> from the structured document, files it in the project's document library and records the
+> publication against the exact revision it rendered — read back before anything is announced
+> (266 ms in the built app). Schema v40 adds `artifacts`, `artifact_revisions` and
+> `artifact_publications`. Phase 0 closed four authority gaps first: an answer-centred false-claim
+> check, the write authority envelope, typed conversation history (a correction is never replayed as
+> the model's own prose) and app-generated verified confirmations that model prose cannot forge.
+> Details: `docs/BUILD_STATUS.md`, `CLAUDE.md` → 3.69.0 and
+> `docs/ATLAS_ARTIFACT_ARCHITECTURE.md`.
 
 > **v3.68.1 (2026-09-24) — lifecycle controls that work, parked projects set aside, reasoning models bounded.**
 > 3.68.0: the Freeze/Close dialogs no longer vanish (they were rendered inside a menu that unmounts);

@@ -4208,3 +4208,167 @@ none fell back to Gemini. The slowest calls left are the provider's generation s
 **Gates (3.68.1):** tsc 0 · 2,790 unit tests passed (5 skipped, 158 files) · Rust 163/163 (6 ignored)
 · eslint 0 errors · `lint:ps1` 17 clean · native on the built binary: lifecycle 39/0, smoke 54/0,
 Atlas 24 scenarios 213/0, model picker 35/0, working day 36/0, real mailbox 17/17.
+
+---
+
+## 3.69.0 — the Atlas project workspace: one assistant, one work product, one publishing path
+
+The release the product was missing. Until now Atlas could READ everything and
+WRITE registers, run the autonomous loop, search the mailbox — and could not
+produce a project work product. "Biddu til framkvæmdaáætlun" became prose in
+chat or a note, because the app had two homes for content and neither fit: a
+Notebook source is something the app READS, and `notes` is a flat text blob
+replaced whole on every save. There is now a third thing: a durable, STRUCTURED
+artifact with revisions, provenance and a formal Verkís document at the end of
+it. And the user never has to know which of the three they wanted.
+
+**THE ROUTING INVARIANT.** The user describes an OUTCOME; the application
+chooses the capability. `atlasRuntime/capability.ts` routes a request to one of
+`answer_in_chat | review_source_material | create_artifact | edit_artifact |
+publish_artifact | create_canonical_records | update_canonical_records |
+search_project_knowledge`. Deterministic linguistics settle what a regex can
+settle (a durable work-product noun, a publish phrase, structural editing
+language, the artifact type); the model keeps the genuinely semantic part — the
+CONTENT. The router EXECUTES NOTHING: its decision becomes a live-context
+instruction ("this is a durable work product — create it with `create_artifact`,
+do NOT ask which page"), a tool-subset signal and a surface hint.
+
+What it must never do, and is tested against: ask "which page would you like?".
+A question ABOUT a report stays an answer; "add a task" stays a canonical
+create; an unclassifiable message does not guess. The UI surface is CONTEXT,
+never authority — an open artifact resolves "edit this", and never authorises a
+write to a different one.
+
+**THE ARTIFACT DOMAIN (schema v40).** Three tables and the split is load-
+bearing: `artifacts` (identity + lifecycle), `artifact_revisions` (one row per
+coherent edit — the CURRENT document is a row here, so compare/restore are the
+same read as the current read and cannot drift), `artifact_publications` (the
+formal documents rendered FROM a revision, with the DERIVED label "01"/"02").
+Blocks have stable ids; tables are rows and cells; checklist items are
+addressable. Structure is validated in Rust on every write and in TypeScript
+before the call — an invalid document is refused with a reason, never stored.
+A restore APPENDS a revision reproducing the older one; history is never
+destroyed. Autosave updates the current revision (typing is not a revision).
+
+**CONTENT IS NOT CANONICAL TRUTH.** An entity link stores `(type, id)` and the
+display label resolves from the live register, so an artifact cannot become a
+stale shadow register. A sentence in a plan creates nothing. `ACTIONS` are
+derived deterministically (`lib/artifacts/actionExtraction.ts`): the document's
+text authorises nothing, the USER's request does (the 0B envelope), and even
+then the outcome is a preview. A repeat run creates zero, because the first
+run's tasks match — the property that stops the duplicate-row failure this
+codebase has paid for twice.
+
+**THE EDIT ENGINE IS APP-OWNED.** The model never regenerates a document to
+change one section. `lib/artifacts/editOps.ts` is a bounded patch vocabulary
+(insert_blocks, replace_block, replace_section, move_block, delete_block,
+update_table, append_table_rows, update_checklist_item, link_entity, set_title),
+every operation naming blocks by id. A patch naming a missing block is refused
+AS A WHOLE. Moving a heading moves its SECTION (computed before the splice, so
+content is never orphaned). Large edits are computed by the APP
+(`assessEditSize`) and returned as a PREVIEW with `notApplied`; the user applies
+them from `ArtifactEditPreview`, which requires the base revision to be
+unchanged — applying a stale proposal would silently undo somebody's edit.
+
+**FIVE MODEL-FACING CAPABILITIES, no block-level API:** `list_artifacts`,
+`read_artifact`, `create_artifact`, `edit_artifact`, `publish_artifact`, plus
+`extract_artifact_actions` / `create_artifact_tasks`. Every handler reads back
+what it wrote. The tools are ordinary writes: the sandbox, the review-turn veto,
+the project lifecycle gate and the 0B write envelope all apply unchanged, and
+`writePredicate` learned `edit_` and `publish_` so they are classified as writes
+the day they exist.
+
+**PUBLISHING REUSES THE PROFESSIONAL PATH.** The same Verkís logo, the same navy
+livery and print conventions as the change-order documents, the `docx` library
+for real bytes, `writeLibraryFile` + `addDocument` for the project document
+library, and an `artifact_publications` row tying document to revision. The
+file name carries the title AND the new document revision, so a prior formal
+revision is never overwritten. The flow reads the artifact back before it
+announces anything. It deliberately does NOT use `saveAs`/`<a download>` — found
+while auditing this surface, that path is a WebView2 no-op (the Tilkynning docx
+export still uses it; recorded, not fixed here).
+
+**PROVENANCE IS WRITTEN.** `contextBuilder` retrieves what each artifact TYPE
+needs (tasks, risks, RFIs, deliverables, meetings, calendar, open loops, linked
+documents), bounded per section and per bundle, every actionable row carrying
+its id, and the revision stores what it drew from as a source manifest — which
+is what makes "why is this here?" answerable. An unresolvable link still
+renders (a deleted row is information), and a missing value renders as
+`Óstaðfest`, never as a blank that reads like a fact.
+
+**PHASE 0 (done first, because authority had to be closed before it widened):**
+
+- **0A — false-claim detection is ANSWER-centred.** It used to be gated on the
+  user's turn classification, so a question that classified as `read` ("Hvað
+  gerðist með RFI-031?") could hide "Ég lokaði henni". `atlasRuntime/claims.ts`
+  is a bilingual action taxonomy; every answer is inspected, and a claim is
+  cleared only by app evidence (this turn's applied writes, earlier verified
+  writes in the same conversation, the Activity ledger). State descriptions
+  ("RFI-031 er lokuð"), offers, questions, conditionals and advice stay excluded
+  — precision is tested as hard as detection, because a guard that cries wolf
+  gets switched off.
+- **0B — the write authority envelope.** One named target authorises its
+  register and its kind, and nothing else. A close-shaped request can no longer
+  reach `create_rfi` (the 3.50.0 incident). Compound or unclassifiable requests
+  WIDEN to unrestricted, and a write to a row the user QUOTED is in authority
+  even when the title classifies elsewhere — widening is what keeps the guard
+  from starving legitimate work.
+- **0C — typed conversation history.** A claim correction is its own
+  `claim_correction` entry: visible, persisted, auditable, and excluded from
+  every model-history build, because a model reading its own correction treats
+  it as an outstanding task. Verified confirmations and refusals ARE replayed.
+- **0D — verified confirmations are unforgeable.** The line is constructed from
+  a tool result that passed `wasApplied()` and travels on response metadata; the
+  UI renders it with `data-verified` from that channel only. A model writing
+  "✓ Task created" gets plain prose — and a correction, because that is a claim.
+
+**THE WORKSPACE** is a new Notebook tab: outline, block editors, checklist
+toggles, table cell editing, autosave, a named "Vista útgáfu", revision history
+with view/restore, a sources drawer and Publish. The Notebook chat receives the
+open artifact as surface context, so "move section 4 above section 3" edits what
+is on screen.
+
+**NOT DONE, AND DELIBERATELY:** no artifact tool is in
+`AUTONOMOUS_TOOL_WHITELIST` — the unattended loop may read a work product but
+never authors one; `publish_artifact` is cloud-only on local (rendering and
+filing a formal document is a long multi-step write, and a failed publish is
+worse than "ask me on the cloud model"); there is no revision-per-keystroke and
+no collaborative merge.
+
+**Invariants added (see the numbered list above):** 1 user describes outcomes /
+Atlas routes; 2 no destination question when the intent is clear; 3 the current
+surface is context, not authority; 4 artifact content is not canonical truth;
+5 canonical changes go through the existing authority; 6 artifact edits are
+writes; 7 model prose is never a verified confirmation; 8 verified confirmations
+are app-generated only; 9 false-claim detection is response-claim based; 10 a
+single-item request may not fan out; 11 a correction is visible but not model
+prose; 12 artifact revisions are recoverable; 13 the human and Atlas edit the
+same artifact; 14 Yfirferð stays intake, not shadow truth; 15 the professional
+format is app-owned; 16 one Atlas identity and executor; 17 Frozen/Closed/
+unreadable project policy applies to artifact writes.
+
+**Gates (3.69.0):** tsc 0 · unit suite green (see BUILD_STATUS for the count) ·
+Rust artifacts tests + the real-database v40 migration drill · native Atlas
+suite with Parts 26-29 · `lint:ps1` clean · release build on the built binary.
+
+---
+
+## 3.69.0 INVARIANTS (standing, same force as §0's list)
+
+16. The user describes outcomes; Atlas routes capabilities (`atlasRuntime/capability.ts`).
+17. No destination question when the intent is clear — ask only on real ambiguity.
+18. The current UI surface is CONTEXT, never authority.
+19. Artifact content is NOT canonical project truth; entity links resolve live labels.
+20. Canonical project changes go through the existing authority — there is no second writer.
+21. Artifact edits are writes (`edit_` and `publish_` are write prefixes).
+22. Model prose is never a verified confirmation.
+23. Verified confirmations are app-generated only (`metadata.verifiedConfirmations`, `data-verified`).
+24. False-claim detection is RESPONSE-claim based, not command-intent based.
+25. A single-item request may not silently fan out (`writeEnvelope.ts`).
+26. A `claim_correction` is visible and persisted but never replayed as model prose.
+27. Artifact revisions are recoverable; restore APPENDS; autosave is not a revision.
+28. The human and Atlas edit the SAME artifact — no separate AI draft.
+29. Yfirferð stays intake, not shadow truth; document text authorises nothing.
+30. The professional document format is app-owned (Verkís livery, pagination, escaping, `Óstaðfest`).
+31. One Atlas identity and one executor cover artifacts too — no second assistant, agent or memory.
+32. Frozen / Closed / unreadable policy applies to artifact writes exactly as to `create_rfi`.

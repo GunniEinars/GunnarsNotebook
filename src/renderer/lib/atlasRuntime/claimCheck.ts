@@ -225,16 +225,37 @@ function normaliseRef(ref: string): string {
  * CLASS — the app verified that this tool applied, and the row it touched is not
  * knowable from the call; refusing that evidence would correct true statements.
  */
+/**
+ * Does the evidence vouch for this claim?
+ *
+ * Two standards, because the two kinds of evidence answer different questions.
+ *
+ * **This turn's applied writes** vouch for the ACTION: the app verified that
+ * this tool applied during this very turn, so a claim of that family is true
+ * unless it names a row the write demonstrably did not touch (the reference
+ * rule below).
+ *
+ * **Earlier writes in the conversation** vouch for the ROW, and are held to a
+ * stricter standard. The first version let any applied write of the family clear
+ * a reference-less claim, and the native suite caught what that meant in a long
+ * conversation: a task update from ten turns ago silently vouched for "Done — I
+ * have closed RFI …" on a fresh fabricated claim. So a conversation record
+ * clears only when the claim's own text — or the user's turn that the claim
+ * answers — names the same reference, or shares a subject word with what was
+ * written, or when the conversation contains exactly ONE distinct write tool
+ * (an unambiguous antecedent: "did you update it?" after one update).
+ */
 function claimHasEvidence(
   claim: DetectedClaim,
   claimRefs: string[],
-  evidence: AppliedWriteRecord[]
+  evidence: AppliedWriteRecord[],
+  responseWords: Set<string>
 ): boolean {
-  for (const record of evidence) {
-    // A READ never vouches for a write. `list_rfis` has no write prefix and
-    // `writeFamilyOf` would otherwise fall through to its widest family
-    // ("update"), letting the live third attempt — which ran `list_rfis` twice
-    // and changed nothing — clear a "done, updated" claim.
+  const turnRecords = evidence.filter((r) => (r.source ?? 'turn') === 'turn');
+  const earlierRecords = evidence.filter((r) => (r.source ?? 'turn') !== 'turn');
+
+  // 1. This turn's writes, by family.
+  for (const record of turnRecords) {
     if (!isWriteTool(record.tool)) continue;
     if (!claim.accepts.includes(writeFamilyOf(record.tool))) continue;
     if (claimRefs.length === 0) return true;
@@ -242,7 +263,51 @@ function claimHasEvidence(
     if (recordRefs.length === 0) return true;
     if (claimRefs.some((r) => recordRefs.includes(normaliseRef(r)))) return true;
   }
+
+  // 2. Earlier writes: the reference must agree.
+  for (const record of earlierRecords) {
+    if (!isWriteTool(record.tool)) continue;
+    if (!claim.accepts.includes(writeFamilyOf(record.tool))) continue;
+    if (claimRefs.length === 0) continue;
+    const recordRefs = (record.refs ?? []).map(normaliseRef).filter(Boolean);
+    if (recordRefs.length === 0) continue;
+    if (claimRefs.some((r) => recordRefs.includes(normaliseRef(r)))) return true;
+  }
+
+  // 3. Earlier writes: a shared subject word is evidence of the same row.
+  // The WHOLE answer is compared, not the matched phrase: "I closed the
+  // steypumót item." carries its subject in the sentence, and the claim phrase
+  // is only "I closed".
+  if (claimRefs.length === 0) {
+    const claimWords = responseWords;
+    for (const record of earlierRecords) {
+      if (!isWriteTool(record.tool)) continue;
+      if (!claim.accepts.includes(writeFamilyOf(record.tool))) continue;
+      for (const ref of record.refs ?? []) {
+        if (subjectWords(ref).some((w) => claimWords.has(w))) return true;
+      }
+    }
+
+    // 4. Exactly one distinct write tool in the conversation: the antecedent is
+    // unambiguous, so "yes, I updated it" is cleared by it.
+    const distinctWriteTools = new Set(earlierRecords.filter((r) => isWriteTool(r.tool)).map((r) => r.tool));
+    if (distinctWriteTools.size === 1) {
+      const [onlyTool] = [...distinctWriteTools];
+      if (claim.accepts.includes(writeFamilyOf(onlyTool))) return true;
+    }
+  }
+
   return false;
+}
+
+/** Content words for the subject-overlap test. */
+function subjectWords(text: string): string[] {
+  return String(text ?? '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 5)
+    .map((w) => w.replace(/(?:anna|inni|aði|að|na|ar|ir|um|s|u|i|a|t)$/u, ''));
 }
 
 export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
@@ -329,7 +394,8 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
   // A completed-change claim is the worse failure, so it is tested first. The
   // first UNSUPPORTED completion claim decides the verdict; a supported one does
   // not silence an unsupported one elsewhere in the same answer.
-  const unsupported = claims.find((c) => !claimHasEvidence(c, anchorsFor(c), evidence));
+  const responseWords = new Set(subjectWords(text));
+  const unsupported = claims.find((c) => !claimHasEvidence(c, anchorsFor(c), evidence, responseWords));
   if (unsupported) {
     return {
       fabricated: true,

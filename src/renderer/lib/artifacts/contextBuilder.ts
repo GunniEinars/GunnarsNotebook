@@ -314,10 +314,15 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
 
   // ── Documents in the linked notebook: what the project knows ────────────
   if (wants(['execution_plan', 'rfi_review', 'project_brief', 'freeform_professional', 'risk_review'])) {
-    const linked = await safeInvoke<any[]>('project:getLinkedKnowledgeBases', { projectId: input.projectId });
-    const kbId = Array.isArray(linked) && linked.length ? (linked[0].knowledgeBaseId ?? linked[0].knowledge_base_id ?? linked[0].id) : null;
+    // `id` is the PROJECT id here — the command's own parameter name. (Passing
+    // `projectId` silently returns nothing.)
+    const linked = await safeInvoke<any[]>('project_get_linked_knowledge_bases', { id: input.projectId });
+    const kbId =
+      Array.isArray(linked) && linked.length
+        ? (linked[0].id ?? linked[0].knowledgeBaseId ?? linked[0].knowledge_base_id)
+        : null;
     if (kbId) {
-      const docs = await safeInvoke<any[]>('knowledgebase:listDocuments', { id: kbId });
+      const docs = await safeInvoke<any[]>('knowledgebase_list_documents', { id: kbId });
       if (Array.isArray(docs)) {
         const rows = docs.slice(0, 15);
         sections.push({

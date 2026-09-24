@@ -141,7 +141,7 @@ const R = (id: RegisterId, groupKeys: string[], patterns: RegExp[]): RegisterSpe
  */
 export const REGISTERS: RegisterSpec[] = [
   R('project', ['project'], [/verkefn/iu, /\bprojects?\b/i]),
-  R('task', ['task'], [/(?<!\p{L})verkþát/iu, /(?<!\p{L})verkþæt/iu, /\btasks?\b/i, /\bto-?dos?\b/i]),
+  R('task', ['task', 'artifact_task'], [/(?<!\p{L})verkþát/iu, /(?<!\p{L})verkþæt/iu, /\btasks?\b/i, /\bto-?dos?\b/i]),
   R('calendar', ['event', 'check_calendar', 'sync_calendar'], [
     /dagatal/iu,
     // Icelandic declines: fundur/fundinn/fundi/fundir/fundum/funda. The old

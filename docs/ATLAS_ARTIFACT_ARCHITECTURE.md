@@ -1,8 +1,11 @@
 # Atlas Project Workspace â€” Artifact Architecture
 
-> Phase 1 audit for the 3.69.0 build. Written BEFORE implementation, against the
-> actual 3.68.1 tree â€” every claim below was read from source, not assumed.
-> Status: audit + plan. Implementation follows in phases 3-10.
+> Phase 1 audit for the 3.69.0 build, written BEFORE implementation against the
+> actual 3.68.1 tree. Â§1â€“Â§5 are the audit and the plan as they stood; Â§6 is the
+> AS-BUILT record, written after the implementation and the gates. Where the two
+> differ, Â§6 is the truth.
+
+> Status: audit + plan (Â§1â€“Â§5) and as-built record (Â§6).
 
 ## Why this document exists
 
@@ -162,3 +165,105 @@ Publishing must therefore never use that pattern â€” it writes through
    deterministic (Phase 10) and reuses the VerkÃ­s livery.
 6. **No schema change without the drill.** v40 ships with the backup drill
    re-run against a copy of the real database (Phase 18).
+
+## 6. AS BUILT (3.69.0)
+
+### 6.1 Schema v40 — three tables
+
+| Table | Columns | Notes |
+|---|---|---|
+| `artifacts` | id, project_id (FK ? projects, CASCADE), title, artifact_type, status, template_key, current_revision_id, current_revision_number, published_document_id, created_by, created_at, updated_at | lifecycle + identity; index `(project_id, updated_at DESC)` |
+| `artifact_revisions` | id, artifact_id (FK, CASCADE), revision_number, title, blocks_json, change_summary, source_manifest, created_by, created_at, UNIQUE(artifact_id, revision_number) | the CURRENT document is a row here |
+| `artifact_publications` | id, artifact_id (FK, CASCADE), revision_id, revision_number, document_revision, document_id, knowledge_base_id, format, file_name, library_path, content_sha256, bytes, created_at | the DERIVED label ('01', '02') |
+
+All three are dumped by the backup automatically (coverage is derived from `sqlite_master`) and restored additively.
+
+### 6.2 Block model (as built)
+
+`src/renderer/lib/artifacts/blocks.ts` — ten block types, every one with a stable
+`id`: `heading` (level 1-3), `paragraph`, `bullet_list`, `numbered_list`,
+`checklist` (items addressable, optional owner/dueDate), `table` (columns +
+rows of cells), `callout` (info|warning|attention), `divider`,
+`entity_reference` (entityType + entityId + note), `source_reference`
+(sourceType + sourceId + note). `validateBlocks` refuses duplicate ids, empty
+headings/items, ragged tables and unknown link types. `outlineOf` derives
+sections from heading levels; `blocksToPlainText` is the model's read view.
+
+### 6.3 Revision model (as built)
+
+- `artifact_create` writes revision 1.
+- `artifact_update` APPENDS a revision (the recoverable edit).
+- `artifact_autosave` updates the CURRENT revision in place (typing is not a
+  revision) — the editor uses it.
+- `artifact_revision_restore` APPENDS a revision reproducing the older one and
+  records `Restored revision N` as its summary; history is never destroyed.
+- `artifact_revision_list` returns summaries; `artifact_revision_get` reads one.
+
+### 6.4 Entity and source model (as built)
+
+An `entity_reference` stores `(entityType, entityId)` only. `resolveEntityLabels`
+(in `renderModel.ts`) resolves display labels from the live registers through the
+existing `*_get` commands, capped and failure-tolerant: an unresolvable link
+still renders (a deleted row is information). The revision's `source_manifest`
+is written by `contextBuilder` from the sections it actually drew on, and is what
+the workspace Sources drawer and the published document's source note read.
+
+### 6.5 Status (as built)
+
+`draft` | `published` | `archived` — deliberately independent of the project
+lifecycle. `artifact_publication_record` moves an artifact to `published`;
+`artifact_set_status` changes it; an unknown value is REFUSED, never coerced.
+
+### 6.6 Tools (as built)
+
+Advertised on cloud AND local: `list_artifacts`, `read_artifact`,
+`create_artifact`, `edit_artifact`, `extract_artifact_actions`,
+`create_artifact_tasks`. Cloud-only: `publish_artifact`. None is in
+`AUTONOMOUS_TOOL_WHITELIST` — the unattended loop may read a work product but
+never authors one, and never publishes. Low-level block mutation stays
+app-owned: the model speaks the bounded patch vocabulary of §6.7.
+
+### 6.7 Edit engine (as built)
+
+`insert_blocks`, `replace_block`, `replace_section`, `move_block`,
+`delete_block`, `update_table`, `append_table_rows`, `update_checklist_item`,
+`link_entity`, `set_title`. Any invalid operation refuses the WHOLE patch. A
+heading moved alone takes its section. `assessEditSize` marks a patch large when
+it replaces =6 blocks, deletes =4, inserts =12, moves =3, links =6, or touches
+more than half the document — a large patch returns `notApplied` with
+`metadata.artifactEditPreview`, and `ArtifactEditPreview` applies it only when
+the base revision is unchanged.
+
+### 6.8 Publishing (as built)
+
+`publishArtifact` ? `buildRenderModel` (live entity labels, `Óstaðfest` markers)
+? branded DOCX (`docx` library: Verkís logo in the header, navy headings,
+page-numbered footer, meta table with project/type/revision/date) ? project
+document library (`writeLibraryFile`) ? `knowledge_base_documents` row
+(`metadata.artifact*`) ? `artifact_publications` row with the derived label ?
+READ BACK the artifact and verify the link ? only then a verified confirmation.
+HTML for the print path is `renderVerkisHtml`; Markdown for the byte renderers is
+`renderVerkisMarkdown`. Formats actually produced and stored: **DOCX**. The
+change-order style hand-built OOXML path was studied and deliberately not copied;
+the one thing taken from it is the logo and livery. `saveAs`/`<a download>` are
+never used (WebView2 no-op).
+
+### 6.9 Workspace (as built)
+
+`components/artifacts/ArtifactWorkspace.tsx` (list + editor + header actions),
+`ArtifactRevisionHistory.tsx` (view/restore), `ArtifactEditPreview.tsx` (apply a
+proposed large edit), `Sources` drawer in the workspace. Notebook gains an
+**Artifacts** tab; it passes the open artifact to `EnhancedChatPanel` as
+`surfaceArtifactId`, which forwards it to `processMessageStream` and thence into
+every tool call's context. Nothing else changed in Notebook: sources, the guide,
+the studio, the results panel and the chat are untouched.
+
+### 6.10 What was NOT built, deliberately
+
+- No artifact tool in the autonomous whitelist (read-only there).
+- No local `publish_artifact` (cloud-only; local stays honest and says so).
+- No collaborative merge, no revision-per-keystroke, no comments/threads.
+- No second document renderer: the Verkís livery and print conventions are the
+  existing ones, and the DOCX builder is the only new rendering code.
+- The Rust `jobs`/`execute_crud_action` path (>50 KB CatchUp) is untouched and
+  still exists; artifact tools are not reachable from it.

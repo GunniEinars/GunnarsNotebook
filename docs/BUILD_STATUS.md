@@ -1,9 +1,94 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-24
-**Version:** 3.68.1
+**Version:** 3.69.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **2,790 passed across 158 files** (5 skipped) · Rust **163/163** (`cargo test --skip export_bindings --test-threads=1`, 6 ignored drills) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,348 standing `no-explicit-any` warnings) · schema v39 · release build via `build.ps1` from commit `1f6b724` → `gunnars-notebook.exe` (24.8 MB) + NSIS installer `Gunnars Notebook_3.68.1_x64-setup.exe` · **native on the built 3.68.1 binary: lifecycle acceptance 39/0, smoke 54/0, 24-scenario Atlas suite 213/0, model picker 35/0, working day 36/0, real-mailbox acceptance 17/17 (read-only, cold start, no date given)** · DeepSweep 204 canonical findings, 0 requiring review
+**Status:** ✅ TypeScript 0 errors · unit suite **2,929 passed across 170 files** (5 skipped) · Rust **171/171** (`cargo test --skip export_bindings --test-threads=1`, 7 ignored drills including the v40 real-database migration drill, run separately against a COPY) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,376 standing `no-explicit-any` warnings) · schema **v40** · release build via `build.ps1` → `gunnars-notebook.exe` + NSIS installer `Gunnars Notebook_3.69.0_x64-setup.exe` · **native on the built 3.69.0 binary: Atlas suite 28 scenarios 0 failures — including Parts 26-29, the verified-confirmation styling, the write-authority fan-out guard, the artifact workspace with a real branded DOCX publish, and create-the-missing-tasks convergence** · DeepSweep 1,530 canonical findings, 0 requiring review (`docs/deepsweep-ledger-2026-09-24-atlas-workspace.csv`)
+
+---
+
+## v3.69.0 (2026-09-24)
+
+# The Atlas project workspace: one assistant, one work product, one publishing path
+
+The release the product was missing. Atlas could READ everything and WRITE registers, and could not
+produce a project work product: "Biddu til framkvæmdaáætlun" became chat prose or a flat note. There
+is now a durable, STRUCTURED artifact — blocks with stable ids, revisions that compare and restore, a
+source manifest, and a formal Verkís document at the end of it — and the user never has to know
+whether what they wanted was a note, a source or an artifact.
+
+**Phase 0 first, because authority must be closed before it widens:**
+
+- **0A — the claim check is ANSWER-centred.** It was gated on the user's turn classification, so a
+  question that classified as `read` ("Hvað gerðist með RFI-031?") could hide "Ég lokaði henni".
+  `atlasRuntime/claims.ts` is a bilingual action taxonomy over sentences; state descriptions
+  ("RFI-031 er lokuð"), offers, questions, conditionals and advice stay excluded. Evidence decides:
+  this turn's applied writes, earlier verified writes in the same conversation, or the Activity
+  ledger. A later refinement found in the native suite: an unrelated write from twenty turns ago must
+  not vouch for a fresh claim, so conversation evidence is held to the reference/subject-overlap
+  standard and a single-antecedent rule.
+- **0B — the write authority envelope.** "Lokaðu RFI-900" authorises that register and that kind, and
+  nothing else: the executor refuses a `create_risk`, a second register, or the opposite kind, and the
+  resolved row must match the reference the user named. Compound or unclassifiable requests WIDEN
+  (a task title containing "teikningar" must not make a task update unauthorised — the native suite
+  caught exactly that over-refusal).
+- **0C — typed history.** A correction is its own `claim_correction` entry: visible, persisted,
+  auditable, and excluded from every model-history build. Verified confirmations and refusals ARE
+  replayed.
+- **0D — verified confirmations.** `✓ Task created — E2E-VERIFIED — Raunveruleg` is constructed from a
+  tool result that passed `wasApplied()` and rendered from response metadata with `data-verified`.
+  Model prose wearing "✓ Document published" gets no styling — and a correction, because it is a
+  claim.
+
+**The artifact domain (schema v40).** `artifacts` (identity + lifecycle), `artifact_revisions` (one
+row per coherent edit; the current document is a row here, so compare/restore are the same read as the
+current read and cannot drift), `artifact_publications` (the formal documents rendered FROM a
+revision, with the DERIVED label "01"/"02"). Blocks have stable ids; tables are rows and cells;
+checklist items are addressable. Structure is validated in Rust and in TypeScript; an invalid document
+is refused with a reason. A restore APPENDS; history is never destroyed. Autosave updates the current
+revision — typing is not a revision, proven natively.
+
+**Content is not canonical truth.** An entity link stores `(type, id)`; labels resolve from the live
+register. A sentence in a plan creates nothing. `actionExtraction.ts` derives the action items and
+matches them against real rows — "create the missing tasks" created exactly 2 of 3 and a repeat run
+created **0** (native Part 29).
+
+**Five model-facing capabilities, no block-level API.** `list_artifacts`, `read_artifact`,
+`create_artifact`, `edit_artifact` (a bounded patch vocabulary; a patch naming a missing block is
+refused AS A WHOLE; a heading moves with its section), `publish_artifact` (cloud-only),
+`extract_artifact_actions`, `create_artifact_tasks`. Large edits are computed by the APP and returned
+as a PREVIEW (`metadata.artifactEditPreview`) that the user applies; applying requires the base
+revision to be unchanged.
+
+**Publishing reuses the professional path.** The Verkís logo, the navy livery, the `docx` library for
+real bytes, `writeLibraryFile` + `addDocument` for the project document library, and a publication row
+tying document to revision. The file name carries the title AND the new document revision. The flow
+reads the artifact back before it announces anything. Measured in the built app: **publish 266 ms**
+(incl. DOCX render + library write + document row + record + read-back), artifact create 10 ms,
+revision 7 ms.
+
+**Two real bugs found by building the acceptance, not by a fixture:**
+
+- `contextBuilder` emitted `project` as a source-manifest type that the validator did not know, so
+  EVERY Atlas-created artifact refused with "source manifest entry 1 names an unknown source type".
+- `publish.ts` called `project_get_linked_knowledge_bases` with `projectId` when the command takes
+  `id`, so every publish created a new "Skjöl — …" knowledge base instead of filing into the
+  project's own — found by the native harness listing the library it had linked and finding nothing.
+
+**Document QA on real files.** Six document shapes (2-3 page, 12-section, wide 7-column table, 90-row
+multi-page table, 60-checkbox checklist, mixed narrative/table/entity) are generated through the real
+renderer and inspected as OOXML: A4 geometry, symmetric 2 cm margins, header with the logo
+relationship, footer with real PAGE/NUMPAGES fields, rectangular tables, checkbox runs, Icelandic
+intact, `Óstaðfest` where a value is missing, live entity labels, and no executable markup in the
+print path. Output: `%TEMP%/gn-artifact-qa/`.
+
+**Gates:** tsc 0 · 2,929 unit tests passing (5 skipped, 171 files) · Rust 171 passing (7 ignored) ·
+eslint 0 errors · `lint:ps1` 17 clean · v40 migration drill on a COPY of the real 50 MB database
+(2 projects / 84 tasks / 35 RFIs / 38 notes / 30 communications, zero row loss, re-init idempotent) ·
+native Atlas suite 28 scenarios / 0 failures on the built binary · DeepSweep 1,530 findings, 0
+requiring review.
+
+Details: `CLAUDE.md` → 3.69.0 · architecture: `docs/ATLAS_ARTIFACT_ARCHITECTURE.md`.
 
 ---
 

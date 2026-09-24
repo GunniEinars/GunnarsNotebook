@@ -113,8 +113,13 @@ async function loadLogo(): Promise<{ bytes: Uint8Array; width: number; height: n
 }
 
 function sanitiseFileName(name: string): string {
+  // Path separators, Windows-reserved characters and control characters. Built
+  // from char codes rather than a literal range so the linter can see there is
+  // no stray control character in the source.
+  const controlChars = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(31)}]`, 'g');
   return String(name ?? '')
-    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '')
+    .replace(/[\\/:*?"<>|]/g, '')
+    .replace(controlChars, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 120);
@@ -380,9 +385,17 @@ function bytesToBase64(bytes: Uint8Array): string {
 /** The project's document library — the linked knowledge base, or one created
  * for the purpose (and linked) when the project has none. */
 async function libraryKbFor(projectId: string, projectName: string): Promise<{ id: string; created: boolean }> {
-  const linked = await tauriAdapter.invoke<any[]>('project_get_linked_knowledge_bases', { projectId }).catch(() => []);
+  // `project_get_linked_knowledge_bases` takes `id` (the PROJECT id) — not
+  // `projectId`. Passing the wrong key threw, the catch below quietly treated
+  // the project as having no library, and EVERY publish created a new
+  // "Skjöl — …" knowledge base instead of filing into the project's own. The
+  // native Part 28 caught it by listing the library it had linked and finding
+  // nothing; no unit fixture would have.
+  const linked = await tauriAdapter
+    .invoke<any[]>('project_get_linked_knowledge_bases', { id: projectId })
+    .catch(() => []);
   if (Array.isArray(linked) && linked.length) {
-    const id = linked[0].knowledgeBaseId ?? linked[0].knowledge_base_id ?? linked[0].id;
+    const id = linked[0].id ?? linked[0].knowledgeBaseId ?? linked[0].knowledge_base_id;
     if (id) return { id, created: false };
   }
   const kb = await tauriAdapter.invoke<any>('knowledgebase_create', {
