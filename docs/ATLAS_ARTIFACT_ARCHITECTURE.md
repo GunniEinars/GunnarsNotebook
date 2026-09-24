@@ -1,0 +1,164 @@
+# Atlas Project Workspace — Artifact Architecture
+
+> Phase 1 audit for the 3.69.0 build. Written BEFORE implementation, against the
+> actual 3.68.1 tree — every claim below was read from source, not assumed.
+> Status: audit + plan. Implementation follows in phases 3-10.
+
+## Why this document exists
+
+The product goal is that the user describes an OUTCOME and Atlas chooses the
+capability, the destination and the artifact type. That is only possible if the
+surfaces already exist and are reusable. This audit answers, concretely:
+
+1. What does Notebook / Yfirferð / the document engine ACTUALLY store and render
+   today?
+2. What can be reused without a second implementation?
+3. What does not exist and must be built?
+
+## 1. What exists (verified in source)
+
+### 1.1 Notebook — sources, not documents
+
+| Thing | Where | What it is |
+|---|---|---|
+| Route | `src/renderer/App.tsx:260` → `pages/Notebook.tsx` (1694 lines) | Knowledge-base workbench |
+| KB table | `knowledge_bases` (database.rs:578) | `id, name, description, created_at, updated_at` |
+| Sources | `knowledge_base_documents` (database.rs:587) | `id, knowledge_base_id, name, content, type, metadata, timestamps` |
+| Project link | `project_knowledge_bases` (database.rs:599) | Many-to-many link table |
+| Ingest | `assets` / `asset_text` / `chunks` / `chunk_embeddings` / `ingest_jobs` | Uploaded files → extracted text → embedded chunks |
+| Upload | `knowledgebase_upload_file` (knowledge.rs:545), `knowledgebase_add_document` (:100) | Adds a source row; the worker writes extracted text back |
+| Query | `knowledgebase_query` (:1090), `knowledgebase_semantic_search` (:1981) | Retrieval over chunks/legacy text |
+| Library files | `knowledgebase_write_library_file` (:3923) | Writes bytes to `{app_data_dir}/library/{kbId}/{name}` |
+| Existing doc record | `create_document` tool (toolExecutor.ts:4399) | `renderDocumentBytes` → library file → `addDocument` row with `metadata.generated:true` |
+
+**There is no notebook-page / artifact concept.** The `notes` table is the
+separate Notes feature (`/notes`); `doc_notes` is a dormant per-asset summary
+table with no renderer consumer. A Notebook "document" is a SOURCE (something
+read), never a work product (something authored).
+
+### 1.2 Yfirferð = the Catch-Up page
+
+| Thing | Where |
+|---|---|
+| Route / label | `App.tsx:261` `/catchup` → `pages/CatchUp.tsx` (2094 lines); is/nav.json `"/catchup": "Yfirferð"` |
+| Input | Component state: free text + attachments. **Not durable** |
+| Attachments | Auto-KB "Catch-Up Inbox" via `dialog:parseAndUploadFile`; indexed through `ragService.indexDocument` |
+| Classification | `lib/catchup/contentClassifier.ts` → project_documentation / meeting_notes / mixed / unknown |
+| Extraction | `catchup/index.ts` routing: local handler (`LocalCatchUpHandler`) or cloud (`CloudCatchUpHandler`) |
+| Write path (≤50 KB) | `toolExecutor.execute` with `{ aiSource: 'CatchUp' }`, confidence ≥ 0.75 auto-executes, below goes to a review queue |
+| Write path (>50 KB) | Rust `job:create` → `process_job_background` → `execute_crud_action` — **a second executor in `commands/settings.rs`**, predating the one-assistant work |
+| Durability | The model is told to save the full text as a `Catch-Up: <date>` note; the summary also goes to the attached folder. The input itself is not stored. |
+
+### 1.3 The professional document engine
+
+Two independent halves exist, and they do not share a render model:
+
+| Path | Implementation | Output | Branding |
+|---|---|---|---|
+| Tilkynning print | `components/changeorder/ChangeNotificationPrint.ts` → `printHtmlReport` (iframe print) | A4 HTML, `@page { margin: 0mm }`, navy `#1e3a5f`, Segoe UI, Verkís logo PNG | Logo from `src/renderer/assets/verkis-logo.png` |
+| Tilkynning Word | `components/changeorder/ChangeNotificationDocx.ts` — hand-built OOXML via JSZip, letterhead + footer + logo | `.docx` bytes | Same logo, embedded as `media/image1.png` |
+| Hand-over | `lib/handoverService.ts` (1270+ lines) — full HTML with cover, contents index, 15 register sections | HTML → print (PDF via the print dialog) | Segoe UI, `#1e293b`, tables, `no-break` boxes |
+| Generic bytes | `lib/browserDocGenerator.ts` `renderDocumentBytes(title, content, format)` — jsPDF / `docx` lib / XLSX / MD from **Markdown** | real bytes for 4 formats | none (plain) |
+| Save paths | `knowledgebase_generateDocument` (native Save dialog, caller-supplied bytes); `knowledgebase:writeLibraryFile` + `addDocument` (library + searchable source) | | |
+
+**Known defect found during this audit (not in scope, recorded):**
+`exportChangeNotificationDocx` finishes with `saveAs(blob, …)` from `file-saver`,
+i.e. `<a download>`, which AGENTS.md documents as a silent no-op in WebView2.
+Publishing must therefore never use that pattern — it writes through
+`writeLibraryFile` / `knowledgebase_generateDocument` and verifies the result.
+
+### 1.4 Project document storage
+
+- Files: `{app_data_dir}/library/{kbId}/` (sanitised names).
+- Records: a `knowledge_base_documents` row per generated file, with
+  `metadata.generated`, `metadata.format`, `metadata.libraryPath`, `metadata.bytes`.
+- There is **no revision lineage** on a file: writing `Name.pdf` twice replaces
+  the bytes and creates/keeps a source row. Version history is a property of the
+  cost-estimate feature (`cost_estimates`), not of documents generally.
+
+### 1.5 Atlas safety primitives (3.68.1 + Phase 0 of this build)
+
+- ONE executor: `toolExecutor.execute()`, reached from chat, the autonomous loop,
+  Telegram via `renderer_bridge`, proposals and CatchUp.
+- ONE prompt identity: `buildAtlasChatPrompt` / `buildAtlasLoopPrompt` /
+  `buildAtlasAgentPrompt`.
+- `checkTurnClaim` (Phase 0A: answer-centred, evidence-based).
+- `deriveWriteEnvelope` / `checkWriteAuthority` (Phase 0B: one named target may
+  not fan out).
+- `historySemantics` (Phase 0C: `claim_correction` never replayed).
+- `buildVerifiedConfirmation` + `VerifiedConfirmations` (Phase 0D: styling is
+  app-only, `data-verified`).
+- Project lifecycle authority (`projectAuthority`, `blockMutationForProjectId`),
+  `resolveWriteTarget` / `resolveRegisterTarget`, `wasApplied()`.
+
+## 2. What will be reused (no second implementation)
+
+| Capability | Reused as |
+|---|---|
+| `toolExecutor` | Every Artifact tool goes through it; the envelope, lifecycle gate, sandbox and `wasApplied` all apply unchanged |
+| Project resolution | `preflightProject` / `projectScope` / `namedProject` — Artifact tools are project-scoped writes |
+| Prompt assembly | `buildAtlasChatPrompt` only; the artifact list is part of the tool catalogue, generated from `toolSchemas.ts` |
+| Tool catalogue | `renderToolCatalog` from `toolSchemas.ts` (local + cloud) |
+| Claim check + confirmations | Phase 0 machinery, unchanged — Artifact tools are writes and earn verified lines |
+| Notebook sources | `knowledgebase_*` commands and `ragService` for grounding and for filing published files |
+| Yfirferð | `lib/catchup/*` extraction, the review-queue contract, `aiIntegration` — Artifact material is derived from an existing review, never a parallel one |
+| Document engine | The handout/print conventions (`@page 0`, body margin, `no-break`, tables) and the Verkís logo/livery from `ChangeNotificationPrint.ts`; `printHtmlReport` for the immediate print; `writeLibraryFile` for the durable file |
+| Project document library | `knowledge_base_documents` rows with `metadata.generated` + library path |
+| Activity ledger | `recordAtlasActivity` (one writer) for Artifact lifecycle events that deserve an Inbox/feed entry |
+| Backup/restore | Derived from `sqlite_master` — new tables are covered automatically; only the drill and `handoverCoverage` need updating |
+
+## 3. Gaps that must be built
+
+1. **A durable structured work product does not exist.** Sources are read-only
+   documents; Notes are flat text. Nothing stores authored sections, tables,
+   checklists, entity references or revisions. → Phase 3.
+2. **No artifact workspace.** Notebook has no editor for an authored document;
+   the only "editor" surface is the Notes page (plain text). → Phase 4.
+3. **No structured edit engine.** Model edits today are whole-string updates
+   (`note_update` replaces content). There is no block identity, no patch
+   vocabulary, no stale-revision guard. → Phase 5/6.
+4. **No capability router.** `classifyTurn` decides register/verb; nothing maps
+   "build me an execution plan" → create_artifact, or "turn this into minutes" →
+   intake → artifact. → Phase 2.
+5. **No provenance on authored content.** Sources have retrieval provenance, but
+   authored narrative carries none. → Phase 7.
+6. **No professional publication of authored content.** The Tilkynning renderer
+   is bespoke to one form; there is no general structured-document → Verkís
+   document pipeline. → Phase 10.
+7. **No canonical-action derivation from authored content** (checklist → tasks
+   with existing-row detection). → Phase 9.
+
+## 4. Implementation plan (maps to the build phases)
+
+| Phase | Deliverable | Files (new unless noted) |
+|---|---|---|
+| 0 | Universal claim check, write envelope, typed history, verified confirmations | `atlasRuntime/claims.ts`, `claimCheck.ts`, `writeEnvelope.ts`, `historySemantics.ts`, `verifiedConfirmation.ts`, `components/ai/VerifiedConfirmations.tsx`, `toolExecutor.ts`, `agentController.ts` — DONE |
+| 2 | Capability router | `atlasRuntime/capability.ts` (targets: answer / review / create_artifact / edit_artifact / publish / canonical / search / clarify) + wiring in `agentController` and tool selection |
+| 3 | Artifact domain | Rust: `commands/artifacts.rs`, tables `artifacts` + `artifact_revisions` (schema v40), commands `artifact_create/get/list/update/delete/list_revisions`; TS types via ts-rs |
+| 4 | Notebook workspace | `components/notebook/ArtifactWorkspace.tsx`, `ArtifactOutline.tsx`, `ArtifactEditor.tsx`, `ArtifactRevisionHistory.tsx`; Notebook gets a Notes/Artifacts mode switch |
+| 5 | Structured edit engine | `lib/artifacts/blocks.ts` (block model + validation), `lib/artifacts/editOps.ts` (apply patch, preview, read-back) |
+| 6 | Model-facing tools | `create_artifact`, `edit_artifact`, `publish_artifact`, `list_artifacts`, `read_artifact` in `toolSchemas.ts` + `toolExecutor` |
+| 7 | Context builder | `lib/artifacts/contextBuilder.ts` — bounded per-type retrieval over registers, sources, communications, notes |
+| 8 | Yfirferð → artifacts | `lib/artifacts/intake.ts` — review output → artifact material + separate canonical candidates |
+| 9 | Canonical action extraction | `lib/artifacts/actionExtraction.ts` (deterministic match against tasks/RFIs/risks/deliverables) + preview flow |
+| 10 | Publishing | `lib/artifacts/publish.ts` (artifact → render model → Verkís HTML/DOCX) + publication records linked to the artifact revision |
+| 11-19 | Acceptance, QA, performance, security, backup drill, full gates | as specified |
+| 20 | Documentation | AGENTS.md / CLAUDE.md / GEMINI.md / BUILD_STATUS / APP_STATUS + this document updated to "as built" |
+
+## 5. Architectural decisions fixed before implementation
+
+1. **Artifact content is NOT canonical project truth.** A sentence in an
+   artifact creates nothing. Entity references store `(type, id)` and display
+   values resolve from live rows.
+2. **One executor, one authority.** Artifact writes are ordinary
+   `toolExecutor` writes and obey the write envelope, project lifecycle, sandbox
+   and `wasApplied`.
+3. **Structured blocks, not a blob.** Every block has a stable id; tables are
+   rows/cells; checklist items are addressable. Marks/formatting stay in a
+   bounded inline model (no HTML).
+4. **Revisions are recoverable, and only coherent edits make one.** Restore
+   itself creates a new revision.
+5. **Presentation is app-owned.** The model produces content; the renderer is
+   deterministic (Phase 10) and reuses the Verkís livery.
+6. **No schema change without the drill.** v40 ships with the backup drill
+   re-run against a copy of the real database (Phase 18).
